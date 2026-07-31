@@ -1,0 +1,175 @@
+//! Meridian started in-process for a test, and what tests ask of it.
+
+#![allow(dead_code)]
+
+pub mod solid;
+
+use std::time::Duration;
+
+use meridian::{
+    Config, Instance, WindowId,
+    config::Look,
+    control::{Image, OutputInfo, PointerAction, Request, Response, Shot, Switch, WindowInfo},
+};
+use smithay::utils::Size;
+
+pub use self::solid::{Decorations, Solid};
+
+pub const BACKGROUND: [u8; 3] = [0xD0, 0xD0, 0xD0];
+pub const RED: [u8; 3] = [0xFF, 0x00, 0x00];
+pub const BLUE: [u8; 3] = [0x00, 0x00, 0xFF];
+pub const SIZE: (i32, i32) = (960, 640);
+const BTN_LEFT: u32 = 0x110;
+
+pub struct Session {
+    instance: Instance,
+    pub size: (i32, i32),
+}
+
+impl Session {
+    pub fn start() -> Self {
+        Self::with_size(SIZE)
+    }
+
+    pub fn with_size(size: (i32, i32)) -> Self {
+        let background = f32::from(BACKGROUND[0]) / 255.0;
+        let config = Config {
+            output_size: Some(Size::from(size)),
+            look: Look {
+                background: [background, background, background, 1.0],
+                ..Look::default()
+            },
+            ..Config::default()
+        };
+        let instance = Instance::start(config).expect("meridian starts");
+        Self { instance, size }
+    }
+
+    pub fn request(&self, request: Request) -> Response {
+        let asked = format!("{request:?}");
+        match self.instance.request(request) {
+            Response::Error(message) => panic!("{asked}: {message}"),
+            response => response,
+        }
+    }
+
+    pub fn open(&self, solid: Solid) -> solid::Running {
+        solid.run(self.instance.connect().expect("a connection to meridian"))
+    }
+
+    /// Opens a window and waits until it is drawn and settled.
+    pub fn open_window(&self, solid: Solid) -> (solid::Running, WindowInfo) {
+        let app_id = solid.app_id.clone();
+        let running = self.open(solid);
+        let window = self.wait_window(&app_id);
+        self.settle();
+        (running, window)
+    }
+
+    pub fn wait_window(&self, pattern: &str) -> WindowInfo {
+        match self.request(Request::WaitWindow {
+            pattern: pattern.to_owned(),
+            timeout: Duration::from_secs(10),
+        }) {
+            Response::Window(window) => window,
+            other => panic!("waiting for {pattern}: {other:?}"),
+        }
+    }
+
+    pub fn windows(&self) -> Vec<WindowInfo> {
+        match self.request(Request::Windows) {
+            Response::Windows(windows) => windows,
+            other => panic!("windows: {other:?}"),
+        }
+    }
+
+    pub fn window(&self, id: WindowId) -> WindowInfo {
+        self.windows()
+            .into_iter()
+            .find(|window| window.id == id)
+            .unwrap_or_else(|| panic!("window {id} is gone"))
+    }
+
+    pub fn outputs(&self) -> Vec<OutputInfo> {
+        match self.request(Request::Outputs) {
+            Response::Outputs(outputs) => outputs,
+            other => panic!("outputs: {other:?}"),
+        }
+    }
+
+    pub fn wait_count(&self, count: usize) {
+        wait_until(
+            || self.windows().len() == count,
+            &format!("{count} windows"),
+        );
+    }
+
+    /// Waits out client commits, and the frame they are drawn in.
+    pub fn settle(&self) {
+        self.request(Request::WaitIdle {
+            timeout: Duration::from_secs(3),
+        });
+    }
+
+    pub fn screenshot(&self) -> Image {
+        self.shot(Shot::Screen)
+    }
+
+    pub fn shot(&self, shot: Shot) -> Image {
+        match self.request(Request::Screenshot(shot)) {
+            Response::Screenshot(image) => image,
+            other => panic!("screenshot: {other:?}"),
+        }
+    }
+
+    pub fn click(&self, x: i32, y: i32) {
+        self.request(Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(x),
+            y: f64::from(y),
+        }));
+        self.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+        self.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    }
+
+    pub fn focus(&self, id: WindowId) {
+        self.request(Request::Focus(id));
+    }
+
+    pub fn maximize(&self, id: WindowId, switch: Switch) {
+        self.request(Request::Maximize(id, switch));
+    }
+
+    pub fn minimize(&self, id: WindowId, switch: Switch) {
+        self.request(Request::Minimize(id, switch));
+    }
+
+    pub fn fullscreen(&self, id: WindowId, switch: Switch) {
+        self.request(Request::Fullscreen(id, switch));
+    }
+}
+
+pub fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(std::time::Instant::now() < deadline, "never got {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Whether two colors are within a few steps of each other on every channel.
+pub fn close_to(color: [u8; 3], expected: [u8; 3]) -> bool {
+    color.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 6)
+}
+
+#[track_caller]
+pub fn assert_color(image: &Image, (x, y): (i32, i32), expected: [u8; 3]) {
+    let color = image.pixel(x, y);
+    assert!(
+        close_to(color, expected),
+        "({x}, {y}) is {color:02x?}, not {expected:02x?}"
+    );
+}
+
+pub fn frame(window: &WindowInfo) -> (i32, i32, i32, i32) {
+    (window.x, window.y, window.width, window.height)
+}

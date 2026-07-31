@@ -1,0 +1,62 @@
+use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
+
+use clap::Parser;
+use meridian::Config;
+use smithay::utils::{Physical, Size};
+use tracing_subscriber::EnvFilter;
+
+/// A Wayland compositor.
+#[derive(Debug, Parser)]
+#[command(version)]
+struct Cli {
+    /// Run a command once the compositor is up.
+    #[arg(short, long, value_name = "COMMAND")]
+    startup: Option<String>,
+    /// Size of the outputs, like 1600x900.
+    #[arg(short, long, value_name = "WxH", value_parser = parse_size)]
+    output_size: Option<Size<i32, Physical>>,
+    /// Number of headless outputs.
+    #[arg(long, default_value_t = 1)]
+    outputs: usize,
+    /// Path of the control socket.
+    #[arg(short, long, value_name = "PATH")]
+    control: Option<PathBuf>,
+}
+
+fn parse_size(text: &str) -> Result<Size<i32, Physical>, String> {
+    let wrong = || format!("expected a size like 1600x900, got '{text}'");
+    let (width, height) = text.split_once('x').ok_or_else(wrong)?;
+    let width: i32 = width.parse().map_err(|_| wrong())?;
+    let height: i32 = height.parse().map_err(|_| wrong())?;
+    if width <= 0 || height <= 0 {
+        return Err(wrong());
+    }
+    Ok((width, height).into())
+}
+
+fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::stderr().is_terminal())
+        .init();
+    let cli = Cli::parse();
+    let config = Config {
+        backend: meridian::config::BackendKind::Headless {
+            outputs: cli.outputs,
+        },
+        output_size: cli.output_size,
+        control_socket: cli.control,
+        startup: cli.startup,
+        ..Config::default()
+    };
+    match meridian::run(&config) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!("{error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}

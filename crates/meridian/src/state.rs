@@ -1,0 +1,260 @@
+use std::{
+    ffi::OsString,
+    os::unix::net::UnixStream,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use anyhow::Context;
+use smithay::{
+    desktop::PopupManager,
+    input::{Seat, SeatState, keyboard::XkbConfig},
+    output::Output,
+    reexports::{
+        calloop::{
+            EventLoop, Interest, LoopSignal, Mode, PostAction,
+            generic::Generic,
+            timer::{TimeoutAction, Timer},
+        },
+        wayland_server::{
+            Display, DisplayHandle,
+            backend::{ClientData, ClientId, DisconnectReason},
+        },
+    },
+    utils::{Logical, Point},
+    wayland::{
+        compositor::{CompositorClientState, CompositorState},
+        output::OutputManagerState,
+        selection::data_device::DataDeviceState,
+        shell::xdg::{XdgShellState, decoration::XdgDecorationState},
+        shm::ShmState,
+        socket::ListeningSocketSource,
+    },
+};
+use tracing::info;
+
+use crate::{
+    backend::headless::Headless,
+    config::{Config, Look, WindowButton},
+    control::{ControlSocket, Reply},
+    window::{Window, WindowId},
+};
+
+const FRAME: Duration = Duration::from_micros(16_667);
+
+/// Everything Meridian knows, handed to every callback of its event loop.
+pub struct State {
+    pub display: DisplayHandle,
+    pub signal: LoopSignal,
+    pub started: Instant,
+    pub backend: Headless,
+    pub shell: Shell,
+    pub seat: Seat<State>,
+    pub pointer: Point<f64, Logical>,
+    /// The titlebar button the pointer went down on.
+    pub pressed_button: Option<(WindowId, WindowButton)>,
+    pub socket_name: Option<OsString>,
+    pub control: Option<ControlSocket>,
+    pub waits: Waits,
+
+    pub compositor_state: CompositorState,
+    pub xdg_shell_state: XdgShellState,
+    pub _xdg_decoration_state: XdgDecorationState,
+    pub shm_state: ShmState,
+    pub _output_manager_state: OutputManagerState,
+    pub seat_state: SeatState<State>,
+    pub data_device_state: DataDeviceState,
+    pub popups: PopupManager,
+}
+
+/// The windows and outputs, apart from the rest so that rendering can borrow
+/// them while the backend is borrowed too.
+#[derive(Debug, Default)]
+pub struct Shell {
+    /// Bottom to top.
+    pub windows: Vec<Window>,
+    /// Mapped windows, most recently focused first; minimized ones at the
+    /// back.
+    pub focus_order: Vec<WindowId>,
+    /// Left to right.
+    pub outputs: Vec<Output>,
+    pub look: Look,
+    next_window: u32,
+}
+
+impl Shell {
+    pub fn next_window_id(&mut self) -> WindowId {
+        self.next_window += 1;
+        WindowId(self.next_window)
+    }
+
+    pub fn window(&self, id: WindowId) -> Option<&Window> {
+        self.windows.iter().find(|window| window.id == id)
+    }
+
+    pub fn window_mut(&mut self, id: WindowId) -> Option<&mut Window> {
+        self.windows.iter_mut().find(|window| window.id == id)
+    }
+
+    pub fn window_by_surface(
+        &self,
+        surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    ) -> Option<&Window> {
+        self.windows
+            .iter()
+            .find(|window| window.wl_surface() == surface)
+    }
+}
+
+/// Requests waiting for something to happen.
+#[derive(Debug, Default)]
+pub struct Waits {
+    pub windows: Vec<(String, Instant, Reply)>,
+    /// When each was asked, and until when it waits.
+    pub idle: Vec<(Instant, Instant, Reply)>,
+    pub last_commit: Option<Instant>,
+}
+
+#[derive(Default)]
+pub struct ClientState {
+    pub compositor_state: CompositorClientState,
+}
+
+impl ClientData for ClientState {
+    fn initialized(&self, _client_id: ClientId) {}
+    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+}
+
+impl State {
+    pub fn new(
+        config: &Config,
+        event_loop: &mut EventLoop<'static, State>,
+        listen: bool,
+    ) -> anyhow::Result<Self> {
+        let mut display: Display<State> = Display::new().context("creating the Wayland display")?;
+        let dh = display.handle();
+        let handle = event_loop.handle();
+
+        let socket_name = if listen {
+            let source = ListeningSocketSource::new_auto().context("opening a Wayland socket")?;
+            let name = source.socket_name().to_os_string();
+            handle
+                .insert_source(source, |stream, (), state| state.add_client(stream))
+                .map_err(|error| anyhow::anyhow!("watching the Wayland socket: {error}"))?;
+            Some(name)
+        } else {
+            None
+        };
+        let clients = display
+            .backend()
+            .poll_fd()
+            .try_clone_to_owned()
+            .context("watching the Wayland display")?;
+        handle
+            .insert_source(
+                Generic::new(clients, Interest::READ, Mode::Level),
+                move |_, _, state| {
+                    display
+                        .dispatch_clients(state)
+                        .map_err(std::io::Error::other)?;
+                    Ok(PostAction::Continue)
+                },
+            )
+            .map_err(|error| anyhow::anyhow!("watching the Wayland display: {error}"))?;
+
+        let mut seat_state = SeatState::new();
+        let mut seat = seat_state.new_wl_seat(&dh, "seat0");
+        seat.add_keyboard(XkbConfig::default(), 600, 25)
+            .context("loading the keymap")?;
+        seat.add_pointer();
+
+        let mut state = Self {
+            compositor_state: CompositorState::new::<Self>(&dh),
+            xdg_shell_state: XdgShellState::new::<Self>(&dh),
+            _xdg_decoration_state: XdgDecorationState::new::<Self>(&dh),
+            shm_state: ShmState::new::<Self>(&dh, Vec::new()),
+            _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
+            data_device_state: DataDeviceState::new::<Self>(&dh),
+            popups: PopupManager::default(),
+            seat_state,
+            seat,
+            display: dh,
+            signal: event_loop.get_signal(),
+            started: Instant::now(),
+            backend: Headless::new()?,
+            shell: Shell {
+                look: config.look.clone(),
+                ..Shell::default()
+            },
+            pointer: Point::default(),
+            pressed_button: None,
+            socket_name,
+            control: None,
+            waits: Waits::default(),
+        };
+
+        let crate::config::BackendKind::Headless { outputs } = config.backend;
+        for _ in 0..outputs {
+            state.add_output(config.output_size)?;
+        }
+
+        handle
+            .insert_source(Timer::from_duration(FRAME), |_, (), state| {
+                state.frame();
+                TimeoutAction::ToDuration(FRAME)
+            })
+            .map_err(|error| anyhow::anyhow!("starting the frame clock: {error}"))?;
+        Ok(state)
+    }
+
+    pub fn add_client(&mut self, stream: UnixStream) {
+        if let Err(error) = self
+            .display
+            .insert_client(stream, Arc::new(ClientState::default()))
+        {
+            tracing::warn!("client refused: {error}");
+        }
+    }
+
+    pub fn add_output(
+        &mut self,
+        size: Option<smithay::utils::Size<i32, smithay::utils::Physical>>,
+    ) -> anyhow::Result<Output> {
+        let output = self.backend.add_output(size)?;
+        output.create_global::<Self>(&self.display);
+        let x = self
+            .shell
+            .outputs
+            .iter()
+            .map(|placed| {
+                let size = placed
+                    .current_mode()
+                    .map(|mode| mode.size)
+                    .unwrap_or_default();
+                placed.current_location().x + size.to_logical(1).w
+            })
+            .max()
+            .unwrap_or(0);
+        output.change_current_state(None, None, None, Some((x, 0).into()));
+        info!(name = output.name(), "output added");
+        self.shell.outputs.push(output.clone());
+        Ok(output)
+    }
+
+    fn frame(&mut self) {
+        self.backend.render(&mut self.shell);
+        let time = self.started.elapsed();
+        for output in &self.shell.outputs {
+            for window in self.shell.windows.iter().filter(|window| window.shown()) {
+                window
+                    .surface
+                    .send_frame(output, time, Some(Duration::ZERO), |_, _| {
+                        Some(output.clone())
+                    });
+            }
+        }
+        self.popups.cleanup();
+        let _ = self.display.flush_clients();
+        self.resolve_waits();
+    }
+}

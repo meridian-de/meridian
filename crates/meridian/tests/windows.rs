@@ -1,0 +1,176 @@
+mod support;
+
+use meridian::control::{Request, Switch};
+
+use support::{BACKGROUND, BLUE, Decorations, RED, Session, Solid, assert_color, frame};
+
+#[test]
+fn a_new_window_is_focused_and_drawn() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    assert!(window.focused);
+    // The frame counts the titlebar above the client's own 200 rows.
+    assert_eq!((window.width, window.height), (300, 246));
+    assert_color(&session.screenshot(), window.center(), RED);
+}
+
+#[test]
+fn focus_raises() {
+    let session = Session::start();
+    let (_red_client, red) = session.open_window(Solid::new("red", 0xFF0000));
+    let (_blue_client, blue) = session.open_window(Solid::new("blue", 0x0000FF));
+    session.request(Request::Move {
+        window: blue.id,
+        x: red.x + 40,
+        y: red.y + 40,
+    });
+    session.settle();
+    let overlap = (red.x + 60, red.y + 100);
+    assert_color(&session.screenshot(), overlap, BLUE);
+
+    session.focus(red.id);
+    session.settle();
+    assert!(session.window(red.id).focused);
+    assert_color(&session.screenshot(), overlap, RED);
+}
+
+#[test]
+fn maximize_fills_the_output_and_comes_back() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    let maximized = session.window(window.id);
+    assert!(maximized.maximized);
+    let (width, height) = session.size;
+    assert_eq!(frame(&maximized), (0, 0, width, height));
+    // The client drew at the size it was given, all the way to the corner.
+    assert_color(&session.screenshot(), (2, height - 3), RED);
+
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), frame(&window));
+}
+
+#[test]
+fn minimize_hides_until_restored() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000));
+    session.minimize(window.id, Switch::On);
+    session.settle();
+    assert!(session.window(window.id).minimized);
+    assert_color(&session.screenshot(), window.center(), BACKGROUND);
+
+    session.minimize(window.id, Switch::Off);
+    session.settle();
+    let restored = session.window(window.id);
+    assert!(!restored.minimized);
+    assert!(restored.focused);
+    assert_color(&session.screenshot(), window.center(), RED);
+}
+
+#[test]
+fn closing_asks_the_client() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000));
+    session.request(Request::Close(window.id));
+    session.wait_count(0);
+    session.settle();
+    assert_color(&session.screenshot(), window.center(), BACKGROUND);
+}
+
+#[test]
+fn closing_the_focused_window_focuses_the_one_used_before() {
+    let session = Session::start();
+    let (_red_client, red) = session.open_window(Solid::new("red", 0xFF0000));
+    let (_blue_client, blue) = session.open_window(Solid::new("blue", 0x0000FF));
+    session.request(Request::Close(blue.id));
+    session.wait_count(1);
+    session.settle();
+    assert!(session.window(red.id).focused);
+}
+
+#[test]
+fn a_client_that_dies_takes_its_window_along() {
+    let session = Session::start();
+    let (client, window) = session.open_window(Solid::new("red", 0xFF0000));
+    client.kill();
+    session.wait_count(0);
+    session.settle();
+    assert_color(&session.screenshot(), window.center(), BACKGROUND);
+}
+
+#[test]
+fn fullscreen_round_trips_keep_the_window_as_it_was() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    let floating = frame(&window);
+    let (width, height) = session.size;
+    for _ in 0..3 {
+        session.fullscreen(window.id, Switch::On);
+        session.settle();
+        let fullscreen = session.window(window.id);
+        assert_eq!(frame(&fullscreen), (0, 0, width, height));
+        assert!(fullscreen.fullscreen);
+        // No titlebar: the client's own pixels reach the top.
+        assert_color(&session.screenshot(), (width / 2, 1), RED);
+        session.fullscreen(window.id, Switch::Off);
+        session.settle();
+        assert_eq!(frame(&session.window(window.id)), floating);
+    }
+
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    let maximized = frame(&session.window(window.id));
+    session.fullscreen(window.id, Switch::On);
+    session.settle();
+    session.fullscreen(window.id, Switch::Off);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), maximized);
+    assert!(session.window(window.id).maximized);
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), floating);
+}
+
+#[test]
+fn a_child_window_stays_above_its_parent() {
+    let session = Session::start();
+    let _client = session.open(Solid::new("family", 0xFF0000).size(500, 400).with_child());
+    session.wait_count(2);
+    session.settle();
+    let windows = session.windows();
+    let parent = windows
+        .iter()
+        .find(|window| window.parent == 0)
+        .expect("the parent");
+    let child = windows
+        .iter()
+        .find(|window| window.parent != 0)
+        .expect("the child");
+    assert!(!child.modal);
+
+    session.click(parent.x + 30, parent.y + 100);
+    session.settle();
+    assert!(session.window(parent.id).focused);
+    assert_color(&session.screenshot(), child.center(), [0xF0, 0xF0, 0xF0]);
+}
+
+#[test]
+fn a_client_side_frame_is_drawn_where_it_is_reported() {
+    let session = Session::start();
+    // Clear margins around the content, as toolkits leave for shadows.
+    let (_client, window) = session.open_window(
+        Solid::new("margins", 0xFF0000)
+            .decorations(Decorations::Client)
+            .size(300, 200)
+            .margin(24),
+    );
+    assert_eq!((window.width, window.height), (300, 200));
+    let image = session.screenshot();
+    let (x, y) = (window.x, window.y);
+    assert_color(&image, (x, y), RED);
+    assert_color(&image, (x + 299, y + 199), RED);
+    assert_color(&image, (x - 1, y - 1), BACKGROUND);
+    assert_color(&image, (x + 300, y + 200), BACKGROUND);
+}

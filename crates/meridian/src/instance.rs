@@ -1,0 +1,119 @@
+use std::{
+    io,
+    os::unix::net::UnixStream,
+    sync::mpsc,
+    thread::{self, JoinHandle},
+};
+
+use anyhow::Context;
+use smithay::reexports::calloop::{
+    EventLoop,
+    channel::{self, Event},
+};
+
+use crate::{
+    Config,
+    control::{Reply, Request, Response},
+    state::State,
+};
+
+enum Message {
+    Request(Request, mpsc::Sender<Response>),
+    Connect(UnixStream),
+}
+
+/// Meridian running on a thread of its own, with no Wayland socket: clients
+/// connect through [`Instance::connect`]. Stops when dropped.
+pub struct Instance {
+    sender: channel::Sender<Message>,
+    thread: Option<JoinHandle<anyhow::Result<()>>>,
+}
+
+impl Instance {
+    /// # Errors
+    /// When the compositor cannot start, with why.
+    pub fn start(config: Config) -> anyhow::Result<Self> {
+        let (started, starting) = mpsc::channel();
+        let thread = thread::Builder::new()
+            .name("meridian".to_owned())
+            .spawn(move || {
+                let setup = || -> anyhow::Result<_> {
+                    let mut event_loop = EventLoop::try_new().context("creating the event loop")?;
+                    let state = State::new(&config, &mut event_loop, false)?;
+                    let (sender, receiver) = channel::channel();
+                    event_loop
+                        .handle()
+                        .insert_source(receiver, |event, (), state: &mut State| match event {
+                            Event::Msg(Message::Request(request, answer)) => {
+                                state.handle_request(
+                                    request,
+                                    Reply::new(move |response| {
+                                        let _ = answer.send(response);
+                                    }),
+                                );
+                            }
+                            Event::Msg(Message::Connect(stream)) => state.add_client(stream),
+                            Event::Closed => state.signal.stop(),
+                        })
+                        .map_err(|error| anyhow::anyhow!("listening for requests: {error}"))?;
+                    Ok((event_loop, state, sender))
+                };
+                match setup() {
+                    Ok((mut event_loop, mut state, sender)) => {
+                        let _ = started.send(Ok(sender));
+                        event_loop
+                            .run(None, &mut state, |_| {})
+                            .context("running the event loop")
+                    }
+                    Err(error) => {
+                        let _ = started.send(Err(error));
+                        Ok(())
+                    }
+                }
+            })
+            .context("starting the compositor thread")?;
+        let sender = starting
+            .recv()
+            .context("the compositor thread died starting")??;
+        Ok(Self {
+            sender,
+            thread: Some(thread),
+        })
+    }
+
+    /// Asks the compositor, and waits for the answer.
+    pub fn request(&self, request: Request) -> Response {
+        let (answer, answered) = mpsc::channel();
+        if self.sender.send(Message::Request(request, answer)).is_err() {
+            return Response::error("the compositor has stopped");
+        }
+        answered
+            .recv()
+            .unwrap_or_else(|_| Response::error("the compositor has stopped"))
+    }
+
+    /// A connection to the compositor for a Wayland client.
+    ///
+    /// # Errors
+    /// When no socket pair can be made, or the compositor has stopped.
+    pub fn connect(&self) -> io::Result<UnixStream> {
+        let (client, server) = UnixStream::pair()?;
+        self.sender
+            .send(Message::Connect(server))
+            .map_err(|_| io::Error::other("the compositor has stopped"))?;
+        Ok(client)
+    }
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        let _ = self.request(Request::Quit);
+        if let Some(thread) = self.thread.take() {
+            match thread.join() {
+                Ok(Err(error)) => tracing::error!("{error:#}"),
+                Err(_) => tracing::error!("the compositor thread panicked"),
+                Ok(Ok(())) => {}
+            }
+        }
+    }
+}

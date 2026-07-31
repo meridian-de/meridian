@@ -1,0 +1,218 @@
+//! What can be asked of a running compositor, over its control socket or
+//! from the process embedding it.
+
+mod socket;
+pub(crate) mod text;
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+pub(crate) use self::socket::ControlSocket;
+use crate::window::WindowId;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    Windows,
+    Outputs,
+    Focus(WindowId),
+    Close(WindowId),
+    Maximize(WindowId, Switch),
+    Minimize(WindowId, Switch),
+    Fullscreen(WindowId, Switch),
+    /// Puts the frame's top left corner here.
+    Move {
+        window: WindowId,
+        x: i32,
+        y: i32,
+    },
+    /// The frame's size, titlebar included.
+    Resize {
+        window: WindowId,
+        width: i32,
+        height: i32,
+    },
+    Screenshot(Shot),
+    Pointer(PointerAction),
+    /// Answers with the first mapped window, with a size, whose app id or
+    /// title contains the pattern.
+    WaitWindow {
+        pattern: String,
+        timeout: Duration,
+    },
+    /// Answers once clients have stopped committing for a while.
+    WaitIdle {
+        timeout: Duration,
+    },
+    Quit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    On,
+    Off,
+    Toggle,
+}
+
+impl Switch {
+    pub fn apply(self, current: bool) -> bool {
+        match self {
+            Self::On => true,
+            Self::Off => false,
+            Self::Toggle => !current,
+        }
+    }
+}
+
+/// What a screenshot shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shot {
+    /// The first output.
+    Screen,
+    Output(String),
+    /// The window's frame on the output under its middle.
+    Window(WindowId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PointerAction {
+    MoveTo { x: f64, y: f64 },
+    Press(u32),
+    Release(u32),
+    Scroll { dx: f64, dy: f64 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Response {
+    Done,
+    Windows(Vec<WindowInfo>),
+    Window(WindowInfo),
+    Outputs(Vec<OutputInfo>),
+    Screenshot(Image),
+    Error(String),
+}
+
+impl Response {
+    pub(crate) fn error(message: impl Into<String>) -> Self {
+        Self::Error(message.into())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowInfo {
+    pub id: WindowId,
+    pub app_id: String,
+    pub title: String,
+    pub pid: i32,
+    pub focused: bool,
+    pub minimized: bool,
+    pub maximized: bool,
+    pub fullscreen: bool,
+    pub modal: bool,
+    /// 0 for a window with no parent.
+    pub parent: u32,
+    pub workspace: u32,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl WindowInfo {
+    pub fn frame(&self) -> Rect {
+        Rect {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    pub fn center(&self) -> (i32, i32) {
+        (self.x + self.width / 2, self.y + self.height / 2)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutputInfo {
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale: f64,
+    pub powered: bool,
+    pub primary: bool,
+    pub usable: Rect,
+}
+
+/// An 8-bit RGBA picture, top row first.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Image({}x{})", self.width, self.height)
+    }
+}
+
+impl Image {
+    /// The color at a point, without alpha.
+    ///
+    /// # Panics
+    /// When the point is outside the picture.
+    pub fn pixel(&self, x: i32, y: i32) -> [u8; 3] {
+        let (x, y) = (u32::try_from(x).unwrap(), u32::try_from(y).unwrap());
+        assert!(
+            x < self.width && y < self.height,
+            "({x}, {y}) is outside {self:?}"
+        );
+        let start = ((y * self.width + x) * 4) as usize;
+        [
+            self.pixels[start],
+            self.pixels[start + 1],
+            self.pixels[start + 2],
+        ]
+    }
+
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn write_png(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+        let mut encoder = png::Encoder::new(file, self.width, self.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(&self.pixels)?;
+        Ok(())
+    }
+}
+
+pub(crate) struct Reply(Box<dyn FnOnce(Response)>);
+
+impl Reply {
+    pub fn new(send: impl FnOnce(Response) + 'static) -> Self {
+        Self(Box::new(send))
+    }
+
+    pub fn send(self, response: Response) {
+        (self.0)(response);
+    }
+}
+
+impl std::fmt::Debug for Reply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Reply")
+    }
+}

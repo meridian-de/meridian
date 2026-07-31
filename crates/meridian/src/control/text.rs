@@ -1,0 +1,257 @@
+//! The control socket's wire format: one request a line, its words split by
+//! the unit separator (or spaces, when there is none), and one line of JSON
+//! back.
+
+use std::{path::PathBuf, time::Duration};
+
+use serde_json::{Value, json};
+
+use super::{PointerAction, Request, Response, Shot, Switch};
+use crate::window::WindowId;
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+// evdev button codes.
+const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
+
+/// A request as read off the socket. A screenshot asked for there is written
+/// to a file.
+#[derive(Debug, PartialEq)]
+pub struct Line {
+    pub requests: Vec<Request>,
+    pub png: Option<PathBuf>,
+}
+
+pub fn split(line: &str) -> Vec<&str> {
+    let separator = if line.contains('\x1f') { '\x1f' } else { ' ' };
+    line.split(separator)
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+pub fn parse(words: &[&str]) -> Result<Line, String> {
+    let (&command, arguments) = words.split_first().ok_or("empty request")?;
+    let single = |request| {
+        Ok(Line {
+            requests: vec![request],
+            png: None,
+        })
+    };
+    let window = || -> Result<WindowId, String> {
+        arguments
+            .first()
+            .and_then(|id| id.parse().ok())
+            .map(WindowId)
+            .ok_or_else(|| format!("{command} needs a window id"))
+    };
+    match command {
+        "windows" => single(Request::Windows),
+        "outputs" => single(Request::Outputs),
+        "quit" => single(Request::Quit),
+        "focus" => single(Request::Focus(window()?)),
+        "close" => single(Request::Close(window()?)),
+        "maximize" | "minimize" | "fullscreen" => {
+            let id = window()?;
+            let switch = match arguments.get(1) {
+                None => Switch::Toggle,
+                Some(word) => switch(word)?,
+            };
+            single(match command {
+                "maximize" => Request::Maximize(id, switch),
+                "minimize" => Request::Minimize(id, switch),
+                _ => Request::Fullscreen(id, switch),
+            })
+        }
+        "move" | "resize" => {
+            let id = window()?;
+            let pair = match arguments {
+                [_, first, second, ..] => first.parse().ok().zip(second.parse().ok()),
+                _ => None,
+            };
+            let (first, second) = pair.ok_or_else(|| format!("{command} needs two numbers"))?;
+            single(if command == "move" {
+                Request::Move {
+                    window: id,
+                    x: first,
+                    y: second,
+                }
+            } else {
+                Request::Resize {
+                    window: id,
+                    width: first,
+                    height: second,
+                }
+            })
+        }
+        "screenshot" => {
+            let (shot, rest) = match arguments {
+                ["--output", name, rest @ ..] => (Shot::Output((*name).to_owned()), rest),
+                ["--window", id, rest @ ..] => (
+                    Shot::Window(WindowId(
+                        id.parse().map_err(|_| format!("no window with id {id}"))?,
+                    )),
+                    rest,
+                ),
+                rest => (Shot::Screen, rest),
+            };
+            let path = rest.first().ok_or("screenshot needs a file to write")?;
+            Ok(Line {
+                requests: vec![Request::Screenshot(shot)],
+                png: Some(PathBuf::from(path)),
+            })
+        }
+        "pointer" => pointer(arguments),
+        "wait" => match arguments {
+            ["window", pattern, rest @ ..] => single(Request::WaitWindow {
+                pattern: (*pattern).to_owned(),
+                timeout: timeout(rest.first())?,
+            }),
+            ["window"] => Err("wait window needs a name to match".to_owned()),
+            ["idle", rest @ ..] => single(Request::WaitIdle {
+                timeout: timeout(rest.first())?,
+            }),
+            [other, ..] => Err(format!("unknown wait request {other}")),
+            [] => Err("wait needs window or idle".to_owned()),
+        },
+        other => Err(format!("unknown request {other}")),
+    }
+}
+
+fn switch(word: &str) -> Result<Switch, String> {
+    match word {
+        "on" | "true" => Ok(Switch::On),
+        "off" | "false" => Ok(Switch::Off),
+        "toggle" => Ok(Switch::Toggle),
+        _ => Err("expected on, off or toggle".to_owned()),
+    }
+}
+
+fn timeout(word: Option<&&str>) -> Result<Duration, String> {
+    word.map_or(Ok(DEFAULT_TIMEOUT), |word| {
+        word.parse()
+            .map(Duration::from_millis)
+            .map_err(|_| "expected a timeout in milliseconds".to_owned())
+    })
+}
+
+fn pointer(arguments: &[&str]) -> Result<Line, String> {
+    let number = |word: &str| word.parse::<f64>().ok();
+    let requests = match arguments {
+        ["move", x, y] => {
+            let (Some(x), Some(y)) = (number(x), number(y)) else {
+                return Err("pointer move needs x and y".to_owned());
+            };
+            vec![PointerAction::MoveTo { x, y }]
+        }
+        ["scroll", dx, dy] => {
+            let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
+                return Err("pointer scroll needs dx and dy".to_owned());
+            };
+            vec![PointerAction::Scroll { dx, dy }]
+        }
+        ["button", name, rest @ ..] => {
+            let button = match *name {
+                "left" => BTN_LEFT,
+                "right" => BTN_RIGHT,
+                "middle" => BTN_MIDDLE,
+                code => code
+                    .parse()
+                    .ok()
+                    .filter(|&code| code != 0)
+                    .ok_or(format!("unknown button {code}"))?,
+            };
+            match rest.first().copied().unwrap_or("click") {
+                "press" => vec![PointerAction::Press(button)],
+                "release" => vec![PointerAction::Release(button)],
+                "click" => vec![PointerAction::Press(button), PointerAction::Release(button)],
+                _ => return Err("expected press, release or click".to_owned()),
+            }
+        }
+        ["button"] => return Err("pointer button needs a button name".to_owned()),
+        [other, ..] => return Err(format!("unknown pointer request {other}")),
+        [] => return Err("pointer needs move, button or scroll".to_owned()),
+    };
+    Ok(Line {
+        requests: requests.into_iter().map(Request::Pointer).collect(),
+        png: None,
+    })
+}
+
+pub fn encode(response: &Response) -> Value {
+    match response {
+        Response::Done => json!({ "ok": true }),
+        Response::Windows(windows) => json!({ "ok": true, "windows": windows }),
+        Response::Window(window) => json!({ "ok": true, "window": window }),
+        Response::Outputs(outputs) => json!({ "ok": true, "outputs": outputs }),
+        Response::Screenshot(image) => {
+            json!({ "ok": true, "width": image.width, "height": image.height })
+        }
+        Response::Error(message) => json!({ "ok": false, "error": message }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn requests(line: &str) -> Vec<Request> {
+        parse(&split(line)).unwrap().requests
+    }
+
+    #[test]
+    fn words_split_on_the_unit_separator_when_there_is_one() {
+        assert_eq!(
+            split("wait\x1fwindow\x1fa title\x1f500"),
+            ["wait", "window", "a title", "500"]
+        );
+        assert_eq!(split("windows"), ["windows"]);
+        assert_eq!(split("focus  3"), ["focus", "3"]);
+    }
+
+    #[test]
+    fn a_click_is_a_press_and_a_release() {
+        assert_eq!(
+            requests("pointer button left"),
+            [
+                Request::Pointer(PointerAction::Press(BTN_LEFT)),
+                Request::Pointer(PointerAction::Release(BTN_LEFT))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_state_without_a_switch_toggles() {
+        assert_eq!(
+            requests("maximize 4"),
+            [Request::Maximize(WindowId(4), Switch::Toggle)]
+        );
+        assert_eq!(
+            requests("fullscreen 4 off"),
+            [Request::Fullscreen(WindowId(4), Switch::Off)]
+        );
+    }
+
+    #[test]
+    fn a_screenshot_is_written_where_asked() {
+        let line = parse(&split("screenshot --window 2 /tmp/shot.png")).unwrap();
+        assert_eq!(
+            line.requests,
+            [Request::Screenshot(Shot::Window(WindowId(2)))]
+        );
+        assert_eq!(line.png, Some(PathBuf::from("/tmp/shot.png")));
+    }
+
+    #[test]
+    fn mistakes_are_named() {
+        assert_eq!(
+            parse(&split("focus")).unwrap_err(),
+            "focus needs a window id"
+        );
+        assert_eq!(
+            parse(&split("move 1 2")).unwrap_err(),
+            "move needs two numbers"
+        );
+        assert_eq!(parse(&split("fly")).unwrap_err(), "unknown request fly");
+    }
+}

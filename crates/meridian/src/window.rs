@@ -1,0 +1,184 @@
+//! A client's toplevel window, as Meridian manages it.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use smithay::{
+    desktop::Window as SurfaceWindow,
+    output::Output,
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
+        wayland_server::protocol::wl_surface::WlSurface,
+    },
+    utils::{Logical, Point, Rectangle, Size},
+    wayland::{
+        compositor::with_states,
+        shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
+    },
+};
+
+use crate::titlebar::{self, Titlebar};
+
+/// Frames are rounded to what libadwaita windows use.
+pub const CORNER_RADIUS: i32 = 15;
+const SMALLEST: i32 = 32;
+
+/// The middle of a box.
+pub fn center(rect: Rectangle<i32, Logical>) -> Point<f64, Logical> {
+    let rect = rect.to_f64();
+    rect.loc + Point::from((rect.size.w / 2.0, rect.size.h / 2.0))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct WindowId(pub u32);
+
+impl fmt::Display for WindowId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[derive(Debug)]
+pub struct Window {
+    pub id: WindowId,
+    pub surface: SurfaceWindow,
+    /// Top left of the frame, titlebar included, in the layout.
+    pub location: Point<i32, Logical>,
+    pub mapped: bool,
+    pub minimized: bool,
+    pub activated: bool,
+    /// The client asked for server-side decorations, which is what it gets
+    /// then, whatever mode it asks for later.
+    pub decorated: bool,
+    /// Placed on its first map, and left where the user put it afterwards.
+    pub placed: bool,
+    /// Where the frame goes back to once it stops filling an output.
+    pub restore: Option<Rectangle<i32, Logical>>,
+    /// The output a maximized or fullscreen window fills.
+    pub filling: Option<Output>,
+    pub titlebar: Titlebar,
+}
+
+impl Window {
+    pub fn new(id: WindowId, toplevel: ToplevelSurface) -> Self {
+        Self {
+            id,
+            surface: SurfaceWindow::new_wayland_window(toplevel),
+            location: Point::default(),
+            mapped: false,
+            minimized: false,
+            activated: false,
+            decorated: false,
+            placed: false,
+            restore: None,
+            filling: None,
+            titlebar: Titlebar::default(),
+        }
+    }
+
+    pub fn toplevel(&self) -> &ToplevelSurface {
+        self.surface.toplevel().expect("only Wayland windows")
+    }
+
+    pub fn wl_surface(&self) -> &WlSurface {
+        self.toplevel().wl_surface()
+    }
+
+    pub fn shown(&self) -> bool {
+        self.mapped && !self.minimized
+    }
+
+    /// Maximized as last told to the client.
+    pub fn maximized(&self) -> bool {
+        self.has_state(XdgState::Maximized)
+    }
+
+    /// Fullscreen as last told to the client.
+    pub fn fullscreen(&self) -> bool {
+        self.has_state(XdgState::Fullscreen)
+    }
+
+    /// Filling an output, so its edges are not the user's to drag.
+    pub fn fills(&self) -> bool {
+        self.maximized() || self.fullscreen()
+    }
+
+    fn has_state(&self, state: XdgState) -> bool {
+        self.toplevel()
+            .with_pending_state(|pending| pending.states.contains(state))
+    }
+
+    pub fn titlebar_height(&self) -> i32 {
+        if self.decorated && !self.fullscreen() {
+            titlebar::HEIGHT
+        } else {
+            0
+        }
+    }
+
+    /// The window without what the client draws outside its geometry, and the
+    /// titlebar above it when there is one, in the layout.
+    pub fn frame(&self) -> Rectangle<i32, Logical> {
+        let size = self.surface.geometry().size;
+        Rectangle::new(
+            self.location,
+            (size.w, size.h + self.titlebar_height()).into(),
+        )
+    }
+
+    /// Where the client's window geometry starts, in the layout.
+    pub fn content_origin(&self) -> Point<i32, Logical> {
+        self.location + Point::from((0, self.titlebar_height()))
+    }
+
+    pub fn title(&self) -> String {
+        self.role_attribute(|data| data.title.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn app_id(&self) -> String {
+        self.role_attribute(|data| data.app_id.clone())
+            .unwrap_or_default()
+    }
+
+    fn role_attribute<T>(
+        &self,
+        read: impl FnOnce(&smithay::wayland::shell::xdg::XdgToplevelSurfaceRoleAttributes) -> Option<T>,
+    ) -> Option<T> {
+        with_states(self.wl_surface(), |states| {
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .and_then(|data| read(&data.lock().unwrap()))
+        })
+    }
+
+    pub fn parent(&self) -> Option<WlSurface> {
+        self.toplevel().parent()
+    }
+
+    /// A size for the client's surface, held within what it asked for and
+    /// what keeps the window usable.
+    pub fn bounded_size(&self, size: Size<i32, Logical>, narrowest: i32) -> Size<i32, Logical> {
+        let (min, max) = with_states(self.wl_surface(), |states| {
+            let mut cached = states.cached_state.get::<SurfaceCachedState>();
+            let current = cached.current();
+            (current.min_size, current.max_size)
+        });
+        let clamp = |value: i32, min: i32, max: i32, floor: i32| {
+            let value = value.max(min).max(floor);
+            if max > 0 { value.min(max) } else { value }
+        };
+        let floor = if self.titlebar_height() > 0 {
+            narrowest.max(SMALLEST)
+        } else {
+            SMALLEST
+        };
+        (
+            clamp(size.w, min.w, max.w, floor),
+            clamp(size.h, min.h, max.h, SMALLEST),
+        )
+            .into()
+    }
+}

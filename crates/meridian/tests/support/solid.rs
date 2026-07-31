@@ -1,0 +1,351 @@
+//! A client drawing windows of one flat color, so that single pixels tell
+//! what the compositor drew around and over them.
+
+use std::{
+    io::Write,
+    os::{fd::AsFd, unix::net::UnixStream},
+    thread::{self, JoinHandle},
+};
+
+use wayland_client::{
+    Connection, Dispatch, QueueHandle,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+};
+use wayland_protocols::xdg::{
+    decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
+    shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
+};
+
+/// How the window is framed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decorations {
+    /// Asks for the compositor's titlebar.
+    Server,
+    /// Draws no frame and asks for none.
+    Client,
+}
+
+#[derive(Debug, Clone)]
+pub struct Solid {
+    pub app_id: String,
+    pub title: String,
+    /// 0xRRGGBB.
+    pub color: u32,
+    /// The size it asks for when left to choose.
+    pub size: (i32, i32),
+    pub decorations: Decorations,
+    /// Clear space around the window, outside its geometry, the way toolkits
+    /// leave room for shadows.
+    pub margin: i32,
+    /// Also opens a child window, once the parent is drawn.
+    pub child: bool,
+}
+
+impl Solid {
+    pub fn new(app_id: &str, color: u32) -> Self {
+        Self {
+            app_id: app_id.to_owned(),
+            title: app_id.to_owned(),
+            color,
+            size: (400, 300),
+            decorations: Decorations::Server,
+            margin: 0,
+            child: false,
+        }
+    }
+
+    pub fn size(mut self, width: i32, height: i32) -> Self {
+        self.size = (width, height);
+        self
+    }
+
+    pub fn decorations(mut self, decorations: Decorations) -> Self {
+        self.decorations = decorations;
+        self
+    }
+
+    pub fn margin(mut self, margin: i32) -> Self {
+        self.margin = margin;
+        self
+    }
+
+    pub fn with_child(mut self) -> Self {
+        self.child = true;
+        self
+    }
+
+    /// Connects over the stream and runs until its windows are closed or it
+    /// is killed.
+    pub fn run(self, stream: UnixStream) -> Running {
+        let killer = stream.try_clone().expect("a second handle on the stream");
+        let closer = stream.try_clone().expect("a third handle on the stream");
+        let thread = thread::spawn(move || {
+            client(self, stream);
+            // The test's handle would keep the connection open otherwise.
+            let _ = closer.shutdown(std::net::Shutdown::Both);
+        });
+        Running {
+            killer,
+            thread: Some(thread),
+        }
+    }
+}
+
+/// A client running on a thread of its own.
+pub struct Running {
+    killer: UnixStream,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Running {
+    /// Drops the connection, the way a client that crashes does.
+    pub fn kill(mut self) {
+        self.stop();
+    }
+
+    fn stop(&mut self) {
+        let _ = self.killer.shutdown(std::net::Shutdown::Both);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct Window {
+    surface: wl_surface::WlSurface,
+    xdg: xdg_surface::XdgSurface,
+    toplevel: xdg_toplevel::XdgToplevel,
+    color: u32,
+    /// Asked for until configured otherwise.
+    size: (i32, i32),
+    configured: Option<(i32, i32)>,
+    drawn: bool,
+    closed: bool,
+}
+
+struct Client {
+    options: Solid,
+    compositor: wl_compositor::WlCompositor,
+    shm: wl_shm::WlShm,
+    wm_base: xdg_wm_base::XdgWmBase,
+    decorations: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+    windows: Vec<Window>,
+}
+
+fn client(options: Solid, stream: UnixStream) {
+    let Ok(connection) = Connection::from_socket(stream) else {
+        return;
+    };
+    let Ok((globals, mut queue)) = registry_queue_init::<Client>(&connection) else {
+        return;
+    };
+    let handle = queue.handle();
+    let mut client = Client {
+        compositor: globals.bind(&handle, 4..=6, ()).expect("wl_compositor"),
+        shm: globals.bind(&handle, 1..=1, ()).expect("wl_shm"),
+        wm_base: globals.bind(&handle, 1..=6, ()).expect("xdg_wm_base"),
+        decorations: globals.bind(&handle, 1..=1, ()).ok(),
+        windows: Vec::new(),
+        options,
+    };
+    client.open(&handle, None);
+    while client.windows.iter().any(|window| !window.closed) {
+        if client.options.child && client.windows.len() == 1 && client.windows[0].drawn {
+            let parent = client.windows[0].toplevel.clone();
+            client.open(&handle, Some(&parent));
+        }
+        if queue.blocking_dispatch(&mut client).is_err() {
+            return;
+        }
+    }
+    let _ = connection.flush();
+}
+
+impl Client {
+    fn open(&mut self, handle: &QueueHandle<Self>, parent: Option<&xdg_toplevel::XdgToplevel>) {
+        let index = self.windows.len();
+        let surface = self.compositor.create_surface(handle, ());
+        let xdg = self.wm_base.get_xdg_surface(&surface, handle, index);
+        let toplevel = xdg.get_toplevel(handle, index);
+        toplevel.set_app_id(self.options.app_id.clone());
+        let child = parent.is_some();
+        toplevel.set_title(if child {
+            "Dialog".to_owned()
+        } else {
+            self.options.title.clone()
+        });
+        toplevel.set_parent(parent);
+        if self.options.decorations == Decorations::Server
+            && let Some(manager) = &self.decorations
+        {
+            let decoration = manager.get_toplevel_decoration(&toplevel, handle, ());
+            decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        }
+        surface.commit();
+        self.windows.push(Window {
+            surface,
+            xdg,
+            toplevel,
+            color: if child { 0xF0_F0F0 } else { self.options.color },
+            size: if child { (200, 120) } else { self.options.size },
+            configured: None,
+            drawn: false,
+            closed: false,
+        });
+    }
+
+    fn draw(&mut self, index: usize, handle: &QueueHandle<Self>) {
+        let margin = self.options.margin;
+        let window = &mut self.windows[index];
+        let (width, height) = match window.configured {
+            Some((width, height)) if width > 0 && height > 0 => (width, height),
+            _ => window.size,
+        };
+        let (buffer_width, buffer_height) = (width + 2 * margin, height + 2 * margin);
+        let stride = buffer_width * 4;
+        let mut pixels = Vec::with_capacity((stride * buffer_height) as usize);
+        for y in 0..buffer_height {
+            for x in 0..buffer_width {
+                let inside =
+                    x >= margin && y >= margin && x < margin + width && y < margin + height;
+                let pixel = if inside {
+                    0xFF00_0000 | window.color
+                } else {
+                    0
+                };
+                pixels.extend_from_slice(&pixel.to_le_bytes());
+            }
+        }
+        let mut file = tempfile::tempfile().expect("a file for shared memory");
+        file.write_all(&pixels).expect("pixels written");
+        let pool = self
+            .shm
+            .create_pool(file.as_fd(), stride * buffer_height, handle, ());
+        let buffer = pool.create_buffer(
+            0,
+            buffer_width,
+            buffer_height,
+            stride,
+            wl_shm::Format::Argb8888,
+            handle,
+            (),
+        );
+        pool.destroy();
+        window
+            .xdg
+            .set_window_geometry(margin, margin, width, height);
+        window.surface.attach(Some(&buffer), 0, 0);
+        window
+            .surface
+            .damage_buffer(0, 0, buffer_width, buffer_height);
+        window.surface.commit();
+        window.drawn = true;
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Client {
+    fn event(
+        _: &mut Self,
+        base: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            base.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<xdg_surface::XdgSurface, usize> for Client {
+    fn event(
+        client: &mut Self,
+        xdg: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        &index: &usize,
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            xdg.ack_configure(serial);
+            client.draw(index, handle);
+        }
+    }
+}
+
+impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
+    fn event(
+        client: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        event: xdg_toplevel::Event,
+        &index: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                client.windows[index].configured = Some((width, height));
+            }
+            xdg_toplevel::Event::Close => {
+                let window = &mut client.windows[index];
+                window.toplevel.destroy();
+                window.xdg.destroy();
+                window.surface.destroy();
+                window.closed = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_buffer::WlBuffer, ()> for Client {
+    fn event(
+        _: &mut Self,
+        buffer: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            buffer.destroy();
+        }
+    }
+}
+
+macro_rules! ignore_events {
+    ($($interface:ty),* $(,)?) => {$(
+        impl Dispatch<$interface, ()> for Client {
+            fn event(_: &mut Self, _: &$interface, _: <$interface as wayland_client::Proxy>::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+        }
+    )*};
+}
+
+ignore_events!(
+    wl_compositor::WlCompositor,
+    wl_surface::WlSurface,
+    wl_shm::WlShm,
+    wl_shm_pool::WlShmPool,
+    zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+    zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
+);
