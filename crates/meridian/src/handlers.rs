@@ -29,7 +29,7 @@ use smithay::{
         },
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
-            decoration::XdgDecorationHandler,
+            decoration::XdgDecorationHandler, dialog::XdgDialogHandler,
         },
         shm::{ShmHandler, ShmState},
     },
@@ -230,6 +230,9 @@ impl XdgDecorationHandler for State {
         self.new_decoration(toplevel);
     }
 }
+
+// Whether a dialog is modal is read from its role whenever it matters.
+impl XdgDialogHandler for State {}
 
 impl State {
     fn unconstrain_popup(&self, popup: &PopupSurface) {

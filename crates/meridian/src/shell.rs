@@ -149,18 +149,30 @@ impl State {
     }
 
     /// Gives a window the keyboard and raises it, with the windows it is the
-    /// parent of above it; none takes the keyboard from every window.
+    /// parent of above it; none takes the keyboard from every window. A
+    /// modal dialog takes the focus meant for the window it blocks, which
+    /// comes back from minimized along with it.
     pub fn focus(&mut self, id: Option<WindowId>) {
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         let serial = SERIAL_COUNTER.next_serial();
         let previous = self.focused();
-        let Some(id) = id else {
+        let Some(mut id) = id else {
             if let Some(previous) = previous {
                 self.set_activated(previous, false);
             }
             keyboard.set_focus(self, None, serial);
             return;
         };
+        // Bounded, should parents ever be set in a loop.
+        for _ in 0..self.shell.windows.len() {
+            let Some(dialog) = self.shell.modal_child(id) else {
+                break;
+            };
+            if let Some(window) = self.shell.window_mut(id) {
+                window.minimized = false;
+            }
+            id = dialog;
+        }
         if let Some(window) = self.shell.window_mut(id) {
             window.minimized = false;
         }

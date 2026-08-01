@@ -141,6 +141,8 @@ struct Window {
     surface: wl_surface::WlSurface,
     xdg: xdg_surface::XdgSurface,
     toplevel: xdg_toplevel::XdgToplevel,
+    decoration: Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
+    dialog: Option<xdg_dialog_v1::XdgDialogV1>,
     color: u32,
     /// Asked for until configured otherwise.
     size: (i32, i32),
@@ -203,21 +205,28 @@ impl Client {
             self.options.title.clone()
         });
         toplevel.set_parent(parent);
-        if child && self.options.child == Some(Child::Modal) {
+        let dialog = (child && self.options.child == Some(Child::Modal)).then(|| {
             let dialogs = self.dialogs.as_ref().expect("xdg_wm_dialog_v1");
-            dialogs.get_xdg_dialog(&toplevel, handle, ()).set_modal();
-        }
-        if self.options.decorations == Decorations::Server
-            && let Some(manager) = &self.decorations
-        {
-            let decoration = manager.get_toplevel_decoration(&toplevel, handle, ());
-            decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
-        }
+            let dialog = dialogs.get_xdg_dialog(&toplevel, handle, ());
+            dialog.set_modal();
+            dialog
+        });
+        let decoration = self
+            .decorations
+            .as_ref()
+            .filter(|_| self.options.decorations == Decorations::Server)
+            .map(|manager| {
+                let decoration = manager.get_toplevel_decoration(&toplevel, handle, ());
+                decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+                decoration
+            });
         surface.commit();
         self.windows.push(Window {
             surface,
             xdg,
             toplevel,
+            decoration,
+            dialog,
             color: if child { 0xF0_F0F0 } else { self.options.color },
             size: if child { (200, 120) } else { self.options.size },
             configured: None,
@@ -359,6 +368,13 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
             }
             xdg_toplevel::Event::Close => {
                 let window = &mut client.windows[index];
+                // Both have to go before the toplevel does.
+                if let Some(decoration) = window.decoration.take() {
+                    decoration.destroy();
+                }
+                if let Some(dialog) = window.dialog.take() {
+                    dialog.destroy();
+                }
                 window.toplevel.destroy();
                 window.xdg.destroy();
                 window.surface.destroy();

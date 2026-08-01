@@ -171,7 +171,7 @@ impl State {
             minimized: window.minimized,
             maximized: window.maximized(),
             fullscreen: window.fullscreen(),
-            modal: false,
+            modal: window.modal(),
             parent,
             workspace: 1,
             x: frame.loc.x,
@@ -262,6 +262,7 @@ impl State {
                 self.pointer = (x, y).into();
                 let focus = self
                     .window_under(self.pointer)
+                    .filter(|&(id, _)| self.shell.modal_child(id).is_none())
                     .and_then(|(_, surface)| surface);
                 pointer.motion(
                     self,
@@ -276,15 +277,23 @@ impl State {
             PointerAction::Press(button) | PointerAction::Release(button) => {
                 let pressed = matches!(action, PointerAction::Press(_));
                 let button_under = self.titlebar_button_under(self.pointer);
+                let under = self.window_under(self.pointer).map(|(id, _)| id);
+                // Everything a blocked window would react to goes to its
+                // dialog instead, by way of the focus.
+                let blocked = under.is_some_and(|id| self.shell.modal_child(id).is_some());
                 if pressed {
-                    if let Some((id, _)) = self.window_under(self.pointer) {
+                    if let Some(id) = under {
                         self.focus(Some(id));
                     }
-                    self.pressed_button = button_under;
+                    self.pressed_button = button_under.filter(|_| !blocked);
                 } else if let Some(pressed) = self.pressed_button.take()
                     && button_under == Some(pressed)
                 {
                     self.activate_button(pressed.0, pressed.1);
+                }
+                if blocked {
+                    pointer.frame(self);
+                    return;
                 }
                 pointer.button(
                     self,
