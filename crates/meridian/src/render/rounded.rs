@@ -1,0 +1,456 @@
+//! Shapes with rounded corners: client surfaces cut to a window's corners,
+//! and rectangles of one color, both smooth at the edge.
+
+use glam::{Affine2, Mat3, Vec2};
+use smithay::{
+    backend::renderer::{
+        Texture,
+        element::{
+            Element, Id, Kind, RenderElement, UnderlyingStorage,
+            surface::{WaylandSurfaceRenderElement, WaylandSurfaceTexture},
+        },
+        gles::{
+            GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, Uniform,
+            UniformName, UniformType, UniformValue,
+        },
+        utils::{CommitCounter, DamageSet, OpaqueRegions},
+    },
+    utils::{Buffer, Logical, Physical, Rectangle, Scale, Size, Transform, user_data::UserDataMap},
+};
+
+const COVERAGE: &str = include_str!("shaders/coverage.glsl");
+
+/// The programs the elements here draw with, compiled once per renderer.
+#[derive(Debug, Clone)]
+pub struct Shaders {
+    texture: GlesTexProgram,
+    rect: GlesPixelProgram,
+}
+
+impl Shaders {
+    /// # Errors
+    /// When the GPU driver refuses a shader.
+    pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
+        let with_coverage = |source: &str| source.replace("//_COVERAGE_", COVERAGE);
+        let shape = [
+            UniformName::new("shape_size", UniformType::_2f),
+            UniformName::new("radii", UniformType::_4f),
+        ];
+        let texture = renderer.compile_custom_texture_shader(
+            with_coverage(include_str!("shaders/rounded_texture.frag")),
+            &[
+                UniformName::new("to_shape", UniformType::Matrix3x3),
+                shape[0].clone(),
+                shape[1].clone(),
+            ],
+        )?;
+        let rect = renderer.compile_custom_pixel_shader(
+            with_coverage(include_str!("shaders/rounded_rect.frag")),
+            &[
+                UniformName::new("color", UniformType::_4f),
+                shape[0].clone(),
+                shape[1].clone(),
+            ],
+        )?;
+        Ok(Self { texture, rect })
+    }
+}
+
+/// How far each corner is rounded.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Radii {
+    pub top_left: f64,
+    pub top_right: f64,
+    pub bottom_right: f64,
+    pub bottom_left: f64,
+}
+
+impl Radii {
+    pub fn all(radius: f64) -> Self {
+        Self {
+            top_left: radius,
+            top_right: radius,
+            bottom_right: radius,
+            bottom_left: radius,
+        }
+    }
+
+    pub fn bottom(radius: f64) -> Self {
+        Self {
+            bottom_right: radius,
+            bottom_left: radius,
+            ..Self::default()
+        }
+    }
+
+    pub fn scaled(self, scale: f64) -> Self {
+        Self {
+            top_left: self.top_left * scale,
+            top_right: self.top_right * scale,
+            bottom_right: self.bottom_right * scale,
+            bottom_left: self.bottom_left * scale,
+        }
+    }
+
+    fn is_square(&self) -> bool {
+        self.largest() <= 0.0
+    }
+
+    fn largest(&self) -> f64 {
+        self.top_left
+            .max(self.top_right)
+            .max(self.bottom_right)
+            .max(self.bottom_left)
+    }
+
+    fn uniform(&self) -> [f32; 4] {
+        [
+            self.top_left as f32,
+            self.top_right as f32,
+            self.bottom_right as f32,
+            self.bottom_left as f32,
+        ]
+    }
+
+    fn corners(&self, shape: Rectangle<i32, Physical>) -> Vec<Rectangle<i32, Physical>> {
+        let (x, y, w, h) = (shape.loc.x, shape.loc.y, shape.size.w, shape.size.h);
+        let square = |radius: f64, left: bool, top: bool| {
+            let side = radius.ceil() as i32;
+            (side > 0).then(|| {
+                Rectangle::new(
+                    (
+                        if left { x } else { x + w - side },
+                        if top { y } else { y + h - side },
+                    )
+                        .into(),
+                    (side, side).into(),
+                )
+            })
+        };
+        [
+            square(self.top_left, true, true),
+            square(self.top_right, false, true),
+            square(self.bottom_right, false, false),
+            square(self.bottom_left, true, false),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+/// A client surface drawn only inside a rounded shape.
+#[derive(Debug)]
+pub struct RoundedSurface {
+    inner: WaylandSurfaceRenderElement<GlesRenderer>,
+    program: GlesTexProgram,
+    shape: Rectangle<f64, Physical>,
+    radii: Radii,
+}
+
+impl RoundedSurface {
+    pub fn new(
+        inner: WaylandSurfaceRenderElement<GlesRenderer>,
+        shaders: &Shaders,
+        shape: Rectangle<f64, Physical>,
+        radii: Radii,
+    ) -> Self {
+        Self {
+            inner,
+            program: shaders.texture.clone(),
+            shape,
+            radii,
+        }
+    }
+
+    fn rounded(&self) -> bool {
+        !self.radii.is_square()
+    }
+}
+
+impl Element for RoundedSurface {
+    fn id(&self) -> &Id {
+        self.inner.id()
+    }
+
+    fn current_commit(&self) -> CommitCounter {
+        self.inner.current_commit()
+    }
+
+    fn src(&self) -> Rectangle<f64, Buffer> {
+        self.inner.src()
+    }
+
+    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
+        self.inner.geometry(scale)
+    }
+
+    fn transform(&self) -> Transform {
+        self.inner.transform()
+    }
+
+    fn damage_since(
+        &self,
+        scale: Scale<f64>,
+        commit: Option<CommitCounter>,
+    ) -> DamageSet<i32, Physical> {
+        self.inner.damage_since(scale, commit)
+    }
+
+    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        let regions = self.inner.opaque_regions(scale);
+        if !self.rounded() {
+            return regions;
+        }
+        let origin = self.geometry(scale).loc;
+        let mut shape = self.shape.to_i32_round();
+        shape.loc -= origin;
+        Rectangle::subtract_rects_many(regions, self.radii.corners(shape))
+            .into_iter()
+            .collect()
+    }
+
+    fn alpha(&self) -> f32 {
+        self.inner.alpha()
+    }
+
+    fn kind(&self) -> Kind {
+        self.inner.kind()
+    }
+}
+
+impl RenderElement<GlesRenderer> for RoundedSurface {
+    fn draw(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        src: Rectangle<f64, Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&UserDataMap>,
+    ) -> Result<(), GlesError> {
+        let WaylandSurfaceTexture::Texture(texture) = self.inner.texture() else {
+            return self
+                .inner
+                .draw(frame, src, dst, damage, opaque_regions, cache);
+        };
+        if !self.rounded() {
+            return self
+                .inner
+                .draw(frame, src, dst, damage, opaque_regions, cache);
+        }
+        let to_shape = texture_to_shape(src, dst, texture.size(), self.transform(), self.shape);
+        frame.override_default_tex_program(
+            self.program.clone(),
+            vec![
+                Uniform::new(
+                    "to_shape",
+                    UniformValue::Matrix3x3 {
+                        matrices: vec![to_shape.to_cols_array()],
+                        transpose: false,
+                    },
+                ),
+                Uniform::new(
+                    "shape_size",
+                    (self.shape.size.w as f32, self.shape.size.h as f32),
+                ),
+                Uniform::new("radii", self.radii.uniform()),
+            ],
+        );
+        let drawn = self
+            .inner
+            .draw(frame, src, dst, damage, opaque_regions, cache);
+        frame.clear_tex_program_override();
+        drawn
+    }
+
+    fn underlying_storage(&self, renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+        // Scanned out directly, the corners would not be cut.
+        if self.rounded() {
+            None
+        } else {
+            self.inner.underlying_storage(renderer)
+        }
+    }
+}
+
+fn texture_to_shape(
+    src: Rectangle<f64, Buffer>,
+    dst: Rectangle<i32, Physical>,
+    texture: Size<i32, Buffer>,
+    transform: Transform,
+    shape: Rectangle<f64, Physical>,
+) -> Mat3 {
+    let turned = transform.transform_size(src.size);
+    let (w, h) = (turned.w as f32, turned.h as f32);
+    let to_texture = Affine2::from_scale(Vec2::new(1.0 / texture.w as f32, 1.0 / texture.h as f32))
+        * Affine2::from_translation(Vec2::new(src.loc.x as f32, src.loc.y as f32))
+        * Affine2::from_translation(match transform {
+            Transform::Normal | Transform::Flipped90 => Vec2::ZERO,
+            Transform::_90 => Vec2::new(0.0, w),
+            Transform::_180 => Vec2::new(w, h),
+            Transform::_270 => Vec2::new(h, 0.0),
+            Transform::Flipped => Vec2::new(w, 0.0),
+            Transform::Flipped180 => Vec2::new(0.0, h),
+            Transform::Flipped270 => Vec2::new(h, w),
+        })
+        * transform.matrix()
+        * Affine2::from_scale(Vec2::new(w / dst.size.w as f32, h / dst.size.h as f32));
+    let offset = Vec2::new(
+        (f64::from(dst.loc.x) - shape.loc.x) as f32,
+        (f64::from(dst.loc.y) - shape.loc.y) as f32,
+    );
+    Mat3::from(Affine2::from_translation(offset) * to_texture.inverse())
+}
+
+/// A rectangle of one color, with rounded corners.
+#[derive(Debug, Clone)]
+pub struct RoundedRect {
+    id: Id,
+    program: GlesPixelProgram,
+    area: Rectangle<f64, Logical>,
+    color: [f32; 4],
+    radii: Radii,
+    alpha: f32,
+}
+
+impl RoundedRect {
+    /// The id is the caller's, kept from frame to frame so that only what
+    /// changes is drawn again.
+    pub fn new(
+        id: Id,
+        shaders: &Shaders,
+        area: Rectangle<f64, Logical>,
+        color: [f32; 4],
+        radii: Radii,
+        alpha: f32,
+    ) -> Self {
+        Self {
+            id,
+            program: shaders.rect.clone(),
+            area,
+            color,
+            radii,
+            alpha,
+        }
+    }
+}
+
+impl Element for RoundedRect {
+    fn id(&self) -> &Id {
+        &self.id
+    }
+
+    fn current_commit(&self) -> CommitCounter {
+        CommitCounter::default()
+    }
+
+    fn src(&self) -> Rectangle<f64, Buffer> {
+        Rectangle::from_size((1.0, 1.0).into())
+    }
+
+    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
+        self.area.to_physical_precise_round(scale)
+    }
+
+    fn alpha(&self) -> f32 {
+        self.alpha
+    }
+
+    fn kind(&self) -> Kind {
+        Kind::Unspecified
+    }
+}
+
+impl RenderElement<GlesRenderer> for RoundedRect {
+    fn draw(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        src: Rectangle<f64, Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        _opaque_regions: &[Rectangle<i32, Physical>],
+        _cache: Option<&UserDataMap>,
+    ) -> Result<(), GlesError> {
+        let scale = f64::from(dst.size.w) / self.area.size.w.max(1.0);
+        frame.render_pixel_shader_to(
+            &self.program,
+            src,
+            dst,
+            Size::from((1, 1)),
+            Some(damage),
+            self.alpha,
+            &[
+                Uniform::new("color", self.color),
+                Uniform::new("shape_size", (dst.size.w as f32, dst.size.h as f32)),
+                Uniform::new("radii", self.radii.scaled(scale).uniform()),
+            ],
+        )
+    }
+
+    fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shape_point(matrix: Mat3, u: f32, v: f32) -> (f32, f32) {
+        let point = matrix * glam::Vec3::new(u, v, 1.0);
+        (point.x, point.y)
+    }
+
+    #[test]
+    fn texture_corners_land_on_the_drawn_box() {
+        let matrix = texture_to_shape(
+            Rectangle::from_size((100.0, 50.0).into()),
+            Rectangle::new((10, 20).into(), (200, 100).into()),
+            (100, 50).into(),
+            Transform::Normal,
+            Rectangle::new((10.0, 20.0).into(), (200.0, 100.0).into()),
+        );
+        assert_eq!(shape_point(matrix, 0.0, 0.0), (0.0, 0.0));
+        assert_eq!(shape_point(matrix, 1.0, 1.0), (200.0, 100.0));
+    }
+
+    #[test]
+    fn a_cropped_texture_is_placed_by_what_shows() {
+        // The right half of the texture, drawn 30 pixels into the shape.
+        let matrix = texture_to_shape(
+            Rectangle::new((50.0, 0.0).into(), (50.0, 50.0).into()),
+            Rectangle::new((30, 0).into(), (50, 50).into()),
+            (100, 50).into(),
+            Transform::Normal,
+            Rectangle::from_size((80.0, 50.0).into()),
+        );
+        assert_eq!(shape_point(matrix, 0.5, 0.0), (30.0, 0.0));
+        assert_eq!(shape_point(matrix, 1.0, 1.0), (80.0, 50.0));
+    }
+
+    #[test]
+    fn a_flipped_texture_maps_its_left_edge_to_the_right() {
+        let matrix = texture_to_shape(
+            Rectangle::from_size((100.0, 50.0).into()),
+            Rectangle::from_size((100, 50).into()),
+            (100, 50).into(),
+            Transform::Flipped,
+            Rectangle::from_size((100.0, 50.0).into()),
+        );
+        assert_eq!(shape_point(matrix, 0.0, 0.0), (100.0, 0.0));
+        assert_eq!(shape_point(matrix, 1.0, 1.0), (0.0, 50.0));
+    }
+
+    #[test]
+    fn only_rounded_corners_are_cut_from_what_is_opaque() {
+        let corners = Radii::bottom(15.0).corners(Rectangle::from_size((100, 80).into()));
+        assert_eq!(
+            corners,
+            [
+                Rectangle::new((85, 65).into(), (15, 15).into()),
+                Rectangle::new((0, 65).into(), (15, 15).into()),
+            ]
+        );
+    }
+}

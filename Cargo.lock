@@ -696,6 +696,7 @@ dependencies = [
  "anyhow",
  "cairo-rs",
  "clap",
+ "glam",
  "pangocairo",
  "png",
  "serde",

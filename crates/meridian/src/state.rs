@@ -96,6 +96,17 @@ impl Shell {
         self.windows.iter_mut().find(|window| window.id == id)
     }
 
+    /// The mapped modal dialog blocking a window, if any.
+    pub fn modal_child(&self, id: WindowId) -> Option<WindowId> {
+        let parent = self.window(id)?.wl_surface();
+        self.windows
+            .iter()
+            .find(|window| {
+                window.mapped && window.modal() && window.parent().as_ref() == Some(parent)
+            })
+            .map(|window| window.id)
+    }
+
     pub fn window_by_surface(
         &self,
         surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,

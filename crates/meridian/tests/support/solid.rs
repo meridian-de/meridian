@@ -10,12 +10,16 @@ use std::{
 use wayland_client::{
     Connection, Dispatch, QueueHandle,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    protocol::{wl_buffer, wl_compositor, wl_region, wl_registry, wl_shm, wl_shm_pool, wl_surface},
 };
 use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
+    dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1},
     shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
 };
+
+/// Clients drawing their own frame round it this much, as libadwaita does.
+const RADIUS: i32 = 15;
 
 /// How the window is framed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +28,17 @@ pub enum Decorations {
     Server,
     /// Draws no frame and asks for none.
     Client,
+    /// Draws no frame, and leaves its corners clear the way a toolkit
+    /// rounding them does.
+    Rounded,
+}
+
+/// A second window the client opens once its first is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Child {
+    Plain,
+    /// A dialog its parent cannot be used past.
+    Modal,
 }
 
 #[derive(Debug, Clone)]
@@ -38,8 +53,7 @@ pub struct Solid {
     /// Clear space around the window, outside its geometry, the way toolkits
     /// leave room for shadows.
     pub margin: i32,
-    /// Also opens a child window, once the parent is drawn.
-    pub child: bool,
+    pub child: Option<Child>,
 }
 
 impl Solid {
@@ -51,7 +65,7 @@ impl Solid {
             size: (400, 300),
             decorations: Decorations::Server,
             margin: 0,
-            child: false,
+            child: None,
         }
     }
 
@@ -71,7 +85,12 @@ impl Solid {
     }
 
     pub fn with_child(mut self) -> Self {
-        self.child = true;
+        self.child = Some(Child::Plain);
+        self
+    }
+
+    pub fn with_modal_child(mut self) -> Self {
+        self.child = Some(Child::Modal);
         self
     }
 
@@ -136,6 +155,7 @@ struct Client {
     shm: wl_shm::WlShm,
     wm_base: xdg_wm_base::XdgWmBase,
     decorations: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+    dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     windows: Vec<Window>,
 }
 
@@ -152,12 +172,13 @@ fn client(options: Solid, stream: UnixStream) {
         shm: globals.bind(&handle, 1..=1, ()).expect("wl_shm"),
         wm_base: globals.bind(&handle, 1..=6, ()).expect("xdg_wm_base"),
         decorations: globals.bind(&handle, 1..=1, ()).ok(),
+        dialogs: globals.bind(&handle, 1..=1, ()).ok(),
         windows: Vec::new(),
         options,
     };
     client.open(&handle, None);
     while client.windows.iter().any(|window| !window.closed) {
-        if client.options.child && client.windows.len() == 1 && client.windows[0].drawn {
+        if client.options.child.is_some() && client.windows.len() == 1 && client.windows[0].drawn {
             let parent = client.windows[0].toplevel.clone();
             client.open(&handle, Some(&parent));
         }
@@ -182,6 +203,10 @@ impl Client {
             self.options.title.clone()
         });
         toplevel.set_parent(parent);
+        if child && self.options.child == Some(Child::Modal) {
+            let dialogs = self.dialogs.as_ref().expect("xdg_wm_dialog_v1");
+            dialogs.get_xdg_dialog(&toplevel, handle, ()).set_modal();
+        }
         if self.options.decorations == Decorations::Server
             && let Some(manager) = &self.decorations
         {
@@ -203,6 +228,7 @@ impl Client {
 
     fn draw(&mut self, index: usize, handle: &QueueHandle<Self>) {
         let margin = self.options.margin;
+        let rounded = self.options.decorations == Decorations::Rounded;
         let window = &mut self.windows[index];
         let (width, height) = match window.configured {
             Some((width, height)) if width > 0 && height > 0 => (width, height),
@@ -213,8 +239,11 @@ impl Client {
         let mut pixels = Vec::with_capacity((stride * buffer_height) as usize);
         for y in 0..buffer_height {
             for x in 0..buffer_width {
-                let inside =
-                    x >= margin && y >= margin && x < margin + width && y < margin + height;
+                let inside = x >= margin
+                    && y >= margin
+                    && x < margin + width
+                    && y < margin + height
+                    && !(rounded && outside_corner(x - margin, y - margin, width, height));
                 let pixel = if inside {
                     0xFF00_0000 | window.color
                 } else {
@@ -241,6 +270,22 @@ impl Client {
         window
             .xdg
             .set_window_geometry(margin, margin, width, height);
+        // What the compositor tells a rounded client-side window by.
+        let opaque = self.compositor.create_region(handle, ());
+        opaque.add(margin, margin, width, height);
+        if rounded {
+            let (right, bottom) = (margin + width - RADIUS, margin + height - RADIUS);
+            for (x, y) in [
+                (margin, margin),
+                (right, margin),
+                (margin, bottom),
+                (right, bottom),
+            ] {
+                opaque.subtract(x, y, RADIUS, RADIUS);
+            }
+        }
+        window.surface.set_opaque_region(Some(&opaque));
+        opaque.destroy();
         window.surface.attach(Some(&buffer), 0, 0);
         window
             .surface
@@ -248,6 +293,12 @@ impl Client {
         window.surface.commit();
         window.drawn = true;
     }
+}
+
+fn outside_corner(x: i32, y: i32, width: i32, height: i32) -> bool {
+    let dx = (RADIUS - x).max(x - (width - 1 - RADIUS)).max(0);
+    let dy = (RADIUS - y).max(y - (height - 1 - RADIUS)).max(0);
+    dx > 0 && dy > 0 && dx * dx + dy * dy > RADIUS * RADIUS
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
@@ -346,6 +397,9 @@ ignore_events!(
     wl_surface::WlSurface,
     wl_shm::WlShm,
     wl_shm_pool::WlShmPool,
+    wl_region::WlRegion,
+    xdg_wm_dialog_v1::XdgWmDialogV1,
+    xdg_dialog_v1::XdgDialogV1,
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
 );

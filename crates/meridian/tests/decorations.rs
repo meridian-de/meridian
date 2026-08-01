@@ -1,0 +1,112 @@
+mod support;
+
+use meridian::control::{Image, Switch, WindowInfo};
+
+use support::{
+    BACKGROUND, Decorations, RED, Session, Solid, assert_color, close_to, solid::Running,
+};
+
+const TITLEBAR: i32 = 46;
+
+fn light(color: [u8; 3]) -> bool {
+    color.iter().all(|&channel| channel >= 230)
+}
+
+fn darker(color: [u8; 3], than: [u8; 3]) -> bool {
+    color
+        .iter()
+        .zip(than)
+        .all(|(&color, than)| than >= color + 12)
+}
+
+fn open(session: &Session, decorations: Decorations) -> (Running, WindowInfo) {
+    session.open_window(
+        Solid::new("solid", 0xFF0000)
+            .decorations(decorations)
+            .size(300, 200),
+    )
+}
+
+fn at(image: &Image, window: &WindowInfo, dx: i32, dy: i32) -> [u8; 3] {
+    let x = window.x + if dx >= 0 { dx } else { window.width + dx };
+    let y = window.y + if dy >= 0 { dy } else { window.height + dy };
+    image.pixel(x, y)
+}
+
+#[test]
+fn a_server_side_frame_puts_a_titlebar_over_the_content() {
+    let session = Session::start();
+    let (_client, window) = open(&session, Decorations::Server);
+    assert_eq!(window.height, 200 + TITLEBAR);
+    let image = session.screenshot();
+    assert!(light(at(&image, &window, window.width / 2, 4)));
+    assert!(close_to(
+        at(&image, &window, window.width / 2, TITLEBAR + 2),
+        RED
+    ));
+}
+
+#[test]
+fn a_server_side_frame_is_round_at_all_four_corners() {
+    let session = Session::start();
+    let (_client, window) = open(&session, Decorations::Server);
+    let image = session.screenshot();
+    for (dx, dy) in [(1, 1), (-2, 1)] {
+        let corner = at(&image, &window, dx, dy);
+        assert!(!light(corner), "{corner:02x?} at ({dx}, {dy})");
+    }
+    for (dx, dy) in [(1, -2), (-2, -2)] {
+        let corner = at(&image, &window, dx, dy);
+        assert!(!close_to(corner, RED), "{corner:02x?} at ({dx}, {dy})");
+    }
+    assert!(close_to(at(&image, &window, 15, -15), RED));
+}
+
+#[test]
+fn a_server_side_frame_casts_a_shadow() {
+    let session = Session::start();
+    let (_client, window) = open(&session, Decorations::Server);
+    let below = session
+        .screenshot()
+        .pixel(window.x + window.width / 2, window.y + window.height + 3);
+    assert!(darker(below, BACKGROUND), "{below:02x?}");
+}
+
+#[test]
+fn a_maximized_frame_is_square() {
+    let session = Session::start();
+    let (_client, window) = open(&session, Decorations::Server);
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    let (width, height) = session.size;
+    let image = session.screenshot();
+    assert!(light(image.pixel(0, 0)));
+    assert!(light(image.pixel(width - 1, 0)));
+    assert_color(&image, (0, height - 1), RED);
+    assert_color(&image, (width - 1, height - 1), RED);
+}
+
+#[test]
+fn a_client_side_window_is_drawn_as_it_is() {
+    let session = Session::start();
+    let (_client, window) = open(&session, Decorations::Client);
+    assert_eq!((window.width, window.height), (300, 200));
+    let image = session.screenshot();
+    for (dx, dy) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
+        assert!(close_to(at(&image, &window, dx, dy), RED), "({dx}, {dy})");
+    }
+}
+
+#[test]
+fn a_rounded_client_side_window_keeps_its_clear_corners() {
+    let session = Session::start();
+    let (_client, window) = open(&session, Decorations::Rounded);
+    let image = session.screenshot();
+    for (dx, dy) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
+        assert!(
+            close_to(at(&image, &window, dx, dy), BACKGROUND),
+            "({dx}, {dy})"
+        );
+    }
+    assert!(close_to(at(&image, &window, window.width / 2, 1), RED));
+}

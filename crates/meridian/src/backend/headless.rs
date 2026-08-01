@@ -19,7 +19,7 @@ use tracing::info;
 
 use crate::{
     control::{Image, Reply, Response},
-    render,
+    render::{self, Assets},
     state::Shell,
 };
 
@@ -28,6 +28,7 @@ const REFRESH_MILLIHERTZ: i32 = 60_000;
 
 pub struct Headless {
     renderer: GlesRenderer,
+    assets: Assets,
     outputs: Vec<Screen>,
     made: u32,
 }
@@ -57,9 +58,10 @@ impl Headless {
         let display = unsafe { EGLDisplay::new(device) }.context("opening the EGL display")?;
         let context = EGLContext::new(&display).context("creating an EGL context")?;
         // SAFETY: the context was made for this renderer alone.
-        let renderer =
+        let mut renderer =
             unsafe { GlesRenderer::new(context) }.context("starting the GLES renderer")?;
         Ok(Self {
+            assets: Assets::new(&mut renderer)?,
             renderer,
             outputs: Vec::new(),
             made: 0,
@@ -118,12 +120,8 @@ impl Headless {
     /// waiting for a frame.
     pub fn render(&mut self, shell: &mut Shell) {
         for screen in &mut self.outputs {
-            let elements = render::output_elements(
-                &mut self.renderer,
-                &screen.output,
-                &mut shell.windows,
-                &shell.look,
-            );
+            let elements =
+                render::output_elements(&mut self.renderer, &self.assets, &screen.output, shell);
             let age = usize::from(screen.drawn);
             let Ok(mut framebuffer) = self.renderer.bind(&mut screen.target) else {
                 continue;

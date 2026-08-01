@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use smithay::{
+    backend::renderer::element::Id,
     desktop::Window as SurfaceWindow,
     output::Output,
     reexports::{
@@ -12,12 +13,17 @@ use smithay::{
     },
     utils::{Logical, Point, Rectangle, Size},
     wayland::{
-        compositor::with_states,
-        shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
+        compositor::{SurfaceAttributes, with_states},
+        shell::xdg::{
+            SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData, dialog::ToplevelDialogHint,
+        },
     },
 };
 
-use crate::titlebar::{self, Titlebar};
+use crate::{
+    render::shadow::SliceIds,
+    titlebar::{self, Titlebar},
+};
 
 /// Frames are rounded to what libadwaita windows use.
 pub const CORNER_RADIUS: i32 = 15;
@@ -58,6 +64,24 @@ pub struct Window {
     /// The output a maximized or fullscreen window fills.
     pub filling: Option<Output>,
     pub titlebar: Titlebar,
+    pub ids: ElementIds,
+}
+
+/// What the parts Meridian draws around a window are known by from frame to
+/// frame, so that only what changes is drawn again.
+#[derive(Debug)]
+pub struct ElementIds {
+    pub shadow: SliceIds,
+    pub dim: Id,
+}
+
+impl Default for ElementIds {
+    fn default() -> Self {
+        Self {
+            shadow: std::array::from_fn(|_| Id::new()),
+            dim: Id::new(),
+        }
+    }
 }
 
 impl Window {
@@ -74,6 +98,7 @@ impl Window {
             restore: None,
             filling: None,
             titlebar: Titlebar::default(),
+            ids: ElementIds::default(),
         }
     }
 
@@ -156,6 +181,29 @@ impl Window {
 
     pub fn parent(&self) -> Option<WlSurface> {
         self.toplevel().parent()
+    }
+
+    /// A dialog its parent cannot be used past.
+    pub fn modal(&self) -> bool {
+        self.role_attribute(|data| Some(data.dialog_hint)) == Some(ToplevelDialogHint::Modal)
+    }
+
+    /// Whether a client drawing its own frame rounds its corners: they are
+    /// left out of what it says is opaque, while its middle is not.
+    pub fn client_rounded(&self) -> bool {
+        let geometry = self.surface.geometry();
+        with_states(self.wl_surface(), |states| {
+            let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+            let Some(opaque) = &attributes.current().opaque_region else {
+                return false;
+            };
+            let (x, y) = (geometry.loc.x, geometry.loc.y);
+            let (right, bottom) = (x + geometry.size.w - 1, y + geometry.size.h - 1);
+            opaque.contains((x + geometry.size.w / 2, y + geometry.size.h / 2))
+                && ![(x, y), (right, y), (x, bottom), (right, bottom)]
+                    .into_iter()
+                    .any(|corner| opaque.contains(corner))
+        })
     }
 
     /// A size for the client's surface, held within what it asked for and
