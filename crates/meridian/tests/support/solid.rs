@@ -54,6 +54,8 @@ pub struct Solid {
     /// leave room for shadows.
     pub margin: i32,
     pub child: Option<Child>,
+    /// The smallest it lets itself be made.
+    pub min_size: Option<(i32, i32)>,
 }
 
 impl Solid {
@@ -66,6 +68,7 @@ impl Solid {
             decorations: Decorations::Server,
             margin: 0,
             child: None,
+            min_size: None,
         }
     }
 
@@ -86,6 +89,11 @@ impl Solid {
 
     pub fn with_child(mut self) -> Self {
         self.child = Some(Child::Plain);
+        self
+    }
+
+    pub fn min_size(mut self, width: i32, height: i32) -> Self {
+        self.min_size = Some((width, height));
         self
     }
 
@@ -205,6 +213,9 @@ impl Client {
             self.options.title.clone()
         });
         toplevel.set_parent(parent);
+        if let Some((width, height)) = self.options.min_size.filter(|_| !child) {
+            toplevel.set_min_size(width, height);
+        }
         let dialog = (child && self.options.child == Some(Child::Modal)).then(|| {
             let dialogs = self.dialogs.as_ref().expect("xdg_wm_dialog_v1");
             let dialog = dialogs.get_xdg_dialog(&toplevel, handle, ());

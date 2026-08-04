@@ -55,6 +55,8 @@ pub struct State {
     pub pointer: Point<f64, Logical>,
     /// The titlebar button the pointer went down on.
     pub pressed_button: Option<(WindowId, WindowButton)>,
+    /// The titlebar last clicked, and when, for telling a double click.
+    pub last_titlebar_click: Option<(WindowId, Instant)>,
     pub socket_name: Option<OsString>,
     pub control: Option<ControlSocket>,
     pub waits: Waits,
@@ -242,6 +244,7 @@ impl State {
             },
             pointer: Point::default(),
             pressed_button: None,
+            last_titlebar_click: None,
             socket_name,
             control: None,
             waits: Waits::default(),

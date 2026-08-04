@@ -1,0 +1,217 @@
+mod support;
+
+use meridian::{
+    config::{ButtonLayout, WindowButton},
+    control::{Switch, WindowInfo},
+};
+
+use support::{BLUE, Session, Solid, assert_color, frame, solid::Running};
+
+const TITLEBAR: i32 = 46;
+
+fn open(session: &Session, solid: Solid) -> (Running, WindowInfo) {
+    let (client, window) = session.open_window(solid);
+    session.move_window(window.id, 200, 150);
+    session.settle();
+    (client, session.window(window.id))
+}
+
+fn red(app_id: &str) -> Solid {
+    Solid::new(app_id, 0xFF0000).size(300, 200)
+}
+
+#[test]
+fn dragging_the_titlebar_moves_the_window() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, width, height) = frame(&window);
+    session.drag((x + 100, y + 20), (x + 220, y + 80));
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x + 120, y + 60, width, height)
+    );
+}
+
+#[test]
+fn dragging_inside_the_content_leaves_the_window_where_it_is() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, _, _) = frame(&window);
+    session.drag((x + 100, y + 120), (x + 300, y + 300));
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), frame(&window));
+}
+
+#[test]
+fn dragging_the_bottom_right_corner_resizes() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, width, height) = frame(&window);
+    session.drag(
+        (x + width + 3, y + height + 3),
+        (x + width + 63, y + height + 43),
+    );
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x, y, width + 60, height + 40)
+    );
+}
+
+#[test]
+fn dragging_the_top_left_corner_keeps_the_opposite_edges() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, width, height) = frame(&window);
+    session.drag((x - 3, y - 3), (x - 83, y - 43));
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x - 80, y - 40, width + 80, height + 40)
+    );
+}
+
+#[test]
+fn the_edges_of_a_maximized_window_do_not_resize() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    let (width, height) = session.size;
+    session.drag((width - 1, height / 2), (width - 200, height / 2));
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), (0, 0, width, height));
+}
+
+#[test]
+fn an_edge_over_another_window_belongs_to_the_window_on_top() {
+    let session = Session::start();
+    let (_lower_client, lower) = open(&session, Solid::new("lower", 0x0000FF).size(300, 200));
+    session.move_window(lower.id, 100, 100);
+    let (_upper_client, upper) = open(&session, red("upper"));
+    session.move_window(upper.id, 300, 200);
+    session.settle();
+    let (lower, upper) = (session.window(lower.id), session.window(upper.id));
+    let (x, y, width, height) = frame(&upper);
+    // Just left of the upper window, over the lower one's content.
+    session.drag((x - 3, y + 100), (x - 53, y + 100));
+    session.settle();
+    assert_eq!(
+        frame(&session.window(upper.id)),
+        (x - 50, y, width + 50, height)
+    );
+    assert_eq!(frame(&session.window(lower.id)), frame(&lower));
+}
+
+#[test]
+fn a_window_is_not_shrunk_below_the_size_it_allows() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid").size(400, 300).min_size(360, 200));
+    let (x, y, width, height) = frame(&window);
+    session.drag((x + width + 3, y + height + 3), (x - 400, y - 300));
+    session.settle();
+    let after = session.window(window.id);
+    assert_eq!((after.x, after.y), (x, y));
+    assert_eq!((after.width, after.height), (360, 200 + TITLEBAR));
+}
+
+#[test]
+fn clicking_a_window_raises_and_focuses_it() {
+    let session = Session::start();
+    let (_lower_client, lower) = open(&session, Solid::new("lower", 0x0000FF).size(300, 200));
+    let (_upper_client, upper) = open(&session, red("upper"));
+    session.move_window(upper.id, 260, 210);
+    session.settle();
+    let upper = session.window(upper.id);
+    assert!(upper.focused);
+    // The lower window's top left shows past the upper one.
+    session.click(lower.x + 20, lower.y + 60);
+    session.settle();
+    assert!(session.window(lower.id).focused);
+    assert_color(&session.screenshot(), (upper.x + 20, upper.y + 100), BLUE);
+}
+
+#[test]
+fn a_double_click_on_the_titlebar_maximizes_and_restores() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, _, _) = frame(&window);
+    session.click(x + 100, y + 20);
+    session.click(x + 100, y + 20);
+    session.settle();
+    assert!(session.window(window.id).maximized);
+    session.click(100, 20);
+    session.click(100, 20);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), frame(&window));
+}
+
+#[test]
+fn dragging_a_maximized_window_brings_it_back_under_the_pointer() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    session.drag((480, 20), (480, 300));
+    session.settle();
+    let dragged = session.window(window.id);
+    assert!(!dragged.maximized);
+    assert_eq!(
+        (dragged.width, dragged.height),
+        (window.width, window.height)
+    );
+    // Held where it was grabbed: halfway along, 20 pixels down.
+    assert_eq!((dragged.x, dragged.y), (480 - window.width / 2, 280));
+}
+
+fn button_slot(window: &WindowInfo, slot: i32) -> (i32, i32) {
+    (window.x + 6 + 17 + slot * 37, window.y + TITLEBAR / 2)
+}
+
+fn with_buttons_on_the_left() -> (Session, Running, WindowInfo) {
+    let session = Session::configured(|config| {
+        config.look.buttons = ButtonLayout {
+            left: vec![
+                WindowButton::Close,
+                WindowButton::Minimize,
+                WindowButton::Maximize,
+            ],
+            right: Vec::new(),
+        };
+    });
+    let (client, window) = session.open_window(red("solid"));
+    (session, client, window)
+}
+
+#[test]
+fn the_close_button_closes() {
+    let (session, _client, window) = with_buttons_on_the_left();
+    let (x, y) = button_slot(&window, 0);
+    session.click(x, y);
+    session.wait_count(0);
+}
+
+#[test]
+fn the_minimize_button_minimizes() {
+    let (session, _client, window) = with_buttons_on_the_left();
+    let (x, y) = button_slot(&window, 1);
+    session.click(x, y);
+    session.settle();
+    assert!(session.window(window.id).minimized);
+}
+
+#[test]
+fn the_maximize_button_maximizes_and_restores() {
+    let (session, _client, window) = with_buttons_on_the_left();
+    let (x, y) = button_slot(&window, 2);
+    session.click(x, y);
+    session.settle();
+    let maximized = session.window(window.id);
+    assert!(maximized.maximized);
+    // Maximized, the frame starts at the output's corner.
+    let (x, y) = button_slot(&maximized, 2);
+    session.click(x, y);
+    session.settle();
+    assert!(!session.window(window.id).maximized);
+}

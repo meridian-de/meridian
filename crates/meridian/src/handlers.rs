@@ -5,7 +5,10 @@ use smithay::{
     desktop::{PopupKind, find_popup_root_surface, get_popup_toplevel_coords},
     input::{Seat, SeatHandler, SeatState, dnd::DndGrabHandler, pointer::CursorImageStatus},
     reexports::{
-        wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+        wayland_protocols::xdg::{
+            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+            shell::server::xdg_toplevel::ResizeEdge,
+        },
         wayland_server::{
             Client, Resource,
             protocol::{
@@ -35,7 +38,10 @@ use smithay::{
     },
 };
 
-use crate::state::{ClientState, State};
+use crate::{
+    state::{ClientState, State},
+    window::WindowId,
+};
 
 impl CompositorHandler for State {
     fn compositor_state(&mut self) -> &mut CompositorState {
@@ -148,6 +154,24 @@ impl XdgShellHandler for State {
 
     fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
 
+    fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, serial: Serial) {
+        if let Some((id, button)) = self.requested_grab(&surface, serial) {
+            self.start_move(id, button, serial);
+        }
+    }
+
+    fn resize_request(
+        &mut self,
+        surface: ToplevelSurface,
+        _seat: WlSeat,
+        serial: Serial,
+        edges: ResizeEdge,
+    ) {
+        if let Some((id, button)) = self.requested_grab(&surface, serial) {
+            self.start_resize(id, edges.into(), button, serial);
+        }
+    }
+
     fn maximize_request(&mut self, surface: ToplevelSurface) {
         if let Some(id) = self
             .shell
@@ -235,6 +259,17 @@ impl XdgDecorationHandler for State {
 impl XdgDialogHandler for State {}
 
 impl State {
+    fn requested_grab(&self, surface: &ToplevelSurface, serial: Serial) -> Option<(WindowId, u32)> {
+        let pointer = self.seat.get_pointer()?;
+        if !pointer.has_grab(serial) {
+            return None;
+        }
+        let start = pointer.grab_start_data()?;
+        let (focus, _) = start.focus?;
+        let window = self.shell.window_by_surface(surface.wl_surface())?;
+        (focus.id().same_client_as(&window.wl_surface().id())).then_some((window.id, start.button))
+    }
+
     fn unconstrain_popup(&self, popup: &PopupSurface) {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
             return;

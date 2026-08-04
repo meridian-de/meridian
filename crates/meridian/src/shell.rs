@@ -145,12 +145,32 @@ impl State {
             toplevel.send_configure();
             return;
         }
+        self.keep_resize_anchor(id);
         let has_buffer = with_renderer_surface_state(root, |surface| surface.buffer().is_some())
             .unwrap_or(false);
         match (was_mapped, has_buffer) {
             (false, true) => self.map(id),
             (true, false) => self.unmap(id),
             _ => {}
+        }
+    }
+
+    fn keep_resize_anchor(&mut self, id: WindowId) {
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
+        };
+        let Some((edges, grabbed)) = window.resize_anchor else {
+            return;
+        };
+        window.location = edges.anchored(grabbed, window.frame().size);
+        let toplevel = window.toplevel();
+        let resizing = toplevel
+            .with_pending_state(|state| state.states.contains(XdgState::Resizing))
+            || toplevel.with_committed_state(|state| {
+                state.is_some_and(|state| state.states.contains(XdgState::Resizing))
+            });
+        if !resizing {
+            window.resize_anchor = None;
         }
     }
 
@@ -313,7 +333,7 @@ impl State {
         let narrowest = Titlebar::minimum_width(&self.shell.look);
         if let Some(window) = self.shell.window(id) {
             let size = window.bounded_size(
-                (size.w, size.h - window.titlebar_height()).into(),
+                (size.w, (size.h - window.titlebar_height()).max(1)).into(),
                 narrowest,
             );
             window

@@ -22,6 +22,7 @@ use smithay::{
 
 use crate::{
     animation::{Fade, Motion, Pose},
+    grabs::Edges,
     render::shadow::SliceIds,
     titlebar::{self, Titlebar},
 };
@@ -67,6 +68,9 @@ pub struct Window {
     pub titlebar: Titlebar,
     pub ids: ElementIds,
     pub motion: Option<Motion>,
+    /// While its frame is being resized from some edges: those, and the frame
+    /// when it began, whose opposite edges stay where they were.
+    pub resize_anchor: Option<(Edges, Rectangle<i32, Logical>)>,
     /// The shadow going over to the look of the window's new focus.
     pub refocus: Option<Fade>,
 }
@@ -105,6 +109,7 @@ impl Window {
             titlebar: Titlebar::default(),
             ids: ElementIds::default(),
             motion: None,
+            resize_anchor: None,
             refocus: None,
         }
     }

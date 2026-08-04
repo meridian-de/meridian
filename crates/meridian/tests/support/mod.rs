@@ -1,6 +1,6 @@
 //! Meridian started in-process for a test, and what tests ask of it.
 
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 pub mod solid;
 
@@ -142,6 +142,25 @@ impl Session {
         }));
         self.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
         self.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    }
+
+    /// Presses the left button at one point, and lets go at another.
+    pub fn drag(&self, (x, y): (i32, i32), (to_x, to_y): (i32, i32)) {
+        let to = |x: i32, y: i32| {
+            Request::Pointer(PointerAction::MoveTo {
+                x: f64::from(x),
+                y: f64::from(y),
+            })
+        };
+        self.request(to(x, y));
+        self.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+        self.request(to(i32::midpoint(x, to_x), i32::midpoint(y, to_y)));
+        self.request(to(to_x, to_y));
+        self.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    }
+
+    pub fn move_window(&self, id: WindowId, x: i32, y: i32) {
+        self.request(Request::Move { window: id, x, y });
     }
 
     pub fn focus(&self, id: WindowId) {

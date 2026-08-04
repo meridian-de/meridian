@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, InputTime},
-    input::pointer::{AxisFrame, ButtonEvent, MotionEvent},
+    input::pointer::AxisFrame,
     reexports::wayland_server::Resource,
-    utils::{Physical, Rectangle, SERIAL_COUNTER},
+    utils::{Physical, Rectangle},
 };
 
 use crate::{
@@ -262,69 +262,29 @@ impl State {
     }
 
     fn inject_pointer(&mut self, action: PointerAction) {
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let time = InputTime::now();
         match action {
-            PointerAction::MoveTo { x, y } => {
-                self.pointer = (x, y).into();
-                let focus = self
-                    .window_under(self.pointer)
-                    .filter(|&(id, _)| self.shell.modal_child(id).is_none())
-                    .and_then(|(_, surface)| surface);
-                pointer.motion(
-                    self,
-                    focus,
-                    &MotionEvent {
-                        location: self.pointer,
-                        serial: SERIAL_COUNTER.next_serial(),
-                        time,
-                    },
-                );
-            }
-            PointerAction::Press(button) | PointerAction::Release(button) => {
-                let pressed = matches!(action, PointerAction::Press(_));
-                let button_under = self.titlebar_button_under(self.pointer);
-                let under = self.window_under(self.pointer).map(|(id, _)| id);
-                // Everything a blocked window would react to goes to its
-                // dialog instead, by way of the focus.
-                let blocked = under.is_some_and(|id| self.shell.modal_child(id).is_some());
-                if pressed {
-                    if let Some(id) = under {
-                        self.focus(Some(id));
-                    }
-                    self.pressed_button = button_under.filter(|_| !blocked);
-                } else if let Some(pressed) = self.pressed_button.take()
-                    && button_under == Some(pressed)
-                {
-                    self.activate_button(pressed.0, pressed.1);
-                }
-                if blocked {
-                    pointer.frame(self);
-                    return;
-                }
-                pointer.button(
-                    self,
-                    &ButtonEvent {
-                        button,
-                        state: if pressed {
-                            ButtonState::Pressed
-                        } else {
-                            ButtonState::Released
-                        },
-                        serial: SERIAL_COUNTER.next_serial(),
-                        time,
-                    },
-                );
+            PointerAction::MoveTo { x, y } => self.pointer_moved((x, y).into(), time),
+            PointerAction::Press(button) => self.pointer_button(button, ButtonState::Pressed, time),
+            PointerAction::Release(button) => {
+                self.pointer_button(button, ButtonState::Released, time);
             }
             PointerAction::Scroll { dx, dy } => {
-                let frame = AxisFrame::new(time)
-                    .source(AxisSource::Wheel)
-                    .value(Axis::Horizontal, dx)
-                    .value(Axis::Vertical, dy);
-                pointer.axis(self, frame);
+                // A step of 1 is a wheel's detent, which clients hear as 120.
+                let frame = [(Axis::Horizontal, dx), (Axis::Vertical, dy)]
+                    .into_iter()
+                    .filter(|&(_, delta)| delta != 0.0)
+                    .fold(
+                        AxisFrame::new(time).source(AxisSource::Wheel),
+                        |frame, (axis, delta)| {
+                            frame
+                                .value(axis, delta)
+                                .v120(axis, (delta * 120.0).round() as i32)
+                        },
+                    );
+                self.pointer_scrolled(frame);
             }
         }
-        pointer.frame(self);
     }
 }
 

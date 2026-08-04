@@ -1,0 +1,264 @@
+//! What the pointer does: moving over windows, pressing on them, and taking
+//! hold of their frames and titlebars.
+
+use std::time::{Duration, Instant};
+
+use smithay::{
+    backend::input::{ButtonState, InputTime},
+    input::pointer::{AxisFrame, ButtonEvent, Focus, GrabStartData, MotionEvent},
+    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
+};
+
+use crate::{
+    grabs::{Edges, MoveGrab, ResizeGrab},
+    state::State,
+    window::{Window, WindowId},
+};
+
+pub const BTN_LEFT: u32 = 0x110;
+pub const BTN_MIDDLE: u32 = 0x112;
+const BORDER: i32 = 10;
+const CORNER: i32 = 24;
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// How far a window filling its output is dragged before it lets go.
+const UNFILL_DISTANCE: f64 = 8.0;
+
+impl State {
+    pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
+        self.pointer = location;
+        let focus = self
+            .window_under(location)
+            .filter(|&(id, _)| self.shell.modal_child(id).is_none())
+            .and_then(|(_, surface)| surface);
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        pointer.motion(
+            self,
+            focus,
+            &MotionEvent {
+                location,
+                serial: SERIAL_COUNTER.next_serial(),
+                time,
+            },
+        );
+        pointer.frame(self);
+    }
+
+    pub(crate) fn pointer_button(&mut self, button: u32, state: ButtonState, time: InputTime) {
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        let serial = SERIAL_COUNTER.next_serial();
+        let event = ButtonEvent {
+            button,
+            state,
+            serial,
+            time,
+        };
+        match state {
+            ButtonState::Pressed if !pointer.is_grabbed() => {
+                if self.press(button, serial) {
+                    // Taken by the compositor: the grab, if one began, still
+                    // counts the button as held.
+                    if pointer.is_grabbed() {
+                        pointer.button(self, &event);
+                    }
+                    pointer.frame(self);
+                    return;
+                }
+            }
+            ButtonState::Released => {
+                if let Some((id, pressed)) = self.pressed_button.take() {
+                    if self.titlebar_button_under(self.pointer) == Some((id, pressed)) {
+                        self.activate_button(id, pressed);
+                    }
+                    return;
+                }
+            }
+            ButtonState::Pressed => {}
+        }
+        pointer.button(self, &event);
+        pointer.frame(self);
+    }
+
+    pub(crate) fn pointer_scrolled(&mut self, frame: AxisFrame) {
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        pointer.axis(self, frame);
+        pointer.frame(self);
+    }
+
+    fn press(&mut self, button: u32, serial: Serial) -> bool {
+        let point = self.pointer;
+        if button == BTN_LEFT
+            && let Some((id, edges)) = self.resize_target_at(point)
+        {
+            self.focus(Some(id));
+            self.start_resize(id, edges, button, serial);
+            return true;
+        }
+        let Some((id, surface)) = self.window_under(point) else {
+            return false;
+        };
+        self.focus(Some(id));
+        if self.shell.modal_child(id).is_some() {
+            return true;
+        }
+        let super_held = self
+            .seat
+            .get_keyboard()
+            .is_some_and(|keyboard| keyboard.modifier_state().logo);
+        if super_held && (button == BTN_LEFT || button == BTN_MIDDLE) {
+            if button == BTN_LEFT {
+                self.start_move(id, button, serial);
+            } else if let Some(frame) = self.shell.window(id).map(Window::frame) {
+                self.start_resize(id, Edges::nearest(frame, point), button, serial);
+            }
+            return true;
+        }
+        if surface.is_some() {
+            return false;
+        }
+        // The titlebar.
+        if button != BTN_LEFT {
+            return true;
+        }
+        if let Some(pressed) = self.titlebar_button_under(point) {
+            self.pressed_button = Some(pressed);
+            return true;
+        }
+        let now = Instant::now();
+        match self.last_titlebar_click.take() {
+            Some((clicked, at)) if clicked == id && now.duration_since(at) <= DOUBLE_CLICK => {
+                let maximized = self.shell.window(id).is_some_and(Window::maximized);
+                self.set_maximized(id, !maximized);
+            }
+            _ => {
+                self.last_titlebar_click = Some((id, now));
+                self.start_move(id, button, serial);
+            }
+        }
+        true
+    }
+
+    fn resize_target_at(&self, point: Point<f64, Logical>) -> Option<(WindowId, Edges)> {
+        for window in self
+            .shell
+            .windows
+            .iter()
+            .rev()
+            .filter(|window| window.shown())
+        {
+            let frame = window.frame();
+            let outer = Rectangle::new(
+                frame.loc - Point::from((BORDER, BORDER)),
+                frame.size + (2 * BORDER, 2 * BORDER).into(),
+            );
+            if !outer.to_f64().contains(point) {
+                continue;
+            }
+            if frame.to_f64().contains(point)
+                || window.fills()
+                || self.shell.modal_child(window.id).is_some()
+            {
+                return None;
+            }
+            let (x, y) = (point.x, point.y);
+            let (left, top) = (f64::from(frame.loc.x), f64::from(frame.loc.y));
+            let (right, bottom) = (
+                left + f64::from(frame.size.w),
+                top + f64::from(frame.size.h),
+            );
+            let corner = f64::from(CORNER);
+            let edges = Edges {
+                left: x < left + corner,
+                right: x >= right - corner,
+                top: y < top + corner,
+                bottom: y >= bottom - corner,
+            };
+            return Some((window.id, edges));
+        }
+        None
+    }
+
+    fn grab_start(&self, button: u32) -> GrabStartData<State> {
+        GrabStartData {
+            focus: None,
+            button,
+            location: self.pointer,
+        }
+    }
+
+    pub(crate) fn start_move(&mut self, id: WindowId, button: u32, serial: Serial) {
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        let grab = MoveGrab {
+            start: self.grab_start(button),
+            window: id,
+            origin: window.location,
+            unfill: window.fills(),
+        };
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+
+    pub(crate) fn start_resize(&mut self, id: WindowId, edges: Edges, button: u32, serial: Serial) {
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
+        };
+        if window.fills() {
+            return;
+        }
+        let grabbed = window.frame();
+        window.resize_anchor = Some((edges, grabbed));
+        window
+            .toplevel()
+            .with_pending_state(|state| state.states.set(XdgState::Resizing));
+        let grab = ResizeGrab {
+            start: self.grab_start(button),
+            window: id,
+            edges,
+            grabbed,
+        };
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+
+    pub(crate) fn end_resize(&mut self, id: WindowId) {
+        if let Some(window) = self.shell.window(id) {
+            window
+                .toplevel()
+                .with_pending_state(|state| state.states.unset(XdgState::Resizing));
+            window.toplevel().send_pending_configure();
+        }
+    }
+
+    pub(crate) fn drag_window(&mut self, grab: &mut MoveGrab, location: Point<f64, Logical>) {
+        let start = grab.start.location;
+        if grab.unfill {
+            let delta = location - start;
+            if delta.x.hypot(delta.y) < UNFILL_DISTANCE {
+                return;
+            }
+            grab.unfill = false;
+            // Dragged far enough, a maximized window goes back to its
+            // floating size under the pointer, held at the same share of its
+            // width.
+            let Some(window) = self.shell.window(grab.window) else {
+                return;
+            };
+            let filled = window.frame();
+            let floating = window.restore.unwrap_or(filled);
+            let share = if filled.size.w > 0 {
+                (start.x - f64::from(filled.loc.x)) / f64::from(filled.size.w)
+            } else {
+                0.5
+            };
+            let down = (start.y - f64::from(filled.loc.y)).min(f64::from(floating.size.h) / 2.0);
+            self.set_maximized(grab.window, false);
+            grab.origin =
+                Point::from((start.x - share * f64::from(floating.size.w), start.y - down))
+                    .to_i32_round();
+        }
+        let moved = (location - start).to_i32_round();
+        self.move_to(grab.window, grab.origin + moved);
+    }
+}
