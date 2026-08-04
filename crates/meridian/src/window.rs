@@ -21,6 +21,7 @@ use smithay::{
 };
 
 use crate::{
+    animation::{Fade, Motion, Pose},
     render::shadow::SliceIds,
     titlebar::{self, Titlebar},
 };
@@ -65,20 +66,24 @@ pub struct Window {
     pub filling: Option<Output>,
     pub titlebar: Titlebar,
     pub ids: ElementIds,
+    pub motion: Option<Motion>,
+    /// The shadow going over to the look of the window's new focus.
+    pub refocus: Option<Fade>,
 }
 
 /// What the parts Meridian draws around a window are known by from frame to
 /// frame, so that only what changes is drawn again.
 #[derive(Debug)]
 pub struct ElementIds {
-    pub shadow: SliceIds,
+    /// The shadow of the window unfocused, then focused.
+    pub shadow: [SliceIds; 2],
     pub dim: Id,
 }
 
 impl Default for ElementIds {
     fn default() -> Self {
         Self {
-            shadow: std::array::from_fn(|_| Id::new()),
+            shadow: std::array::from_fn(|_| std::array::from_fn(|_| Id::new())),
             dim: Id::new(),
         }
     }
@@ -99,6 +104,8 @@ impl Window {
             filling: None,
             titlebar: Titlebar::default(),
             ids: ElementIds::default(),
+            motion: None,
+            refocus: None,
         }
     }
 
@@ -110,8 +117,51 @@ impl Window {
         self.toplevel().wl_surface()
     }
 
+    /// Mapped and not minimized: on screen, and taking input.
     pub fn shown(&self) -> bool {
         self.mapped && !self.minimized
+    }
+
+    /// Drawn: shown, or still on its way to minimized.
+    pub fn drawn(&self) -> bool {
+        self.mapped && (!self.minimized || self.motion.is_some())
+    }
+
+    /// The window as it is, at rest.
+    pub fn rest_pose(&self) -> Pose {
+        Pose::at(self.frame(), !self.fills())
+    }
+
+    /// Where the window shows at `now`.
+    pub fn pose(&self, now: std::time::Instant) -> Pose {
+        match &self.motion {
+            Some(motion) => motion.pose(now, Pose::at(self.target_frame(), !self.fills())),
+            None => self.rest_pose(),
+        }
+    }
+
+    /// Whether the client has taken the size last asked of it.
+    pub fn caught_up(&self) -> bool {
+        let toplevel = self.toplevel();
+        let asked = toplevel.with_pending_state(|state| state.size);
+        let taken = toplevel.with_committed_state(|state| state.and_then(|state| state.size));
+        asked == taken
+    }
+
+    /// Where the frame goes once the client has taken the size last asked of
+    /// it.
+    pub fn target_frame(&self) -> Rectangle<i32, Logical> {
+        let toplevel = self.toplevel();
+        let asked = toplevel.with_pending_state(|state| state.size);
+        let taken = toplevel.with_committed_state(|state| state.and_then(|state| state.size));
+        let size = match asked {
+            Some(size) if asked != taken => size,
+            _ => self.surface.geometry().size,
+        };
+        Rectangle::new(
+            self.location,
+            (size.w, size.h + self.titlebar_height()).into(),
+        )
     }
 
     /// Maximized as last told to the client.

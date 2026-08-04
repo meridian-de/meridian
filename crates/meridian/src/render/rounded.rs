@@ -146,6 +146,7 @@ pub struct RoundedSurface {
     program: GlesTexProgram,
     shape: Rectangle<f64, Physical>,
     radii: Radii,
+    in_place: bool,
 }
 
 impl RoundedSurface {
@@ -154,12 +155,14 @@ impl RoundedSurface {
         shaders: &Shaders,
         shape: Rectangle<f64, Physical>,
         radii: Radii,
+        in_place: bool,
     ) -> Self {
         Self {
             inner,
             program: shaders.texture.clone(),
             shape,
             radii,
+            in_place,
         }
     }
 
@@ -198,6 +201,9 @@ impl Element for RoundedSurface {
     }
 
     fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        if !self.in_place {
+            return OpaqueRegions::default();
+        }
         let regions = self.inner.opaque_regions(scale);
         if !self.rounded() {
             return regions;

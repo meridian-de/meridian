@@ -34,9 +34,11 @@ use smithay::{
 use tracing::info;
 
 use crate::{
+    animation::{Kind, Motion, Pose},
     backend::headless::Headless,
-    config::{Config, Look, WindowButton},
+    config::{Animations, Config, Look, WindowButton},
     control::{ControlSocket, Reply},
+    render::snapshot::Snapshot,
     window::{Window, WindowId},
 };
 
@@ -74,16 +76,54 @@ pub struct State {
 pub struct Shell {
     /// Bottom to top.
     pub windows: Vec<Window>,
+    /// Windows gone, still playing their way out, bottom to top.
+    pub closing: Vec<Closing>,
     /// Mapped windows, most recently focused first; minimized ones at the
     /// back.
     pub focus_order: Vec<WindowId>,
     /// Left to right.
     pub outputs: Vec<Output>,
     pub look: Look,
+    pub animations: Animations,
     next_window: u32,
 }
 
+/// A window that is gone, as it showed last.
+#[derive(Debug)]
+pub struct Closing {
+    pub snapshot: Snapshot,
+    pub motion: Motion,
+    /// The window it stays under; on top of all when none, or once that
+    /// one is gone too.
+    pub under: Option<WindowId>,
+}
+
 impl Shell {
+    /// A motion starting now, when animations are on.
+    pub fn motion(&self, kind: Kind, from: Pose, to: Option<Pose>) -> Option<Motion> {
+        self.animations
+            .enabled
+            .then(|| Motion::new(kind, from, to, Instant::now(), self.animations.speed))
+    }
+
+    /// Whether anything is still on its way.
+    pub fn animating(&self) -> bool {
+        !self.closing.is_empty()
+            || self
+                .windows
+                .iter()
+                .any(|window| window.motion.is_some() || window.refocus.is_some())
+    }
+
+    /// Lets go of what has played to its end.
+    pub fn finish_animations(&mut self, now: Instant) {
+        self.closing.retain(|closing| !closing.motion.done(now));
+        for window in &mut self.windows {
+            window.motion.take_if(|motion| motion.done(now));
+            window.refocus.take_if(|fade| fade.done(now));
+        }
+    }
+
     pub fn next_window_id(&mut self) -> WindowId {
         self.next_window += 1;
         WindowId(self.next_window)
@@ -197,6 +237,7 @@ impl State {
             backend: Headless::new()?,
             shell: Shell {
                 look: config.look.clone(),
+                animations: config.animations,
                 ..Shell::default()
             },
             pointer: Point::default(),
@@ -255,7 +296,9 @@ impl State {
     }
 
     fn frame(&mut self) {
-        self.backend.render(&mut self.shell);
+        let now = Instant::now();
+        self.backend.render(&mut self.shell, now);
+        self.shell.finish_animations(now);
         let time = self.started.elapsed();
         for output in &self.shell.outputs {
             for window in self.shell.windows.iter().filter(|window| window.shown()) {

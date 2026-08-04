@@ -310,6 +310,11 @@ impl Shadows {
         })
     }
 
+    /// How far past a frame its shadow can reach.
+    pub fn margin(&self) -> i32 {
+        self.active.0.margin.max(self.inactive.0.margin)
+    }
+
     /// The pieces of a shadow around a frame, as a picture of it scaled by
     /// `scale` from its top left: the frame's own size is `frame.size /
     /// scale`.
@@ -332,12 +337,18 @@ impl Shadows {
             .into_iter()
             .zip(ids)
             .map(|(slice, id)| {
-                let dest = slice.dest.to_f64().upscale(scale);
-                let location = (frame.loc + dest.loc - origin.to_f64()).to_physical(output_scale);
+                // Places edges directly instead of scaling sizes, so adjacent pieces
+                // that meet still do.
+                let edge = |at: i32, from: f64| (from + f64::from(at) * scale).round() as i32;
+                let dest = slice.dest;
+                let (left, top) = (edge(dest.loc.x, frame.loc.x), edge(dest.loc.y, frame.loc.y));
+                let right = edge(dest.loc.x + dest.size.w, frame.loc.x);
+                let bottom = edge(dest.loc.y + dest.size.h, frame.loc.y);
+                let location = Point::<i32, Logical>::from((left, top)) - origin;
                 TextureRenderElement::from_static_texture(
                     id.clone(),
                     renderer.context_id(),
-                    location,
+                    location.to_f64().to_physical(output_scale),
                     texture.clone(),
                     1,
                     Transform::Normal,
@@ -350,7 +361,7 @@ impl Shadows {
                         )
                             .into(),
                     )),
-                    Some(dest.size.to_i32_round()),
+                    Some((right - left, bottom - top).into()),
                     None,
                     Kind::Unspecified,
                 )

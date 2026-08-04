@@ -15,6 +15,7 @@ pub struct Config {
     /// A shell command run once the compositor is up.
     pub startup: Option<String>,
     pub look: Look,
+    pub animations: Animations,
 }
 
 impl Default for Config {
@@ -25,6 +26,7 @@ impl Default for Config {
             control_socket: None,
             startup: None,
             look: Look::default(),
+            animations: Animations::default(),
         }
     }
 }
@@ -53,6 +55,23 @@ impl Default for Look {
             dark: false,
             buttons: ButtonLayout::default(),
             title_font: "Adwaita Sans Bold 11".to_owned(),
+        }
+    }
+}
+
+/// How windows go between states.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Animations {
+    pub enabled: bool,
+    /// How many times faster than usual they play.
+    pub speed: f64,
+}
+
+impl Default for Animations {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            speed: 1.0,
         }
     }
 }

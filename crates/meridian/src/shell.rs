@@ -1,6 +1,8 @@
 //! Window management: where windows go, which has the keyboard, and what
 //! they fill.
 
+use std::time::Instant;
+
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     output::Output,
@@ -9,13 +11,20 @@ use smithay::{
         wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
-    wayland::shell::xdg::ToplevelSurface,
+    wayland::{
+        compositor::{
+            BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook,
+            with_states,
+        },
+        shell::xdg::ToplevelSurface,
+    },
 };
 
 use crate::{
+    animation::{Fade, Kind, Pose},
     config::WindowButton,
     render::SurfaceHit,
-    state::State,
+    state::{Closing, State},
     titlebar::Titlebar,
     window::{Window, WindowId, center},
 };
@@ -44,19 +53,72 @@ pub fn output_area(output: &Output) -> Rectangle<i32, Logical> {
 impl State {
     pub(crate) fn add_window(&mut self, toplevel: ToplevelSurface) {
         let id = self.shell.next_window_id();
+        // Once a commit takes the buffer away, what the window showed is
+        // gone: it is drawn for the way out before.
+        add_pre_commit_hook::<Self, _>(toplevel.wl_surface(), move |state, _, surface| {
+            let unmapping = with_states(surface, |states| {
+                matches!(
+                    states
+                        .cached_state
+                        .get::<SurfaceAttributes>()
+                        .pending()
+                        .buffer,
+                    Some(BufferAssignment::Removed)
+                )
+            });
+            if unmapping {
+                state.play_closing(id);
+            }
+        });
+        // A client that quits takes its surfaces with it, and Smithay forgets
+        // what they showed in a hook of its own, run after this one.
+        add_destruction_hook::<Self, _>(toplevel.wl_surface(), |state, surface| {
+            state.remove_window(surface);
+        });
         self.shell.windows.push(Window::new(id, toplevel));
     }
 
-    pub(crate) fn remove_window(&mut self, surface: &WlSurface) {
-        let Some(index) = self
+    fn play_closing(&mut self, id: WindowId) {
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        if !self.shell.animations.enabled || !window.drawn() {
+            return;
+        }
+        let from = window.pose(Instant::now());
+        let under = self
             .shell
             .windows
             .iter()
-            .position(|window| window.wl_surface() == surface)
+            .skip_while(|window| window.id != id)
+            .skip(1)
+            .find(|window| window.drawn())
+            .map(|window| window.id);
+        let Some(snapshot) = self.backend.snapshot(&mut self.shell, id) else {
+            return;
+        };
+        if let Some(motion) = self.shell.motion(Kind::Close, from, Some(from.shrunk())) {
+            self.shell.closing.push(Closing {
+                snapshot,
+                motion,
+                under,
+            });
+        }
+    }
+
+    pub(crate) fn remove_window(&mut self, surface: &WlSurface) {
+        let Some(id) = self
+            .shell
+            .window_by_surface(surface)
+            .map(|window| window.id)
         else {
             return;
         };
-        let was_focused = self.focused() == Some(self.shell.windows[index].id);
+        self.play_closing(id);
+        let Some(index) = self.shell.windows.iter().position(|window| window.id == id) else {
+            return;
+        };
+        let was_focused = self.focused() == Some(id);
         let window = self.shell.windows.remove(index);
         self.shell.focus_order.retain(|&id| id != window.id);
         if was_focused {
@@ -104,6 +166,7 @@ impl State {
             return;
         };
         window.mapped = true;
+        let opening = !window.placed;
         if !window.placed {
             window.placed = true;
             let size = window.frame().size;
@@ -115,6 +178,13 @@ impl State {
                 (None, Some(area)) => centered_on(size, area),
                 (None, None) => Point::default(),
             };
+        }
+        if opening {
+            let rest = window.rest_pose();
+            let motion = self.shell.motion(Kind::Open, rest.shrunk(), None);
+            if let Some(window) = self.shell.window_mut(id) {
+                window.motion = motion;
+            }
         }
         self.shell.focus_order.insert(0, id);
         self.focus(Some(id));
@@ -168,14 +238,10 @@ impl State {
             let Some(dialog) = self.shell.modal_child(id) else {
                 break;
             };
-            if let Some(window) = self.shell.window_mut(id) {
-                window.minimized = false;
-            }
+            self.unminimize(id);
             id = dialog;
         }
-        if let Some(window) = self.shell.window_mut(id) {
-            window.minimized = false;
-        }
+        self.unminimize(id);
         if previous != Some(id)
             && let Some(previous) = previous
         {
@@ -193,7 +259,11 @@ impl State {
     }
 
     fn set_activated(&mut self, id: WindowId, activated: bool) {
+        let animations = self.shell.animations;
         if let Some(window) = self.shell.window_mut(id) {
+            if window.activated != activated && window.drawn() && animations.enabled {
+                window.refocus = Some(Fade::new(Instant::now(), animations.speed));
+            }
             window.activated = activated;
             window.toplevel().with_pending_state(|state| {
                 if activated {
@@ -253,26 +323,74 @@ impl State {
         }
     }
 
+    fn docked(&self, id: WindowId) -> Option<Pose> {
+        let window = self.shell.window(id)?;
+        let rest = window.rest_pose();
+        if window.fullscreen() {
+            return Some(Pose { alpha: 0.0, ..rest });
+        }
+        let output = self.output_at(center(window.frame()))?;
+        Some(rest.docked(output_area(&output)))
+    }
+
+    fn unminimize(&mut self, id: WindowId) {
+        if !self.shell.window(id).is_some_and(|window| window.minimized) {
+            return;
+        }
+        let now = Instant::now();
+        let from = match self.shell.window(id) {
+            Some(window) if window.motion.is_some() => Some(window.pose(now)),
+            _ => self.docked(id),
+        };
+        let motion = from.and_then(|from| self.shell.motion(Kind::Restore, from, None));
+        if let Some(window) = self.shell.window_mut(id) {
+            window.minimized = false;
+            window.motion = motion;
+        }
+    }
+
     pub fn set_minimized(&mut self, id: WindowId, minimized: bool) {
+        if !minimized {
+            self.unminimize(id);
+            return;
+        }
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        if window.minimized {
+            return;
+        }
+        let from = window.drawn().then(|| window.pose(Instant::now()));
+        let motion = from
+            .zip(self.docked(id))
+            .and_then(|(from, to)| self.shell.motion(Kind::Minimize, from, Some(to)));
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
-        if window.minimized == minimized {
-            return;
+        window.minimized = true;
+        window.motion = motion;
+        let was_focused = self.focused() == Some(id);
+        self.shell.focus_order.retain(|&other| other != id);
+        self.shell.focus_order.push(id);
+        if was_focused {
+            self.set_activated(id, false);
+            self.focus(self.front());
         }
-        window.minimized = minimized;
-        if minimized {
-            let was_focused = self.focused() == Some(id);
-            self.shell.focus_order.retain(|&other| other != id);
-            self.shell.focus_order.push(id);
-            if was_focused {
-                self.set_activated(id, false);
-                self.focus(self.front());
-            }
+    }
+
+    fn reshape(&mut self, id: WindowId) {
+        let Some(window) = self.shell.window(id).filter(|window| window.drawn()) else {
+            return;
+        };
+        let from = window.pose(Instant::now());
+        let motion = self.shell.motion(Kind::Reshape, from, None);
+        if let Some(window) = self.shell.window_mut(id) {
+            window.motion = motion;
         }
     }
 
     pub fn set_maximized(&mut self, id: WindowId, maximized: bool) {
+        self.reshape(id);
         let Some(window) = self.shell.window(id) else {
             return;
         };
@@ -293,6 +411,7 @@ impl State {
     }
 
     pub fn set_fullscreen(&mut self, id: WindowId, fullscreen: bool) {
+        self.reshape(id);
         let Some(window) = self.shell.window(id) else {
             return;
         };

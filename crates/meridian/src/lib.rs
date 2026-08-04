@@ -1,5 +1,6 @@
 //! Meridian, a Wayland compositor.
 
+mod animation;
 mod backend;
 pub mod config;
 pub mod control;

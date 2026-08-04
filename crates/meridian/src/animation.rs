@@ -1,0 +1,287 @@
+//! Windows opening, closing, minimizing, coming back and changing shape:
+//! where a window shows on its way, as a pose drawn instead of where it is.
+//! Input and clients only ever see where windows really are.
+
+use std::time::{Duration, Instant};
+
+use smithay::utils::{Logical, Rectangle};
+
+const SHRINK: f64 = 0.1;
+const DOCKED: f64 = 0.2;
+
+/// Where and how a window shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pose {
+    /// The frame, titlebar included, in the layout.
+    pub frame: Rectangle<f64, Logical>,
+    pub alpha: f32,
+    /// How far the corners are rounded, from square at 0 to as far as the
+    /// window's are at 1.
+    pub round: f64,
+    /// Scaled as a picture of itself, titlebar, corners and shadow along;
+    /// otherwise only what is under the titlebar stretches.
+    pub whole: bool,
+}
+
+impl Pose {
+    /// A window as it is.
+    pub fn at(frame: Rectangle<i32, Logical>, rounded: bool) -> Self {
+        Self {
+            frame: frame.to_f64(),
+            alpha: 1.0,
+            round: if rounded { 1.0 } else { 0.0 },
+            whole: true,
+        }
+    }
+
+    /// Smaller about its middle, and unseen: where a window opens from and
+    /// closes to.
+    pub fn shrunk(self) -> Self {
+        let frame = self.frame;
+        let (w, h) = (frame.size.w * (1.0 - SHRINK), frame.size.h * (1.0 - SHRINK));
+        Self {
+            frame: Rectangle::new(
+                (
+                    frame.loc.x + (frame.size.w - w) / 2.0,
+                    frame.loc.y + (frame.size.h - h) / 2.0,
+                )
+                    .into(),
+                (w, h).into(),
+            ),
+            alpha: 0.0,
+            ..self
+        }
+    }
+
+    /// Small at the bottom of an output, and unseen: where a window
+    /// minimizes to.
+    pub fn docked(self, output: Rectangle<i32, Logical>) -> Self {
+        let output = output.to_f64();
+        let (w, h) = (self.frame.size.w * DOCKED, self.frame.size.h * DOCKED);
+        Self {
+            frame: Rectangle::new(
+                (
+                    output.loc.x + (output.size.w - w) / 2.0,
+                    output.loc.y + output.size.h - h,
+                )
+                    .into(),
+                (w, h).into(),
+            ),
+            alpha: 0.0,
+            ..self
+        }
+    }
+
+    fn toward(self, to: Self, along: f64, faded: f64) -> Self {
+        let frame = Rectangle::new(
+            (
+                mix(self.frame.loc.x, to.frame.loc.x, along),
+                mix(self.frame.loc.y, to.frame.loc.y, along),
+            )
+                .into(),
+            (
+                mix(self.frame.size.w, to.frame.size.w, along),
+                mix(self.frame.size.h, to.frame.size.h, along),
+            )
+                .into(),
+        );
+        Self {
+            frame,
+            alpha: mix(f64::from(self.alpha), f64::from(to.alpha), faded) as f32,
+            round: mix(self.round, to.round, along),
+            whole: to.whole,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Open,
+    Close,
+    Minimize,
+    Restore,
+    /// Maximizing, going fullscreen and back.
+    Reshape,
+}
+
+impl Kind {
+    fn length(self) -> Duration {
+        Duration::from_millis(match self {
+            Self::Open | Self::Reshape => 250,
+            Self::Close => 200,
+            Self::Minimize | Self::Restore => 400,
+        })
+    }
+}
+
+/// A window on its way from how it showed to where it goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Motion {
+    pub kind: Kind,
+    from: Pose,
+    to: Option<Pose>,
+    start: Instant,
+    length: Duration,
+}
+
+impl Motion {
+    /// Plays at `speed` times the usual pace.
+    pub fn new(kind: Kind, from: Pose, to: Option<Pose>, start: Instant, speed: f64) -> Self {
+        Self {
+            kind,
+            from,
+            to,
+            start,
+            length: kind.length().div_f64(speed.max(0.01)),
+        }
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        now.duration_since(self.start) >= self.length
+    }
+
+    fn progress(&self, now: Instant) -> f64 {
+        if self.length.is_zero() {
+            return 1.0;
+        }
+        (now.duration_since(self.start).as_secs_f64() / self.length.as_secs_f64()).min(1.0)
+    }
+
+    /// How the window shows at `now`, given where it is.
+    pub fn pose(&self, now: Instant, here: Pose) -> Pose {
+        let to = self.to.unwrap_or(here);
+        let progress = self.progress(now);
+        let (along, faded) = match self.kind {
+            Kind::Open | Kind::Close => (ease_out(progress), ease_out(progress)),
+            // Picking up speed on the way down, and fading only once there.
+            Kind::Minimize => (ease_both(progress), smoothstep(0.5, 1.0, progress)),
+            Kind::Restore => (ease_out(progress), smoothstep(0.0, 0.25, progress)),
+            Kind::Reshape => (ease_gently(progress), ease_gently(progress)),
+        };
+        let mut pose = self.from.toward(to, along, faded);
+        // Reshaped, the titlebar keeps its height, and only what is under it
+        // stretches.
+        pose.whole = self.kind != Kind::Reshape;
+        pose
+    }
+}
+
+/// A window's look going over to another, as its shadow does when it gains
+/// or loses the focus.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fade {
+    start: Instant,
+    length: Duration,
+}
+
+impl Fade {
+    pub fn new(start: Instant, speed: f64) -> Self {
+        Self {
+            start,
+            length: Duration::from_millis(200).div_f64(speed.max(0.01)),
+        }
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        now.duration_since(self.start) >= self.length
+    }
+
+    /// How far over to the new look, from 0 to 1.
+    pub fn amount(&self, now: Instant) -> f64 {
+        ease_out(
+            (now.duration_since(self.start).as_secs_f64() / self.length.as_secs_f64()).min(1.0),
+        )
+    }
+}
+
+fn mix(from: f64, to: f64, along: f64) -> f64 {
+    from + (to - from) * along
+}
+
+fn ease_out(progress: f64) -> f64 {
+    1.0 - (1.0 - progress).powi(3)
+}
+
+fn ease_both(progress: f64) -> f64 {
+    if progress < 0.5 {
+        4.0 * progress.powi(3)
+    } else {
+        1.0 - (-2.0 * progress + 2.0).powi(3) / 2.0
+    }
+}
+
+/// Quadratic, slowing into place.
+fn ease_gently(progress: f64) -> f64 {
+    1.0 - (1.0 - progress).powi(2)
+}
+
+fn smoothstep(from: f64, to: f64, value: f64) -> f64 {
+    let t = ((value - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pose(x: i32, y: i32, w: i32, h: i32) -> Pose {
+        Pose::at(Rectangle::new((x, y).into(), (w, h).into()), true)
+    }
+
+    #[test]
+    fn easings_run_from_zero_to_one() {
+        for ease in [ease_out, ease_both, ease_gently] {
+            assert!(ease(0.0).abs() < 1e-9);
+            assert!((ease(1.0) - 1.0).abs() < 1e-9);
+            assert!((0.0..=1.0).contains(&ease(0.5)));
+        }
+    }
+
+    #[test]
+    fn a_motion_starts_where_it_was_and_ends_where_the_window_is() {
+        let start = Instant::now();
+        let here = pose(100, 100, 400, 300);
+        let motion = Motion::new(Kind::Open, here.shrunk(), None, start, 1.0);
+        assert_eq!(motion.pose(start, here), here.shrunk());
+        let end = start + Duration::from_millis(250);
+        assert!(motion.done(end));
+        assert_eq!(motion.pose(end, here), here);
+    }
+
+    #[test]
+    fn speed_shortens_a_motion() {
+        let start = Instant::now();
+        let here = pose(0, 0, 100, 100);
+        let fast = Motion::new(Kind::Close, here, Some(here.shrunk()), start, 4.0);
+        assert!(fast.done(start + Duration::from_millis(50)));
+        let slow = Motion::new(Kind::Close, here, Some(here.shrunk()), start, 0.25);
+        assert!(!slow.done(start + Duration::from_millis(750)));
+    }
+
+    #[test]
+    fn a_minimizing_window_fades_only_once_it_is_small() {
+        let start = Instant::now();
+        let here = pose(0, 0, 400, 300);
+        let docked = here.docked(Rectangle::from_size((1000, 800).into()));
+        let motion = Motion::new(Kind::Minimize, here, Some(docked), start, 1.0);
+        let halfway = motion.pose(start + Duration::from_millis(200), here);
+        assert!((halfway.alpha - 1.0).abs() < 1e-6);
+        assert!(halfway.frame.size.w < 400.0);
+    }
+
+    #[test]
+    fn a_docked_window_sits_at_the_bottom_middle() {
+        let docked = pose(0, 0, 500, 300).docked(Rectangle::from_size((1000, 800).into()));
+        assert_eq!(
+            docked.frame,
+            Rectangle::new((450.0, 740.0).into(), (100.0, 60.0).into())
+        );
+    }
+
+    #[test]
+    fn reshaping_keeps_the_titlebar_as_it_is() {
+        let start = Instant::now();
+        let motion = Motion::new(Kind::Reshape, pose(0, 0, 100, 100), None, start, 1.0);
+        assert!(!motion.pose(start, pose(0, 0, 800, 600)).whole);
+    }
+}

@@ -136,11 +136,18 @@ impl State {
                 self.waits.windows.push((pattern, deadline, reply));
             }
         }
-        // Quiet from the request on, so a change it follows has had its commit.
+        // Quiet from the request on, so a change it follows has had its commit,
+        // and still, with the windows shown at the sizes last asked of them.
         let idle = std::mem::take(&mut self.waits.idle);
+        let animating = self.shell.animating();
+        let catching_up = self
+            .shell
+            .windows
+            .iter()
+            .any(|window| window.shown() && !window.caught_up());
         for (asked, deadline, reply) in idle {
             let since = self.waits.last_commit.map_or(asked, |last| last.max(asked));
-            if now.duration_since(since) >= QUIET {
+            if now.duration_since(since) >= QUIET && !animating && !catching_up {
                 reply.send(Response::Done);
             } else if now >= deadline {
                 reply.send(Response::error("timed out"));

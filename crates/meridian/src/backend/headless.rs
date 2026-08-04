@@ -15,12 +15,15 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Subpixel},
     utils::{Physical, Rectangle, Size, Transform},
 };
+use std::time::Instant;
+
 use tracing::info;
 
 use crate::{
     control::{Image, Reply, Response},
-    render::{self, Assets},
+    render::{self, Assets, snapshot::Snapshot},
     state::Shell,
+    window::WindowId,
 };
 
 const DEFAULT_SIZE: (i32, i32) = (1280, 720);
@@ -105,6 +108,27 @@ impl Headless {
         Ok(output)
     }
 
+    /// A window drawn as it is, at the largest scale it can be shown at.
+    pub fn snapshot(&mut self, shell: &mut Shell, id: WindowId) -> Option<Snapshot> {
+        let blocked = shell.modal_child(id).is_some();
+        let scale = self
+            .outputs
+            .iter()
+            .map(|screen| screen.output.current_scale().fractional_scale())
+            .fold(1.0, f64::max);
+        let window = shell.windows.iter_mut().find(|window| window.id == id)?;
+        Snapshot::take(
+            &mut self.renderer,
+            &self.assets,
+            &shell.look,
+            window,
+            blocked,
+            scale,
+        )
+        .inspect_err(|error| tracing::warn!("could not take a snapshot of a window: {error}"))
+        .ok()
+    }
+
     pub fn capture(&mut self, output: &Output, capture: Capture) {
         match self
             .outputs
@@ -118,10 +142,15 @@ impl Headless {
 
     /// Draws what changed on every output, and hands out the screenshots
     /// waiting for a frame.
-    pub fn render(&mut self, shell: &mut Shell) {
+    pub fn render(&mut self, shell: &mut Shell, now: Instant) {
         for screen in &mut self.outputs {
-            let elements =
-                render::output_elements(&mut self.renderer, &self.assets, &screen.output, shell);
+            let elements = render::output_elements(
+                &mut self.renderer,
+                &self.assets,
+                &screen.output,
+                shell,
+                now,
+            );
             let age = usize::from(screen.drawn);
             let Ok(mut framebuffer) = self.renderer.bind(&mut screen.target) else {
                 continue;

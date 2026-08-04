@@ -1,0 +1,166 @@
+mod support;
+
+use std::{thread, time::Duration};
+
+use meridian::{
+    config::Animations,
+    control::{Image, Request, Switch},
+};
+
+use support::{BACKGROUND, Decorations, Session, Solid};
+
+const TITLEBAR: i32 = 46;
+/// Short enough that each step starts before the last one's animation ends.
+const OVERLAP: Duration = Duration::from_millis(60);
+
+fn animated(speed: f64) -> Session {
+    Session::configured(|config| {
+        config.animations = Animations {
+            enabled: true,
+            speed,
+        };
+    })
+}
+
+fn play(session: &Session) -> Image {
+    let _framed_client = session.open(Solid::new("framed", 0xFF0000).size(320, 220));
+    let framed = session.wait_window("framed");
+    let _rounded_client = session.open(
+        Solid::new("rounded", 0x0000FF)
+            .decorations(Decorations::Rounded)
+            .with_modal_child(),
+    );
+    session.wait_count(3);
+    session.settle();
+    session.request(Request::Move {
+        window: framed.id,
+        x: 40,
+        y: 40,
+    });
+    let blocked = session
+        .windows()
+        .into_iter()
+        .find(|window| window.app_id == "rounded" && window.parent == 0)
+        .expect("the blocked window");
+    for id in [framed.id, blocked.id] {
+        for (step, switch) in [
+            (Request::Maximize as fn(_, _) -> _, Switch::On),
+            (Request::Maximize, Switch::Off),
+            (Request::Minimize, Switch::On),
+            (Request::Minimize, Switch::Off),
+            (Request::Maximize, Switch::On),
+            (Request::Minimize, Switch::On),
+            (Request::Minimize, Switch::Off),
+            (Request::Maximize, Switch::Off),
+        ] {
+            session.request(step(id, switch));
+            thread::sleep(OVERLAP);
+        }
+    }
+    session.focus(framed.id);
+    session.settle();
+    session.screenshot()
+}
+
+#[test]
+fn animations_end_where_they_would_have_without() {
+    let animated = play(&animated(1.0));
+    let still = play(&Session::start());
+    let differing = animated
+        .pixels
+        .chunks_exact(4)
+        .zip(still.pixels.chunks_exact(4))
+        .filter(|(a, b)| a[..3] != b[..3])
+        .count();
+    assert_eq!(differing, 0);
+}
+
+#[test]
+fn windows_can_go_away_mid_animation() {
+    let session = animated(1.0);
+    for (app_id, step) in [
+        ("minimized", Request::Minimize as fn(_, _) -> _),
+        ("maximized", Request::Maximize),
+    ] {
+        let client = session.open(Solid::new(app_id, 0xFF0000));
+        let window = session.wait_window(app_id);
+        session.request(step(window.id, Switch::On));
+        thread::sleep(OVERLAP);
+        session.screenshot();
+        client.kill();
+    }
+    let _client = session.open(Solid::new("closed", 0xFF0000));
+    let window = session.wait_window("closed");
+    session.request(Request::Close(window.id));
+    session.screenshot();
+    session.wait_count(0);
+    session.settle();
+    assert!(session.alive());
+    let (width, height) = session.size;
+    assert_eq!(
+        session.screenshot().pixel(width / 2, height / 2),
+        BACKGROUND
+    );
+}
+
+fn closing(speed: f64) -> [u8; 3] {
+    let session = animated(speed);
+    let _client = session.open(Solid::new("closed", 0xFF0000).size(320, 220));
+    let window = session.wait_window("closed");
+    session.settle();
+    session.request(Request::Close(window.id));
+    thread::sleep(Duration::from_millis(150));
+    session
+        .screenshot()
+        .pixel(window.x + window.width / 2, window.y + window.height / 2)
+}
+
+#[test]
+fn they_play_at_the_speed_set() {
+    let [red, green, _] = closing(0.25);
+    assert!(
+        i32::from(red) - i32::from(green) > 40,
+        "a quarter as fast, the window was already gone"
+    );
+    assert_eq!(closing(4.0), BACKGROUND);
+}
+
+#[test]
+fn a_window_whose_client_quits_on_close_is_seen_closing() {
+    let session = animated(0.25);
+    let client = session.open(Solid::new("closed", 0xFF0000).size(320, 220));
+    let window = session.wait_window("closed");
+    session.settle();
+    session.request(Request::Close(window.id));
+    drop(client);
+    session.wait_count(0);
+    let [red, green, _] = session
+        .screenshot()
+        .pixel(window.x + window.width / 2, window.y + window.height / 2);
+    assert!(
+        i32::from(red) - i32::from(green) > 40,
+        "the window was gone at once"
+    );
+}
+
+#[test]
+fn a_titlebar_keeps_its_height_as_its_window_is_maximized() {
+    let session = animated(0.25);
+    let _client = session.open(Solid::new("framed", 0xFF0000).size(320, 180));
+    let window = session.wait_window("framed");
+    session.settle();
+    session.maximize(window.id, Switch::On);
+    thread::sleep(Duration::from_millis(400));
+    let image = session.screenshot();
+    let (width, height) = session.size;
+    let x = width / 2;
+    let top = (0..height)
+        .find(|&y| image.pixel(x, y).iter().all(|&channel| channel >= 245))
+        .expect("a titlebar");
+    let below = image.pixel(x, top + TITLEBAR + 12);
+    assert!(
+        i32::from(below[0]) - i32::from(below[1]) > 200,
+        "titlebar stretched down to {}",
+        top + TITLEBAR + 12
+    );
+}

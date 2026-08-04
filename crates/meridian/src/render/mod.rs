@@ -2,6 +2,9 @@
 
 pub mod rounded;
 pub mod shadow;
+pub mod snapshot;
+
+use std::time::Instant;
 
 use anyhow::Context;
 use smithay::{
@@ -14,11 +17,13 @@ use smithay::{
             utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
         },
         gles::{GlesRenderer, GlesTexture},
+        utils::RendererSurfaceStateUserData,
     },
     desktop::{PopupManager, WindowSurfaceType},
     output::Output,
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size},
+    wayland::compositor::with_states,
 };
 
 use self::{
@@ -26,10 +31,11 @@ use self::{
     shadow::Shadows,
 };
 use crate::{
+    animation::Pose,
     config::Look,
-    state::Shell,
+    state::{Closing, Shell},
     titlebar,
-    window::{CORNER_RADIUS, Window},
+    window::{CORNER_RADIUS, Window, WindowId},
 };
 
 const DIM: f32 = 0.3;
@@ -65,28 +71,6 @@ impl Assets {
     }
 }
 
-/// Where and how a window shows.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Pose {
-    /// The frame, titlebar included, in the layout.
-    pub frame: Rectangle<f64, Logical>,
-    pub alpha: f32,
-    /// Scaled as a picture of itself, titlebar, corners and shadow along;
-    /// otherwise only what is under the titlebar stretches.
-    pub whole: bool,
-}
-
-impl Pose {
-    /// Where the window is, as it is.
-    pub fn at(frame: Rectangle<i32, Logical>) -> Self {
-        Self {
-            frame: frame.to_f64(),
-            alpha: 1.0,
-            whole: true,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 struct Place {
     origin: Point<i32, Logical>,
@@ -108,29 +92,99 @@ pub fn output_elements(
     assets: &Assets,
     output: &Output,
     shell: &mut Shell,
+    now: Instant,
 ) -> Vec<OutputElement> {
     let blocked: Vec<bool> = shell
         .windows
         .iter()
         .map(|window| shell.modal_child(window.id).is_some())
         .collect();
+    let windows_ids: Vec<WindowId> = shell.windows.iter().map(|window| window.id).collect();
+    let place = Place {
+        origin: output.current_location(),
+        scale: Scale::from(output.current_scale().fractional_scale()),
+    };
     let mut painter = Painter {
         renderer,
         assets,
         look: &shell.look,
-        place: Place {
-            origin: output.current_location(),
-            scale: Scale::from(output.current_scale().fractional_scale()),
-        },
+        place,
+        now,
         elements: Vec::new(),
     };
-    for (window, blocked) in shell.windows.iter_mut().zip(blocked).rev() {
-        if window.shown() {
-            let pose = Pose::at(window.frame());
+    let (gone, windows) = (&shell.closing, &mut shell.windows);
+    // Topmost first, so each goes right after the window it stays under.
+    let closings_under = |painter: &mut Painter, above: Option<WindowId>| {
+        let stays = |closing: &&Closing| match closing.under {
+            Some(id) if windows_ids.contains(&id) => Some(id) == above,
+            _ => above.is_none(),
+        };
+        for closing in gone.iter().rev().filter(stays) {
+            let pose = closing.motion.pose(painter.now, closing.snapshot.pose());
+            let element = closing
+                .snapshot
+                .element(painter.renderer, painter.place, pose);
+            painter.elements.push(OutputElement::Texture(element));
+        }
+    };
+    closings_under(&mut painter, None);
+    // Minimizing, windows go over the ones left shown, which the focus
+    // passing to them raised.
+    let (leaving, staying): (Vec<_>, Vec<_>) = windows
+        .iter_mut()
+        .zip(blocked)
+        .rev()
+        .partition(|(window, _)| window.minimized);
+    for (window, blocked) in leaving.into_iter().chain(staying) {
+        if window.drawn() {
+            let pose = window.pose(now);
             painter.window(window, pose, blocked);
         }
+        closings_under(&mut painter, Some(window.id));
     }
     painter.elements
+}
+
+fn window_surface_elements(
+    renderer: &mut GlesRenderer,
+    surface: &WlSurface,
+    location: Point<i32, Physical>,
+    scale: Scale<f64>,
+    alpha: f32,
+) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+    if surface.is_alive() {
+        return render_elements_from_surface_tree(
+            renderer,
+            surface,
+            location,
+            scale,
+            alpha,
+            Kind::Unspecified,
+        );
+    }
+    with_states(surface, |states| {
+        let offset = states
+            .data_map
+            .get::<RendererSurfaceStateUserData>()?
+            .lock()
+            .ok()?
+            .view()?
+            .offset
+            .to_f64()
+            .to_physical(scale);
+        WaylandSurfaceRenderElement::from_surface(
+            renderer,
+            surface,
+            states,
+            location.to_f64() + offset,
+            alpha,
+            Kind::Unspecified,
+        )
+        .ok()
+        .flatten()
+    })
+    .into_iter()
+    .collect()
 }
 
 struct Painter<'a> {
@@ -138,6 +192,7 @@ struct Painter<'a> {
     assets: &'a Assets,
     look: &'a Look,
     place: Place,
+    now: Instant,
     elements: Vec<OutputElement>,
 }
 
@@ -174,7 +229,7 @@ impl Framing {
     }
 
     fn radius(&self) -> f64 {
-        f64::from(CORNER_RADIUS) * self.decor
+        f64::from(CORNER_RADIUS) * self.decor * self.pose.round
     }
 }
 
@@ -185,18 +240,29 @@ impl Painter<'_> {
             self.dim(window, &framing);
         }
         self.surfaces(window, &framing);
-        if window.decorated && !window.fills() {
+        if window.decorated && pose.round > 0.0 {
+            self.shadow(window, &framing);
+        }
+    }
+
+    fn shadow(&mut self, window: &Window, framing: &Framing) {
+        let alpha = framing.pose.alpha * framing.pose.round as f32;
+        let faded = window
+            .refocus
+            .map_or(1.0, |fade| fade.amount(self.now) as f32);
+        let looks = [(window.activated, faded), (!window.activated, 1.0 - faded)];
+        for (active, share) in looks.into_iter().filter(|&(_, share)| share > 0.0) {
             self.elements.extend(
                 self.assets
                     .shadows
                     .elements(
                         self.renderer,
-                        &window.ids.shadow,
-                        window.activated,
-                        pose.frame,
+                        &window.ids.shadow[usize::from(active)],
+                        active,
+                        framing.pose.frame,
                         framing.decor,
                         (self.place.origin, self.place.scale),
-                        pose.alpha,
+                        alpha * share,
                     )
                     .into_iter()
                     .map(OutputElement::Texture),
@@ -205,7 +271,7 @@ impl Painter<'_> {
     }
 
     fn dim(&mut self, window: &Window, framing: &Framing) {
-        let rounded = (window.decorated || window.client_rounded()) && !window.fills();
+        let rounded = window.decorated || window.client_rounded();
         let frame = framing.pose.frame;
         self.elements.push(OutputElement::Shape(RoundedRect::new(
             window.ids.dim.clone(),
@@ -254,24 +320,23 @@ impl Painter<'_> {
         self.titlebar(window, framing);
 
         let shape = place.physical_rect(framing.content);
-        let radii = if window.decorated && !window.fills() {
+        let radii = if window.decorated {
             Radii::bottom(framing.radius()).scaled(place.scale.x)
         } else {
             Radii::default()
         };
-        let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-            render_elements_from_surface_tree(
-                self.renderer,
-                window.wl_surface(),
-                surface_origin(framing.surface_offset),
-                place.scale,
-                alpha,
-                Kind::Unspecified,
-            );
+        let surfaces = window_surface_elements(
+            self.renderer,
+            window.wl_surface(),
+            surface_origin(framing.surface_offset),
+            place.scale,
+            alpha,
+        );
         let shaders = &self.assets.shaders;
+        let in_place = moved == Point::default() && stretch == Scale::from(1.0);
         let surfaces = surfaces.into_iter().map(|element| {
             posed(
-                RoundedSurface::new(element, shaders, shape, radii),
+                RoundedSurface::new(element, shaders, shape, radii, in_place),
                 real_origin,
                 stretch,
                 moved,
@@ -304,15 +369,23 @@ impl Painter<'_> {
             rounded: !window.fills(),
         };
         let frame = framing.pose.frame;
-        let size = (frame != window.frame().to_f64())
-            .then(|| Size::<f64, Logical>::from((frame.size.w, framing.titlebar)).to_i32_round());
+        // Stretched only when posed: a titlebar drawn as it is stays sharp.
+        let (src, size) = if frame == window.frame().to_f64() {
+            (None, None)
+        } else {
+            let whole = Size::from((drawn.width, window.titlebar_height()));
+            (
+                Some(Rectangle::from_size(whole.to_f64())),
+                Some(Size::<f64, Logical>::from((frame.size.w, framing.titlebar)).to_i32_round()),
+            )
+        };
         let buffer = window.titlebar.buffer(self.look, drawn);
         if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
             self.renderer,
             self.place.physical(frame.loc),
             buffer,
             Some(framing.pose.alpha),
-            None,
+            src,
             size,
             Kind::Unspecified,
         ) {

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use meridian::{
     Config, Instance, WindowId,
-    config::Look,
+    config::{Animations, Look},
     control::{Image, OutputInfo, PointerAction, Request, Response, Shot, Switch, WindowInfo},
 };
 use smithay::utils::Size;
@@ -27,22 +27,35 @@ pub struct Session {
 }
 
 impl Session {
+    /// One output, a flat background, and no animations.
     pub fn start() -> Self {
-        Self::with_size(SIZE)
+        Self::configured(|_| {})
     }
 
-    pub fn with_size(size: (i32, i32)) -> Self {
+    /// Starts from what [`Session::start`] does, changed.
+    pub fn configured(change: impl FnOnce(&mut Config)) -> Self {
         let background = f32::from(BACKGROUND[0]) / 255.0;
-        let config = Config {
-            output_size: Some(Size::from(size)),
+        let mut config = Config {
+            output_size: Some(Size::from(SIZE)),
             look: Look {
                 background: [background, background, background, 1.0],
                 ..Look::default()
             },
+            animations: Animations {
+                enabled: false,
+                ..Animations::default()
+            },
             ..Config::default()
         };
+        change(&mut config);
+        let size = config.output_size.map_or(SIZE, |size| (size.w, size.h));
         let instance = Instance::start(config).expect("meridian starts");
         Self { instance, size }
+    }
+
+    /// Still answering.
+    pub fn alive(&self) -> bool {
+        !matches!(self.instance.request(Request::Windows), Response::Error(_))
     }
 
     pub fn request(&self, request: Request) -> Response {
