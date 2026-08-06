@@ -2,18 +2,24 @@
 
 #![allow(dead_code, unused_imports)]
 
+pub mod heard;
 pub mod solid;
 
-use std::time::Duration;
+use std::{cell::RefCell, time::Duration};
 
 use meridian::{
     Config, Instance, WindowId,
-    config::{Animations, Look},
-    control::{Image, OutputInfo, PointerAction, Request, Response, Shot, Switch, WindowInfo},
+    control::{
+        Image, KeyAction, OutputInfo, PointerAction, Request, Response, Shot, Switch, WindowInfo,
+    },
+    settings::Desktop,
 };
 use smithay::utils::Size;
 
-pub use self::solid::{Decorations, Solid};
+pub use self::{
+    heard::Heard,
+    solid::{Decorations, Solid},
+};
 
 pub const BACKGROUND: [u8; 3] = [0xD0, 0xD0, 0xD0];
 pub const RED: [u8; 3] = [0xFF, 0x00, 0x00];
@@ -23,6 +29,7 @@ const BTN_LEFT: u32 = 0x110;
 
 pub struct Session {
     instance: Instance,
+    desktop: RefCell<Desktop>,
     pub size: (i32, i32),
 }
 
@@ -37,20 +44,19 @@ impl Session {
         let background = f32::from(BACKGROUND[0]) / 255.0;
         let mut config = Config {
             output_size: Some(Size::from(SIZE)),
-            look: Look {
-                background: [background, background, background, 1.0],
-                ..Look::default()
-            },
-            animations: Animations {
-                enabled: false,
-                ..Animations::default()
-            },
             ..Config::default()
         };
+        config.desktop.look.background = [background, background, background, 1.0];
+        config.desktop.animations.enabled = false;
         change(&mut config);
         let size = config.output_size.map_or(SIZE, |size| (size.w, size.h));
+        let desktop = RefCell::new(config.desktop.clone());
         let instance = Instance::start(config).expect("meridian starts");
-        Self { instance, size }
+        Self {
+            instance,
+            desktop,
+            size,
+        }
     }
 
     /// Still answering.
@@ -157,6 +163,34 @@ impl Session {
         self.request(to(i32::midpoint(x, to_x), i32::midpoint(y, to_y)));
         self.request(to(to_x, to_y));
         self.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    }
+
+    pub fn key(&self, keysym: &str, action: KeyAction) {
+        self.request(Request::Key {
+            keysym: keysym.to_owned(),
+            action,
+        });
+    }
+
+    /// Presses the keys in turn, then lets them go the other way round.
+    pub fn chord(&self, keysyms: &[&str]) {
+        for keysym in keysyms {
+            self.key(keysym, KeyAction::Press);
+        }
+        for keysym in keysyms.iter().rev() {
+            self.key(keysym, KeyAction::Release);
+        }
+    }
+
+    pub fn type_text(&self, text: &str) {
+        self.request(Request::Type(text.to_owned()));
+    }
+
+    pub fn change_settings(&self, change: impl FnOnce(&mut Desktop)) {
+        let mut desktop = self.desktop.borrow().clone();
+        change(&mut desktop);
+        self.desktop.replace(desktop.clone());
+        self.instance.change_settings(desktop);
     }
 
     pub fn move_window(&self, id: WindowId, x: i32, y: i32) {

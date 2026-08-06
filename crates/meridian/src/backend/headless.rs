@@ -120,7 +120,7 @@ impl Headless {
         Snapshot::take(
             &mut self.renderer,
             &self.assets,
-            &shell.look,
+            &shell.desktop.look,
             window,
             blocked,
             scale,
@@ -162,7 +162,7 @@ impl Headless {
                     &mut framebuffer,
                     age,
                     &elements,
-                    shell.look.background,
+                    shell.desktop.look.background,
                 )
                 .is_ok();
             screen.drawn = rendered;

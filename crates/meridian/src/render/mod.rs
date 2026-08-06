@@ -32,7 +32,7 @@ use self::{
 };
 use crate::{
     animation::Pose,
-    config::Look,
+    settings::Look,
     state::{Closing, Shell},
     titlebar,
     window::{CORNER_RADIUS, Window, WindowId},
@@ -107,7 +107,7 @@ pub fn output_elements(
     let mut painter = Painter {
         renderer,
         assets,
-        look: &shell.look,
+        look: &shell.desktop.look,
         place,
         now,
         elements: Vec::new(),

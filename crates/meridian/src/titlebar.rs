@@ -7,7 +7,7 @@ use smithay::{
     utils::Transform,
 };
 
-use crate::config::{Look, WindowButton};
+use crate::settings::{Look, WindowButton};
 
 pub const HEIGHT: i32 = 46;
 
@@ -245,7 +245,7 @@ fn paint(cr: &cairo::Context, look: &Look, content: &Content) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::ButtonLayout;
+    use crate::settings::ButtonLayout;
 
     #[test]
     fn buttons_fit_a_bar_of_the_minimum_width() {

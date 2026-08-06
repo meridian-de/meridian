@@ -1,0 +1,364 @@
+mod support;
+
+use std::path::Path;
+
+use meridian::{
+    control::{KeyAction, WindowInfo},
+    settings::{Action, KeyRepeat, KeyboardLayout, Shortcut, parse_accelerator},
+};
+
+use support::{Heard, Session, Solid, solid::Running, wait_until};
+
+const KEY_Y: u32 = 21;
+const KEY_Z: u32 = 44;
+const KEY_SPACE: u32 = 57;
+
+fn open(session: &Session, title: &str, x: i32) -> (Running, WindowInfo) {
+    let (client, window) = session.open_window(Solid::new(title, 0xFF0000).with_input());
+    session.move_window(window.id, x, 100);
+    session.settle();
+    (client, session.window(window.id))
+}
+
+fn gone(session: &Session, window: &WindowInfo) -> bool {
+    session.windows().iter().all(|other| other.id != window.id)
+}
+
+#[test]
+fn keys_go_to_the_focused_window() {
+    let session = Session::start();
+    let (first, first_window) = open(&session, "first", 100);
+    let (second, _) = open(&session, "second", 520);
+    session.type_text("ab");
+    second
+        .heard()
+        .wait_for("b", |heard| *heard == Heard::Text("b".to_owned()));
+
+    session.click(first_window.x + 20, first_window.y + 60);
+    session.settle();
+    session.type_text("c");
+    first
+        .heard()
+        .wait_for("c", |heard| *heard == Heard::Text("c".to_owned()));
+    assert_eq!(second.heard().typed(), "ab");
+}
+
+#[test]
+fn capitals_are_typed_with_shift() {
+    let session = Session::start();
+    let (client, _) = open(&session, "first", 100);
+    session.type_text("Hi!");
+    client
+        .heard()
+        .wait_for("!", |heard| *heard == Heard::Text("!".to_owned()));
+    assert_eq!(client.heard().typed(), "Hi!");
+}
+
+#[test]
+fn alt_f4_closes_the_focused_window() {
+    let session = Session::start();
+    let (_first_client, _) = open(&session, "first", 100);
+    let (_second_client, second) = open(&session, "second", 520);
+    session.chord(&["Alt_L", "F4"]);
+    wait_until(|| gone(&session, &second), "Alt+F4 closing the window");
+    assert_eq!(session.windows().len(), 1);
+}
+
+#[test]
+fn a_shortcut_is_not_typed_into_the_window() {
+    let session = Session::start();
+    let (client, _) = open(&session, "first", 100);
+    session.chord(&["Super_L", "Up"]);
+    session.type_text("x");
+    client
+        .heard()
+        .wait_for("x", |heard| *heard == Heard::Text("x".to_owned()));
+    let keys: Vec<u32> = client
+        .heard()
+        .heard()
+        .into_iter()
+        .filter_map(|heard| match heard {
+            Heard::Key { code, .. } => Some(code),
+            _ => None,
+        })
+        .collect();
+    // Super itself, and x; Up neither pressed nor released.
+    assert!(!keys.contains(&103), "{keys:?}");
+}
+
+#[test]
+fn alt_tab_goes_to_the_window_used_longest_ago() {
+    let session = Session::start();
+    let (_first_client, first) = open(&session, "first", 100);
+    let (_second_client, second) = open(&session, "second", 520);
+    session.chord(&["Alt_L", "Tab"]);
+    session.settle();
+    assert!(session.window(first.id).focused);
+    session.chord(&["Alt_L", "Tab"]);
+    session.settle();
+    assert!(session.window(second.id).focused);
+}
+
+#[test]
+fn alt_tab_brings_back_a_minimized_window() {
+    let session = Session::start();
+    let (_first_client, first) = open(&session, "first", 100);
+    let (_second_client, _) = open(&session, "second", 520);
+    session.minimize(first.id, meridian::control::Switch::On);
+    session.settle();
+    session.chord(&["Alt_L", "Tab"]);
+    session.settle();
+    let restored = session.window(first.id);
+    assert!(!restored.minimized);
+    assert!(restored.focused);
+}
+
+#[test]
+fn shift_alt_tab_goes_back() {
+    let session = Session::start();
+    let (_first_client, first) = open(&session, "first", 100);
+    let (_second_client, second) = open(&session, "second", 520);
+    session.chord(&["Alt_L", "Tab"]);
+    session.settle();
+    assert!(session.window(first.id).focused);
+    session.chord(&["Shift_L", "Alt_L", "Tab"]);
+    session.settle();
+    assert!(session.window(second.id).focused);
+    session.chord(&["Alt_L", "Tab"]);
+    session.settle();
+    assert!(session.window(first.id).focused);
+}
+
+#[test]
+fn super_h_minimizes() {
+    let session = Session::start();
+    let (_first_client, first) = open(&session, "first", 100);
+    let (_second_client, second) = open(&session, "second", 520);
+    session.chord(&["Super_L", "h"]);
+    session.settle();
+    assert!(session.window(second.id).minimized);
+    assert!(session.window(first.id).focused);
+}
+
+#[test]
+fn super_up_and_down_maximize_and_restore() {
+    let session = Session::start();
+    let (_client, window) = open(&session, "first", 100);
+    session.chord(&["Super_L", "Up"]);
+    session.settle();
+    assert!(session.window(window.id).maximized);
+    session.chord(&["Super_L", "Down"]);
+    session.settle();
+    assert!(!session.window(window.id).maximized);
+}
+
+#[test]
+fn shortcuts_follow_the_settings() {
+    let session = Session::start();
+    let (first_client, first) = open(&session, "first", 100);
+    let (_second_client, second) = open(&session, "second", 520);
+    session.change_settings(|desktop| {
+        let (modifiers, keysym) = parse_accelerator("<Super>q").unwrap();
+        let shortcuts = &mut desktop.input.shortcuts;
+        shortcuts.retain(|shortcut| shortcut.action != Action::Close);
+        shortcuts.push(Shortcut {
+            modifiers,
+            keysym,
+            action: Action::Close,
+        });
+    });
+    session.chord(&["Super_L", "q"]);
+    wait_until(|| gone(&session, &second), "Super+Q closing the window");
+
+    // Alt+F4 is the window's own again.
+    session.chord(&["Alt_L", "F4"]);
+    session.type_text("x");
+    first_client
+        .heard()
+        .wait_for("x", |heard| *heard == Heard::Text("x".to_owned()));
+    assert!(!gone(&session, &first));
+}
+
+#[test]
+fn a_window_inhibiting_shortcuts_has_them_until_they_are_taken_back() {
+    let session = Session::start();
+    let (_first_client, _) = open(&session, "first", 100);
+    let (client, second) =
+        session.open_window(Solid::new("second", 0xFF0000).inhibiting_shortcuts());
+    session.settle();
+    let heard = client.heard();
+    heard.wait_for("the shortcuts", |heard| {
+        *heard == Heard::ShortcutsInhibited(true)
+    });
+    session.chord(&["Alt_L", "F4"]);
+    session.settle();
+    assert!(!gone(&session, &second));
+
+    let mark = heard.mark();
+    session.chord(&["Super_L", "Escape"]);
+    heard.wait_since(mark, "the shortcuts taken back", |heard| {
+        *heard == Heard::ShortcutsInhibited(false)
+    });
+    // Until the window has the keyboard again.
+    session.chord(&["Alt_L", "Tab"]);
+    session.settle();
+    let mark = heard.mark();
+    session.chord(&["Alt_L", "Tab"]);
+    heard.wait_since(mark, "the shortcuts again", |heard| {
+        *heard == Heard::ShortcutsInhibited(true)
+    });
+}
+
+fn wait_for_file(path: &Path, what: &str) {
+    wait_until(|| path.exists(), what);
+}
+
+#[test]
+fn super_return_runs_the_terminal() {
+    let directory = tempfile::tempdir().unwrap();
+    let ran = directory.path().join("terminal");
+    let session = Session::configured(|config| {
+        config
+            .environment
+            .push(("TERMINAL".into(), format!("touch {}", ran.display()).into()));
+    });
+    session.chord(&["Super_L", "Return"]);
+    wait_for_file(&ran, "the terminal");
+}
+
+#[test]
+fn a_custom_shortcut_runs_its_command() {
+    let directory = tempfile::tempdir().unwrap();
+    let ran = directory.path().join("custom");
+    let session = Session::start();
+    session.change_settings(|desktop| {
+        let (modifiers, keysym) = parse_accelerator("<Super>b").unwrap();
+        desktop.input.shortcuts.push(Shortcut {
+            modifiers,
+            keysym,
+            action: Action::Command(format!("touch {}", ran.display())),
+        });
+    });
+    session.chord(&["Super_L", "b"]);
+    wait_for_file(&ran, "the command");
+}
+
+#[test]
+fn ctrl_alt_backspace_ends_the_session() {
+    let session = Session::start();
+    session.key("Control_L", KeyAction::Press);
+    session.key("Alt_L", KeyAction::Press);
+    session.key("BackSpace", KeyAction::Tap);
+    wait_until(|| !session.alive(), "the session ending");
+}
+
+fn with_layouts(sources: &[(&str, &str)]) -> (Session, Running) {
+    let layout = KeyboardLayout::from_sources(sources.iter().copied(), &[]);
+    let session = Session::configured(|config| config.desktop.input.layout = layout);
+    let (client, _) = open(&session, "probe", 100);
+    client
+        .heard()
+        .wait_for("the keyboard", |heard| *heard == Heard::Focus(true));
+    (session, client)
+}
+
+fn typed(session: &Session, client: &Running, keysym: &str) -> u32 {
+    let mark = client.heard().mark();
+    session.key(keysym, KeyAction::Tap);
+    match client.heard().wait_since(mark, "a key", |heard| {
+        matches!(heard, Heard::Key { pressed: true, .. })
+    }) {
+        Heard::Key { code, .. } => code,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn the_layout_comes_from_the_settings() {
+    let (session, client) = with_layouts(&[("xkb", "de")]);
+    assert_eq!(typed(&session, &client, "z"), KEY_Y);
+}
+
+#[test]
+fn a_new_layout_applies_at_once() {
+    let (session, client) = with_layouts(&[]);
+    assert_eq!(typed(&session, &client, "z"), KEY_Z);
+    session.change_settings(|desktop| {
+        desktop.input.layout = KeyboardLayout::from_sources([("xkb", "de+nodeadkeys")], &[]);
+    });
+    wait_until(
+        || typed(&session, &client, "z") == KEY_Y,
+        "z where the German layout has it",
+    );
+}
+
+#[test]
+fn super_space_goes_through_the_layouts() {
+    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "de")]);
+    session.chord(&["Super_L", "space"]);
+    client.heard().wait_for("the second layout", |heard| {
+        matches!(heard, Heard::Modifiers { group: 1, .. })
+    });
+    let mark = client.heard().mark();
+    session.chord(&["Shift_L", "Super_L", "space"]);
+    client
+        .heard()
+        .wait_since(mark, "the first layout", |heard| {
+            matches!(heard, Heard::Modifiers { group: 0, .. })
+        });
+    // Neither went to the client as a key press.
+    assert!(!client.heard().heard().contains(&Heard::Key {
+        code: KEY_SPACE,
+        pressed: true
+    }));
+}
+
+#[test]
+fn shortcuts_are_found_while_a_layout_without_latin_keys_is_active() {
+    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "ru")]);
+    session.chord(&["Super_L", "space"]);
+    client.heard().wait_for("the Russian layout", |heard| {
+        matches!(heard, Heard::Modifiers { group: 1, .. })
+    });
+    // h in the US layout: the Russian one has no h to type.
+    session.key("Super_L", KeyAction::Press);
+    session.key("Cyrillic_er", KeyAction::Tap);
+    session.key("Super_L", KeyAction::Release);
+    wait_until(
+        || session.windows()[0].minimized,
+        "Super+H minimizing the window",
+    );
+}
+
+#[test]
+fn repeat_follows_the_settings() {
+    let (session, client) = with_layouts(&[]);
+    let heard = client.heard();
+    heard.wait_for("the repeat", |heard| {
+        *heard
+            == Heard::Repeat {
+                rate: 33,
+                delay: 500,
+            }
+    });
+    session.change_settings(|desktop| {
+        desktop.input.repeat = KeyRepeat::from_session(true, 50, 300);
+    });
+    heard.wait_for("a faster repeat", |heard| {
+        *heard
+            == Heard::Repeat {
+                rate: 20,
+                delay: 300,
+            }
+    });
+    session.change_settings(|desktop| {
+        desktop.input.repeat = KeyRepeat::from_session(false, 50, 300);
+    });
+    heard.wait_for("no repeat", |heard| {
+        *heard
+            == Heard::Repeat {
+                rate: 0,
+                delay: 300,
+            }
+    });
+}

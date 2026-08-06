@@ -6,7 +6,7 @@ use std::{path::PathBuf, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::{PointerAction, Request, Response, Shot, Switch};
+use super::{KeyAction, PointerAction, Request, Response, Shot, Switch};
 use crate::window::WindowId;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -102,6 +102,21 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
             })
         }
         "pointer" => pointer(arguments),
+        "key" => {
+            let (keysym, rest) = arguments.split_first().ok_or("key needs a keysym name")?;
+            let action = match rest.first() {
+                None | Some(&"tap") => KeyAction::Tap,
+                Some(&"press") => KeyAction::Press,
+                Some(&"release") => KeyAction::Release,
+                Some(_) => return Err("expected press, release or tap".to_owned()),
+            };
+            single(Request::Key {
+                keysym: (*keysym).to_owned(),
+                action,
+            })
+        }
+        "type" if arguments.is_empty() => Err("type needs text".to_owned()),
+        "type" => single(Request::Type(arguments.join(" "))),
         "wait" => match arguments {
             ["window", pattern, rest @ ..] => single(Request::WaitWindow {
                 pattern: (*pattern).to_owned(),
@@ -253,5 +268,36 @@ mod tests {
             "move needs two numbers"
         );
         assert_eq!(parse(&split("fly")).unwrap_err(), "unknown request fly");
+        assert_eq!(
+            parse(&split("key a hold")).unwrap_err(),
+            "expected press, release or tap"
+        );
+        assert_eq!(parse(&split("type")).unwrap_err(), "type needs text");
+    }
+
+    #[test]
+    fn a_key_is_tapped_unless_said_otherwise() {
+        assert_eq!(
+            parse(&split("key Control_L press")).unwrap().requests,
+            [Request::Key {
+                keysym: "Control_L".to_owned(),
+                action: KeyAction::Press
+            }]
+        );
+        assert_eq!(
+            parse(&split("key F4")).unwrap().requests,
+            [Request::Key {
+                keysym: "F4".to_owned(),
+                action: KeyAction::Tap
+            }]
+        );
+    }
+
+    #[test]
+    fn typed_words_keep_their_spaces() {
+        assert_eq!(
+            parse(&split("type hello world")).unwrap().requests,
+            [Request::Type("hello world".to_owned())]
+        );
     }
 }

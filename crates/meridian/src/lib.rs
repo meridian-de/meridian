@@ -6,20 +6,22 @@ pub mod config;
 pub mod control;
 mod grabs;
 mod handlers;
-mod input;
 mod instance;
+mod keyboard;
+mod pointer;
 mod render;
 mod requests;
+pub mod settings;
 mod shell;
 mod state;
 mod titlebar;
 mod window;
 
-use std::{ffi::OsStr, path::PathBuf, process::Command};
+use std::path::PathBuf;
 
 use anyhow::Context;
 use smithay::reexports::calloop::EventLoop;
-use tracing::{info, warn};
+use tracing::info;
 
 pub use crate::{config::Config, instance::Instance, window::WindowId};
 use crate::{control::ControlSocket, state::State};
@@ -46,30 +48,16 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         socket.to_string_lossy(),
         control.display()
     );
+    state
+        .environment
+        .push(("WAYLAND_DISPLAY".into(), socket.clone()));
+    state
+        .environment
+        .push(("MERIDIAN_SOCKET".into(), control.clone().into()));
     if let Some(command) = &config.startup {
-        spawn(
-            command,
-            [
-                ("WAYLAND_DISPLAY", socket.as_os_str()),
-                ("MERIDIAN_SOCKET", control.as_os_str()),
-            ],
-        );
+        state.spawn(command);
     }
     event_loop
         .run(None, &mut state, |_| {})
         .context("running the event loop")
-}
-
-fn spawn<'a>(command: &str, environment: impl IntoIterator<Item = (&'a str, &'a OsStr)>) {
-    match Command::new("/bin/sh")
-        .arg("-c")
-        .arg(command)
-        .envs(environment)
-        .spawn()
-    {
-        Ok(mut child) => {
-            std::thread::spawn(move || child.wait());
-        }
-        Err(error) => warn!("could not run {command}: {error}"),
-    }
 }

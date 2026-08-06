@@ -1,6 +1,8 @@
 use std::{
+    collections::HashSet,
     ffi::OsString,
     os::unix::net::UnixStream,
+    process::Command,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -8,7 +10,10 @@ use std::{
 use anyhow::Context;
 use smithay::{
     desktop::PopupManager,
-    input::{Seat, SeatState, keyboard::XkbConfig},
+    input::{
+        Seat, SeatState,
+        keyboard::{Keycode, XkbConfig},
+    },
     output::Output,
     reexports::{
         calloop::{
@@ -24,6 +29,7 @@ use smithay::{
     utils::{Logical, Point},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
+        keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
         shell::xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
@@ -36,9 +42,10 @@ use tracing::info;
 use crate::{
     animation::{Kind, Motion, Pose},
     backend::headless::Headless,
-    config::{Animations, Config, Look, WindowButton},
+    config::Config,
     control::{ControlSocket, Reply},
     render::snapshot::Snapshot,
+    settings::{Desktop, WindowButton},
     window::{Window, WindowId},
 };
 
@@ -58,6 +65,10 @@ pub struct State {
     /// The titlebar last clicked, and when, for telling a double click.
     pub last_titlebar_click: Option<(WindowId, Instant)>,
     pub socket_name: Option<OsString>,
+    /// Set for everything Meridian runs.
+    pub environment: Vec<(OsString, OsString)>,
+    /// Keys whose press a shortcut took, so their release is kept too.
+    pub taken_keys: HashSet<Keycode>,
     pub control: Option<ControlSocket>,
     pub waits: Waits,
 
@@ -68,6 +79,7 @@ pub struct State {
     pub shm_state: ShmState,
     pub _output_manager_state: OutputManagerState,
     pub seat_state: SeatState<State>,
+    pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
     pub data_device_state: DataDeviceState,
     pub popups: PopupManager,
 }
@@ -85,8 +97,7 @@ pub struct Shell {
     pub focus_order: Vec<WindowId>,
     /// Left to right.
     pub outputs: Vec<Output>,
-    pub look: Look,
-    pub animations: Animations,
+    pub desktop: Desktop,
     next_window: u32,
 }
 
@@ -103,9 +114,15 @@ pub struct Closing {
 impl Shell {
     /// A motion starting now, when animations are on.
     pub fn motion(&self, kind: Kind, from: Pose, to: Option<Pose>) -> Option<Motion> {
-        self.animations
-            .enabled
-            .then(|| Motion::new(kind, from, to, Instant::now(), self.animations.speed))
+        self.desktop.animations.enabled.then(|| {
+            Motion::new(
+                kind,
+                from,
+                to,
+                Instant::now(),
+                self.desktop.animations.speed,
+            )
+        })
     }
 
     /// Whether anything is still on its way.
@@ -218,8 +235,15 @@ impl State {
 
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, "seat0");
-        seat.add_keyboard(XkbConfig::default(), 600, 25)
-            .context("loading the keymap")?;
+        let input = &config.desktop.input;
+        let (delay, rate) = (input.repeat.delay_ms, input.repeat.rate);
+        if let Err(error) =
+            seat.add_keyboard(crate::keyboard::xkb_config(&input.layout), delay, rate)
+        {
+            tracing::warn!(layout = ?input.layout, "no keymap for the layouts set: {error}");
+            seat.add_keyboard(XkbConfig::default(), delay, rate)
+                .context("loading the keymap")?;
+        }
         seat.add_pointer();
 
         let mut state = Self {
@@ -230,6 +254,7 @@ impl State {
             shm_state: ShmState::new::<Self>(&dh, Vec::new()),
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             data_device_state: DataDeviceState::new::<Self>(&dh),
+            keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             popups: PopupManager::default(),
             seat_state,
             seat,
@@ -238,14 +263,15 @@ impl State {
             started: Instant::now(),
             backend: Headless::new()?,
             shell: Shell {
-                look: config.look.clone(),
-                animations: config.animations,
+                desktop: config.desktop.clone(),
                 ..Shell::default()
             },
             pointer: Point::default(),
             pressed_button: None,
             last_titlebar_click: None,
             socket_name,
+            environment: config.environment.clone(),
+            taken_keys: HashSet::new(),
             control: None,
             waits: Waits::default(),
         };
@@ -262,6 +288,31 @@ impl State {
             })
             .map_err(|error| anyhow::anyhow!("starting the frame clock: {error}"))?;
         Ok(state)
+    }
+
+    /// Follows settings that changed.
+    pub fn apply_desktop(&mut self, desktop: Desktop) {
+        let previous = std::mem::replace(&mut self.shell.desktop, desktop);
+        let input = self.shell.desktop.input.clone();
+        if previous.input.layout != input.layout || previous.input.repeat != input.repeat {
+            self.configure_keyboard(&input.layout, input.repeat.rate, input.repeat.delay_ms);
+        }
+    }
+
+    /// Runs a shell command in the session, reaped once it ends.
+    pub fn spawn(&self, command: &str) {
+        let environment = self.environment.iter().map(|(name, value)| (name, value));
+        match Command::new("/bin/sh")
+            .arg("-c")
+            .arg(command)
+            .envs(environment)
+            .spawn()
+        {
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());
+            }
+            Err(error) => tracing::warn!("could not run {command}: {error}"),
+        }
     }
 
     pub fn add_client(&mut self, stream: UnixStream) {

@@ -34,6 +34,14 @@ pub enum Request {
     },
     Screenshot(Shot),
     Pointer(PointerAction),
+    /// A key, found by its keysym in the keymap, with Shift when it is on the
+    /// shifted level.
+    Key {
+        keysym: String,
+        action: KeyAction,
+    },
+    /// Each character as a key tapped.
+    Type(String),
     /// Answers with the first mapped window, with a size, whose app id or
     /// title contains the pattern.
     WaitWindow {
@@ -72,6 +80,14 @@ pub enum Shot {
     Output(String),
     /// The window's frame on the output under its middle.
     Window(WindowId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAction {
+    Press,
+    Release,
+    /// Pressed and released.
+    Tap,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

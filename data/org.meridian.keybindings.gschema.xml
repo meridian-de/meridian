@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.meridian.keybindings" path="/org/meridian/keybindings/">
+    <key name="terminal" type="as">
+      <default><![CDATA[['<Super>Return']]]></default>
+      <summary>Open a terminal</summary>
+      <description>Runs $TERMINAL, or when it is not set the first installed of xdg-terminal-exec, ptyxis, kgx, foot, alacritty, kitty, konsole and xterm.</description>
+    </key>
+    <key name="home-folder" type="as">
+      <default><![CDATA[['<Super>e']]]></default>
+      <summary>Open the home folder</summary>
+      <description>In the application that opens folders.</description>
+    </key>
+    <key name="lock-screen" type="as">
+      <default><![CDATA[['<Super>l']]]></default>
+      <summary>Lock the screen</summary>
+    </key>
+    <key name="overview" type="as">
+      <default><![CDATA[['<Super>s']]]></default>
+      <summary>Show the overview</summary>
+      <description>Pressing Super alone shows it too.</description>
+    </key>
+    <key name="restore-shortcuts" type="as">
+      <default><![CDATA[['<Super>Escape']]]></default>
+      <summary>Take the shortcuts back</summary>
+      <description>A window that has every key to itself, such as a remote desktop, gives the shortcuts back until it is focused again.</description>
+    </key>
+    <key name="volume-up" type="as">
+      <default><![CDATA[['XF86AudioRaiseVolume']]]></default>
+      <summary>Turn the volume up</summary>
+    </key>
+    <key name="volume-down" type="as">
+      <default><![CDATA[['XF86AudioLowerVolume']]]></default>
+      <summary>Turn the volume down</summary>
+    </key>
+    <key name="volume-mute" type="as">
+      <default><![CDATA[['XF86AudioMute']]]></default>
+      <summary>Mute or unmute the sound</summary>
+    </key>
+    <key name="mic-mute" type="as">
+      <default><![CDATA[['XF86AudioMicMute']]]></default>
+      <summary>Mute or unmute the microphone</summary>
+    </key>
+    <key name="brightness-up" type="as">
+      <default><![CDATA[['XF86MonBrightnessUp']]]></default>
+      <summary>Make the display brighter</summary>
+    </key>
+    <key name="brightness-down" type="as">
+      <default><![CDATA[['XF86MonBrightnessDown']]]></default>
+      <summary>Make the display dimmer</summary>
+    </key>
+    <key name="play-pause" type="as">
+      <default><![CDATA[['XF86AudioPlay', 'XF86AudioPause']]]></default>
+      <summary>Play or pause the media playing</summary>
+    </key>
+    <key name="next-track" type="as">
+      <default><![CDATA[['XF86AudioNext']]]></default>
+      <summary>Go on to the next track</summary>
+    </key>
+    <key name="previous-track" type="as">
+      <default><![CDATA[['XF86AudioPrev']]]></default>
+      <summary>Go back to the previous track</summary>
+    </key>
+    <key name="custom-shortcuts" type="a(sss)">
+      <default>[]</default>
+      <summary>Shortcuts that run a command</summary>
+      <description>Each is a name, a command run by /bin/sh, and a shortcut such as '&lt;Super&gt;b'; an empty shortcut turns it off.</description>
+    </key>
+  </schema>
+</schemalist>

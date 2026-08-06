@@ -2,21 +2,36 @@
 //! what the compositor drew around and over them.
 
 use std::{
+    fs::File,
     io::Write,
-    os::{fd::AsFd, unix::net::UnixStream},
+    os::{
+        fd::AsFd,
+        unix::{fs::FileExt, net::UnixStream},
+    },
+    sync::mpsc::{self, Sender},
     thread::{self, JoinHandle},
 };
 
+use smithay::input::keyboard::xkb;
+
 use wayland_client::{
-    Connection, Dispatch, QueueHandle,
+    Connection, Dispatch, QueueHandle, WEnum,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_buffer, wl_compositor, wl_region, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    protocol::{
+        wl_buffer, wl_compositor, wl_keyboard, wl_region, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface,
+    },
+};
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
+    zwp_keyboard_shortcuts_inhibit_manager_v1, zwp_keyboard_shortcuts_inhibitor_v1,
 };
 use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
     dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1},
     shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
 };
+
+use super::heard::{Heard, Listener};
 
 /// Clients drawing their own frame round it this much, as libadwaita does.
 const RADIUS: i32 = 15;
@@ -56,6 +71,10 @@ pub struct Solid {
     pub child: Option<Child>,
     /// The smallest it lets itself be made.
     pub min_size: Option<(i32, i32)>,
+    /// Tells the test what it hears of the keyboard.
+    pub input: bool,
+    /// Asks to have every key to itself while it has the keyboard.
+    pub inhibit_shortcuts: bool,
 }
 
 impl Solid {
@@ -69,6 +88,8 @@ impl Solid {
             margin: 0,
             child: None,
             min_size: None,
+            input: false,
+            inhibit_shortcuts: false,
         }
     }
 
@@ -97,6 +118,17 @@ impl Solid {
         self
     }
 
+    pub fn with_input(mut self) -> Self {
+        self.input = true;
+        self
+    }
+
+    pub fn inhibiting_shortcuts(mut self) -> Self {
+        self.input = true;
+        self.inhibit_shortcuts = true;
+        self
+    }
+
     pub fn with_modal_child(mut self) -> Self {
         self.child = Some(Child::Modal);
         self
@@ -107,14 +139,17 @@ impl Solid {
     pub fn run(self, stream: UnixStream) -> Running {
         let killer = stream.try_clone().expect("a second handle on the stream");
         let closer = stream.try_clone().expect("a third handle on the stream");
+        let (sender, receiver) = mpsc::channel();
+        let sender = self.input.then_some(sender);
         let thread = thread::spawn(move || {
-            client(self, stream);
+            client(self, stream, sender);
             // The test's handle would keep the connection open otherwise.
             let _ = closer.shutdown(std::net::Shutdown::Both);
         });
         Running {
             killer,
             thread: Some(thread),
+            listener: Listener::new(receiver),
         }
     }
 }
@@ -123,9 +158,15 @@ impl Solid {
 pub struct Running {
     killer: UnixStream,
     thread: Option<JoinHandle<()>>,
+    listener: Listener,
 }
 
 impl Running {
+    /// What it hears of the keyboard, when made [`Solid::with_input`].
+    pub fn heard(&self) -> &Listener {
+        &self.listener
+    }
+
     /// Drops the connection, the way a client that crashes does.
     pub fn kill(mut self) {
         self.stop();
@@ -166,10 +207,16 @@ struct Client {
     wm_base: xdg_wm_base::XdgWmBase,
     decorations: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
     dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
+    inhibitors:
+        Option<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1>,
+    seat: Option<wl_seat::WlSeat>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    xkb: Option<xkb::State>,
+    heard: Option<Sender<Heard>>,
     windows: Vec<Window>,
 }
 
-fn client(options: Solid, stream: UnixStream) {
+fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
     let Ok(connection) = Connection::from_socket(stream) else {
         return;
     };
@@ -183,6 +230,13 @@ fn client(options: Solid, stream: UnixStream) {
         wm_base: globals.bind(&handle, 1..=6, ()).expect("xdg_wm_base"),
         decorations: globals.bind(&handle, 1..=1, ()).ok(),
         dialogs: globals.bind(&handle, 1..=1, ()).ok(),
+        inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
+        seat: heard
+            .is_some()
+            .then(|| globals.bind(&handle, 1..=9, ()).expect("wl_seat")),
+        keyboard: None,
+        xkb: None,
+        heard,
         windows: Vec::new(),
         options,
     };
@@ -231,6 +285,12 @@ impl Client {
                 decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
                 decoration
             });
+        if self.options.inhibit_shortcuts
+            && !child
+            && let (Some(inhibitors), Some(seat)) = (&self.inhibitors, &self.seat)
+        {
+            inhibitors.inhibit_shortcuts(&surface, seat, handle, ());
+        }
         surface.commit();
         self.windows.push(Window {
             surface,
@@ -411,6 +471,120 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Client {
     }
 }
 
+impl Client {
+    fn hear(&self, heard: Heard) {
+        if let Some(sender) = &self.heard {
+            let _ = sender.send(heard);
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for Client {
+    fn event(
+        client: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(capabilities),
+        } = event
+            && capabilities.contains(wl_seat::Capability::Keyboard)
+            && client.keyboard.is_none()
+        {
+            client.keyboard = Some(seat.get_keyboard(handle, ()));
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Keymap { fd, size, .. } => {
+                // Every client is handed the same file, and so its offset.
+                let mut bytes = vec![0; size as usize];
+                File::from(fd)
+                    .read_exact_at(&mut bytes, 0)
+                    .expect("the keymap read");
+                let text = String::from_utf8(bytes).expect("the keymap is text");
+                let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+                let keymap = xkb::Keymap::new_from_string(
+                    &context,
+                    text.trim_end_matches('\0').to_owned(),
+                    xkb::KEYMAP_FORMAT_TEXT_V1,
+                    xkb::KEYMAP_COMPILE_NO_FLAGS,
+                )
+                .expect("a keymap xkbcommon reads");
+                client.xkb = Some(xkb::State::new(&keymap));
+            }
+            wl_keyboard::Event::Enter { .. } => client.hear(Heard::Focus(true)),
+            wl_keyboard::Event::Leave { .. } => client.hear(Heard::Focus(false)),
+            wl_keyboard::Event::Key { key, state, .. } => {
+                let pressed = state == WEnum::Value(wl_keyboard::KeyState::Pressed);
+                client.hear(Heard::Key { code: key, pressed });
+                let text = client
+                    .xkb
+                    .as_ref()
+                    .filter(|_| pressed)
+                    .map(|xkb| xkb.key_get_utf8(xkb::Keycode::new(key + 8)))
+                    .unwrap_or_default();
+                if !text.is_empty() && !text.chars().any(char::is_control) {
+                    client.hear(Heard::Text(text));
+                }
+            }
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => {
+                if let Some(xkb) = &mut client.xkb {
+                    xkb.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
+                }
+                client.hear(Heard::Modifiers {
+                    depressed: mods_depressed,
+                    group,
+                });
+            }
+            wl_keyboard::Event::RepeatInfo { rate, delay } => {
+                client.hear(Heard::Repeat { rate, delay });
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
+        event: zwp_keyboard_shortcuts_inhibitor_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Active => {
+                client.hear(Heard::ShortcutsInhibited(true));
+            }
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Inactive => {
+                client.hear(Heard::ShortcutsInhibited(false));
+            }
+            _ => {}
+        }
+    }
+}
+
 macro_rules! ignore_events {
     ($($interface:ty),* $(,)?) => {$(
         impl Dispatch<$interface, ()> for Client {
@@ -427,6 +601,7 @@ ignore_events!(
     wl_region::WlRegion,
     xdg_wm_dialog_v1::XdgWmDialogV1,
     xdg_dialog_v1::XdgDialogV1,
+    zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
 );

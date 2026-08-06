@@ -22,8 +22,8 @@ use smithay::{
 
 use crate::{
     animation::{Fade, Kind, Pose},
-    config::WindowButton,
     render::SurfaceHit,
+    settings::WindowButton,
     state::{Closing, State},
     titlebar::Titlebar,
     window::{Window, WindowId, center},
@@ -82,7 +82,7 @@ impl State {
         let Some(window) = self.shell.window(id) else {
             return;
         };
-        if !self.shell.animations.enabled || !window.drawn() {
+        if !self.shell.desktop.animations.enabled || !window.drawn() {
             return;
         }
         let from = window.pose(Instant::now());
@@ -279,7 +279,7 @@ impl State {
     }
 
     fn set_activated(&mut self, id: WindowId, activated: bool) {
-        let animations = self.shell.animations;
+        let animations = self.shell.desktop.animations;
         if let Some(window) = self.shell.window_mut(id) {
             if window.activated != activated && window.drawn() && animations.enabled {
                 window.refocus = Some(Fade::new(Instant::now(), animations.speed));
@@ -330,7 +330,7 @@ impl State {
     /// Asks the client for a frame of this size, titlebar included, held within
     /// what it allows.
     pub fn resize(&mut self, id: WindowId, size: Size<i32, Logical>) {
-        let narrowest = Titlebar::minimum_width(&self.shell.look);
+        let narrowest = Titlebar::minimum_width(&self.shell.desktop.look);
         if let Some(window) = self.shell.window(id) {
             let size = window.bounded_size(
                 (size.w, (size.h - window.titlebar_height()).max(1)).into(),
@@ -514,8 +514,13 @@ impl State {
         };
         let window = self.shell.window(id)?;
         let local = point - window.location.to_f64();
-        Titlebar::button_at(&self.shell.look, window.frame().size.w, local.x, local.y)
-            .map(|button| (id, button))
+        Titlebar::button_at(
+            &self.shell.desktop.look,
+            window.frame().size.w,
+            local.x,
+            local.y,
+        )
+        .map(|button| (id, button))
     }
 
     pub fn activate_button(&mut self, id: WindowId, button: WindowButton) {

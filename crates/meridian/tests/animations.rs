@@ -3,8 +3,8 @@ mod support;
 use std::{thread, time::Duration};
 
 use meridian::{
-    config::Animations,
     control::{Image, Request, Switch},
+    settings::Animations,
 };
 
 use support::{BACKGROUND, Decorations, Session, Solid};
@@ -15,7 +15,7 @@ const OVERLAP: Duration = Duration::from_millis(60);
 
 fn animated(speed: f64) -> Session {
     Session::configured(|config| {
-        config.animations = Animations {
+        config.desktop.animations = Animations {
             enabled: true,
             speed,
         };

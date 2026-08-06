@@ -4,14 +4,19 @@ use std::time::{Duration, Instant};
 
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, InputTime},
-    input::pointer::AxisFrame,
+    input::{
+        keyboard::{Keysym, xkb},
+        pointer::AxisFrame,
+    },
     reexports::wayland_server::Resource,
     utils::{Physical, Rectangle},
 };
 
 use crate::{
     backend::headless::Capture,
-    control::{OutputInfo, PointerAction, Rect, Reply, Request, Response, Shot, WindowInfo},
+    control::{
+        KeyAction, OutputInfo, PointerAction, Rect, Reply, Request, Response, Shot, WindowInfo,
+    },
     shell::output_area,
     state::State,
     window::{Window, WindowId, center},
@@ -91,6 +96,14 @@ impl State {
                 self.inject_pointer(action);
                 Response::Done
             }
+            Request::Key { keysym, action } => self.inject_key(&keysym, action),
+            Request::Type(text) => {
+                if self.inject_text(&text) {
+                    Response::Done
+                } else {
+                    Response::error(format!("the keymap cannot produce {text}"))
+                }
+            }
             Request::Screenshot(shot) => return self.screenshot(shot, reply),
             Request::WaitWindow { pattern, timeout } => {
                 let found = self
@@ -113,6 +126,17 @@ impl State {
             }
         };
         reply.send(response);
+    }
+
+    fn inject_key(&mut self, keysym: &str, action: KeyAction) -> Response {
+        let sym = xkb::keysym_from_name(keysym, xkb::KEYSYM_CASE_INSENSITIVE);
+        if sym == Keysym::NoSymbol {
+            Response::error(format!("unknown keysym {keysym}"))
+        } else if self.inject_keysym(sym, action) {
+            Response::Done
+        } else {
+            Response::error(format!("the keymap has no key for {keysym}"))
+        }
     }
 
     pub(crate) fn note_commit(&mut self) {

@@ -17,7 +17,7 @@ use smithay::{
 };
 
 use super::{Assets, Painter, Place};
-use crate::{animation::Pose, config::Look, window::Window};
+use crate::{animation::Pose, settings::Look, window::Window};
 
 #[derive(Debug)]
 pub struct Snapshot {

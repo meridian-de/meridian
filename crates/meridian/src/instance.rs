@@ -14,12 +14,14 @@ use smithay::reexports::calloop::{
 use crate::{
     Config,
     control::{Reply, Request, Response},
+    settings::Desktop,
     state::State,
 };
 
 enum Message {
     Request(Request, mpsc::Sender<Response>),
     Connect(UnixStream),
+    Desktop(Box<Desktop>),
 }
 
 /// Meridian running on a thread of its own, with no Wayland socket: clients
@@ -53,6 +55,7 @@ impl Instance {
                                 );
                             }
                             Event::Msg(Message::Connect(stream)) => state.add_client(stream),
+                            Event::Msg(Message::Desktop(desktop)) => state.apply_desktop(*desktop),
                             Event::Closed => state.signal.stop(),
                         })
                         .map_err(|error| anyhow::anyhow!("listening for requests: {error}"))?;
@@ -90,6 +93,11 @@ impl Instance {
         answered
             .recv()
             .unwrap_or_else(|_| Response::error("the compositor has stopped"))
+    }
+
+    /// Changes the settings, as the session changing them would.
+    pub fn change_settings(&self, desktop: Desktop) {
+        let _ = self.sender.send(Message::Desktop(Box::new(desktop)));
     }
 
     /// A connection to the compositor for a Wayland client.

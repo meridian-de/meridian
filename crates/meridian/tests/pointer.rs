@@ -1,8 +1,8 @@
 mod support;
 
 use meridian::{
-    config::{ButtonLayout, WindowButton},
     control::{Switch, WindowInfo},
+    settings::{ButtonLayout, WindowButton},
 };
 
 use support::{BLUE, Session, Solid, assert_color, frame, solid::Running};
@@ -171,7 +171,7 @@ fn button_slot(window: &WindowInfo, slot: i32) -> (i32, i32) {
 
 fn with_buttons_on_the_left() -> (Session, Running, WindowInfo) {
     let session = Session::configured(|config| {
-        config.look.buttons = ButtonLayout {
+        config.desktop.look.buttons = ButtonLayout {
             left: vec![
                 WindowButton::Close,
                 WindowButton::Minimize,

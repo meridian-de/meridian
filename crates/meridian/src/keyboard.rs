@@ -1,0 +1,277 @@
+//! Keys: the shortcuts Meridian keeps, and the rest to the focused window.
+
+use smithay::{
+    backend::input::{InputTime, KeyState},
+    input::keyboard::{FilterResult, Keycode, Keysym, KeysymHandle, ModifiersState, xkb},
+    utils::SERIAL_COUNTER,
+    wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
+};
+use tracing::warn;
+
+use crate::{
+    control::KeyAction,
+    settings::{Action, KeyboardLayout, Modifiers, lower},
+    state::State,
+    window::Window,
+};
+
+const FIND_TERMINAL: &str = "for terminal in xdg-terminal-exec ptyxis kgx foot alacritty kitty \
+     konsole xterm; do command -v \"$terminal\" >/dev/null && exec \"$terminal\"; done";
+
+const KEYCODES: std::ops::RangeInclusive<u32> = 8..=767;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Taken {
+    Quit,
+    Shortcut(Action),
+    Release,
+}
+
+impl State {
+    pub(crate) fn key(&mut self, code: Keycode, state: KeyState, time: InputTime) {
+        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+        let serial = SERIAL_COUNTER.next_serial();
+        let pressed = state == KeyState::Pressed;
+        let taken = keyboard.input(
+            self,
+            code,
+            state,
+            serial,
+            time,
+            |meridian, modifiers, keysym| match meridian.take_key(code, pressed, modifiers, &keysym)
+            {
+                Some(taken) => FilterResult::Intercept(taken),
+                None => FilterResult::Forward,
+            },
+        );
+        match taken {
+            Some(Taken::Quit) => self.signal.stop(),
+            Some(Taken::Shortcut(action)) => self.run_action(action),
+            Some(Taken::Release) | None => {}
+        }
+    }
+
+    fn take_key(
+        &mut self,
+        code: Keycode,
+        pressed: bool,
+        modifiers: &ModifiersState,
+        keysym: &KeysymHandle<'_>,
+    ) -> Option<Taken> {
+        if !pressed {
+            return self.taken_keys.remove(&code).then_some(Taken::Release);
+        }
+        let held = Modifiers {
+            shift: modifiers.shift,
+            ctrl: modifiers.ctrl,
+            alt: modifiers.alt,
+            logo: modifiers.logo,
+        };
+        let modified = keysym.modified_syms();
+        let taken = if held
+            == (Modifiers {
+                ctrl: true,
+                alt: true,
+                ..Modifiers::default()
+            })
+            && modified.contains(&Keysym::BackSpace)
+        {
+            Some(Taken::Quit)
+        } else {
+            // Shift turns Tab into ISO_Left_Tab, so a shortcut naming Shift
+            // and Tab is found on the unshifted level. Shortcuts name Latin
+            // keys, looked for in the other layouts on a key that has none in
+            // the active one.
+            let candidates = modified
+                .into_iter()
+                .chain(keysym.raw_syms())
+                .chain(keysym.raw_latin_sym_or_raw_current_sym())
+                .map(lower);
+            let inhibited = self.shortcuts_inhibited();
+            candidates
+                .filter_map(|sym| {
+                    self.shell
+                        .desktop
+                        .input
+                        .shortcuts
+                        .iter()
+                        .find(|shortcut| shortcut.modifiers == held && shortcut.keysym == sym)
+                })
+                .map(|shortcut| shortcut.action.clone())
+                .find(|action| !inhibited || *action == Action::RestoreShortcuts)
+                .map(Taken::Shortcut)
+        };
+        if taken.is_some() {
+            self.taken_keys.insert(code);
+        }
+        taken
+    }
+
+    fn shortcuts_inhibited(&self) -> bool {
+        self.seat
+            .get_keyboard()
+            .and_then(|keyboard| keyboard.current_focus())
+            .and_then(|surface| self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface))
+            .is_some_and(|inhibitor| inhibitor.is_active())
+    }
+
+    fn run_action(&mut self, action: Action) {
+        let focused = self.focused();
+        match action {
+            Action::Close => {
+                if let Some(id) = focused {
+                    self.close(id);
+                }
+            }
+            Action::SwitchWindows => {
+                // The window used longest ago, which is also where minimized
+                // ones wait.
+                if let Some(&last) = self.shell.focus_order.last() {
+                    self.focus(Some(last));
+                }
+            }
+            Action::SwitchWindowsBackward => {
+                if let [current, previous, ..] = self.shell.focus_order[..] {
+                    self.focus(Some(previous));
+                    if self.shell.focus_order.first() != Some(&current) {
+                        self.shell.focus_order.retain(|&id| id != current);
+                        self.shell.focus_order.push(current);
+                    }
+                }
+            }
+            Action::Minimize => {
+                if let Some(id) = focused {
+                    self.set_minimized(id, true);
+                }
+            }
+            Action::Maximize | Action::Unmaximize => {
+                let maximize = action == Action::Maximize;
+                if let Some(id) = focused
+                    && self
+                        .shell
+                        .window(id)
+                        .is_some_and(|window| window.maximized() != maximize)
+                {
+                    self.set_maximized(id, maximize);
+                }
+            }
+            Action::ToggleMaximized => {
+                if let Some(id) = focused {
+                    let maximized = self.shell.window(id).is_some_and(Window::maximized);
+                    self.set_maximized(id, !maximized);
+                }
+            }
+            Action::SwitchLayout | Action::SwitchLayoutBackward => {
+                let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+                keyboard.with_xkb_state(self, |mut context| {
+                    if action == Action::SwitchLayout {
+                        context.cycle_next_layout();
+                    } else {
+                        context.cycle_prev_layout();
+                    }
+                });
+            }
+            Action::Terminal => self.spawn(&format!(
+                "if [ -n \"$TERMINAL\" ]; then exec $TERMINAL; else {FIND_TERMINAL}; fi"
+            )),
+            Action::HomeFolder => self.spawn("gio open \"$HOME\""),
+            Action::RestoreShortcuts => self.restore_shortcuts(),
+            Action::Command(command) => self.spawn(&command),
+        }
+    }
+
+    fn restore_shortcuts(&self) {
+        let focus = self
+            .seat
+            .get_keyboard()
+            .and_then(|keyboard| keyboard.current_focus());
+        if let Some(inhibitor) =
+            focus.and_then(|surface| self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface))
+        {
+            inhibitor.inactivate();
+        }
+    }
+
+    pub(crate) fn inject_keysym(&mut self, keysym: Keysym, action: KeyAction) -> bool {
+        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+        let in_active = keyboard.keycode_for_keysym(keysym);
+        let found = keyboard.with_xkb_state(self, |context| {
+            let xkb = context.xkb().lock().unwrap();
+            let active = xkb.active_layout();
+            let unshifted_in = |layout| {
+                KEYCODES.map(Keycode::new).find(|&code| {
+                    xkb.raw_syms_for_key_in_layout(code, layout)
+                        .contains(&keysym)
+                })
+            };
+            match in_active {
+                Some(code)
+                    if xkb
+                        .raw_syms_for_key_in_layout(code, active)
+                        .contains(&keysym) =>
+                {
+                    Some((code, true))
+                }
+                Some(code) => Some((code, false)),
+                None => xkb
+                    .layouts()
+                    .filter(|&layout| layout != active)
+                    .find_map(unshifted_in)
+                    .map(|code| (code, true)),
+            }
+        });
+        let Some((code, unshifted)) = found else {
+            return false;
+        };
+        let shift = if unshifted {
+            None
+        } else {
+            match keyboard.keycode_for_keysym(Keysym::Shift_L) {
+                Some(shift) => Some(shift),
+                None => return false,
+            }
+        };
+        let time = InputTime::now();
+        if action != KeyAction::Release {
+            if let Some(shift) = shift {
+                self.key(shift, KeyState::Pressed, time);
+            }
+            self.key(code, KeyState::Pressed, time);
+        }
+        if action != KeyAction::Press {
+            self.key(code, KeyState::Released, time);
+            if let Some(shift) = shift {
+                self.key(shift, KeyState::Released, time);
+            }
+        }
+        true
+    }
+
+    pub(crate) fn inject_text(&mut self, text: &str) -> bool {
+        text.chars().fold(true, |complete, character| {
+            let keysym = xkb::utf32_to_keysym(u32::from(character));
+            self.inject_keysym(keysym, KeyAction::Tap) && complete
+        })
+    }
+
+    pub(crate) fn configure_keyboard(&mut self, layout: &KeyboardLayout, rate: i32, delay: i32) {
+        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+        keyboard.change_repeat_info(rate, delay);
+        let config = xkb_config(layout);
+        if let Err(error) = keyboard.set_xkb_config(self, config) {
+            warn!(
+                ?layout,
+                "no keymap for the layouts set, keeping the one there is: {error}"
+            );
+        }
+    }
+}
+
+pub(crate) fn xkb_config(layout: &KeyboardLayout) -> smithay::input::keyboard::XkbConfig<'_> {
+    smithay::input::keyboard::XkbConfig {
+        layout: &layout.layouts,
+        variant: &layout.variants,
+        options: (!layout.options.is_empty()).then(|| layout.options.clone()),
+        ..smithay::input::keyboard::XkbConfig::default()
+    }
+}
