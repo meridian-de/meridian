@@ -43,6 +43,7 @@ use smithay::{
 };
 
 use crate::{
+    control::WindowChange,
     state::{ClientState, State},
     window::WindowId,
 };
@@ -249,7 +250,15 @@ impl XdgShellHandler for State {
         }
     }
 
-    fn title_changed(&mut self, _surface: ToplevelSurface) {}
+    fn title_changed(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self
+            .shell
+            .window_by_surface(surface.wl_surface())
+            .filter(|window| window.mapped)
+        {
+            self.notify(WindowChange::Title, window.id);
+        }
+    }
 
     fn parent_changed(&mut self, _surface: ToplevelSurface) {}
 }

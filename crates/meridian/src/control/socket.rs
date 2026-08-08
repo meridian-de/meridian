@@ -2,12 +2,13 @@ use std::{
     io::{self, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
+    thread,
 };
 
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use tracing::{debug, warn};
 
-use super::{Reply, Response, text};
+use super::{Reply, Response, Subscriber, text};
 use crate::state::State;
 
 #[derive(Debug)]
@@ -91,17 +92,31 @@ fn accept(stream: UnixStream, handle: &LoopHandle<'static, State>) {
     }
 }
 
+fn send(mut writer: UnixStream, response: &serde_json::Value) {
+    let mut bytes = response.to_string().into_bytes();
+    bytes.push(b'\n');
+    // A client that stopped reading loses its answer.
+    let _ = writer.write_all(&bytes);
+}
+
 fn run_line(state: &mut State, line: &str, writer: UnixStream) {
-    let send = move |mut writer: UnixStream, response: serde_json::Value| {
-        let mut bytes = response.to_string().into_bytes();
-        bytes.push(b'\n');
-        // A client that stopped reading loses its answer.
-        let _ = writer.write_all(&bytes);
-    };
-    let line = match text::parse(&text::split(line)) {
+    let words = text::split(line);
+    if words == ["subscribe"] {
+        let Ok(mut events) = writer.try_clone() else {
+            return;
+        };
+        state.subscribers.push(Subscriber::new(move |event| {
+            let mut line = serde_json::to_vec(event).unwrap_or_default();
+            line.push(b'\n');
+            events.write_all(&line).is_ok()
+        }));
+        send(writer, &text::encode(&Response::Done));
+        return;
+    }
+    let line = match text::parse(&words) {
         Ok(line) => line,
         Err(message) => {
-            send(writer, text::encode(&Response::Error(message)));
+            send(writer, &text::encode(&Response::Error(message)));
             return;
         }
     };
@@ -118,16 +133,29 @@ fn run_line(state: &mut State, line: &str, writer: UnixStream) {
             request,
             Reply::new(move |response| {
                 let Ok(writer) = writer else { return };
-                let answer = match (response, png) {
-                    (Response::Screenshot(image), Some(path)) => match image.write_png(&path) {
-                        Ok(()) => serde_json::json!({ "ok": true, "path": path }),
-                        Err(error) => {
-                            text::encode(&Response::Error(format!("{}: {error}", path.display())))
+                match (response, png) {
+                    // Encoding a picture of a large display takes long
+                    // enough to hold everything else up.
+                    (Response::Screenshot(image), Some(path)) => {
+                        let written =
+                            thread::Builder::new()
+                                .name("screenshot".to_owned())
+                                .spawn(move || {
+                                    let answer = match image.write_png(&path) {
+                                        Ok(()) => serde_json::json!({ "ok": true, "path": path }),
+                                        Err(error) => text::encode(&Response::Error(format!(
+                                            "{}: {error}",
+                                            path.display()
+                                        ))),
+                                    };
+                                    send(writer, &answer);
+                                });
+                        if let Err(error) = written {
+                            warn!("cannot write a screenshot: {error}");
                         }
-                    },
-                    (response, _) => text::encode(&response),
-                };
-                send(writer, answer);
+                    }
+                    (response, _) => send(writer, &text::encode(&response)),
+                }
             }),
         );
     }

@@ -114,6 +114,37 @@ impl Response {
     }
 }
 
+/// Something that happened, told to whoever subscribed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "event", rename_all = "lowercase")]
+pub enum Event {
+    Window {
+        change: WindowChange,
+        window: WindowInfo,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowChange {
+    Open,
+    Close,
+    Focus,
+    Title,
+}
+
+pub(crate) struct Subscriber(Box<dyn FnMut(&Event) -> bool>);
+
+impl Subscriber {
+    pub fn new(tell: impl FnMut(&Event) -> bool + 'static) -> Self {
+        Self(Box::new(tell))
+    }
+
+    pub fn tell(&mut self, event: &Event) -> bool {
+        (self.0)(event)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: i32,

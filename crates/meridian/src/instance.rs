@@ -13,7 +13,7 @@ use smithay::reexports::calloop::{
 
 use crate::{
     Config,
-    control::{Reply, Request, Response},
+    control::{self, Reply, Request, Response, Subscriber},
     settings::Desktop,
     state::State,
 };
@@ -22,6 +22,7 @@ enum Message {
     Request(Request, mpsc::Sender<Response>),
     Connect(UnixStream),
     Desktop(Box<Desktop>),
+    Subscribe(mpsc::Sender<control::Event>),
 }
 
 /// Meridian running on a thread of its own, with no Wayland socket: clients
@@ -56,6 +57,11 @@ impl Instance {
                             }
                             Event::Msg(Message::Connect(stream)) => state.add_client(stream),
                             Event::Msg(Message::Desktop(desktop)) => state.apply_desktop(*desktop),
+                            Event::Msg(Message::Subscribe(events)) => {
+                                state.subscribers.push(Subscriber::new(move |event| {
+                                    events.send(event.clone()).is_ok()
+                                }));
+                            }
                             Event::Closed => state.signal.stop(),
                         })
                         .map_err(|error| anyhow::anyhow!("listening for requests: {error}"))?;
@@ -93,6 +99,14 @@ impl Instance {
         answered
             .recv()
             .unwrap_or_else(|_| Response::error("the compositor has stopped"))
+    }
+
+    /// Hears of windows opening, closing, taking the focus and changing
+    /// their title.
+    pub fn subscribe(&self) -> mpsc::Receiver<control::Event> {
+        let (events, heard) = mpsc::channel();
+        let _ = self.sender.send(Message::Subscribe(events));
+        heard
     }
 
     /// Changes the settings, as the session changing them would.

@@ -43,7 +43,7 @@ use crate::{
     animation::{Kind, Motion, Pose},
     backend::headless::Headless,
     config::{Config, SettingsSource},
-    control::{ControlSocket, Reply},
+    control::{ControlSocket, Reply, Subscriber},
     render::snapshot::Snapshot,
     settings::{Desktop, Watcher, WindowButton},
     window::{Window, WindowId},
@@ -73,6 +73,7 @@ pub struct State {
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
     pub waits: Waits,
+    pub subscribers: Vec<Subscriber>,
 
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
@@ -277,6 +278,7 @@ impl State {
             control: None,
             settings: None,
             waits: Waits::default(),
+            subscribers: Vec::new(),
         };
 
         let crate::config::BackendKind::Headless { outputs } = config.backend;

@@ -22,6 +22,7 @@ use smithay::{
 
 use crate::{
     animation::{Fade, Kind, Pose},
+    control::WindowChange,
     render::SurfaceHit,
     settings::WindowButton,
     state::{Closing, State},
@@ -119,6 +120,9 @@ impl State {
             return;
         };
         let was_focused = self.focused() == Some(id);
+        if self.shell.windows[index].mapped {
+            self.notify(WindowChange::Close, id);
+        }
         let window = self.shell.windows.remove(index);
         self.shell.focus_order.retain(|&id| id != window.id);
         if was_focused {
@@ -207,10 +211,12 @@ impl State {
             }
         }
         self.shell.focus_order.insert(0, id);
+        self.notify(WindowChange::Open, id);
         self.focus(Some(id));
     }
 
     fn unmap(&mut self, id: WindowId) {
+        self.notify(WindowChange::Close, id);
         let was_focused = self.focused() == Some(id);
         if let Some(window) = self.shell.window_mut(id) {
             window.mapped = false;
@@ -276,6 +282,9 @@ impl State {
             .window(id)
             .map(|window| window.wl_surface().clone());
         keyboard.set_focus(self, surface, serial);
+        if previous != Some(id) {
+            self.notify(WindowChange::Focus, id);
+        }
     }
 
     fn set_activated(&mut self, id: WindowId, activated: bool) {

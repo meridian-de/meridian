@@ -15,7 +15,8 @@ use smithay::{
 use crate::{
     backend::headless::Capture,
     control::{
-        KeyAction, OutputInfo, PointerAction, Rect, Reply, Request, Response, Shot, WindowInfo,
+        Event, KeyAction, OutputInfo, PointerAction, Rect, Reply, Request, Response, Shot,
+        WindowChange, WindowInfo,
     },
     shell::output_area,
     state::State,
@@ -137,6 +138,18 @@ impl State {
         } else {
             Response::error(format!("the keymap has no key for {keysym}"))
         }
+    }
+
+    pub(crate) fn notify(&mut self, change: WindowChange, id: WindowId) {
+        if self.subscribers.is_empty() {
+            return;
+        }
+        let Some(window) = self.shell.window(id).map(|window| self.window_info(window)) else {
+            return;
+        };
+        let event = Event::Window { change, window };
+        self.subscribers
+            .retain_mut(|subscriber| subscriber.tell(&event));
     }
 
     pub(crate) fn note_commit(&mut self) {

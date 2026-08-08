@@ -78,6 +78,10 @@ impl Session {
         }
     }
 
+    pub fn subscribe(&self) -> std::sync::mpsc::Receiver<meridian::control::Event> {
+        self.instance.subscribe()
+    }
+
     pub fn open(&self, solid: Solid) -> solid::Running {
         solid.run(self.instance.connect().expect("a connection to meridian"))
     }

@@ -1,12 +1,16 @@
 //! The `meridian` program as a session starts it.
 
+mod support;
+
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
+    os::unix::{fs::FileTypeExt, net::UnixStream},
     path::Path,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
+
+use support::Solid;
 
 struct Running(Child);
 
@@ -37,6 +41,44 @@ fn ask(control: &Path, words: &[&str]) -> serde_json::Value {
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
     serde_json::from_str(&line).expect("a line of JSON")
+}
+
+#[test]
+fn subscribers_hear_of_windows_a_line_each() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("control.sock");
+    let _meridian = Running(
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(["--output-size", "640x480", "--control"])
+            .arg(&control)
+            .env("XDG_RUNTIME_DIR", directory.path())
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("meridian runs"),
+    );
+    wait_for(&control);
+    let mut events = UnixStream::connect(&control).unwrap();
+    events.write_all(b"subscribe\n").unwrap();
+    let mut lines = BufReader::new(events).lines();
+    let answer: serde_json::Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    assert_eq!(answer["ok"], true);
+
+    let socket = std::fs::read_dir(directory.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_socket())
+                && entry.file_name().to_string_lossy().starts_with("wayland-")
+        })
+        .expect("a Wayland socket")
+        .path();
+    let _client = Solid::new("watched", 0xFF0000).run(UnixStream::connect(socket).unwrap());
+    let opened: serde_json::Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    assert_eq!(opened["event"], "window");
+    assert_eq!(opened["change"], "open");
+    assert_eq!(opened["window"]["app_id"], "watched");
 }
 
 #[test]
