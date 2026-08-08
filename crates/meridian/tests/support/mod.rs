@@ -3,6 +3,7 @@
 #![allow(dead_code, unused_imports)]
 
 pub mod heard;
+pub mod sandbox;
 pub mod solid;
 
 use std::{
@@ -82,8 +83,13 @@ impl Session {
         self.instance.subscribe()
     }
 
+    /// A connection for a Wayland client.
+    pub fn connect(&self) -> std::os::unix::net::UnixStream {
+        self.instance.connect().expect("a connection to meridian")
+    }
+
     pub fn open(&self, solid: Solid) -> solid::Running {
-        solid.run(self.instance.connect().expect("a connection to meridian"))
+        solid.run(self.connect())
     }
 
     /// Opens a window and waits until it is drawn and settled.

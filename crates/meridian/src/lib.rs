@@ -11,6 +11,7 @@ mod keyboard;
 mod pointer;
 mod render;
 mod requests;
+mod security;
 pub mod settings;
 mod shell;
 mod state;

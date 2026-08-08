@@ -15,9 +15,10 @@ use smithay::{
 use crate::{
     backend::headless::Capture,
     control::{
-        Event, KeyAction, OutputInfo, PointerAction, Rect, Reply, Request, Response, Shot,
+        Event, KeyAction, OutputInfo, PointerAction, Rect, Reply, Request, Response, Sandbox, Shot,
         WindowChange, WindowInfo,
     },
+    security::sandbox_of,
     shell::output_area,
     state::State,
     window::{Window, WindowId, center},
@@ -196,12 +197,12 @@ impl State {
 
     fn window_info(&self, window: &Window) -> WindowInfo {
         let frame = window.frame();
-        let pid = self
-            .display
-            .get_client(window.wl_surface().id())
-            .ok()
+        let client = self.display.get_client(window.wl_surface().id()).ok();
+        let pid = client
+            .as_ref()
             .and_then(|client| client.get_credentials(&self.display).ok())
             .map_or(0, |credentials| credentials.pid);
+        let sandbox = client.as_ref().and_then(sandbox_of).map(Sandbox::from);
         let parent = window
             .parent()
             .and_then(|surface| self.shell.window_by_surface(&surface))
@@ -218,6 +219,7 @@ impl State {
             modal: window.modal(),
             parent,
             workspace: 1,
+            sandbox,
             x: frame.loc.x,
             y: frame.loc.y,
             width: frame.size.w,

@@ -146,6 +146,13 @@ impl Subscriber {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sandbox {
+    pub engine: Option<String>,
+    pub app_id: Option<String>,
+    pub instance_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -167,6 +174,9 @@ pub struct WindowInfo {
     /// 0 for a window with no parent.
     pub parent: u32,
     pub workspace: u32,
+    /// Who vouches for a sandboxed client, and what it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<Sandbox>,
     pub x: i32,
     pub y: i32,
     pub width: i32,

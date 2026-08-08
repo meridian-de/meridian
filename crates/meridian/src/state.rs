@@ -17,7 +17,7 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::{
-            EventLoop, Interest, LoopSignal, Mode, PostAction, channel,
+            EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, channel,
             generic::Generic,
             timer::{TimeoutAction, Timer},
         },
@@ -31,6 +31,7 @@ use smithay::{
         compositor::{CompositorClientState, CompositorState},
         keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
+        security_context::{SecurityContext, SecurityContextState},
         selection::data_device::DataDeviceState,
         shell::xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
         shm::ShmState,
@@ -45,6 +46,7 @@ use crate::{
     config::{Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
     render::snapshot::Snapshot,
+    security::unsandboxed,
     settings::{Desktop, Watcher, WindowButton},
     window::{Window, WindowId},
 };
@@ -55,6 +57,7 @@ const FRAME: Duration = Duration::from_micros(16_667);
 pub struct State {
     pub display: DisplayHandle,
     pub signal: LoopSignal,
+    pub loop_handle: LoopHandle<'static, State>,
     pub started: Instant,
     pub backend: Headless,
     pub shell: Shell,
@@ -83,6 +86,7 @@ pub struct State {
     pub _output_manager_state: OutputManagerState,
     pub seat_state: SeatState<State>,
     pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
+    pub _security_context_state: SecurityContextState,
     pub data_device_state: DataDeviceState,
     pub popups: PopupManager,
 }
@@ -192,6 +196,7 @@ pub struct Waits {
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
+    pub security_context: Option<SecurityContext>,
 }
 
 impl ClientData for ClientState {
@@ -258,11 +263,13 @@ impl State {
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             data_device_state: DataDeviceState::new::<Self>(&dh),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
+            _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
             seat_state,
             seat,
             display: dh,
             signal: event_loop.get_signal(),
+            loop_handle: handle.clone(),
             started: Instant::now(),
             backend: Headless::new()?,
             shell: Shell {
