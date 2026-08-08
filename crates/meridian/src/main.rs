@@ -1,7 +1,7 @@
 use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
 
 use clap::Parser;
-use meridian::Config;
+use meridian::{Config, config::SettingsSource};
 use smithay::utils::{Physical, Size};
 use tracing_subscriber::EnvFilter;
 
@@ -50,6 +50,7 @@ fn main() -> ExitCode {
         output_size: cli.output_size,
         control_socket: cli.control,
         startup: cli.startup,
+        settings: SettingsSource::Session,
         ..Config::default()
     };
     match meridian::run(&config) {

@@ -5,7 +5,13 @@
 pub mod heard;
 pub mod solid;
 
-use std::{cell::RefCell, time::Duration};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
+    time::Duration,
+};
 
 use meridian::{
     Config, Instance, WindowId,
@@ -212,6 +218,26 @@ impl Session {
     pub fn fullscreen(&self, id: WindowId, switch: Switch) {
         self.request(Request::Fullscreen(id, switch));
     }
+}
+
+/// Meridian's settings schemas, compiled once for all tests.
+pub fn compiled_schemas() -> PathBuf {
+    static COMPILED: OnceLock<PathBuf> = OnceLock::new();
+    COMPILED
+        .get_or_init(|| {
+            let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("schemas");
+            std::fs::create_dir_all(&target).expect("a directory for the schemas");
+            let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+            let status = Command::new("glib-compile-schemas")
+                .arg("--targetdir")
+                .arg(&target)
+                .arg(&sources)
+                .status()
+                .expect("glib-compile-schemas runs");
+            assert!(status.success(), "the schemas did not compile");
+            target
+        })
+        .clone()
 }
 
 pub fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {

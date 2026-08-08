@@ -17,7 +17,7 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::{
-            EventLoop, Interest, LoopSignal, Mode, PostAction,
+            EventLoop, Interest, LoopSignal, Mode, PostAction, channel,
             generic::Generic,
             timer::{TimeoutAction, Timer},
         },
@@ -42,10 +42,10 @@ use tracing::info;
 use crate::{
     animation::{Kind, Motion, Pose},
     backend::headless::Headless,
-    config::Config,
+    config::{Config, SettingsSource},
     control::{ControlSocket, Reply},
     render::snapshot::Snapshot,
-    settings::{Desktop, WindowButton},
+    settings::{Desktop, Watcher, WindowButton},
     window::{Window, WindowId},
 };
 
@@ -70,6 +70,8 @@ pub struct State {
     /// Keys whose press a shortcut took, so their release is kept too.
     pub taken_keys: HashSet<Keycode>,
     pub control: Option<ControlSocket>,
+    /// Following the session's settings, unless they are fixed.
+    pub settings: Option<Watcher>,
     pub waits: Waits,
 
     pub compositor_state: CompositorState,
@@ -273,12 +275,28 @@ impl State {
             environment: config.environment.clone(),
             taken_keys: HashSet::new(),
             control: None,
+            settings: None,
             waits: Waits::default(),
         };
 
         let crate::config::BackendKind::Headless { outputs } = config.backend;
         for _ in 0..outputs {
             state.add_output(config.output_size)?;
+        }
+
+        if config.settings != SettingsSource::Fixed {
+            let (sender, receiver) = channel::channel();
+            handle
+                .insert_source(receiver, |event, (), state: &mut State| {
+                    if let channel::Event::Msg(desktop) = event {
+                        state.apply_desktop(desktop);
+                    }
+                })
+                .map_err(|error| anyhow::anyhow!("listening for settings: {error}"))?;
+            state.settings = Some(
+                Watcher::start(config.settings.clone(), sender)
+                    .context("reading the session's settings")?,
+            );
         }
 
         handle

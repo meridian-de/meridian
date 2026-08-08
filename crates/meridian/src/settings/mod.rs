@@ -1,8 +1,10 @@
 //! The desktop's settings, as Meridian uses them: how windows look and move,
 //! and how input behaves. The session keeps them in `GSettings`.
 
+mod session;
 mod shortcuts;
 
+pub(crate) use self::session::Watcher;
 pub use self::shortcuts::{
     Action, Modifiers, Shortcut, default_shortcuts, lower, parse_accelerator,
 };
@@ -97,6 +99,14 @@ impl ButtonLayout {
             right: side(right).into_iter().rev().collect(),
         }
     }
+}
+
+/// A color as the session stores it, `#rrggbb`, as 0..1 RGBA.
+pub fn parse_color(text: &str) -> Option<[f32; 4]> {
+    let hex = text.strip_prefix('#').filter(|hex| hex.len() == 6)?;
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    let channel = |shift: u32| ((value >> shift) & 0xFF) as f32 / 255.0;
+    Some([channel(16), channel(8), channel(0), 1.0])
 }
 
 /// How keys and pointers behave.
@@ -198,6 +208,13 @@ mod tests {
         let layout = ButtonLayout::parse("close");
         assert_eq!(layout.left, [WindowButton::Close]);
         assert!(layout.right.is_empty());
+    }
+
+    #[test]
+    fn colours_are_read_from_hex() {
+        assert_eq!(parse_color("#ff8000"), Some([1.0, 128.0 / 255.0, 0.0, 1.0]));
+        assert_eq!(parse_color("ff8000"), None);
+        assert_eq!(parse_color("#ff80"), None);
     }
 
     #[test]

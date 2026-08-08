@@ -78,8 +78,10 @@ pub fn lower(keysym: Keysym) -> Keysym {
     }
 }
 
-/// An action, and the accelerators it has by default.
+/// A setting naming the accelerators for an action, and those it has by
+/// default.
 pub struct Binding {
+    pub key: &'static str,
     pub action: Action,
     pub defaults: &'static [&'static str],
 }
@@ -89,18 +91,38 @@ pub struct Binding {
 /// applications switches windows.
 pub fn window_bindings() -> Vec<Binding> {
     vec![
-        binding(Action::Close, &["<Alt>F4"]),
-        binding(Action::SwitchWindows, &["<Super>Tab", "<Alt>Tab"]),
+        binding("close", Action::Close, &["<Alt>F4"]),
         binding(
+            "switch-applications",
+            Action::SwitchWindows,
+            &["<Super>Tab", "<Alt>Tab"],
+        ),
+        binding(
+            "switch-applications-backward",
             Action::SwitchWindowsBackward,
             &["<Shift><Super>Tab", "<Shift><Alt>Tab"],
         ),
-        binding(Action::Minimize, &["<Super>h"]),
-        binding(Action::Maximize, &["<Super>Up"]),
-        binding(Action::Unmaximize, &["<Super>Down", "<Alt>F5"]),
-        binding(Action::ToggleMaximized, &["<Alt>F10"]),
-        binding(Action::SwitchLayout, &["<Super>space", "XF86Keyboard"]),
+        binding("switch-windows", Action::SwitchWindows, &[]),
         binding(
+            "switch-windows-backward",
+            Action::SwitchWindowsBackward,
+            &[],
+        ),
+        binding("minimize", Action::Minimize, &["<Super>h"]),
+        binding("maximize", Action::Maximize, &["<Super>Up"]),
+        binding(
+            "unmaximize",
+            Action::Unmaximize,
+            &["<Super>Down", "<Alt>F5"],
+        ),
+        binding("toggle-maximized", Action::ToggleMaximized, &["<Alt>F10"]),
+        binding(
+            "switch-input-source",
+            Action::SwitchLayout,
+            &["<Super>space", "XF86Keyboard"],
+        ),
+        binding(
+            "switch-input-source-backward",
             Action::SwitchLayoutBackward,
             &["<Shift><Super>space", "<Shift>XF86Keyboard"],
         ),
@@ -110,14 +132,22 @@ pub fn window_bindings() -> Vec<Binding> {
 /// Meridian's own, as `org.meridian.keybindings` names them.
 pub fn meridian_bindings() -> Vec<Binding> {
     vec![
-        binding(Action::Terminal, &["<Super>Return"]),
-        binding(Action::HomeFolder, &["<Super>e"]),
-        binding(Action::RestoreShortcuts, &["<Super>Escape"]),
+        binding("terminal", Action::Terminal, &["<Super>Return"]),
+        binding("home-folder", Action::HomeFolder, &["<Super>e"]),
+        binding(
+            "restore-shortcuts",
+            Action::RestoreShortcuts,
+            &["<Super>Escape"],
+        ),
     ]
 }
 
-fn binding(action: Action, defaults: &'static [&'static str]) -> Binding {
-    Binding { action, defaults }
+fn binding(key: &'static str, action: Action, defaults: &'static [&'static str]) -> Binding {
+    Binding {
+        key,
+        action,
+        defaults,
+    }
 }
 
 /// The shortcuts of each binding's accelerators.
@@ -134,6 +164,22 @@ pub fn shortcuts_of(bindings: impl IntoIterator<Item = (Binding, Vec<String>)>) 
                     action: binding.action.clone(),
                 })
                 .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Shortcuts that run a command, from `(command, accelerator)`; one
+/// without a command or an accelerator is off.
+pub fn command_shortcuts(entries: impl IntoIterator<Item = (String, String)>) -> Vec<Shortcut> {
+    entries
+        .into_iter()
+        .filter(|(command, _)| !command.is_empty())
+        .filter_map(|(command, accelerator)| {
+            parse_accelerator(&accelerator).map(|(modifiers, keysym)| Shortcut {
+                modifiers,
+                keysym,
+                action: Action::Command(command),
+            })
         })
         .collect()
 }
@@ -185,6 +231,17 @@ mod tests {
         assert_eq!(parse_accelerator(""), None);
         assert_eq!(parse_accelerator("<Super>"), None);
         assert_eq!(parse_accelerator("<Hyper>a"), None);
+    }
+
+    #[test]
+    fn a_command_needs_both_its_command_and_its_shortcut() {
+        let shortcuts = command_shortcuts([
+            ("true".to_owned(), "<Super>b".to_owned()),
+            (String::new(), "<Super>c".to_owned()),
+            ("false".to_owned(), String::new()),
+        ]);
+        assert_eq!(shortcuts.len(), 1);
+        assert_eq!(shortcuts[0].action, Action::Command("true".to_owned()));
     }
 
     #[test]

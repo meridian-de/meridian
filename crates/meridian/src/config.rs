@@ -16,12 +16,10 @@ pub struct Config {
     pub control_socket: Option<PathBuf>,
     /// A shell command run once the compositor is up.
     pub startup: Option<String>,
-    /// The desktop settings to start with, which the session's replace
-    /// when `follow_session` is set.
+    /// The desktop settings to start with, and to keep unless they come from
+    /// elsewhere.
     pub desktop: Desktop,
-    /// Whether to read the session's settings and follow them as they
-    /// change.
-    pub follow_session: bool,
+    pub settings: SettingsSource,
     /// Set for everything Meridian runs, on top of its own environment.
     pub environment: Vec<(OsString, OsString)>,
 }
@@ -34,7 +32,7 @@ impl Default for Config {
             control_socket: None,
             startup: None,
             desktop: Desktop::default(),
-            follow_session: false,
+            settings: SettingsSource::Fixed,
             environment: Vec::new(),
         }
     }
@@ -44,4 +42,16 @@ impl Default for Config {
 pub enum BackendKind {
     /// Outputs of nothing but memory, drawn on the first GPU's render node.
     Headless { outputs: usize },
+}
+
+/// Where the desktop settings come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsSource {
+    /// `Config::desktop`, for good.
+    Fixed,
+    /// The session's `GSettings`, followed as they change.
+    Session,
+    /// A keyfile, followed as it changes, with the schemas compiled in a
+    /// directory of their own ahead of the system's.
+    Keyfile { file: PathBuf, schemas: PathBuf },
 }

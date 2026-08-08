@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.meridian.appearance" path="/org/meridian/appearance/">
+    <key name="animation-speed" type="d">
+      <range min="0.25" max="4"/>
+      <default>1.0</default>
+      <summary>How fast animations play</summary>
+      <description>A multiple of their usual speed, for the windows' animations and those of the dock, the top bar and its menus.</description>
+    </key>
+    <key name="minimize-effect" type="s">
+      <choices>
+        <choice value="scale"/>
+        <choice value="magic-lamp"/>
+      </choices>
+      <default>'scale'</default>
+      <summary>How windows minimize</summary>
+      <description>"scale" shrinks a window into its dock icon; "magic-lamp" bends it down into the icon, when the dock is below the window.</description>
+    </key>
+    <key name="glass" type="b">
+      <default>true</default>
+      <summary>Whether the shell is made of glass</summary>
+      <description>What is behind the dock, the top bar's islands and the shell's cards shows through them blurred; otherwise they are solid.</description>
+    </key>
+  </schema>
+</schemalist>

@@ -1,0 +1,252 @@
+//! The session's settings, read from `GSettings` on a thread of their own:
+//! `GSettings` only tells of changes through a `GLib` main loop. Every change
+//! reads them all again and hands them to the compositor.
+
+use std::{
+    io,
+    path::Path,
+    rc::Rc,
+    sync::mpsc,
+    thread::{self, JoinHandle},
+};
+
+use gio::prelude::*;
+use smithay::reexports::calloop::channel::Sender;
+use tracing::warn;
+
+use super::{
+    ButtonLayout, Desktop, KeyRepeat, KeyboardLayout, parse_color,
+    shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
+};
+use crate::config::SettingsSource;
+
+const WM: &str = "org.gnome.desktop.wm.preferences";
+const INTERFACE: &str = "org.gnome.desktop.interface";
+const BACKGROUND: &str = "org.gnome.desktop.background";
+const INPUT_SOURCES: &str = "org.gnome.desktop.input-sources";
+const KEYBOARD: &str = "org.gnome.desktop.peripherals.keyboard";
+const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
+const APPEARANCE: &str = "org.meridian.appearance";
+const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
+const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
+
+/// Reads the session's settings until dropped.
+pub struct Watcher {
+    main_loop: glib::MainLoop,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Watcher {
+    /// Hands the settings over now, and again whenever they change.
+    ///
+    /// # Errors
+    /// When the thread cannot be started.
+    pub fn start(source: SettingsSource, changed: Sender<Desktop>) -> io::Result<Self> {
+        let (started, starting) = mpsc::channel();
+        let thread = thread::Builder::new()
+            .name("settings".to_owned())
+            .spawn(move || {
+                let context = glib::MainContext::new();
+                let main_loop = glib::MainLoop::new(Some(&context), false);
+                // Settings emit their signals in the context that was the
+                // thread's default when they were made.
+                let pushed = context.with_thread_default(|| {
+                    let store = Rc::new(Store::open(&source));
+                    let _ = changed.send(store.read());
+                    let watched = Rc::downgrade(&store);
+                    store.connect_changed(move || {
+                        if let Some(store) = watched.upgrade() {
+                            let _ = changed.send(store.read());
+                        }
+                    });
+                    let _ = started.send(main_loop.clone());
+                    main_loop.run();
+                });
+                if pushed.is_err() {
+                    warn!("the settings thread could not take its main context");
+                }
+            })?;
+        let main_loop = starting
+            .recv()
+            .map_err(|_| io::Error::other("the settings thread stopped starting"))?;
+        Ok(Self {
+            main_loop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.main_loop.quit();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct Store {
+    wm: Option<gio::Settings>,
+    interface: Option<gio::Settings>,
+    background: Option<gio::Settings>,
+    input_sources: Option<gio::Settings>,
+    keyboard: Option<gio::Settings>,
+    keybindings: Option<gio::Settings>,
+    appearance: Option<gio::Settings>,
+    meridian_keybindings: Option<gio::Settings>,
+}
+
+impl Store {
+    fn open(source: &SettingsSource) -> Self {
+        let (schemas, backend) = match source {
+            SettingsSource::Keyfile { file, schemas } => (
+                gio::SettingsSchemaSource::from_directory(
+                    schemas,
+                    gio::SettingsSchemaSource::default().as_ref(),
+                    false,
+                )
+                .inspect_err(|error| warn!("no schemas in {}: {error}", schemas.display()))
+                .ok(),
+                Some(gio::keyfile_settings_backend_new(
+                    &path_text(file),
+                    "/",
+                    None,
+                )),
+            ),
+            SettingsSource::Session | SettingsSource::Fixed => {
+                (gio::SettingsSchemaSource::default(), None)
+            }
+        };
+        let open = |id: &str, keys: &[&str]| {
+            let schema = schemas.as_ref()?.lookup(id, true);
+            let Some(schema) = schema.filter(|schema| keys.iter().all(|key| schema.has_key(key)))
+            else {
+                warn!("settings schema {id} is not installed or lacks keys, using defaults");
+                return None;
+            };
+            Some(gio::Settings::new_full(&schema, backend.as_ref(), None))
+        };
+        let binding_keys = |bindings: &[Binding]| {
+            bindings
+                .iter()
+                .map(|binding| binding.key)
+                .collect::<Vec<_>>()
+        };
+        let mut meridian_keys = binding_keys(&meridian_bindings());
+        meridian_keys.push(CUSTOM_SHORTCUTS);
+        Self {
+            wm: open(WM, &["button-layout", "titlebar-font"]),
+            interface: open(INTERFACE, &["color-scheme", "enable-animations"]),
+            background: open(BACKGROUND, &["primary-color"]),
+            input_sources: open(INPUT_SOURCES, &["sources", "xkb-options"]),
+            keyboard: open(KEYBOARD, &["repeat", "repeat-interval", "delay"]),
+            keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
+            appearance: open(APPEARANCE, &["animation-speed"]),
+            meridian_keybindings: open(MERIDIAN_KEYBINDINGS, &meridian_keys),
+        }
+    }
+
+    fn connect_changed(&self, changed: impl Fn() + Clone + 'static) {
+        for settings in [
+            &self.wm,
+            &self.interface,
+            &self.background,
+            &self.input_sources,
+            &self.keyboard,
+            &self.keybindings,
+            &self.appearance,
+            &self.meridian_keybindings,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let changed = changed.clone();
+            settings.connect_changed(None, move |_, _| changed());
+        }
+    }
+
+    fn read(&self) -> Desktop {
+        let mut desktop = Desktop::default();
+        let look = &mut desktop.look;
+        if let Some(wm) = &self.wm {
+            look.buttons = ButtonLayout::parse(&wm.string("button-layout"));
+            look.title_font = wm.string("titlebar-font").into();
+        }
+        if let Some(interface) = &self.interface {
+            look.dark = interface.string("color-scheme") == "prefer-dark";
+            desktop.animations.enabled = interface.boolean("enable-animations");
+        }
+        if let Some(color) = self
+            .background
+            .as_ref()
+            .and_then(|background| parse_color(&background.string("primary-color")))
+        {
+            look.background = color;
+        }
+        if let Some(appearance) = &self.appearance {
+            desktop.animations.speed = appearance.double("animation-speed");
+        }
+        let input = &mut desktop.input;
+        if let Some(sources) = &self.input_sources {
+            let listed: Vec<(String, String)> = sources.value("sources").get().unwrap_or_default();
+            let options: Vec<String> = sources
+                .strv("xkb-options")
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            input.layout = KeyboardLayout::from_sources(
+                listed.iter().map(|(kind, id)| (kind.as_str(), id.as_str())),
+                &options,
+            );
+        }
+        if let Some(keyboard) = &self.keyboard {
+            input.repeat = KeyRepeat::from_session(
+                keyboard.boolean("repeat"),
+                keyboard.uint("repeat-interval"),
+                keyboard.uint("delay"),
+            );
+        }
+        let accelerators = |settings: &Option<gio::Settings>, bindings: Vec<Binding>| {
+            bindings
+                .into_iter()
+                .map(|binding| {
+                    let listed = match settings {
+                        Some(settings) => settings
+                            .strv(binding.key)
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect(),
+                        None => binding
+                            .defaults
+                            .iter()
+                            .map(|&text| text.to_owned())
+                            .collect(),
+                    };
+                    (binding, listed)
+                })
+                .collect::<Vec<_>>()
+        };
+        input.shortcuts = shortcuts_of(
+            accelerators(&self.keybindings, window_bindings())
+                .into_iter()
+                .chain(accelerators(
+                    &self.meridian_keybindings,
+                    meridian_bindings(),
+                )),
+        );
+        if let Some(meridian) = &self.meridian_keybindings {
+            let custom: Vec<(String, String, String)> =
+                meridian.value(CUSTOM_SHORTCUTS).get().unwrap_or_default();
+            input.shortcuts.extend(command_shortcuts(
+                custom
+                    .into_iter()
+                    .map(|(_, command, accelerator)| (command, accelerator)),
+            ));
+        }
+        desktop
+    }
+}
+
+fn path_text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
