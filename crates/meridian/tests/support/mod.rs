@@ -5,6 +5,7 @@
 pub mod heard;
 pub mod sandbox;
 pub mod solid;
+pub mod toplevels;
 
 use std::{
     cell::RefCell,

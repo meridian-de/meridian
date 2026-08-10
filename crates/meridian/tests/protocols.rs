@@ -11,7 +11,11 @@ use support::{
 
 /// What a sandboxed client must not get: everything that reaches past its
 /// own windows.
-const PRIVILEGED: &[&str] = &["wp_security_context_manager_v1"];
+const PRIVILEGED: &[&str] = &[
+    "wp_security_context_manager_v1",
+    "ext_foreign_toplevel_list_v1",
+    "zwlr_foreign_toplevel_manager_v1",
+];
 
 #[test]
 fn a_sandboxed_client_sees_no_privileged_global() {

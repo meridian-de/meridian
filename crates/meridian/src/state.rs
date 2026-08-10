@@ -48,6 +48,7 @@ use crate::{
     render::snapshot::Snapshot,
     security::unsandboxed,
     settings::{Desktop, Watcher, WindowButton},
+    toplevels::Toplevels,
     window::{Window, WindowId},
 };
 
@@ -88,6 +89,7 @@ pub struct State {
     pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
     pub _security_context_state: SecurityContextState,
     pub data_device_state: DataDeviceState,
+    pub toplevels: Toplevels,
     pub popups: PopupManager,
 }
 
@@ -262,6 +264,7 @@ impl State {
             shm_state: ShmState::new::<Self>(&dh, Vec::new()),
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             data_device_state: DataDeviceState::new::<Self>(&dh),
+            toplevels: Toplevels::new(&dh),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
@@ -391,6 +394,7 @@ impl State {
             }
         }
         self.popups.cleanup();
+        self.publish_toplevels();
         let _ = self.display.flush_clients();
         self.resolve_waits();
     }

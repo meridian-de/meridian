@@ -1,10 +1,68 @@
-//! What a test client hears of the keyboard, handed to the test as it comes.
+//! Test clients on threads of their own, and what they hear, handed to the
+//! test as it comes.
 
 use std::{
     cell::RefCell,
-    sync::mpsc::{Receiver, RecvTimeoutError},
+    fmt::Debug,
+    net::Shutdown,
+    os::unix::net::UnixStream,
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+/// A client running on a thread of its own.
+pub struct Running<T = Heard> {
+    killer: UnixStream,
+    thread: Option<JoinHandle<()>>,
+    listener: Listener<T>,
+}
+
+impl<T: Send + 'static> Running<T> {
+    /// Runs a client over the stream, until it returns or is killed.
+    pub fn spawn(
+        stream: UnixStream,
+        client: impl FnOnce(UnixStream, Sender<T>) + Send + 'static,
+    ) -> Self {
+        let killer = stream.try_clone().expect("a second handle on the stream");
+        let closer = stream.try_clone().expect("a third handle on the stream");
+        let (sender, receiver) = mpsc::channel();
+        let thread = thread::spawn(move || {
+            client(stream, sender);
+            // The test's handle would keep the connection open otherwise.
+            let _ = closer.shutdown(Shutdown::Both);
+        });
+        Self {
+            killer,
+            thread: Some(thread),
+            listener: Listener::new(receiver),
+        }
+    }
+}
+
+impl<T> Running<T> {
+    pub fn heard(&self) -> &Listener<T> {
+        &self.listener
+    }
+
+    /// Drops the connection, the way a client that crashes does.
+    pub fn kill(mut self) {
+        self.stop();
+    }
+
+    fn stop(&mut self) {
+        let _ = self.killer.shutdown(Shutdown::Both);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl<T> Drop for Running<T> {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heard {
@@ -29,19 +87,21 @@ pub enum Heard {
 }
 
 /// Everything a client has heard, and what it hears next.
-pub struct Listener {
-    receiver: Receiver<Heard>,
-    heard: RefCell<Vec<Heard>>,
+pub struct Listener<T = Heard> {
+    receiver: Receiver<T>,
+    heard: RefCell<Vec<T>>,
 }
 
-impl Listener {
-    pub fn new(receiver: Receiver<Heard>) -> Self {
+impl<T> Listener<T> {
+    pub fn new(receiver: Receiver<T>) -> Self {
         Self {
             receiver,
             heard: RefCell::new(Vec::new()),
         }
     }
+}
 
+impl<T: Clone + Debug> Listener<T> {
     /// Where what is heard next starts, for [`Listener::wait_since`].
     pub fn mark(&self) -> usize {
         self.heard().len()
@@ -49,18 +109,13 @@ impl Listener {
 
     /// Waits for something heard, since it started listening.
     #[track_caller]
-    pub fn wait_for(&self, what: &str, wanted: impl FnMut(&Heard) -> bool) -> Heard {
+    pub fn wait_for(&self, what: &str, wanted: impl FnMut(&T) -> bool) -> T {
         self.wait_since(0, what, wanted)
     }
 
     /// Waits for something heard since a mark.
     #[track_caller]
-    pub fn wait_since(
-        &self,
-        mark: usize,
-        what: &str,
-        mut wanted: impl FnMut(&Heard) -> bool,
-    ) -> Heard {
+    pub fn wait_since(&self, mark: usize, what: &str, mut wanted: impl FnMut(&T) -> bool) -> T {
         if let Some(heard) = self
             .heard()
             .into_iter()
@@ -88,12 +143,14 @@ impl Listener {
     }
 
     /// All heard so far, including what arrived without being waited for.
-    pub fn heard(&self) -> Vec<Heard> {
+    pub fn heard(&self) -> Vec<T> {
         let mut heard = self.heard.borrow_mut();
         heard.extend(self.receiver.try_iter());
         heard.clone()
     }
+}
 
+impl Listener<Heard> {
     /// The text of every key press heard so far.
     pub fn typed(&self) -> String {
         self.heard()

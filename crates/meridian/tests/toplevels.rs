@@ -1,0 +1,202 @@
+mod support;
+
+use meridian::control::{Request, Switch, WindowInfo};
+
+use support::{
+    Session, Solid,
+    solid::Running,
+    toplevels::{Ask, Dock, Listed, States, Told, list},
+    wait_until,
+};
+
+fn told(app_id: &str, states: States, outputs: usize) -> impl Fn(&Told) -> bool {
+    move |told| {
+        matches!(told, Told::Toplevel(toplevel)
+            if toplevel.app_id == app_id && toplevel.states == states && toplevel.outputs == outputs)
+    }
+}
+
+fn closed(app_id: &str) -> impl Fn(&Told) -> bool {
+    move |told| matches!(told, Told::Closed { app_id: gone } if gone == app_id)
+}
+
+const ACTIVATED: States = States {
+    activated: true,
+    maximized: false,
+    minimized: false,
+    fullscreen: false,
+};
+
+const NONE: States = States {
+    activated: false,
+    maximized: false,
+    minimized: false,
+    fullscreen: false,
+};
+
+#[test]
+fn windows_come_and_go_with_stable_identifiers() {
+    let session = Session::start();
+    let (_early_client, early) = session.open_window(Solid {
+        title: "Early".to_owned(),
+        ..Solid::new("early", 0xFF0000)
+    });
+    let listing = list(session.connect());
+    let listed = |app_id: &'static str, title: &'static str| move |heard: &Listed| matches!(heard, Listed::Toplevel { app_id: a, title: t, .. } if a == app_id && t == title);
+    let Listed::Toplevel { identifier, .. } =
+        listing.heard().wait_for("early", listed("early", "Early"))
+    else {
+        unreachable!()
+    };
+
+    let _late_client = session.open(Solid {
+        title: "Late".to_owned(),
+        ..Solid::new("late", 0x0000FF)
+    });
+    let Listed::Toplevel {
+        identifier: late, ..
+    } = listing.heard().wait_for("late", listed("late", "Late"))
+    else {
+        unreachable!()
+    };
+    assert_ne!(late, identifier);
+
+    session.minimize(early.id, Switch::On);
+    session.settle();
+    assert!(
+        !listing
+            .heard()
+            .heard()
+            .iter()
+            .any(|heard| matches!(heard, Listed::Closed { .. }))
+    );
+
+    session.request(Request::Close(early.id));
+    listing.heard().wait_for("early closing", |heard| {
+        *heard
+            == Listed::Closed {
+                identifier: identifier.clone(),
+            }
+    });
+}
+
+struct Docked {
+    session: Session,
+    left: WindowInfo,
+    right: WindowInfo,
+    dock: Dock,
+    _clients: [Running; 2],
+}
+
+fn docked() -> Docked {
+    let session = Session::start();
+    let (left_client, left) = session.open_window(Solid::new("left", 0x3060C0));
+    let (right_client, right) = session.open_window(Solid::new("right", 0xFF0000));
+    let dock = Dock::new(session.connect());
+    Docked {
+        session,
+        left,
+        right,
+        dock,
+        _clients: [left_client, right_client],
+    }
+}
+
+#[test]
+fn windows_are_listed_with_their_state() {
+    let Docked {
+        session,
+        left,
+        right,
+        dock,
+        _clients,
+    } = docked();
+    let heard = dock.heard();
+    heard.wait_for("left", told("left", NONE, 1));
+    heard.wait_for("right", told("right", ACTIVATED, 1));
+
+    let mark = heard.mark();
+    session.maximize(left.id, Switch::On);
+    let maximized = States {
+        maximized: true,
+        ..NONE
+    };
+    heard.wait_since(mark, "left maximized", told("left", maximized, 1));
+
+    let mark = heard.mark();
+    session.minimize(left.id, Switch::On);
+    let minimized = States {
+        minimized: true,
+        ..maximized
+    };
+    heard.wait_since(mark, "left minimized", told("left", minimized, 1));
+
+    session.request(Request::Close(right.id));
+    heard.wait_for("right closing", closed("right"));
+}
+
+#[test]
+fn the_dock_raises_minimizes_and_closes_windows() {
+    let Docked {
+        session,
+        left,
+        right,
+        dock,
+        _clients,
+    } = docked();
+    dock.heard().wait_for("right", told("right", ACTIVATED, 1));
+    let window = |id| session.window(id);
+
+    dock.ask("left", Ask::Activate);
+    wait_until(|| window(left.id).focused, "left raised");
+
+    dock.ask("left", Ask::Minimize);
+    wait_until(|| window(left.id).minimized, "left minimized");
+    assert!(window(right.id).focused);
+
+    dock.ask("left", Ask::Unminimize);
+    wait_until(|| window(left.id).focused, "left back");
+
+    dock.ask("right", Ask::Maximize);
+    wait_until(|| window(right.id).maximized, "right maximized");
+    dock.ask("right", Ask::Unmaximize);
+    wait_until(|| !window(right.id).maximized, "right restored");
+    dock.ask("right", Ask::Fullscreen);
+    wait_until(|| window(right.id).fullscreen, "right filling the output");
+    dock.ask("right", Ask::Unfullscreen);
+    wait_until(
+        || !window(right.id).fullscreen,
+        "right back from fullscreen",
+    );
+
+    dock.ask("right", Ask::Close);
+    dock.heard().wait_for("right closing", closed("right"));
+    session.wait_count(1);
+}
+
+#[test]
+fn windows_leave_the_outputs_they_are_moved_off() {
+    let Docked {
+        session,
+        left,
+        dock,
+        _clients,
+        ..
+    } = docked();
+    let heard = dock.heard();
+    heard.wait_for("left", told("left", NONE, 1));
+    let mark = heard.mark();
+    session.move_window(left.id, -5000, -5000);
+    heard.wait_since(mark, "left off the output", told("left", NONE, 0));
+}
+
+#[test]
+fn a_dock_is_told_which_window_a_dialog_belongs_to() {
+    let session = Session::start();
+    let dock = Dock::new(session.connect());
+    let _client = session.open(Solid::new("parent", 0xFF0000).with_child());
+    dock.heard().wait_for("the dialog's parent", |told| {
+        matches!(told, Told::Toplevel(toplevel)
+            if toplevel.title == "Dialog" && toplevel.parent.as_deref() == Some("parent"))
+    });
+}

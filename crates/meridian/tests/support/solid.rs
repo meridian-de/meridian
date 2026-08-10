@@ -8,8 +8,7 @@ use std::{
         fd::AsFd,
         unix::{fs::FileExt, net::UnixStream},
     },
-    sync::mpsc::{self, Sender},
-    thread::{self, JoinHandle},
+    sync::mpsc::Sender,
 };
 
 use smithay::input::keyboard::xkb;
@@ -31,7 +30,8 @@ use wayland_protocols::xdg::{
     shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
 };
 
-use super::heard::{Heard, Listener};
+use super::heard::Heard;
+pub use super::heard::Running;
 
 /// Clients drawing their own frame round it this much, as libadwaita does.
 const RADIUS: i32 = 15;
@@ -135,54 +135,12 @@ impl Solid {
     }
 
     /// Connects over the stream and runs until its windows are closed or it
-    /// is killed.
+    /// is killed. It hears the keyboard when made [`Solid::with_input`].
     pub fn run(self, stream: UnixStream) -> Running {
-        let killer = stream.try_clone().expect("a second handle on the stream");
-        let closer = stream.try_clone().expect("a third handle on the stream");
-        let (sender, receiver) = mpsc::channel();
-        let sender = self.input.then_some(sender);
-        let thread = thread::spawn(move || {
+        Running::spawn(stream, move |stream, sender| {
+            let sender = self.input.then_some(sender);
             client(self, stream, sender);
-            // The test's handle would keep the connection open otherwise.
-            let _ = closer.shutdown(std::net::Shutdown::Both);
-        });
-        Running {
-            killer,
-            thread: Some(thread),
-            listener: Listener::new(receiver),
-        }
-    }
-}
-
-/// A client running on a thread of its own.
-pub struct Running {
-    killer: UnixStream,
-    thread: Option<JoinHandle<()>>,
-    listener: Listener,
-}
-
-impl Running {
-    /// What it hears of the keyboard, when made [`Solid::with_input`].
-    pub fn heard(&self) -> &Listener {
-        &self.listener
-    }
-
-    /// Drops the connection, the way a client that crashes does.
-    pub fn kill(mut self) {
-        self.stop();
-    }
-
-    fn stop(&mut self) {
-        let _ = self.killer.shutdown(std::net::Shutdown::Both);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.stop();
+        })
     }
 }
 

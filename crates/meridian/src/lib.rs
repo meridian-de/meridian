@@ -16,6 +16,7 @@ pub mod settings;
 mod shell;
 mod state;
 mod titlebar;
+mod toplevels;
 mod window;
 
 use std::path::PathBuf;
