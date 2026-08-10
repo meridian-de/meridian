@@ -36,6 +36,8 @@ use smithay::{
         shell::xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
         shm::ShmState,
         socket::ListeningSocketSource,
+        xdg_activation::XdgActivationState,
+        xdg_foreign::XdgForeignState,
     },
 };
 use tracing::info;
@@ -47,7 +49,7 @@ use crate::{
     control::{ControlSocket, Reply, Subscriber},
     render::snapshot::Snapshot,
     security::unsandboxed,
-    settings::{Desktop, Watcher, WindowButton},
+    settings::{Desktop, Input, Watcher, WindowButton},
     toplevels::Toplevels,
     window::{Window, WindowId},
 };
@@ -89,6 +91,8 @@ pub struct State {
     pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
     pub _security_context_state: SecurityContextState,
     pub data_device_state: DataDeviceState,
+    pub xdg_activation_state: XdgActivationState,
+    pub xdg_foreign_state: XdgForeignState,
     pub toplevels: Toplevels,
     pub popups: PopupManager,
 }
@@ -212,49 +216,12 @@ impl State {
         event_loop: &mut EventLoop<'static, State>,
         listen: bool,
     ) -> anyhow::Result<Self> {
-        let mut display: Display<State> = Display::new().context("creating the Wayland display")?;
+        let display: Display<State> = Display::new().context("creating the Wayland display")?;
         let dh = display.handle();
         let handle = event_loop.handle();
 
-        let socket_name = if listen {
-            let source = ListeningSocketSource::new_auto().context("opening a Wayland socket")?;
-            let name = source.socket_name().to_os_string();
-            handle
-                .insert_source(source, |stream, (), state| state.add_client(stream))
-                .map_err(|error| anyhow::anyhow!("watching the Wayland socket: {error}"))?;
-            Some(name)
-        } else {
-            None
-        };
-        let clients = display
-            .backend()
-            .poll_fd()
-            .try_clone_to_owned()
-            .context("watching the Wayland display")?;
-        handle
-            .insert_source(
-                Generic::new(clients, Interest::READ, Mode::Level),
-                move |_, _, state| {
-                    display
-                        .dispatch_clients(state)
-                        .map_err(std::io::Error::other)?;
-                    Ok(PostAction::Continue)
-                },
-            )
-            .map_err(|error| anyhow::anyhow!("watching the Wayland display: {error}"))?;
-
-        let mut seat_state = SeatState::new();
-        let mut seat = seat_state.new_wl_seat(&dh, "seat0");
-        let input = &config.desktop.input;
-        let (delay, rate) = (input.repeat.delay_ms, input.repeat.rate);
-        if let Err(error) =
-            seat.add_keyboard(crate::keyboard::xkb_config(&input.layout), delay, rate)
-        {
-            tracing::warn!(layout = ?input.layout, "no keymap for the layouts set: {error}");
-            seat.add_keyboard(XkbConfig::default(), delay, rate)
-                .context("loading the keymap")?;
-        }
-        seat.add_pointer();
+        let socket_name = serve(display, &handle, listen)?;
+        let (seat_state, seat) = new_seat(&dh, &config.desktop.input)?;
 
         let mut state = Self {
             compositor_state: CompositorState::new::<Self>(&dh),
@@ -265,6 +232,8 @@ impl State {
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             data_device_state: DataDeviceState::new::<Self>(&dh),
             toplevels: Toplevels::new(&dh),
+            xdg_activation_state: XdgActivationState::new::<Self>(&dh),
+            xdg_foreign_state: XdgForeignState::new::<Self>(&dh),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
@@ -398,4 +367,54 @@ impl State {
         let _ = self.display.flush_clients();
         self.resolve_waits();
     }
+}
+
+fn serve(
+    mut display: Display<State>,
+    handle: &LoopHandle<'static, State>,
+    listen: bool,
+) -> anyhow::Result<Option<OsString>> {
+    let socket_name = if listen {
+        let source = ListeningSocketSource::new_auto().context("opening a Wayland socket")?;
+        let name = source.socket_name().to_os_string();
+        handle
+            .insert_source(source, |stream, (), state| state.add_client(stream))
+            .map_err(|error| anyhow::anyhow!("watching the Wayland socket: {error}"))?;
+        Some(name)
+    } else {
+        None
+    };
+    let clients = display
+        .backend()
+        .poll_fd()
+        .try_clone_to_owned()
+        .context("watching the Wayland display")?;
+    handle
+        .insert_source(
+            Generic::new(clients, Interest::READ, Mode::Level),
+            move |_, _, state| {
+                display
+                    .dispatch_clients(state)
+                    .map_err(std::io::Error::other)?;
+                Ok(PostAction::Continue)
+            },
+        )
+        .map_err(|error| anyhow::anyhow!("watching the Wayland display: {error}"))?;
+    Ok(socket_name)
+}
+
+fn new_seat(
+    display: &DisplayHandle,
+    input: &Input,
+) -> anyhow::Result<(SeatState<State>, Seat<State>)> {
+    let mut seat_state = SeatState::new();
+    let mut seat = seat_state.new_wl_seat(display, "seat0");
+    let (delay, rate) = (input.repeat.delay_ms, input.repeat.rate);
+    if let Err(error) = seat.add_keyboard(crate::keyboard::xkb_config(&input.layout), delay, rate) {
+        tracing::warn!(layout = ?input.layout, "no keymap for the layouts set: {error}");
+        seat.add_keyboard(XkbConfig::default(), delay, rate)
+            .context("loading the keymap")?;
+    }
+    seat.add_pointer();
+    Ok((seat_state, seat))
 }

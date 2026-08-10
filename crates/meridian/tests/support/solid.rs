@@ -17,7 +17,7 @@ use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_compositor, wl_keyboard, wl_region, wl_registry, wl_seat, wl_shm,
+        wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
         wl_shm_pool, wl_surface,
     },
 };
@@ -30,8 +30,8 @@ use wayland_protocols::xdg::{
     shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
 };
 
-use super::heard::Heard;
 pub use super::heard::Running;
+use super::{heard::Heard, turns::Turns};
 
 /// Clients drawing their own frame round it this much, as libadwaita does.
 const RADIUS: i32 = 15;
@@ -135,7 +135,7 @@ impl Solid {
     }
 
     /// Connects over the stream and runs until its windows are closed or it
-    /// is killed. It hears the keyboard when made [`Solid::with_input`].
+    /// is killed. It hears its input when made [`Solid::with_input`].
     pub fn run(self, stream: UnixStream) -> Running {
         Running::spawn(stream, move |stream, sender| {
             let sender = self.input.then_some(sender);
@@ -169,9 +169,11 @@ struct Client {
         Option<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1>,
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
+    pointer: Option<wl_pointer::WlPointer>,
     xkb: Option<xkb::State>,
     heard: Option<Sender<Heard>>,
     windows: Vec<Window>,
+    turns: Turns,
 }
 
 fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
@@ -193,9 +195,11 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
             .is_some()
             .then(|| globals.bind(&handle, 1..=9, ()).expect("wl_seat")),
         keyboard: None,
+        pointer: None,
         xkb: None,
         heard,
         windows: Vec::new(),
+        turns: Turns::default(),
         options,
     };
     client.open(&handle, None);
@@ -204,7 +208,8 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
             let parent = client.windows[0].toplevel.clone();
             client.open(&handle, Some(&parent));
         }
-        if queue.blocking_dispatch(&mut client).is_err() {
+        let turns = client.turns.clone();
+        if turns.dispatch(&mut queue, &mut client).is_err() {
             return;
         }
     }
@@ -214,7 +219,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
 impl Client {
     fn open(&mut self, handle: &QueueHandle<Self>, parent: Option<&xdg_toplevel::XdgToplevel>) {
         let index = self.windows.len();
-        let surface = self.compositor.create_surface(handle, ());
+        let surface = self.compositor.create_surface(handle, self.turns.clone());
         let xdg = self.wm_base.get_xdg_surface(&surface, handle, index);
         let toplevel = xdg.get_toplevel(handle, index);
         toplevel.set_app_id(self.options.app_id.clone());
@@ -250,6 +255,10 @@ impl Client {
             inhibitors.inhibit_shortcuts(&surface, seat, handle, ());
         }
         surface.commit();
+        self.hear(Heard::Opened {
+            surface: surface.clone(),
+            toplevel: toplevel.clone(),
+        });
         self.windows.push(Window {
             surface,
             xdg,
@@ -446,13 +455,17 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
-        if let wl_seat::Event::Capabilities {
+        let wl_seat::Event::Capabilities {
             capabilities: WEnum::Value(capabilities),
         } = event
-            && capabilities.contains(wl_seat::Capability::Keyboard)
-            && client.keyboard.is_none()
-        {
+        else {
+            return;
+        };
+        if capabilities.contains(wl_seat::Capability::Keyboard) && client.keyboard.is_none() {
             client.keyboard = Some(seat.get_keyboard(handle, ()));
+        }
+        if capabilities.contains(wl_seat::Capability::Pointer) && client.pointer.is_none() {
+            client.pointer = Some(seat.get_pointer(handle, ()));
         }
     }
 }
@@ -522,6 +535,26 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
     }
 }
 
+impl Dispatch<wl_pointer::WlPointer, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_pointer::Event::Button {
+            serial,
+            state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+            ..
+        } = event
+        {
+            client.hear(Heard::Pressed { serial });
+        }
+    }
+}
+
 impl Dispatch<zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1, ()> for Client {
     fn event(
         client: &mut Self,
@@ -553,7 +586,6 @@ macro_rules! ignore_events {
 
 ignore_events!(
     wl_compositor::WlCompositor,
-    wl_surface::WlSurface,
     wl_shm::WlShm,
     wl_shm_pool::WlShmPool,
     wl_region::WlRegion,
@@ -563,3 +595,15 @@ ignore_events!(
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
 );
+
+impl Dispatch<wl_surface::WlSurface, Turns> for Client {
+    fn event(
+        _: &mut Self,
+        _: &wl_surface::WlSurface,
+        _: wl_surface::Event,
+        _: &Turns,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}

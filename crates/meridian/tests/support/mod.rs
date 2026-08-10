@@ -2,10 +2,12 @@
 
 #![allow(dead_code, unused_imports)]
 
+pub mod handoff;
 pub mod heard;
 pub mod sandbox;
 pub mod solid;
 pub mod toplevels;
+pub mod turns;
 
 use std::{
     cell::RefCell,

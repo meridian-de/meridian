@@ -1,5 +1,7 @@
 //! Smithay's protocol callbacks, handed on to the shell.
 
+use std::time::Duration;
+
 use smithay::{
     backend::renderer::utils::on_commit_buffer_handler,
     desktop::{PopupKind, find_popup_root_surface, get_popup_toplevel_coords},
@@ -39,6 +41,10 @@ use smithay::{
             decoration::XdgDecorationHandler, dialog::XdgDialogHandler,
         },
         shm::{ShmHandler, ShmState},
+        xdg_activation::{
+            XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
+        },
+        xdg_foreign::{XdgForeignHandler, XdgForeignState},
     },
 };
 
@@ -293,6 +299,52 @@ impl XdgDecorationHandler for State {
 
 // Whether a dialog is modal is read from its role whenever it matters.
 impl XdgDialogHandler for State {}
+
+const TOKEN_LIFETIME: Duration = Duration::from_secs(10);
+
+impl XdgActivationHandler for State {
+    fn activation_state(&mut self) -> &mut XdgActivationState {
+        &mut self.xdg_activation_state
+    }
+
+    fn token_created(&mut self, _token: XdgActivationToken, data: XdgActivationTokenData) -> bool {
+        let Some((serial, seat)) = data.serial else {
+            return false;
+        };
+        let last_enter = self
+            .seat
+            .get_keyboard()
+            .and_then(|keyboard| keyboard.last_enter());
+        Seat::<Self>::from_resource(&seat).as_ref() == Some(&self.seat)
+            && last_enter.is_some_and(|entered| serial.is_no_older_than(&entered))
+    }
+
+    fn request_activation(
+        &mut self,
+        token: XdgActivationToken,
+        token_data: XdgActivationTokenData,
+        surface: WlSurface,
+    ) {
+        self.xdg_activation_state.remove_token(&token);
+        // A window not mapped yet takes the focus when it maps anyway.
+        let window = self
+            .shell
+            .window_by_surface(&surface)
+            .filter(|window| window.mapped)
+            .map(|window| window.id);
+        if let Some(id) = window
+            && token_data.timestamp.elapsed() < TOKEN_LIFETIME
+        {
+            self.focus(Some(id));
+        }
+    }
+}
+
+impl XdgForeignHandler for State {
+    fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
+        &mut self.xdg_foreign_state
+    }
+}
 
 impl State {
     fn requested_grab(&self, surface: &ToplevelSurface, serial: Serial) -> Option<(WindowId, u32)> {

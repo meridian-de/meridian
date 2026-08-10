@@ -11,6 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
+
 /// A client running on a thread of its own.
 pub struct Running<T = Heard> {
     killer: UnixStream,
@@ -84,6 +87,16 @@ pub enum Heard {
     Focus(bool),
     /// Whether the client has the shortcuts to itself.
     ShortcutsInhibited(bool),
+    /// A window it opened, for asking things of the compositor about it
+    /// over the client's own connection.
+    Opened {
+        surface: WlSurface,
+        toplevel: XdgToplevel,
+    },
+    /// A pointer button went down on one of its windows.
+    Pressed {
+        serial: u32,
+    },
 }
 
 /// Everything a client has heard, and what it hears next.
