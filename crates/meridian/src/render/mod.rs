@@ -33,7 +33,7 @@ use self::{
 use crate::{
     animation::Pose,
     settings::Look,
-    state::{Closing, Shell},
+    state::{Closing, DragIcon, Shell},
     titlebar,
     window::{CORNER_RADIUS, Window, WindowId},
 };
@@ -112,6 +112,9 @@ pub fn output_elements(
         now,
         elements: Vec::new(),
     };
+    if let Some(icon) = &shell.drag_icon {
+        painter.drag_icon(icon, shell.pointer);
+    }
     let (gone, windows) = (&shell.closing, &mut shell.windows);
     // Topmost first, so each goes right after the window it stays under.
     let closings_under = |painter: &mut Painter, above: Option<WindowId>| {
@@ -281,6 +284,29 @@ impl Painter<'_> {
             Radii::all(if rounded { framing.radius() } else { 0.0 }),
             framing.pose.alpha,
         )));
+    }
+
+    fn drag_icon(&mut self, icon: &DragIcon, pointer: Point<f64, Logical>) {
+        let place = self.place;
+        let origin = (pointer - place.origin.to_f64() + icon.offset.to_f64())
+            .to_physical_precise_round(place.scale);
+        let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            render_elements_from_surface_tree(
+                self.renderer,
+                &icon.surface,
+                origin,
+                place.scale,
+                1.0,
+                Kind::Unspecified,
+            );
+        self.elements.extend(surfaces.into_iter().map(|element| {
+            OutputElement::Surface(posed(
+                element,
+                Point::default(),
+                Scale::from(1.0),
+                Point::default(),
+            ))
+        }));
     }
 
     fn surfaces(&mut self, window: &mut Window, framing: &Framing) {

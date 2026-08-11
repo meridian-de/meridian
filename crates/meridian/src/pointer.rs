@@ -26,7 +26,7 @@ const UNFILL_DISTANCE: f64 = 8.0;
 
 impl State {
     pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
-        self.pointer = location;
+        self.shell.pointer = location;
         let focus = self
             .window_under(location)
             .filter(|&(id, _)| self.shell.modal_child(id).is_none())
@@ -67,7 +67,7 @@ impl State {
             }
             ButtonState::Released => {
                 if let Some((id, pressed)) = self.pressed_button.take() {
-                    if self.titlebar_button_under(self.pointer) == Some((id, pressed)) {
+                    if self.titlebar_button_under(self.shell.pointer) == Some((id, pressed)) {
                         self.activate_button(id, pressed);
                     }
                     return;
@@ -86,7 +86,7 @@ impl State {
     }
 
     fn press(&mut self, button: u32, serial: Serial) -> bool {
-        let point = self.pointer;
+        let point = self.shell.pointer;
         if button == BTN_LEFT
             && let Some((id, edges)) = self.resize_target_at(point)
         {
@@ -182,7 +182,7 @@ impl State {
         GrabStartData {
             focus: None,
             button,
-            location: self.pointer,
+            location: self.shell.pointer,
         }
     }
 

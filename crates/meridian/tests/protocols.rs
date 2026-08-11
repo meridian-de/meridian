@@ -2,11 +2,13 @@ mod support;
 
 use std::collections::BTreeSet;
 
-use meridian::control::Sandbox as Identity;
+use meridian::control::{PointerAction, Request, Sandbox as Identity};
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use support::{
-    BLUE, Heard, RED, Session, Solid, handoff,
+    BACKGROUND, BLUE, Heard, RED, Session, Solid, assert_color,
+    dnd::{self, Dragged, ICON},
+    handoff,
     sandbox::{APP_ID, ENGINE, INSTANCE_ID, Sandbox, globals},
     solid::Running,
     wait_until,
@@ -138,4 +140,90 @@ fn a_window_belongs_to_another_apps_window_while_it_is_exported() {
         || session.window(dialog_id).parent == 0,
         "the parent gone with its export",
     );
+}
+
+const BTN_LEFT: u32 = 0x110;
+
+fn pointer(session: &Session, action: PointerAction) {
+    session.request(Request::Pointer(action));
+}
+
+fn pointer_to(session: &Session, (x, y): (i32, i32)) {
+    pointer(
+        session,
+        PointerAction::MoveTo {
+            x: f64::from(x),
+            y: f64::from(y),
+        },
+    );
+}
+
+fn center(session: &Session, id: meridian::WindowId) -> (i32, i32) {
+    let window = session.window(id);
+    (window.x + window.width / 2, window.y + window.height / 2)
+}
+
+fn start_drag(
+    session: &Session,
+    client: &Running,
+    id: meridian::WindowId,
+    icon: Option<u32>,
+) -> support::heard::Listener<Dragged> {
+    pointer_to(session, center(session, id));
+    let mark = client.heard().mark();
+    pointer(session, PointerAction::Press(BTN_LEFT));
+    let Heard::Pressed { serial } = client.heard().wait_since(mark, "the press", |heard| {
+        matches!(heard, Heard::Pressed { .. })
+    }) else {
+        unreachable!()
+    };
+    dnd::drag(&surface(client), serial, "meridian-drag", icon)
+}
+
+#[test]
+fn text_dragged_from_one_window_drops_on_another() {
+    let session = Session::start();
+    let [(source, source_id), (target, target_id)] = side_by_side(&session);
+    session.settle();
+    let dropped = dnd::accept(&surface(&target));
+    let dragging = start_drag(&session, &source, source_id, None);
+
+    let (from, to) = (center(&session, source_id), center(&session, target_id));
+    for step in 1..=8 {
+        pointer_to(
+            &session,
+            (
+                from.0 + (to.0 - from.0) * step / 8,
+                from.1 + (to.1 - from.1) * step / 8,
+            ),
+        );
+    }
+    // Let go once the target has said it takes the text, as a person would.
+    dropped.wait_for("the drag over the target", |heard| {
+        *heard == Dragged::Entered
+    });
+    session.settle();
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    dropped.wait_for("the drop", |heard| {
+        *heard == Dragged::Dropped("meridian-drag".to_owned())
+    });
+    dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+}
+
+#[test]
+fn the_icon_of_a_drag_follows_the_pointer_until_it_drops() {
+    let session = Session::start();
+    let [(source, source_id), _] = side_by_side(&session);
+    session.settle();
+    let dragging = start_drag(&session, &source, source_id, Some(0x30C060));
+    let (x, y) = (300, 500);
+    pointer_to(&session, (x, y));
+    session.settle();
+    let under_icon = (x + ICON / 2, y + ICON / 2);
+    assert_color(&session.screenshot(), under_icon, [0x30, 0xC0, 0x60]);
+
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    dragging.wait_for("the drag cancelled", |heard| *heard == Dragged::Cancelled);
+    session.settle();
+    assert_color(&session.screenshot(), under_icon, BACKGROUND);
 }

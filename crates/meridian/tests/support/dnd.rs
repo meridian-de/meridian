@@ -1,0 +1,301 @@
+//! Drag and drop between clients: text dragged from one client's window,
+//! and dropped on another's. Each side runs on the connection of the client
+//! whose window it concerns, on a thread of its own until it is done.
+
+use std::{
+    fs::File,
+    io::{Read, Write},
+    os::fd::{AsFd, OwnedFd},
+    sync::mpsc::{self, Sender},
+    thread,
+};
+
+use wayland_client::{
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child,
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_buffer::WlBuffer,
+        wl_compositor::WlCompositor,
+        wl_data_device::{self, WlDataDevice},
+        wl_data_device_manager::{DndAction, WlDataDeviceManager},
+        wl_data_offer::{self, WlDataOffer},
+        wl_data_source::{self, WlDataSource},
+        wl_registry,
+        wl_seat::WlSeat,
+        wl_shm::{self, WlShm},
+        wl_shm_pool::WlShmPool,
+        wl_surface::WlSurface,
+    },
+};
+
+use super::{heard::Listener, turns::Turns};
+
+const TEXT: &str = "text/plain;charset=utf-8";
+/// The side of the square icon a drag shows.
+pub const ICON: i32 = 16;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dragged {
+    /// A drag came over the window, whose client takes the text it offers.
+    Entered,
+    /// The text the window it was dropped on read.
+    Dropped(String),
+    /// The drop was taken, as the source hears it.
+    Finished,
+    Cancelled,
+}
+
+fn beside(surface: &WlSurface) -> (Connection, EventQueue<Dragging>, GlobalList, WlDataDevice) {
+    let backend = surface
+        .backend()
+        .upgrade()
+        .expect("the client is connected");
+    let connection = Connection::from_backend(backend);
+    let (globals, queue) = registry_queue_init::<Dragging>(&connection).expect("the globals");
+    let handle = queue.handle();
+    let manager: WlDataDeviceManager = globals
+        .bind(&handle, 3..=3, ())
+        .expect("wl_data_device_manager");
+    let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
+    let device = manager.get_data_device(&seat, &handle, ());
+    (connection, queue, globals, device)
+}
+
+fn run(
+    turns: Turns,
+    connection: Connection,
+    mut queue: EventQueue<Dragging>,
+    text: Option<String>,
+) -> Listener<Dragged> {
+    let (heard, receiver) = mpsc::channel();
+    let mut dragging = Dragging {
+        connection,
+        heard,
+        text,
+        offer: None,
+        done: false,
+    };
+    {
+        let _turn = turns.hold();
+        queue.roundtrip(&mut dragging).expect("the requests taken");
+    }
+    thread::spawn(
+        move || {
+            while !dragging.done && turns.dispatch(&mut queue, &mut dragging).is_ok() {}
+        },
+    );
+    Listener::new(receiver)
+}
+
+/// Takes the text dropped on a window.
+pub fn accept(surface: &WlSurface) -> Listener<Dragged> {
+    let turns = Turns::of(surface).clone();
+    let (connection, queue, _, _) = {
+        let _turn = turns.hold();
+        beside(surface)
+    };
+    run(turns, connection, queue, None)
+}
+
+/// Starts dragging text from a window, as the press with this serial asks;
+/// with an icon of this color, if any.
+pub fn drag(surface: &WlSurface, serial: u32, text: &str, icon: Option<u32>) -> Listener<Dragged> {
+    let turns = Turns::of(surface).clone();
+    let turn = turns.hold();
+    let (connection, queue, globals, device) = beside(surface);
+    let handle = queue.handle();
+    let manager: WlDataDeviceManager = globals
+        .bind(&handle, 3..=3, ())
+        .expect("wl_data_device_manager");
+    let source = manager.create_data_source(&handle, ());
+    source.offer(TEXT.to_owned());
+    source.set_actions(DndAction::Copy);
+    let icon = icon.map(|color| {
+        let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
+        let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
+        (
+            compositor.create_surface(&handle, ()),
+            square(&shm, &handle, color),
+        )
+    });
+    device.start_drag(
+        Some(&source),
+        surface,
+        icon.as_ref().map(|(icon, _)| icon),
+        serial,
+    );
+    if let Some((icon, buffer)) = &icon {
+        icon.attach(Some(buffer), 0, 0);
+        icon.damage_buffer(0, 0, ICON, ICON);
+        icon.commit();
+    }
+    drop(turn);
+    run(turns, connection, queue, Some(text.to_owned()))
+}
+
+fn square(shm: &WlShm, handle: &QueueHandle<Dragging>, color: u32) -> WlBuffer {
+    let pixels: Vec<u8> = (0..ICON * ICON)
+        .flat_map(|_| (0xFF00_0000 | color).to_le_bytes())
+        .collect();
+    let mut file = tempfile::tempfile().expect("a file for shared memory");
+    file.write_all(&pixels).expect("pixels written");
+    let size = i32::try_from(pixels.len()).unwrap();
+    let pool = shm.create_pool(file.as_fd(), size, handle, ());
+    let buffer = pool.create_buffer(
+        0,
+        ICON,
+        ICON,
+        ICON * 4,
+        wl_shm::Format::Argb8888,
+        handle,
+        (),
+    );
+    pool.destroy();
+    buffer
+}
+
+struct Dragging {
+    connection: Connection,
+    heard: Sender<Dragged>,
+    text: Option<String>,
+    offer: Option<WlDataOffer>,
+    done: bool,
+}
+
+impl Dragging {
+    fn hear(&mut self, dragged: Dragged) {
+        let _ = self.heard.send(dragged);
+    }
+
+    fn read(&self, offer: &WlDataOffer) -> String {
+        let (read, write): (OwnedFd, OwnedFd) = std::io::pipe()
+            .map(|(read, write)| (read.into(), write.into()))
+            .expect("a pipe");
+        offer.receive(TEXT.to_owned(), write.as_fd());
+        drop(write);
+        self.connection.flush().expect("the receive sent");
+        let mut text = String::new();
+        File::from(read)
+            .read_to_string(&mut text)
+            .expect("the text read");
+        text
+    }
+}
+
+impl Dispatch<WlDataDevice, ()> for Dragging {
+    fn event(
+        dragging: &mut Self,
+        _: &WlDataDevice,
+        event: wl_data_device::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_device::Event::Enter {
+                serial,
+                id: Some(offer),
+                ..
+            } => {
+                offer.accept(serial, Some(TEXT.to_owned()));
+                offer.set_actions(DndAction::Copy, DndAction::Copy);
+                dragging.offer = Some(offer);
+                let _ = dragging.connection.flush();
+                dragging.hear(Dragged::Entered);
+            }
+            wl_data_device::Event::Leave => {
+                if let Some(offer) = dragging.offer.take() {
+                    offer.destroy();
+                }
+            }
+            wl_data_device::Event::Drop => {
+                if let Some(offer) = dragging.offer.take() {
+                    let text = dragging.read(&offer);
+                    offer.finish();
+                    offer.destroy();
+                    let _ = dragging.connection.flush();
+                    dragging.hear(Dragged::Dropped(text));
+                    dragging.done = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    event_created_child!(Dragging, WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, ()),
+    ]);
+}
+
+impl Dispatch<WlDataSource, ()> for Dragging {
+    fn event(
+        dragging: &mut Self,
+        source: &WlDataSource,
+        event: wl_data_source::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Send { fd, .. } => {
+                let text = dragging.text.clone().unwrap_or_default();
+                File::from(fd)
+                    .write_all(text.as_bytes())
+                    .expect("the text sent");
+            }
+            wl_data_source::Event::DndFinished => {
+                source.destroy();
+                dragging.hear(Dragged::Finished);
+                dragging.done = true;
+            }
+            wl_data_source::Event::Cancelled => {
+                source.destroy();
+                dragging.hear(Dragged::Cancelled);
+                dragging.done = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlDataOffer, ()> for Dragging {
+    fn event(
+        _: &mut Self,
+        _: &WlDataOffer,
+        _: wl_data_offer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Dragging {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+macro_rules! ignore_events {
+    ($($interface:ty),* $(,)?) => {$(
+        impl Dispatch<$interface, ()> for Dragging {
+            fn event(_: &mut Self, _: &$interface, _: <$interface as Proxy>::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+        }
+    )*};
+}
+
+ignore_events!(
+    WlDataDeviceManager,
+    WlSeat,
+    WlCompositor,
+    WlSurface,
+    WlShm,
+    WlShmPool,
+    WlBuffer,
+);

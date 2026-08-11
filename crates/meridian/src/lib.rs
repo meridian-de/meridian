@@ -60,6 +60,6 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         state.spawn(command);
     }
     event_loop
-        .run(None, &mut state, |_| {})
+        .run(None, &mut state, State::flush)
         .context("running the event loop")
 }

@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
-    desktop::PopupManager,
+    desktop::{PopupManager, utils::send_frames_surface_tree},
     input::{
         Seat, SeatState,
         keyboard::{Keycode, XkbConfig},
@@ -24,6 +24,7 @@ use smithay::{
         wayland_server::{
             Display, DisplayHandle,
             backend::{ClientData, ClientId, DisconnectReason},
+            protocol::wl_surface::WlSurface,
         },
     },
     utils::{Logical, Point},
@@ -65,7 +66,6 @@ pub struct State {
     pub backend: Headless,
     pub shell: Shell,
     pub seat: Seat<State>,
-    pub pointer: Point<f64, Logical>,
     /// The titlebar button the pointer went down on.
     pub pressed_button: Option<(WindowId, WindowButton)>,
     /// The titlebar last clicked, and when, for telling a double click.
@@ -110,8 +110,20 @@ pub struct Shell {
     pub focus_order: Vec<WindowId>,
     /// Left to right.
     pub outputs: Vec<Output>,
+    /// Where the pointer is, in the layout.
+    pub pointer: Point<f64, Logical>,
+    /// What a client drags, drawn at the pointer.
+    pub drag_icon: Option<DragIcon>,
     pub desktop: Desktop,
     next_window: u32,
+}
+
+#[derive(Debug)]
+pub struct DragIcon {
+    pub surface: WlSurface,
+    /// From the pointer to the surface, moved as the client attaches its
+    /// buffers with an offset.
+    pub offset: Point<i32, Logical>,
 }
 
 /// A window that is gone, as it showed last.
@@ -180,10 +192,7 @@ impl Shell {
             .map(|window| window.id)
     }
 
-    pub fn window_by_surface(
-        &self,
-        surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
-    ) -> Option<&Window> {
+    pub fn window_by_surface(&self, surface: &WlSurface) -> Option<&Window> {
         self.windows
             .iter()
             .find(|window| window.wl_surface() == surface)
@@ -248,7 +257,6 @@ impl State {
                 desktop: config.desktop.clone(),
                 ..Shell::default()
             },
-            pointer: Point::default(),
             pressed_button: None,
             last_titlebar_click: None,
             socket_name,
@@ -361,11 +369,24 @@ impl State {
                         Some(output.clone())
                     });
             }
+            if let Some(icon) = &self.shell.drag_icon {
+                send_frames_surface_tree(
+                    &icon.surface,
+                    output,
+                    time,
+                    Some(Duration::ZERO),
+                    |_, _| Some(output.clone()),
+                );
+            }
         }
         self.popups.cleanup();
         self.publish_toplevels();
-        let _ = self.display.flush_clients();
         self.resolve_waits();
+    }
+
+    /// Hands clients what they were sent, after each turn of the event loop.
+    pub fn flush(&mut self) {
+        let _ = self.display.flush_clients();
     }
 }
 

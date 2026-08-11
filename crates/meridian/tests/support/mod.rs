@@ -2,6 +2,7 @@
 
 #![allow(dead_code, unused_imports)]
 
+pub mod dnd;
 pub mod handoff;
 pub mod heard;
 pub mod sandbox;

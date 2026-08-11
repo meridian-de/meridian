@@ -71,7 +71,7 @@ impl Instance {
                     Ok((mut event_loop, mut state, sender)) => {
                         let _ = started.send(Ok(sender));
                         event_loop
-                            .run(None, &mut state, |_| {})
+                            .run(None, &mut state, State::flush)
                             .context("running the event loop")
                     }
                     Err(error) => {

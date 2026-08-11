@@ -179,7 +179,7 @@ impl State {
     }
 
     fn map(&mut self, id: WindowId) {
-        let pointer = self.pointer;
+        let pointer = self.shell.pointer;
         let area = self.output_at(pointer).map(|output| output_area(&output));
         let parent = self.shell.window(id).and_then(Window::parent);
         let parent_frame = parent

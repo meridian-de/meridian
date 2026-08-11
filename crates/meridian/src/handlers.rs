@@ -5,7 +5,11 @@ use std::time::Duration;
 use smithay::{
     backend::renderer::utils::on_commit_buffer_handler,
     desktop::{PopupKind, find_popup_root_surface, get_popup_toplevel_coords},
-    input::{Seat, SeatHandler, SeatState, dnd::DndGrabHandler, pointer::CursorImageStatus},
+    input::{
+        Seat, SeatHandler, SeatState,
+        dnd::{DnDGrab, DndGrabHandler, DndTarget, GrabType, Source},
+        pointer::{CursorImageStatus, Focus, PointerHandle},
+    },
     reexports::{
         wayland_protocols::xdg::{
             decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
@@ -18,12 +22,12 @@ use smithay::{
             },
         },
     },
-    utils::Serial,
+    utils::{Logical, Point, Serial},
     wayland::{
         buffer::BufferHandler,
         compositor::{
-            CompositorClientState, CompositorHandler, CompositorState, get_parent,
-            is_sync_subsurface,
+            CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
+            get_parent, is_sync_subsurface, with_states,
         },
         keyboard_shortcuts_inhibit::{
             KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState,
@@ -50,7 +54,7 @@ use smithay::{
 
 use crate::{
     control::WindowChange,
-    state::{ClientState, State},
+    state::{ClientState, DragIcon, State},
     window::WindowId,
 };
 
@@ -68,6 +72,22 @@ impl CompositorHandler for State {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        if let Some(icon) = self
+            .shell
+            .drag_icon
+            .as_mut()
+            .filter(|icon| icon.surface == *surface)
+        {
+            let moved = with_states(surface, |states| {
+                states
+                    .cached_state
+                    .get::<SurfaceAttributes>()
+                    .current()
+                    .buffer_delta
+                    .take()
+            });
+            icon.offset += moved.unwrap_or_default();
+        }
         self.popups.commit(surface);
         if !is_sync_subsurface(surface) {
             let mut root = surface.clone();
@@ -132,9 +152,41 @@ impl DataDeviceHandler for State {
     }
 }
 
-impl DndGrabHandler for State {}
+impl DndGrabHandler for State {
+    fn dropped(
+        &mut self,
+        _target: Option<DndTarget<'_, Self>>,
+        _validated: bool,
+        _seat: Seat<Self>,
+        _location: Point<f64, Logical>,
+    ) {
+        self.shell.drag_icon = None;
+    }
+}
 
-impl WaylandDndGrabHandler for State {}
+impl WaylandDndGrabHandler for State {
+    fn dnd_requested<S: Source>(
+        &mut self,
+        source: S,
+        icon: Option<WlSurface>,
+        seat: Seat<Self>,
+        serial: Serial,
+        grab: GrabType,
+    ) {
+        let pointer = seat.get_pointer();
+        let start = pointer.as_ref().and_then(PointerHandle::grab_start_data);
+        let (GrabType::Pointer, Some(pointer), Some(start)) = (grab, pointer, start) else {
+            source.cancel();
+            return;
+        };
+        self.shell.drag_icon = icon.map(|surface| DragIcon {
+            surface,
+            offset: Point::default(),
+        });
+        let grab = DnDGrab::new_pointer(&self.display, start, source, seat);
+        pointer.set_grab(self, grab, serial, Focus::Keep);
+    }
+}
 
 impl OutputHandler for State {}
 
