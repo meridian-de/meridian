@@ -12,6 +12,7 @@ use smithay::{
 
 use crate::{
     grabs::{Edges, MoveGrab, ResizeGrab},
+    render::SurfaceHit,
     state::State,
     window::{Window, WindowId},
 };
@@ -27,10 +28,7 @@ const UNFILL_DISTANCE: f64 = 8.0;
 impl State {
     pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
         self.shell.pointer = location;
-        let focus = self
-            .window_under(location)
-            .filter(|&(id, _)| self.shell.modal_child(id).is_none())
-            .and_then(|(_, surface)| surface);
+        let focus = self.surface_under(location);
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         pointer.motion(
             self,
@@ -85,8 +83,22 @@ impl State {
         pointer.frame(self);
     }
 
+    fn surface_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
+        if let Some((_, hit)) = self.layer_above(point) {
+            return Some(hit);
+        }
+        match self.window_under(point) {
+            Some((id, hit)) => hit.filter(|_| self.shell.modal_child(id).is_none()),
+            None => self.layer_below(point).map(|(_, hit)| hit),
+        }
+    }
+
     fn press(&mut self, button: u32, serial: Serial) -> bool {
         let point = self.shell.pointer;
+        if let Some((layer, _)) = self.layer_above(point) {
+            self.press_layer(&layer);
+            return false;
+        }
         if button == BTN_LEFT
             && let Some((id, edges)) = self.resize_target_at(point)
         {
@@ -95,6 +107,9 @@ impl State {
             return true;
         }
         let Some((id, surface)) = self.window_under(point) else {
+            if let Some((layer, _)) = self.layer_below(point) {
+                self.press_layer(&layer);
+            }
             return false;
         };
         self.focus(Some(id));

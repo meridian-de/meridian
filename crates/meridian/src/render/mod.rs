@@ -10,7 +10,7 @@ use anyhow::Context;
 use smithay::{
     backend::renderer::{
         element::{
-            Element, Kind,
+            AsRenderElements, Element, Kind,
             memory::MemoryRenderBufferRenderElement,
             surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             texture::TextureRenderElement,
@@ -19,11 +19,11 @@ use smithay::{
         gles::{GlesRenderer, GlesTexture},
         utils::RendererSurfaceStateUserData,
     },
-    desktop::{PopupManager, WindowSurfaceType},
+    desktop::{PopupManager, WindowSurfaceType, layer_map_for_output},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size},
-    wayland::compositor::with_states,
+    wayland::{compositor::with_states, shell::wlr_layer::Layer},
 };
 
 use self::{
@@ -32,6 +32,7 @@ use self::{
 };
 use crate::{
     animation::Pose,
+    layers::BELOW,
     settings::Look,
     state::{Closing, DragIcon, Shell},
     titlebar,
@@ -115,6 +116,7 @@ pub fn output_elements(
     if let Some(icon) = &shell.drag_icon {
         painter.drag_icon(icon, shell.pointer);
     }
+    painter.layers(output, shell.layers_above(output));
     let (gone, windows) = (&shell.closing, &mut shell.windows);
     // Topmost first, so each goes right after the window it stays under.
     let closings_under = |painter: &mut Painter, above: Option<WindowId>| {
@@ -145,6 +147,7 @@ pub fn output_elements(
         }
         closings_under(&mut painter, Some(window.id));
     }
+    painter.layers(output, &BELOW);
     painter.elements
 }
 
@@ -284,6 +287,29 @@ impl Painter<'_> {
             Radii::all(if rounded { framing.radius() } else { 0.0 }),
             framing.pose.alpha,
         )));
+    }
+
+    fn layers(&mut self, output: &Output, layers: &[Layer]) {
+        let map = layer_map_for_output(output);
+        for &layer in layers {
+            for surface in map.layers_on(layer).rev() {
+                let Some(geometry) = map.layer_geometry(surface) else {
+                    continue;
+                };
+                let origin = (geometry.loc - surface.geometry().loc)
+                    .to_physical_precise_round(self.place.scale);
+                let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                    surface.render_elements(self.renderer, origin, self.place.scale, 1.0);
+                self.elements.extend(elements.into_iter().map(|element| {
+                    OutputElement::Surface(posed(
+                        element,
+                        Point::default(),
+                        Scale::from(1.0),
+                        Point::default(),
+                    ))
+                }));
+            }
+        }
     }
 
     fn drag_icon(&mut self, icon: &DragIcon, pointer: Point<f64, Logical>) {

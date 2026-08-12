@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
-    desktop::{PopupManager, utils::send_frames_surface_tree},
+    desktop::{LayerSurface, PopupManager, layer_map_for_output, utils::send_frames_surface_tree},
     input::{
         Seat, SeatState,
         keyboard::{Keycode, XkbConfig},
@@ -34,7 +34,10 @@ use smithay::{
         output::OutputManagerState,
         security_context::{SecurityContext, SecurityContextState},
         selection::data_device::DataDeviceState,
-        shell::xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
+        shell::{
+            wlr_layer::WlrLayerShellState,
+            xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
+        },
         shm::ShmState,
         socket::ListeningSocketSource,
         xdg_activation::XdgActivationState,
@@ -80,6 +83,9 @@ pub struct State {
     pub settings: Option<Watcher>,
     pub waits: Waits,
     pub subscribers: Vec<Subscriber>,
+    /// The layer surface last pressed on, which has the keyboard while it
+    /// takes it and no window is focused since.
+    pub layer_focus: Option<LayerSurface>,
 
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
@@ -93,6 +99,7 @@ pub struct State {
     pub data_device_state: DataDeviceState,
     pub xdg_activation_state: XdgActivationState,
     pub xdg_foreign_state: XdgForeignState,
+    pub layer_shell_state: WlrLayerShellState,
     pub toplevels: Toplevels,
     pub popups: PopupManager,
 }
@@ -243,6 +250,7 @@ impl State {
             toplevels: Toplevels::new(&dh),
             xdg_activation_state: XdgActivationState::new::<Self>(&dh),
             xdg_foreign_state: XdgForeignState::new::<Self>(&dh),
+            layer_shell_state: WlrLayerShellState::new_with_filter::<Self, _>(&dh, unsandboxed),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
@@ -266,6 +274,7 @@ impl State {
             settings: None,
             waits: Waits::default(),
             subscribers: Vec::new(),
+            layer_focus: None,
         };
 
         let crate::config::BackendKind::Headless { outputs } = config.backend;
@@ -368,6 +377,11 @@ impl State {
                     .send_frame(output, time, Some(Duration::ZERO), |_, _| {
                         Some(output.clone())
                     });
+            }
+            for layer in layer_map_for_output(output).layers() {
+                layer.send_frame(output, time, Some(Duration::ZERO), |_, _| {
+                    Some(output.clone())
+                });
             }
             if let Some(icon) = &self.shell.drag_icon {
                 send_frames_surface_tree(

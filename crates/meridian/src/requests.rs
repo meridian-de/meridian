@@ -18,6 +18,7 @@ use crate::{
         Event, KeyAction, OutputInfo, PointerAction, Rect, Reply, Request, Response, Sandbox, Shot,
         WindowChange, WindowInfo,
     },
+    layers::usable_area,
     security::sandbox_of,
     shell::output_area,
     state::State,
@@ -234,6 +235,7 @@ impl State {
             .enumerate()
             .map(|(index, output)| {
                 let area = output_area(output);
+                let usable = usable_area(output);
                 OutputInfo {
                     name: output.name(),
                     x: area.loc.x,
@@ -244,10 +246,10 @@ impl State {
                     powered: true,
                     primary: index == 0,
                     usable: Rect {
-                        x: area.loc.x,
-                        y: area.loc.y,
-                        width: area.size.w,
-                        height: area.size.h,
+                        x: usable.loc.x,
+                        y: usable.loc.y,
+                        width: usable.size.w,
+                        height: usable.size.h,
                     },
                 }
             })

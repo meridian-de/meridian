@@ -54,6 +54,8 @@ use smithay::{
 
 use crate::{
     control::WindowChange,
+    layers::layer_location,
+    shell::output_area,
     state::{ClientState, DragIcon, State},
     window::WindowId,
 };
@@ -94,7 +96,9 @@ impl CompositorHandler for State {
             while let Some(parent) = get_parent(&root) {
                 root = parent;
             }
-            self.toplevel_committed(&root);
+            if !self.layer_committed(&root) {
+                self.toplevel_committed(&root);
+            }
         }
         if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface)
             && !popup.is_initial_configure_sent()
@@ -410,23 +414,27 @@ impl State {
         (focus.id().same_client_as(&window.wl_surface().id())).then_some((window.id, start.button))
     }
 
-    fn unconstrain_popup(&self, popup: &PopupSurface) {
-        let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
+    pub(crate) fn unconstrain_popup(&self, popup: &PopupSurface) {
+        let kind = PopupKind::Xdg(popup.clone());
+        let Ok(root) = find_popup_root_surface(&kind) else {
             return;
         };
-        let Some(window) = self.shell.window_by_surface(&root) else {
+        let placed = match self.shell.window_by_surface(&root) {
+            Some(window) => {
+                let origin = window.content_origin();
+                self.output_at(origin.to_f64())
+                    .map(|output| (output, origin))
+            }
+            None => self.layer_of(&root).and_then(|(output, layer)| {
+                let origin = layer_location(&output, &layer)?;
+                Some((output, origin))
+            }),
+        };
+        let Some((output, origin)) = placed else {
             return;
         };
-        let origin = window.content_origin();
-        let Some(output) = self.output_at(origin.to_f64()) else {
-            return;
-        };
-        let Some(mode) = output.current_mode() else {
-            return;
-        };
-        let mut target =
-            smithay::utils::Rectangle::new(output.current_location(), mode.size.to_logical(1));
-        target.loc -= get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
+        let mut target = output_area(&output);
+        target.loc -= get_popup_toplevel_coords(&kind);
         target.loc -= origin;
         popup.with_pending_state(|state| {
             state.geometry = state.positioner.get_unconstrained_geometry(target);

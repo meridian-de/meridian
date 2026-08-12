@@ -1,0 +1,315 @@
+mod support;
+
+use meridian::{
+    WindowId,
+    control::{Rect, Switch},
+};
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::Layer,
+    zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity},
+};
+
+use support::{
+    Heard, Session, Solid, assert_color,
+    solid::{Layered, Running, relayer},
+    wait_until,
+};
+
+const GREEN: u32 = 0x00FF00;
+
+fn usable(session: &Session) -> Rect {
+    session.outputs()[0].usable
+}
+
+fn wait_usable(session: &Session, (x, y, width, height): (i32, i32, i32, i32)) {
+    let wanted = Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    wait_until(|| usable(session) == wanted, &format!("{wanted:?} usable"));
+}
+
+fn layer(session: &Session, name: &str, height: i32, layered: Layered) -> Running {
+    let client = session.open(
+        Solid::new(name, 0x3060C0)
+            .size(300, height)
+            .layered(layered),
+    );
+    client
+        .heard()
+        .wait_for("the layer surface drawn", |heard| *heard == Heard::Drawn);
+    session.settle();
+    client
+}
+
+fn panel(session: &Session, zone: i32) -> Running {
+    layer(
+        session,
+        "panel",
+        32,
+        Layered {
+            anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+            zone,
+            ..Layered::default()
+        },
+    )
+}
+
+fn frame(session: &Session, id: WindowId) -> (i32, i32, i32, i32) {
+    let window = session.window(id);
+    (window.x, window.y, window.width, window.height)
+}
+
+#[test]
+fn a_panel_takes_its_zone_out_of_the_usable_area() {
+    let session = Session::start();
+    let (width, height) = session.size;
+    wait_usable(&session, (0, 0, width, height));
+    let panel = panel(&session, 32);
+    wait_usable(&session, (0, 32, width, height - 32));
+
+    let (_client, window) = session.open_window(Solid::new("big", 0xFF0000));
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    assert_eq!(frame(&session, window.id), (0, 32, width, height - 32));
+
+    panel.kill();
+    wait_usable(&session, (0, 0, width, height));
+    wait_until(
+        || frame(&session, window.id) == (0, 0, width, height),
+        "the window filling the output again",
+    );
+}
+
+#[test]
+fn zones_on_opposite_edges_add_up() {
+    let session = Session::start();
+    let (width, height) = session.size;
+    let _top = panel(&session, 32);
+    let _dock = layer(
+        &session,
+        "dock",
+        40,
+        Layered {
+            anchor: Anchor::Bottom | Anchor::Left | Anchor::Right,
+            zone: 40,
+            ..Layered::default()
+        },
+    );
+    wait_usable(&session, (0, 32, width, height - 72));
+}
+
+#[test]
+fn a_zone_can_change_while_mapped() {
+    let session = Session::start();
+    let (width, height) = session.size;
+    let panel = panel(&session, 32);
+    wait_usable(&session, (0, 32, width, height - 32));
+    relayer(&panel, |layer| layer.set_exclusive_zone(0));
+    wait_usable(&session, (0, 0, width, height));
+}
+
+#[test]
+fn a_fullscreen_window_in_front_covers_the_panels() {
+    let session = Session::start();
+    let _panel = panel(&session, 32);
+    let (_game_client, game) = session.open_window(Solid::new("game", GREEN));
+    session.fullscreen(game.id, Switch::On);
+    let panel_shown = || {
+        session.settle();
+        let pixel = session.screenshot().pixel(session.size.0 / 2, 16);
+        pixel[..3] != [0x00, 0xFF, 0x00]
+    };
+    assert!(!panel_shown());
+
+    let (_other_client, _) = session.open_window(Solid::new("other", 0xFF0000));
+    assert!(panel_shown(), "hidden with another window in front");
+    session.focus(game.id);
+    assert!(!panel_shown());
+    session.fullscreen(game.id, Switch::Off);
+    assert!(panel_shown(), "hidden once the window left fullscreen");
+}
+
+#[test]
+fn a_background_surface_covers_the_background() {
+    let session = Session::start();
+    let (width, height) = session.size;
+    let _wallpaper = session.open(Solid::new("wallpaper", 0x3B4C66).layered(Layered {
+        layer: Layer::Background,
+        anchor: Anchor::all(),
+        ..Layered::default()
+    }));
+    wait_until(
+        || {
+            let pixel = session.screenshot().pixel(width / 2, height / 2);
+            pixel[..3] == [0x3B, 0x4C, 0x66]
+        },
+        "the background layer",
+    );
+    // Under the windows.
+    let (_client, window) = session.open_window(Solid::new("window", 0xFF0000));
+    assert_color(
+        &session.screenshot(),
+        (window.x + 20, window.y + 60),
+        [0xFF, 0x00, 0x00],
+    );
+}
+
+fn window(session: &Session, title: &str) -> (Running, WindowId) {
+    let (client, window) = session.open_window(Solid::new(title, 0xFF0000).with_input());
+    session.move_window(window.id, 200, 150);
+    session.settle();
+    (client, window.id)
+}
+
+#[track_caller]
+fn typed(session: &Session, text: &str, receiver: &Running) {
+    let mark = receiver.heard().mark();
+    session.type_text(text);
+    receiver
+        .heard()
+        .wait_since(mark, &format!("{text} typed"), |heard| {
+            *heard == Heard::Text(text.to_owned())
+        });
+}
+
+fn heard_text(client: &Running) -> bool {
+    client
+        .heard()
+        .heard()
+        .iter()
+        .any(|heard| matches!(heard, Heard::Text(_)))
+}
+
+fn top_panel(session: &Session, keyboard: KeyboardInteractivity) -> Running {
+    layer(
+        session,
+        "panel",
+        40,
+        Layered {
+            anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+            keyboard,
+            popup: true,
+            ..Layered::default()
+        },
+    )
+}
+
+#[test]
+fn a_panel_that_does_not_ask_never_gets_keys() {
+    let session = Session::start();
+    let panel = top_panel(&session, KeyboardInteractivity::None);
+    let (victim, _) = window(&session, "victim");
+    session.click(200, 20);
+    session.settle();
+    typed(&session, "a", &victim);
+    assert!(!heard_text(&panel));
+}
+
+#[test]
+fn an_on_demand_panel_gets_keys_while_it_is_used() {
+    let session = Session::start();
+    let panel = top_panel(&session, KeyboardInteractivity::OnDemand);
+    let (victim, _) = window(&session, "victim");
+    typed(&session, "a", &victim);
+
+    session.click(300, 20);
+    session.settle();
+    typed(&session, "b", &panel);
+
+    let (other, _) = window(&session, "other");
+    typed(&session, "c", &other);
+}
+
+#[test]
+fn a_panel_opens_a_popup() {
+    let session = Session::start();
+    let panel = top_panel(&session, KeyboardInteractivity::OnDemand);
+    session.click(18, 20);
+    panel
+        .heard()
+        .wait_for("the popup", |heard| *heard == Heard::PopupShown);
+    session.settle();
+    // Below the panel, where it asked.
+    assert_color(&session.screenshot(), (60, 80), [0xF0, 0xF0, 0xF0]);
+}
+
+fn bar(session: &Session, name: &str, layer_on: Layer, margin: i32) -> Running {
+    layer(
+        session,
+        name,
+        40,
+        Layered {
+            layer: layer_on,
+            anchor: Anchor::Bottom,
+            keyboard: KeyboardInteractivity::Exclusive,
+            margin,
+            ..Layered::default()
+        },
+    )
+}
+
+#[test]
+fn exclusive_surfaces_hold_the_keyboard() {
+    let session = Session::start();
+    let (victim, window_id) = window(&session, "victim");
+    typed(&session, "a", &victim);
+
+    let top = bar(&session, "top", Layer::Top, 100);
+    typed(&session, "b", &top);
+
+    // Nothing a window can do takes it back.
+    let click_window = || {
+        let window = session.window(window_id);
+        session.click(window.x + window.width / 2, window.y + window.height / 2);
+        session.settle();
+    };
+    click_window();
+    session.focus(window_id);
+    session.chord(&["Alt_L", "Tab"]);
+    session.settle();
+    typed(&session, "c", &top);
+
+    // Nor can a surface that only takes the keyboard when pressed on.
+    let on_demand = layer(
+        &session,
+        "ondemand",
+        40,
+        Layered {
+            anchor: Anchor::Bottom,
+            keyboard: KeyboardInteractivity::OnDemand,
+            margin: 200,
+            ..Layered::default()
+        },
+    );
+    session.click(session.size.0 / 2, session.size.1 - 220);
+    session.settle();
+    typed(&session, "d", &top);
+    assert!(!heard_text(&on_demand));
+
+    // One on a higher layer can, and gives it back when it goes.
+    let overlay = bar(&session, "overlay", Layer::Overlay, 40);
+    typed(&session, "e", &overlay);
+    overlay.kill();
+    session.settle();
+    typed(&session, "f", &top);
+
+    relayer(&top, |layer| {
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+    });
+    session.settle();
+    typed(&session, "g", &victim);
+    relayer(&top, |layer| {
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+    });
+    session.settle();
+    typed(&session, "h", &top);
+
+    // Under the windows, exclusive holds nothing.
+    relayer(&top, |layer| layer.set_layer(Layer::Bottom));
+    session.settle();
+    click_window();
+    typed(&session, "i", &victim);
+}

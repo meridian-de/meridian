@@ -1,0 +1,220 @@
+//! Surfaces the desktop's own clients put in layers below and above the
+//! windows: wallpapers, panels, docks, notifications. Those anchored to an
+//! edge can keep windows off it with an exclusive zone.
+
+use smithay::{
+    backend::renderer::utils::with_renderer_surface_state,
+    desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
+    output::Output,
+    reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+    utils::{Logical, Point, Rectangle},
+    wayland::{
+        compositor::with_states,
+        shell::{
+            wlr_layer::{
+                KeyboardInteractivity, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData,
+                WlrLayerShellHandler, WlrLayerShellState,
+            },
+            xdg::PopupSurface,
+        },
+    },
+};
+use tracing::warn;
+
+use crate::{
+    render::SurfaceHit,
+    shell::output_area,
+    state::{Shell, State},
+    window::Window,
+};
+
+/// The layers drawn over the windows, topmost first.
+pub const ABOVE: [Layer; 2] = [Layer::Overlay, Layer::Top];
+/// The layers drawn under the windows, topmost first.
+pub const BELOW: [Layer; 2] = [Layer::Bottom, Layer::Background];
+
+/// What of an output windows may cover: all of it but the zones layer
+/// surfaces keep for themselves.
+pub fn usable_area(output: &Output) -> Rectangle<i32, Logical> {
+    let mut zone = layer_map_for_output(output).non_exclusive_zone();
+    zone.loc += output.current_location();
+    zone
+}
+
+/// Whether a surface has something to show.
+pub fn has_buffer(surface: &WlSurface) -> bool {
+    with_renderer_surface_state(surface, |state| state.buffer().is_some()).unwrap_or(false)
+}
+
+/// Where a layer surface is, in the layout.
+pub fn layer_location(output: &Output, layer: &LayerSurface) -> Option<Point<i32, Logical>> {
+    let geometry = layer_map_for_output(output).layer_geometry(layer)?;
+    Some(geometry.loc + output.current_location())
+}
+
+impl Shell {
+    /// The layers shown over the windows on an output, topmost first: a
+    /// fullscreen window in front covers all but the overlay.
+    pub fn layers_above(&self, output: &Output) -> &'static [Layer] {
+        let area = output_area(output);
+        let front = self
+            .windows
+            .iter()
+            .rev()
+            .find(|window| window.shown() && window.frame().overlaps(area));
+        if front.is_some_and(Window::fullscreen) {
+            &ABOVE[..1]
+        } else {
+            &ABOVE
+        }
+    }
+}
+
+impl WlrLayerShellHandler for State {
+    fn shell_state(&mut self) -> &mut WlrLayerShellState {
+        &mut self.layer_shell_state
+    }
+
+    fn new_layer_surface(
+        &mut self,
+        surface: WlrLayerSurface,
+        output: Option<WlOutput>,
+        _layer: Layer,
+        namespace: String,
+    ) {
+        let output = output
+            .as_ref()
+            .and_then(Output::from_resource)
+            .or_else(|| self.output_at(self.shell.pointer))
+            .or_else(|| self.shell.outputs.first().cloned());
+        let Some(output) = output else {
+            surface.send_close();
+            return;
+        };
+        let layer = LayerSurface::new(surface, namespace);
+        if let Err(error) = layer_map_for_output(&output).map_layer(&layer) {
+            warn!("layer surface {} not placed: {error}", layer.namespace());
+        }
+    }
+
+    // Already tracked as it was made, parentless, and taken into the tree
+    // once it maps.
+    fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
+        self.unconstrain_popup(&popup);
+    }
+
+    fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
+        if let Some((output, layer)) = self.layer_of(surface.wl_surface()) {
+            layer_map_for_output(&output).unmap_layer(&layer);
+            self.layers_changed(&output);
+        }
+    }
+}
+
+impl State {
+    pub(crate) fn layer_of(&self, surface: &WlSurface) -> Option<(Output, LayerSurface)> {
+        self.shell.outputs.iter().find_map(|output| {
+            let layer = layer_map_for_output(output)
+                .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+                .cloned()?;
+            Some((output.clone(), layer))
+        })
+    }
+
+    pub(crate) fn layer_committed(&mut self, surface: &WlSurface) -> bool {
+        let Some((output, layer)) = self.layer_of(surface) else {
+            return false;
+        };
+        let initial_configure_sent = with_states(surface, |states| {
+            states
+                .data_map
+                .get::<LayerSurfaceData>()
+                .is_some_and(|data| data.lock().unwrap().initial_configure_sent)
+        });
+        layer_map_for_output(&output).arrange();
+        if !initial_configure_sent {
+            layer.layer_surface().send_configure();
+        }
+        self.layers_changed(&output);
+        true
+    }
+
+    fn layers_changed(&mut self, output: &Output) {
+        let filling: Vec<_> = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| window.filling.as_ref() == Some(output))
+            .map(|window| window.id)
+            .collect();
+        for id in filling {
+            self.refit(id, output);
+        }
+        self.update_keyboard_focus();
+    }
+
+    pub(crate) fn layer_above(
+        &self,
+        point: Point<f64, Logical>,
+    ) -> Option<(LayerSurface, SurfaceHit)> {
+        let output = self.output_at(point)?;
+        layer_under(&output, self.shell.layers_above(&output), point)
+    }
+
+    pub(crate) fn layer_below(
+        &self,
+        point: Point<f64, Logical>,
+    ) -> Option<(LayerSurface, SurfaceHit)> {
+        let output = self.output_at(point)?;
+        layer_under(&output, &BELOW, point)
+    }
+
+    pub(crate) fn exclusive_layer(&self) -> Option<LayerSurface> {
+        ABOVE.iter().find_map(|&layer| {
+            self.shell.outputs.iter().find_map(|output| {
+                layer_map_for_output(output)
+                    .layers_on(layer)
+                    .rev()
+                    .find(|surface| {
+                        surface.cached_state().keyboard_interactivity
+                            == KeyboardInteractivity::Exclusive
+                            && has_buffer(surface.wl_surface())
+                    })
+                    .cloned()
+            })
+        })
+    }
+
+    pub(crate) fn press_layer(&mut self, layer: &LayerSurface) {
+        if self.exclusive_layer().is_some() {
+            return;
+        }
+        let interactivity = layer.cached_state().keyboard_interactivity;
+        let takes = match interactivity {
+            KeyboardInteractivity::OnDemand => true,
+            KeyboardInteractivity::Exclusive => BELOW.contains(&layer.layer()),
+            KeyboardInteractivity::None => false,
+        };
+        if takes {
+            self.layer_focus = Some(layer.clone());
+            self.update_keyboard_focus();
+        }
+    }
+}
+
+fn layer_under(
+    output: &Output,
+    layers: &[Layer],
+    point: Point<f64, Logical>,
+) -> Option<(LayerSurface, SurfaceHit)> {
+    let map = layer_map_for_output(output);
+    let within = point - output.current_location().to_f64();
+    layers.iter().find_map(|&layer| {
+        let surface = map.layer_under(layer, within)?;
+        let location = map.layer_geometry(surface)?.loc - surface.geometry().loc;
+        let (hit, at) =
+            surface.surface_under(within - location.to_f64(), WindowSurfaceType::ALL)?;
+        let origin = (output.current_location() + location + at).to_f64();
+        Some((surface.clone(), (hit, origin)))
+    })
+}

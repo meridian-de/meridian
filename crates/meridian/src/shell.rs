@@ -10,19 +10,20 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
         wayland_server::protocol::wl_surface::WlSurface,
     },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
+    utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
     wayland::{
         compositor::{
             BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook,
             with_states,
         },
-        shell::xdg::ToplevelSurface,
+        shell::{wlr_layer::KeyboardInteractivity, xdg::ToplevelSurface},
     },
 };
 
 use crate::{
     animation::{Fade, Kind, Pose},
     control::WindowChange,
+    layers::{self, usable_area},
     render::SurfaceHit,
     settings::WindowButton,
     state::{Closing, State},
@@ -180,7 +181,7 @@ impl State {
 
     fn map(&mut self, id: WindowId) {
         let pointer = self.shell.pointer;
-        let area = self.output_at(pointer).map(|output| output_area(&output));
+        let area = self.output_at(pointer).map(|output| usable_area(&output));
         let parent = self.shell.window(id).and_then(Window::parent);
         let parent_frame = parent
             .and_then(|surface| self.shell.window_by_surface(&surface))
@@ -220,6 +221,8 @@ impl State {
         let was_focused = self.focused() == Some(id);
         if let Some(window) = self.shell.window_mut(id) {
             window.mapped = false;
+            // Taken up again from the start once it maps again.
+            window.activated = false;
         }
         self.shell.focus_order.retain(|&other| other != id);
         if was_focused {
@@ -227,12 +230,36 @@ impl State {
         }
     }
 
-    /// The window with the keyboard.
+    /// The window in use: it has the keyboard, unless a layer surface took
+    /// it for a while.
     pub fn focused(&self) -> Option<WindowId> {
-        let surface = self.seat.get_keyboard()?.current_focus()?;
         self.shell
-            .window_by_surface(&surface)
+            .windows
+            .iter()
+            .find(|window| window.mapped && window.activated)
             .map(|window| window.id)
+    }
+
+    pub(crate) fn update_keyboard_focus(&mut self) {
+        let pressed = self.layer_focus.clone().filter(|layer| {
+            layer.alive()
+                && layers::has_buffer(layer.wl_surface())
+                && layer.cached_state().keyboard_interactivity != KeyboardInteractivity::None
+        });
+        self.layer_focus.clone_from(&pressed);
+        let target = self
+            .exclusive_layer()
+            .or(pressed)
+            .map(|layer| layer.wl_surface().clone())
+            .or_else(|| {
+                self.focused()
+                    .and_then(|id| self.shell.window(id))
+                    .map(|window| window.wl_surface().clone())
+            });
+        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+        if keyboard.current_focus() != target {
+            keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
+        }
     }
 
     /// The first in the focus order that is shown.
@@ -249,14 +276,13 @@ impl State {
     /// modal dialog takes the focus meant for the window it blocks, which
     /// comes back from minimized along with it.
     pub fn focus(&mut self, id: Option<WindowId>) {
-        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-        let serial = SERIAL_COUNTER.next_serial();
         let previous = self.focused();
+        self.layer_focus = None;
         let Some(mut id) = id else {
             if let Some(previous) = previous {
                 self.set_activated(previous, false);
             }
-            keyboard.set_focus(self, None, serial);
+            self.update_keyboard_focus();
             return;
         };
         // Bounded, should parents ever be set in a loop.
@@ -277,11 +303,7 @@ impl State {
         self.shell.focus_order.retain(|&other| other != id);
         self.shell.focus_order.insert(0, id);
         self.set_activated(id, true);
-        let surface = self
-            .shell
-            .window(id)
-            .map(|window| window.wl_surface().clone());
-        keyboard.set_focus(self, surface, serial);
+        self.update_keyboard_focus();
         if previous != Some(id) {
             self.notify(WindowChange::Focus, id);
         }
@@ -467,9 +489,13 @@ impl State {
     }
 
     fn fill(&mut self, id: WindowId, output: &Output) {
-        let area = output_area(output);
         let Some(window) = self.shell.window_mut(id) else {
             return;
+        };
+        let area = if window.fullscreen() {
+            output_area(output)
+        } else {
+            usable_area(output)
         };
         let frame = window.frame();
         window.restore.get_or_insert(frame);
@@ -480,6 +506,14 @@ impl State {
             .toplevel()
             .with_pending_state(|state| state.size = Some(size));
         window.toplevel().send_pending_configure();
+    }
+
+    pub(crate) fn refit(&mut self, id: WindowId, output: &Output) {
+        let frame = self.shell.window(id).map(Window::frame);
+        self.fill(id, output);
+        if self.shell.window(id).map(Window::frame) != frame {
+            self.reshape(id);
+        }
     }
 
     fn leave_fill(&mut self, id: WindowId) {

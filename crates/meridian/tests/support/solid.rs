@@ -14,7 +14,7 @@ use std::{
 use smithay::input::keyboard::xkb;
 
 use wayland_client::{
-    Connection, Dispatch, QueueHandle, WEnum,
+    Connection, Dispatch, Proxy, QueueHandle, WEnum,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
@@ -27,11 +27,15 @@ use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
 use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
     dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1},
-    shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
+    shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base},
 };
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 pub use super::heard::Running;
-use super::{heard::Heard, turns::Turns};
+use super::{
+    heard::{Heard, Shell},
+    turns::Turns,
+};
 
 /// Clients drawing their own frame round it this much, as libadwaita does.
 const RADIUS: i32 = 15;
@@ -75,6 +79,34 @@ pub struct Solid {
     pub input: bool,
     /// Asks to have every key to itself while it has the keyboard.
     pub inhibit_shortcuts: bool,
+    /// Creates a layer surface instead of an xdg toplevel window.
+    pub layered: Option<Layered>,
+}
+
+/// Where a layer surface goes, and what it takes.
+#[derive(Debug, Clone, Copy)]
+pub struct Layered {
+    pub layer: zwlr_layer_shell_v1::Layer,
+    pub anchor: zwlr_layer_surface_v1::Anchor,
+    pub keyboard: zwlr_layer_surface_v1::KeyboardInteractivity,
+    pub zone: i32,
+    /// Kept from the edges it is anchored to.
+    pub margin: i32,
+    /// Opens a popup when pressed on.
+    pub popup: bool,
+}
+
+impl Default for Layered {
+    fn default() -> Self {
+        Self {
+            layer: zwlr_layer_shell_v1::Layer::Top,
+            anchor: zwlr_layer_surface_v1::Anchor::empty(),
+            keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::None,
+            zone: 0,
+            margin: 0,
+            popup: false,
+        }
+    }
 }
 
 impl Solid {
@@ -90,7 +122,15 @@ impl Solid {
             min_size: None,
             input: false,
             inhibit_shortcuts: false,
+            layered: None,
         }
+    }
+
+    /// A layer surface instead of a window, hearing its input.
+    pub fn layered(mut self, layered: Layered) -> Self {
+        self.layered = Some(layered);
+        self.input = true;
+        self
     }
 
     pub fn size(mut self, width: i32, height: i32) -> Self {
@@ -144,12 +184,37 @@ impl Solid {
     }
 }
 
+/// Changes a client's layer surface from the test, and commits the change.
+pub fn relayer(client: &Running, change: impl FnOnce(&zwlr_layer_surface_v1::ZwlrLayerSurfaceV1)) {
+    let Heard::Opened {
+        surface,
+        shell: Shell::Layer(layer),
+    } = client.heard().wait_for("the layer surface", |heard| {
+        matches!(
+            heard,
+            Heard::Opened {
+                shell: Shell::Layer(_),
+                ..
+            }
+        )
+    })
+    else {
+        unreachable!()
+    };
+    change(&layer);
+    surface.commit();
+    let backend = surface
+        .backend()
+        .upgrade()
+        .expect("the client is connected");
+    Connection::from_backend(backend)
+        .flush()
+        .expect("the change sent");
+}
+
 struct Window {
     surface: wl_surface::WlSurface,
-    xdg: xdg_surface::XdgSurface,
-    toplevel: xdg_toplevel::XdgToplevel,
-    decoration: Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
-    dialog: Option<xdg_dialog_v1::XdgDialogV1>,
+    role: Role,
     color: u32,
     /// Asked for until configured otherwise.
     size: (i32, i32),
@@ -158,12 +223,36 @@ struct Window {
     closed: bool,
 }
 
+enum Role {
+    Toplevel {
+        xdg: xdg_surface::XdgSurface,
+        toplevel: xdg_toplevel::XdgToplevel,
+        decoration: Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
+        dialog: Option<xdg_dialog_v1::XdgDialogV1>,
+    },
+    Layer(zwlr_layer_surface_v1::ZwlrLayerSurfaceV1),
+    Popup {
+        xdg: xdg_surface::XdgSurface,
+        popup: xdg_popup::XdgPopup,
+    },
+}
+
+impl Role {
+    fn xdg(&self) -> Option<&xdg_surface::XdgSurface> {
+        match self {
+            Self::Toplevel { xdg, .. } | Self::Popup { xdg, .. } => Some(xdg),
+            Self::Layer(_) => None,
+        }
+    }
+}
+
 struct Client {
     options: Solid,
     compositor: wl_compositor::WlCompositor,
     shm: wl_shm::WlShm,
     wm_base: xdg_wm_base::XdgWmBase,
     decorations: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+    layers: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     inhibitors:
         Option<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1>,
@@ -189,6 +278,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         shm: globals.bind(&handle, 1..=1, ()).expect("wl_shm"),
         wm_base: globals.bind(&handle, 1..=6, ()).expect("xdg_wm_base"),
         decorations: globals.bind(&handle, 1..=1, ()).ok(),
+        layers: globals.bind(&handle, 1..=4, ()).ok(),
         dialogs: globals.bind(&handle, 1..=1, ()).ok(),
         inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         seat: heard
@@ -202,10 +292,17 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         turns: Turns::default(),
         options,
     };
-    client.open(&handle, None);
+    match client.options.layered {
+        Some(layered) => client.open_layer(&handle, layered),
+        None => client.open(&handle, None),
+    }
     while client.windows.iter().any(|window| !window.closed) {
-        if client.options.child.is_some() && client.windows.len() == 1 && client.windows[0].drawn {
-            let parent = client.windows[0].toplevel.clone();
+        if client.options.child.is_some()
+            && client.windows.len() == 1
+            && client.windows[0].drawn
+            && let Role::Toplevel { toplevel, .. } = &client.windows[0].role
+        {
+            let parent = toplevel.clone();
             client.open(&handle, Some(&parent));
         }
         let turns = client.turns.clone();
@@ -257,16 +354,97 @@ impl Client {
         surface.commit();
         self.hear(Heard::Opened {
             surface: surface.clone(),
-            toplevel: toplevel.clone(),
+            shell: Shell::Toplevel(toplevel.clone()),
         });
         self.windows.push(Window {
             surface,
-            xdg,
-            toplevel,
-            decoration,
-            dialog,
+            role: Role::Toplevel {
+                xdg,
+                toplevel,
+                decoration,
+                dialog,
+            },
             color: if child { 0xF0_F0F0 } else { self.options.color },
             size: if child { (200, 120) } else { self.options.size },
+            configured: None,
+            drawn: false,
+            closed: false,
+        });
+    }
+
+    fn open_layer(&mut self, handle: &QueueHandle<Self>, layered: Layered) {
+        use zwlr_layer_surface_v1::Anchor;
+        let index = self.windows.len();
+        let surface = self.compositor.create_surface(handle, self.turns.clone());
+        let layer = self
+            .layers
+            .as_ref()
+            .expect("zwlr_layer_shell_v1")
+            .get_layer_surface(
+                &surface,
+                None,
+                layered.layer,
+                self.options.app_id.clone(),
+                handle,
+                index,
+            );
+        let (width, height) = self.options.size;
+        let across = |sides: Anchor| layered.anchor.contains(sides);
+        layer.set_size(
+            if across(Anchor::Left | Anchor::Right) {
+                0
+            } else {
+                width.unsigned_abs()
+            },
+            if across(Anchor::Top | Anchor::Bottom) {
+                0
+            } else {
+                height.unsigned_abs()
+            },
+        );
+        layer.set_anchor(layered.anchor);
+        layer.set_exclusive_zone(layered.zone);
+        let margin = layered.margin;
+        layer.set_margin(margin, margin, margin, margin);
+        layer.set_keyboard_interactivity(layered.keyboard);
+        surface.commit();
+        self.hear(Heard::Opened {
+            surface: surface.clone(),
+            shell: Shell::Layer(layer.clone()),
+        });
+        self.windows.push(Window {
+            surface,
+            role: Role::Layer(layer),
+            color: self.options.color,
+            size: self.options.size,
+            configured: None,
+            drawn: false,
+            closed: false,
+        });
+    }
+
+    fn open_popup(&mut self, handle: &QueueHandle<Self>) {
+        let Some(Role::Layer(layer)) = self.windows.first().map(|window| &window.role) else {
+            return;
+        };
+        let layer = layer.clone();
+        let index = self.windows.len();
+        let surface = self.compositor.create_surface(handle, self.turns.clone());
+        let xdg = self.wm_base.get_xdg_surface(&surface, handle, index);
+        let positioner = self.wm_base.create_positioner(handle, ());
+        positioner.set_size(120, 80);
+        positioner.set_anchor_rect(0, 0, 20, 20);
+        positioner.set_anchor(xdg_positioner::Anchor::BottomLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        let popup = xdg.get_popup(None, &positioner, handle, index);
+        positioner.destroy();
+        layer.get_popup(&popup);
+        surface.commit();
+        self.windows.push(Window {
+            surface,
+            role: Role::Popup { xdg, popup },
+            color: 0xF0_F0F0,
+            size: (120, 80),
             configured: None,
             drawn: false,
             closed: false,
@@ -314,9 +492,9 @@ impl Client {
             (),
         );
         pool.destroy();
-        window
-            .xdg
-            .set_window_geometry(margin, margin, width, height);
+        if let Some(xdg) = window.role.xdg() {
+            xdg.set_window_geometry(margin, margin, width, height);
+        }
         // What the compositor tells a rounded client-side window by.
         let opaque = self.compositor.create_region(handle, ());
         opaque.add(margin, margin, width, height);
@@ -338,7 +516,14 @@ impl Client {
             .surface
             .damage_buffer(0, 0, buffer_width, buffer_height);
         window.surface.commit();
+        let first = !window.drawn;
+        let popup = matches!(window.role, Role::Popup { .. });
         window.drawn = true;
+        match (first, popup) {
+            (true, true) => self.hear(Heard::PopupShown),
+            (true, false) => self.hear(Heard::Drawn),
+            _ => {}
+        }
     }
 }
 
@@ -406,15 +591,81 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
             }
             xdg_toplevel::Event::Close => {
                 let window = &mut client.windows[index];
-                // Both have to go before the toplevel does.
-                if let Some(decoration) = window.decoration.take() {
-                    decoration.destroy();
+                if let Role::Toplevel {
+                    xdg,
+                    toplevel,
+                    decoration,
+                    dialog,
+                } = &mut window.role
+                {
+                    // Both have to go before the toplevel does.
+                    if let Some(decoration) = decoration.take() {
+                        decoration.destroy();
+                    }
+                    if let Some(dialog) = dialog.take() {
+                        dialog.destroy();
+                    }
+                    toplevel.destroy();
+                    xdg.destroy();
                 }
-                if let Some(dialog) = window.dialog.take() {
-                    dialog.destroy();
+                window.surface.destroy();
+                window.closed = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, usize> for Client {
+    fn event(
+        client: &mut Self,
+        layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        &index: &usize,
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_layer_surface_v1::Event::Configure {
+                serial,
+                width,
+                height,
+            } => {
+                layer.ack_configure(serial);
+                let side = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+                client.windows[index].configured = Some((side(width), side(height)));
+                client.draw(index, handle);
+            }
+            zwlr_layer_surface_v1::Event::Closed => {
+                let window = &mut client.windows[index];
+                layer.destroy();
+                window.surface.destroy();
+                window.closed = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<xdg_popup::XdgPopup, usize> for Client {
+    fn event(
+        client: &mut Self,
+        popup: &xdg_popup::XdgPopup,
+        event: xdg_popup::Event,
+        &index: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            xdg_popup::Event::Configure { width, height, .. } => {
+                client.windows[index].configured = Some((width, height));
+            }
+            xdg_popup::Event::PopupDone => {
+                let window = &mut client.windows[index];
+                popup.destroy();
+                if let Some(xdg) = window.role.xdg() {
+                    xdg.destroy();
                 }
-                window.toplevel.destroy();
-                window.xdg.destroy();
                 window.surface.destroy();
                 window.closed = true;
             }
@@ -542,7 +793,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
         event: wl_pointer::Event,
         (): &(),
         _: &Connection,
-        _: &QueueHandle<Self>,
+        handle: &QueueHandle<Self>,
     ) {
         if let wl_pointer::Event::Button {
             serial,
@@ -551,6 +802,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
         } = event
         {
             client.hear(Heard::Pressed { serial });
+            let popup = client.options.layered.is_some_and(|layered| layered.popup);
+            if popup && client.windows.len() == 1 {
+                client.open_popup(handle);
+            }
         }
     }
 }
@@ -585,6 +840,8 @@ macro_rules! ignore_events {
 }
 
 ignore_events!(
+    zwlr_layer_shell_v1::ZwlrLayerShellV1,
+    xdg_positioner::XdgPositioner,
     wl_compositor::WlCompositor,
     wl_shm::WlShm,
     wl_shm_pool::WlShmPool,

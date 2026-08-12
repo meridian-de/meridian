@@ -13,6 +13,7 @@ use std::{
 
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1;
 
 /// A client running on a thread of its own.
 pub struct Running<T = Heard> {
@@ -91,12 +92,23 @@ pub enum Heard {
     /// over the client's own connection.
     Opened {
         surface: WlSurface,
-        toplevel: XdgToplevel,
+        shell: Shell,
     },
+    /// One of its surfaces was drawn for the first time.
+    Drawn,
+    /// A popup it opened is shown.
+    PopupShown,
     /// A pointer button went down on one of its windows.
     Pressed {
         serial: u32,
     },
+}
+
+/// What a surface is to the compositor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shell {
+    Toplevel(XdgToplevel),
+    Layer(ZwlrLayerSurfaceV1),
 }
 
 /// Everything a client has heard, and what it hears next.
