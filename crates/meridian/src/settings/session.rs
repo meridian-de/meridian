@@ -15,7 +15,7 @@ use smithay::reexports::calloop::channel::Sender;
 use tracing::warn;
 
 use super::{
-    ButtonLayout, Desktop, KeyRepeat, KeyboardLayout, parse_color,
+    ButtonLayout, Desktop, KeyRepeat, KeyboardLayout, Placement, Shading, parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
 };
 use crate::config::SettingsSource;
@@ -137,7 +137,17 @@ impl Store {
         Self {
             wm: open(WM, &["button-layout", "titlebar-font"]),
             interface: open(INTERFACE, &["color-scheme", "enable-animations"]),
-            background: open(BACKGROUND, &["primary-color"]),
+            background: open(
+                BACKGROUND,
+                &[
+                    "primary-color",
+                    "secondary-color",
+                    "color-shading-type",
+                    "picture-uri",
+                    "picture-uri-dark",
+                    "picture-options",
+                ],
+            ),
             input_sources: open(INPUT_SOURCES, &["sources", "xkb-options"]),
             keyboard: open(KEYBOARD, &["repeat", "repeat-interval", "delay"]),
             keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
@@ -176,12 +186,15 @@ impl Store {
             look.dark = interface.string("color-scheme") == "prefer-dark";
             desktop.animations.enabled = interface.boolean("enable-animations");
         }
-        if let Some(color) = self
-            .background
-            .as_ref()
-            .and_then(|background| parse_color(&background.string("primary-color")))
-        {
-            look.background = color;
+        if let Some(background) = &self.background {
+            let wallpaper = &mut look.wallpaper;
+            let color = |key: &str| parse_color(&background.string(key));
+            wallpaper.primary = color("primary-color").unwrap_or(wallpaper.primary);
+            wallpaper.secondary = color("secondary-color").unwrap_or(wallpaper.secondary);
+            wallpaper.shading = Shading::parse(&background.string("color-shading-type"));
+            wallpaper.picture = background.string("picture-uri").into();
+            wallpaper.dark_picture = background.string("picture-uri-dark").into();
+            wallpaper.placement = Placement::parse(&background.string("picture-options"));
         }
         if let Some(appearance) = &self.appearance {
             desktop.animations.speed = appearance.double("animation-speed");

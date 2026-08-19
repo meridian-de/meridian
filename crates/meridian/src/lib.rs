@@ -18,6 +18,7 @@ mod shell;
 mod state;
 mod titlebar;
 mod toplevels;
+mod wallpaper;
 mod window;
 
 use std::path::PathBuf;

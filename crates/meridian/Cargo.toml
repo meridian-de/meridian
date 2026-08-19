@@ -10,6 +10,7 @@ license.workspace = true
 anyhow = "1.0.104"
 cairo-rs = "0.22.9"
 clap = { version = "4.6.7", features = ["derive"] }
+gdk-pixbuf = "0.22.0"
 gio = "0.22.10"
 glam = "0.33.10"
 glib = "0.22.10"

@@ -1,0 +1,221 @@
+mod support;
+
+use std::path::{Path, PathBuf};
+
+use meridian::{
+    config::BackendKind,
+    control::Shot,
+    settings::{Placement, Shading, Wallpaper},
+};
+use tempfile::TempDir;
+
+use support::{Session, wait_until, write_png};
+
+const PRIMARY: [u8; 3] = [0x10, 0x20, 0x30];
+const SECONDARY: [u8; 3] = [0xF0, 0xE0, 0xD0];
+const RED: [u8; 3] = [0xFF, 0x00, 0x00];
+const BLUE: [u8; 3] = [0x00, 0x00, 0xFF];
+
+fn rgba([r, g, b]: [u8; 3]) -> [f32; 4] {
+    let channel = |value: u8| f32::from(value) / 255.0;
+    [channel(r), channel(g), channel(b), 1.0]
+}
+
+struct Desk {
+    session: Session,
+    pictures: TempDir,
+    width: i32,
+    height: i32,
+}
+
+impl Desk {
+    fn new() -> Self {
+        Self::on(Session::start())
+    }
+
+    fn on(session: Session) -> Self {
+        let (width, height) = session.size;
+        let desk = Self {
+            session,
+            pictures: tempfile::tempdir().unwrap(),
+            width,
+            height,
+        };
+        desk.set(|wallpaper| {
+            wallpaper.primary = rgba(PRIMARY);
+            wallpaper.secondary = rgba(SECONDARY);
+        });
+        desk
+    }
+
+    fn set(&self, change: impl FnOnce(&mut Wallpaper)) {
+        self.session
+            .change_settings(|desktop| change(&mut desktop.look.wallpaper));
+    }
+
+    fn picture(
+        &self,
+        name: &str,
+        width: u32,
+        height: u32,
+        pixel: impl Fn(u32, u32) -> [u8; 4],
+    ) -> PathBuf {
+        let path = self.pictures.path().join(name);
+        write_png(&path, width, height, pixel);
+        path
+    }
+
+    fn red(&self) -> PathBuf {
+        self.picture("red.png", 200, 100, |_, _| [0xFF, 0x00, 0x00, 0xFF])
+    }
+
+    fn show(&self, path: &Path, placement: Placement) {
+        self.set(|wallpaper| {
+            wallpaper.picture = format!("file://{}", path.display());
+            wallpaper.placement = placement;
+        });
+    }
+
+    #[track_caller]
+    fn shows(&self, shot: &Shot, expected: &[((i32, i32), [u8; 3])], tolerance: u8) {
+        let matching = || {
+            let image = self.session.shot(shot.clone());
+            expected.iter().all(|&((x, y), color)| {
+                image
+                    .pixel(x, y)
+                    .iter()
+                    .zip(color)
+                    .all(|(&a, b)| a.abs_diff(b) <= tolerance)
+            })
+        };
+        wait_until(matching, &format!("the wallpaper showing {expected:02x?}"));
+    }
+
+    #[track_caller]
+    fn screen_shows(&self, expected: &[((i32, i32), [u8; 3])]) {
+        self.shows(&Shot::Screen, expected, 8);
+    }
+}
+
+#[test]
+fn solid_and_shaded_colors() {
+    let desk = Desk::new();
+    let (width, height) = (desk.width, desk.height);
+    desk.screen_shows(&[((0, 0), PRIMARY), ((width - 1, height - 1), PRIMARY)]);
+    desk.set(|wallpaper| wallpaper.shading = Shading::Vertical);
+    desk.screen_shows(&[
+        ((width / 2, 0), PRIMARY),
+        ((width / 2, height - 1), SECONDARY),
+    ]);
+    desk.set(|wallpaper| wallpaper.shading = Shading::Horizontal);
+    desk.screen_shows(&[
+        ((0, height / 2), PRIMARY),
+        ((width - 1, height / 2), SECONDARY),
+    ]);
+}
+
+#[test]
+fn a_centered_picture_sits_on_the_color() {
+    let desk = Desk::new();
+    desk.show(&desk.red(), Placement::Centered);
+    let (left, top) = ((desk.width - 200) / 2, (desk.height - 100) / 2);
+    desk.screen_shows(&[
+        ((0, 0), PRIMARY),
+        ((left + 2, top + 2), RED),
+        ((left + 197, top + 97), RED),
+        ((left - 2, top), PRIMARY),
+    ]);
+}
+
+#[test]
+fn a_scaled_picture_fits_without_cropping() {
+    // 200x100 into 960x640: 960x480, with bands above and below.
+    let desk = Desk::new();
+    desk.show(&desk.red(), Placement::Scaled);
+    let middle = desk.width / 2;
+    desk.screen_shows(&[
+        ((middle, 70), PRIMARY),
+        ((middle, 90), RED),
+        ((0, desk.height / 2), RED),
+    ]);
+}
+
+#[test]
+fn a_zoomed_picture_fills_and_crops() {
+    let desk = Desk::new();
+    desk.show(&desk.red(), Placement::Zoomed);
+    desk.screen_shows(&[((0, 0), RED), ((desk.width - 1, desk.height - 1), RED)]);
+}
+
+#[test]
+fn a_stretched_picture_fills() {
+    let desk = Desk::new();
+    desk.show(&desk.red(), Placement::Stretched);
+    desk.screen_shows(&[((0, 0), RED), ((desk.width - 1, desk.height - 1), RED)]);
+}
+
+#[test]
+fn a_tiled_picture_repeats_over_the_color() {
+    let desk = Desk::new();
+    let half = desk.picture("half.png", 200, 100, |x, _| {
+        if x < 100 {
+            [0x00, 0x00, 0x80, 0x80]
+        } else {
+            [0; 4]
+        }
+    });
+    desk.show(&half, Placement::Tiled);
+    // Half-transparent blue over the color: (0, 0, 128) and (16, 32, 48)
+    // half and half.
+    let blend = [8, 16, 88];
+    desk.shows(
+        &Shot::Screen,
+        &[((50, 50), blend), ((150, 50), PRIMARY), ((250, 150), blend)],
+        10,
+    );
+}
+
+#[test]
+fn a_missing_picture_leaves_the_color() {
+    let desk = Desk::new();
+    desk.show(&desk.pictures.path().join("missing.png"), Placement::Zoomed);
+    desk.screen_shows(&[
+        ((0, 0), PRIMARY),
+        ((desk.width / 2, desk.height / 2), PRIMARY),
+    ]);
+}
+
+#[test]
+fn the_dark_picture_follows_the_color_scheme() {
+    let desk = Desk::new();
+    let blue = desk.picture("blue.png", 10, 10, |_, _| [0x00, 0x00, 0xFF, 0xFF]);
+    desk.show(&desk.red(), Placement::Zoomed);
+    desk.set(|wallpaper| wallpaper.dark_picture = format!("file://{}", blue.display()));
+    desk.screen_shows(&[((10, 10), RED)]);
+    desk.session
+        .change_settings(|desktop| desktop.look.dark = true);
+    desk.screen_shows(&[((10, 10), BLUE)]);
+    // Without a dark picture of its own, dark uses the light one.
+    desk.set(|wallpaper| wallpaper.dark_picture.clear());
+    desk.screen_shows(&[((10, 10), RED)]);
+}
+
+#[test]
+fn a_spanned_picture_stretches_across_the_layout() {
+    let desk = Desk::on(Session::configured(|config| {
+        config.backend = BackendKind::Headless { outputs: 2 };
+    }));
+    let bands = desk.picture("bands.png", 400, 100, |x, _| {
+        if x < 200 {
+            [0xFF, 0x00, 0x00, 0xFF]
+        } else {
+            [0x00, 0x00, 0xFF, 0xFF]
+        }
+    });
+    desk.show(&bands, Placement::Spanned);
+    let mut outputs = desk.session.outputs();
+    outputs.sort_by_key(|output| output.x);
+    let middle = (desk.width / 2, desk.height / 2);
+    desk.shows(&Shot::Output(outputs[0].name.clone()), &[(middle, RED)], 8);
+    desk.shows(&Shot::Output(outputs[1].name.clone()), &[(middle, BLUE)], 8);
+}

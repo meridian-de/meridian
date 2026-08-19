@@ -55,6 +55,7 @@ use crate::{
     security::unsandboxed,
     settings::{Desktop, Input, Watcher, WindowButton},
     toplevels::Toplevels,
+    wallpaper::{self, Picture},
     window::{Window, WindowId},
 };
 
@@ -86,6 +87,8 @@ pub struct State {
     /// The layer surface last pressed on, which has the keyboard while it
     /// takes it and no window is focused since.
     pub layer_focus: Option<LayerSurface>,
+    /// Where pictures are handed back once loaded.
+    pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
 
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
@@ -121,6 +124,10 @@ pub struct Shell {
     pub pointer: Point<f64, Logical>,
     /// What a client drags, drawn at the pointer.
     pub drag_icon: Option<DragIcon>,
+    /// The wallpaper's picture: the one shown, and the URI of the one
+    /// wanted, which replaces it once loaded.
+    pub picture: Option<Arc<Picture>>,
+    pub picture_uri: Option<String>,
     pub desktop: Desktop,
     next_window: u32,
 }
@@ -238,6 +245,16 @@ impl State {
 
         let socket_name = serve(display, &handle, listen)?;
         let (seat_state, seat) = new_seat(&dh, &config.desktop.input)?;
+        let (pictures, loaded) = channel::channel();
+        handle
+            .insert_source(loaded, |event, (), state: &mut State| {
+                if let channel::Event::Msg((uri, picture)) = event
+                    && state.shell.picture_uri.as_ref() == Some(&uri)
+                {
+                    state.shell.picture = picture;
+                }
+            })
+            .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
 
         let mut state = Self {
             compositor_state: CompositorState::new::<Self>(&dh),
@@ -275,8 +292,10 @@ impl State {
             waits: Waits::default(),
             subscribers: Vec::new(),
             layer_focus: None,
+            pictures,
         };
 
+        state.load_wallpaper();
         let crate::config::BackendKind::Headless { outputs } = config.backend;
         for _ in 0..outputs {
             state.add_output(config.output_size)?;
@@ -309,9 +328,23 @@ impl State {
     /// Follows settings that changed.
     pub fn apply_desktop(&mut self, desktop: Desktop) {
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);
+        self.load_wallpaper();
         let input = self.shell.desktop.input.clone();
         if previous.input.layout != input.layout || previous.input.repeat != input.repeat {
             self.configure_keyboard(&input.layout, input.repeat.rate, input.repeat.delay_ms);
+        }
+    }
+
+    fn load_wallpaper(&mut self) {
+        let look = &self.shell.desktop.look;
+        let wanted = look.wallpaper.picture_uri(look.dark).map(str::to_owned);
+        if wanted == self.shell.picture_uri {
+            return;
+        }
+        self.shell.picture_uri.clone_from(&wanted);
+        match wanted {
+            Some(uri) => wallpaper::load(uri, self.pictures.clone()),
+            None => self.shell.picture = None,
         }
     }
 

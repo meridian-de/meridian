@@ -57,7 +57,7 @@ impl Session {
             output_size: Some(Size::from(SIZE)),
             ..Config::default()
         };
-        config.desktop.look.background = [background, background, background, 1.0];
+        config.desktop.look.wallpaper.primary = [background, background, background, 1.0];
         config.desktop.animations.enabled = false;
         change(&mut config);
         let size = config.output_size.map_or(SIZE, |size| (size.w, size.h));
@@ -278,4 +278,20 @@ pub fn assert_color(image: &Image, (x, y): (i32, i32), expected: [u8; 3]) {
 
 pub fn frame(window: &WindowInfo) -> (i32, i32, i32, i32) {
     (window.x, window.y, window.width, window.height)
+}
+
+/// Writes a PNG of straight RGBA pixels.
+pub fn write_png(path: &Path, width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) {
+    let file = std::fs::File::create(path).expect("a file for the picture");
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let pixels: Vec<u8> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .flat_map(|(x, y)| pixel(x, y))
+        .collect();
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(&pixels))
+        .expect("the picture written");
 }

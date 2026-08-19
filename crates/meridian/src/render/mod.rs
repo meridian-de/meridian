@@ -4,7 +4,7 @@ pub mod rounded;
 pub mod shadow;
 pub mod snapshot;
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use anyhow::Context;
 use smithay::{
@@ -34,8 +34,10 @@ use crate::{
     animation::Pose,
     layers::BELOW,
     settings::Look,
+    shell::output_area,
     state::{Closing, DragIcon, Shell},
     titlebar,
+    wallpaper::{self, Picture},
     window::{CORNER_RADIUS, Window, WindowId},
 };
 
@@ -49,7 +51,7 @@ smithay::backend::renderer::element::render_elements! {
     Surface = Posed<WaylandSurfaceRenderElement<GlesRenderer>>,
     Content = Posed<RoundedSurface>,
     Clipped = CropRenderElement<Posed<RoundedSurface>>,
-    Titlebar = MemoryRenderBufferRenderElement<GlesRenderer>,
+    Buffer = MemoryRenderBufferRenderElement<GlesRenderer>,
     Texture = TextureRenderElement<GlesTexture>,
     Shape = RoundedRect,
 }
@@ -148,6 +150,13 @@ pub fn output_elements(
         closings_under(&mut painter, Some(window.id));
     }
     painter.layers(output, &BELOW);
+    let bounds = shell
+        .outputs
+        .iter()
+        .map(output_area)
+        .reduce(Rectangle::merge)
+        .unwrap_or_default();
+    painter.wallpaper(output, &shell.desktop.look, shell.picture.as_ref(), bounds);
     painter.elements
 }
 
@@ -287,6 +296,40 @@ impl Painter<'_> {
             Radii::all(if rounded { framing.radius() } else { 0.0 }),
             framing.pose.alpha,
         )));
+    }
+
+    fn wallpaper(
+        &mut self,
+        output: &Output,
+        look: &Look,
+        picture: Option<&Arc<Picture>>,
+        bounds: Rectangle<i32, Logical>,
+    ) {
+        let Some(size) = output.current_mode().map(|mode| mode.size) else {
+            return;
+        };
+        let wallpaper = &look.wallpaper;
+        let picture = picture.filter(|_| wallpaper.picture_uri(look.dark).is_some());
+        let buffer = wallpaper::buffer(
+            output,
+            wallpaper,
+            picture,
+            output_area(output),
+            bounds,
+            size,
+        );
+        match MemoryRenderBufferRenderElement::from_buffer(
+            self.renderer,
+            Point::<f64, Physical>::default(),
+            &buffer,
+            None,
+            None,
+            None,
+            Kind::Unspecified,
+        ) {
+            Ok(element) => self.elements.push(OutputElement::Buffer(element)),
+            Err(error) => tracing::warn!("cannot draw the wallpaper: {error}"),
+        }
     }
 
     fn layers(&mut self, output: &Output, layers: &[Layer]) {
@@ -441,7 +484,7 @@ impl Painter<'_> {
             size,
             Kind::Unspecified,
         ) {
-            self.elements.push(OutputElement::Titlebar(element));
+            self.elements.push(OutputElement::Buffer(element));
         }
     }
 }

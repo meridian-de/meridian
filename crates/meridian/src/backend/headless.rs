@@ -162,7 +162,7 @@ impl Headless {
                     &mut framebuffer,
                     age,
                     &elements,
-                    shell.desktop.look.background,
+                    shell.desktop.look.wallpaper.primary,
                 )
                 .is_ok();
             screen.drawn = rendered;

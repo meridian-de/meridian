@@ -20,8 +20,7 @@ pub struct Desktop {
 /// What the desktop looks like.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
-    /// Shown where no window or wallpaper is, as linear 0..1 RGBA.
-    pub background: [f32; 4],
+    pub wallpaper: Wallpaper,
     pub dark: bool,
     pub buttons: ButtonLayout,
     /// A Pango font description.
@@ -31,10 +30,105 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Self {
-            background: [0.0, 0.0, 0.0, 1.0],
+            wallpaper: Wallpaper::default(),
             dark: false,
             buttons: ButtonLayout::default(),
             title_font: "Adwaita Sans Bold 11".to_owned(),
+        }
+    }
+}
+
+/// What shows where no window is: a color or two, and a picture on them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wallpaper {
+    /// As 0..1 RGBA.
+    pub primary: [f32; 4],
+    /// Where the shading ends.
+    pub secondary: [f32; 4],
+    pub shading: Shading,
+    /// The picture's URI, empty for none.
+    pub picture: String,
+    /// The picture shown with the dark style, when it has its own.
+    pub dark_picture: String,
+    pub placement: Placement,
+}
+
+impl Default for Wallpaper {
+    fn default() -> Self {
+        Self {
+            primary: [0.0, 0.0, 0.0, 1.0],
+            secondary: [0.0, 0.0, 0.0, 1.0],
+            shading: Shading::Solid,
+            picture: String::new(),
+            dark_picture: String::new(),
+            placement: Placement::Zoomed,
+        }
+    }
+}
+
+impl Wallpaper {
+    /// The URI of the picture shown in this style, if any is.
+    pub fn picture_uri(&self, dark: bool) -> Option<&str> {
+        let uri = if dark && !self.dark_picture.is_empty() {
+            &self.dark_picture
+        } else {
+            &self.picture
+        };
+        (!uri.is_empty() && self.placement != Placement::None).then_some(uri)
+    }
+}
+
+/// How the colors of a wallpaper meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shading {
+    Solid,
+    /// From the primary color on the left to the secondary on the right.
+    Horizontal,
+    /// From the primary color at the top to the secondary at the bottom.
+    Vertical,
+}
+
+impl Shading {
+    /// From the session's `color-shading-type`.
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "horizontal" => Self::Horizontal,
+            "vertical" => Self::Vertical,
+            _ => Self::Solid,
+        }
+    }
+}
+
+/// How a wallpaper's picture is laid on an output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// Not shown.
+    None,
+    /// Repeated from the top left.
+    Tiled,
+    /// At its own size, in the middle.
+    Centered,
+    /// As large as fits whole.
+    Scaled,
+    /// Filling the output, out of proportion.
+    Stretched,
+    /// Filling the output, cropped.
+    Zoomed,
+    /// Filling the whole layout, cropped, each output showing its part.
+    Spanned,
+}
+
+impl Placement {
+    /// From the session's `picture-options`.
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "none" => Self::None,
+            "wallpaper" => Self::Tiled,
+            "centered" => Self::Centered,
+            "scaled" => Self::Scaled,
+            "stretched" => Self::Stretched,
+            "spanned" => Self::Spanned,
+            _ => Self::Zoomed,
         }
     }
 }
@@ -215,6 +309,20 @@ mod tests {
         assert_eq!(parse_color("#ff8000"), Some([1.0, 128.0 / 255.0, 0.0, 1.0]));
         assert_eq!(parse_color("ff8000"), None);
         assert_eq!(parse_color("#ff80"), None);
+    }
+
+    #[test]
+    fn the_dark_picture_is_the_light_one_unless_set() {
+        let mut wallpaper = Wallpaper {
+            picture: "file:///light.png".to_owned(),
+            ..Wallpaper::default()
+        };
+        assert_eq!(wallpaper.picture_uri(true), Some("file:///light.png"));
+        wallpaper.dark_picture = "file:///dark.png".to_owned();
+        assert_eq!(wallpaper.picture_uri(true), Some("file:///dark.png"));
+        assert_eq!(wallpaper.picture_uri(false), Some("file:///light.png"));
+        wallpaper.placement = Placement::None;
+        assert_eq!(wallpaper.picture_uri(false), None);
     }
 
     #[test]
