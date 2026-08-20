@@ -38,12 +38,15 @@ fn centered_on(size: Size<i32, Logical>, area: Rectangle<i32, Logical>) -> Point
     ))
 }
 
-/// Where an output sits in the layout, and how much of it.
+/// Where an output sits in the layout, and how much of it: its mode, turned
+/// and scaled.
 pub fn output_area(output: &Output) -> Rectangle<i32, Logical> {
     let size = output
         .current_mode()
         .map(|mode| {
-            mode.size
+            output
+                .current_transform()
+                .transform_size(mode.size)
                 .to_f64()
                 .to_logical(output.current_scale().fractional_scale())
                 .to_i32_round()

@@ -1,0 +1,264 @@
+//! The displays: which are in the layout, where, at what mode, scale and
+//! turn, and which are lit. Windows follow the displays they are on.
+
+pub mod management;
+pub mod power;
+
+use std::time::Duration;
+
+use smithay::{
+    desktop::layer_map_for_output,
+    output::{Mode, Output, Scale},
+    reexports::{
+        calloop::timer::{TimeoutAction, Timer},
+        wayland_server::backend::GlobalId,
+    },
+    utils::{Logical, Physical, Point, Size, Transform},
+};
+use tracing::info;
+
+use crate::{
+    shell::output_area,
+    state::State,
+    window::{Window, WindowId, center},
+};
+
+const DEFAULT_REFRESH: i32 = 60_000;
+
+const GLOBAL_LINGER: Duration = Duration::from_secs(10);
+
+/// A display the backend drives, in the layout or not.
+#[derive(Debug)]
+pub struct Head {
+    pub output: Output,
+    global: Option<GlobalId>,
+}
+
+/// What a display is asked to become; what is left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Change {
+    pub mode: Option<Mode>,
+    pub position: Option<Point<i32, Logical>>,
+    pub transform: Option<Transform>,
+    pub scale: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Setting {
+    Enabled(Change),
+    Disabled,
+}
+
+impl State {
+    /// Makes an output of the given size, or a default one, to the right of
+    /// the others.
+    pub fn add_output(&mut self, size: Option<Size<i32, Physical>>) -> anyhow::Result<Output> {
+        let output = self.backend.add_output(size)?;
+        let x = self
+            .shell
+            .outputs
+            .iter()
+            .map(|placed| {
+                let area = output_area(placed);
+                area.loc.x + area.size.w
+            })
+            .max()
+            .unwrap_or(0);
+        output.change_current_state(None, None, None, Some((x, 0).into()));
+        info!(name = output.name(), "output added");
+        self.heads.push(Head {
+            output: output.clone(),
+            global: None,
+        });
+        self.enable(&output);
+        self.publish_outputs();
+        Ok(output)
+    }
+
+    /// Whether an output is in the layout.
+    pub fn enabled(&self, output: &Output) -> bool {
+        self.shell.outputs.contains(output)
+    }
+
+    /// Checks the settings asked of the displays and, unless only testing,
+    /// takes them up, with the windows following.
+    ///
+    /// # Errors
+    /// What is wrong with a setting, when nothing is changed; or what the
+    /// backend could not take up.
+    pub(crate) fn configure_outputs(
+        &mut self,
+        settings: Vec<(Output, Setting)>,
+        test_only: bool,
+    ) -> Result<(), String> {
+        for (output, setting) in &settings {
+            let name = output.name();
+            if !self.heads.iter().any(|head| head.output == *output) {
+                return Err(format!("{name} is gone"));
+            }
+            let Setting::Enabled(change) = setting else {
+                continue;
+            };
+            if let Some(mode) = change.mode
+                && (mode.size.w <= 0 || mode.size.h <= 0 || mode.refresh < 0)
+            {
+                return Err(format!(
+                    "{name} cannot show {}x{}",
+                    mode.size.w, mode.size.h
+                ));
+            }
+            if let Some(scale) = change.scale
+                && !(scale.is_finite() && (0.25..=10.0).contains(&scale))
+            {
+                return Err(format!("{name} cannot be scaled by {scale}"));
+            }
+        }
+        if test_only {
+            return Ok(());
+        }
+        // Where each window is, to follow its display wherever it goes.
+        let homes: Vec<(WindowId, Option<Output>)> = self
+            .shell
+            .windows
+            .iter()
+            .map(|window| (window.id, self.home_of(window)))
+            .collect();
+        for (output, setting) in settings {
+            match setting {
+                Setting::Disabled => self.disable(&output),
+                Setting::Enabled(mut change) => {
+                    // A rate left unsaid is the usual one.
+                    if let Some(mode) = &mut change.mode
+                        && mode.refresh == 0
+                    {
+                        mode.refresh = DEFAULT_REFRESH;
+                    }
+                    if let Some(mode) = change.mode
+                        && output.current_mode() != Some(mode)
+                        && let Err(error) = self.backend.set_mode(&output, mode)
+                    {
+                        return Err(format!(
+                            "{} cannot show that mode: {error:#}",
+                            output.name()
+                        ));
+                    }
+                    output.change_current_state(
+                        change.mode,
+                        change.transform,
+                        change.scale.map(Scale::Fractional),
+                        change.position,
+                    );
+                    self.enable(&output);
+                }
+            }
+        }
+        self.outputs_changed(&homes);
+        self.publish_outputs();
+        Ok(())
+    }
+
+    fn home_of(&self, window: &Window) -> Option<Output> {
+        window
+            .filling
+            .clone()
+            .or_else(|| self.output_at(center(window.frame())))
+    }
+
+    fn enable(&mut self, output: &Output) {
+        if !self.shell.outputs.contains(output) {
+            self.shell.outputs.push(output.clone());
+        }
+        let display = self.display.clone();
+        if let Some(head) = self.heads.iter_mut().find(|head| head.output == *output)
+            && head.global.is_none()
+        {
+            head.global = Some(output.create_global::<Self>(&display));
+        }
+    }
+
+    fn disable(&mut self, output: &Output) {
+        self.shell.outputs.retain(|other| other != output);
+        self.shell.unlit.retain(|other| other != output);
+        self.power_gone(output);
+        {
+            let mut map = layer_map_for_output(output);
+            for layer in map.layers().cloned().collect::<Vec<_>>() {
+                layer.layer_surface().send_close();
+                map.unmap_layer(&layer);
+            }
+        }
+        let Some(global) = self
+            .heads
+            .iter_mut()
+            .find(|head| head.output == *output)
+            .and_then(|head| head.global.take())
+        else {
+            return;
+        };
+        self.display.disable_global::<Self>(global.clone());
+        let removed = self.loop_handle.insert_source(
+            Timer::from_duration(GLOBAL_LINGER),
+            move |_, (), state| {
+                state.display.remove_global::<Self>(global.clone());
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(error) = removed {
+            tracing::warn!("the global of {} stays: {error}", output.name());
+        }
+    }
+
+    fn outputs_changed(&mut self, homes: &[(WindowId, Option<Output>)]) {
+        for output in self.shell.outputs.clone() {
+            layer_map_for_output(&output).arrange();
+        }
+        let Some(first) = self.shell.outputs.first().cloned() else {
+            return;
+        };
+        for (id, home) in homes {
+            let staying = home.as_ref().filter(|home| self.enabled(home)).cloned();
+            let Some(window) = self.shell.window(*id) else {
+                continue;
+            };
+            let frame = window.frame();
+            let (target, from) = match staying {
+                Some(home) => (home, None),
+                None => (first.clone(), home.as_ref().map(output_area)),
+            };
+            let area = output_area(&target);
+            if let Some(from) = from {
+                let moved = |loc: Point<i32, Logical>, size: Size<i32, Logical>| {
+                    let offset = loc - from.loc;
+                    Point::from((
+                        area.loc.x + offset.x.clamp(0, (area.size.w - size.w).max(0)),
+                        area.loc.y + offset.y.clamp(0, (area.size.h - size.h).max(0)),
+                    ))
+                };
+                if let Some(window) = self.shell.window_mut(*id) {
+                    window.location = moved(frame.loc, frame.size);
+                    if let Some(restore) = &mut window.restore {
+                        restore.loc = moved(restore.loc, restore.size);
+                    }
+                }
+            } else if self.output_at(center(frame)).is_none()
+                && let Some(window) = self.shell.window_mut(*id)
+            {
+                // Left where no display is: brought onto the first one.
+                window.location = area.loc;
+            }
+            if self
+                .shell
+                .window(*id)
+                .is_some_and(|window| window.filling.is_some())
+            {
+                if let Some(window) = self.shell.window_mut(*id) {
+                    window.filling = Some(target.clone());
+                }
+                self.refit(*id, &target);
+            }
+        }
+        for output in self.shell.outputs.clone() {
+            self.layers_changed(&output);
+        }
+    }
+}

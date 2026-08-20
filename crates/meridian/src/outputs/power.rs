@@ -1,0 +1,171 @@
+//! wlr-output-power-management: displays turned dark and lit again, staying
+//! in the layout all the while. Any input lights them all.
+
+use smithay::{
+    output::Output,
+    reexports::{
+        wayland_protocols_wlr::output_power_management::v1::server::{
+            zwlr_output_power_manager_v1::{self, ZwlrOutputPowerManagerV1},
+            zwlr_output_power_v1::{self, Mode, ZwlrOutputPowerV1},
+        },
+        wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, backend::ClientId},
+    },
+    wayland::{Dispatch2, GlobalDispatch2},
+};
+
+use crate::{security::unsandboxed, state::State};
+
+#[derive(Debug, Default)]
+pub struct PowerManagement {
+    controls: Vec<(ZwlrOutputPowerV1, Output)>,
+}
+
+impl PowerManagement {
+    pub fn new(display: &DisplayHandle) -> Self {
+        display.create_global::<State, ZwlrOutputPowerManagerV1, _>(1, ManagerGlobal);
+        Self::default()
+    }
+}
+
+impl State {
+    /// Whether an output in the layout is lit.
+    pub fn lit(&self, output: &Output) -> bool {
+        self.enabled(output) && !self.shell.unlit.contains(output)
+    }
+
+    pub(crate) fn set_lit(&mut self, output: &Output, lit: bool) {
+        if !self.enabled(output) || self.lit(output) == lit {
+            return;
+        }
+        if lit {
+            self.shell.unlit.retain(|other| other != output);
+        } else {
+            self.shell.unlit.push(output.clone());
+        }
+        self.tell_power(output);
+    }
+
+    pub(crate) fn wake_outputs(&mut self) {
+        for output in std::mem::take(&mut self.shell.unlit) {
+            self.tell_power(&output);
+        }
+    }
+
+    pub(crate) fn power_gone(&mut self, output: &Output) {
+        self.power.controls.retain(|(control, controlled)| {
+            let gone = controlled == output;
+            if gone {
+                control.failed();
+            }
+            !gone
+        });
+    }
+
+    fn tell_power(&self, output: &Output) {
+        let mode = if self.lit(output) {
+            Mode::On
+        } else {
+            Mode::Off
+        };
+        for (control, _) in self
+            .power
+            .controls
+            .iter()
+            .filter(|(_, controlled)| controlled == output)
+        {
+            control.mode(mode);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ManagerGlobal;
+
+impl GlobalDispatch2<ZwlrOutputPowerManagerV1, State> for ManagerGlobal {
+    fn bind(
+        &self,
+        _state: &mut State,
+        _display: &DisplayHandle,
+        _client: &Client,
+        resource: New<ZwlrOutputPowerManagerV1>,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        data_init.init(resource, Manager);
+    }
+
+    fn can_view(&self, client: &Client) -> bool {
+        unsandboxed(client)
+    }
+}
+
+#[derive(Debug)]
+struct Manager;
+
+impl Dispatch2<ZwlrOutputPowerManagerV1, State> for Manager {
+    fn request(
+        &self,
+        state: &mut State,
+        _client: &Client,
+        _resource: &ZwlrOutputPowerManagerV1,
+        request: zwlr_output_power_manager_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        if let zwlr_output_power_manager_v1::Request::GetOutputPower { id, output } = request {
+            let output = Output::from_resource(&output);
+            let control = data_init.init(id, Control);
+            match output.filter(|output| state.enabled(output)) {
+                Some(output) => {
+                    control.mode(if state.lit(&output) {
+                        Mode::On
+                    } else {
+                        Mode::Off
+                    });
+                    state.power.controls.push((control, output));
+                }
+                None => control.failed(),
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Control;
+
+impl Dispatch2<ZwlrOutputPowerV1, State> for Control {
+    fn request(
+        &self,
+        state: &mut State,
+        _client: &Client,
+        resource: &ZwlrOutputPowerV1,
+        request: zwlr_output_power_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+        let zwlr_output_power_v1::Request::SetMode { mode } = request else {
+            return;
+        };
+        let Some(output) = state
+            .power
+            .controls
+            .iter()
+            .find(|(control, _)| control == resource)
+            .map(|(_, output)| output.clone())
+        else {
+            return;
+        };
+        match mode {
+            WEnum::Value(mode) if state.enabled(&output) => {
+                state.set_lit(&output, mode == Mode::On);
+            }
+            _ => resource.failed(),
+        }
+    }
+
+    fn destroyed(&self, state: &mut State, _client: ClientId, resource: &ZwlrOutputPowerV1) {
+        state
+            .power
+            .controls
+            .retain(|(control, _)| control != resource);
+    }
+}

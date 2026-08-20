@@ -229,13 +229,16 @@ impl State {
     }
 
     fn outputs_info(&self) -> Vec<OutputInfo> {
-        self.shell
-            .outputs
+        self.heads
             .iter()
-            .enumerate()
-            .map(|(index, output)| {
-                let area = output_area(output);
-                let usable = usable_area(output);
+            .map(|head| {
+                let output = &head.output;
+                // One out of the layout takes no room in it.
+                let (area, usable) = if self.enabled(output) {
+                    (output_area(output), usable_area(output))
+                } else {
+                    Default::default()
+                };
                 OutputInfo {
                     name: output.name(),
                     x: area.loc.x,
@@ -243,8 +246,8 @@ impl State {
                     width: area.size.w,
                     height: area.size.h,
                     scale: output.current_scale().fractional_scale(),
-                    powered: true,
-                    primary: index == 0,
+                    powered: self.lit(output),
+                    primary: self.shell.outputs.first() == Some(output),
                     usable: Rect {
                         x: usable.loc.x,
                         y: usable.loc.y,
@@ -260,12 +263,15 @@ impl State {
         let (output, frame) = match shot {
             Shot::Screen => (self.shell.outputs.first().cloned(), None),
             Shot::Output(name) => match self
-                .shell
-                .outputs
+                .heads
                 .iter()
-                .find(|output| output.name() == name)
+                .find(|head| head.output.name() == name)
+                .map(|head| head.output.clone())
             {
-                Some(output) => (Some(output.clone()), None),
+                Some(output) if !self.lit(&output) => {
+                    return reply.send(Response::error(format!("{name} is turned off")));
+                }
+                Some(output) => (Some(output), None),
                 None => return reply.send(Response::error(format!("no output named {name}"))),
             },
             Shot::Window(id) => match self.shell.window(id).map(Window::frame) {

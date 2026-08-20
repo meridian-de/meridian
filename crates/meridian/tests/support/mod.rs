@@ -2,6 +2,7 @@
 
 #![allow(dead_code, unused_imports)]
 
+pub mod displays;
 pub mod dnd;
 pub mod handoff;
 pub mod heard;
@@ -152,6 +153,22 @@ impl Session {
 
     pub fn screenshot(&self) -> Image {
         self.shot(Shot::Screen)
+    }
+
+    /// A screenshot, or why there is none.
+    pub fn try_shot(&self, shot: Shot) -> Result<Image, String> {
+        match self.instance.request(Request::Screenshot(shot)) {
+            Response::Screenshot(image) => Ok(image),
+            Response::Error(message) => Err(message),
+            other => panic!("screenshot: {other:?}"),
+        }
+    }
+
+    pub fn output(&self, name: &str) -> OutputInfo {
+        self.outputs()
+            .into_iter()
+            .find(|output| output.name == name)
+            .unwrap_or_else(|| panic!("no output {name}"))
     }
 
     pub fn shot(&self, shot: Shot) -> Image {

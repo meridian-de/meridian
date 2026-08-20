@@ -44,13 +44,13 @@ use smithay::{
         xdg_foreign::XdgForeignState,
     },
 };
-use tracing::info;
 
 use crate::{
     animation::{Kind, Motion, Pose},
     backend::headless::Headless,
     config::{Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
+    outputs::{Head, management::OutputManagement, power::PowerManagement},
     render::snapshot::Snapshot,
     security::unsandboxed,
     settings::{Desktop, Input, Watcher, WindowButton},
@@ -103,6 +103,10 @@ pub struct State {
     pub xdg_activation_state: XdgActivationState,
     pub xdg_foreign_state: XdgForeignState,
     pub layer_shell_state: WlrLayerShellState,
+    /// Every display the backend drives, in the layout or not.
+    pub heads: Vec<Head>,
+    pub output_management: OutputManagement,
+    pub power: PowerManagement,
     pub toplevels: Toplevels,
     pub popups: PopupManager,
 }
@@ -120,6 +124,8 @@ pub struct Shell {
     pub focus_order: Vec<WindowId>,
     /// Left to right.
     pub outputs: Vec<Output>,
+    /// Outputs in the layout turned dark.
+    pub unlit: Vec<Output>,
     /// Where the pointer is, in the layout.
     pub pointer: Point<f64, Logical>,
     /// What a client drags, drawn at the pointer.
@@ -268,6 +274,9 @@ impl State {
             xdg_activation_state: XdgActivationState::new::<Self>(&dh),
             xdg_foreign_state: XdgForeignState::new::<Self>(&dh),
             layer_shell_state: WlrLayerShellState::new_with_filter::<Self, _>(&dh, unsandboxed),
+            heads: Vec::new(),
+            output_management: OutputManagement::new(&dh),
+            power: PowerManagement::new(&dh),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
@@ -371,31 +380,6 @@ impl State {
         {
             tracing::warn!("client refused: {error}");
         }
-    }
-
-    pub fn add_output(
-        &mut self,
-        size: Option<smithay::utils::Size<i32, smithay::utils::Physical>>,
-    ) -> anyhow::Result<Output> {
-        let output = self.backend.add_output(size)?;
-        output.create_global::<Self>(&self.display);
-        let x = self
-            .shell
-            .outputs
-            .iter()
-            .map(|placed| {
-                let size = placed
-                    .current_mode()
-                    .map(|mode| mode.size)
-                    .unwrap_or_default();
-                placed.current_location().x + size.to_logical(1).w
-            })
-            .max()
-            .unwrap_or(0);
-        output.change_current_state(None, None, None, Some((x, 0).into()));
-        info!(name = output.name(), "output added");
-        self.shell.outputs.push(output.clone());
-        Ok(output)
     }
 
     fn frame(&mut self) {

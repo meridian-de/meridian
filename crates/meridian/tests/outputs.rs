@@ -1,0 +1,371 @@
+mod support;
+
+use meridian::{
+    WindowId,
+    config::BackendKind,
+    control::{OutputInfo, PointerAction, Request, Switch, WindowInfo},
+};
+use smithay::utils::Size;
+use wayland_client::protocol::wl_output::Transform;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
+
+use support::{
+    BACKGROUND, Heard, Session, Solid, close_to,
+    displays::{self, Ask, Outcome},
+    solid::{Layered, Running},
+    wait_until,
+};
+
+const WIDTH: i32 = 800;
+const HEIGHT: i32 = 600;
+
+fn two_outputs() -> (Session, String, String) {
+    let session = Session::configured(|config| {
+        config.backend = BackendKind::Headless { outputs: 2 };
+        config.output_size = Some(Size::from((WIDTH, HEIGHT)));
+    });
+    let mut outputs = session.outputs();
+    outputs.sort_by_key(|output| output.x);
+    let (left, right) = (outputs[0].name.clone(), outputs[1].name.clone());
+    (session, left, right)
+}
+
+fn area(output: &OutputInfo) -> (i32, i32, i32, i32) {
+    (output.x, output.y, output.width, output.height)
+}
+
+fn frame(window: &WindowInfo) -> (i32, i32, i32, i32) {
+    (window.x, window.y, window.width, window.height)
+}
+
+fn inside(window: &WindowInfo, output: &OutputInfo) -> bool {
+    let (x, y) = (window.x + window.width / 2, window.y + window.height / 2);
+    (output.x..output.x + output.width).contains(&x)
+        && (output.y..output.y + output.height).contains(&y)
+}
+
+#[track_caller]
+fn wait_area(session: &Session, name: &str, expected: (i32, i32, i32, i32)) {
+    wait_until(
+        || area(&session.output(name)) == expected,
+        &format!("{name} at {expected:?}"),
+    );
+}
+
+#[track_caller]
+fn configure(session: &Session, name: &str, ask: &Ask) {
+    let outcome = displays::configure(session.connect(), name, ask, false);
+    assert_eq!(outcome, Outcome::Succeeded);
+}
+
+#[test]
+fn both_outputs_are_listed_side_by_side() {
+    let (session, left, right) = two_outputs();
+    let displays = displays::list(session.connect());
+    let mut names: Vec<&str> = displays
+        .iter()
+        .map(|display| display.name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["HEADLESS-1", "HEADLESS-2"]);
+    for display in &displays {
+        assert!(display.enabled);
+        let (width, height, _) = display.current.expect("a current mode");
+        assert_eq!((width, height), (WIDTH, HEIGHT));
+    }
+    assert_eq!(area(&session.output(&left)), (0, 0, WIDTH, HEIGHT));
+    assert_eq!(area(&session.output(&right)), (WIDTH, 0, WIDTH, HEIGHT));
+}
+
+#[test]
+fn a_dry_run_changes_nothing() {
+    let (session, left, _) = two_outputs();
+    let ask = Ask {
+        position: Some((0, HEIGHT)),
+        ..Ask::default()
+    };
+    let outcome = displays::configure(session.connect(), &left, &ask, true);
+    assert_eq!(outcome, Outcome::Succeeded);
+    session.settle();
+    assert_eq!(area(&session.output(&left)), (0, 0, WIDTH, HEIGHT));
+}
+
+#[test]
+fn a_nonsense_scale_is_refused() {
+    let (session, left, _) = two_outputs();
+    let ask = Ask {
+        scale: Some(-1.0),
+        ..Ask::default()
+    };
+    let outcome = displays::configure(session.connect(), &left, &ask, false);
+    assert_eq!(outcome, Outcome::Failed);
+}
+
+#[test]
+fn an_output_moves_scales_turns_and_changes_mode() {
+    let (session, name, _) = two_outputs();
+    let at = |position: Option<(i32, i32)>| Ask {
+        position,
+        ..Ask::default()
+    };
+    configure(&session, &name, &at(Some((0, HEIGHT))));
+    wait_area(&session, &name, (0, HEIGHT, WIDTH, HEIGHT));
+
+    configure(
+        &session,
+        &name,
+        &Ask {
+            scale: Some(2.0),
+            ..Ask::default()
+        },
+    );
+    wait_area(&session, &name, (0, HEIGHT, WIDTH / 2, HEIGHT / 2));
+    let image = session.shot(meridian::control::Shot::Output(name.clone()));
+    assert_eq!((image.width, image.height), (WIDTH as u32, HEIGHT as u32));
+
+    configure(
+        &session,
+        &name,
+        &Ask {
+            scale: Some(1.0),
+            transform: Some(Transform::_90),
+            ..Ask::default()
+        },
+    );
+    wait_area(&session, &name, (0, HEIGHT, HEIGHT, WIDTH));
+
+    configure(
+        &session,
+        &name,
+        &Ask {
+            transform: Some(Transform::Normal),
+            custom_mode: Some((1024, 768)),
+            ..Ask::default()
+        },
+    );
+    wait_area(&session, &name, (0, HEIGHT, 1024, 768));
+    wait_until(
+        || {
+            displays::list(session.connect()).iter().any(|display| {
+                display.name == name && display.current.map(|(w, h, _)| (w, h)) == Some((1024, 768))
+            })
+        },
+        "the mode listed as current",
+    );
+}
+
+#[test]
+fn an_output_turned_off_leaves_the_layout_until_it_is_back() {
+    let (session, name, _) = two_outputs();
+    let off = Ask {
+        off: true,
+        ..Ask::default()
+    };
+    configure(&session, &name, &off);
+    wait_until(
+        || {
+            displays::list(session.connect())
+                .iter()
+                .any(|display| display.name == name && !display.enabled)
+        },
+        "the output listed off",
+    );
+    assert!(!session.output(&name).powered);
+    let shot = session.try_shot(meridian::control::Shot::Output(name.clone()));
+    assert!(shot.is_err_and(|error| error.contains("turned off")));
+
+    let back = Ask {
+        position: Some((2 * WIDTH, 0)),
+        ..Ask::default()
+    };
+    configure(&session, &name, &back);
+    wait_area(&session, &name, (2 * WIDTH, 0, WIDTH, HEIGHT));
+    session.settle();
+    let image = session.shot(meridian::control::Shot::Output(name));
+    assert!(close_to(image.pixel(10, 10), BACKGROUND));
+}
+
+fn open(session: &Session, app_id: &str, (x, y): (i32, i32)) -> (Running, WindowId) {
+    let (client, window) = session.open_window(Solid::new(app_id, 0xFF0000).size(300, 200));
+    session.move_window(window.id, x, y);
+    session.settle();
+    (client, window.id)
+}
+
+fn placed(session: &Session, id: WindowId) -> WindowInfo {
+    session.settle();
+    session.window(id)
+}
+
+#[test]
+fn filling_windows_follow_their_output() {
+    let (session, _, right) = two_outputs();
+    let (_big_client, big) = open(&session, "big", (WIDTH + 100, 100));
+    session.maximize(big, Switch::On);
+    let (_full_client, full) = open(&session, "full", (WIDTH + 200, 200));
+    session.fullscreen(full, Switch::On);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(WIDTH + 400),
+        y: 300.0,
+    }));
+    let panel = session.open(
+        Solid::new("panel", 0x3060C0)
+            .size(300, 40)
+            .layered(Layered {
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                zone: 40,
+                ..Layered::default()
+            }),
+    );
+    panel
+        .heard()
+        .wait_for("the panel drawn", |heard| *heard == Heard::Drawn);
+    wait_until(|| session.output(&right).usable.y == 40, "the panel's zone");
+    wait_until(
+        || frame(&placed(&session, big)) == (WIDTH, 40, WIDTH, HEIGHT - 40),
+        "the window filling what the panel leaves",
+    );
+    assert_eq!(frame(&placed(&session, full)), (WIDTH, 0, WIDTH, HEIGHT));
+
+    configure(
+        &session,
+        &right,
+        &Ask {
+            scale: Some(2.0),
+            ..Ask::default()
+        },
+    );
+    wait_until(
+        || session.output(&right).width == WIDTH / 2,
+        "the scale taken",
+    );
+    wait_until(
+        || frame(&placed(&session, big)) == (WIDTH, 40, WIDTH / 2, HEIGHT / 2 - 40),
+        "the maximized window scaled with the output",
+    );
+    assert_eq!(
+        frame(&placed(&session, full)),
+        (WIDTH, 0, WIDTH / 2, HEIGHT / 2)
+    );
+}
+
+#[test]
+fn windows_leave_an_output_that_is_turned_off() {
+    let (session, left, right) = two_outputs();
+    let (_stay_client, stay) = open(&session, "stay", (100, 100));
+    let (_float_client, float) = open(&session, "float", (WIDTH + 100, 100));
+    let (_big_client, big) = open(&session, "big", (WIDTH + 200, 100));
+    session.maximize(big, Switch::On);
+    let (_full_client, full) = open(&session, "full", (WIDTH + 300, 200));
+    session.fullscreen(full, Switch::On);
+    session.settle();
+
+    let off = Ask {
+        off: true,
+        ..Ask::default()
+    };
+    configure(&session, &right, &off);
+    wait_until(|| !session.output(&right).powered, "the output off");
+    let remaining = session.output(&left);
+    for id in [stay, float, big, full] {
+        let window = placed(&session, id);
+        assert!(inside(&window, &remaining), "{window:?}");
+    }
+    assert_eq!(
+        (placed(&session, stay).x, placed(&session, stay).y),
+        (100, 100)
+    );
+    wait_until(
+        || frame(&placed(&session, big)) == (0, 0, WIDTH, HEIGHT),
+        "the maximized window on the output left",
+    );
+    assert_eq!(frame(&placed(&session, full)), (0, 0, WIDTH, HEIGHT));
+
+    // What it had been maximized from lies off the layout now.
+    session.maximize(big, Switch::Off);
+    assert!(inside(&placed(&session, big), &remaining));
+}
+
+#[test]
+fn the_session_survives_every_output_turned_off() {
+    let (session, left, right) = two_outputs();
+    let (_client, window) = open(&session, "window", (100, 100));
+    let off = Ask {
+        off: true,
+        ..Ask::default()
+    };
+    configure(&session, &right, &off);
+    configure(&session, &left, &off);
+    wait_until(
+        || session.outputs().iter().all(|output| !output.powered),
+        "every output off",
+    );
+    assert!(session.alive());
+    configure(&session, &left, &Ask::default());
+    wait_until(|| session.output(&left).powered, "the output back");
+    assert!(inside(&placed(&session, window), &session.output(&left)));
+}
+
+fn powered(session: &Session, name: &str) -> bool {
+    session.output(name).powered
+}
+
+#[test]
+fn displays_go_dark_without_leaving_the_layout() {
+    let (session, left, right) = two_outputs();
+    let (_client, window) = open(&session, "window", (WIDTH + 100, 100));
+
+    assert!(displays::set_power(session.connect(), &right, false));
+    wait_until(|| !powered(&session, &right), "the output dark");
+    assert!(powered(&session, &left));
+    assert!(
+        displays::list(session.connect())
+            .iter()
+            .any(|display| display.name == right && display.enabled)
+    );
+    assert_eq!(session.window(window).x, WIDTH + 100);
+
+    assert!(displays::set_power(session.connect(), &right, true));
+    wait_until(|| powered(&session, &right), "the output lit");
+    session.settle();
+    let image = session.shot(meridian::control::Shot::Output(right));
+    assert!(close_to(image.pixel(200, 200), [0xFF, 0x00, 0x00]));
+}
+
+#[test]
+fn input_turns_every_display_back_on() {
+    let (session, left, right) = two_outputs();
+    for name in [&left, &right] {
+        assert!(displays::set_power(session.connect(), name, false));
+    }
+    wait_until(
+        || !powered(&session, &left) && !powered(&session, &right),
+        "every output dark",
+    );
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: 300.0,
+        y: 300.0,
+    }));
+    wait_until(
+        || powered(&session, &left) && powered(&session, &right),
+        "every output lit",
+    );
+}
+
+#[test]
+fn an_output_turned_off_by_configuration_stays_off() {
+    let (session, left, _) = two_outputs();
+    let off = Ask {
+        off: true,
+        ..Ask::default()
+    };
+    configure(&session, &left, &off);
+    wait_until(|| !powered(&session, &left), "the output off");
+    assert!(!displays::set_power(session.connect(), &left, true));
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(WIDTH + 300),
+        y: 300.0,
+    }));
+    session.settle();
+    assert!(!powered(&session, &left));
+}

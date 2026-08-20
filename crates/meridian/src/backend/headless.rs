@@ -108,6 +108,25 @@ impl Headless {
         Ok(output)
     }
 
+    /// Gives an output a mode of its own choosing: any size will do for one
+    /// that is only memory.
+    pub fn set_mode(&mut self, output: &Output, mode: Mode) -> anyhow::Result<()> {
+        let screen = self
+            .outputs
+            .iter_mut()
+            .find(|screen| screen.output == *output)
+            .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
+        screen.target = self
+            .renderer
+            .create_buffer(
+                Fourcc::Abgr8888,
+                mode.size.to_logical(1).to_buffer(1, Transform::Normal),
+            )
+            .context("making an output's image")?;
+        screen.drawn = false;
+        Ok(())
+    }
+
     /// A window drawn as it is, at the largest scale it can be shown at.
     pub fn snapshot(&mut self, shell: &mut Shell, id: WindowId) -> Option<Snapshot> {
         let blocked = shell.modal_child(id).is_some();
@@ -144,6 +163,15 @@ impl Headless {
     /// waiting for a frame.
     pub fn render(&mut self, shell: &mut Shell, now: Instant) {
         for screen in &mut self.outputs {
+            if !shell.outputs.contains(&screen.output) || shell.unlit.contains(&screen.output) {
+                for capture in screen.captures.drain(..) {
+                    capture
+                        .reply
+                        .send(Response::error("the output is turned off"));
+                }
+                screen.drawn = false;
+                continue;
+            }
             let elements = render::output_elements(
                 &mut self.renderer,
                 &self.assets,

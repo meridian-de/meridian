@@ -139,7 +139,7 @@ impl State {
         true
     }
 
-    fn layers_changed(&mut self, output: &Output) {
+    pub(crate) fn layers_changed(&mut self, output: &Output) {
         let filling: Vec<_> = self
             .shell
             .windows
