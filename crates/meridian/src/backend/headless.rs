@@ -80,8 +80,8 @@ impl Headless {
             PhysicalProperties {
                 size: (0, 0).into(),
                 subpixel: Subpixel::Unknown,
-                make: "Meridian".into(),
-                model: "Headless".into(),
+                make: String::new(),
+                model: String::new(),
                 serial_number: String::new(),
             },
         );
@@ -106,6 +106,10 @@ impl Headless {
             captures: Vec::new(),
         });
         Ok(output)
+    }
+
+    pub fn remove_output(&mut self, output: &Output) {
+        self.outputs.retain(|screen| screen.output != *output);
     }
 
     /// Gives an output a mode of its own choosing: any size will do for one

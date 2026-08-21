@@ -200,3 +200,23 @@ fn the_wallpaper_is_the_session_s() {
         "the picture centred on the colour",
     );
 }
+
+#[test]
+fn displays_are_set_up_as_the_session_kept_them() {
+    let keyfile = Keyfile::new(&[(
+        "org/meridian/displays",
+        &[(
+            "layouts",
+            "[[('HEADLESS-1', '', '', '', true, 0, 0, 0, 0, 0, 0, 2.0, false, false, false)]]",
+        )],
+    )]);
+    let session = keyfile.session();
+    let (width, height) = session.size;
+    wait_until(
+        || {
+            let output = &session.outputs()[0];
+            (output.width, output.height) == (width / 2, height / 2)
+        },
+        "the output at the scale kept",
+    );
+}

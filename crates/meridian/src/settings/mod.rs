@@ -1,6 +1,7 @@
 //! The desktop's settings, as Meridian uses them: how windows look and move,
 //! and how input behaves. The session keeps them in `GSettings`.
 
+pub mod displays;
 mod session;
 mod shortcuts;
 
@@ -15,6 +16,8 @@ pub struct Desktop {
     pub look: Look,
     pub animations: Animations,
     pub input: Input,
+    /// How each set of displays was kept.
+    pub layouts: Vec<displays::Layout>,
 }
 
 /// What the desktop looks like.

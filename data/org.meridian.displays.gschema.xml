@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.meridian.displays" path="/org/meridian/displays/">
+    <key name="layouts" type="aa(ssssbiiiiiidbbb)">
+      <default>[]</default>
+      <summary>How each set of displays was kept</summary>
+      <description>One layout per set of displays that were plugged in together, applied whenever that set is plugged in again. Each display is its connector, make, model and serial number, whether it is on, its width, height and refresh rate in mHz, its position, its wl_output transform, its scale, whether it is the primary display, whether its refresh rate is variable, and whether it shows high dynamic range.</description>
+    </key>
+    <key name="sdr-brightness" type="d">
+      <range min="80" max="480"/>
+      <default>203</default>
+      <summary>How bright white is on a display in HDR</summary>
+      <description>In cd/m², for everything that is not made for high dynamic range: most windows and the desktop itself.</description>
+    </key>
+    <key name="variable-refresh-rate" type="s">
+      <choices>
+        <choice value="fullscreen"/>
+        <choice value="always"/>
+      </choices>
+      <default>'fullscreen'</default>
+      <summary>When displays use a variable refresh rate</summary>
+      <description>For the displays that have it turned on: "fullscreen" only while a fullscreen window is on the display, so the desktop itself refreshes at a steady rate; "always" all the time.</description>
+    </key>
+  </schema>
+</schemalist>

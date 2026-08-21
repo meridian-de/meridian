@@ -52,6 +52,11 @@ pub enum Request {
     WaitIdle {
         timeout: Duration,
     },
+    /// A new output, as a display plugged in; only a headless session has
+    /// them to give.
+    Plug,
+    /// Takes an output away, as unplugging its display does.
+    Unplug(String),
     Quit,
 }
 
@@ -104,6 +109,7 @@ pub enum Response {
     Windows(Vec<WindowInfo>),
     Window(WindowInfo),
     Outputs(Vec<OutputInfo>),
+    Output(OutputInfo),
     Screenshot(Image),
     Error(String),
 }
@@ -209,6 +215,10 @@ pub struct OutputInfo {
     pub powered: bool,
     pub primary: bool,
     pub usable: Rect,
+    /// Whether its refresh rate follows what is drawn.
+    pub adaptive_sync: bool,
+    /// Whether it shows high dynamic range.
+    pub hdr: bool,
 }
 
 /// An 8-bit RGBA picture, top row first.

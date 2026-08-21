@@ -11,13 +11,14 @@ use smithay::{
     output::{Mode, Output, Scale},
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
-        wayland_server::backend::GlobalId,
+        wayland_server::{backend::GlobalId, protocol::wl_output},
     },
     utils::{Logical, Physical, Point, Size, Transform},
 };
 use tracing::info;
 
 use crate::{
+    settings::displays::{Identity, Kept, kept_in, layout_for},
     shell::output_area,
     state::State,
     window::{Window, WindowId, center},
@@ -73,6 +74,56 @@ impl State {
         self.enable(&output);
         self.publish_outputs();
         Ok(output)
+    }
+
+    /// Takes an output away, as unplugging it does.
+    pub fn remove_output(&mut self, output: &Output) {
+        if let Err(error) = self.configure_outputs(vec![(output.clone(), Setting::Disabled)], false)
+        {
+            tracing::warn!("{} did not leave the layout: {error}", output.name());
+        }
+        self.heads.retain(|head| head.output != *output);
+        self.backend.remove_output(output);
+        info!(name = output.name(), "output removed");
+        self.restore_layout();
+        self.publish_outputs();
+    }
+
+    pub(crate) fn restore_layout(&mut self) {
+        let connected: Vec<Identity> = self
+            .heads
+            .iter()
+            .map(|head| identity(&head.output))
+            .collect();
+        let Some(layout) = layout_for(&self.shell.desktop.layouts, &connected).cloned() else {
+            return;
+        };
+        let settings = self
+            .heads
+            .iter()
+            .filter_map(|head| {
+                let kept = kept_in(&layout, &identity(&head.output))?;
+                Some((head.output.clone(), kept_setting(&head.output, kept)))
+            })
+            .collect();
+        if let Err(error) = self.configure_outputs(settings, false) {
+            tracing::warn!("the displays cannot be set up as they were kept: {error}");
+        }
+    }
+
+    /// The display kept as the primary one, while it is in the layout.
+    pub fn primary_output(&self) -> Option<Output> {
+        let connected: Vec<Identity> = self
+            .heads
+            .iter()
+            .map(|head| identity(&head.output))
+            .collect();
+        let layout = layout_for(&self.shell.desktop.layouts, &connected)?;
+        self.shell
+            .outputs
+            .iter()
+            .find(|output| kept_in(layout, &identity(output)).is_some_and(|kept| kept.primary))
+            .cloned()
     }
 
     /// Whether an output is in the layout.
@@ -261,4 +312,39 @@ impl State {
             self.layers_changed(&output);
         }
     }
+}
+
+fn identity(output: &Output) -> Identity {
+    let properties = output.physical_properties();
+    Identity {
+        connector: output.name(),
+        make: properties.make,
+        model: properties.model,
+        serial: properties.serial_number,
+    }
+}
+
+fn kept_setting(output: &Output, kept: &Kept) -> Setting {
+    if !kept.enabled {
+        return Setting::Disabled;
+    }
+    let size = Size::from((kept.width, kept.height));
+    let mode = (kept.width > 0 && kept.height > 0).then(|| {
+        output
+            .modes()
+            .into_iter()
+            .find(|mode| mode.size == size && (kept.refresh == 0 || mode.refresh == kept.refresh))
+            .unwrap_or(Mode {
+                size,
+                refresh: kept.refresh,
+            })
+    });
+    let transform =
+        wl_output::Transform::try_from(kept.transform).map_or(Transform::Normal, Transform::from);
+    Setting::Enabled(Change {
+        mode,
+        position: Some((kept.x, kept.y).into()),
+        transform: Some(transform),
+        scale: Some(kept.scale),
+    })
 }

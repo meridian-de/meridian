@@ -85,6 +85,7 @@ impl WlrLayerShellHandler for State {
         let output = output
             .as_ref()
             .and_then(Output::from_resource)
+            .or_else(|| self.primary_output())
             .or_else(|| self.output_at(self.shell.pointer))
             .or_else(|| self.shell.outputs.first().cloned());
         let Some(output) = output else {

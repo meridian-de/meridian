@@ -3,7 +3,8 @@ mod support;
 use meridian::{
     WindowId,
     config::BackendKind,
-    control::{OutputInfo, PointerAction, Request, Switch, WindowInfo},
+    control::{OutputInfo, PointerAction, Request, Response, Switch, WindowInfo},
+    settings::displays::{Identity, Kept, Layout},
 };
 use smithay::utils::Size;
 use wayland_client::protocol::wl_output::Transform;
@@ -368,4 +369,135 @@ fn an_output_turned_off_by_configuration_stays_off() {
     }));
     session.settle();
     assert!(!powered(&session, &left));
+}
+
+fn kept(name: &str, (width, height): (i32, i32), (x, y): (i32, i32), scale: f64) -> Kept {
+    Kept {
+        identity: Identity {
+            connector: name.to_owned(),
+            ..Identity::default()
+        },
+        enabled: true,
+        width,
+        height,
+        refresh: 0,
+        x,
+        y,
+        transform: 0,
+        scale,
+        primary: false,
+        variable_refresh_rate: false,
+        hdr: false,
+    }
+}
+
+fn pair() -> Layout {
+    vec![
+        kept("HEADLESS-1", (1024, 768), (0, 600), 1.0),
+        kept("HEADLESS-2", (800, 600), (0, 0), 2.0),
+    ]
+}
+
+fn alone() -> Layout {
+    vec![kept("HEADLESS-1", (800, 600), (0, 0), 2.0)]
+}
+
+fn kept_session(layouts: Vec<Layout>, outputs: usize) -> Session {
+    Session::configured(|config| {
+        config.backend = BackendKind::Headless { outputs };
+        config.output_size = Some(Size::from((WIDTH, HEIGHT)));
+        config.desktop.layouts = layouts;
+    })
+}
+
+#[test]
+fn a_kept_layout_comes_back_when_meridian_starts() {
+    let session = kept_session(vec![pair()], 2);
+    wait_area(&session, "HEADLESS-1", (0, 600, 1024, 768));
+    wait_area(&session, "HEADLESS-2", (0, 0, 400, 300));
+}
+
+#[test]
+fn each_set_of_displays_has_its_own() {
+    let session = kept_session(vec![alone(), pair()], 1);
+    wait_area(&session, "HEADLESS-1", (0, 0, 400, 300));
+    let Response::Output(plugged) = session.request(Request::Plug) else {
+        panic!("no output plugged in");
+    };
+    assert_eq!(plugged.name, "HEADLESS-2");
+    wait_area(&session, "HEADLESS-1", (0, 600, 1024, 768));
+    wait_area(&session, "HEADLESS-2", (0, 0, 400, 300));
+    session.request(Request::Unplug("HEADLESS-2".to_owned()));
+    wait_area(&session, "HEADLESS-1", (0, 0, 400, 300));
+    assert_eq!(session.outputs().len(), 1);
+}
+
+#[test]
+fn displays_without_a_layout_are_left_as_they_come() {
+    let session = kept_session(vec![alone()], 2);
+    session.settle();
+    let mut areas: Vec<_> = session.outputs().iter().map(area).collect();
+    areas.sort_unstable();
+    assert_eq!(areas, [(0, 0, WIDTH, HEIGHT), (WIDTH, 0, WIDTH, HEIGHT)]);
+}
+
+#[test]
+fn a_layout_kept_while_running_is_taken_up() {
+    let session = kept_session(Vec::new(), 2);
+    session.change_settings(|desktop| desktop.layouts = vec![pair()]);
+    wait_area(&session, "HEADLESS-1", (0, 600, 1024, 768));
+}
+
+#[test]
+fn what_a_display_cannot_do_leaves_the_rest_as_kept() {
+    let mut layout = alone();
+    layout[0].variable_refresh_rate = true;
+    layout[0].hdr = true;
+    let session = kept_session(vec![layout], 1);
+    wait_area(&session, "HEADLESS-1", (0, 0, 400, 300));
+    let output = session.output("HEADLESS-1");
+    assert!(!output.adaptive_sync);
+    assert!(!output.hdr);
+}
+
+#[test]
+fn a_display_kept_off_stays_off() {
+    let mut layout = pair();
+    layout[1].enabled = false;
+    let session = kept_session(vec![layout], 2);
+    wait_until(|| !session.output("HEADLESS-2").powered, "HEADLESS-2 off");
+    wait_area(&session, "HEADLESS-1", (0, 600, 1024, 768));
+}
+
+#[test]
+fn the_primary_display_takes_panels_that_choose_none() {
+    let mut layout = vec![
+        kept("HEADLESS-1", (WIDTH, HEIGHT), (0, 0), 1.0),
+        kept("HEADLESS-2", (WIDTH, HEIGHT), (WIDTH, 0), 1.0),
+    ];
+    layout[1].primary = true;
+    let session = kept_session(vec![layout], 2);
+    wait_until(
+        || session.output("HEADLESS-2").primary,
+        "HEADLESS-2 primary",
+    );
+    assert!(!session.output("HEADLESS-1").primary);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: 100.0,
+        y: 100.0,
+    }));
+    let _panel = session.open(
+        Solid::new("panel", 0x3060C0)
+            .size(300, 40)
+            .layered(Layered {
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                zone: 40,
+                ..Layered::default()
+            }),
+    );
+    wait_until(
+        || session.output("HEADLESS-2").usable.y == 40,
+        "the panel on the primary display",
+    );
+    assert_eq!(session.output("HEADLESS-1").usable.y, 0);
 }

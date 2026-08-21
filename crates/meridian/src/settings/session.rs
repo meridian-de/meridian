@@ -15,7 +15,9 @@ use smithay::reexports::calloop::channel::Sender;
 use tracing::warn;
 
 use super::{
-    ButtonLayout, Desktop, KeyRepeat, KeyboardLayout, Placement, Shading, parse_color,
+    ButtonLayout, Desktop, KeyRepeat, KeyboardLayout, Placement, Shading,
+    displays::{Identity, Kept, Layout},
+    parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
 };
 use crate::config::SettingsSource;
@@ -27,6 +29,7 @@ const INPUT_SOURCES: &str = "org.gnome.desktop.input-sources";
 const KEYBOARD: &str = "org.gnome.desktop.peripherals.keyboard";
 const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
 const APPEARANCE: &str = "org.meridian.appearance";
+const DISPLAYS: &str = "org.meridian.displays";
 const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
@@ -94,6 +97,7 @@ struct Store {
     keybindings: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
     meridian_keybindings: Option<gio::Settings>,
+    displays: Option<gio::Settings>,
 }
 
 impl Store {
@@ -153,6 +157,7 @@ impl Store {
             keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
             appearance: open(APPEARANCE, &["animation-speed"]),
             meridian_keybindings: open(MERIDIAN_KEYBINDINGS, &meridian_keys),
+            displays: open(DISPLAYS, &["layouts"]),
         }
     }
 
@@ -166,6 +171,7 @@ impl Store {
             &self.keybindings,
             &self.appearance,
             &self.meridian_keybindings,
+            &self.displays,
         ]
         .into_iter()
         .flatten()
@@ -256,8 +262,81 @@ impl Store {
                     .map(|(_, command, accelerator)| (command, accelerator)),
             ));
         }
+        if let Some(displays) = &self.displays {
+            desktop.layouts = read_layouts(&displays.value("layouts"));
+        }
         desktop
     }
+}
+
+type KeptTuple = (
+    String,
+    String,
+    String,
+    String,
+    bool,
+    i32,
+    i32,
+    i32,
+    i32,
+    i32,
+    i32,
+    f64,
+    bool,
+    bool,
+    bool,
+);
+
+fn read_layouts(value: &glib::Variant) -> Vec<Layout> {
+    let Some(layouts) = value.get::<Vec<Vec<KeptTuple>>>() else {
+        warn!("the kept display layouts are not {}", value.type_());
+        return Vec::new();
+    };
+    layouts
+        .into_iter()
+        .map(|layout| {
+            layout
+                .into_iter()
+                .map(
+                    |(
+                        connector,
+                        make,
+                        model,
+                        serial,
+                        enabled,
+                        width,
+                        height,
+                        refresh,
+                        x,
+                        y,
+                        transform,
+                        scale,
+                        primary,
+                        variable_refresh_rate,
+                        hdr,
+                    )| Kept {
+                        identity: Identity {
+                            connector,
+                            make,
+                            model,
+                            serial,
+                        },
+                        enabled,
+                        width,
+                        height,
+                        refresh,
+                        x,
+                        y,
+                        transform: u32::try_from(transform).unwrap_or(0),
+                        scale,
+                        primary,
+                        variable_refresh_rate,
+                        hdr,
+                    },
+                )
+                .collect()
+        })
+        .collect()
 }
 
 fn path_text(path: &Path) -> String {

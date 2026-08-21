@@ -309,6 +309,7 @@ impl State {
         for _ in 0..outputs {
             state.add_output(config.output_size)?;
         }
+        state.restore_layout();
 
         if config.settings != SettingsSource::Fixed {
             let (sender, receiver) = channel::channel();
@@ -338,6 +339,9 @@ impl State {
     pub fn apply_desktop(&mut self, desktop: Desktop) {
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);
         self.load_wallpaper();
+        if previous.layouts != self.shell.desktop.layouts {
+            self.restore_layout();
+        }
         let input = self.shell.desktop.input.clone();
         if previous.input.layout != input.layout || previous.input.repeat != input.repeat {
             self.configure_keyboard(&input.layout, input.repeat.rate, input.repeat.delay_ms);

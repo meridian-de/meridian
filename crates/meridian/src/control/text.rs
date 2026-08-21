@@ -23,6 +23,15 @@ pub struct Line {
     pub png: Option<PathBuf>,
 }
 
+impl Line {
+    fn of(request: Request) -> Self {
+        Self {
+            requests: vec![request],
+            png: None,
+        }
+    }
+}
+
 pub fn split(line: &str) -> Vec<&str> {
     let separator = if line.contains('\x1f') { '\x1f' } else { ' ' };
     line.split(separator)
@@ -32,12 +41,7 @@ pub fn split(line: &str) -> Vec<&str> {
 
 pub fn parse(words: &[&str]) -> Result<Line, String> {
     let (&command, arguments) = words.split_first().ok_or("empty request")?;
-    let single = |request| {
-        Ok(Line {
-            requests: vec![request],
-            png: None,
-        })
-    };
+    let single = |request| Ok(Line::of(request));
     let window = || -> Result<WindowId, String> {
         arguments
             .first()
@@ -49,6 +53,11 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
         "windows" => single(Request::Windows),
         "outputs" => single(Request::Outputs),
         "quit" => single(Request::Quit),
+        "plug" => single(Request::Plug),
+        "unplug" => match arguments {
+            [name] => single(Request::Unplug((*name).to_owned())),
+            _ => Err("unplug needs an output name".to_owned()),
+        },
         "focus" => single(Request::Focus(window()?)),
         "close" => single(Request::Close(window()?)),
         "maximize" | "minimize" | "fullscreen" => {
@@ -102,33 +111,10 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
             })
         }
         "pointer" => pointer(arguments),
-        "key" => {
-            let (keysym, rest) = arguments.split_first().ok_or("key needs a keysym name")?;
-            let action = match rest.first() {
-                None | Some(&"tap") => KeyAction::Tap,
-                Some(&"press") => KeyAction::Press,
-                Some(&"release") => KeyAction::Release,
-                Some(_) => return Err("expected press, release or tap".to_owned()),
-            };
-            single(Request::Key {
-                keysym: (*keysym).to_owned(),
-                action,
-            })
-        }
+        "key" => key(arguments),
         "type" if arguments.is_empty() => Err("type needs text".to_owned()),
         "type" => single(Request::Type(arguments.join(" "))),
-        "wait" => match arguments {
-            ["window", pattern, rest @ ..] => single(Request::WaitWindow {
-                pattern: (*pattern).to_owned(),
-                timeout: timeout(rest.first())?,
-            }),
-            ["window"] => Err("wait window needs a name to match".to_owned()),
-            ["idle", rest @ ..] => single(Request::WaitIdle {
-                timeout: timeout(rest.first())?,
-            }),
-            [other, ..] => Err(format!("unknown wait request {other}")),
-            [] => Err("wait needs window or idle".to_owned()),
-        },
+        "wait" => wait(arguments),
         other => Err(format!("unknown request {other}")),
     }
 }
@@ -148,6 +134,35 @@ fn timeout(word: Option<&&str>) -> Result<Duration, String> {
             .map(Duration::from_millis)
             .map_err(|_| "expected a timeout in milliseconds".to_owned())
     })
+}
+
+fn key(arguments: &[&str]) -> Result<Line, String> {
+    let (keysym, rest) = arguments.split_first().ok_or("key needs a keysym name")?;
+    let action = match rest.first() {
+        None | Some(&"tap") => KeyAction::Tap,
+        Some(&"press") => KeyAction::Press,
+        Some(&"release") => KeyAction::Release,
+        Some(_) => return Err("expected press, release or tap".to_owned()),
+    };
+    Ok(Line::of(Request::Key {
+        keysym: (*keysym).to_owned(),
+        action,
+    }))
+}
+
+fn wait(arguments: &[&str]) -> Result<Line, String> {
+    match arguments {
+        ["window", pattern, rest @ ..] => Ok(Line::of(Request::WaitWindow {
+            pattern: (*pattern).to_owned(),
+            timeout: timeout(rest.first())?,
+        })),
+        ["window"] => Err("wait window needs a name to match".to_owned()),
+        ["idle", rest @ ..] => Ok(Line::of(Request::WaitIdle {
+            timeout: timeout(rest.first())?,
+        })),
+        [other, ..] => Err(format!("unknown wait request {other}")),
+        [] => Err("wait needs window or idle".to_owned()),
+    }
 }
 
 fn pointer(arguments: &[&str]) -> Result<Line, String> {
@@ -199,6 +214,7 @@ pub fn encode(response: &Response) -> Value {
         Response::Windows(windows) => json!({ "ok": true, "windows": windows }),
         Response::Window(window) => json!({ "ok": true, "window": window }),
         Response::Outputs(outputs) => json!({ "ok": true, "outputs": outputs }),
+        Response::Output(output) => json!({ "ok": true, "output": output }),
         Response::Screenshot(image) => {
             json!({ "ok": true, "width": image.width, "height": image.height })
         }

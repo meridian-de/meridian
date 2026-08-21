@@ -41,6 +41,8 @@ impl State {
                     .collect(),
             ),
             Request::Outputs => Response::Outputs(self.outputs_info()),
+            Request::Plug => self.plug(),
+            Request::Unplug(name) => self.unplug(&name),
             Request::Quit => {
                 self.signal.stop();
                 Response::Done
@@ -109,18 +111,7 @@ impl State {
             }
             Request::Screenshot(shot) => return self.screenshot(shot, reply),
             Request::WaitWindow { pattern, timeout } => {
-                let found = self
-                    .shell
-                    .windows
-                    .iter()
-                    .find(|window| ready(window, &pattern));
-                let Some(window) = found else {
-                    self.waits
-                        .windows
-                        .push((pattern, Instant::now() + timeout, reply));
-                    return;
-                };
-                Response::Window(self.window_info(window))
+                return self.wait_window(pattern, timeout, reply);
             }
             Request::WaitIdle { timeout } => {
                 let now = Instant::now();
@@ -129,6 +120,50 @@ impl State {
             }
         };
         reply.send(response);
+    }
+
+    fn wait_window(&mut self, pattern: String, timeout: Duration, reply: Reply) {
+        let found = self
+            .shell
+            .windows
+            .iter()
+            .find(|window| ready(window, &pattern));
+        match found {
+            Some(window) => reply.send(Response::Window(self.window_info(window))),
+            None => {
+                self.waits
+                    .windows
+                    .push((pattern, Instant::now() + timeout, reply));
+            }
+        }
+    }
+
+    fn plug(&mut self) -> Response {
+        let output = match self.add_output(None) {
+            Ok(output) => output,
+            Err(error) => return Response::error(format!("no output to plug in: {error:#}")),
+        };
+        self.restore_layout();
+        self.outputs_info()
+            .into_iter()
+            .find(|info| info.name == output.name())
+            .map_or_else(
+                || Response::error("the output went away at once"),
+                Response::Output,
+            )
+    }
+
+    fn unplug(&mut self, name: &str) -> Response {
+        let Some(output) = self
+            .heads
+            .iter()
+            .find(|head| head.output.name() == name)
+            .map(|head| head.output.clone())
+        else {
+            return Response::error(format!("no output named {name}"));
+        };
+        self.remove_output(&output);
+        Response::Done
     }
 
     fn inject_key(&mut self, keysym: &str, action: KeyAction) -> Response {
@@ -229,6 +264,7 @@ impl State {
     }
 
     fn outputs_info(&self) -> Vec<OutputInfo> {
+        let primary = self.primary_output();
         self.heads
             .iter()
             .map(|head| {
@@ -247,13 +283,15 @@ impl State {
                     height: area.size.h,
                     scale: output.current_scale().fractional_scale(),
                     powered: self.lit(output),
-                    primary: self.shell.outputs.first() == Some(output),
+                    primary: primary.as_ref() == Some(output),
                     usable: Rect {
                         x: usable.loc.x,
                         y: usable.loc.y,
                         width: usable.size.w,
                         height: usable.size.h,
                     },
+                    adaptive_sync: false,
+                    hdr: false,
                 }
             })
             .collect()
