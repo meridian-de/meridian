@@ -292,6 +292,7 @@ impl State {
                     },
                     adaptive_sync: false,
                     hdr: false,
+                    tearing: self.tearing(output),
                 }
             })
             .collect()

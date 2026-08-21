@@ -501,3 +501,29 @@ fn the_primary_display_takes_panels_that_choose_none() {
     );
     assert_eq!(session.output("HEADLESS-1").usable.y, 0);
 }
+
+fn tearing(session: &Session) -> bool {
+    session.outputs()[0].tearing
+}
+
+#[test]
+fn a_fullscreen_window_that_asks_is_shown_as_soon_as_it_is_drawn() {
+    let session = Session::start();
+    let (_client, game) = session.open_window(Solid::new("game", 0x00FF00).tearing());
+    assert!(!tearing(&session), "tearing before it filled the output");
+    session.fullscreen(game.id, Switch::On);
+    session.settle();
+    assert!(tearing(&session));
+    session.fullscreen(game.id, Switch::Off);
+    session.settle();
+    assert!(!tearing(&session));
+}
+
+#[test]
+fn windows_that_do_not_ask_wait_for_the_display() {
+    let session = Session::start();
+    let (_client, video) = session.open_window(Solid::new("video", 0x00FF00));
+    session.fullscreen(video.id, Switch::On);
+    session.settle();
+    assert!(!tearing(&session));
+}

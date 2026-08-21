@@ -17,6 +17,7 @@ mod security;
 pub mod settings;
 mod shell;
 mod state;
+mod tearing;
 mod titlebar;
 mod toplevels;
 mod wallpaper;

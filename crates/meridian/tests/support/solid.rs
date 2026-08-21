@@ -24,6 +24,9 @@ use wayland_client::{
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
     zwp_keyboard_shortcuts_inhibit_manager_v1, zwp_keyboard_shortcuts_inhibitor_v1,
 };
+use wayland_protocols::wp::tearing_control::v1::client::{
+    wp_tearing_control_manager_v1, wp_tearing_control_v1,
+};
 use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
     dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1},
@@ -81,6 +84,8 @@ pub struct Solid {
     pub inhibit_shortcuts: bool,
     /// Creates a layer surface instead of an xdg toplevel window.
     pub layered: Option<Layered>,
+    /// Asks to be shown as soon as it is drawn.
+    pub tearing: bool,
 }
 
 /// Where a layer surface goes, and what it takes.
@@ -123,7 +128,13 @@ impl Solid {
             input: false,
             inhibit_shortcuts: false,
             layered: None,
+            tearing: false,
         }
+    }
+
+    pub fn tearing(mut self) -> Self {
+        self.tearing = true;
+        self
     }
 
     /// A layer surface instead of a window, hearing its input.
@@ -253,6 +264,7 @@ struct Client {
     wm_base: xdg_wm_base::XdgWmBase,
     decorations: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
     layers: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+    tearing: Option<wp_tearing_control_manager_v1::WpTearingControlManagerV1>,
     dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     inhibitors:
         Option<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1>,
@@ -279,6 +291,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         wm_base: globals.bind(&handle, 1..=6, ()).expect("xdg_wm_base"),
         decorations: globals.bind(&handle, 1..=1, ()).ok(),
         layers: globals.bind(&handle, 1..=4, ()).ok(),
+        tearing: globals.bind(&handle, 1..=1, ()).ok(),
         dialogs: globals.bind(&handle, 1..=1, ()).ok(),
         inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         seat: heard
@@ -345,6 +358,13 @@ impl Client {
                 decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
                 decoration
             });
+        if self.options.tearing
+            && !child
+            && let Some(manager) = &self.tearing
+        {
+            let control = manager.get_tearing_control(&surface, handle, ());
+            control.set_presentation_hint(wp_tearing_control_v1::PresentationHint::Async);
+        }
         if self.options.inhibit_shortcuts
             && !child
             && let (Some(inhibitors), Some(seat)) = (&self.inhibitors, &self.seat)
@@ -840,6 +860,8 @@ macro_rules! ignore_events {
 }
 
 ignore_events!(
+    wp_tearing_control_manager_v1::WpTearingControlManagerV1,
+    wp_tearing_control_v1::WpTearingControlV1,
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
     xdg_positioner::XdgPositioner,
     wl_compositor::WlCompositor,

@@ -305,6 +305,7 @@ impl State {
         };
 
         state.load_wallpaper();
+        crate::tearing::create_global(&state.display);
         let crate::config::BackendKind::Headless { outputs } = config.backend;
         for _ in 0..outputs {
             state.add_output(config.output_size)?;
