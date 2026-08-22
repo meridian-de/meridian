@@ -42,6 +42,8 @@ pub struct Change {
     pub position: Option<Point<i32, Logical>>,
     pub transform: Option<Transform>,
     pub scale: Option<f64>,
+    /// Whether the refresh rate follows what is drawn.
+    pub variable_refresh_rate: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -162,6 +164,10 @@ impl State {
                 && !(scale.is_finite() && (0.25..=10.0).contains(&scale))
             {
                 return Err(format!("{name} cannot be scaled by {scale}"));
+            }
+            // No output the headless backend makes has one.
+            if change.variable_refresh_rate == Some(true) {
+                return Err(format!("{name} has no variable refresh rate"));
             }
         }
         if test_only {
@@ -346,5 +352,7 @@ fn kept_setting(output: &Output, kept: &Kept) -> Setting {
         position: Some((kept.x, kept.y).into()),
         transform: Some(transform),
         scale: Some(kept.scale),
+        // Kept for a display that may no longer have it.
+        variable_refresh_rate: None,
     })
 }

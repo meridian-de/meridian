@@ -508,6 +508,9 @@ impl Dispatch2<ZwlrOutputConfigurationHeadV1, State> for ConfigurationHeadData {
                 transform: WEnum::Value(transform),
             } => change.transform = Some(transform.into()),
             Request::SetScale { scale } => change.scale = Some(scale),
+            Request::SetAdaptiveSync {
+                state: WEnum::Value(state),
+            } => change.variable_refresh_rate = Some(state == AdaptiveSyncState::Enabled),
             _ => {}
         }
     }

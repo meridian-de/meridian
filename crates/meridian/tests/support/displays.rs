@@ -49,6 +49,7 @@ pub struct Ask {
     pub transform: Option<Transform>,
     /// A width and height to show, at a rate of the display's choosing.
     pub custom_mode: Option<(i32, i32)>,
+    pub variable_refresh_rate: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +146,13 @@ pub fn configure(stream: UnixStream, name: &str, ask: &Ask, test: bool) -> Outco
         }
         if let Some((width, height)) = ask.custom_mode {
             configured.set_custom_mode(width, height, 0);
+        }
+        if let Some(on) = ask.variable_refresh_rate {
+            configured.set_adaptive_sync(if on {
+                zwlr_output_head_v1::AdaptiveSyncState::Enabled
+            } else {
+                zwlr_output_head_v1::AdaptiveSyncState::Disabled
+            });
         }
     }
     if test {

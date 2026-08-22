@@ -527,3 +527,15 @@ fn windows_that_do_not_ask_wait_for_the_display() {
     session.settle();
     assert!(!tearing(&session));
 }
+
+#[test]
+fn a_display_without_a_variable_refresh_rate_refuses_one() {
+    let (session, left, _) = two_outputs();
+    let ask = Ask {
+        variable_refresh_rate: Some(true),
+        ..Ask::default()
+    };
+    let outcome = displays::configure(session.connect(), &left, &ask, false);
+    assert_eq!(outcome, Outcome::Failed);
+    assert!(!session.output(&left).adaptive_sync);
+}
