@@ -147,6 +147,9 @@ impl State {
         let toplevel = window.toplevel().clone();
         let id = window.id;
         let was_mapped = window.mapped;
+        if let Some(window) = self.shell.window_mut(id) {
+            window.commits += 1;
+        }
         if !toplevel.is_initial_configure_sent() {
             // The client picks its own size to start with.
             toplevel.with_pending_state(|state| state.size = None);

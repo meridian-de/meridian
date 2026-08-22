@@ -344,7 +344,10 @@ impl State {
                 }
             }
         };
-        self.backend.capture(&output, Capture { region, reply });
+        let done = Box::new(move |image: Result<crate::control::Image, &str>| {
+            reply.send(image.map_or_else(Response::error, Response::Screenshot));
+        });
+        self.backend.capture(&output, Capture { region, done });
     }
 
     fn inject_pointer(&mut self, action: PointerAction) {

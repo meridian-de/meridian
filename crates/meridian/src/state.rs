@@ -48,6 +48,7 @@ use smithay::{
 use crate::{
     animation::{Kind, Motion, Pose},
     backend::headless::Headless,
+    capture::Captures,
     config::{Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
     outputs::{Head, management::OutputManagement, power::PowerManagement},
@@ -107,6 +108,7 @@ pub struct State {
     pub heads: Vec<Head>,
     pub output_management: OutputManagement,
     pub power: PowerManagement,
+    pub captures: Captures,
     pub toplevels: Toplevels,
     pub popups: PopupManager,
 }
@@ -277,6 +279,7 @@ impl State {
             heads: Vec::new(),
             output_management: OutputManagement::new(&dh),
             power: PowerManagement::new(&dh),
+            captures: Captures::new(&dh),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
@@ -389,7 +392,9 @@ impl State {
 
     fn frame(&mut self) {
         let now = Instant::now();
-        self.backend.render(&mut self.shell, now);
+        let changed = self.backend.render(&mut self.shell, now);
+        self.captures_changed();
+        self.outputs_drawn(&changed);
         self.shell.finish_animations(now);
         let time = self.started.elapsed();
         for output in &self.shell.outputs {

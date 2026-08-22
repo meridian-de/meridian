@@ -38,6 +38,14 @@ impl Toplevels {
         }
     }
 
+    /// The window a client's handle from the list stands for.
+    pub fn window_of(&self, handle: &ForeignToplevelHandle) -> Option<WindowId> {
+        self.listed
+            .iter()
+            .find(|(_, listed)| listed.matches(handle))
+            .map(|(&id, _)| id)
+    }
+
     fn publish(&mut self, toplevels: &[(WindowId, Toplevel)]) {
         let list = &mut self.list;
         self.listed.retain(|window, handle| {

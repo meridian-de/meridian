@@ -73,6 +73,9 @@ pub struct Window {
     pub resize_anchor: Option<(Edges, Rectangle<i32, Logical>)>,
     /// The shadow going over to the look of the window's new focus.
     pub refocus: Option<Fade>,
+    /// How many times its surfaces committed, which tells a capture of it
+    /// whether there is anything new.
+    pub commits: u64,
 }
 
 /// What the parts Meridian draws around a window are known by from frame to
@@ -111,6 +114,7 @@ impl Window {
             motion: None,
             resize_anchor: None,
             refocus: None,
+            commits: 0,
         }
     }
 

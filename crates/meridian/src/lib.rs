@@ -2,6 +2,7 @@
 
 mod animation;
 mod backend;
+mod capture;
 pub mod config;
 pub mod control;
 mod grabs;

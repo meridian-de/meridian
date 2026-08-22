@@ -7,23 +7,28 @@ use smithay::{
         allocator::Fourcc,
         egl::{EGLContext, EGLDevice, EGLDisplay},
         renderer::{
-            Bind, ExportMem, Offscreen,
+            Bind, Color32F, ExportMem, Frame, Offscreen, Renderer,
             damage::OutputDamageTracker,
+            element::{
+                Kind,
+                surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+            },
             gles::{GlesRenderer, GlesTexture},
+            utils::draw_render_elements,
         },
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    utils::{Physical, Rectangle, Size, Transform},
+    utils::{Physical, Point, Rectangle, Size, Transform},
 };
 use std::time::Instant;
 
 use tracing::info;
 
 use crate::{
-    control::{Image, Reply, Response},
+    control::Image,
     render::{self, Assets, snapshot::Snapshot},
     state::Shell,
-    window::WindowId,
+    window::{Window, WindowId},
 };
 
 const DEFAULT_SIZE: (i32, i32) = (1280, 720);
@@ -44,10 +49,11 @@ struct Screen {
     captures: Vec<Capture>,
 }
 
-/// A screenshot waiting for the next frame, of this region in output pixels.
+/// A picture of an output waiting for its next frame, of this region in
+/// output pixels, handed to `done` or why there is none.
 pub struct Capture {
     pub region: Rectangle<i32, Physical>,
-    pub reply: Reply,
+    pub done: Box<dyn FnOnce(Result<Image, &'static str>)>,
 }
 
 impl Headless {
@@ -159,19 +165,18 @@ impl Headless {
             .find(|screen| &screen.output == output)
         {
             Some(screen) => screen.captures.push(capture),
-            None => capture.reply.send(Response::error("the output is gone")),
+            None => (capture.done)(Err("the output is gone")),
         }
     }
 
-    /// Draws what changed on every output, and hands out the screenshots
-    /// waiting for a frame.
-    pub fn render(&mut self, shell: &mut Shell, now: Instant) {
+    /// Draws what changed on every output, and hands out the pictures
+    /// waiting for a frame. The outputs whose picture changed.
+    pub fn render(&mut self, shell: &mut Shell, now: Instant) -> Vec<Output> {
+        let mut changed = Vec::new();
         for screen in &mut self.outputs {
             if !shell.outputs.contains(&screen.output) || shell.unlit.contains(&screen.output) {
                 for capture in screen.captures.drain(..) {
-                    capture
-                        .reply
-                        .send(Response::error("the output is turned off"));
+                    (capture.done)(Err("the output is turned off"));
                 }
                 screen.drawn = false;
                 continue;
@@ -187,28 +192,66 @@ impl Headless {
             let Ok(mut framebuffer) = self.renderer.bind(&mut screen.target) else {
                 continue;
             };
-            let rendered = screen
-                .damage
-                .render_output(
-                    &mut self.renderer,
-                    &mut framebuffer,
-                    age,
-                    &elements,
-                    shell.desktop.look.wallpaper.primary,
-                )
-                .is_ok();
-            screen.drawn = rendered;
+            let rendered = screen.damage.render_output(
+                &mut self.renderer,
+                &mut framebuffer,
+                age,
+                &elements,
+                shell.desktop.look.wallpaper.primary,
+            );
+            if rendered
+                .as_ref()
+                .is_ok_and(|result| result.damage.is_some_and(|damage| !damage.is_empty()))
+            {
+                changed.push(screen.output.clone());
+            }
+            screen.drawn = rendered.is_ok();
             for capture in screen.captures.drain(..) {
-                let image = rendered
+                let image = screen
+                    .drawn
                     .then(|| read(&mut self.renderer, &framebuffer, capture.region))
                     .flatten()
                     .ok_or("the frame could not be read back");
-                capture.reply.send(match image {
-                    Ok(image) => Response::Screenshot(image),
-                    Err(message) => Response::error(message),
-                });
+                (capture.done)(image);
             }
         }
+        changed
+    }
+
+    /// What a window's client drew, without what Meridian draws around it,
+    /// minimized or covered as it may be.
+    pub fn window_image(&mut self, window: &Window) -> Option<Image> {
+        let geometry = window.surface.geometry();
+        let size: Size<i32, Physical> = (geometry.size.w, geometry.size.h).into();
+        if size.w <= 0 || size.h <= 0 {
+            return None;
+        }
+        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            render_elements_from_surface_tree(
+                &mut self.renderer,
+                window.wl_surface(),
+                Point::from((-geometry.loc.x, -geometry.loc.y)),
+                1.0,
+                1.0,
+                Kind::Unspecified,
+            );
+        let mut texture: GlesTexture = self
+            .renderer
+            .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
+            .ok()?;
+        let mut target = self.renderer.bind(&mut texture).ok()?;
+        let whole = Rectangle::from_size(size);
+        {
+            let mut frame = self
+                .renderer
+                .render(&mut target, size, Transform::Normal)
+                .ok()?;
+            frame.clear(Color32F::TRANSPARENT, &[whole]).ok()?;
+            draw_render_elements::<GlesRenderer, _, _>(&mut frame, 1.0, &elements, &[whole])
+                .ok()?;
+            let _ = frame.finish().ok()?;
+        }
+        read(&mut self.renderer, &target, whole)
     }
 }
 

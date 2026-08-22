@@ -23,6 +23,9 @@ const PRIVILEGED: &[&str] = &[
     "zwlr_foreign_toplevel_manager_v1",
     "zwlr_output_manager_v1",
     "zwlr_output_power_manager_v1",
+    "ext_image_copy_capture_manager_v1",
+    "ext_output_image_capture_source_manager_v1",
+    "ext_foreign_toplevel_image_capture_source_manager_v1",
 ];
 
 #[test]
@@ -216,7 +219,7 @@ fn text_dragged_from_one_window_drops_on_another() {
 #[test]
 fn the_icon_of_a_drag_follows_the_pointer_until_it_drops() {
     let session = Session::start();
-    let [(source, source_id), _] = side_by_side(&session);
+    let [(source, source_id), _other] = side_by_side(&session);
     session.settle();
     let dragging = start_drag(&session, &source, source_id, Some(0x30C060));
     let (x, y) = (300, 500);
