@@ -17,7 +17,8 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
     process::Command,
-    sync::OnceLock,
+    sync::{OnceLock, mpsc},
+    thread,
     time::Duration,
 };
 
@@ -40,11 +41,32 @@ pub const RED: [u8; 3] = [0xFF, 0x00, 0x00];
 pub const BLUE: [u8; 3] = [0x00, 0x00, 0xFF];
 pub const SIZE: (i32, i32) = (960, 640);
 const BTN_LEFT: u32 = 0x110;
+/// Longer than any test takes: past it, a test is taken to hang, and the
+/// whole test binary aborts instead of hanging indefinitely.
+const HANG: Duration = Duration::from_mins(2);
 
 pub struct Session {
     instance: Instance,
     desktop: RefCell<Desktop>,
     pub size: (i32, i32),
+    _watchdog: Watchdog,
+}
+
+/// Stops the test binary when the test that made it hangs.
+struct Watchdog(mpsc::Sender<()>);
+
+impl Watchdog {
+    fn start() -> Self {
+        let test = thread::current().name().unwrap_or("a test").to_owned();
+        let (done, finished) = mpsc::channel::<()>();
+        thread::spawn(move || {
+            if finished.recv_timeout(HANG) == Err(mpsc::RecvTimeoutError::Timeout) {
+                eprintln!("{test} still running after {HANG:?}, stopping");
+                std::process::abort();
+            }
+        });
+        Self(done)
+    }
 }
 
 impl Session {
@@ -70,6 +92,7 @@ impl Session {
             instance,
             desktop,
             size,
+            _watchdog: Watchdog::start(),
         }
     }
 
