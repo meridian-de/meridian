@@ -8,6 +8,7 @@ pub mod dnd;
 pub mod handoff;
 pub mod heard;
 pub mod sandbox;
+pub mod screencopy;
 pub mod solid;
 pub mod toplevels;
 pub mod turns;

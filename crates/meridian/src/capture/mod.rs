@@ -2,6 +2,8 @@
 //! buffers of their own, frame after frame. A frame after the first waits
 //! until there is something new to show.
 
+pub mod screencopy;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::{
@@ -14,7 +16,10 @@ use crate::{
 use smithay::{
     backend::renderer::buffer_dimensions,
     output::{Output, WeakOutput},
-    reexports::wayland_server::{DisplayHandle, protocol::wl_shm},
+    reexports::wayland_server::{
+        DisplayHandle,
+        protocol::{wl_buffer::WlBuffer, wl_shm},
+    },
     utils::{Buffer as BufferCoords, Rectangle, Size, Transform},
     wayland::{
         foreign_toplevel_list::ForeignToplevelHandle,
@@ -55,6 +60,7 @@ pub struct Captures {
 
 impl Captures {
     pub fn new(display: &DisplayHandle) -> Self {
+        screencopy::create_global(display);
         Self {
             _sources: ImageCaptureSourceState::new(),
             output_sources: OutputCaptureSourceState::new_with_filter::<State, _>(
@@ -105,9 +111,10 @@ fn constraints(size: Size<i32, BufferCoords>) -> BufferConstraints {
     }
 }
 
-fn deliver(frame: Frame, image: &Image, transform: Transform, since: std::time::Duration) {
-    let buffer = frame.buffer();
-    let written = with_buffer_contents_mut(&buffer, |pointer, length, data| {
+/// Copies a picture into a client's shared memory buffer; false when the
+/// buffer is not one or too small for it.
+pub fn write_into(buffer: &WlBuffer, image: &Image) -> bool {
+    let written = with_buffer_contents_mut(buffer, |pointer, length, data| {
         let (width, height) = (image.width as usize, image.height as usize);
         let stride = usize::try_from(data.stride).unwrap_or(0);
         let offset = usize::try_from(data.offset).unwrap_or(0);
@@ -136,9 +143,14 @@ fn deliver(frame: Frame, image: &Image, transform: Transform, since: std::time::
         }
         true
     });
-    match written {
-        Ok(true) => frame.success(transform, None, since),
-        Ok(false) | Err(_) => frame.fail(CaptureFailureReason::BufferConstraints),
+    written.unwrap_or(false)
+}
+
+fn deliver(frame: Frame, image: &Image, transform: Transform, since: std::time::Duration) {
+    if write_into(&frame.buffer(), image) {
+        frame.success(transform, None, since);
+    } else {
+        frame.fail(CaptureFailureReason::BufferConstraints);
     }
 }
 
