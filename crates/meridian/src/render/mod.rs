@@ -12,6 +12,7 @@ use smithay::{
         element::{
             AsRenderElements, Element, Kind,
             memory::MemoryRenderBufferRenderElement,
+            solid::SolidColorRenderElement,
             surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             texture::TextureRenderElement,
             utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
@@ -33,6 +34,7 @@ use self::{
 use crate::{
     animation::Pose,
     layers::BELOW,
+    lock::Locked,
     settings::Look,
     shell::output_area,
     state::{Closing, DragIcon, Shell},
@@ -54,6 +56,7 @@ smithay::backend::renderer::element::render_elements! {
     Buffer = MemoryRenderBufferRenderElement<GlesRenderer>,
     Texture = TextureRenderElement<GlesTexture>,
     Shape = RoundedRect,
+    Solid = SolidColorRenderElement,
 }
 
 /// What drawing windows takes besides the renderer.
@@ -115,6 +118,10 @@ pub fn output_elements(
         now,
         elements: Vec::new(),
     };
+    if let Some(locked) = &shell.locked {
+        painter.lock(output, locked);
+        return painter.elements;
+    }
     if let Some(icon) = &shell.drag_icon {
         painter.drag_icon(icon, shell.pointer);
     }
@@ -353,6 +360,39 @@ impl Painter<'_> {
                 }));
             }
         }
+    }
+
+    fn lock(&mut self, output: &Output, locked: &Locked) {
+        let size = output_area(output)
+            .size
+            .to_physical_precise_round(self.place.scale);
+        if let Some(surface) = locked.surface_on(output) {
+            let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                render_elements_from_surface_tree(
+                    self.renderer,
+                    surface,
+                    Point::default(),
+                    self.place.scale,
+                    1.0,
+                    Kind::Unspecified,
+                );
+            self.elements.extend(surfaces.into_iter().map(|element| {
+                OutputElement::Surface(posed(
+                    element,
+                    Point::default(),
+                    Scale::from(1.0),
+                    Point::default(),
+                ))
+            }));
+        }
+        self.elements
+            .push(OutputElement::Solid(SolidColorRenderElement::new(
+                locked.cover.clone(),
+                Rectangle::from_size(size),
+                usize::from(locked.abandoned()),
+                locked.cover_color(),
+                Kind::Unspecified,
+            )));
     }
 
     fn drag_icon(&mut self, icon: &DragIcon, pointer: Point<f64, Logical>) {

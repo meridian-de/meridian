@@ -199,6 +199,8 @@ impl State {
                 self.backend.capture(&output, Capture { region, done });
                 None
             }
+            // Nothing of a window leaves the session while it is locked.
+            Some(Target::Window(_)) if self.locked() => Some((session, frame)),
             Some(Target::Window(id)) => {
                 let Some(window) = self.shell.window(id).filter(|window| window.mapped) else {
                     frame.fail(CaptureFailureReason::Stopped);

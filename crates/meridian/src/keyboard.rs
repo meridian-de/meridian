@@ -78,6 +78,8 @@ impl State {
             && modified.contains(&Keysym::BackSpace)
         {
             Some(Taken::Quit)
+        } else if self.locked() {
+            None
         } else {
             // Shift turns Tab into ISO_Left_Tab, so a shortcut naming Shift
             // and Tab is found on the unshifted level. Shortcuts name Latin

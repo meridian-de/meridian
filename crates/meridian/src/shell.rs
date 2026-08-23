@@ -247,6 +247,14 @@ impl State {
     }
 
     pub(crate) fn update_keyboard_focus(&mut self) {
+        if self.locked() {
+            let target = self.lock_focus();
+            let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+            if keyboard.current_focus() != target {
+                keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
+            }
+            return;
+        }
         let pressed = self.layer_focus.clone().filter(|layer| {
             layer.alive()
                 && layers::has_buffer(layer.wl_surface())

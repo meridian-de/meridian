@@ -34,6 +34,7 @@ use smithay::{
         output::OutputManagerState,
         security_context::{SecurityContext, SecurityContextState},
         selection::data_device::DataDeviceState,
+        session_lock::SessionLockManagerState,
         shell::{
             wlr_layer::WlrLayerShellState,
             xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
@@ -51,6 +52,7 @@ use crate::{
     capture::Captures,
     config::{Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
+    lock::Locked,
     outputs::{Head, management::OutputManagement, power::PowerManagement},
     render::snapshot::Snapshot,
     security::unsandboxed,
@@ -104,6 +106,7 @@ pub struct State {
     pub xdg_activation_state: XdgActivationState,
     pub xdg_foreign_state: XdgForeignState,
     pub layer_shell_state: WlrLayerShellState,
+    pub session_lock_state: SessionLockManagerState,
     /// Every display the backend drives, in the layout or not.
     pub heads: Vec<Head>,
     pub output_management: OutputManagement,
@@ -128,6 +131,8 @@ pub struct Shell {
     pub outputs: Vec<Output>,
     /// Outputs in the layout turned dark.
     pub unlit: Vec<Output>,
+    /// While a locker holds the session, nothing else is shown or reached.
+    pub locked: Option<Locked>,
     /// Where the pointer is, in the layout.
     pub pointer: Point<f64, Logical>,
     /// What a client drags, drawn at the pointer.
@@ -276,6 +281,7 @@ impl State {
             xdg_activation_state: XdgActivationState::new::<Self>(&dh),
             xdg_foreign_state: XdgForeignState::new::<Self>(&dh),
             layer_shell_state: WlrLayerShellState::new_with_filter::<Self, _>(&dh, unsandboxed),
+            session_lock_state: SessionLockManagerState::new::<Self, _>(&dh, unsandboxed),
             heads: Vec::new(),
             output_management: OutputManagement::new(&dh),
             power: PowerManagement::new(&dh),
@@ -395,6 +401,7 @@ impl State {
         let changed = self.backend.render(&mut self.shell, now);
         self.captures_changed();
         self.outputs_drawn(&changed);
+        self.lock_drawn();
         self.shell.finish_animations(now);
         let time = self.started.elapsed();
         for output in &self.shell.outputs {
@@ -410,14 +417,16 @@ impl State {
                     Some(output.clone())
                 });
             }
-            if let Some(icon) = &self.shell.drag_icon {
-                send_frames_surface_tree(
-                    &icon.surface,
-                    output,
-                    time,
-                    Some(Duration::ZERO),
-                    |_, _| Some(output.clone()),
-                );
+            let lock = self
+                .shell
+                .locked
+                .as_ref()
+                .and_then(|locked| locked.surface_on(output));
+            let icon = self.shell.drag_icon.as_ref().map(|icon| &icon.surface);
+            for surface in lock.into_iter().chain(icon) {
+                send_frames_surface_tree(surface, output, time, Some(Duration::ZERO), |_, _| {
+                    Some(output.clone())
+                });
             }
         }
         self.popups.cleanup();

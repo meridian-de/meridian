@@ -1,0 +1,234 @@
+mod support;
+
+use meridian::{
+    config::BackendKind,
+    control::{Image, Shot, WindowInfo},
+};
+use smithay::utils::Size;
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::Layer,
+    zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity},
+};
+
+use support::{
+    BACKGROUND, Heard, Session, Solid, close_to,
+    locker::{Locker, Locking},
+    solid::{Layered, Running},
+    wait_until,
+};
+
+const AMBER: u32 = 0xC01C28;
+const BLUE: u32 = 0x3584E4;
+const ABANDONED: [u8; 3] = [115, 18, 23];
+
+fn rgb(color: u32) -> [u8; 3] {
+    let [_, red, green, blue] = color.to_be_bytes();
+    [red, green, blue]
+}
+
+fn covered(image: &Image, color: [u8; 3]) -> bool {
+    let (width, height) = (
+        image.width.cast_signed() - 1,
+        image.height.cast_signed() - 1,
+    );
+    [(0, 0), (width / 2, height / 2), (width, height)]
+        .into_iter()
+        .all(|(x, y)| close_to(image.pixel(x, y), color))
+}
+
+#[track_caller]
+fn wait_shown(session: &Session, color: [u8; 3]) {
+    wait_until(
+        || covered(&session.screenshot(), color),
+        &format!("the screen showing {color:?}"),
+    );
+}
+
+fn victim(session: &Session) -> (Running, WindowInfo) {
+    let (client, window) = session.open_window(Solid::new("victim", 0x00AA00).with_input());
+    session.move_window(window.id, 100, 100);
+    session.settle();
+    session.type_text("a");
+    client
+        .heard()
+        .wait_for("a", |heard| *heard == Heard::Text("a".to_owned()));
+    (client, session.window(window.id))
+}
+
+#[test]
+fn a_lock_takes_the_screen_and_every_input() {
+    let session = Session::start();
+    let (client, window) = victim(&session);
+    let inside = (window.x + 20, window.y + window.height - 20);
+    let before = session.screenshot().pixel(inside.0, inside.1);
+
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    wait_shown(&session, rgb(AMBER));
+
+    let mark = client.heard().mark();
+    session.type_text("x");
+    session.click(window.x + 50, window.y + 80);
+    session.focus(window.id);
+    session.chord(&["Super_L", "Up"]);
+    session.settle();
+    locker
+        .heard()
+        .wait_for("a key", |heard| matches!(heard, Locking::Key(_)));
+    locker
+        .heard()
+        .wait_for("a button", |heard| *heard == Locking::Button);
+    let reached: Vec<Heard> = client.heard().heard().split_off(mark);
+    assert!(
+        reached
+            .iter()
+            .all(|heard| matches!(heard, Heard::Focus(false) | Heard::Modifiers { .. })),
+        "{reached:?}"
+    );
+    assert!(!session.window(window.id).maximized);
+
+    locker.unlock();
+    wait_until(
+        || {
+            let shot = session.screenshot();
+            close_to(shot.pixel(0, 0), BACKGROUND) && shot.pixel(inside.0, inside.1) == before
+        },
+        "the desktop back",
+    );
+    session.type_text("d");
+    client
+        .heard()
+        .wait_for("d", |heard| *heard == Heard::Text("d".to_owned()));
+}
+
+#[test]
+fn a_second_lock_is_refused() {
+    let session = Session::start();
+    let first = Locker::lock(session.connect(), AMBER);
+    first.wait_locked();
+    let second = Locker::lock(session.connect(), BLUE);
+    second
+        .heard()
+        .wait_for("the lock refused", |heard| *heard == Locking::Finished);
+    wait_shown(&session, rgb(AMBER));
+}
+
+#[test]
+fn a_dead_locker_leaves_the_session_locked_until_another_unlocks() {
+    let session = Session::start();
+    let (client, _window) = victim(&session);
+    let first = Locker::lock(session.connect(), AMBER);
+    first.wait_locked();
+    first.kill();
+    wait_shown(&session, ABANDONED);
+    session.type_text("q");
+    session.settle();
+    assert_eq!(client.heard().typed(), "a");
+
+    let rescue = Locker::lock(session.connect(), BLUE);
+    rescue.wait_locked();
+    wait_shown(&session, rgb(BLUE));
+    rescue.unlock();
+    session.type_text("e");
+    client
+        .heard()
+        .wait_for("e", |heard| *heard == Heard::Text("e".to_owned()));
+    assert_eq!(client.heard().typed(), "ae");
+}
+
+#[test]
+fn dropping_the_lock_without_unlocking_keeps_it() {
+    let session = Session::start();
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    locker.destroy();
+    wait_shown(&session, ABANDONED);
+}
+
+#[test]
+fn a_lock_holds_the_keyboard_against_an_exclusive_layer() {
+    let session = Session::start();
+    let layer = session.open(
+        Solid::new("layer", 0x3060C0)
+            .size(300, 40)
+            .layered(Layered {
+                layer: Layer::Top,
+                anchor: Anchor::Top,
+                keyboard: KeyboardInteractivity::Exclusive,
+                ..Layered::default()
+            }),
+    );
+    layer
+        .heard()
+        .wait_for("the layer drawn", |heard| *heard == Heard::Drawn);
+    session.settle();
+    session.type_text("a");
+    layer
+        .heard()
+        .wait_for("a", |heard| *heard == Heard::Text("a".to_owned()));
+
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    locker
+        .heard()
+        .wait_for("the lock drawn", |heard| *heard == Locking::Drawn);
+    session.settle();
+    session.type_text("b");
+    locker
+        .heard()
+        .wait_for("a key", |heard| matches!(heard, Locking::Key(_)));
+    assert_eq!(layer.heard().typed(), "a");
+
+    locker.unlock();
+    session.settle();
+    session.type_text("c");
+    layer
+        .heard()
+        .wait_for("c", |heard| *heard == Heard::Text("c".to_owned()));
+    assert_eq!(layer.heard().typed(), "ac");
+}
+
+#[test]
+fn a_lock_covers_every_output() {
+    let session = Session::configured(|config| {
+        config.backend = BackendKind::Headless { outputs: 2 };
+        config.output_size = Some(Size::from((640, 480)));
+    });
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    for output in session.outputs() {
+        wait_until(
+            || covered(&session.shot(Shot::Output(output.name.clone())), rgb(AMBER)),
+            &format!("{} covered", output.name),
+        );
+    }
+}
+
+#[test]
+fn a_window_is_not_captured_while_the_session_is_locked() {
+    let session = Session::start();
+    let (_client, window) = victim(&session);
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    let capture = support::capture::Capture::new(
+        session.connect(),
+        &support::capture::Source::Window("victim"),
+    );
+    let shot = capture.shoot();
+    session.focus(window.id);
+    session.settle();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        !capture
+            .heard()
+            .heard()
+            .contains(&support::capture::Captured::Ready(shot.id()))
+    );
+    locker.unlock();
+    session.focus(window.id);
+    capture
+        .heard()
+        .wait_for("the frame after the unlock", |heard| {
+            *heard == support::capture::Captured::Ready(shot.id())
+        });
+}

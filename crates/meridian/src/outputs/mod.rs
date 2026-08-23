@@ -269,6 +269,7 @@ impl State {
         for output in self.shell.outputs.clone() {
             layer_map_for_output(&output).arrange();
         }
+        self.fit_lock();
         let Some(first) = self.shell.outputs.first().cloned() else {
             return;
         };

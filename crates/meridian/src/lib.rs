@@ -10,6 +10,7 @@ mod handlers;
 mod instance;
 mod keyboard;
 mod layers;
+mod lock;
 mod outputs;
 mod pointer;
 mod render;

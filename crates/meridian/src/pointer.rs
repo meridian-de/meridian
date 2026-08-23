@@ -29,6 +29,11 @@ impl State {
     pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
         self.wake_outputs();
         self.shell.pointer = location;
+        self.repoint(time);
+    }
+
+    pub(crate) fn repoint(&mut self, time: InputTime) {
+        let location = self.shell.pointer;
         let focus = self.surface_under(location);
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         pointer.motion(
@@ -87,6 +92,9 @@ impl State {
     }
 
     fn surface_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
+        if self.locked() {
+            return self.lock_surface_under(point);
+        }
         if let Some((_, hit)) = self.layer_above(point) {
             return Some(hit);
         }
@@ -98,6 +106,10 @@ impl State {
 
     fn press(&mut self, button: u32, serial: Serial) -> bool {
         let point = self.shell.pointer;
+        if self.locked() {
+            self.press_lock(point);
+            return false;
+        }
         if let Some((layer, _)) = self.layer_above(point) {
             self.press_layer(&layer);
             return false;
