@@ -1,0 +1,131 @@
+mod support;
+
+use std::{thread, time::Duration};
+
+use meridian::control::{KeyAction, PointerAction, Request, Switch, WindowInfo};
+use wayland_client::Proxy;
+
+use support::{
+    Heard, Session, Solid,
+    heard::Running,
+    idle::{Idleness, watch},
+    locker::Locker,
+    solid,
+};
+
+const TIMEOUT_MS: u32 = 300;
+/// Longer than the timeout by enough that idle would have come.
+const QUIET: Duration = Duration::from_millis(900);
+
+fn watching(session: &Session, input_only: bool) -> Running<Idleness> {
+    watch(session.connect(), TIMEOUT_MS, input_only)
+}
+
+fn idled(watcher: &Running<Idleness>) -> bool {
+    watcher.heard().heard().contains(&Idleness::Idled)
+}
+
+fn inhibitor(session: &Session) -> (solid::Running, WindowInfo) {
+    let (client, window) = session.open_window(Solid::new("inhibitor", 0x3584E4).inhibiting_idle());
+    client.heard().wait_for("idle held off", |heard| {
+        matches!(heard, Heard::HoldingIdle(_))
+    });
+    session.settle();
+    (client, window)
+}
+
+#[test]
+fn idle_comes_and_input_ends_it() {
+    let session = Session::start();
+    let watcher = watching(&session, false);
+    watcher
+        .heard()
+        .wait_for("idle", |heard| *heard == Idleness::Idled);
+
+    let mark = watcher.heard().mark();
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: 100.0,
+        y: 100.0,
+    }));
+    watcher
+        .heard()
+        .wait_since(mark, "the pointer ending idle", |heard| {
+            *heard == Idleness::Resumed
+        });
+    watcher
+        .heard()
+        .wait_since(mark, "idle again", |heard| *heard == Idleness::Idled);
+
+    let mark = watcher.heard().mark();
+    session.key("a", KeyAction::Tap);
+    watcher
+        .heard()
+        .wait_since(mark, "a key ending idle", |heard| {
+            *heard == Idleness::Resumed
+        });
+}
+
+#[test]
+fn a_shown_inhibitor_holds_idle_off() {
+    let session = Session::start();
+    let (_client, window) = inhibitor(&session);
+    let watcher = watching(&session, false);
+    thread::sleep(QUIET);
+    assert!(!idled(&watcher));
+
+    session.minimize(window.id, Switch::On);
+    watcher
+        .heard()
+        .wait_for("idle once minimized", |heard| *heard == Idleness::Idled);
+}
+
+#[test]
+fn an_inhibitor_behind_the_lock_does_not_count() {
+    let session = Session::start();
+    let (_client, _window) = inhibitor(&session);
+    let watcher = watching(&session, false);
+    thread::sleep(QUIET);
+    assert!(!idled(&watcher));
+
+    let locker = Locker::lock(session.connect(), 0xC01C28);
+    locker.wait_locked();
+    watcher
+        .heard()
+        .wait_for("idle once locked", |heard| *heard == Idleness::Idled);
+}
+
+#[test]
+fn input_idle_ignores_inhibitors() {
+    let session = Session::start();
+    let (_client, _window) = inhibitor(&session);
+    let watcher = watching(&session, true);
+    watcher
+        .heard()
+        .wait_for("idle", |heard| *heard == Idleness::Idled);
+}
+
+#[test]
+fn letting_go_of_the_inhibitor_lets_idle_come() {
+    let session = Session::start();
+    let (client, _window) = inhibitor(&session);
+    let watcher = watching(&session, false);
+    thread::sleep(QUIET);
+    assert!(!idled(&watcher));
+
+    let Heard::HoldingIdle(inhibitor) = client.heard().wait_for("the inhibitor", |heard| {
+        matches!(heard, Heard::HoldingIdle(_))
+    }) else {
+        unreachable!()
+    };
+    inhibitor.destroy();
+    let backend = inhibitor
+        .backend()
+        .upgrade()
+        .expect("the client is connected");
+    wayland_client::Connection::from_backend(backend)
+        .flush()
+        .expect("the inhibitor let go of");
+    watcher
+        .heard()
+        .wait_for("idle once let go of", |heard| *heard == Idleness::Idled);
+}

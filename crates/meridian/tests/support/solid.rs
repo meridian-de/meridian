@@ -21,6 +21,9 @@ use wayland_client::{
         wl_shm_pool, wl_surface,
     },
 };
+use wayland_protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
+};
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
     zwp_keyboard_shortcuts_inhibit_manager_v1, zwp_keyboard_shortcuts_inhibitor_v1,
 };
@@ -82,6 +85,8 @@ pub struct Solid {
     pub input: bool,
     /// Asks to have every key to itself while it has the keyboard.
     pub inhibit_shortcuts: bool,
+    /// Holds idle off while it is shown.
+    pub inhibit_idle: bool,
     /// Creates a layer surface instead of an xdg toplevel window.
     pub layered: Option<Layered>,
     /// Asks to be shown as soon as it is drawn.
@@ -127,6 +132,7 @@ impl Solid {
             min_size: None,
             input: false,
             inhibit_shortcuts: false,
+            inhibit_idle: false,
             layered: None,
             tearing: false,
         }
@@ -177,6 +183,12 @@ impl Solid {
     pub fn inhibiting_shortcuts(mut self) -> Self {
         self.input = true;
         self.inhibit_shortcuts = true;
+        self
+    }
+
+    pub fn inhibiting_idle(mut self) -> Self {
+        self.input = true;
+        self.inhibit_idle = true;
         self
     }
 
@@ -268,6 +280,7 @@ struct Client {
     dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     inhibitors:
         Option<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1>,
+    idle_inhibitors: Option<zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1>,
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -294,6 +307,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         tearing: globals.bind(&handle, 1..=1, ()).ok(),
         dialogs: globals.bind(&handle, 1..=1, ()).ok(),
         inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
+        idle_inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         seat: heard
             .is_some()
             .then(|| globals.bind(&handle, 1..=9, ()).expect("wl_seat")),
@@ -370,6 +384,14 @@ impl Client {
             && let (Some(inhibitors), Some(seat)) = (&self.inhibitors, &self.seat)
         {
             inhibitors.inhibit_shortcuts(&surface, seat, handle, ());
+        }
+        if self.options.inhibit_idle && !child {
+            let inhibitors = self
+                .idle_inhibitors
+                .as_ref()
+                .expect("zwp_idle_inhibit_manager_v1");
+            let inhibitor = inhibitors.create_inhibitor(&surface, handle, ());
+            self.hear(Heard::HoldingIdle(inhibitor));
         }
         surface.commit();
         self.hear(Heard::Opened {
@@ -871,6 +893,8 @@ ignore_events!(
     xdg_wm_dialog_v1::XdgWmDialogV1,
     xdg_dialog_v1::XdgDialogV1,
     zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
+    zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
+    zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
 );

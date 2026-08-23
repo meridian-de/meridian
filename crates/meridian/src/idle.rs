@@ -1,0 +1,228 @@
+//! ext-idle-notify: clients told when the seat has gone unused for as long
+//! as they asked, and when it is used again. A surface on screen holding
+//! idle off over idle-inhibit keeps it from coming, unless a client asked
+//! about input alone.
+
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+use smithay::{
+    desktop::{WindowSurfaceType, find_popup_root_surface, layer_map_for_output},
+    reexports::{
+        wayland_protocols::ext::idle_notify::v1::server::{
+            ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+            ext_idle_notifier_v1::{self, ExtIdleNotifierV1},
+        },
+        wayland_server::{
+            Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+            protocol::wl_surface::WlSurface,
+        },
+    },
+    wayland::{
+        Dispatch2, GlobalDispatch2,
+        compositor::get_parent,
+        idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState},
+    },
+};
+
+use crate::{layers::has_buffer, security::unsandboxed, state::State, window::Window};
+
+const VERSION: u32 = 2;
+
+#[derive(Debug)]
+pub struct Idle {
+    notifications: Vec<ExtIdleNotificationV1>,
+    inhibitors: Vec<WlSurface>,
+    used: Instant,
+    held: Option<Instant>,
+    _inhibit_state: IdleInhibitManagerState,
+}
+
+impl Idle {
+    pub fn new(display: &DisplayHandle) -> Self {
+        display.create_global::<State, ExtIdleNotifierV1, _>(VERSION, NotifierGlobal);
+        Self {
+            notifications: Vec::new(),
+            inhibitors: Vec::new(),
+            used: Instant::now(),
+            held: None,
+            _inhibit_state: IdleInhibitManagerState::new::<State>(display),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Watch {
+    timeout: Duration,
+    input_only: bool,
+    asked: Instant,
+    idle: AtomicBool,
+}
+
+impl State {
+    pub(crate) fn seat_used(&mut self) {
+        self.wake_outputs();
+        self.idle.used = Instant::now();
+        self.tell_idle();
+    }
+
+    pub(crate) fn tell_idle(&mut self) {
+        let now = Instant::now();
+        self.idle.inhibitors.retain(Resource::is_alive);
+        if self
+            .idle
+            .inhibitors
+            .iter()
+            .any(|surface| self.on_screen(surface))
+        {
+            self.idle.held = Some(now);
+        }
+        let Idle { used, held, .. } = self.idle;
+        for notification in &self.idle.notifications {
+            let Some(watch) = notification.data::<Watch>() else {
+                continue;
+            };
+            let since = match held {
+                Some(held) if !watch.input_only => used.max(held),
+                _ => used,
+            }
+            .max(watch.asked);
+            let idle = now.duration_since(since) >= watch.timeout;
+            if watch.idle.swap(idle, Ordering::Relaxed) != idle {
+                if idle {
+                    notification.idled();
+                } else {
+                    notification.resumed();
+                }
+            }
+        }
+    }
+
+    fn on_screen(&self, surface: &WlSurface) -> bool {
+        let mut root = surface.clone();
+        loop {
+            while let Some(parent) = get_parent(&root) {
+                root = parent;
+            }
+            // A popup is as shown as what it hangs off.
+            match self.popups.find_popup(&root) {
+                Some(popup) => match find_popup_root_surface(&popup) {
+                    Ok(parent) => root = parent,
+                    Err(_) => return false,
+                },
+                None => break,
+            }
+        }
+        if let Some(locked) = &self.shell.locked {
+            return self
+                .shell
+                .outputs
+                .iter()
+                .any(|output| locked.surface_on(output) == Some(&root));
+        }
+        self.shell
+            .window_by_surface(&root)
+            .is_some_and(Window::shown)
+            || self.shell.outputs.iter().any(|output| {
+                layer_map_for_output(output)
+                    .layer_for_surface(&root, WindowSurfaceType::TOPLEVEL)
+                    .is_some_and(|layer| has_buffer(layer.wl_surface()))
+            })
+    }
+}
+
+impl IdleInhibitHandler for State {
+    fn inhibit(&mut self, surface: WlSurface) {
+        self.idle.inhibitors.push(surface);
+        self.tell_idle();
+    }
+
+    fn uninhibit(&mut self, surface: WlSurface) {
+        if let Some(index) = self
+            .idle
+            .inhibitors
+            .iter()
+            .position(|held| *held == surface)
+        {
+            self.idle.inhibitors.remove(index);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct NotifierGlobal;
+
+impl GlobalDispatch2<ExtIdleNotifierV1, State> for NotifierGlobal {
+    fn bind(
+        &self,
+        _state: &mut State,
+        _display: &DisplayHandle,
+        _client: &Client,
+        resource: New<ExtIdleNotifierV1>,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        data_init.init(resource, Notifier);
+    }
+
+    fn can_view(&self, client: &Client) -> bool {
+        unsandboxed(client)
+    }
+}
+
+#[derive(Debug)]
+struct Notifier;
+
+impl Dispatch2<ExtIdleNotifierV1, State> for Notifier {
+    fn request(
+        &self,
+        state: &mut State,
+        _client: &Client,
+        _resource: &ExtIdleNotifierV1,
+        request: ext_idle_notifier_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        let (id, timeout, input_only) = match request {
+            ext_idle_notifier_v1::Request::GetIdleNotification { id, timeout, .. } => {
+                (id, timeout, false)
+            }
+            ext_idle_notifier_v1::Request::GetInputIdleNotification { id, timeout, .. } => {
+                (id, timeout, true)
+            }
+            _ => return,
+        };
+        let notification = data_init.init(
+            id,
+            Watch {
+                timeout: Duration::from_millis(timeout.into()),
+                input_only,
+                asked: Instant::now(),
+                idle: AtomicBool::new(false),
+            },
+        );
+        state.idle.notifications.push(notification);
+        state.tell_idle();
+    }
+}
+
+impl Dispatch2<ExtIdleNotificationV1, State> for Watch {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &ExtIdleNotificationV1,
+        _request: ext_idle_notification_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+    }
+
+    fn destroyed(&self, state: &mut State, _client: ClientId, resource: &ExtIdleNotificationV1) {
+        state
+            .idle
+            .notifications
+            .retain(|notification| notification != resource);
+    }
+}

@@ -52,6 +52,7 @@ use crate::{
     capture::Captures,
     config::{Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
+    idle::Idle,
     lock::Locked,
     outputs::{Head, management::OutputManagement, power::PowerManagement},
     render::snapshot::Snapshot,
@@ -111,6 +112,7 @@ pub struct State {
     pub heads: Vec<Head>,
     pub output_management: OutputManagement,
     pub power: PowerManagement,
+    pub idle: Idle,
     pub captures: Captures,
     pub toplevels: Toplevels,
     pub popups: PopupManager,
@@ -285,6 +287,7 @@ impl State {
             heads: Vec::new(),
             output_management: OutputManagement::new(&dh),
             power: PowerManagement::new(&dh),
+            idle: Idle::new(&dh),
             captures: Captures::new(&dh),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
@@ -402,6 +405,7 @@ impl State {
         self.captures_changed();
         self.outputs_drawn(&changed);
         self.lock_drawn();
+        self.tell_idle();
         self.shell.finish_animations(now);
         let time = self.started.elapsed();
         for output in &self.shell.outputs {

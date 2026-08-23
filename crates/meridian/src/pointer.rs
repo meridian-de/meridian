@@ -27,7 +27,7 @@ const UNFILL_DISTANCE: f64 = 8.0;
 
 impl State {
     pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
-        self.wake_outputs();
+        self.seat_used();
         self.shell.pointer = location;
         self.repoint(time);
     }
@@ -49,7 +49,7 @@ impl State {
     }
 
     pub(crate) fn pointer_button(&mut self, button: u32, state: ButtonState, time: InputTime) {
-        self.wake_outputs();
+        self.seat_used();
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let serial = SERIAL_COUNTER.next_serial();
         let event = ButtonEvent {
@@ -85,7 +85,7 @@ impl State {
     }
 
     pub(crate) fn pointer_scrolled(&mut self, frame: AxisFrame) {
-        self.wake_outputs();
+        self.seat_used();
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         pointer.axis(self, frame);
         pointer.frame(self);

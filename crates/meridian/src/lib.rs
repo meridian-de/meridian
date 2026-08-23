@@ -7,6 +7,7 @@ pub mod config;
 pub mod control;
 mod grabs;
 mod handlers;
+mod idle;
 mod instance;
 mod keyboard;
 mod layers;

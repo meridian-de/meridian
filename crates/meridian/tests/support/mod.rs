@@ -7,6 +7,7 @@ pub mod displays;
 pub mod dnd;
 pub mod handoff;
 pub mod heard;
+pub mod idle;
 pub mod locker;
 pub mod sandbox;
 pub mod screencopy;

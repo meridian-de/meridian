@@ -29,7 +29,7 @@ enum Taken {
 
 impl State {
     pub(crate) fn key(&mut self, code: Keycode, state: KeyState, time: InputTime) {
-        self.wake_outputs();
+        self.seat_used();
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         let serial = SERIAL_COUNTER.next_serial();
         let pressed = state == KeyState::Pressed;

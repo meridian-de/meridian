@@ -12,6 +12,7 @@ use std::{
 };
 
 use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1;
 
@@ -102,6 +103,8 @@ pub enum Heard {
     Pressed {
         serial: u32,
     },
+    /// It holds idle off, until the test lets go of this.
+    HoldingIdle(ZwpIdleInhibitorV1),
 }
 
 /// What a surface is to the compositor.
