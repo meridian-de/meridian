@@ -33,7 +33,10 @@ use smithay::{
         keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
         security_context::{SecurityContext, SecurityContextState},
-        selection::data_device::DataDeviceState,
+        selection::{
+            data_device::DataDeviceState, ext_data_control::DataControlState,
+            primary_selection::PrimarySelectionState,
+        },
         session_lock::SessionLockManagerState,
         shell::{
             wlr_layer::WlrLayerShellState,
@@ -104,6 +107,10 @@ pub struct State {
     pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
     pub _security_context_state: SecurityContextState,
     pub data_device_state: DataDeviceState,
+    pub primary_selection_state: PrimarySelectionState,
+    /// Reads and sets the clipboard without a focused surface, as the
+    /// portal does.
+    pub data_control_state: DataControlState,
     pub xdg_activation_state: XdgActivationState,
     pub xdg_foreign_state: XdgForeignState,
     pub layer_shell_state: WlrLayerShellState,
@@ -271,6 +278,7 @@ impl State {
             })
             .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
 
+        let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         let mut state = Self {
             compositor_state: CompositorState::new::<Self>(&dh),
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
@@ -279,6 +287,12 @@ impl State {
             shm_state: ShmState::new::<Self>(&dh, Vec::new()),
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             data_device_state: DataDeviceState::new::<Self>(&dh),
+            data_control_state: DataControlState::new::<Self, _>(
+                &dh,
+                Some(&primary_selection_state),
+                unsandboxed,
+            ),
+            primary_selection_state,
             toplevels: Toplevels::new(&dh),
             xdg_activation_state: XdgActivationState::new::<Self>(&dh),
             xdg_foreign_state: XdgForeignState::new::<Self>(&dh),

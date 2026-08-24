@@ -3,6 +3,7 @@
 #![allow(dead_code, unused_imports)]
 
 pub mod capture;
+pub mod clipboard;
 pub mod displays;
 pub mod dnd;
 pub mod handoff;

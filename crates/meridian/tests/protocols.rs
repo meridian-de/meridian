@@ -29,6 +29,7 @@ const PRIVILEGED: &[&str] = &[
     "zwlr_screencopy_manager_v1",
     "ext_session_lock_manager_v1",
     "ext_idle_notifier_v1",
+    "ext_data_control_manager_v1",
 ];
 
 #[test]
