@@ -44,6 +44,7 @@ use smithay::{
         },
         shm::ShmState,
         socket::ListeningSocketSource,
+        virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
     },
@@ -106,6 +107,7 @@ pub struct State {
     pub seat_state: SeatState<State>,
     pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
     pub _security_context_state: SecurityContextState,
+    pub _virtual_keyboard_state: VirtualKeyboardManagerState,
     pub data_device_state: DataDeviceState,
     pub primary_selection_state: PrimarySelectionState,
     /// Reads and sets the clipboard without a focused surface, as the
@@ -305,6 +307,7 @@ impl State {
             captures: Captures::new(&dh),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
+            _virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
             seat_state,
             seat,
@@ -332,6 +335,7 @@ impl State {
 
         state.load_wallpaper();
         crate::tearing::create_global(&state.display);
+        crate::virtual_pointer::create_global(&state.display);
         let crate::config::BackendKind::Headless { outputs } = config.backend;
         for _ in 0..outputs {
             state.add_output(config.output_size)?;

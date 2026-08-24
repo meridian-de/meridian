@@ -1,0 +1,83 @@
+mod support;
+
+use meridian::control::WindowInfo;
+
+use support::{
+    Heard, Session, Solid,
+    idle::{Idleness, watch},
+    solid::Running,
+    virtual_input::{Devices, EXTENT},
+};
+
+const BTN_LEFT: u32 = 0x110;
+const KEY_A: u32 = 30;
+
+fn two_windows(session: &Session) -> [(Running, WindowInfo); 2] {
+    [("left", 0xCC0000, 60), ("right", 0x3584E4, 520)].map(|(app_id, color, x)| {
+        let (client, window) = session.open_window(Solid::new(app_id, color).with_input());
+        session.move_window(window.id, x, 100);
+        session.settle();
+        (client, session.window(window.id))
+    })
+}
+
+fn inside(session: &Session, window: &WindowInfo) -> (u32, u32) {
+    let (width, height) = session.size;
+    let (x, y) = (window.x + 50, window.y + 100);
+    let scaled = |at: i32, length: i32| (at.unsigned_abs() * EXTENT) / length.unsigned_abs();
+    (scaled(x, width), scaled(y, height))
+}
+
+#[test]
+fn a_virtual_pointer_clicks_a_window_into_focus() {
+    let session = Session::start();
+    let [(left, left_window), _right] = two_windows(&session);
+    let mut devices = Devices::new(session.connect());
+    let (x, y) = inside(&session, &left_window);
+    devices.move_to(x, y);
+    devices.click(BTN_LEFT);
+    left.heard()
+        .wait_for("the click", |heard| matches!(heard, Heard::Pressed { .. }));
+    session.settle();
+    assert!(session.window(left_window.id).focused);
+}
+
+#[test]
+fn a_virtual_pointer_moves_by_what_it_is_told() {
+    let session = Session::start();
+    let [(left, left_window), _right] = two_windows(&session);
+    let mut devices = Devices::new(session.connect());
+    devices.move_to(0, 0);
+    devices.move_by(
+        f64::from(left_window.x + 50),
+        f64::from(left_window.y + 100),
+    );
+    devices.click(BTN_LEFT);
+    left.heard()
+        .wait_for("the click", |heard| matches!(heard, Heard::Pressed { .. }));
+}
+
+#[test]
+fn a_virtual_keyboard_types_into_the_focused_window() {
+    let session = Session::start();
+    let [_left, (right, _)] = two_windows(&session);
+    let mut devices = Devices::new(session.connect());
+    devices.tap(KEY_A);
+    right
+        .heard()
+        .wait_for("a", |heard| *heard == Heard::Text("a".to_owned()));
+}
+
+#[test]
+fn a_virtual_pointer_ends_idle() {
+    let session = Session::start();
+    let watcher = watch(session.connect(), 200, false);
+    watcher
+        .heard()
+        .wait_for("idle", |heard| *heard == Idleness::Idled);
+    let mut devices = Devices::new(session.connect());
+    devices.move_by(10.0, 10.0);
+    watcher
+        .heard()
+        .wait_for("idle ended", |heard| *heard == Idleness::Resumed);
+}

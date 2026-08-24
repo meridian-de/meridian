@@ -23,6 +23,7 @@ mod state;
 mod tearing;
 mod titlebar;
 mod toplevels;
+mod virtual_pointer;
 mod wallpaper;
 mod window;
 
