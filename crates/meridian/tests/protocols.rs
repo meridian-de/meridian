@@ -32,6 +32,7 @@ const PRIVILEGED: &[&str] = &[
     "ext_data_control_manager_v1",
     "zwp_virtual_keyboard_manager_v1",
     "zwlr_virtual_pointer_manager_v1",
+    "meridian_eis_v1",
 ];
 
 #[test]

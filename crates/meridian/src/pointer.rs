@@ -32,6 +32,20 @@ impl State {
         self.repoint(time);
     }
 
+    pub(crate) fn pointer_moved_by(&mut self, delta: Point<f64, Logical>, time: InputTime) {
+        let bounds = self.layout_bounds().to_f64();
+        let moved = self.shell.pointer + delta;
+        let kept = Point::from((
+            moved
+                .x
+                .clamp(bounds.loc.x, bounds.loc.x + bounds.size.w - 1.0),
+            moved
+                .y
+                .clamp(bounds.loc.y, bounds.loc.y + bounds.size.h - 1.0),
+        ));
+        self.pointer_moved(kept, time);
+    }
+
     pub(crate) fn repoint(&mut self, time: InputTime) {
         let location = self.shell.pointer;
         let focus = self.surface_under(location);

@@ -115,17 +115,7 @@ impl Dispatch2<ZwlrVirtualPointerV1, State> for VirtualPointer {
         use zwlr_virtual_pointer_v1::Request;
         match request {
             Request::Motion { time, dx, dy } => {
-                let bounds = state.layout_bounds().to_f64();
-                let moved = state.shell.pointer + Point::from((dx, dy));
-                let clamped = Point::from((
-                    moved
-                        .x
-                        .clamp(bounds.loc.x, bounds.loc.x + bounds.size.w - 1.0),
-                    moved
-                        .y
-                        .clamp(bounds.loc.y, bounds.loc.y + bounds.size.h - 1.0),
-                ));
-                state.pointer_moved(clamped, InputTime::from_millis(time));
+                state.pointer_moved_by((dx, dy).into(), InputTime::from_millis(time));
             }
             Request::MotionAbsolute {
                 time,

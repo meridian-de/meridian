@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="meridian_eis_v1">
+  <copyright>
+    Copyright (c) 2026 sachesi
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <interface name="meridian_eis_v1" version="1">
+    <description summary="connections to the compositor's input emulation">
+      Hands out connections to the compositor's EIS implementation, for a
+      client that decides who may emulate input, such as the remote desktop
+      portal. Each session says what its connections may do.
+    </description>
+
+    <enum name="capability" bitfield="true">
+      <entry name="keyboard" value="1"/>
+      <entry name="pointer" value="2"/>
+      <entry name="touchscreen" value="4"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Sessions made from it are left alone.
+      </description>
+    </request>
+
+    <request name="create_session">
+      <arg name="id" type="new_id" interface="meridian_eis_session_v1"/>
+      <arg name="capabilities" type="uint" enum="capability"/>
+    </request>
+  </interface>
+
+  <interface name="meridian_eis_session_v1" version="1">
+    <description summary="what connections to the EIS implementation may do">
+      Absolute pointer positions go to the outputs and toplevels added
+      before a connection, each a region with its mapping ID. With none
+      added, they go to every output.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="end the session">
+        Every connection made from the session is disconnected, and whatever
+        its devices held pressed is released.
+      </description>
+    </request>
+
+    <request name="add_output">
+      <arg name="name" type="string" summary="the output's connector"/>
+      <arg name="mapping_id" type="string"/>
+    </request>
+
+    <request name="add_toplevel">
+      <arg name="identifier" type="string" summary="ext-foreign-toplevel-list identifier"/>
+      <arg name="mapping_id" type="string"/>
+    </request>
+
+    <request name="connect">
+      <description summary="make a connection">
+        Answered with a connection event, the client end of a new EIS
+        connection for a libei sender, or with failed. Answers come in the
+        order of the requests.
+      </description>
+    </request>
+
+    <event name="connection">
+      <arg name="fd" type="fd"/>
+    </event>
+
+    <event name="failed"/>
+  </interface>
+</protocol>

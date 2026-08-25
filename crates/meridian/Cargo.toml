@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1.0.104"
+bitflags = "2.13.2"
 cairo-rs = "0.22.9"
 clap = { version = "4.6.7", features = ["derive"] }
 gdk-pixbuf = "0.22.0"
@@ -16,11 +17,13 @@ glam = "0.33.10"
 glib = "0.22.10"
 pangocairo = "0.22.9"
 png = "0.18.1"
+reis = { version = "0.7.1", features = ["calloop"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+wayland-scanner = "0.31.11"
 
 [dependencies.smithay]
 workspace = true

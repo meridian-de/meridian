@@ -6,6 +6,7 @@ pub mod capture;
 pub mod clipboard;
 pub mod displays;
 pub mod dnd;
+pub mod eis;
 pub mod handoff;
 pub mod heard;
 pub mod idle;

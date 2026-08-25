@@ -56,6 +56,7 @@ use crate::{
     capture::Captures,
     config::{Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
+    eis::Eis,
     idle::Idle,
     lock::Locked,
     outputs::{Head, management::OutputManagement, power::PowerManagement},
@@ -122,6 +123,7 @@ pub struct State {
     pub output_management: OutputManagement,
     pub power: PowerManagement,
     pub idle: Idle,
+    pub eis: Eis,
     pub captures: Captures,
     pub toplevels: Toplevels,
     pub popups: PopupManager,
@@ -304,6 +306,7 @@ impl State {
             output_management: OutputManagement::new(&dh),
             power: PowerManagement::new(&dh),
             idle: Idle::new(&dh),
+            eis: Eis::new(&dh),
             captures: Captures::new(&dh),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
@@ -453,6 +456,7 @@ impl State {
         }
         self.popups.cleanup();
         self.publish_toplevels();
+        self.eis_windows_changed();
         self.resolve_waits();
     }
 

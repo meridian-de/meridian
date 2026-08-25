@@ -39,7 +39,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 
 pub use super::heard::Running;
 use super::{
-    heard::{Heard, Shell},
+    heard::{Heard, Pointing, Shell},
     turns::Turns,
 };
 
@@ -87,6 +87,8 @@ pub struct Solid {
     pub inhibit_shortcuts: bool,
     /// Holds idle off while it is shown.
     pub inhibit_idle: bool,
+    /// Tells the test what the pointer does over it.
+    pub pointer: bool,
     /// Creates a layer surface instead of an xdg toplevel window.
     pub layered: Option<Layered>,
     /// Asks to be shown as soon as it is drawn.
@@ -133,6 +135,7 @@ impl Solid {
             input: false,
             inhibit_shortcuts: false,
             inhibit_idle: false,
+            pointer: false,
             layered: None,
             tearing: false,
         }
@@ -183,6 +186,12 @@ impl Solid {
     pub fn inhibiting_shortcuts(mut self) -> Self {
         self.input = true;
         self.inhibit_shortcuts = true;
+        self
+    }
+
+    pub fn hearing_pointer(mut self) -> Self {
+        self.input = true;
+        self.pointer = true;
         self
     }
 
@@ -837,6 +846,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
+        if client.options.pointer
+            && let Some(pointing) = pointing(&event)
+        {
+            client.hear(Heard::Pointer(pointing));
+        }
         if let wl_pointer::Event::Button {
             serial,
             state: WEnum::Value(wl_pointer::ButtonState::Pressed),
@@ -850,6 +864,39 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
             }
         }
     }
+}
+
+fn pointing(event: &wl_pointer::Event) -> Option<Pointing> {
+    let vertical =
+        |axis: &WEnum<wl_pointer::Axis>| *axis == WEnum::Value(wl_pointer::Axis::VerticalScroll);
+    Some(match event {
+        wl_pointer::Event::Enter {
+            surface_x,
+            surface_y,
+            ..
+        }
+        | wl_pointer::Event::Motion {
+            surface_x,
+            surface_y,
+            ..
+        } => Pointing::Motion(*surface_x, *surface_y),
+        wl_pointer::Event::Button { button, state, .. } => Pointing::Button {
+            button: *button,
+            pressed: *state == WEnum::Value(wl_pointer::ButtonState::Pressed),
+        },
+        wl_pointer::Event::Axis { axis, value, .. } => Pointing::Axis {
+            vertical: vertical(axis),
+            value: *value,
+        },
+        wl_pointer::Event::AxisStop { axis, .. } => Pointing::AxisStop {
+            vertical: vertical(axis),
+        },
+        wl_pointer::Event::AxisValue120 { axis, value120 } => Pointing::Axis120 {
+            vertical: vertical(axis),
+            value: *value120,
+        },
+        _ => return None,
+    })
 }
 
 impl Dispatch<zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1, ()> for Client {

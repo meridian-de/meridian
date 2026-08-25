@@ -46,6 +46,14 @@ impl Toplevels {
             .map(|(&id, _)| id)
     }
 
+    /// The window listed under an ext-foreign-toplevel-list identifier.
+    pub fn window_by_identifier(&self, identifier: &str) -> Option<WindowId> {
+        self.listed
+            .iter()
+            .find(|(_, listed)| listed.identifier() == identifier)
+            .map(|(&id, _)| id)
+    }
+
     fn publish(&mut self, toplevels: &[(WindowId, Toplevel)]) {
         let list = &mut self.list;
         self.listed.retain(|window, handle| {

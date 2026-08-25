@@ -69,7 +69,7 @@ impl<T> Drop for Running<T> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Heard {
     /// An evdev key code.
     Key {
@@ -105,6 +105,29 @@ pub enum Heard {
     },
     /// It holds idle off, until the test lets go of this.
     HoldingIdle(ZwpIdleInhibitorV1),
+    /// What the pointer did over its windows, when it listens for that.
+    Pointer(Pointing),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pointing {
+    /// Where it came in or moved to, in the surface.
+    Motion(f64, f64),
+    Button {
+        button: u32,
+        pressed: bool,
+    },
+    Axis {
+        vertical: bool,
+        value: f64,
+    },
+    AxisStop {
+        vertical: bool,
+    },
+    Axis120 {
+        vertical: bool,
+        value: i32,
+    },
 }
 
 /// What a surface is to the compositor.
