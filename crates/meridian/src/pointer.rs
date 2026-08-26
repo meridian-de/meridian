@@ -182,7 +182,7 @@ impl State {
         true
     }
 
-    fn resize_target_at(&self, point: Point<f64, Logical>) -> Option<(WindowId, Edges)> {
+    pub(crate) fn resize_target_at(&self, point: Point<f64, Logical>) -> Option<(WindowId, Edges)> {
         for window in self
             .shell
             .windows

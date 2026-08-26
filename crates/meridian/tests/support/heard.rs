@@ -107,6 +107,16 @@ pub enum Heard {
     HoldingIdle(ZwpIdleInhibitorV1),
     /// What the pointer did over its windows, when it listens for that.
     Pointer(Pointing),
+    Touch(Touching),
+}
+
+/// Touch on its windows, positions in the surface the finger came down on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Touching {
+    Down { id: i32, x: f64, y: f64 },
+    Motion { id: i32, x: f64, y: f64 },
+    Up { id: i32 },
+    Cancel,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -69,6 +69,7 @@ pub struct Emulator {
     devices: Vec<reis::event::Device>,
     bound: bool,
     sequence: u32,
+    touching: Option<reis::event::Device>,
     _session: (Connection, MeridianEisSessionV1),
 }
 
@@ -113,6 +114,7 @@ impl Emulator {
             devices: Vec::new(),
             bound: false,
             sequence: 0,
+            touching: None,
             _session: (connection, session),
         };
         while !emulator.bound {
@@ -196,14 +198,12 @@ impl Emulator {
             .collect()
     }
 
-    fn emulate(
-        &mut self,
+    fn find(
+        &self,
         capability: DeviceCapability,
         name: Option<&str>,
-        send: impl FnOnce(&reis::event::Device),
-    ) -> bool {
-        let Some(device) = self
-            .devices
+    ) -> Option<reis::event::Device> {
+        self.devices
             .iter()
             .find(|device| {
                 device.has_capability(capability)
@@ -215,18 +215,73 @@ impl Emulator {
                     })
             })
             .cloned()
-        else {
-            return false;
-        };
+    }
+
+    fn start(&mut self, device: &reis::event::Device) {
         let serial = self.converter.connection().serial();
         self.sequence += 1;
         device.device().start_emulating(serial, self.sequence);
-        send(&device);
+    }
+
+    fn frame(&mut self, device: &reis::event::Device) {
+        let serial = self.converter.connection().serial();
         let now = u64::try_from(Instant::now().elapsed().as_micros()).unwrap_or(0);
         device.device().frame(serial, now);
+    }
+
+    fn emulate(
+        &mut self,
+        capability: DeviceCapability,
+        name: Option<&str>,
+        send: impl FnOnce(&reis::event::Device),
+    ) -> bool {
+        let Some(device) = self.find(capability, name) else {
+            return false;
+        };
+        self.start(&device);
+        send(&device);
+        self.frame(&device);
+        let serial = self.converter.connection().serial();
         device.device().stop_emulating(serial);
         self.settle();
         true
+    }
+
+    fn touch(&mut self, send: impl FnOnce(&ei::Touchscreen)) -> bool {
+        let Some(device) = self.touching.clone() else {
+            return false;
+        };
+        if let Some(touchscreen) = device.interface::<ei::Touchscreen>() {
+            send(&touchscreen);
+        }
+        self.frame(&device);
+        self.settle();
+        true
+    }
+
+    /// Puts a finger down, on the device mapped to `mapping` if one is
+    /// given; its fingers go on the same one until the last lifts.
+    pub fn touch_down(&mut self, id: u32, x: f32, y: f32, mapping: Option<&str>) -> bool {
+        if self.touching.is_none() {
+            let Some(device) = self.find(DeviceCapability::Touch, mapping) else {
+                return false;
+            };
+            self.start(&device);
+            self.touching = Some(device);
+        }
+        self.touch(|touchscreen| touchscreen.down(id, x, y))
+    }
+
+    pub fn touch_move(&mut self, id: u32, x: f32, y: f32) -> bool {
+        self.touch(|touchscreen| touchscreen.motion(id, x, y))
+    }
+
+    pub fn touch_up(&mut self, id: u32) -> bool {
+        self.touch(|touchscreen| touchscreen.up(id))
+    }
+
+    pub fn touch_cancel(&mut self, id: u32) -> bool {
+        self.touch(|touchscreen| touchscreen.cancel(id))
     }
 
     pub fn move_to(&mut self, x: f32, y: f32, mapping: Option<&str>) -> bool {

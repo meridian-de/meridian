@@ -18,7 +18,7 @@ use wayland_client::{
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
-        wl_shm_pool, wl_surface,
+        wl_shm_pool, wl_surface, wl_touch,
     },
 };
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
@@ -39,7 +39,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 
 pub use super::heard::Running;
 use super::{
-    heard::{Heard, Pointing, Shell},
+    heard::{Heard, Pointing, Shell, Touching},
     turns::Turns,
 };
 
@@ -293,6 +293,7 @@ struct Client {
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
+    touch: Option<wl_touch::WlTouch>,
     xkb: Option<xkb::State>,
     heard: Option<Sender<Heard>>,
     windows: Vec<Window>,
@@ -322,6 +323,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
             .then(|| globals.bind(&handle, 1..=9, ()).expect("wl_seat")),
         keyboard: None,
         pointer: None,
+        touch: None,
         xkb: None,
         heard,
         windows: Vec::new(),
@@ -769,6 +771,13 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
         if capabilities.contains(wl_seat::Capability::Pointer) && client.pointer.is_none() {
             client.pointer = Some(seat.get_pointer(handle, ()));
         }
+        if capabilities.contains(wl_seat::Capability::Touch) {
+            if client.touch.is_none() {
+                client.touch = Some(seat.get_touch(handle, ()));
+            }
+        } else if let Some(touch) = client.touch.take() {
+            touch.release();
+        }
     }
 }
 
@@ -863,6 +872,26 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
                 client.open_popup(handle);
             }
         }
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let touching = match event {
+            wl_touch::Event::Down { id, x, y, .. } => Touching::Down { id, x, y },
+            wl_touch::Event::Motion { id, x, y, .. } => Touching::Motion { id, x, y },
+            wl_touch::Event::Up { id, .. } => Touching::Up { id },
+            wl_touch::Event::Cancel => Touching::Cancel,
+            _ => return,
+        };
+        client.hear(Heard::Touch(touching));
     }
 }
 

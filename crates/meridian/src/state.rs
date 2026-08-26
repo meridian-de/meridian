@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     os::unix::net::UnixStream,
     process::Command,
@@ -64,6 +64,7 @@ use crate::{
     security::unsandboxed,
     settings::{Desktop, Input, Watcher, WindowButton},
     toplevels::Toplevels,
+    touch::Finger,
     wallpaper::{self, Picture},
     window::{Window, WindowId},
 };
@@ -96,6 +97,10 @@ pub struct State {
     /// The layer surface last pressed on, which has the keyboard while it
     /// takes it and no window is focused since.
     pub layer_focus: Option<LayerSurface>,
+    /// Fingers down, by the seat's touch ID.
+    pub touches: HashMap<u32, Finger>,
+    /// Touchscreens there are, which the seat has touch for.
+    pub touchscreens: usize,
     /// Where pictures are handed back once loaded.
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
 
@@ -333,6 +338,8 @@ impl State {
             waits: Waits::default(),
             subscribers: Vec::new(),
             layer_focus: None,
+            touches: HashMap::new(),
+            touchscreens: 0,
             pictures,
         };
 

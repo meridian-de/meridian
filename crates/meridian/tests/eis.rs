@@ -6,7 +6,7 @@ use smithay::utils::Size;
 use support::{
     Heard, Session, Solid,
     eis::{Described, Emulator, Granted, Target},
-    heard::Pointing,
+    heard::{Pointing, Touching},
     solid::Running,
     toplevels::{Listed, list},
 };
@@ -82,6 +82,37 @@ fn pointing(heard: &[Heard]) -> Vec<Pointing> {
         .iter()
         .filter_map(|heard| match heard {
             Heard::Pointer(pointing) => Some(pointing.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn touches(heard: &[Heard]) -> Vec<Touching> {
+    let mut ids = Vec::new();
+    let mut number = |id: i32| {
+        let index = ids.iter().position(|&seen| seen == id).unwrap_or_else(|| {
+            ids.push(id);
+            ids.len() - 1
+        });
+        i32::try_from(index).unwrap() + 1
+    };
+    heard
+        .iter()
+        .filter_map(|heard| match heard {
+            Heard::Touch(touching) => Some(match *touching {
+                Touching::Down { id, x, y } => Touching::Down {
+                    id: number(id),
+                    x,
+                    y,
+                },
+                Touching::Motion { id, x, y } => Touching::Motion {
+                    id: number(id),
+                    x,
+                    y,
+                },
+                Touching::Up { id } => Touching::Up { id: number(id) },
+                Touching::Cancel => Touching::Cancel,
+            }),
             _ => None,
         })
         .collect()
@@ -333,4 +364,219 @@ fn a_shared_window_resized_gets_a_region_of_its_new_size() {
         },
         "a region of the new size",
     );
+}
+
+impl Probe {
+    fn fingers(&self, targets: &[Target]) -> Emulator {
+        self.emulator(Granted::Touchscreen, targets)
+    }
+
+    fn titlebar(&self, dx: i32) -> (f32, f32) {
+        let window = &self.session.windows()[0];
+        let titlebar = window.height - HEIGHT;
+        (
+            (window.x + window.width / 2 + dx) as f32,
+            (window.y + titlebar / 2) as f32,
+        )
+    }
+}
+
+#[test]
+fn a_touch_session_has_touch_and_nothing_else() {
+    let probe = Probe::start();
+    let fingers = probe.fingers(&[]);
+    let devices = fingers.devices();
+    assert_eq!(devices.len(), 1, "{devices:?}");
+    assert_eq!(
+        devices[0].capabilities,
+        [reis::event::DeviceCapability::Touch]
+    );
+    let pointer = probe.emulator(Granted::Pointer, &[]);
+    assert!(pointer.devices().iter().all(|device| {
+        !device
+            .capabilities
+            .contains(&reis::event::DeviceCapability::Touch)
+    }));
+}
+
+#[test]
+fn a_finger_in_a_window_target() {
+    let probe = Probe::start();
+    let identifier = probe.identifier();
+    let mut fingers = probe.fingers(&[Target::Toplevel(&identifier, "window")]);
+    let mark = probe.client.heard().mark();
+    assert!(fingers.touch_down(1, 20.0, 30.0, Some("window")));
+    assert!(fingers.touch_move(1, 40.0, 50.0));
+    assert!(fingers.touch_up(1));
+    assert_eq!(
+        touches(&probe.heard_since(mark)),
+        [
+            Touching::Down {
+                id: 1,
+                x: 20.0,
+                y: 30.0
+            },
+            Touching::Motion {
+                id: 1,
+                x: 40.0,
+                y: 50.0
+            },
+            Touching::Up { id: 1 },
+        ]
+    );
+}
+
+#[test]
+fn two_fingers_over_the_layout() {
+    let probe = Probe::start();
+    let mut fingers = probe.fingers(&[]);
+    let mark = probe.client.heard().mark();
+    let ((x1, y1), (x2, y2)) = (probe.at(50, 54), probe.at(150, 74));
+    assert!(fingers.touch_down(7, x1, y1, None));
+    assert!(fingers.touch_down(9, x2, y2, None));
+    assert!(fingers.touch_move(9, x2 + 10.0, y2 + 10.0));
+    assert!(fingers.touch_up(7));
+    assert!(fingers.touch_up(9));
+    assert_eq!(
+        touches(&probe.heard_since(mark)),
+        [
+            Touching::Down {
+                id: 1,
+                x: 50.0,
+                y: 54.0
+            },
+            Touching::Down {
+                id: 2,
+                x: 150.0,
+                y: 74.0
+            },
+            Touching::Motion {
+                id: 2,
+                x: 160.0,
+                y: 84.0
+            },
+            Touching::Up { id: 1 },
+            Touching::Up { id: 2 },
+        ]
+    );
+}
+
+#[test]
+fn a_finger_dragged_out_of_the_window_stays_with_it() {
+    let probe = Probe::start();
+    let mut fingers = probe.fingers(&[]);
+    let mark = probe.client.heard().mark();
+    let ((x, y), (to_x, to_y)) = (probe.at(50, 54), probe.at(600, 454));
+    assert!(fingers.touch_down(1, x, y, None));
+    assert!(fingers.touch_move(1, to_x, to_y));
+    assert!(fingers.touch_up(1));
+    assert_eq!(
+        touches(&probe.heard_since(mark)),
+        [
+            Touching::Down {
+                id: 1,
+                x: 50.0,
+                y: 54.0
+            },
+            Touching::Motion {
+                id: 1,
+                x: 600.0,
+                y: 454.0
+            },
+            Touching::Up { id: 1 },
+        ]
+    );
+}
+
+fn assert_cancelled(touches: &[Touching]) {
+    assert_eq!(
+        touches.first(),
+        Some(&Touching::Down {
+            id: 1,
+            x: 50.0,
+            y: 54.0
+        }),
+        "{touches:?}"
+    );
+    assert_eq!(touches.last(), Some(&Touching::Cancel), "{touches:?}");
+    assert!(
+        !touches
+            .iter()
+            .any(|touching| matches!(touching, Touching::Up { .. })),
+        "{touches:?}"
+    );
+}
+
+#[test]
+fn a_cancelled_finger_and_one_left_down_are_cancelled() {
+    let probe = Probe::start();
+    let (x, y) = probe.at(50, 54);
+
+    let mut fingers = probe.fingers(&[]);
+    let mark = probe.client.heard().mark();
+    assert!(fingers.touch_down(1, x, y, None));
+    assert!(fingers.touch_cancel(1));
+    probe
+        .client
+        .heard()
+        .wait_since(mark, "the finger cancelled", |heard| {
+            *heard == Heard::Touch(Touching::Cancel)
+        });
+    assert_cancelled(&touches(&probe.heard_since(mark)));
+    drop(fingers);
+
+    let mut fingers = probe.fingers(&[]);
+    let mark = probe.client.heard().mark();
+    assert!(fingers.touch_down(1, x, y, None));
+    drop(fingers);
+    probe
+        .client
+        .heard()
+        .wait_since(mark, "the finger cancelled", |heard| {
+            *heard == Heard::Touch(Touching::Cancel)
+        });
+    assert_cancelled(&touches(&probe.heard_since(mark)));
+}
+
+#[test]
+fn dragging_the_titlebar_moves_the_window() {
+    let probe = Probe::start();
+    let before = probe.session.windows()[0].clone();
+    let (x, y) = probe.titlebar(0);
+    let mut fingers = probe.fingers(&[]);
+    assert!(fingers.touch_down(1, x, y, None));
+    assert!(fingers.touch_move(1, x + 50.0, y + 30.0));
+    assert!(fingers.touch_move(1, x + 200.0, y + 100.0));
+    assert!(fingers.touch_up(1));
+    probe.session.settle();
+    let after = probe.session.window(before.id);
+    assert_eq!((after.x - before.x, after.y - before.y), (200, 100));
+}
+
+#[test]
+fn a_double_tap_on_the_titlebar_maximizes() {
+    let probe = Probe::start();
+    let (x, y) = probe.titlebar(-60);
+    let mut fingers = probe.fingers(&[]);
+    for _ in 0..2 {
+        assert!(fingers.touch_down(1, x, y, None));
+        assert!(fingers.touch_up(1));
+    }
+    probe.session.settle();
+    assert!(probe.session.windows()[0].maximized);
+}
+
+#[test]
+fn a_tap_on_the_close_button_closes() {
+    let probe = Probe::start();
+    let window = probe.session.windows()[0].clone();
+    let titlebar = window.height - HEIGHT;
+    let (x, y) = (
+        window.x + window.width - titlebar / 2,
+        window.y + titlebar / 2,
+    );
+    let mut fingers = probe.fingers(&[]);
+    assert!(fingers.touch_down(1, x as f32, y as f32, None));
+    assert!(fingers.touch_up(1));
+    probe.session.wait_count(0);
 }

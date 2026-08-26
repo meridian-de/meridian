@@ -46,12 +46,16 @@ const DETENT: f64 = 15.0;
 pub struct Eis {
     sessions: HashMap<SessionId, Session>,
     next: u64,
+    next_finger: u32,
 }
 
 impl Eis {
     pub fn new(display: &DisplayHandle) -> Self {
         display.create_global::<State, MeridianEisV1, _>(VERSION, ManagerGlobal);
-        Self::default()
+        Self {
+            next_finger: 0x1_0000,
+            ..Self::default()
+        }
     }
 }
 
@@ -117,11 +121,17 @@ struct Device {
     keys: HashSet<u32>,
     keysyms: HashSet<u32>,
     buttons: HashSet<u32>,
+    fingers: HashMap<u32, u32>,
+    /// A finger changed since the last frame.
+    touched: bool,
 }
 
 impl Device {
     fn holds_nothing(&self) -> bool {
-        self.keys.is_empty() && self.keysyms.is_empty() && self.buttons.is_empty()
+        self.keys.is_empty()
+            && self.keysyms.is_empty()
+            && self.buttons.is_empty()
+            && self.fingers.is_empty()
     }
 }
 
@@ -175,6 +185,12 @@ impl Dispatch2<MeridianEisV1, State> for Manager {
                     connections: Vec::new(),
                 },
             );
+            // From the start, not from the first device: a client only
+            // gets touch once it has seen the seat offer it, and the first
+            // finger would come before that.
+            if capabilities.contains(Capability::Touchscreen) {
+                state.add_touchscreen();
+            }
         }
     }
 }
@@ -220,6 +236,9 @@ impl Dispatch2<MeridianEisSessionV1, State> for SessionId {
         if let Some(session) = state.eis.sessions.remove(self) {
             for connected in session.connections {
                 state.eis_drop(connected);
+            }
+            if session.capabilities.contains(Capability::Touchscreen) {
+                state.remove_touchscreen();
             }
         }
     }
@@ -338,6 +357,9 @@ impl State {
         }
         if held.capabilities.contains(Capability::Keyboard) {
             offered |= DeviceCapability::Keyboard | DeviceCapability::Text;
+        }
+        if held.capabilities.contains(Capability::Touchscreen) {
+            offered |= DeviceCapability::Touch;
         }
         let Some(connected) = held.connections.iter_mut().find(|held| held.id == id) else {
             return false;
@@ -464,6 +486,20 @@ impl State {
                 }
                 self.pointer_scrolled(frame);
             }
+            EisRequest::KeyboardKey(_) | EisRequest::TextKeysym(_) | EisRequest::TextUtf8(_) => {
+                self.eis_keys(device, request, time);
+            }
+            EisRequest::TouchDown(_)
+            | EisRequest::TouchMotion(_)
+            | EisRequest::TouchUp(_)
+            | EisRequest::TouchCancel(_)
+            | EisRequest::Frame(_) => self.eis_touch(session, device, request, time),
+            _ => {}
+        }
+    }
+
+    fn eis_keys(&mut self, device: &mut Device, request: EisRequest, time: InputTime) {
+        match request {
             EisRequest::KeyboardKey(key) => {
                 let pressed = key.state == eis::keyboard::KeyState::Press;
                 let changed = if pressed {
@@ -503,6 +539,54 @@ impl State {
         }
     }
 
+    fn eis_touch(
+        &mut self,
+        session: SessionId,
+        device: &mut Device,
+        request: EisRequest,
+        time: InputTime,
+    ) {
+        match request {
+            EisRequest::TouchDown(down) => {
+                if device.fingers.contains_key(&down.touch_id) {
+                    return;
+                }
+                let at = (f64::from(down.x), f64::from(down.y)).into();
+                if let Some(at) = self.eis_to_layout(session, device, at) {
+                    let finger = self.eis.next_finger;
+                    self.eis.next_finger = finger.wrapping_add(1);
+                    device.fingers.insert(down.touch_id, finger);
+                    device.touched = true;
+                    self.touch_down(finger, at, time);
+                }
+            }
+            EisRequest::TouchMotion(motion) => {
+                let at = (f64::from(motion.x), f64::from(motion.y)).into();
+                if let Some(&finger) = device.fingers.get(&motion.touch_id)
+                    && let Some(at) = self.eis_to_layout(session, device, at)
+                {
+                    device.touched = true;
+                    self.touch_moved(finger, at, time);
+                }
+            }
+            EisRequest::TouchUp(up) => {
+                if let Some(finger) = device.fingers.remove(&up.touch_id) {
+                    device.touched = true;
+                    self.touch_up(finger, time);
+                }
+            }
+            // A cancel ends the seat's frame itself.
+            EisRequest::TouchCancel(cancel) => {
+                if let Some(finger) = device.fingers.remove(&cancel.touch_id) {
+                    device.touched = false;
+                    self.touch_cancelled(finger);
+                }
+            }
+            EisRequest::Frame(_) if std::mem::take(&mut device.touched) => self.touch_frame(),
+            _ => {}
+        }
+    }
+
     fn eis_release(&mut self, device: &mut Device) {
         let time = InputTime::now();
         for key in std::mem::take(&mut device.keys) {
@@ -513,6 +597,11 @@ impl State {
         }
         for button in std::mem::take(&mut device.buttons) {
             self.pointer_button(button, ButtonState::Released, time);
+        }
+        // Lifted fingers would tap; these never finished what they began.
+        device.touched = false;
+        for finger in std::mem::take(&mut device.fingers).into_values() {
+            self.touch_cancelled(finger);
         }
     }
 
@@ -559,7 +648,8 @@ impl State {
         if bound.contains(DeviceCapability::Pointer) {
             kinds.push((Kind::Relative, None));
         }
-        if bound.contains(DeviceCapability::PointerAbsolute) {
+        // Positions on the screen, by pointer or by finger.
+        if bound.intersects(DeviceCapability::PointerAbsolute | DeviceCapability::Touch) {
             if !windows_only {
                 kinds.push((Kind::Outputs, None));
             }
@@ -599,6 +689,11 @@ impl State {
         let seat = connected.seat.as_ref()?;
         let bound = connected.bound;
         let pointer_extras = bound & (DeviceCapability::Button | DeviceCapability::Scroll);
+        let absolute = if bound.contains(DeviceCapability::PointerAbsolute) {
+            pointer_extras | DeviceCapability::PointerAbsolute
+        } else {
+            BitFlags::empty()
+        } | (bound & DeviceCapability::Touch);
         let mut origin = Point::default();
         let mut size = (0, 0);
         let (name, capabilities, regions) = match kind {
@@ -610,11 +705,7 @@ impl State {
             Kind::Outputs => {
                 let (left_top, regions) = self.eis_output_regions(held)?;
                 origin = left_top;
-                (
-                    "meridian monitors",
-                    pointer_extras | DeviceCapability::PointerAbsolute,
-                    regions,
-                )
+                ("meridian monitors", absolute, regions)
             }
             Kind::Window => {
                 let (identifier, mapping) = window.as_ref()?;
@@ -626,7 +717,7 @@ impl State {
                 let area = Rectangle::from_size((geometry.w.max(1), geometry.h.max(1)).into());
                 (
                     "meridian window",
-                    pointer_extras | DeviceCapability::PointerAbsolute,
+                    absolute,
                     vec![Region {
                         area,
                         scale: 1.0,
@@ -677,6 +768,8 @@ impl State {
             keys: HashSet::new(),
             keysyms: HashSet::new(),
             buttons: HashSet::new(),
+            fingers: HashMap::new(),
+            touched: false,
         })
     }
 
