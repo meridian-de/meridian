@@ -12,7 +12,7 @@ use crate::{
     control::KeyAction,
     settings::{Action, KeyboardLayout, Modifiers, lower},
     state::State,
-    window::Window,
+    window::{Window, WindowId},
 };
 
 const FIND_TERMINAL: &str = "for terminal in xdg-terminal-exec ptyxis kgx foot alacritty kitty \
@@ -129,12 +129,12 @@ impl State {
             Action::SwitchWindows => {
                 // The window used longest ago, which is also where minimized
                 // ones wait.
-                if let Some(&last) = self.shell.focus_order.last() {
+                if let Some(&last) = self.switchable().last() {
                     self.focus(Some(last));
                 }
             }
             Action::SwitchWindowsBackward => {
-                if let [current, previous, ..] = self.shell.focus_order[..] {
+                if let [current, previous, ..] = self.switchable()[..] {
                     self.focus(Some(previous));
                     if self.shell.focus_order.first() != Some(&current) {
                         self.shell.focus_order.retain(|&id| id != current);
@@ -179,8 +179,24 @@ impl State {
             )),
             Action::HomeFolder => self.spawn("gio open \"$HOME\""),
             Action::RestoreShortcuts => self.restore_shortcuts(),
+            Action::SwitchWorkspace(target) => self.workspace_shortcut(target, false),
+            Action::MoveToWorkspace(target) => self.workspace_shortcut(target, true),
             Action::Command(command) => self.spawn(&command),
         }
+    }
+
+    fn switchable(&self) -> Vec<WindowId> {
+        let active = self.shell.workspaces.active();
+        self.shell
+            .focus_order
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.shell
+                    .window(id)
+                    .is_some_and(|window| window.workspace == active)
+            })
+            .collect()
     }
 
     fn restore_shortcuts(&self) {

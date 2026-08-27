@@ -27,7 +27,7 @@ use smithay::{
     },
 };
 
-use crate::{layers::has_buffer, security::unsandboxed, state::State, window::Window};
+use crate::{layers::has_buffer, security::unsandboxed, state::State};
 
 const VERSION: u32 = 2;
 
@@ -124,7 +124,7 @@ impl State {
         }
         self.shell
             .window_by_surface(&root)
-            .is_some_and(Window::shown)
+            .is_some_and(|window| self.shell.shows(window))
             || self.shell.outputs.iter().any(|output| {
                 layer_map_for_output(output)
                     .layer_for_surface(&root, WindowSurfaceType::TOPLEVEL)

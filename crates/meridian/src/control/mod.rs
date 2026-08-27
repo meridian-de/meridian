@@ -42,6 +42,15 @@ pub enum Request {
     },
     /// Each character as a key tapped.
     Type(String),
+    /// Shows the workspace of this number, counted from 1, if one is given,
+    /// and answers with how many there are and which is shown.
+    Workspaces(Option<usize>),
+    /// Takes a window, with its dialogs, to the workspace of this number,
+    /// which is shown.
+    MoveToWorkspace {
+        window: WindowId,
+        workspace: usize,
+    },
     /// Answers with the first mapped window, with a size, whose app id or
     /// title contains the pattern.
     WaitWindow {
@@ -111,6 +120,11 @@ pub enum Response {
     Outputs(Vec<OutputInfo>),
     Output(OutputInfo),
     Screenshot(Image),
+    /// How many workspaces there are, and the number of the one shown.
+    Workspaces {
+        count: usize,
+        active: usize,
+    },
     Error(String),
 }
 

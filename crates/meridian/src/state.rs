@@ -67,6 +67,7 @@ use crate::{
     touch::Finger,
     wallpaper::{self, Picture},
     window::{Window, WindowId},
+    workspaces::{WorkspaceList, Workspaces},
 };
 
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -131,6 +132,7 @@ pub struct State {
     pub eis: Eis,
     pub captures: Captures,
     pub toplevels: Toplevels,
+    pub workspace_list: WorkspaceList,
     pub popups: PopupManager,
 }
 
@@ -160,6 +162,7 @@ pub struct Shell {
     pub picture: Option<Arc<Picture>>,
     pub picture_uri: Option<String>,
     pub desktop: Desktop,
+    pub workspaces: Workspaces,
     next_window: u32,
 }
 
@@ -182,6 +185,16 @@ pub struct Closing {
 }
 
 impl Shell {
+    pub fn new(desktop: Desktop) -> Self {
+        let mut workspaces = Workspaces::default();
+        workspaces.tidy(desktop.workspaces, |_| false);
+        Self {
+            desktop,
+            workspaces,
+            ..Self::default()
+        }
+    }
+
     /// A motion starting now, when animations are on.
     pub fn motion(&self, kind: Kind, from: Pose, to: Option<Pose>) -> Option<Motion> {
         self.desktop.animations.enabled.then(|| {
@@ -198,6 +211,7 @@ impl Shell {
     /// Whether anything is still on its way.
     pub fn animating(&self) -> bool {
         !self.closing.is_empty()
+            || self.workspaces.leaving.is_some()
             || self
                 .windows
                 .iter()
@@ -216,6 +230,12 @@ impl Shell {
     pub fn next_window_id(&mut self) -> WindowId {
         self.next_window += 1;
         WindowId(self.next_window)
+    }
+
+    /// Whether a window is on screen and takes input: shown, on the
+    /// workspace shown.
+    pub fn shows(&self, window: &Window) -> bool {
+        window.shown() && window.workspace == self.workspaces.active()
     }
 
     pub fn window(&self, id: WindowId) -> Option<&Window> {
@@ -303,6 +323,7 @@ impl State {
             ),
             primary_selection_state,
             toplevels: Toplevels::new(&dh),
+            workspace_list: WorkspaceList::new(&dh),
             xdg_activation_state: XdgActivationState::new::<Self>(&dh),
             xdg_foreign_state: XdgForeignState::new::<Self>(&dh),
             layer_shell_state: WlrLayerShellState::new_with_filter::<Self, _>(&dh, unsandboxed),
@@ -324,10 +345,7 @@ impl State {
             loop_handle: handle.clone(),
             started: Instant::now(),
             backend: Headless::new()?,
-            shell: Shell {
-                desktop: config.desktop.clone(),
-                ..Shell::default()
-            },
+            shell: Shell::new(config.desktop.clone()),
             pressed_button: None,
             last_titlebar_click: None,
             socket_name,
@@ -383,6 +401,9 @@ impl State {
         if previous.layouts != self.shell.desktop.layouts {
             self.restore_layout();
         }
+        if previous.workspaces != self.shell.desktop.workspaces {
+            self.tidy_workspaces();
+        }
         let input = self.shell.desktop.input.clone();
         if previous.input.layout != input.layout || previous.input.repeat != input.repeat {
             self.configure_keyboard(&input.layout, input.repeat.rate, input.repeat.delay_ms);
@@ -430,6 +451,9 @@ impl State {
     fn frame(&mut self) {
         let now = Instant::now();
         let changed = self.backend.render(&mut self.shell, now);
+        if self.shell.workspaces.finish_slide(now) {
+            self.tidy_workspaces();
+        }
         self.captures_changed();
         self.outputs_drawn(&changed);
         self.lock_drawn();
@@ -437,7 +461,12 @@ impl State {
         self.shell.finish_animations(now);
         let time = self.started.elapsed();
         for output in &self.shell.outputs {
-            for window in self.shell.windows.iter().filter(|window| window.shown()) {
+            for window in self
+                .shell
+                .windows
+                .iter()
+                .filter(|window| self.shell.shows(window))
+            {
                 window
                     .surface
                     .send_frame(output, time, Some(Duration::ZERO), |_, _| {
@@ -463,6 +492,7 @@ impl State {
         }
         self.popups.cleanup();
         self.publish_toplevels();
+        self.publish_workspaces();
         self.eis_windows_changed();
         self.resolve_waits();
     }

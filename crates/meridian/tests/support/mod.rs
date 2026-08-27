@@ -17,6 +17,7 @@ pub mod solid;
 pub mod toplevels;
 pub mod turns;
 pub mod virtual_input;
+pub mod workspaces;
 
 use std::{
     cell::RefCell,

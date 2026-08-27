@@ -54,6 +54,7 @@ impl State {
             | Request::Fullscreen(id, _)
             | Request::Move { window: id, .. }
             | Request::Resize { window: id, .. }
+            | Request::MoveToWorkspace { window: id, .. }
                 if self.shell.window(id).is_none() =>
             {
                 window_missing(id)
@@ -96,6 +97,10 @@ impl State {
             } => {
                 self.resize(window, (width, height).into());
                 Response::Done
+            }
+            Request::Workspaces(number) => self.workspaces_request(number),
+            Request::MoveToWorkspace { window, workspace } => {
+                self.move_to_workspace_request(window, workspace)
             }
             Request::Pointer(action) => {
                 self.inject_pointer(action);
@@ -218,7 +223,7 @@ impl State {
             .shell
             .windows
             .iter()
-            .any(|window| window.shown() && !window.caught_up());
+            .any(|window| self.shell.shows(window) && !window.caught_up());
         for (asked, deadline, reply) in idle {
             let since = self.waits.last_commit.map_or(asked, |last| last.max(asked));
             if now.duration_since(since) >= QUIET && !animating && !catching_up {
@@ -254,12 +259,39 @@ impl State {
             fullscreen: window.fullscreen(),
             modal: window.modal(),
             parent,
-            workspace: 1,
+            workspace: u32::try_from(self.workspace_number(window)).unwrap_or(0),
             sandbox,
             x: frame.loc.x,
             y: frame.loc.y,
             width: frame.size.w,
             height: frame.size.h,
+        }
+    }
+
+    fn workspace_index(&self, number: usize) -> Option<usize> {
+        number
+            .checked_sub(1)
+            .filter(|&index| index < self.shell.workspaces.count())
+    }
+
+    fn move_to_workspace_request(&mut self, window: WindowId, number: usize) -> Response {
+        let Some(index) = self.workspace_index(number) else {
+            return Response::error(format!("no workspace {number}"));
+        };
+        self.move_to_workspace(window, index);
+        Response::Done
+    }
+
+    fn workspaces_request(&mut self, number: Option<usize>) -> Response {
+        if let Some(number) = number {
+            let Some(index) = self.workspace_index(number) else {
+                return Response::error(format!("no workspace {number}"));
+            };
+            self.switch_workspace(index);
+        }
+        Response::Workspaces {
+            count: self.shell.workspaces.count(),
+            active: self.shell.workspaces.active_index() + 1,
         }
     }
 

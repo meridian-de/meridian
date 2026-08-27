@@ -220,3 +220,28 @@ fn displays_are_set_up_as_the_session_kept_them() {
         "the output at the scale kept",
     );
 }
+
+#[test]
+fn fixed_workspaces_are_as_many_as_set() {
+    let keyfile = Keyfile::new(&[
+        ("org/meridian/workspaces", &[("dynamic", "false")]),
+        (
+            "org/gnome/desktop/wm/preferences",
+            &[("num-workspaces", "3")],
+        ),
+    ]);
+    let session = keyfile.session();
+    let count = || match session.request(meridian::control::Request::Workspaces(None)) {
+        meridian::control::Response::Workspaces { count, .. } => count,
+        other => panic!("workspaces: {other:?}"),
+    };
+    wait_until(|| count() == 3, "three workspaces");
+    keyfile.write(&[
+        ("org/meridian/workspaces", &[("dynamic", "false")]),
+        (
+            "org/gnome/desktop/wm/preferences",
+            &[("num-workspaces", "2")],
+        ),
+    ]);
+    wait_until(|| count() == 2, "the count following the setting");
+}

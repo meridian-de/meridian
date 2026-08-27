@@ -29,6 +29,7 @@ mod touch;
 mod virtual_pointer;
 mod wallpaper;
 mod window;
+mod workspaces;
 
 use std::path::PathBuf;
 

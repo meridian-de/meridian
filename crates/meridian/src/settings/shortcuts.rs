@@ -32,9 +32,67 @@ pub enum Action {
     HomeFolder,
     /// Takes the shortcuts back from a window that has every key to itself.
     RestoreShortcuts,
+    SwitchWorkspace(WorkspaceTarget),
+    /// Takes the focused window, and the workspace shown, to another.
+    MoveToWorkspace(WorkspaceTarget),
     /// Runs a command through the shell.
     Command(String),
 }
+
+/// A workspace a shortcut goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceTarget {
+    Left,
+    Right,
+    Last,
+    /// Counted from 1.
+    Number(usize),
+}
+
+impl WorkspaceTarget {
+    /// The index it names, from the active one of `count`; none past the
+    /// last.
+    pub fn index(self, active: usize, count: usize) -> Option<usize> {
+        let last = count.checked_sub(1)?;
+        let index = match self {
+            Self::Left => active.saturating_sub(1),
+            Self::Right => (active + 1).min(last),
+            Self::Last => last,
+            Self::Number(number) => number.checked_sub(1)?,
+        };
+        (index <= last).then_some(index)
+    }
+}
+
+const SWITCH_TO: [&str; 12] = [
+    "switch-to-workspace-1",
+    "switch-to-workspace-2",
+    "switch-to-workspace-3",
+    "switch-to-workspace-4",
+    "switch-to-workspace-5",
+    "switch-to-workspace-6",
+    "switch-to-workspace-7",
+    "switch-to-workspace-8",
+    "switch-to-workspace-9",
+    "switch-to-workspace-10",
+    "switch-to-workspace-11",
+    "switch-to-workspace-12",
+];
+
+const MOVE_TO: [&str; 12] = [
+    "move-to-workspace-1",
+    "move-to-workspace-2",
+    "move-to-workspace-3",
+    "move-to-workspace-4",
+    "move-to-workspace-5",
+    "move-to-workspace-6",
+    "move-to-workspace-7",
+    "move-to-workspace-8",
+    "move-to-workspace-9",
+    "move-to-workspace-10",
+    "move-to-workspace-11",
+    "move-to-workspace-12",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shortcut {
@@ -90,7 +148,7 @@ pub struct Binding {
 /// names them. Windows are not grouped by application, so switching
 /// applications switches windows.
 pub fn window_bindings() -> Vec<Binding> {
-    vec![
+    let mut bindings = vec![
         binding("close", Action::Close, &["<Alt>F4"]),
         binding(
             "switch-applications",
@@ -126,7 +184,52 @@ pub fn window_bindings() -> Vec<Binding> {
             Action::SwitchLayoutBackward,
             &["<Shift><Super>space", "<Shift>XF86Keyboard"],
         ),
-    ]
+        binding(
+            "switch-to-workspace-left",
+            Action::SwitchWorkspace(WorkspaceTarget::Left),
+            &["<Super>Page_Up", "<Super><Alt>Left"],
+        ),
+        binding(
+            "switch-to-workspace-right",
+            Action::SwitchWorkspace(WorkspaceTarget::Right),
+            &["<Super>Page_Down", "<Super><Alt>Right"],
+        ),
+        binding(
+            "switch-to-workspace-last",
+            Action::SwitchWorkspace(WorkspaceTarget::Last),
+            &["<Super>End"],
+        ),
+        binding(
+            "move-to-workspace-left",
+            Action::MoveToWorkspace(WorkspaceTarget::Left),
+            &["<Shift><Super>Page_Up", "<Shift><Super><Alt>Left"],
+        ),
+        binding(
+            "move-to-workspace-right",
+            Action::MoveToWorkspace(WorkspaceTarget::Right),
+            &["<Shift><Super>Page_Down", "<Shift><Super><Alt>Right"],
+        ),
+        binding(
+            "move-to-workspace-last",
+            Action::MoveToWorkspace(WorkspaceTarget::Last),
+            &["<Shift><Super>End"],
+        ),
+    ];
+    for (number, (switch, moving)) in SWITCH_TO.into_iter().zip(MOVE_TO).enumerate() {
+        let first = number == 0;
+        let target = WorkspaceTarget::Number(number + 1);
+        bindings.push(binding(
+            switch,
+            Action::SwitchWorkspace(target),
+            if first { &["<Super>Home"] } else { &[] },
+        ));
+        bindings.push(binding(
+            moving,
+            Action::MoveToWorkspace(target),
+            if first { &["<Shift><Super>Home"] } else { &[] },
+        ));
+    }
+    bindings
 }
 
 /// Meridian's own, as `org.meridian.keybindings` names them.
@@ -242,6 +345,16 @@ mod tests {
         ]);
         assert_eq!(shortcuts.len(), 1);
         assert_eq!(shortcuts[0].action, Action::Command("true".to_owned()));
+    }
+
+    #[test]
+    fn workspace_targets_stay_within_those_there_are() {
+        assert_eq!(WorkspaceTarget::Left.index(0, 3), Some(0));
+        assert_eq!(WorkspaceTarget::Right.index(2, 3), Some(2));
+        assert_eq!(WorkspaceTarget::Last.index(0, 3), Some(2));
+        assert_eq!(WorkspaceTarget::Number(3).index(0, 3), Some(2));
+        assert_eq!(WorkspaceTarget::Number(4).index(0, 3), None);
+        assert_eq!(WorkspaceTarget::Number(0).index(0, 3), None);
     }
 
     #[test]

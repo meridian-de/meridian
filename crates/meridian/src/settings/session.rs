@@ -15,7 +15,7 @@ use smithay::reexports::calloop::channel::Sender;
 use tracing::warn;
 
 use super::{
-    ButtonLayout, Desktop, KeyRepeat, KeyboardLayout, Placement, Shading,
+    ButtonLayout, Desktop, KeyRepeat, KeyboardLayout, Placement, Shading, WorkspaceCount,
     displays::{Identity, Kept, Layout},
     parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
@@ -31,6 +31,7 @@ const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
 const APPEARANCE: &str = "org.meridian.appearance";
 const DISPLAYS: &str = "org.meridian.displays";
 const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
+const WORKSPACES: &str = "org.meridian.workspaces";
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
 /// Reads the session's settings until dropped.
@@ -98,6 +99,8 @@ struct Store {
     appearance: Option<gio::Settings>,
     meridian_keybindings: Option<gio::Settings>,
     displays: Option<gio::Settings>,
+    workspaces: Option<gio::Settings>,
+    workspace_count: Option<gio::Settings>,
 }
 
 impl Store {
@@ -158,6 +161,8 @@ impl Store {
             appearance: open(APPEARANCE, &["animation-speed"]),
             meridian_keybindings: open(MERIDIAN_KEYBINDINGS, &meridian_keys),
             displays: open(DISPLAYS, &["layouts"]),
+            workspaces: open(WORKSPACES, &["dynamic"]),
+            workspace_count: open(WM, &["num-workspaces"]),
         }
     }
 
@@ -172,6 +177,8 @@ impl Store {
             &self.appearance,
             &self.meridian_keybindings,
             &self.displays,
+            &self.workspaces,
+            &self.workspace_count,
         ]
         .into_iter()
         .flatten()
@@ -264,6 +271,15 @@ impl Store {
         }
         if let Some(displays) = &self.displays {
             desktop.layouts = read_layouts(&displays.value("layouts"));
+        }
+        if let Some(workspaces) = &self.workspaces
+            && !workspaces.boolean("dynamic")
+        {
+            let count = self
+                .workspace_count
+                .as_ref()
+                .map_or(4, |wm| wm.int("num-workspaces"));
+            desktop.workspaces = WorkspaceCount::Fixed(usize::try_from(count.max(1)).unwrap_or(1));
         }
         desktop
     }

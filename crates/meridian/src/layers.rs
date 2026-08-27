@@ -61,7 +61,7 @@ impl Shell {
             .windows
             .iter()
             .rev()
-            .find(|window| window.shown() && window.frame().overlaps(area));
+            .find(|window| self.shows(window) && window.frame().overlaps(area));
         if front.is_some_and(Window::fullscreen) {
             &ABOVE[..1]
         } else {

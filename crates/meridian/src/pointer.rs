@@ -188,7 +188,7 @@ impl State {
             .windows
             .iter()
             .rev()
-            .filter(|window| window.shown())
+            .filter(|window| self.shell.shows(window))
         {
             let frame = window.frame();
             let outer = Rectangle::new(

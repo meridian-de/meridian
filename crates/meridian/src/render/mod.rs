@@ -126,7 +126,13 @@ pub fn output_elements(
         painter.drag_icon(icon, shell.pointer);
     }
     painter.layers(output, shell.layers_above(output));
-    let (gone, windows) = (&shell.closing, &mut shell.windows);
+    let bounds = shell
+        .outputs
+        .iter()
+        .map(output_area)
+        .reduce(Rectangle::merge)
+        .unwrap_or_default();
+    let (gone, windows, workspaces) = (&shell.closing, &mut shell.windows, &shell.workspaces);
     // Topmost first, so each goes right after the window it stays under.
     let closings_under = |painter: &mut Painter, above: Option<WindowId>| {
         let stays = |closing: &&Closing| match closing.under {
@@ -150,19 +156,15 @@ pub fn output_elements(
         .rev()
         .partition(|(window, _)| window.minimized);
     for (window, blocked) in leaving.into_iter().chain(staying) {
-        if window.drawn() {
-            let pose = window.pose(now);
+        let offset = workspaces.offset(window.workspace, now, f64::from(bounds.size.w));
+        if let Some(offset) = offset.filter(|_| window.drawn()) {
+            let mut pose = window.pose(now);
+            pose.frame.loc.x += offset;
             painter.window(window, pose, blocked);
         }
         closings_under(&mut painter, Some(window.id));
     }
     painter.layers(output, &BELOW);
-    let bounds = shell
-        .outputs
-        .iter()
-        .map(output_area)
-        .reduce(Rectangle::merge)
-        .unwrap_or_default();
     painter.wallpaper(output, &shell.desktop.look, shell.picture.as_ref(), bounds);
     painter.elements
 }

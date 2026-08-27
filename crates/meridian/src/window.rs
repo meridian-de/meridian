@@ -25,6 +25,7 @@ use crate::{
     grabs::Edges,
     render::shadow::SliceIds,
     titlebar::{self, Titlebar},
+    workspaces::WorkspaceId,
 };
 
 /// Frames are rounded to what libadwaita windows use.
@@ -55,6 +56,7 @@ pub struct Window {
     pub location: Point<i32, Logical>,
     pub mapped: bool,
     pub minimized: bool,
+    pub workspace: WorkspaceId,
     pub activated: bool,
     /// The client asked for server-side decorations, which is what it gets
     /// then, whatever mode it asks for later.
@@ -97,13 +99,14 @@ impl Default for ElementIds {
 }
 
 impl Window {
-    pub fn new(id: WindowId, toplevel: ToplevelSurface) -> Self {
+    pub fn new(id: WindowId, toplevel: ToplevelSurface, workspace: WorkspaceId) -> Self {
         Self {
             id,
             surface: SurfaceWindow::new_wayland_window(toplevel),
             location: Point::default(),
             mapped: false,
             minimized: false,
+            workspace,
             activated: false,
             decorated: false,
             placed: false,
@@ -126,7 +129,8 @@ impl Window {
         self.toplevel().wl_surface()
     }
 
-    /// Mapped and not minimized: on screen, and taking input.
+    /// Mapped and not minimized: on screen, and taking input, when its
+    /// workspace is the one shown.
     pub fn shown(&self) -> bool {
         self.mapped && !self.minimized
     }

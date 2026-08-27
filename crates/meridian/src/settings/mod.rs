@@ -7,7 +7,7 @@ mod shortcuts;
 
 pub(crate) use self::session::Watcher;
 pub use self::shortcuts::{
-    Action, Modifiers, Shortcut, default_shortcuts, lower, parse_accelerator,
+    Action, Modifiers, Shortcut, WorkspaceTarget, default_shortcuts, lower, parse_accelerator,
 };
 
 /// Everything Meridian follows of the session's settings.
@@ -16,8 +16,19 @@ pub struct Desktop {
     pub look: Look,
     pub animations: Animations,
     pub input: Input,
+    pub workspaces: WorkspaceCount,
     /// How each set of displays was kept.
     pub layouts: Vec<displays::Layout>,
+}
+
+/// How many workspaces there are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WorkspaceCount {
+    /// One more than those with windows: an empty one waits at the end, and
+    /// others go once they are empty and left.
+    #[default]
+    Dynamic,
+    Fixed(usize),
 }
 
 /// What the desktop looks like.

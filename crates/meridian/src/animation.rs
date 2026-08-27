@@ -194,6 +194,39 @@ impl Fade {
     }
 }
 
+/// One workspace sliding out of the layout while the next slides in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slide {
+    start: Instant,
+    length: Duration,
+    direction: f64,
+}
+
+impl Slide {
+    /// To a workspace further right when `rightwards`, so the one left
+    /// goes out to the left.
+    pub fn new(start: Instant, speed: f64, rightwards: bool) -> Self {
+        Self {
+            start,
+            length: Duration::from_millis(250).div_f64(speed.max(0.01)),
+            direction: if rightwards { -1.0 } else { 1.0 },
+        }
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        now.duration_since(self.start) >= self.length
+    }
+
+    /// How far across the workspace leaving is at `now`, and the one
+    /// coming in, with the layout this wide.
+    pub fn offsets(&self, now: Instant, width: f64) -> (f64, f64) {
+        let progress =
+            (now.duration_since(self.start).as_secs_f64() / self.length.as_secs_f64()).min(1.0);
+        let leaving = ease_out(progress) * width * self.direction;
+        (leaving, leaving - self.direction * width)
+    }
+}
+
 fn mix(from: f64, to: f64, along: f64) -> f64 {
     from + (to - from) * along
 }
@@ -276,6 +309,16 @@ mod tests {
             docked.frame,
             Rectangle::new((450.0, 740.0).into(), (100.0, 60.0).into())
         );
+    }
+
+    #[test]
+    fn a_slide_to_the_right_moves_both_leftwards_until_the_new_one_is_in_place() {
+        let start = Instant::now();
+        let slide = Slide::new(start, 1.0, true);
+        assert_eq!(slide.offsets(start, 1000.0), (0.0, 1000.0));
+        let end = start + Duration::from_millis(250);
+        assert!(slide.done(end));
+        assert_eq!(slide.offsets(end, 1000.0), (-1000.0, 0.0));
     }
 
     #[test]

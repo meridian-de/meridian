@@ -80,7 +80,10 @@ impl State {
         add_destruction_hook::<Self, _>(toplevel.wl_surface(), |state, surface| {
             state.remove_window(surface);
         });
-        self.shell.windows.push(Window::new(id, toplevel));
+        let workspace = self.shell.workspaces.active();
+        self.shell
+            .windows
+            .push(Window::new(id, toplevel, workspace));
     }
 
     fn play_closing(&mut self, id: WindowId) {
@@ -132,6 +135,7 @@ impl State {
         if was_focused {
             self.focus(self.front());
         }
+        self.tidy_workspaces();
     }
 
     pub(crate) fn toplevel_committed(&mut self, root: &WlSurface) {
@@ -188,11 +192,15 @@ impl State {
     fn map(&mut self, id: WindowId) {
         let pointer = self.shell.pointer;
         let area = self.output_at(pointer).map(|output| usable_area(&output));
-        let parent = self.shell.window(id).and_then(Window::parent);
-        let parent_frame = parent
+        let parent = self
+            .shell
+            .window(id)
+            .and_then(Window::parent)
             .and_then(|surface| self.shell.window_by_surface(&surface))
             .filter(|parent| parent.mapped)
-            .map(Window::frame);
+            .map(|parent| (parent.frame(), parent.workspace));
+        let parent_frame = parent.map(|(frame, _)| frame);
+        let active = self.shell.workspaces.active();
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
@@ -200,6 +208,8 @@ impl State {
         let opening = !window.placed;
         if !window.placed {
             window.placed = true;
+            // A dialog goes with its parent, anything else where the user is.
+            window.workspace = parent.map_or(active, |(_, workspace)| workspace);
             let size = window.frame().size;
             window.location = match (parent_frame, area) {
                 (Some(parent), _) => Point::from((
@@ -220,6 +230,7 @@ impl State {
         self.shell.focus_order.insert(0, id);
         self.notify(WindowChange::Open, id);
         self.focus(Some(id));
+        self.tidy_workspaces();
     }
 
     fn unmap(&mut self, id: WindowId) {
@@ -234,6 +245,7 @@ impl State {
         if was_focused {
             self.focus(self.front());
         }
+        self.tidy_workspaces();
     }
 
     /// The window in use: it has the keyboard, unless a layer surface took
@@ -276,19 +288,19 @@ impl State {
         }
     }
 
-    /// The first in the focus order that is shown.
+    /// The first in the focus order that is shown, on the workspace shown.
     pub fn front(&self) -> Option<WindowId> {
-        self.shell
-            .focus_order
-            .iter()
-            .copied()
-            .find(|&id| self.shell.window(id).is_some_and(Window::shown))
+        self.shell.focus_order.iter().copied().find(|&id| {
+            self.shell
+                .window(id)
+                .is_some_and(|window| self.shell.shows(window))
+        })
     }
 
     /// Gives a window the keyboard and raises it, with the windows it is the
-    /// parent of above it; none takes the keyboard from every window. A
-    /// modal dialog takes the focus meant for the window it blocks, which
-    /// comes back from minimized along with it.
+    /// parent of above it, showing its workspace; none takes the keyboard
+    /// from every window. A modal dialog takes the focus meant for the
+    /// window it blocks, which comes back from minimized along with it.
     pub fn focus(&mut self, id: Option<WindowId>) {
         let previous = self.focused();
         self.layer_focus = None;
@@ -299,6 +311,7 @@ impl State {
             self.update_keyboard_focus();
             return;
         };
+        self.show_workspace_of(id);
         // Bounded, should parents ever be set in a loop.
         for _ in 0..self.shell.windows.len() {
             let Some(dialog) = self.shell.modal_child(id) else {
@@ -601,7 +614,7 @@ impl State {
             .windows
             .iter()
             .rev()
-            .filter(|window| window.shown())
+            .filter(|window| self.shell.shows(window))
             .find_map(|window| {
                 if let Some(hit) = crate::render::surface_under(window, point) {
                     return Some((window.id, Some(hit)));

@@ -63,7 +63,7 @@ impl State {
             .windows
             .iter()
             .rev()
-            .find(|window| window.shown() && window.frame().overlaps(area))
+            .find(|window| self.shell.shows(window) && window.frame().overlaps(area))
             .is_some_and(|window| window.fullscreen() && wants_tearing(window.wl_surface()))
     }
 }

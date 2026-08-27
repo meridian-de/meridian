@@ -115,6 +115,25 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
         "type" if arguments.is_empty() => Err("type needs text".to_owned()),
         "type" => single(Request::Type(arguments.join(" "))),
         "wait" => wait(arguments),
+        "workspaces" => match arguments {
+            [] => single(Request::Workspaces(None)),
+            [number] => number
+                .parse()
+                .map(|number| Line::of(Request::Workspaces(Some(number))))
+                .map_err(|_| format!("no workspace {number}")),
+            _ => Err("workspaces takes one workspace number at most".to_owned()),
+        },
+        "move-to-workspace" => {
+            let id = window()?;
+            let workspace = arguments
+                .get(1)
+                .and_then(|number| number.parse().ok())
+                .ok_or("move-to-workspace needs a workspace number")?;
+            single(Request::MoveToWorkspace {
+                window: id,
+                workspace,
+            })
+        }
         other => Err(format!("unknown request {other}")),
     }
 }
@@ -218,6 +237,9 @@ pub fn encode(response: &Response) -> Value {
         Response::Screenshot(image) => {
             json!({ "ok": true, "width": image.width, "height": image.height })
         }
+        Response::Workspaces { count, active } => {
+            json!({ "ok": true, "count": count, "active": active })
+        }
         Response::Error(message) => json!({ "ok": false, "error": message }),
     }
 }
@@ -306,6 +328,23 @@ mod tests {
                 keysym: "F4".to_owned(),
                 action: KeyAction::Tap
             }]
+        );
+    }
+
+    #[test]
+    fn workspaces_are_named_by_number() {
+        assert_eq!(requests("workspaces"), [Request::Workspaces(None)]);
+        assert_eq!(requests("workspaces 2"), [Request::Workspaces(Some(2))]);
+        assert_eq!(
+            requests("move-to-workspace 4 2"),
+            [Request::MoveToWorkspace {
+                window: WindowId(4),
+                workspace: 2
+            }]
+        );
+        assert_eq!(
+            parse(&split("move-to-workspace 4")).unwrap_err(),
+            "move-to-workspace needs a workspace number"
         );
     }
 
