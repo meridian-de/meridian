@@ -58,8 +58,10 @@ use crate::{
     control::{ControlSocket, Reply, Subscriber},
     eis::Eis,
     idle::Idle,
+    keyboard::SuperTap,
     lock::Locked,
     outputs::{Head, management::OutputManagement, power::PowerManagement},
+    overview::Overview,
     render::snapshot::Snapshot,
     security::unsandboxed,
     settings::{Desktop, Input, Watcher, WindowButton},
@@ -90,6 +92,7 @@ pub struct State {
     pub environment: Vec<(OsString, OsString)>,
     /// Keys whose press a shortcut took, so their release is kept too.
     pub taken_keys: HashSet<Keycode>,
+    pub super_tap: SuperTap,
     pub control: Option<ControlSocket>,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
@@ -163,6 +166,8 @@ pub struct Shell {
     pub picture_uri: Option<String>,
     pub desktop: Desktop,
     pub workspaces: Workspaces,
+    /// The windows spread out to pick one from, and while they go back.
+    pub overview: Option<Overview>,
     next_window: u32,
 }
 
@@ -213,6 +218,10 @@ impl Shell {
         !self.closing.is_empty()
             || self.workspaces.leaving.is_some()
             || self
+                .overview
+                .as_ref()
+                .is_some_and(|overview| overview.animating(Instant::now()))
+            || self
                 .windows
                 .iter()
                 .any(|window| window.motion.is_some() || window.refocus.is_some())
@@ -221,6 +230,7 @@ impl Shell {
     /// Lets go of what has played to its end.
     pub fn finish_animations(&mut self, now: Instant) {
         self.closing.retain(|closing| !closing.motion.done(now));
+        self.overview.take_if(|overview| overview.over(now));
         for window in &mut self.windows {
             window.motion.take_if(|motion| motion.done(now));
             window.refocus.take_if(|fade| fade.done(now));
@@ -351,6 +361,7 @@ impl State {
             socket_name,
             environment: config.environment.clone(),
             taken_keys: HashSet::new(),
+            super_tap: SuperTap::Up,
             control: None,
             settings: None,
             waits: Waits::default(),

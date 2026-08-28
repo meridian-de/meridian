@@ -35,6 +35,7 @@ use crate::{
     animation::Pose,
     layers::BELOW,
     lock::Locked,
+    overview::{self, Overview},
     settings::Look,
     shell::output_area,
     state::{Closing, DragIcon, Shell},
@@ -133,6 +134,16 @@ pub fn output_elements(
         .reduce(Rectangle::merge)
         .unwrap_or_default();
     let (gone, windows, workspaces) = (&shell.closing, &mut shell.windows, &shell.workspaces);
+    let overview = shell.overview.as_ref();
+    let selected = overview.and_then(|overview| {
+        let id = overview.selected()?;
+        let window = windows.iter().find(|window| window.id == id)?;
+        let pose = overview.pose(id, now, window.pose(now))?;
+        Some((pose, f64::from(window.frame().size.w)))
+    });
+    if let (Some(overview), Some((pose, _))) = (overview, selected) {
+        painter.overview_title(overview, pose);
+    }
     // Topmost first, so each goes right after the window it stays under.
     let closings_under = |painter: &mut Painter, above: Option<WindowId>| {
         let stays = |closing: &&Closing| match closing.under {
@@ -156,13 +167,19 @@ pub fn output_elements(
         .rev()
         .partition(|(window, _)| window.minimized);
     for (window, blocked) in leaving.into_iter().chain(staying) {
+        let spread = overview.and_then(|overview| overview.pose(window.id, now, window.pose(now)));
         let offset = workspaces.offset(window.workspace, now, f64::from(bounds.size.w));
-        if let Some(offset) = offset.filter(|_| window.drawn()) {
+        if let Some(pose) = spread {
+            painter.window(window, pose, blocked);
+        } else if let Some(offset) = offset.filter(|_| window.drawn()) {
             let mut pose = window.pose(now);
             pose.frame.loc.x += offset;
             painter.window(window, pose, blocked);
         }
         closings_under(&mut painter, Some(window.id));
+    }
+    if let Some(overview) = overview {
+        painter.overview_backdrop(output, overview, selected);
     }
     painter.layers(output, &BELOW);
     painter.wallpaper(output, &shell.desktop.look, shell.picture.as_ref(), bounds);
@@ -304,6 +321,68 @@ impl Painter<'_> {
             [0.0, 0.0, 0.0, DIM],
             Radii::all(if rounded { framing.radius() } else { 0.0 }),
             framing.pose.alpha,
+        )));
+    }
+
+    fn overview_title(&mut self, overview: &Overview, pose: Pose) {
+        let Some(title) = &overview.title else {
+            return;
+        };
+        let frame = pose.frame;
+        let at = Point::from((
+            frame.loc.x + (frame.size.w - f64::from(title.size.w)) / 2.0,
+            frame.loc.y + frame.size.h + overview::TITLE_BELOW,
+        ));
+        if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+            self.renderer,
+            self.place.physical(at),
+            &title.buffer,
+            Some(overview.shown.value(self.now) as f32),
+            None,
+            None,
+            Kind::Unspecified,
+        ) {
+            self.elements.push(OutputElement::Buffer(element));
+        }
+    }
+
+    fn overview_backdrop(
+        &mut self,
+        output: &Output,
+        overview: &Overview,
+        selected: Option<(Pose, f64)>,
+    ) {
+        let shown = overview.shown.value(self.now) as f32;
+        let origin = self.place.origin.to_f64();
+        if let Some((pose, width)) = selected {
+            let scale = if width > 0.0 {
+                pose.frame.size.w / width
+            } else {
+                1.0
+            };
+            let reach = Point::from((overview::HIGHLIGHT, overview::HIGHLIGHT));
+            let area = Rectangle::new(
+                pose.frame.loc - origin - reach,
+                pose.frame.size + reach.to_size().upscale(2.0),
+            );
+            let radius = f64::from(CORNER_RADIUS) * scale * pose.round + overview::HIGHLIGHT;
+            self.elements.push(OutputElement::Shape(RoundedRect::new(
+                overview.highlight.clone(),
+                &self.assets.shaders,
+                area,
+                overview::HIGHLIGHT_COLOR,
+                Radii::all(radius),
+                shown,
+            )));
+        }
+        let size = output_area(output).size.to_f64();
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            overview.dim.clone(),
+            &self.assets.shaders,
+            Rectangle::from_size(size),
+            overview::DIM_COLOR,
+            Radii::default(),
+            shown,
         )));
     }
 

@@ -24,7 +24,20 @@ const KEYCODES: std::ops::RangeInclusive<u32> = 8..=767;
 enum Taken {
     Quit,
     Shortcut(Action),
+    Overview(Keysym),
     Release,
+}
+
+/// Super pressed and let go with nothing else in between opens and closes
+/// the overview.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SuperTap {
+    #[default]
+    Up,
+    /// Held, with nothing else pressed since.
+    Alone,
+    /// Let go alone.
+    Tapped,
 }
 
 impl State {
@@ -39,17 +52,36 @@ impl State {
             state,
             serial,
             time,
-            |meridian, modifiers, keysym| match meridian.take_key(code, pressed, modifiers, &keysym)
-            {
-                Some(taken) => FilterResult::Intercept(taken),
-                None => FilterResult::Forward,
+            |meridian, modifiers, keysym| {
+                meridian.follow_super(pressed, &keysym);
+                match meridian.take_key(code, pressed, modifiers, &keysym) {
+                    Some(taken) => FilterResult::Intercept(taken),
+                    None => FilterResult::Forward,
+                }
             },
         );
         match taken {
             Some(Taken::Quit) => self.signal.stop(),
             Some(Taken::Shortcut(action)) => self.run_action(action),
+            Some(Taken::Overview(keysym)) => self.overview_key(keysym),
             Some(Taken::Release) | None => {}
         }
+        if self.super_tap == SuperTap::Tapped {
+            self.super_tap = SuperTap::Up;
+            self.toggle_overview();
+        }
+    }
+
+    fn follow_super(&mut self, pressed: bool, keysym: &KeysymHandle<'_>) {
+        let is_super = keysym
+            .raw_syms()
+            .iter()
+            .any(|&sym| sym == Keysym::Super_L || sym == Keysym::Super_R);
+        self.super_tap = match (pressed, is_super, self.super_tap) {
+            (true, true, _) => SuperTap::Alone,
+            (false, true, SuperTap::Alone) => SuperTap::Tapped,
+            _ => SuperTap::Up,
+        };
     }
 
     fn take_key(
@@ -103,6 +135,11 @@ impl State {
                 .map(|shortcut| shortcut.action.clone())
                 .find(|action| !inhibited || *action == Action::RestoreShortcuts)
                 .map(Taken::Shortcut)
+                .or_else(|| {
+                    let keysym = keysym.modified_sym();
+                    (self.overview_active() && !is_modifier(keysym))
+                        .then_some(Taken::Overview(keysym))
+                })
         };
         if taken.is_some() {
             self.taken_keys.insert(code);
@@ -179,6 +216,7 @@ impl State {
             )),
             Action::HomeFolder => self.spawn("gio open \"$HOME\""),
             Action::RestoreShortcuts => self.restore_shortcuts(),
+            Action::Overview => self.toggle_overview(),
             Action::SwitchWorkspace(target) => self.workspace_shortcut(target, false),
             Action::MoveToWorkspace(target) => self.workspace_shortcut(target, true),
             Action::Command(command) => self.spawn(&command),
@@ -293,4 +331,14 @@ pub(crate) fn xkb_config(layout: &KeyboardLayout) -> smithay::input::keyboard::X
         options: (!layout.options.is_empty()).then(|| layout.options.clone()),
         ..smithay::input::keyboard::XkbConfig::default()
     }
+}
+
+fn is_modifier(keysym: Keysym) -> bool {
+    (Keysym::Shift_L.raw()..=Keysym::Hyper_R.raw()).contains(&keysym.raw())
+        || [
+            Keysym::ISO_Level3_Shift,
+            Keysym::ISO_Level5_Shift,
+            Keysym::Mode_switch,
+        ]
+        .contains(&keysym)
 }

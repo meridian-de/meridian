@@ -32,6 +32,7 @@ pub enum Action {
     HomeFolder,
     /// Takes the shortcuts back from a window that has every key to itself.
     RestoreShortcuts,
+    Overview,
     SwitchWorkspace(WorkspaceTarget),
     /// Takes the focused window, and the workspace shown, to another.
     MoveToWorkspace(WorkspaceTarget),
@@ -237,6 +238,7 @@ pub fn meridian_bindings() -> Vec<Binding> {
     vec![
         binding("terminal", Action::Terminal, &["<Super>Return"]),
         binding("home-folder", Action::HomeFolder, &["<Super>e"]),
+        binding("overview", Action::Overview, &["<Super>s"]),
         binding(
             "restore-shortcuts",
             Action::RestoreShortcuts,

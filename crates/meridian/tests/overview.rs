@@ -1,0 +1,321 @@
+mod support;
+
+use meridian::{
+    WindowId,
+    control::{KeyAction, Place, Request, Response, Switch, WindowInfo},
+};
+
+use support::{Session, Solid, close_to, solid::Running, wait_until};
+
+const WINDOWS: [(&str, u32, (i32, i32)); 3] = [
+    ("red", 0xC0_3030, (400, 300)),
+    ("green", 0x30_A040, (300, 400)),
+    ("blue", 0x30_60C0, (600, 250)),
+];
+
+fn rgb(color: u32) -> [u8; 3] {
+    let [_, r, g, b] = color.to_be_bytes();
+    [r, g, b]
+}
+
+fn darker(color: [u8; 3], than: [u8; 3], by: u8) -> bool {
+    color
+        .iter()
+        .zip(than)
+        .all(|(&color, than)| color.saturating_add(by) <= than)
+}
+
+struct Overview {
+    session: Session,
+    _clients: Vec<Running>,
+    windows: Vec<WindowInfo>,
+}
+
+struct Shown {
+    active: bool,
+    selected: Option<WindowId>,
+    places: Vec<Place>,
+}
+
+impl Overview {
+    fn start(animations: bool) -> Self {
+        let session = Session::configured(|config| config.desktop.animations.enabled = animations);
+        let mut clients = Vec::new();
+        let mut windows = Vec::new();
+        for (name, color, (width, height)) in WINDOWS {
+            let (client, window) = session.open_window(Solid::new(name, color).size(width, height));
+            clients.push(client);
+            windows.push(window);
+        }
+        session.settle();
+        let windows = windows
+            .into_iter()
+            .map(|window| session.window(window.id))
+            .collect();
+        Self {
+            session,
+            _clients: clients,
+            windows,
+        }
+    }
+
+    fn window(&self, name: &str) -> &WindowInfo {
+        self.windows
+            .iter()
+            .find(|window| window.app_id == name)
+            .unwrap()
+    }
+
+    fn shown(&self, switch: Option<Switch>) -> Shown {
+        match self.session.request(Request::Overview(switch)) {
+            Response::Overview {
+                active,
+                selected,
+                places,
+            } => Shown {
+                active,
+                selected,
+                places,
+            },
+            other => panic!("overview: {other:?}"),
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.shown(None).active
+    }
+
+    fn place(&self, id: WindowId) -> Place {
+        *self
+            .shown(None)
+            .places
+            .iter()
+            .find(|place| place.id == id)
+            .expect("a place for the window")
+    }
+
+    fn open(&self) {
+        self.session.key("Super_L", KeyAction::Tap);
+        wait_until(|| self.active(), "the overview open");
+        self.session.settle();
+    }
+
+    fn key(&self, keysym: &str) {
+        self.session.key(keysym, KeyAction::Tap);
+    }
+
+    fn focused(&self) -> String {
+        self.session
+            .windows()
+            .into_iter()
+            .find(|window| window.focused)
+            .map(|window| window.app_id)
+            .unwrap_or_default()
+    }
+}
+
+#[test]
+fn super_alone_spreads_the_windows_out_and_back() {
+    let overview = Overview::start(false);
+    overview.open();
+    let places = overview.shown(None).places;
+    let mut ids: Vec<WindowId> = places.iter().map(|place| place.id).collect();
+    ids.sort_unstable();
+    let mut wanted: Vec<WindowId> = overview.windows.iter().map(|window| window.id).collect();
+    wanted.sort_unstable();
+    assert_eq!(ids, wanted);
+    let shot = overview.session.screenshot();
+    let (width, height) = overview.session.size;
+    for (name, color, _) in WINDOWS {
+        let place = overview.place(overview.window(name).id);
+        assert!(
+            place.x >= 0 && place.y >= 0 && place.x + place.width <= width,
+            "{name} is placed off the display: {place:?}"
+        );
+        assert!(place.y + place.height <= height);
+        let (x, y) = place.center();
+        assert!(
+            close_to(shot.pixel(x, y), rgb(color)),
+            "{name} is not shown in its place"
+        );
+        for other in places.iter().filter(|other| other.id != place.id) {
+            let apart = place.x + place.width <= other.x
+                || other.x + other.width <= place.x
+                || place.y + place.height <= other.y
+                || other.y + other.height <= place.y;
+            assert!(apart, "{name} overlaps another window");
+        }
+    }
+
+    overview.key("Super_L");
+    wait_until(|| !overview.active(), "Super closing it");
+    overview.session.settle();
+    let shot = overview.session.screenshot();
+    for window in &overview.windows {
+        assert_eq!(overview.session.window(window.id).x, window.x);
+    }
+    let blue = overview.window("blue");
+    assert!(close_to(
+        shot.pixel(blue.x + 20, blue.y + blue.height - 20),
+        rgb(WINDOWS[2].1)
+    ));
+}
+
+#[test]
+fn windows_keep_their_shadows() {
+    let overview = Overview::start(false);
+    overview.open();
+    let shot = overview.session.screenshot();
+    let selected = overview.shown(None).selected;
+    for window in overview
+        .windows
+        .iter()
+        .filter(|window| Some(window.id) != selected)
+    {
+        let place = overview.place(window.id);
+        let x = place.x + place.width / 2;
+        let bottom = place.y + place.height;
+        assert!(
+            darker(shot.pixel(x, bottom), shot.pixel(x, bottom + 30), 6),
+            "{} casts no shadow",
+            window.app_id
+        );
+    }
+}
+
+#[test]
+fn windows_keep_their_sizes_to_each_other() {
+    let overview = Overview::start(false);
+    overview.open();
+    let scales: Vec<f64> = overview
+        .windows
+        .iter()
+        .map(|window| f64::from(overview.place(window.id).width) / f64::from(window.width))
+        .collect();
+    let spread = scales.iter().copied().fold(f64::MIN, f64::max)
+        - scales.iter().copied().fold(f64::MAX, f64::min);
+    assert!(spread < 0.01, "{scales:?}");
+}
+
+#[test]
+fn the_selected_window_has_its_title_under_it() {
+    let overview = Overview::start(false);
+    overview.open();
+    let place = overview.place(overview.shown(None).selected.expect("a window selected"));
+    let shot = overview.session.screenshot();
+    let x = place.x + place.width / 2;
+    let bottom = place.y + place.height;
+    let backdrop = shot.pixel(2, bottom + 10);
+    assert!(
+        (bottom..bottom + 40).any(|y| darker(shot.pixel(x - 20, y), backdrop, 40)),
+        "no title under the selected window"
+    );
+}
+
+#[test]
+fn up_and_down_go_between_rows() {
+    let overview = Overview::start(false);
+    overview.open();
+    let selected = overview.shown(None).selected.expect("a window selected");
+    overview.key("Up");
+    let above = overview.shown(None).selected.expect("a window selected");
+    let (above, below) = (overview.place(above), overview.place(selected));
+    assert!(
+        above.y + above.height < below.y,
+        "{above:?} is not above {below:?}"
+    );
+    overview.key("Down");
+    assert_eq!(overview.shown(None).selected, Some(selected));
+}
+
+#[test]
+fn super_as_part_of_a_shortcut_leaves_it_closed() {
+    let overview = Overview::start(false);
+    overview.session.key("Super_L", KeyAction::Press);
+    overview.key("x");
+    overview.session.key("Super_L", KeyAction::Release);
+    overview.session.settle();
+    assert!(!overview.active());
+}
+
+#[test]
+fn the_shortcut_opens_and_closes_it() {
+    let overview = Overview::start(false);
+    overview.session.chord(&["Super_L", "s"]);
+    wait_until(|| overview.active(), "Super+S opening it");
+    overview.session.chord(&["Super_L", "s"]);
+    wait_until(|| !overview.active(), "Super+S closing it");
+}
+
+#[test]
+fn a_window_clicked_is_focused() {
+    let overview = Overview::start(false);
+    overview.open();
+    assert_eq!(overview.focused(), "blue");
+    let (x, y) = overview.place(overview.window("red").id).center();
+    overview.session.click(x, y);
+    wait_until(|| !overview.active(), "the click closing it");
+    assert_eq!(overview.focused(), "red");
+}
+
+#[test]
+fn a_click_beside_the_windows_goes_back() {
+    let overview = Overview::start(false);
+    overview.open();
+    overview.session.click(2, overview.session.size.1 / 2);
+    wait_until(|| !overview.active(), "the click closing it");
+    assert_eq!(overview.focused(), "blue");
+}
+
+#[test]
+fn keys_choose_a_window() {
+    let overview = Overview::start(false);
+    overview.open();
+    let blue = overview.window("blue").id;
+    assert_eq!(overview.shown(None).selected, Some(blue));
+    overview.key("Left");
+    let chosen = overview.shown(None).selected.expect("a window selected");
+    assert_ne!(chosen, blue);
+    overview.key("Return");
+    wait_until(|| !overview.active(), "Return closing it");
+    assert!(overview.session.window(chosen).focused);
+
+    overview.open();
+    overview.key("Right");
+    overview.key("Escape");
+    wait_until(|| !overview.active(), "Escape closing it");
+    assert!(overview.session.window(chosen).focused);
+}
+
+#[test]
+fn the_others_close_up_when_a_window_goes() {
+    let overview = Overview::start(false);
+    overview.open();
+    overview
+        .session
+        .request(Request::Close(overview.window("green").id));
+    wait_until(
+        || overview.shown(None).places.len() == 2,
+        "the closed window losing its place",
+    );
+    assert!(overview.active());
+}
+
+#[test]
+fn a_window_that_opens_ends_it() {
+    let overview = Overview::start(false);
+    overview.open();
+    let (_client, window) = overview.session.open_window(Solid::new("new", 0xFFFFFF));
+    wait_until(|| !overview.active(), "the overview closing");
+    assert!(overview.session.window(window.id).focused);
+}
+
+#[test]
+fn windows_are_drawn_where_they_were_once_it_closes() {
+    let overview = Overview::start(true);
+    let before = overview.session.screenshot();
+    overview.open();
+    overview.shown(Some(Switch::Off));
+    overview.session.settle();
+    assert_eq!(before, overview.session.screenshot());
+}

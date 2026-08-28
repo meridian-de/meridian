@@ -12,6 +12,7 @@ use smithay::{
 
 use crate::{
     grabs::{Edges, MoveGrab, ResizeGrab},
+    keyboard::SuperTap,
     render::SurfaceHit,
     state::State,
     window::{Window, WindowId},
@@ -29,6 +30,9 @@ impl State {
     pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
         self.seat_used();
         self.shell.pointer = location;
+        if self.overview_active() {
+            self.overview_hover(location);
+        }
         self.repoint(time);
     }
 
@@ -64,6 +68,13 @@ impl State {
 
     pub(crate) fn pointer_button(&mut self, button: u32, state: ButtonState, time: InputTime) {
         self.seat_used();
+        if state == ButtonState::Pressed {
+            self.super_tap = SuperTap::Up;
+        }
+        if self.overview_active() {
+            self.overview_button(state == ButtonState::Pressed);
+            return;
+        }
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let serial = SERIAL_COUNTER.next_serial();
         let event = ButtonEvent {
@@ -100,6 +111,9 @@ impl State {
 
     pub(crate) fn pointer_scrolled(&mut self, frame: AxisFrame) {
         self.seat_used();
+        if self.overview_active() {
+            return;
+        }
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         pointer.axis(self, frame);
         pointer.frame(self);
@@ -111,6 +125,9 @@ impl State {
         }
         if let Some((_, hit)) = self.layer_above(point) {
             return Some(hit);
+        }
+        if self.overview_active() {
+            return None;
         }
         match self.window_under(point) {
             Some((id, hit)) => hit.filter(|_| self.shell.modal_child(id).is_none()),

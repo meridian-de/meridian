@@ -115,14 +115,12 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
         "type" if arguments.is_empty() => Err("type needs text".to_owned()),
         "type" => single(Request::Type(arguments.join(" "))),
         "wait" => wait(arguments),
-        "workspaces" => match arguments {
-            [] => single(Request::Workspaces(None)),
-            [number] => number
-                .parse()
-                .map(|number| Line::of(Request::Workspaces(Some(number))))
-                .map_err(|_| format!("no workspace {number}")),
-            _ => Err("workspaces takes one workspace number at most".to_owned()),
+        "overview" => match arguments {
+            [] => single(Request::Overview(None)),
+            [word] => single(Request::Overview(Some(switch(word)?))),
+            _ => Err("overview takes on, off or toggle".to_owned()),
         },
+        "workspaces" => workspaces(arguments),
         "move-to-workspace" => {
             let id = window()?;
             let workspace = arguments
@@ -135,6 +133,17 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
             })
         }
         other => Err(format!("unknown request {other}")),
+    }
+}
+
+fn workspaces(arguments: &[&str]) -> Result<Line, String> {
+    match arguments {
+        [] => Ok(Line::of(Request::Workspaces(None))),
+        [number] => number
+            .parse()
+            .map(|number| Line::of(Request::Workspaces(Some(number))))
+            .map_err(|_| format!("no workspace {number}")),
+        _ => Err("workspaces takes one workspace number at most".to_owned()),
     }
 }
 
@@ -237,6 +246,11 @@ pub fn encode(response: &Response) -> Value {
         Response::Screenshot(image) => {
             json!({ "ok": true, "width": image.width, "height": image.height })
         }
+        Response::Overview {
+            active,
+            selected,
+            places,
+        } => json!({ "ok": true, "active": active, "selected": selected, "places": places }),
         Response::Workspaces { count, active } => {
             json!({ "ok": true, "count": count, "active": active })
         }

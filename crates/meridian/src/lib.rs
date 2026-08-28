@@ -14,6 +14,7 @@ mod keyboard;
 mod layers;
 mod lock;
 mod outputs;
+mod overview;
 mod pointer;
 mod protocols;
 mod render;

@@ -42,6 +42,9 @@ pub enum Request {
     },
     /// Each character as a key tapped.
     Type(String),
+    /// Opens or closes the overview, if asked, and answers with where it has
+    /// the windows.
+    Overview(Option<Switch>),
     /// Shows the workspace of this number, counted from 1, if one is given,
     /// and answers with how many there are and which is shown.
     Workspaces(Option<usize>),
@@ -120,6 +123,12 @@ pub enum Response {
     Outputs(Vec<OutputInfo>),
     Output(OutputInfo),
     Screenshot(Image),
+    Overview {
+        active: bool,
+        selected: Option<WindowId>,
+        /// Where each window is laid out, without the selected one's lift.
+        places: Vec<Place>,
+    },
     /// How many workspaces there are, and the number of the one shown.
     Workspaces {
         count: usize,
@@ -170,6 +179,21 @@ pub struct Sandbox {
     pub engine: Option<String>,
     pub app_id: Option<String>,
     pub instance_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub id: WindowId,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Place {
+    pub fn center(&self) -> (i32, i32) {
+        (self.x + self.width / 2, self.y + self.height / 2)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -75,6 +75,7 @@ impl SessionLockHandler for State {
             cover: Id::new(),
         });
         self.pressed_button = None;
+        self.close_overview(None);
         self.cancel_touches();
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let time = InputTime::now();

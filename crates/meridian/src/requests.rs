@@ -15,10 +15,11 @@ use smithay::{
 use crate::{
     backend::headless::Capture,
     control::{
-        Event, KeyAction, OutputInfo, PointerAction, Rect, Reply, Request, Response, Sandbox, Shot,
-        WindowChange, WindowInfo,
+        Event, KeyAction, OutputInfo, Place, PointerAction, Rect, Reply, Request, Response,
+        Sandbox, Shot, Switch, WindowChange, WindowInfo,
     },
     layers::usable_area,
+    overview::Overview,
     security::sandbox_of,
     shell::output_area,
     state::State,
@@ -98,6 +99,7 @@ impl State {
                 self.resize(window, (width, height).into());
                 Response::Done
             }
+            Request::Overview(switch) => self.overview_request(switch),
             Request::Workspaces(number) => self.workspaces_request(number),
             Request::MoveToWorkspace { window, workspace } => {
                 self.move_to_workspace_request(window, workspace)
@@ -265,6 +267,36 @@ impl State {
             y: frame.loc.y,
             width: frame.size.w,
             height: frame.size.h,
+        }
+    }
+
+    fn overview_request(&mut self, switch: Option<Switch>) -> Response {
+        if let Some(switch) = switch {
+            let active = self.overview_active();
+            if switch.apply(active) != active {
+                self.toggle_overview();
+            }
+        }
+        let overview = self
+            .shell
+            .overview
+            .as_ref()
+            .filter(|overview| overview.active);
+        Response::Overview {
+            active: overview.is_some(),
+            selected: overview.and_then(Overview::selected),
+            places: overview
+                .map(Overview::places)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(id, frame)| Place {
+                    id,
+                    x: frame.loc.x,
+                    y: frame.loc.y,
+                    width: frame.size.w,
+                    height: frame.size.h,
+                })
+                .collect(),
         }
     }
 

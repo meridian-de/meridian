@@ -131,6 +131,7 @@ impl State {
             self.notify(WindowChange::Close, id);
         }
         let window = self.shell.windows.remove(index);
+        self.overview_forget(id);
         self.shell.focus_order.retain(|&id| id != window.id);
         if was_focused {
             self.focus(self.front());
@@ -229,6 +230,8 @@ impl State {
         }
         self.shell.focus_order.insert(0, id);
         self.notify(WindowChange::Open, id);
+        // A window opening is what the user turns to.
+        self.close_overview(None);
         self.focus(Some(id));
         self.tidy_workspaces();
     }
@@ -241,6 +244,7 @@ impl State {
             // Taken up again from the start once it maps again.
             window.activated = false;
         }
+        self.overview_forget(id);
         self.shell.focus_order.retain(|&other| other != id);
         if was_focused {
             self.focus(self.front());
@@ -447,6 +451,7 @@ impl State {
         };
         window.minimized = true;
         window.motion = motion;
+        self.overview_forget(id);
         let was_focused = self.focused() == Some(id);
         self.shell.focus_order.retain(|&other| other != id);
         self.shell.focus_order.push(id);

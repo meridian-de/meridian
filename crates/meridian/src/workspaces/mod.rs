@@ -180,6 +180,7 @@ impl State {
         if index == from || index >= workspaces.count() {
             return;
         }
+        self.close_overview(None);
         let animations = self.shell.desktop.animations;
         let slide = animations
             .enabled

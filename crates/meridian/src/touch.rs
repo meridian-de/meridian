@@ -165,6 +165,9 @@ impl State {
             self.press_layer(&layer);
             return Finger::Surface(hit, at);
         }
+        if self.overview_active() {
+            return self.pointer_finger();
+        }
         if self.resize_target_at(at).is_some() {
             return self.pointer_finger();
         }
