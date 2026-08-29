@@ -72,6 +72,27 @@ impl Pose {
         }
     }
 
+    /// As large as fits in a dock's icon, keeping its shape, and unseen:
+    /// where a window minimizes to when the dock says where its icon is.
+    pub fn iconified(self, icon: Rectangle<i32, Logical>) -> Self {
+        let icon = icon.to_f64();
+        let frame = self.frame;
+        let scale = (icon.size.w / frame.size.w.max(1.0)).min(icon.size.h / frame.size.h.max(1.0));
+        let (w, h) = (frame.size.w * scale, frame.size.h * scale);
+        Self {
+            frame: Rectangle::new(
+                (
+                    icon.loc.x + (icon.size.w - w) / 2.0,
+                    icon.loc.y + (icon.size.h - h) / 2.0,
+                )
+                    .into(),
+                (w, h).into(),
+            ),
+            alpha: 0.0,
+            ..self
+        }
+    }
+
     fn toward(self, to: Self, along: f64, faded: f64) -> Self {
         let frame = Rectangle::new(
             (
@@ -140,6 +161,11 @@ impl Motion {
 
     pub fn done(&self, now: Instant) -> bool {
         now.duration_since(self.start) >= self.length
+    }
+
+    /// Ends somewhere else from now on, as far along as it was.
+    pub fn retarget(&mut self, to: Pose) {
+        self.to = Some(to);
     }
 
     fn progress(&self, now: Instant) -> f64 {
@@ -383,6 +409,16 @@ mod tests {
             Ramp::default()
                 .toward(1.0, start, f64::INFINITY)
                 .done(start)
+        );
+    }
+
+    #[test]
+    fn an_iconified_window_keeps_its_shape_in_the_middle_of_the_icon() {
+        let icon = Rectangle::new((100, 600).into(), (40, 40).into());
+        let iconified = pose(0, 0, 400, 200).iconified(icon);
+        assert_eq!(
+            iconified.frame,
+            Rectangle::new((100.0, 610.0).into(), (40.0, 20.0).into())
         );
     }
 

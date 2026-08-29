@@ -83,6 +83,9 @@ pub struct Window {
     /// last time.
     pub minimizations: u64,
     pub preview: Option<Arc<Image>>,
+    /// Where a dock shows the window's icon: on one of its surfaces, and
+    /// where on it.
+    pub icon: Option<(WlSurface, Rectangle<i32, Logical>)>,
 }
 
 /// What the parts Meridian draws around a window are known by from frame to
@@ -125,6 +128,7 @@ impl Window {
             commits: 0,
             minimizations: 0,
             preview: None,
+            icon: None,
         }
     }
 

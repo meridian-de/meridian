@@ -225,6 +225,9 @@ pub struct WindowInfo {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// Where a dock shows its icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Rect>,
 }
 
 impl WindowInfo {

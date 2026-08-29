@@ -267,6 +267,12 @@ impl State {
             y: frame.loc.y,
             width: frame.size.w,
             height: frame.size.h,
+            icon: self.icon_box(window).map(|icon| Rect {
+                x: icon.loc.x,
+                y: icon.loc.y,
+                width: icon.size.w,
+                height: icon.size.h,
+            }),
         }
     }
 

@@ -5,7 +5,11 @@
 use std::{
     collections::HashMap,
     fs::File,
-    os::unix::{fs::FileExt, net::UnixStream},
+    io::Write,
+    os::{
+        fd::AsFd,
+        unix::{fs::FileExt, net::UnixStream},
+    },
     sync::{Arc, Mutex, mpsc::Sender},
 };
 
@@ -14,7 +18,10 @@ use wayland_client::{
     backend::ObjectId,
     event_created_child,
     globals::{GlobalList, GlobalListContents, registry_queue_init},
-    protocol::{wl_output::WlOutput, wl_registry, wl_seat::WlSeat},
+    protocol::{
+        wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_output::WlOutput, wl_registry,
+        wl_seat::WlSeat, wl_shm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
+    },
 };
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
     ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
@@ -23,6 +30,10 @@ use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
 use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
+};
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
+    zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
 
 use super::heard::{Listener, Running};
@@ -260,12 +271,26 @@ pub struct Dock {
     connection: Connection,
     seat: WlSeat,
     handles: Arc<Mutex<Vec<(String, ZwlrForeignToplevelHandleV1)>>>,
+    bar: Option<WlSurface>,
 }
+
+/// How tall a dock's bar is.
+pub const BAR: i32 = 48;
 
 impl Dock {
     pub fn new(stream: UnixStream) -> Self {
+        Self::start(stream, false)
+    }
+
+    /// A dock with a bar along the bottom to show icons on.
+    pub fn with_bar(stream: UnixStream) -> Self {
+        Self::start(stream, true)
+    }
+
+    fn start(stream: UnixStream, bar: bool) -> Self {
         let mut seat = None;
         let (mut boxes, mut icons) = (None, None);
+        let mut shown = None;
         let (connection, mut queue) = start::<Docked>(&stream, |globals, handle| {
             let _: ZwlrForeignToplevelManagerV1 = globals
                 .bind(handle, 1..=3, ())
@@ -273,6 +298,32 @@ impl Dock {
             seat = Some(globals.bind(handle, 1..=9, ()).expect("wl_seat"));
             boxes = globals.bind(handle, 1..=1, ()).ok();
             icons = globals.bind(handle, 1..=2, ()).ok();
+            if bar {
+                let compositor: WlCompositor =
+                    globals.bind(handle, 4..=6, ()).expect("wl_compositor");
+                let shm: wl_shm::WlShm = globals.bind(handle, 1..=1, ()).expect("wl_shm");
+                let layers: ZwlrLayerShellV1 = globals
+                    .bind(handle, 1..=4, ())
+                    .expect("zwlr_layer_shell_v1");
+                let surface = compositor.create_surface(handle, ());
+                let layer = layers.get_layer_surface(
+                    &surface,
+                    None,
+                    zwlr_layer_shell_v1::Layer::Top,
+                    "dock".to_owned(),
+                    handle,
+                    (),
+                );
+                layer.set_anchor(
+                    zwlr_layer_surface_v1::Anchor::Bottom
+                        | zwlr_layer_surface_v1::Anchor::Left
+                        | zwlr_layer_surface_v1::Anchor::Right,
+                );
+                layer.set_size(0, BAR.unsigned_abs());
+                layer.set_exclusive_zone(BAR);
+                surface.commit();
+                shown = Some((surface, shm));
+            }
             // Only the outputs a client knows of are told it.
             for output in globals.contents().clone_list() {
                 if output.interface == "wl_output" {
@@ -282,6 +333,8 @@ impl Dock {
         });
         let handles = Arc::new(Mutex::new(Vec::new()));
         let shared = Arc::clone(&handles);
+        let bar_surface = shown.as_ref().map(|(surface, _)| surface.clone());
+        let bar_drawn = shown;
         let running = Running::spawn(stream, move |_, heard| {
             let mut docked = Docked {
                 heard,
@@ -290,6 +343,7 @@ impl Dock {
                 boxes,
                 icons,
                 pending_icons: HashMap::new(),
+                bar: bar_drawn,
             };
             while queue.blocking_dispatch(&mut docked).is_ok() {}
         });
@@ -298,7 +352,21 @@ impl Dock {
             connection,
             seat: seat.expect("wl_seat"),
             handles,
+            bar: bar_surface,
         }
+    }
+
+    /// Shows the icon of the window with this app id at a place on the bar.
+    #[track_caller]
+    pub fn show_icon(&self, app_id: &str, (x, y, width, height): (i32, i32, i32, i32)) {
+        let bar = self.bar.as_ref().expect("a dock with a bar");
+        let handles = self.handles.lock().unwrap();
+        let (_, handle) = handles
+            .iter()
+            .find(|(listed, _)| listed == app_id)
+            .unwrap_or_else(|| panic!("the dock has no window {app_id}"));
+        handle.set_rectangle(bar, x, y, width, height);
+        self.connection.flush().expect("the request sent");
     }
 
     pub fn heard(&self) -> &Listener<Told> {
@@ -334,6 +402,7 @@ struct Docked {
     boxes: Option<MeridianWindowBoxesV1>,
     icons: Option<MeridianWindowIconsV1>,
     pending_icons: HashMap<ObjectId, (Option<String>, Option<Picture>)>,
+    bar: Option<(WlSurface, wl_shm::WlShm)>,
 }
 
 impl Docked {
@@ -557,3 +626,66 @@ impl Dispatch<MeridianWindowIconV1, ObjectId> for Docked {
         }
     }
 }
+
+impl Dispatch<ZwlrLayerSurfaceV1, ()> for Docked {
+    fn event(
+        docked: &mut Self,
+        layer: &ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        let zwlr_layer_surface_v1::Event::Configure {
+            serial,
+            width,
+            height,
+        } = event
+        else {
+            return;
+        };
+        layer.ack_configure(serial);
+        let Some((surface, shm)) = &docked.bar else {
+            return;
+        };
+        let (width, height) = (
+            i32::try_from(width).unwrap().max(1),
+            i32::try_from(height).unwrap().max(1),
+        );
+        let pixels: Vec<u8> = (0..width * height)
+            .flat_map(|_| 0xFF20_2020_u32.to_le_bytes())
+            .collect();
+        let mut file = tempfile::tempfile().expect("a file for shared memory");
+        file.write_all(&pixels).expect("pixels written");
+        let pool = shm.create_pool(file.as_fd(), width * height * 4, queue, ());
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            width * 4,
+            wl_shm::Format::Argb8888,
+            queue,
+            (),
+        );
+        pool.destroy();
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+    }
+}
+
+macro_rules! ignored_by_the_dock {
+    ($($interface:ty),* $(,)?) => {$(
+        impl Dispatch<$interface, ()> for Docked {
+            fn event(_: &mut Self, _: &$interface, _: <$interface as Proxy>::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+        }
+    )*};
+}
+
+ignored_by_the_dock!(
+    WlCompositor,
+    WlSurface,
+    wl_shm::WlShm,
+    WlShmPool,
+    WlBuffer,
+    ZwlrLayerShellV1,
+);

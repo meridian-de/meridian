@@ -1,11 +1,11 @@
 mod support;
 
-use meridian::control::{Request, Switch, WindowInfo};
+use meridian::control::{Rect, Request, Switch, WindowInfo};
 
 use support::{
     Session, Solid,
     solid::Running,
-    toplevels::{Ask, Dock, Listed, Picture, States, Told, list},
+    toplevels::{Ask, BAR, Dock, Listed, Picture, States, Told, list},
     wait_until,
 };
 
@@ -331,4 +331,32 @@ fn the_dock_is_told_where_windows_are() {
         "left's box maximized",
         box_of(&session.window(left.id)),
     );
+}
+
+#[test]
+fn a_window_minimizes_into_its_icon_on_the_dock() {
+    let session = Session::start();
+    let dock = Dock::with_bar(session.connect());
+    let (_client, window) = session.open_window(Solid::new("iconic", 0x3060C0));
+    dock.heard()
+        .wait_for("iconic", told("iconic", ACTIVATED, 1));
+    dock.show_icon("iconic", (100, 4, 40, 40));
+    let icon = Rect {
+        x: 100,
+        y: session.size.1 - BAR + 4,
+        width: 40,
+        height: 40,
+    };
+    wait_until(
+        || session.window(window.id).icon == Some(icon),
+        "the icon's place",
+    );
+    session.minimize(window.id, Switch::On);
+    session.settle();
+    assert!(session.window(window.id).minimized);
+    session.minimize(window.id, Switch::Off);
+    session.settle();
+    let back = session.window(window.id);
+    assert!(back.focused && !back.minimized);
+    assert_eq!((back.x, back.y), (window.x, window.y));
 }

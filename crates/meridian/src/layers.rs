@@ -113,6 +113,22 @@ impl WlrLayerShellHandler for State {
 }
 
 impl State {
+    pub(crate) fn icon_box(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
+        let (surface, local) = window.icon.as_ref()?;
+        let origin = match self.layer_of(surface) {
+            Some((output, layer)) => {
+                layer_map_for_output(&output).layer_geometry(&layer)?.loc
+                    + output.current_location()
+            }
+            None => self
+                .shell
+                .window_by_surface(surface)
+                .filter(|owner| owner.mapped)?
+                .content_origin(),
+        };
+        Some(Rectangle::new(origin + local.loc, local.size))
+    }
+
     pub(crate) fn layer_of(&self, surface: &WlSurface) -> Option<(Output, LayerSurface)> {
         self.shell.outputs.iter().find_map(|output| {
             let layer = layer_map_for_output(output)

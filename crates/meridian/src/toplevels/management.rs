@@ -10,10 +10,12 @@ use smithay::{
             zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
         },
         wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-            protocol::wl_output::WlOutput,
+            Client, DataInit, DisplayHandle, New, Resource,
+            backend::ClientId,
+            protocol::{wl_output::WlOutput, wl_surface::WlSurface},
         },
     },
+    utils::{Logical, Rectangle},
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
@@ -51,13 +53,16 @@ impl Toplevel {
 }
 
 /// What a dock asks of a window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Activate,
     Minimize(bool),
     Maximize(bool),
     Fullscreen(bool),
     Close,
+    /// Where on one of the dock's surfaces the window's icon is; none for
+    /// nowhere.
+    Icon(Option<(WlSurface, Rectangle<i32, Logical>)>),
 }
 
 #[derive(Debug)]
@@ -347,6 +352,18 @@ impl Dispatch2<ZwlrForeignToplevelHandleV1, State> for HandleData {
             Asked::SetFullscreen { .. } => Request::Fullscreen(true),
             Asked::UnsetFullscreen => Request::Fullscreen(false),
             Asked::Close => Request::Close,
+            Asked::SetRectangle {
+                surface,
+                x,
+                y,
+                width,
+                height,
+            } => Request::Icon((width > 0 && height > 0).then(|| {
+                (
+                    surface,
+                    Rectangle::new((x, y).into(), (width, height).into()),
+                )
+            })),
             _ => return,
         };
         if state.toplevels.management.live(resource) {

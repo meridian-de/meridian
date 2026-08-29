@@ -405,11 +405,14 @@ impl State {
         }
     }
 
-    fn docked(&self, id: WindowId) -> Option<Pose> {
+    pub(crate) fn docked(&self, id: WindowId) -> Option<Pose> {
         let window = self.shell.window(id)?;
         let rest = window.rest_pose();
         if window.fullscreen() {
             return Some(Pose { alpha: 0.0, ..rest });
+        }
+        if let Some(icon) = self.icon_box(window) {
+            return Some(rest.iconified(icon));
         }
         let output = self.output_at(center(window.frame()))?;
         Some(rest.docked(output_area(&output)))

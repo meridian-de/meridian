@@ -17,6 +17,7 @@ use smithay::{
 use self::management::{Toplevel, ToplevelManagement};
 pub use self::{dock::Dock, management::Request};
 use crate::{
+    animation::Kind,
     security::unsandboxed,
     shell::output_area,
     state::State,
@@ -133,6 +134,21 @@ impl State {
             Request::Maximize(maximized) => self.set_maximized(id, maximized),
             Request::Fullscreen(fullscreen) => self.set_fullscreen(id, fullscreen),
             Request::Close => self.close(id),
+            Request::Icon(icon) => {
+                if let Some(window) = self.shell.window_mut(id) {
+                    window.icon = icon;
+                }
+                // Going into its place as the dock makes room for it, it
+                // follows the place.
+                let to = self.docked(id);
+                if let Some(window) = self.shell.window_mut(id)
+                    && window.minimized
+                    && let (Some(motion), Some(to)) = (&mut window.motion, to)
+                    && motion.kind == Kind::Minimize
+                {
+                    motion.retarget(to);
+                }
+            }
         }
     }
 }
