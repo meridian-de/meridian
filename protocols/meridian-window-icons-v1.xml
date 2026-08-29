@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="meridian_window_icons_v1">
+  <copyright>
+    Copyright (c) 2026 sachesi
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <interface name="meridian_window_icons_v1" version="2">
+    <description summary="the icons windows set for themselves">
+      For a dock: the icon each window listed by wlr-foreign-toplevel-management
+      set with xdg-toplevel-icon, which that protocol has no word for.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Icons got from it are left alone.
+      </description>
+    </request>
+
+    <request name="get_icon">
+      <arg name="id" type="new_id" interface="meridian_window_icon_v1"/>
+      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
+    </request>
+  </interface>
+
+  <interface name="meridian_window_icon_v1" version="2">
+    <description summary="the icon of one window">
+      Describes the window's icon at once and whenever it changes: name and
+      image for as much of it as there is, then done. A done alone means the
+      window has no icon of its own. Nothing is sent once the window is
+      closed.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <event name="name">
+      <description summary="an icon from the icon theme"/>
+      <arg name="name" type="string"/>
+    </event>
+
+    <event name="image">
+      <description summary="the largest image the window gave">
+        Width times height pixels in wl_shm's argb8888, stride bytes a row,
+        at the start of the file. The client owns the descriptor.
+      </description>
+      <arg name="fd" type="fd"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="stride" type="uint"/>
+    </event>
+
+    <event name="done">
+      <description summary="the events before it describe the icon"/>
+    </event>
+
+    <event name="preview" since="2">
+      <description summary="a picture of the window as it was minimized">
+        Sent each time the window is minimized, before its handle says so,
+        and once when this object is made for a window that is minimized:
+        the window as it was then, titlebar and all, no larger than 256
+        pixels a side. Width times height pixels in wl_shm's argb8888,
+        stride bytes a row, at the start of the file. The client owns the
+        descriptor.
+      </description>
+      <arg name="fd" type="fd"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="stride" type="uint"/>
+    </event>
+  </interface>
+</protocol>

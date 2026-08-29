@@ -2,6 +2,7 @@
 //! and listed and controlled by wlr-foreign-toplevel-management. Both are
 //! told on every frame of what changed since the last.
 
+mod dock;
 mod management;
 
 use std::collections::HashMap;
@@ -13,8 +14,8 @@ use smithay::{
     },
 };
 
-pub use self::management::Request;
 use self::management::{Toplevel, ToplevelManagement};
+pub use self::{dock::Dock, management::Request};
 use crate::{
     security::unsandboxed,
     shell::output_area,

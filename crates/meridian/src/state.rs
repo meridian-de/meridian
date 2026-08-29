@@ -47,6 +47,7 @@ use smithay::{
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
+        xdg_toplevel_icon::XdgToplevelIconManager,
     },
 };
 
@@ -65,7 +66,7 @@ use crate::{
     render::snapshot::Snapshot,
     security::unsandboxed,
     settings::{Desktop, Input, Watcher, WindowButton},
-    toplevels::Toplevels,
+    toplevels::{Dock, Toplevels},
     touch::Finger,
     wallpaper::{self, Picture},
     window::{Window, WindowId},
@@ -135,6 +136,8 @@ pub struct State {
     pub eis: Eis,
     pub captures: Captures,
     pub toplevels: Toplevels,
+    pub dock: Dock,
+    pub _toplevel_icons: XdgToplevelIconManager,
     pub workspace_list: WorkspaceList,
     pub popups: PopupManager,
 }
@@ -333,6 +336,8 @@ impl State {
             ),
             primary_selection_state,
             toplevels: Toplevels::new(&dh),
+            dock: Dock::new(&dh),
+            _toplevel_icons: XdgToplevelIconManager::new::<Self>(&dh),
             workspace_list: WorkspaceList::new(&dh),
             xdg_activation_state: XdgActivationState::new::<Self>(&dh),
             xdg_foreign_state: XdgForeignState::new::<Self>(&dh),
@@ -502,6 +507,9 @@ impl State {
             }
         }
         self.popups.cleanup();
+        // Before the toplevels, so a dock has the picture of a window
+        // minimized before its handle says so.
+        self.publish_dock();
         self.publish_toplevels();
         self.publish_workspaces();
         self.eis_windows_changed();

@@ -1,6 +1,6 @@
 //! A client's toplevel window, as Meridian manages it.
 
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use smithay::{
@@ -22,6 +22,7 @@ use smithay::{
 
 use crate::{
     animation::{Fade, Motion, Pose},
+    control::Image,
     grabs::Edges,
     render::shadow::SliceIds,
     titlebar::{self, Titlebar},
@@ -78,6 +79,10 @@ pub struct Window {
     /// How many times its surfaces committed, which tells a capture of it
     /// whether there is anything new.
     pub commits: u64,
+    /// How many times it was minimized, and a picture of it as it was the
+    /// last time.
+    pub minimizations: u64,
+    pub preview: Option<Arc<Image>>,
 }
 
 /// What the parts Meridian draws around a window are known by from frame to
@@ -118,6 +123,8 @@ impl Window {
             resize_anchor: None,
             refocus: None,
             commits: 0,
+            minimizations: 0,
+            preview: None,
         }
     }
 

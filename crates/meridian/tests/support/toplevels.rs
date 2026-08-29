@@ -4,7 +4,8 @@
 
 use std::{
     collections::HashMap,
-    os::unix::net::UnixStream,
+    fs::File,
+    os::unix::{fs::FileExt, net::UnixStream},
     sync::{Arc, Mutex, mpsc::Sender},
 };
 
@@ -25,6 +26,49 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
 };
 
 use super::heard::{Listener, Running};
+
+mod protocols {
+    #![allow(clippy::all, clippy::pedantic, non_upper_case_globals)]
+
+    pub mod window_boxes {
+        use wayland_client;
+        use wayland_protocols_wlr::foreign_toplevel::v1::client::*;
+
+        pub mod __interfaces {
+            use wayland_client::backend as wayland_backend;
+            use wayland_protocols_wlr::foreign_toplevel::v1::client::__interfaces::*;
+            wayland_scanner::generate_interfaces!("../../protocols/meridian-window-boxes-v1.xml");
+        }
+        use self::__interfaces::*;
+
+        wayland_scanner::generate_client_code!("../../protocols/meridian-window-boxes-v1.xml");
+    }
+
+    pub mod window_icons {
+        use wayland_client;
+        use wayland_protocols_wlr::foreign_toplevel::v1::client::*;
+
+        pub mod __interfaces {
+            use wayland_client::backend as wayland_backend;
+            use wayland_protocols_wlr::foreign_toplevel::v1::client::__interfaces::*;
+            wayland_scanner::generate_interfaces!("../../protocols/meridian-window-icons-v1.xml");
+        }
+        use self::__interfaces::*;
+
+        wayland_scanner::generate_client_code!("../../protocols/meridian-window-icons-v1.xml");
+    }
+}
+
+use protocols::{
+    window_boxes::{
+        meridian_window_box_v1::{self, MeridianWindowBoxV1},
+        meridian_window_boxes_v1::MeridianWindowBoxesV1,
+    },
+    window_icons::{
+        meridian_window_icon_v1::{self, MeridianWindowIconV1},
+        meridian_window_icons_v1::MeridianWindowIconsV1,
+    },
+};
 
 fn start<C: Dispatch<wl_registry::WlRegistry, GlobalListContents> + 'static>(
     stream: &UnixStream,
@@ -155,7 +199,47 @@ pub struct Toplevel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Told {
     Toplevel(Toplevel),
-    Closed { app_id: String },
+    Closed {
+        app_id: String,
+    },
+    /// Where a window is: x, y, width and height.
+    Box {
+        app_id: String,
+        frame: (i32, i32, i32, i32),
+    },
+    Icon {
+        app_id: String,
+        name: Option<String>,
+        image: Option<Picture>,
+    },
+    /// A picture of a window as it was minimized.
+    Preview {
+        app_id: String,
+        picture: Picture,
+    },
+}
+
+/// A picture handed over: its size, and the ARGB of its middle pixel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub middle: u32,
+}
+
+impl Picture {
+    fn read(fd: std::os::fd::OwnedFd, width: u32, height: u32, stride: u32) -> Self {
+        let mut pixel = [0; 4];
+        let at = u64::from(height / 2 * stride + width / 2 * 4);
+        File::from(fd)
+            .read_exact_at(&mut pixel, at)
+            .expect("the picture read");
+        Self {
+            width,
+            height,
+            middle: u32::from_le_bytes(pixel),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,11 +265,14 @@ pub struct Dock {
 impl Dock {
     pub fn new(stream: UnixStream) -> Self {
         let mut seat = None;
+        let (mut boxes, mut icons) = (None, None);
         let (connection, mut queue) = start::<Docked>(&stream, |globals, handle| {
             let _: ZwlrForeignToplevelManagerV1 = globals
                 .bind(handle, 1..=3, ())
                 .expect("zwlr_foreign_toplevel_manager_v1");
             seat = Some(globals.bind(handle, 1..=9, ()).expect("wl_seat"));
+            boxes = globals.bind(handle, 1..=1, ()).ok();
+            icons = globals.bind(handle, 1..=2, ()).ok();
             // Only the outputs a client knows of are told it.
             for output in globals.contents().clone_list() {
                 if output.interface == "wl_output" {
@@ -200,6 +287,9 @@ impl Dock {
                 heard,
                 handles: shared,
                 toplevels: HashMap::new(),
+                boxes,
+                icons,
+                pending_icons: HashMap::new(),
             };
             while queue.blocking_dispatch(&mut docked).is_ok() {}
         });
@@ -241,6 +331,18 @@ struct Docked {
     heard: Sender<Told>,
     handles: Arc<Mutex<Vec<(String, ZwlrForeignToplevelHandleV1)>>>,
     toplevels: HashMap<ObjectId, Toplevel>,
+    boxes: Option<MeridianWindowBoxesV1>,
+    icons: Option<MeridianWindowIconsV1>,
+    pending_icons: HashMap<ObjectId, (Option<String>, Option<Picture>)>,
+}
+
+impl Docked {
+    fn app_id(&self, handle: &ObjectId) -> String {
+        self.toplevels
+            .get(handle)
+            .map(|toplevel| toplevel.app_id.clone())
+            .unwrap_or_default()
+    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Docked {
@@ -302,9 +404,17 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Docked {
         event: zwlr_foreign_toplevel_handle_v1::Event,
         (): &(),
         _: &Connection,
-        _: &QueueHandle<Self>,
+        queue: &QueueHandle<Self>,
     ) {
         use zwlr_foreign_toplevel_handle_v1::{Event, State};
+        if !docked.toplevels.contains_key(&handle.id()) {
+            if let Some(boxes) = &docked.boxes {
+                boxes.get_box(handle, queue, handle.id());
+            }
+            if let Some(icons) = &docked.icons {
+                icons.get_icon(handle, queue, handle.id());
+            }
+        }
         let toplevel = docked.toplevels.entry(handle.id()).or_default();
         match event {
             Event::Title { title } => toplevel.title = title,
@@ -353,6 +463,97 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Docked {
                 let _ = docked.heard.send(Told::Closed { app_id });
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<MeridianWindowBoxesV1, ()> for Docked {
+    fn event(
+        _: &mut Self,
+        _: &MeridianWindowBoxesV1,
+        _: <MeridianWindowBoxesV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<MeridianWindowBoxV1, ObjectId> for Docked {
+    fn event(
+        docked: &mut Self,
+        _: &MeridianWindowBoxV1,
+        event: meridian_window_box_v1::Event,
+        handle: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let meridian_window_box_v1::Event::Box {
+            x,
+            y,
+            width,
+            height,
+        } = event;
+        let app_id = docked.app_id(handle);
+        let _ = docked.heard.send(Told::Box {
+            app_id,
+            frame: (x, y, width, height),
+        });
+    }
+}
+
+impl Dispatch<MeridianWindowIconsV1, ()> for Docked {
+    fn event(
+        _: &mut Self,
+        _: &MeridianWindowIconsV1,
+        _: <MeridianWindowIconsV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<MeridianWindowIconV1, ObjectId> for Docked {
+    fn event(
+        docked: &mut Self,
+        _: &MeridianWindowIconV1,
+        event: meridian_window_icon_v1::Event,
+        handle: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use meridian_window_icon_v1::Event;
+        let pending = docked.pending_icons.entry(handle.clone()).or_default();
+        match event {
+            Event::Name { name } => pending.0 = Some(name),
+            Event::Image {
+                fd,
+                width,
+                height,
+                stride,
+            } => pending.1 = Some(Picture::read(fd, width, height, stride)),
+            Event::Done => {
+                let (name, image) = docked.pending_icons.remove(handle).unwrap_or_default();
+                let app_id = docked.app_id(handle);
+                let _ = docked.heard.send(Told::Icon {
+                    app_id,
+                    name,
+                    image,
+                });
+            }
+            Event::Preview {
+                fd,
+                width,
+                height,
+                stride,
+            } => {
+                let app_id = docked.app_id(handle);
+                let _ = docked.heard.send(Told::Preview {
+                    app_id,
+                    picture: Picture::read(fd, width, height, stride),
+                });
+            }
         }
     }
 }

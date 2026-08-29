@@ -110,6 +110,50 @@ impl Snapshot {
     }
 }
 
+/// The window drawn whole, titlebar and all, scaled to fill `size`, with
+/// nothing around it.
+///
+/// # Errors
+/// When the renderer cannot make or draw into the texture.
+pub fn picture(
+    renderer: &mut GlesRenderer,
+    assets: &Assets,
+    look: &Look,
+    window: &mut Window,
+    blocked: bool,
+    size: Size<i32, Logical>,
+) -> Result<GlesTexture, GlesError> {
+    let frame = window.frame();
+    let pose = Pose {
+        frame: Rectangle::new(frame.loc.to_f64(), size.to_f64()),
+        ..window.rest_pose()
+    };
+    let mut painter = Painter {
+        renderer,
+        assets,
+        look,
+        place: Place {
+            origin: frame.loc,
+            scale: Scale::from(1.0),
+        },
+        now: Instant::now(),
+        elements: Vec::new(),
+    };
+    painter.window(window, pose, blocked);
+    let elements = painter.elements;
+    let size: Size<i32, Physical> = (size.w, size.h).into();
+    let mut texture = renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
+    {
+        let mut target = renderer.bind(&mut texture)?;
+        let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
+        let whole = [Rectangle::from_size(size)];
+        frame.clear(Color32F::TRANSPARENT, &whole)?;
+        draw_render_elements::<GlesRenderer, _, _>(&mut frame, 1.0, &elements, &whole)?;
+        let _ = frame.finish()?;
+    }
+    Ok(texture)
+}
+
 fn drawn_area(window: &Window, assets: &Assets) -> Rectangle<i32, Logical> {
     let frame = window.frame();
     let geometry = window.surface.geometry();

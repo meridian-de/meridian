@@ -321,6 +321,12 @@ impl Dispatch2<ZwlrForeignToplevelManagerV1, State> for ManagerData {
 #[derive(Debug)]
 struct HandleData(WindowId);
 
+/// The window a dock's handle stands for, while it is open.
+pub fn window_of(state: &State, resource: &ZwlrForeignToplevelHandleV1) -> Option<WindowId> {
+    let window = resource.data::<HandleData>()?.0;
+    state.toplevels.management.live(resource).then_some(window)
+}
+
 impl Dispatch2<ZwlrForeignToplevelHandleV1, State> for HandleData {
     fn request(
         &self,

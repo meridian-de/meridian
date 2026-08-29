@@ -5,7 +5,7 @@ use meridian::control::{Request, Switch, WindowInfo};
 use support::{
     Session, Solid,
     solid::Running,
-    toplevels::{Ask, Dock, Listed, States, Told, list},
+    toplevels::{Ask, Dock, Listed, Picture, States, Told, list},
     wait_until,
 };
 
@@ -199,4 +199,136 @@ fn a_dock_is_told_which_window_a_dialog_belongs_to() {
         matches!(told, Told::Toplevel(toplevel)
             if toplevel.title == "Dialog" && toplevel.parent.as_deref() == Some("parent"))
     });
+}
+
+fn icon(app_id: &str, name: Option<&str>, image: Option<Picture>) -> impl Fn(&Told) -> bool {
+    move |told| {
+        *told
+            == Told::Icon {
+                app_id: app_id.to_owned(),
+                name: name.map(str::to_owned),
+                image,
+            }
+    }
+}
+
+#[test]
+fn the_dock_is_given_the_icons_windows_set() {
+    let Docked {
+        session,
+        dock,
+        _clients,
+        ..
+    } = docked();
+    let heard = dock.heard();
+    heard.wait_for("left without an icon", icon("left", None, None));
+    let _named = session.open(Solid::new("named", 0xFF0000).icon("folder"));
+    heard.wait_for("the named icon", icon("named", Some("folder"), None));
+    let _drawn = session.open(Solid::new("drawn", 0xFF0000).icon_color(0x30_C060));
+    let drawn = Picture {
+        width: 16,
+        height: 16,
+        middle: 0xFF30_C060,
+    };
+    heard.wait_for("the drawn icon", icon("drawn", None, Some(drawn)));
+}
+
+fn preview_of(app_id: &str) -> impl Fn(&Told) -> bool {
+    move |told| matches!(told, Told::Preview { app_id: of, .. } if of == app_id)
+}
+
+#[test]
+fn the_dock_is_given_a_picture_of_a_window_as_it_is_minimized() {
+    let Docked {
+        session,
+        left,
+        dock,
+        _clients,
+        ..
+    } = docked();
+    let heard = dock.heard();
+    heard.wait_for("left", told("left", NONE, 1));
+    let mark = heard.mark();
+    session.minimize(left.id, Switch::On);
+    let Told::Preview { picture, .. } = heard.wait_since(mark, "a preview", preview_of("left"))
+    else {
+        unreachable!()
+    };
+    assert_eq!(picture.width.max(picture.height), 256);
+    let ratio = f64::from(picture.width) / f64::from(picture.height);
+    assert!((ratio - f64::from(left.width) / f64::from(left.height)).abs() < 0.05);
+    assert_eq!(picture.middle, 0xFF30_60C0);
+    let minimized = States {
+        minimized: true,
+        ..NONE
+    };
+    let told = heard.heard().split_off(mark);
+    let preview = told.iter().position(preview_of("left"));
+    let handle = told.iter().position(told_state("left", minimized));
+    assert!(
+        handle.is_none() || preview < handle,
+        "the handle said it was minimized first"
+    );
+}
+
+fn told_state(app_id: &str, states: States) -> impl Fn(&Told) -> bool {
+    move |told| matches!(told, Told::Toplevel(toplevel) if toplevel.app_id == app_id && toplevel.states == states)
+}
+
+#[test]
+fn a_dock_started_later_is_given_a_picture_of_what_is_minimized() {
+    let Docked {
+        session,
+        left,
+        dock,
+        _clients,
+        ..
+    } = docked();
+    dock.heard().wait_for("left", told("left", NONE, 1));
+    session.minimize(left.id, Switch::On);
+    dock.heard().wait_for("a preview", preview_of("left"));
+    let later = Dock::new(session.connect());
+    let Told::Preview { picture, .. } = later.heard().wait_for("a preview", preview_of("left"))
+    else {
+        unreachable!()
+    };
+    assert_eq!(picture.middle, 0xFF30_60C0);
+    session.settle();
+    assert!(!later.heard().heard().iter().any(preview_of("right")));
+}
+
+#[test]
+fn the_dock_is_told_where_windows_are() {
+    let Docked {
+        session,
+        left,
+        dock,
+        _clients,
+        ..
+    } = docked();
+    let heard = dock.heard();
+    let box_of = |window: &WindowInfo| {
+        let frame = (window.x, window.y, window.width, window.height);
+        move |told: &Told| matches!(told, Told::Box { app_id, frame: at } if app_id == "left" && *at == frame)
+    };
+    heard.wait_for("left's box", box_of(&left));
+    let mark = heard.mark();
+    session.move_window(left.id, 40, 60);
+    heard.wait_since(
+        mark,
+        "left's box moved",
+        box_of(&WindowInfo {
+            x: 40,
+            y: 60,
+            ..left.clone()
+        }),
+    );
+    let mark = heard.mark();
+    session.maximize(left.id, Switch::On);
+    session.settle();
+    heard.wait_since(
+        mark,
+        "left's box maximized",
+        box_of(&session.window(left.id)),
+    );
 }

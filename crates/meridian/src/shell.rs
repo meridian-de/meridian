@@ -443,6 +443,7 @@ impl State {
             return;
         }
         let from = window.drawn().then(|| window.pose(Instant::now()));
+        self.take_preview(id);
         let motion = from
             .zip(self.docked(id))
             .and_then(|(from, to)| self.shell.motion(Kind::Minimize, from, Some(to)));

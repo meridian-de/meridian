@@ -34,6 +34,7 @@ use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
     dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1},
     shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base},
+    toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1, xdg_toplevel_icon_v1},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
@@ -93,6 +94,10 @@ pub struct Solid {
     pub layered: Option<Layered>,
     /// Asks to be shown as soon as it is drawn.
     pub tearing: bool,
+    /// An icon from the theme, set over xdg-toplevel-icon.
+    pub icon_name: Option<String>,
+    /// A 16 by 16 icon of this color, 0xRRGGBB.
+    pub icon_color: Option<u32>,
 }
 
 /// Where a layer surface goes, and what it takes.
@@ -138,7 +143,19 @@ impl Solid {
             pointer: false,
             layered: None,
             tearing: false,
+            icon_name: None,
+            icon_color: None,
         }
+    }
+
+    pub fn icon(mut self, name: &str) -> Self {
+        self.icon_name = Some(name.to_owned());
+        self
+    }
+
+    pub fn icon_color(mut self, color: u32) -> Self {
+        self.icon_color = Some(color);
+        self
     }
 
     pub fn tearing(mut self) -> Self {
@@ -290,6 +307,7 @@ struct Client {
     inhibitors:
         Option<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1>,
     idle_inhibitors: Option<zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1>,
+    icons: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -318,6 +336,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         dialogs: globals.bind(&handle, 1..=1, ()).ok(),
         inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         idle_inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
+        icons: globals.bind(&handle, 1..=1, ()).ok(),
         seat: heard
             .is_some()
             .then(|| globals.bind(&handle, 1..=9, ()).expect("wl_seat")),
@@ -395,6 +414,9 @@ impl Client {
             && let (Some(inhibitors), Some(seat)) = (&self.inhibitors, &self.seat)
         {
             inhibitors.inhibit_shortcuts(&surface, seat, handle, ());
+        }
+        if !child {
+            self.set_icon(&toplevel, handle);
         }
         if self.options.inhibit_idle && !child {
             let inhibitors = self
@@ -502,6 +524,42 @@ impl Client {
             drawn: false,
             closed: false,
         });
+    }
+
+    fn set_icon(&self, toplevel: &xdg_toplevel::XdgToplevel, handle: &QueueHandle<Self>) {
+        let (name, color) = (&self.options.icon_name, self.options.icon_color);
+        if name.is_none() && color.is_none() {
+            return;
+        }
+        let manager = self.icons.as_ref().expect("xdg_toplevel_icon_manager_v1");
+        let icon = manager.create_icon(handle, ());
+        if let Some(name) = name {
+            icon.set_name(name.clone());
+        }
+        if let Some(color) = color {
+            const SIDE: i32 = 16;
+            let pixels: Vec<u8> = (0..SIDE * SIDE)
+                .flat_map(|_| (0xFF00_0000 | color).to_le_bytes())
+                .collect();
+            let mut file = tempfile::tempfile().expect("a file for shared memory");
+            file.write_all(&pixels).expect("pixels written");
+            let pool = self
+                .shm
+                .create_pool(file.as_fd(), SIDE * SIDE * 4, handle, ());
+            let buffer = pool.create_buffer(
+                0,
+                SIDE,
+                SIDE,
+                SIDE * 4,
+                wl_shm::Format::Argb8888,
+                handle,
+                (),
+            );
+            pool.destroy();
+            icon.add_buffer(&buffer, 1);
+        }
+        manager.set_icon(toplevel, Some(&icon));
+        icon.destroy();
     }
 
     fn draw(&mut self, index: usize, handle: &QueueHandle<Self>) {
@@ -973,6 +1031,8 @@ ignore_events!(
     zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
+    xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
+    xdg_toplevel_icon_v1::XdgToplevelIconV1,
 );
 
 impl Dispatch<wl_surface::WlSurface, Turns> for Client {

@@ -34,6 +34,8 @@ const PRIVILEGED: &[&str] = &[
     "zwlr_virtual_pointer_manager_v1",
     "meridian_eis_v1",
     "ext_workspace_manager_v1",
+    "meridian_window_boxes_v1",
+    "meridian_window_icons_v1",
 ];
 
 #[test]

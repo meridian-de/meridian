@@ -13,3 +13,37 @@ pub mod eis {
 
     wayland_scanner::generate_server_code!("../../protocols/meridian-eis-v1.xml");
 }
+
+pub mod window_boxes {
+    use smithay::reexports::{
+        wayland_protocols_wlr::foreign_toplevel::v1::server::*, wayland_server,
+    };
+
+    pub mod __interfaces {
+        use smithay::reexports::{
+            wayland_protocols_wlr::foreign_toplevel::v1::server::__interfaces::*,
+            wayland_server::backend as wayland_backend,
+        };
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-window-boxes-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_server_code!("../../protocols/meridian-window-boxes-v1.xml");
+}
+
+pub mod window_icons {
+    use smithay::reexports::{
+        wayland_protocols_wlr::foreign_toplevel::v1::server::*, wayland_server,
+    };
+
+    pub mod __interfaces {
+        use smithay::reexports::{
+            wayland_protocols_wlr::foreign_toplevel::v1::server::__interfaces::*,
+            wayland_server::backend as wayland_backend,
+        };
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-window-icons-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_server_code!("../../protocols/meridian-window-icons-v1.xml");
+}

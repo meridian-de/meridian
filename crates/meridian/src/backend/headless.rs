@@ -7,7 +7,7 @@ use smithay::{
         allocator::Fourcc,
         egl::{EGLContext, EGLDevice, EGLDisplay},
         renderer::{
-            Bind, Color32F, ExportMem, Frame, Offscreen, Renderer,
+            Bind, Color32F, ExportMem, Frame, ImportMemWl, Offscreen, Renderer,
             damage::OutputDamageTracker,
             element::{
                 Kind,
@@ -18,7 +18,8 @@ use smithay::{
         },
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    utils::{Physical, Point, Rectangle, Size, Transform},
+    reexports::wayland_server::protocol::wl_buffer::WlBuffer,
+    utils::{Logical, Physical, Point, Rectangle, Size, Transform},
 };
 use std::time::Instant;
 
@@ -26,7 +27,10 @@ use tracing::info;
 
 use crate::{
     control::Image,
-    render::{self, Assets, snapshot::Snapshot},
+    render::{
+        self, Assets,
+        snapshot::{self, Snapshot},
+    },
     state::Shell,
     window::{Window, WindowId},
 };
@@ -156,6 +160,49 @@ impl Headless {
         )
         .inspect_err(|error| tracing::warn!("could not take a snapshot of a window: {error}"))
         .ok()
+    }
+
+    /// A picture of a window as it is, titlebar and all, this size.
+    pub fn picture(
+        &mut self,
+        shell: &mut Shell,
+        id: WindowId,
+        size: Size<i32, Logical>,
+    ) -> Option<Image> {
+        let blocked = shell.modal_child(id).is_some();
+        let window = shell.windows.iter_mut().find(|window| window.id == id)?;
+        let mut texture = snapshot::picture(
+            &mut self.renderer,
+            &self.assets,
+            &shell.desktop.look,
+            window,
+            blocked,
+            size,
+        )
+        .inspect_err(|error| tracing::warn!("could not draw a picture of a window: {error}"))
+        .ok()?;
+        let target = self.renderer.bind(&mut texture).ok()?;
+        read(
+            &mut self.renderer,
+            &target,
+            Rectangle::from_size((size.w, size.h).into()),
+        )
+    }
+
+    /// The pixels of a client's shared memory buffer.
+    pub fn buffer_image(&mut self, buffer: &WlBuffer) -> Option<Image> {
+        let mut texture = self
+            .renderer
+            .import_shm_buffer(buffer, None, &[])
+            .inspect_err(|error| tracing::debug!("an unreadable buffer: {error}"))
+            .ok()?;
+        let size = smithay::backend::renderer::Texture::size(&texture);
+        let target = self.renderer.bind(&mut texture).ok()?;
+        read(
+            &mut self.renderer,
+            &target,
+            Rectangle::from_size((size.w, size.h).into()),
+        )
     }
 
     pub fn capture(&mut self, output: &Output, capture: Capture) {

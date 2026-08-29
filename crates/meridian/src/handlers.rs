@@ -460,3 +460,5 @@ impl State {
 }
 
 smithay::delegate_dispatch2!(State);
+
+impl smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler for State {}
