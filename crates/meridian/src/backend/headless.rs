@@ -29,6 +29,7 @@ use crate::{
     control::Image,
     render::{
         self, Assets,
+        glass::{self, Panes},
         snapshot::{self, Snapshot},
     },
     state::Shell,
@@ -51,6 +52,7 @@ struct Screen {
     damage: OutputDamageTracker,
     drawn: bool,
     captures: Vec<Capture>,
+    panes: Panes,
 }
 
 /// A picture of an output waiting for its next frame, of this region in
@@ -114,6 +116,7 @@ impl Headless {
             target,
             drawn: false,
             captures: Vec::new(),
+            panes: Panes::default(),
         });
         Ok(output)
     }
@@ -228,12 +231,21 @@ impl Headless {
                 screen.drawn = false;
                 continue;
             }
-            let elements = render::output_elements(
+            let mut elements = render::output_elements(
                 &mut self.renderer,
                 &self.assets,
                 &screen.output,
                 shell,
                 now,
+            );
+            glass::frost(
+                &mut self.renderer,
+                &self.assets.glass,
+                &screen.output,
+                &shell.glazed,
+                shell.desktop.look.wallpaper.primary.into(),
+                &mut screen.panes,
+                &mut elements,
             );
             let age = usize::from(screen.drawn);
             let Ok(mut framebuffer) = self.renderer.bind(&mut screen.target) else {

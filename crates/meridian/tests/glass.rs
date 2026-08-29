@@ -1,0 +1,162 @@
+mod support;
+
+use meridian::control::WindowInfo;
+use smithay::utils::Size;
+
+use support::{
+    Session, Solid, close_to,
+    glass::meridian_glass_v1::Contrast,
+    solid::{Decorations, Running},
+    wait_until,
+};
+
+const RED: u32 = 0xE0_2020;
+const BLUE: u32 = 0x20_40E0;
+
+fn rgb(color: u32) -> [u8; 3] {
+    let [_, r, g, b] = color.to_be_bytes();
+    [r, g, b]
+}
+
+fn luminance(color: [u8; 3]) -> f64 {
+    (0.2126 * f64::from(color[0]) + 0.7152 * f64::from(color[1]) + 0.0722 * f64::from(color[2]))
+        / 255.0
+}
+
+fn mixed(color: [u8; 3]) -> bool {
+    let red = rgb(RED);
+    color[0] > 0x40 && color[2] > 0x60 && color.iter().zip(red).any(|(&a, b)| a.abs_diff(b) > 20)
+}
+
+struct Behind {
+    session: Session,
+    _clients: Vec<Running>,
+    blue: WindowInfo,
+}
+
+impl Behind {
+    fn start() -> Self {
+        let session =
+            Session::configured(|config| config.output_size = Some(Size::from((800, 500))));
+        let mut clients = Vec::new();
+        let mut placed = Vec::new();
+        for (name, color, x) in [("red", RED, 0), ("blue", BLUE, 400)] {
+            let (client, window) = session.open_window(
+                Solid::new(name, color)
+                    .decorations(Decorations::Client)
+                    .size(400, 500),
+            );
+            session.move_window(window.id, x, 0);
+            clients.push(client);
+            placed.push(window);
+        }
+        Self {
+            session,
+            _clients: clients,
+            blue: placed.pop().unwrap(),
+        }
+    }
+
+    fn glass_at(&self, x: i32, contrast: Contrast) -> Running {
+        let (client, window) = self.session.open_window(
+            Solid::new("glass", 0)
+                .tint(0)
+                .glass(30)
+                .contrast(contrast)
+                .decorations(Decorations::Client)
+                .size(300, 200),
+        );
+        self.session.move_window(window.id, x, 150);
+        self.session.settle();
+        client
+    }
+}
+
+#[test]
+fn what_is_behind_shows_blurred() {
+    let behind = Behind::start();
+    let _glass = behind.glass_at(300, Contrast::None);
+    let shot = behind.session.screenshot();
+    for x in [398, 403] {
+        let color = shot.pixel(x, 250);
+        assert!(
+            mixed(color),
+            "red and blue do not run into each other under the glass: {color:02x?}"
+        );
+    }
+    // Beside the glass the edge stays sharp.
+    assert!(close_to(shot.pixel(398, 100), rgb(RED)));
+    assert!(close_to(shot.pixel(403, 100), rgb(BLUE)));
+}
+
+#[test]
+fn the_corners_are_round() {
+    let behind = Behind::start();
+    let _glass = behind.glass_at(405, Contrast::None);
+    let shot = behind.session.screenshot();
+    assert!(close_to(shot.pixel(500, 250), rgb(BLUE)));
+    // Past its round corner what is behind shows as it is.
+    assert!(
+        close_to(shot.pixel(406, 151), rgb(BLUE)),
+        "the corners are not round"
+    );
+}
+
+#[test]
+fn the_blur_follows_what_moves_behind() {
+    let behind = Behind::start();
+    let _glass = behind.glass_at(300, Contrast::None);
+    behind.session.move_window(behind.blue.id, 500, 0);
+    behind.session.settle();
+    // The plain background, which is light gray, is where blue was.
+    wait_until(
+        || behind.session.screenshot().pixel(450, 250)[0] > 0xA0,
+        "the glass letting go of the blue that moved away",
+    );
+}
+
+#[test]
+fn dark_glass_keeps_what_is_behind_dark_enough() {
+    let behind = Behind::start();
+    // Over red and the light gray background: bright on the whole.
+    behind.session.move_window(behind.blue.id, 700, 0);
+    let _glass = behind.glass_at(300, Contrast::Dark);
+    let color = behind.session.screenshot().pixel(500, 250);
+    assert!(
+        luminance(color) < 0.5,
+        "{color:02x?} is too bright for light text over it"
+    );
+}
+
+#[test]
+fn light_glass_keeps_what_is_behind_light_enough() {
+    let behind = Behind::start();
+    let _glass = behind.glass_at(300, Contrast::Light);
+    let color = behind.session.screenshot().pixel(500, 250);
+    assert!(
+        luminance(color) > 0.45,
+        "{color:02x?} is too dark for dark text over it"
+    );
+}
+
+#[test]
+fn dark_glass_keeps_the_color_of_what_is_behind() {
+    let behind = Behind::start();
+    // All blue under it.
+    let _glass = behind.glass_at(450, Contrast::Dark);
+    let color = behind.session.screenshot().pixel(600, 250);
+    assert!(
+        color[2] > color[0].max(color[1]) + 0x30,
+        "{color:02x?} is no longer blue"
+    );
+}
+
+#[test]
+fn glass_without_contrast_leaves_it_be() {
+    let behind = Behind::start();
+    let _glass = behind.glass_at(300, Contrast::None);
+    assert!(close_to(
+        behind.session.screenshot().pixel(500, 250),
+        rgb(BLUE)
+    ));
+}

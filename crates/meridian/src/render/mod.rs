@@ -1,5 +1,6 @@
 //! What an output shows, as render elements, topmost first.
 
+pub mod glass;
 pub mod rounded;
 pub mod shadow;
 pub mod snapshot;
@@ -28,6 +29,7 @@ use smithay::{
 };
 
 use self::{
+    glass::{GlassElement, GlassShaders},
     rounded::{Radii, RoundedRect, RoundedSurface, Shaders},
     shadow::Shadows,
 };
@@ -58,6 +60,7 @@ smithay::backend::renderer::element::render_elements! {
     Texture = TextureRenderElement<GlesTexture>,
     Shape = RoundedRect,
     Solid = SolidColorRenderElement,
+    Glass = GlassElement,
 }
 
 /// What drawing windows takes besides the renderer.
@@ -65,6 +68,7 @@ smithay::backend::renderer::element::render_elements! {
 pub struct Assets {
     pub shaders: Shaders,
     pub shadows: Shadows,
+    pub glass: GlassShaders,
 }
 
 impl Assets {
@@ -74,6 +78,7 @@ impl Assets {
         Ok(Self {
             shaders: Shaders::compile(renderer).context("compiling the shaders")?,
             shadows: Shadows::new(renderer).context("baking the shadows")?,
+            glass: GlassShaders::compile(renderer).context("compiling the glass shaders")?,
         })
     }
 }

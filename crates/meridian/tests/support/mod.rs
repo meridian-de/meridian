@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod displays;
 pub mod dnd;
 pub mod eis;
+pub mod glass;
 pub mod handoff;
 pub mod heard;
 pub mod idle;

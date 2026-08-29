@@ -47,3 +47,17 @@ pub mod window_icons {
 
     wayland_scanner::generate_server_code!("../../protocols/meridian-window-icons-v1.xml");
 }
+
+pub mod glass {
+    use smithay::reexports::wayland_server::{self, protocol::*};
+
+    pub mod __interfaces {
+        use smithay::reexports::wayland_server::{
+            backend as wayland_backend, protocol::__interfaces::*,
+        };
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-glass-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_server_code!("../../protocols/meridian-glass-v1.xml");
+}

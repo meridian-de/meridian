@@ -58,6 +58,7 @@ use crate::{
     config::{Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
     eis::Eis,
+    glass,
     idle::Idle,
     keyboard::SuperTap,
     lock::Locked,
@@ -171,6 +172,8 @@ pub struct Shell {
     pub workspaces: Workspaces,
     /// The windows spread out to pick one from, and while they go back.
     pub overview: Option<Overview>,
+    /// Surfaces with glass, whether or not any of them is glass now.
+    pub glazed: Vec<WlSurface>,
     next_window: u32,
 }
 
@@ -321,6 +324,7 @@ impl State {
             .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
 
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
+        glass::create_global(&dh);
         let mut state = Self {
             compositor_state: CompositorState::new::<Self>(&dh),
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
@@ -401,12 +405,7 @@ impl State {
             );
         }
 
-        handle
-            .insert_source(Timer::from_duration(FRAME), |_, (), state| {
-                state.frame();
-                TimeoutAction::ToDuration(FRAME)
-            })
-            .map_err(|error| anyhow::anyhow!("starting the frame clock: {error}"))?;
+        start_frame_clock(&handle)?;
         Ok(state)
     }
 
@@ -520,6 +519,16 @@ impl State {
     pub fn flush(&mut self) {
         let _ = self.display.flush_clients();
     }
+}
+
+fn start_frame_clock(handle: &LoopHandle<'static, State>) -> anyhow::Result<()> {
+    handle
+        .insert_source(Timer::from_duration(FRAME), |_, (), state| {
+            state.frame();
+            TimeoutAction::ToDuration(FRAME)
+        })
+        .map_err(|error| anyhow::anyhow!("starting the frame clock: {error}"))?;
+    Ok(())
 }
 
 fn serve(

@@ -6,6 +6,7 @@ mod capture;
 pub mod config;
 pub mod control;
 mod eis;
+mod glass;
 mod grabs;
 mod handlers;
 mod idle;

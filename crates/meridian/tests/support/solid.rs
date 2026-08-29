@@ -40,6 +40,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 
 pub use super::heard::Running;
 use super::{
+    glass::{meridian_glass_manager_v1, meridian_glass_v1},
     heard::{Heard, Pointing, Shell, Touching},
     turns::Turns,
 };
@@ -98,6 +99,18 @@ pub struct Solid {
     pub icon_name: Option<String>,
     /// A 16 by 16 icon of this color, 0xRRGGBB.
     pub icon_color: Option<u32>,
+    /// What it is drawn with in place of its color, 0xAARRGGBB,
+    /// premultiplied.
+    pub tint: Option<u32>,
+    /// All of it glass.
+    pub glass: Option<Pane>,
+}
+
+/// Glass across all of a window.
+#[derive(Debug, Clone, Copy)]
+pub struct Pane {
+    pub radius: i32,
+    pub contrast: meridian_glass_v1::Contrast,
 }
 
 /// Where a layer surface goes, and what it takes.
@@ -145,7 +158,28 @@ impl Solid {
             tearing: false,
             icon_name: None,
             icon_color: None,
+            tint: None,
+            glass: None,
         }
+    }
+
+    pub fn tint(mut self, argb: u32) -> Self {
+        self.tint = Some(argb);
+        self
+    }
+
+    pub fn glass(mut self, radius: i32) -> Self {
+        self.glass = Some(Pane {
+            radius,
+            contrast: meridian_glass_v1::Contrast::None,
+        });
+        self
+    }
+
+    pub fn contrast(mut self, contrast: meridian_glass_v1::Contrast) -> Self {
+        let pane = self.glass.as_mut().expect("glass to set the contrast of");
+        pane.contrast = contrast;
+        self
     }
 
     pub fn icon(mut self, name: &str) -> Self {
@@ -264,6 +298,7 @@ pub fn relayer(client: &Running, change: impl FnOnce(&zwlr_layer_surface_v1::Zwl
 struct Window {
     surface: wl_surface::WlSurface,
     role: Role,
+    glass: Option<meridian_glass_v1::MeridianGlassV1>,
     color: u32,
     /// Asked for until configured otherwise.
     size: (i32, i32),
@@ -308,6 +343,7 @@ struct Client {
         Option<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1>,
     idle_inhibitors: Option<zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1>,
     icons: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
+    glass: Option<meridian_glass_manager_v1::MeridianGlassManagerV1>,
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -337,6 +373,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         idle_inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         icons: globals.bind(&handle, 1..=1, ()).ok(),
+        glass: globals.bind(&handle, 1..=1, ()).ok(),
         seat: heard
             .is_some()
             .then(|| globals.bind(&handle, 1..=9, ()).expect("wl_seat")),
@@ -426,6 +463,11 @@ impl Client {
             let inhibitor = inhibitors.create_inhibitor(&surface, handle, ());
             self.hear(Heard::HoldingIdle(inhibitor));
         }
+        let glass = if child {
+            None
+        } else {
+            self.glass_for(&surface, handle)
+        };
         surface.commit();
         self.hear(Heard::Opened {
             surface: surface.clone(),
@@ -433,6 +475,7 @@ impl Client {
         });
         self.windows.push(Window {
             surface,
+            glass,
             role: Role::Toplevel {
                 xdg,
                 toplevel,
@@ -482,6 +525,7 @@ impl Client {
         let margin = layered.margin;
         layer.set_margin(margin, margin, margin, margin);
         layer.set_keyboard_interactivity(layered.keyboard);
+        let glass = self.glass_for(&surface, handle);
         surface.commit();
         self.hear(Heard::Opened {
             surface: surface.clone(),
@@ -489,6 +533,7 @@ impl Client {
         });
         self.windows.push(Window {
             surface,
+            glass,
             role: Role::Layer(layer),
             color: self.options.color,
             size: self.options.size,
@@ -517,6 +562,7 @@ impl Client {
         surface.commit();
         self.windows.push(Window {
             surface,
+            glass: None,
             role: Role::Popup { xdg, popup },
             color: 0xF0_F0F0,
             size: (120, 80),
@@ -562,9 +608,22 @@ impl Client {
         icon.destroy();
     }
 
+    fn glass_for(
+        &self,
+        surface: &wl_surface::WlSurface,
+        handle: &QueueHandle<Self>,
+    ) -> Option<meridian_glass_v1::MeridianGlassV1> {
+        let pane = self.options.glass?;
+        let manager = self.glass.as_ref().expect("meridian_glass_manager_v1");
+        let glass = manager.get_glass(surface, handle, ());
+        glass.set_contrast(pane.contrast);
+        Some(glass)
+    }
+
     fn draw(&mut self, index: usize, handle: &QueueHandle<Self>) {
         let margin = self.options.margin;
         let rounded = self.options.decorations == Decorations::Rounded;
+        let (tint, pane) = (self.options.tint, self.options.glass);
         let window = &mut self.windows[index];
         let (width, height) = match window.configured {
             Some((width, height)) if width > 0 && height > 0 => (width, height),
@@ -581,7 +640,7 @@ impl Client {
                     && y < margin + height
                     && !(rounded && outside_corner(x - margin, y - margin, width, height));
                 let pixel = if inside {
-                    0xFF00_0000 | window.color
+                    tint.unwrap_or(0xFF00_0000 | window.color)
                 } else {
                     0
                 };
@@ -620,8 +679,14 @@ impl Client {
                 opaque.subtract(x, y, RADIUS, RADIUS);
             }
         }
-        window.surface.set_opaque_region(Some(&opaque));
+        if tint.is_none_or(|tint| tint >> 24 == 0xFF) {
+            window.surface.set_opaque_region(Some(&opaque));
+        }
         opaque.destroy();
+        if let (Some(glass), Some(pane)) = (&window.glass, pane) {
+            glass.clear();
+            glass.add(margin, margin, width, height, pane.radius, 1.0);
+        }
         window.surface.attach(Some(&buffer), 0, 0);
         window
             .surface
@@ -1033,6 +1098,8 @@ ignore_events!(
     zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
     xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
     xdg_toplevel_icon_v1::XdgToplevelIconV1,
+    meridian_glass_manager_v1::MeridianGlassManagerV1,
+    meridian_glass_v1::MeridianGlassV1,
 );
 
 impl Dispatch<wl_surface::WlSurface, Turns> for Client {

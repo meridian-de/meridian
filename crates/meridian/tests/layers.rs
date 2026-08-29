@@ -10,7 +10,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use support::{
-    Heard, Session, Solid, assert_color,
+    BACKGROUND, Heard, Session, Solid, assert_color,
     solid::{Layered, Running, relayer},
     wait_until,
 };
@@ -234,6 +234,36 @@ fn a_panel_opens_a_popup() {
     session.settle();
     // Below the panel, where it asked.
     assert_color(&session.screenshot(), (60, 80), [0xF0, 0xF0, 0xF0]);
+}
+
+#[test]
+fn a_panel_popup_is_drawn_once() {
+    let session = Session::start();
+    let panel = session.open(
+        Solid::new("panel", 0x3060C0)
+            .size(300, 40)
+            // Black at half strength, which a second copy would darken.
+            .tint(0x8000_0000)
+            .layered(Layered {
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                popup: true,
+                ..Layered::default()
+            }),
+    );
+    panel
+        .heard()
+        .wait_for("the layer surface drawn", |heard| *heard == Heard::Drawn);
+    session.settle();
+    session.click(18, 20);
+    panel
+        .heard()
+        .wait_for("the popup", |heard| *heard == Heard::PopupShown);
+    session.settle();
+    assert_color(
+        &session.screenshot(),
+        (60, 80),
+        BACKGROUND.map(|channel| channel / 2),
+    );
 }
 
 fn bar(session: &Session, name: &str, layer_on: Layer, margin: i32) -> Running {

@@ -1,0 +1,211 @@
+//! `meridian_glass_v1`: parts of the shell's surfaces that what is behind them
+//! shows through, blurred, as through a pane of frosted
+//! glass. What a surface asks for is kept with it, applied on its commits;
+//! the renderer draws it.
+
+use smithay::{
+    reexports::wayland_server::{
+        Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId,
+        protocol::wl_surface::WlSurface,
+    },
+    utils::{Logical, Rectangle},
+    wayland::{
+        Dispatch2, GlobalDispatch2,
+        compositor::{Cacheable, with_states},
+    },
+};
+
+use crate::{
+    protocols::glass::{
+        meridian_glass_manager_v1::{self, MeridianGlassManagerV1},
+        meridian_glass_v1::{self, MeridianGlassV1},
+    },
+    security::unsandboxed,
+    state::State,
+};
+
+const VERSION: u32 = 1;
+/// How many times what is behind is halved at most: the blur reaches about
+/// twice as many pixels as it ends up smaller.
+pub const MOST_FROST: u32 = 6;
+const DEFAULT_FROST: u32 = 4;
+
+/// What shows through glass is kept within reach of what goes over it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Contrast {
+    #[default]
+    None,
+    /// Light content goes over it: what shows through is kept dark enough.
+    Dark,
+    /// Dark content goes over it: what shows through is kept light enough.
+    Light,
+}
+
+/// A rounded rectangle of glass, in the surface's coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shape {
+    pub rect: Rectangle<i32, Logical>,
+    pub radius: i32,
+    /// Below 1, what is behind shows through the blur too.
+    pub opacity: f32,
+}
+
+/// The glass of a surface, double-buffered with the rest of its state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Glass {
+    pub shapes: Vec<Shape>,
+    pub contrast: Contrast,
+    /// From 1 to [`MOST_FROST`].
+    pub frost: u32,
+}
+
+impl Default for Glass {
+    fn default() -> Self {
+        Self {
+            shapes: Vec::new(),
+            contrast: Contrast::None,
+            frost: DEFAULT_FROST,
+        }
+    }
+}
+
+impl Cacheable for Glass {
+    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+        self.clone()
+    }
+
+    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
+        *into = self;
+    }
+}
+
+/// The glass a surface shows, if any of it is.
+pub fn glass_of(surface: &WlSurface) -> Option<Glass> {
+    with_states(surface, |states| {
+        let mut cached = states.cached_state.get::<Glass>();
+        let current = cached.current();
+        (!current.shapes.is_empty()).then(|| current.clone())
+    })
+}
+
+pub fn create_global(display: &DisplayHandle) {
+    display.create_global::<State, MeridianGlassManagerV1, _>(VERSION, ManagerGlobal);
+}
+
+fn change_pending(surface: &WlSurface, change: impl FnOnce(&mut Glass)) {
+    if surface.is_alive() {
+        with_states(surface, |states| {
+            change(states.cached_state.get::<Glass>().pending());
+        });
+    }
+}
+
+#[derive(Debug)]
+struct ManagerGlobal;
+
+impl GlobalDispatch2<MeridianGlassManagerV1, State> for ManagerGlobal {
+    fn bind(
+        &self,
+        _state: &mut State,
+        _display: &DisplayHandle,
+        _client: &Client,
+        resource: New<MeridianGlassManagerV1>,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        data_init.init(resource, Manager);
+    }
+
+    fn can_view(&self, client: &Client) -> bool {
+        unsandboxed(client)
+    }
+}
+
+#[derive(Debug)]
+struct Manager;
+
+impl Dispatch2<MeridianGlassManagerV1, State> for Manager {
+    fn request(
+        &self,
+        state: &mut State,
+        _client: &Client,
+        resource: &MeridianGlassManagerV1,
+        request: meridian_glass_manager_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        if let meridian_glass_manager_v1::Request::GetGlass { id, surface } = request {
+            if state.shell.glazed.contains(&surface) {
+                resource.post_error(
+                    meridian_glass_manager_v1::Error::GlassExists,
+                    "the surface already has glass",
+                );
+                return;
+            }
+            data_init.init(id, Pane(surface.clone()));
+            state.shell.glazed.push(surface);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Pane(WlSurface);
+
+impl Dispatch2<MeridianGlassV1, State> for Pane {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &MeridianGlassV1,
+        request: meridian_glass_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+        match request {
+            meridian_glass_v1::Request::Clear => change_pending(&self.0, |glass| {
+                glass.shapes.clear();
+            }),
+            meridian_glass_v1::Request::Add {
+                x,
+                y,
+                width,
+                height,
+                radius,
+                opacity,
+            } => {
+                let opacity = opacity.clamp(0.0, 1.0) as f32;
+                if width > 0 && height > 0 && opacity > 0.0 {
+                    change_pending(&self.0, |glass| {
+                        glass.shapes.push(Shape {
+                            rect: Rectangle::new((x, y).into(), (width, height).into()),
+                            radius: radius.clamp(0, width.min(height) / 2),
+                            opacity,
+                        });
+                    });
+                }
+            }
+            meridian_glass_v1::Request::SetContrast { contrast } => {
+                let contrast = match contrast {
+                    WEnum::Value(meridian_glass_v1::Contrast::Dark) => Contrast::Dark,
+                    WEnum::Value(meridian_glass_v1::Contrast::Light) => Contrast::Light,
+                    _ => Contrast::None,
+                };
+                change_pending(&self.0, |glass| glass.contrast = contrast);
+            }
+            meridian_glass_v1::Request::SetFrost { frost } => {
+                change_pending(&self.0, |glass| glass.frost = frost.clamp(1, MOST_FROST));
+            }
+            meridian_glass_v1::Request::Destroy => {}
+        }
+    }
+
+    fn destroyed(&self, state: &mut State, _client: ClientId, _resource: &MeridianGlassV1) {
+        state.shell.glazed.retain(|surface| *surface != self.0);
+        if self.0.is_alive() {
+            with_states(&self.0, |states| {
+                let mut cached = states.cached_state.get::<Glass>();
+                *cached.pending() = Glass::default();
+                *cached.current() = Glass::default();
+            });
+        }
+    }
+}
