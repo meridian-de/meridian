@@ -4,10 +4,11 @@
 use anyhow::{Context, anyhow};
 use smithay::{
     backend::{
-        allocator::Fourcc,
+        allocator::{Fourcc, dmabuf::Dmabuf, format::FormatSet},
+        drm::DrmNode,
         egl::{EGLContext, EGLDevice, EGLDisplay},
         renderer::{
-            Bind, Color32F, ExportMem, Frame, ImportMemWl, Offscreen, Renderer,
+            Bind, Color32F, ExportMem, Frame, ImportDma, ImportMemWl, Offscreen, Renderer,
             damage::OutputDamageTracker,
             element::{
                 Kind,
@@ -20,6 +21,7 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::protocol::wl_buffer::WlBuffer,
     utils::{Logical, Physical, Point, Rectangle, Size, Transform},
+    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder},
 };
 use std::time::Instant;
 
@@ -41,6 +43,7 @@ const REFRESH_MILLIHERTZ: i32 = 60_000;
 
 pub struct Headless {
     renderer: GlesRenderer,
+    node: DrmNode,
     assets: Assets,
     outputs: Vec<Screen>,
     made: u32,
@@ -64,9 +67,12 @@ pub struct Capture {
 
 impl Headless {
     pub fn new() -> anyhow::Result<Self> {
-        let device = EGLDevice::enumerate()
+        let (device, node) = EGLDevice::enumerate()
             .context("listing EGL devices")?
-            .find(|device| device.try_get_render_node().ok().flatten().is_some())
+            .find_map(|device| {
+                let node = device.try_get_render_node().ok().flatten()?;
+                Some((device, node))
+            })
             .ok_or_else(|| anyhow!("no GPU with a render node"))?;
         info!(node = ?device.render_device_path().ok(), "drawing headless outputs");
         // SAFETY: the display is only used from this thread, with its context.
@@ -78,9 +84,28 @@ impl Headless {
         Ok(Self {
             assets: Assets::new(&mut renderer)?,
             renderer,
+            node,
             outputs: Vec::new(),
             made: 0,
         })
+    }
+
+    /// The formats clients can hand buffers over in, and the GPU to
+    /// allocate them on.
+    pub fn dmabuf_feedback(&self) -> Option<DmabufFeedback> {
+        DmabufFeedbackBuilder::new(self.node.dev_id(), self.renderer.dmabuf_formats())
+            .build()
+            .inspect_err(|error| tracing::warn!("no dmabuf feedback: {error}"))
+            .ok()
+    }
+
+    pub fn dmabuf_formats(&self) -> FormatSet {
+        self.renderer.dmabuf_formats()
+    }
+
+    /// Whether a client's buffer can be drawn.
+    pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
+        self.renderer.import_dmabuf(dmabuf, None).is_ok()
     }
 
     /// Makes an output of the given size, or a default one.

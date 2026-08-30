@@ -9,7 +9,13 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
-    desktop::{LayerSurface, PopupManager, layer_map_for_output, utils::send_frames_surface_tree},
+    desktop::{
+        LayerSurface, PopupManager, layer_map_for_output,
+        utils::{
+            OutputPresentationFeedback, send_frames_surface_tree,
+            take_presentation_feedback_surface_tree,
+        },
+    },
     input::{
         Seat, SeatState,
         keyboard::{Keycode, XkbConfig},
@@ -21,17 +27,19 @@ use smithay::{
             generic::Generic,
             timer::{TimeoutAction, Timer},
         },
+        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
         wayland_server::{
             Display, DisplayHandle,
             backend::{ClientData, ClientId, DisconnectReason},
             protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Logical, Point},
+    utils::{Clock, Logical, Monotonic, Point},
     wayland::{
-        compositor::{CompositorClientState, CompositorState},
+        compositor::{CompositorClientState, CompositorState, SurfaceData},
         keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
+        presentation::Refresh,
         security_context::{SecurityContext, SecurityContextState},
         selection::{
             data_device::DataDeviceState, ext_data_control::DataControlState,
@@ -54,6 +62,7 @@ use smithay::{
 use crate::{
     animation::{Kind, Motion, Pose},
     backend::headless::Headless,
+    buffers::Buffers,
     capture::Captures,
     config::{Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
@@ -74,6 +83,7 @@ use crate::{
     workspaces::{WorkspaceList, Workspaces},
 };
 
+/// The frame clock's tick while no output has a refresh rate.
 const FRAME: Duration = Duration::from_micros(16_667);
 
 /// Everything Meridian knows, handed to every callback of its event loop.
@@ -136,6 +146,7 @@ pub struct State {
     pub idle: Idle,
     pub eis: Eis,
     pub captures: Captures,
+    pub buffers: Buffers,
     pub toplevels: Toplevels,
     pub dock: Dock,
     pub _toplevel_icons: XdgToplevelIconManager,
@@ -331,7 +342,10 @@ impl State {
 
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         glass::create_global(&dh);
+        let backend = Headless::new()?;
         let mut state = Self {
+            buffers: Buffers::new(&dh, &backend),
+            backend,
             compositor_state: CompositorState::new::<Self>(&dh),
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
             _xdg_decoration_state: XdgDecorationState::new::<Self>(&dh),
@@ -369,7 +383,6 @@ impl State {
             signal: event_loop.get_signal(),
             loop_handle: handle.clone(),
             started: Instant::now(),
-            backend: Headless::new()?,
             shell: Shell::new(config.desktop.clone()),
             pressed_button: None,
             last_titlebar_click: None,
@@ -397,22 +410,24 @@ impl State {
         state.restore_layout();
 
         if config.settings != SettingsSource::Fixed {
-            let (sender, receiver) = channel::channel();
-            handle
-                .insert_source(receiver, |event, (), state: &mut State| {
-                    if let channel::Event::Msg(desktop) = event {
-                        state.apply_desktop(desktop);
-                    }
-                })
-                .map_err(|error| anyhow::anyhow!("listening for settings: {error}"))?;
-            state.settings = Some(
-                Watcher::start(config.settings.clone(), sender)
-                    .context("reading the session's settings")?,
-            );
+            state.follow_settings(config.settings.clone())?;
         }
-
         start_frame_clock(&handle)?;
         Ok(state)
+    }
+
+    fn follow_settings(&mut self, source: SettingsSource) -> anyhow::Result<()> {
+        let (sender, receiver) = channel::channel();
+        self.loop_handle
+            .insert_source(receiver, |event, (), state: &mut State| {
+                if let channel::Event::Msg(desktop) = event {
+                    state.apply_desktop(desktop);
+                }
+            })
+            .map_err(|error| anyhow::anyhow!("listening for settings: {error}"))?;
+        self.settings =
+            Some(Watcher::start(source, sender).context("reading the session's settings")?);
+        Ok(())
     }
 
     /// Follows settings that changed.
@@ -480,37 +495,7 @@ impl State {
         self.lock_drawn();
         self.tell_idle();
         self.shell.finish_animations(now);
-        let time = self.started.elapsed();
-        for output in &self.shell.outputs {
-            for window in self
-                .shell
-                .windows
-                .iter()
-                .filter(|window| self.shell.shows(window))
-            {
-                window
-                    .surface
-                    .send_frame(output, time, Some(Duration::ZERO), |_, _| {
-                        Some(output.clone())
-                    });
-            }
-            for layer in layer_map_for_output(output).layers() {
-                layer.send_frame(output, time, Some(Duration::ZERO), |_, _| {
-                    Some(output.clone())
-                });
-            }
-            let lock = self
-                .shell
-                .locked
-                .as_ref()
-                .and_then(|locked| locked.surface_on(output));
-            let icon = self.shell.drag_icon.as_ref().map(|icon| &icon.surface);
-            for surface in lock.into_iter().chain(icon) {
-                send_frames_surface_tree(surface, output, time, Some(Duration::ZERO), |_, _| {
-                    Some(output.clone())
-                });
-            }
-        }
+        self.tell_drawn();
         self.popups.cleanup();
         // Before the toplevels, so a dock has the picture of a window
         // minimized before its handle says so.
@@ -519,6 +504,50 @@ impl State {
         self.publish_workspaces();
         self.eis_windows_changed();
         self.resolve_waits();
+    }
+
+    fn tell_drawn(&self) {
+        let time = self.started.elapsed();
+        let shown = Clock::<Monotonic>::new().now();
+        let sequence = u64::try_from(time.as_nanos() / FRAME.as_nanos()).unwrap_or(u64::MAX);
+        for output in &self.shell.outputs {
+            let mut feedback = OutputPresentationFeedback::new(output);
+            let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
+            let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
+            for window in self
+                .shell
+                .windows
+                .iter()
+                .filter(|window| self.shell.shows(window))
+            {
+                window
+                    .surface
+                    .send_frame(output, time, Some(Duration::ZERO), on_output);
+                window
+                    .surface
+                    .take_presentation_feedback(&mut feedback, on_output, flags);
+            }
+            for layer in layer_map_for_output(output).layers() {
+                layer.send_frame(output, time, Some(Duration::ZERO), on_output);
+                layer.take_presentation_feedback(&mut feedback, on_output, flags);
+            }
+            let lock = self
+                .shell
+                .locked
+                .as_ref()
+                .and_then(|locked| locked.surface_on(output));
+            let icon = self.shell.drag_icon.as_ref().map(|icon| &icon.surface);
+            for surface in lock.into_iter().chain(icon) {
+                send_frames_surface_tree(surface, output, time, Some(Duration::ZERO), on_output);
+                take_presentation_feedback_surface_tree(surface, &mut feedback, on_output, flags);
+            }
+            feedback.presented(
+                shown,
+                Refresh::fixed(refresh_period(output).unwrap_or(FRAME)),
+                sequence,
+                wp_presentation_feedback::Kind::empty(),
+            );
+        }
     }
 
     /// Hands clients what they were sent, after each turn of the event loop.
@@ -531,10 +560,25 @@ fn start_frame_clock(handle: &LoopHandle<'static, State>) -> anyhow::Result<()> 
     handle
         .insert_source(Timer::from_duration(FRAME), |_, (), state| {
             state.frame();
-            TimeoutAction::ToDuration(FRAME)
+            TimeoutAction::ToDuration(
+                state
+                    .shell
+                    .outputs
+                    .iter()
+                    .filter_map(refresh_period)
+                    .min()
+                    .unwrap_or(FRAME),
+            )
         })
         .map_err(|error| anyhow::anyhow!("starting the frame clock: {error}"))?;
     Ok(())
+}
+
+fn refresh_period(output: &Output) -> Option<Duration> {
+    let millihertz = u64::try_from(output.current_mode()?.refresh)
+        .ok()
+        .filter(|&millihertz| millihertz > 0)?;
+    Some(Duration::from_nanos(1_000_000_000_000 / millihertz))
 }
 
 fn serve(

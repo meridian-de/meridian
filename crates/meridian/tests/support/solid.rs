@@ -11,7 +11,10 @@ use std::{
     sync::mpsc::Sender,
 };
 
-use smithay::input::keyboard::xkb;
+use smithay::{
+    input::keyboard::xkb,
+    reexports::gbm::{BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat},
+};
 
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
@@ -27,9 +30,15 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::{
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
     zwp_keyboard_shortcuts_inhibit_manager_v1, zwp_keyboard_shortcuts_inhibitor_v1,
 };
+use wayland_protocols::wp::linux_dmabuf::zv1::client::{
+    zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1,
+};
+use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
+use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1;
 use wayland_protocols::wp::tearing_control::v1::client::{
     wp_tearing_control_manager_v1, wp_tearing_control_v1,
 };
+use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
     dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1},
@@ -104,6 +113,12 @@ pub struct Solid {
     pub tint: Option<u32>,
     /// All of it glass.
     pub glass: Option<Pane>,
+    /// Drawn into buffers on the GPU, handed over as dmabufs.
+    pub dmabuf: bool,
+    /// Drawn as a single pixel, stretched to its size by a viewport.
+    pub single_pixel: bool,
+    /// Tells the test when what it drew is shown.
+    pub presentation: bool,
 }
 
 /// Glass across all of a window.
@@ -160,7 +175,26 @@ impl Solid {
             icon_color: None,
             tint: None,
             glass: None,
+            dmabuf: false,
+            single_pixel: false,
+            presentation: false,
         }
+    }
+
+    pub fn single_pixel(mut self) -> Self {
+        self.single_pixel = true;
+        self
+    }
+
+    pub fn hearing_presentation(mut self) -> Self {
+        self.input = true;
+        self.presentation = true;
+        self
+    }
+
+    pub fn dmabuf(mut self) -> Self {
+        self.dmabuf = true;
+        self
     }
 
     pub fn tint(mut self, argb: u32) -> Self {
@@ -299,6 +333,8 @@ struct Window {
     surface: wl_surface::WlSurface,
     role: Role,
     glass: Option<meridian_glass_v1::MeridianGlassV1>,
+    objects: Vec<BufferObject<()>>,
+    viewport: Option<wp_viewport::WpViewport>,
     color: u32,
     /// Asked for until configured otherwise.
     size: (i32, i32),
@@ -344,6 +380,12 @@ struct Client {
     idle_inhibitors: Option<zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1>,
     icons: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
     glass: Option<meridian_glass_manager_v1::MeridianGlassManagerV1>,
+    dmabufs: Option<(zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, GbmDevice<File>)>,
+    single_pixel: Option<(
+        wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
+        wp_viewporter::WpViewporter,
+    )>,
+    presentation: Option<wp_presentation::WpPresentation>,
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -374,6 +416,9 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         idle_inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         icons: globals.bind(&handle, 1..=1, ()).ok(),
         glass: globals.bind(&handle, 1..=1, ()).ok(),
+        dmabufs: None,
+        single_pixel: None,
+        presentation: None,
         seat: heard
             .is_some()
             .then(|| globals.bind(&handle, 1..=9, ()).expect("wl_seat")),
@@ -386,6 +431,23 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         turns: Turns::default(),
         options,
     };
+    if client.options.single_pixel {
+        client.single_pixel = Some((
+            globals
+                .bind(&handle, 1..=1, ())
+                .expect("wp_single_pixel_buffer_manager_v1"),
+            globals.bind(&handle, 1..=1, ()).expect("wp_viewporter"),
+        ));
+    }
+    if client.options.presentation {
+        client.presentation = Some(globals.bind(&handle, 1..=2, ()).expect("wp_presentation"));
+    }
+    if client.options.dmabuf {
+        let manager = globals
+            .bind(&handle, 3..=5, ())
+            .expect("zwp_linux_dmabuf_v1");
+        client.dmabufs = Some((manager, render_node()));
+    }
     match client.options.layered {
         Some(layered) => client.open_layer(&handle, layered),
         None => client.open(&handle, None),
@@ -476,6 +538,8 @@ impl Client {
         self.windows.push(Window {
             surface,
             glass,
+            objects: Vec::new(),
+            viewport: None,
             role: Role::Toplevel {
                 xdg,
                 toplevel,
@@ -534,6 +598,8 @@ impl Client {
         self.windows.push(Window {
             surface,
             glass,
+            objects: Vec::new(),
+            viewport: None,
             role: Role::Layer(layer),
             color: self.options.color,
             size: self.options.size,
@@ -563,6 +629,8 @@ impl Client {
         self.windows.push(Window {
             surface,
             glass: None,
+            objects: Vec::new(),
+            viewport: None,
             role: Role::Popup { xdg, popup },
             color: 0xF0_F0F0,
             size: (120, 80),
@@ -620,6 +688,54 @@ impl Client {
         Some(glass)
     }
 
+    fn buffer(
+        &mut self,
+        index: usize,
+        (width, height): (i32, i32),
+        pixels: &[u8],
+        handle: &QueueHandle<Self>,
+    ) -> wl_buffer::WlBuffer {
+        let window = &mut self.windows[index];
+        if let Some((buffers, viewporter)) = &self.single_pixel {
+            let channel = |shift: u32| (window.color >> shift & 0xFF) * (u32::MAX / 0xFF);
+            let buffer = buffers.create_u32_rgba_buffer(
+                channel(16),
+                channel(8),
+                channel(0),
+                u32::MAX,
+                handle,
+                (),
+            );
+            let viewport = window
+                .viewport
+                .get_or_insert_with(|| viewporter.get_viewport(&window.surface, handle, ()));
+            viewport.set_destination(width, height);
+            return buffer;
+        }
+        if let Some((manager, device)) = &self.dmabufs {
+            let (buffer, object) = dmabuf(manager, device, (width, height), pixels, handle);
+            window.objects.push(object);
+            return buffer;
+        }
+        let stride = width * 4;
+        let mut file = tempfile::tempfile().expect("a file for shared memory");
+        file.write_all(pixels).expect("pixels written");
+        let pool = self
+            .shm
+            .create_pool(file.as_fd(), stride * height, handle, ());
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            stride,
+            wl_shm::Format::Argb8888,
+            handle,
+            (),
+        );
+        pool.destroy();
+        buffer
+    }
+
     fn draw(&mut self, index: usize, handle: &QueueHandle<Self>) {
         let margin = self.options.margin;
         let rounded = self.options.decorations == Decorations::Rounded;
@@ -630,8 +746,7 @@ impl Client {
             _ => window.size,
         };
         let (buffer_width, buffer_height) = (width + 2 * margin, height + 2 * margin);
-        let stride = buffer_width * 4;
-        let mut pixels = Vec::with_capacity((stride * buffer_height) as usize);
+        let mut pixels = Vec::with_capacity((buffer_width * 4 * buffer_height) as usize);
         for y in 0..buffer_height {
             for x in 0..buffer_width {
                 let inside = x >= margin
@@ -647,21 +762,8 @@ impl Client {
                 pixels.extend_from_slice(&pixel.to_le_bytes());
             }
         }
-        let mut file = tempfile::tempfile().expect("a file for shared memory");
-        file.write_all(&pixels).expect("pixels written");
-        let pool = self
-            .shm
-            .create_pool(file.as_fd(), stride * buffer_height, handle, ());
-        let buffer = pool.create_buffer(
-            0,
-            buffer_width,
-            buffer_height,
-            stride,
-            wl_shm::Format::Argb8888,
-            handle,
-            (),
-        );
-        pool.destroy();
+        let buffer = self.buffer(index, (buffer_width, buffer_height), &pixels, handle);
+        let window = &mut self.windows[index];
         if let Some(xdg) = window.role.xdg() {
             xdg.set_window_geometry(margin, margin, width, height);
         }
@@ -691,6 +793,9 @@ impl Client {
         window
             .surface
             .damage_buffer(0, 0, buffer_width, buffer_height);
+        if let Some(presentation) = &self.presentation {
+            presentation.feedback(&window.surface, handle, ());
+        }
         window.surface.commit();
         let first = !window.drawn;
         let popup = matches!(window.role, Role::Popup { .. });
@@ -701,6 +806,74 @@ impl Client {
             _ => {}
         }
     }
+}
+
+fn render_node() -> GbmDevice<File> {
+    let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
+        .expect("/dev/dri")
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("renderD"))
+        })
+        .collect();
+    nodes.sort();
+    let node = nodes.first().expect("a render node");
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .open(node)
+        .expect("the render node opens");
+    GbmDevice::new(file).expect("GBM on the render node")
+}
+
+fn dmabuf(
+    manager: &zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+    device: &GbmDevice<File>,
+    (width, height): (i32, i32),
+    pixels: &[u8],
+    handle: &QueueHandle<Client>,
+) -> (wl_buffer::WlBuffer, BufferObject<()>) {
+    let (w, h) = (width.unsigned_abs(), height.unsigned_abs());
+    let mut object = device
+        .create_buffer_object::<()>(
+            w,
+            h,
+            GbmFormat::Argb8888,
+            BufferObjectFlags::LINEAR | BufferObjectFlags::RENDERING,
+        )
+        .expect("a buffer on the GPU");
+    let row = w as usize * 4;
+    object
+        .map_mut(0, 0, w, h, |mapped| {
+            let stride = mapped.stride() as usize;
+            let rows = mapped.buffer_mut().chunks_mut(stride);
+            for (target, source) in rows.zip(pixels.chunks(row)) {
+                target[..row].copy_from_slice(source);
+            }
+        })
+        .expect("the buffer mapped");
+    let fd = object.fd_for_plane(0).expect("the buffer's dmabuf");
+    let modifier = u64::from(object.modifier());
+    let params = manager.create_params(handle, ());
+    params.add(
+        fd.as_fd(),
+        0,
+        object.offset(0),
+        object.stride_for_plane(0),
+        (modifier >> 32) as u32,
+        (modifier & 0xFFFF_FFFF) as u32,
+    );
+    let buffer = params.create_immed(
+        width,
+        height,
+        GbmFormat::Argb8888 as u32,
+        zwp_linux_buffer_params_v1::Flags::empty(),
+        handle,
+        (),
+    );
+    params.destroy();
+    (buffer, object)
 }
 
 fn outside_corner(x: i32, y: i32, width: i32, height: i32) -> bool {
@@ -1100,7 +1273,28 @@ ignore_events!(
     xdg_toplevel_icon_v1::XdgToplevelIconV1,
     meridian_glass_manager_v1::MeridianGlassManagerV1,
     meridian_glass_v1::MeridianGlassV1,
+    zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+    zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
+    wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
+    wp_viewporter::WpViewporter,
+    wp_viewport::WpViewport,
+    wp_presentation::WpPresentation,
 );
+
+impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wp_presentation_feedback::WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_presentation_feedback::Event::Presented { refresh, .. } = event {
+            client.hear(Heard::Presented { refresh });
+        }
+    }
+}
 
 impl Dispatch<wl_surface::WlSurface, Turns> for Client {
     fn event(

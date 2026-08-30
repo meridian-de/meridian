@@ -108,6 +108,11 @@ pub enum Heard {
     /// What the pointer did over its windows, when it listens for that.
     Pointer(Pointing),
     Touch(Touching),
+    /// What it last drew was shown, as presentation-time tells it, on an
+    /// output showing a frame every `refresh` nanoseconds.
+    Presented {
+        refresh: u32,
+    },
 }
 
 /// Touch on its windows, positions in the surface the finger came down on.

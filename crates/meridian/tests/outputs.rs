@@ -411,6 +411,18 @@ fn kept_session(layouts: Vec<Layout>, outputs: usize) -> Session {
 }
 
 #[test]
+fn clients_are_paced_by_the_refresh_rate_of_their_output() {
+    let mut fast = alone();
+    fast[0].refresh = 144_000;
+    let session = kept_session(vec![fast], 1);
+    let (client, _window) =
+        session.open_window(Solid::new("timed", 0xFF0000).hearing_presentation());
+    client.heard().wait_for("a frame shown at 144 Hz", |heard| {
+        matches!(heard, Heard::Presented { refresh: 6_944_444 })
+    });
+}
+
+#[test]
 fn a_kept_layout_comes_back_when_meridian_starts() {
     let session = kept_session(vec![pair()], 2);
     wait_area(&session, "HEADLESS-1", (0, 600, 1024, 768));
