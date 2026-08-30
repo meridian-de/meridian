@@ -21,6 +21,10 @@ struct Cli {
     /// Path of the control socket.
     #[arg(short, long, value_name = "PATH")]
     control: Option<PathBuf>,
+    /// Be the desktop session: autostart, and the environment for D-Bus and
+    /// systemd.
+    #[arg(long)]
+    session: bool,
 }
 
 fn parse_size(text: &str) -> Result<Size<i32, Physical>, String> {
@@ -51,6 +55,7 @@ fn main() -> ExitCode {
         control_socket: cli.control,
         startup: cli.startup,
         settings: SettingsSource::Session,
+        desktop_session: cli.session,
         ..Config::default()
     };
     match meridian::run(&config) {

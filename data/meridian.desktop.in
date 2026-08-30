@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Meridian
+Comment=The Meridian desktop
+Exec=@bindir@/meridian --session
+TryExec=@bindir@/meridian
+DesktopNames=meridian;

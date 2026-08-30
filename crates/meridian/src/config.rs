@@ -22,6 +22,9 @@ pub struct Config {
     pub settings: SettingsSource,
     /// Set for everything Meridian runs, on top of its own environment.
     pub environment: Vec<(OsString, OsString)>,
+    /// Be the desktop session: name it to D-Bus and systemd, and start the
+    /// autostart programs.
+    pub desktop_session: bool,
 }
 
 impl Default for Config {
@@ -34,6 +37,7 @@ impl Default for Config {
             desktop: Desktop::default(),
             settings: SettingsSource::Fixed,
             environment: Vec::new(),
+            desktop_session: false,
         }
     }
 }

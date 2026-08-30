@@ -21,6 +21,7 @@ mod protocols;
 mod render;
 mod requests;
 mod security;
+mod session;
 pub mod settings;
 mod shell;
 mod state;
@@ -40,7 +41,7 @@ use smithay::reexports::calloop::EventLoop;
 use tracing::info;
 
 pub use crate::{config::Config, instance::Instance, window::WindowId};
-use crate::{control::ControlSocket, state::State};
+use crate::{control::ControlSocket, session::DesktopSession, state::State};
 
 /// Runs Meridian until it is told to quit.
 ///
@@ -70,10 +71,17 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     state
         .environment
         .push(("MERIDIAN_SOCKET".into(), control.clone().into()));
+    let session = config
+        .desktop_session
+        .then(|| DesktopSession::start(&mut state.environment));
     if let Some(command) = &config.startup {
         state.spawn(command);
     }
-    event_loop
+    let ran = event_loop
         .run(None, &mut state, State::flush)
-        .context("running the event loop")
+        .context("running the event loop");
+    if let Some(session) = session {
+        session.end();
+    }
+    ran
 }
