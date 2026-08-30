@@ -125,6 +125,10 @@ pub enum Kind {
     Reshape,
     /// Into the overview and out of it.
     Spread,
+    /// Minimizing bent down into a dock's icon below, as through a funnel,
+    /// and coming back up out of it.
+    Bend,
+    Unbend,
 }
 
 impl Kind {
@@ -133,6 +137,7 @@ impl Kind {
             Self::Open | Self::Reshape | Self::Spread => 250,
             Self::Close => 200,
             Self::Minimize | Self::Restore => 400,
+            Self::Bend | Self::Unbend => 450,
         })
     }
 }
@@ -168,6 +173,36 @@ impl Motion {
         self.to = Some(to);
     }
 
+    /// Goes back the way it came from as far as it got, when it bends: a
+    /// window going into its icon coming back out of it, or the other way.
+    /// `here` is the window at rest. True when it turned.
+    pub fn turn_back(&mut self, here: Pose, now: Instant) -> bool {
+        let (kind, from, to) = match (self.kind, self.to) {
+            (Kind::Bend, Some(icon)) => (Kind::Unbend, icon, None),
+            (Kind::Unbend, _) => (Kind::Bend, here, Some(self.from)),
+            _ => return false,
+        };
+        let left = self.length.mul_f64(1.0 - self.progress(now));
+        *self = Self {
+            kind,
+            from,
+            to,
+            start: now.checked_sub(left).unwrap_or(now),
+            length: self.length,
+        };
+        true
+    }
+
+    /// How far a window bending into its icon is, from 0 as it is to 1 in
+    /// the icon, when it is.
+    pub fn bent(&self, now: Instant) -> Option<f64> {
+        match self.kind {
+            Kind::Bend => Some(self.progress(now)),
+            Kind::Unbend => Some(1.0 - self.progress(now)),
+            _ => None,
+        }
+    }
+
     fn progress(&self, now: Instant) -> f64 {
         if self.length.is_zero() {
             return 1.0;
@@ -182,8 +217,8 @@ impl Motion {
         let (along, faded) = match self.kind {
             Kind::Open | Kind::Close | Kind::Spread => (ease_out(progress), ease_out(progress)),
             // Picking up speed on the way down, and fading only once there.
-            Kind::Minimize => (ease_both(progress), smoothstep(0.5, 1.0, progress)),
-            Kind::Restore => (ease_out(progress), smoothstep(0.0, 0.25, progress)),
+            Kind::Minimize | Kind::Bend => (ease_both(progress), smoothstep(0.5, 1.0, progress)),
+            Kind::Restore | Kind::Unbend => (ease_out(progress), smoothstep(0.0, 0.25, progress)),
             Kind::Reshape => (ease_gently(progress), ease_gently(progress)),
         };
         let mut pose = self.from.toward(to, along, faded);
@@ -375,6 +410,27 @@ mod tests {
         let halfway = motion.pose(start + Duration::from_millis(200), here);
         assert!((halfway.alpha - 1.0).abs() < 1e-6);
         assert!(halfway.frame.size.w < 400.0);
+    }
+
+    #[test]
+    fn a_bend_turned_back_comes_out_from_as_far_as_it_got() {
+        let start = Instant::now();
+        let here = pose(0, 0, 400, 300);
+        let icon = here.iconified(Rectangle::new((500, 760).into(), (40, 40).into()));
+        let mut motion = Motion::new(Kind::Bend, here, Some(icon), start, 1.0);
+        let turned = start + Duration::from_millis(150);
+        let bent = motion.bent(turned).expect("bending");
+        assert!(motion.turn_back(here, turned));
+        assert_eq!(motion.kind, Kind::Unbend);
+        assert!((motion.bent(turned).expect("unbending") - bent).abs() < 1e-3);
+        assert!(motion.done(turned + Duration::from_millis(150)));
+        assert_eq!(motion.pose(turned + Duration::from_millis(150), here), here);
+
+        assert!(motion.turn_back(here, turned));
+        assert_eq!(motion.kind, Kind::Bend);
+        assert!((motion.bent(turned).expect("bending again") - bent).abs() < 1e-3);
+        let mut minimizing = Motion::new(Kind::Minimize, here, Some(icon), start, 1.0);
+        assert!(!minimizing.turn_back(here, turned));
     }
 
     #[test]

@@ -24,7 +24,7 @@ use crate::{
     animation::{Fade, Motion, Pose},
     control::Image,
     grabs::Edges,
-    render::shadow::SliceIds,
+    render::{lamp::Lamp, shadow::SliceIds},
     titlebar::{self, Titlebar},
     workspaces::WorkspaceId,
 };
@@ -86,6 +86,8 @@ pub struct Window {
     /// Where a dock shows the window's icon: on one of its surfaces, and
     /// where on it.
     pub icon: Option<(WlSurface, Rectangle<i32, Logical>)>,
+    /// A picture of it bending into that icon or out of it, while it does.
+    pub lamp: Option<Lamp>,
 }
 
 /// What the parts Meridian draws around a window are known by from frame to
@@ -129,6 +131,7 @@ impl Window {
             minimizations: 0,
             preview: None,
             icon: None,
+            lamp: None,
         }
     }
 

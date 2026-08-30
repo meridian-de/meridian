@@ -239,6 +239,12 @@ impl Shell {
         self.overview.take_if(|overview| overview.over(now));
         for window in &mut self.windows {
             window.motion.take_if(|motion| motion.done(now));
+            if window
+                .motion
+                .is_none_or(|motion| motion.bent(now).is_none())
+            {
+                window.lamp = None;
+            }
             window.refocus.take_if(|fade| fade.done(now));
         }
     }

@@ -18,6 +18,7 @@ fn animated(speed: f64) -> Session {
         config.desktop.animations = Animations {
             enabled: true,
             speed,
+            ..Animations::default()
         };
     })
 }

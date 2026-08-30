@@ -15,7 +15,8 @@ use smithay::reexports::calloop::channel::Sender;
 use tracing::warn;
 
 use super::{
-    ButtonLayout, Desktop, KeyRepeat, KeyboardLayout, Placement, Shading, WorkspaceCount,
+    ButtonLayout, Desktop, KeyRepeat, KeyboardLayout, MinimizeEffect, Placement, Shading,
+    WorkspaceCount,
     displays::{Identity, Kept, Layout},
     parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
@@ -158,7 +159,7 @@ impl Store {
             input_sources: open(INPUT_SOURCES, &["sources", "xkb-options"]),
             keyboard: open(KEYBOARD, &["repeat", "repeat-interval", "delay"]),
             keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
-            appearance: open(APPEARANCE, &["animation-speed"]),
+            appearance: open(APPEARANCE, &["animation-speed", "minimize-effect"]),
             meridian_keybindings: open(MERIDIAN_KEYBINDINGS, &meridian_keys),
             displays: open(DISPLAYS, &["layouts"]),
             workspaces: open(WORKSPACES, &["dynamic"]),
@@ -211,6 +212,9 @@ impl Store {
         }
         if let Some(appearance) = &self.appearance {
             desktop.animations.speed = appearance.double("animation-speed");
+            if appearance.string("minimize-effect") == "magic-lamp" {
+                desktop.animations.minimize = MinimizeEffect::MagicLamp;
+            }
         }
         let input = &mut desktop.input;
         if let Some(sources) = &self.input_sources {

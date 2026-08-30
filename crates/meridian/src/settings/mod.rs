@@ -153,6 +153,7 @@ pub struct Animations {
     pub enabled: bool,
     /// How many times faster than usual they play.
     pub speed: f64,
+    pub minimize: MinimizeEffect,
 }
 
 impl Default for Animations {
@@ -160,8 +161,19 @@ impl Default for Animations {
         Self {
             enabled: true,
             speed: 1.0,
+            minimize: MinimizeEffect::Scale,
         }
     }
+}
+
+/// How a window goes into its dock icon and comes back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MinimizeEffect {
+    /// Shrunk into it.
+    #[default]
+    Scale,
+    /// Bent down into it, as through a funnel, when the icon is below.
+    MagicLamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

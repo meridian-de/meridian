@@ -25,10 +25,11 @@ use crate::{
     control::WindowChange,
     layers::{self, usable_area},
     render::SurfaceHit,
-    settings::WindowButton,
+    render::lamp::Lamp,
+    settings::{MinimizeEffect, WindowButton},
     state::{Closing, State},
     titlebar::Titlebar,
-    window::{Window, WindowId, center},
+    window::{CORNER_RADIUS, Window, WindowId, center},
 };
 
 fn centered_on(size: Size<i32, Logical>, area: Rectangle<i32, Logical>) -> Point<i32, Logical> {
@@ -422,16 +423,62 @@ impl State {
         if !self.shell.window(id).is_some_and(|window| window.minimized) {
             return;
         }
+        if self.turn_back(id) {
+            if let Some(window) = self.shell.window_mut(id) {
+                window.minimized = false;
+            }
+            return;
+        }
         let now = Instant::now();
-        let from = match self.shell.window(id) {
-            Some(window) if window.motion.is_some() => Some(window.pose(now)),
-            _ => self.docked(id),
+        let (from, lamp) = match self.shell.window(id) {
+            Some(window) if window.motion.is_some() => (Some(window.pose(now)), None),
+            _ => (self.docked(id), self.lamp(id)),
         };
-        let motion = from.and_then(|from| self.shell.motion(Kind::Restore, from, None));
+        let kind = if lamp.is_some() {
+            Kind::Unbend
+        } else {
+            Kind::Restore
+        };
+        let motion = from.and_then(|from| self.shell.motion(kind, from, None));
         if let Some(window) = self.shell.window_mut(id) {
             window.minimized = false;
+            window.lamp = lamp.filter(|_| motion.is_some());
             window.motion = motion;
         }
+    }
+
+    fn lamp(&mut self, id: WindowId) -> Option<Lamp> {
+        let animations = self.shell.desktop.animations;
+        if !animations.enabled || animations.minimize != MinimizeEffect::MagicLamp {
+            return None;
+        }
+        let window = self.shell.window(id)?;
+        let icon = self.icon_box(window)?;
+        if window.motion.is_some() || window.fullscreen() || !Lamp::bends_into(window.frame(), icon)
+        {
+            return None;
+        }
+        let rest = window.rest_pose();
+        let radius = if window.decorated {
+            f64::from(CORNER_RADIUS) * rest.round
+        } else {
+            0.0
+        };
+        let target = rest.iconified(icon).frame;
+        let snapshot = self.backend.snapshot(&mut self.shell, id)?;
+        Some(Lamp::new(snapshot, target, radius))
+    }
+
+    fn turn_back(&mut self, id: WindowId) -> bool {
+        let Some(window) = self.shell.window_mut(id) else {
+            return false;
+        };
+        let here = window.rest_pose();
+        window.lamp.is_some()
+            && window
+                .motion
+                .as_mut()
+                .is_some_and(|motion| motion.turn_back(here, Instant::now()))
     }
 
     pub fn set_minimized(&mut self, id: WindowId, minimized: bool) {
@@ -447,14 +494,25 @@ impl State {
         }
         let from = window.drawn().then(|| window.pose(Instant::now()));
         self.take_preview(id);
-        let motion = from
-            .zip(self.docked(id))
-            .and_then(|(from, to)| self.shell.motion(Kind::Minimize, from, Some(to)));
+        if !self.turn_back(id) {
+            let lamp = from.and_then(|_| self.lamp(id));
+            let kind = if lamp.is_some() {
+                Kind::Bend
+            } else {
+                Kind::Minimize
+            };
+            let motion = from
+                .zip(self.docked(id))
+                .and_then(|(from, to)| self.shell.motion(kind, from, Some(to)));
+            if let Some(window) = self.shell.window_mut(id) {
+                window.lamp = lamp.filter(|_| motion.is_some());
+                window.motion = motion;
+            }
+        }
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
         window.minimized = true;
-        window.motion = motion;
         self.overview_forget(id);
         let was_focused = self.focused() == Some(id);
         self.shell.focus_order.retain(|&other| other != id);

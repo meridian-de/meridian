@@ -1,6 +1,7 @@
 //! What an output shows, as render elements, topmost first.
 
 pub mod glass;
+pub mod lamp;
 pub mod rounded;
 pub mod shadow;
 pub mod snapshot;
@@ -30,6 +31,7 @@ use smithay::{
 
 use self::{
     glass::{GlassElement, GlassShaders},
+    lamp::{LampElement, LampShader},
     rounded::{Radii, RoundedRect, RoundedSurface, Shaders},
     shadow::Shadows,
 };
@@ -61,6 +63,7 @@ smithay::backend::renderer::element::render_elements! {
     Shape = RoundedRect,
     Solid = SolidColorRenderElement,
     Glass = GlassElement,
+    Lamp = LampElement,
 }
 
 /// What drawing windows takes besides the renderer.
@@ -69,6 +72,7 @@ pub struct Assets {
     pub shaders: Shaders,
     pub shadows: Shadows,
     pub glass: GlassShaders,
+    pub lamp: LampShader,
 }
 
 impl Assets {
@@ -79,6 +83,7 @@ impl Assets {
             shaders: Shaders::compile(renderer).context("compiling the shaders")?,
             shadows: Shadows::new(renderer).context("baking the shadows")?,
             glass: GlassShaders::compile(renderer).context("compiling the glass shaders")?,
+            lamp: LampShader::compile(renderer).context("compiling the lamp shader")?,
         })
     }
 }
@@ -281,6 +286,12 @@ impl Framing {
 
 impl Painter<'_> {
     fn window(&mut self, window: &mut Window, pose: Pose, blocked: bool) {
+        let bent = window.motion.and_then(|motion| motion.bent(self.now));
+        if let (Some(lamp), Some(along)) = (&window.lamp, bent) {
+            let element = lamp.element(&self.assets.lamp, self.place, along);
+            self.elements.push(OutputElement::Lamp(element));
+            return;
+        }
         let framing = Framing::new(window, pose);
         if blocked {
             self.dim(window, &framing);

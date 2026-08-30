@@ -1,11 +1,16 @@
 mod support;
 
-use meridian::control::{Rect, Request, Switch, WindowInfo};
+use std::time::{Duration, Instant};
+
+use meridian::{
+    control::{Rect, Request, Switch, WindowInfo},
+    settings::{Animations, MinimizeEffect},
+};
 
 use support::{
-    Session, Solid,
+    Session, Solid, close_to,
     solid::Running,
-    toplevels::{Ask, BAR, Dock, Listed, Picture, States, Told, list},
+    toplevels::{Ask, BAR, Dock, Iconic, Listed, Picture, States, Told, list},
     wait_until,
 };
 
@@ -359,4 +364,122 @@ fn a_window_minimizes_into_its_icon_on_the_dock() {
     let back = session.window(window.id);
     assert!(back.focused && !back.minimized);
     assert_eq!((back.x, back.y), (window.x, window.y));
+}
+
+fn slowed(minimize: MinimizeEffect) -> Session {
+    Session::configured(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.25,
+            minimize,
+        };
+    })
+}
+
+#[test]
+fn a_magic_lamp_bends_a_window_into_its_icon_and_back() {
+    let session = slowed(MinimizeEffect::MagicLamp);
+    let iconic = Iconic::new(&session, 0x3060C0);
+    session.settle();
+    let color = [0x30, 0x60, 0xC0];
+    assert!(iconic.seen_bent(&session, true, color), "never bent going");
+    session.settle();
+    assert!(session.window(iconic.window.id).minimized);
+    assert!(
+        iconic.seen_bent(&session, false, color),
+        "never bent coming back"
+    );
+    session.settle();
+    let back = session.window(iconic.window.id);
+    assert!(!back.minimized);
+    let shot = session.screenshot();
+    let (x, y) = (back.x + back.width / 2, back.y + back.height - 20);
+    assert!(close_to(shot.pixel(x, y), color), "not drawn where it is");
+}
+
+fn seen_minimizing_over_the_window_below(minimize: MinimizeEffect) -> bool {
+    let session = slowed(minimize);
+    let (_under, under) = session.open_window(Solid::new("under", 0xC06030).size(900, 700));
+    let iconic = Iconic::new(&session, 0x3060C0);
+    session.settle();
+    let window = &iconic.window;
+    assert!(
+        under.x < window.x
+            && under.y < window.y
+            && under.x + under.width > window.x + window.width
+            && under.y + under.height > window.y + window.height,
+        "{under:?} is not under {window:?}"
+    );
+    let shown = || {
+        let shot = session.screenshot();
+        (window.x..window.x + window.width)
+            .step_by(4)
+            .flat_map(|x| {
+                (window.y..window.y + window.height)
+                    .step_by(4)
+                    .map(move |y| (x, y))
+            })
+            .filter(|&(x, y)| close_to(shot.pixel(x, y), [0x30, 0x60, 0xC0]))
+            .count()
+    };
+    let at_rest = shown();
+    session.minimize(window.id, Switch::On);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut seen = false;
+    while !seen && Instant::now() < deadline {
+        let now = shown();
+        seen = now > 0 && now < at_rest;
+    }
+    session.settle();
+    assert!(session.window(under.id).focused);
+    seen
+}
+
+#[test]
+fn a_window_bends_into_its_icon_over_the_window_that_takes_the_focus() {
+    assert!(seen_minimizing_over_the_window_below(
+        MinimizeEffect::MagicLamp
+    ));
+}
+
+#[test]
+fn a_window_shrinks_into_its_icon_over_the_window_that_takes_the_focus() {
+    assert!(seen_minimizing_over_the_window_below(MinimizeEffect::Scale));
+}
+
+#[test]
+fn a_magic_lamp_follows_its_icon_as_the_dock_moves_it() {
+    let session = slowed(MinimizeEffect::MagicLamp);
+    let iconic = Iconic::new(&session, 0x3060C0);
+    session.settle();
+    let (width, height) = session.size;
+    session.minimize(iconic.window.id, Switch::On);
+    iconic.dock.show_icon("iconic", (width - 140, 4, 40, 40));
+    // Just above the dock, where it has narrowed into the icon.
+    let row = height - BAR - 2;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let poured = loop {
+        assert!(Instant::now() < deadline, "never poured down to the dock");
+        let shot = session.screenshot();
+        let poured: Vec<i32> = (0..width)
+            .filter(|&x| close_to(shot.pixel(x, row), [0x30, 0x60, 0xC0]))
+            .collect();
+        if !poured.is_empty() {
+            break poured;
+        }
+    };
+    assert!(
+        poured.iter().all(|&x| x > width / 2),
+        "poured into where the icon was, from {} to {}",
+        poured[0],
+        poured[poured.len() - 1]
+    );
+}
+
+#[test]
+fn a_window_only_shrinks_into_its_icon_otherwise() {
+    let session = slowed(MinimizeEffect::Scale);
+    let iconic = Iconic::new(&session, 0x3060C0);
+    session.settle();
+    assert!(!iconic.seen_bent(&session, true, [0x30, 0x60, 0xC0]));
 }

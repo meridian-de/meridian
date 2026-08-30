@@ -11,6 +11,7 @@ use std::{
         unix::{fs::FileExt, net::UnixStream},
     },
     sync::{Arc, Mutex, mpsc::Sender},
+    time::{Duration, Instant},
 };
 
 use wayland_client::{
@@ -36,7 +37,13 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
 
-use super::heard::{Listener, Running};
+use meridian::control::{Switch, WindowInfo};
+
+use super::{
+    Session, Solid, close_to,
+    heard::{Listener, Running},
+    wait_until,
+};
 
 mod protocols {
     #![allow(clippy::all, clippy::pedantic, non_upper_case_globals)]
@@ -689,3 +696,64 @@ ignored_by_the_dock!(
     WlBuffer,
     ZwlrLayerShellV1,
 );
+
+/// A window over a dock's bar, its icon shown on the bar below it.
+pub struct Iconic {
+    pub window: WindowInfo,
+    pub dock: Dock,
+    pub client: Running,
+}
+
+impl Iconic {
+    pub fn new(session: &Session, color: u32) -> Self {
+        let dock = Dock::with_bar(session.connect());
+        let (client, window) = session.open_window(Solid::new("iconic", color));
+        wait_until(
+            || {
+                dock.handles
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(id, _)| id == "iconic")
+            },
+            "the dock told of the window",
+        );
+        dock.show_icon("iconic", (100, 4, 40, 40));
+        wait_until(
+            || session.window(window.id).icon.is_some(),
+            "the icon's place",
+        );
+        Self {
+            window,
+            dock,
+            client,
+        }
+    }
+
+    /// Minimizes the window or brings it back, and whether it is seen bent
+    /// on the way: the top of what it shows as wide as ever while further
+    /// down it has narrowed.
+    pub fn seen_bent(&self, session: &Session, minimize: bool, color: [u8; 3]) -> bool {
+        const TITLEBAR: i32 = 46;
+        let window = &self.window;
+        let (top, bottom) = (window.y + TITLEBAR + 10, window.y + window.height - 10);
+        let switch = if minimize { Switch::On } else { Switch::Off };
+        session.minimize(window.id, switch);
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
+            let shot = session.screenshot();
+            let (width, _) = session.size;
+            let across = |y: i32| {
+                (0..width)
+                    .filter(|&x| close_to(shot.pixel(x, y), color))
+                    .count()
+            };
+            let (top, bottom) = (across(top), across(bottom));
+            let full = usize::try_from(window.width - 4).unwrap();
+            if top >= full && bottom > 0 && bottom + 40 < full {
+                return true;
+            }
+        }
+        false
+    }
+}

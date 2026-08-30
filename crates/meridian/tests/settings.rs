@@ -10,7 +10,7 @@ use std::{
 use meridian::{config::SettingsSource, control::KeyAction};
 use tempfile::TempDir;
 
-use support::{Heard, Session, Solid, compiled_schemas, wait_until};
+use support::{Heard, Session, Solid, compiled_schemas, toplevels::Iconic, wait_until};
 
 const TITLEBAR: i32 = 46;
 const KEY_Y: u32 = 21;
@@ -244,4 +244,25 @@ fn fixed_workspaces_are_as_many_as_set() {
         ),
     ]);
     wait_until(|| count() == 2, "the count following the setting");
+}
+
+#[test]
+fn windows_minimize_the_way_set() {
+    let keyfile = Keyfile::new(&[
+        (
+            "org/gnome/desktop/interface",
+            &[("enable-animations", "true")],
+        ),
+        (
+            "org/meridian/appearance",
+            &[
+                ("minimize-effect", "'magic-lamp'"),
+                ("animation-speed", "0.25"),
+            ],
+        ),
+    ]);
+    let session = keyfile.session();
+    let iconic = Iconic::new(&session, 0x3060C0);
+    session.settle();
+    assert!(iconic.seen_bent(&session, true, [0x30, 0x60, 0xC0]));
 }

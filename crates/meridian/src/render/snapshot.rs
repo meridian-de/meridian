@@ -82,6 +82,14 @@ impl Snapshot {
         self.pose
     }
 
+    pub(super) fn area(&self) -> Rectangle<i32, Logical> {
+        self.area
+    }
+
+    pub(super) fn texture(&self) -> &GlesTexture {
+        &self.texture
+    }
+
     pub(super) fn element(
         &self,
         renderer: &GlesRenderer,

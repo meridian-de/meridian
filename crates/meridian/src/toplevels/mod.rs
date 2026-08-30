@@ -144,9 +144,12 @@ impl State {
                 if let Some(window) = self.shell.window_mut(id)
                     && window.minimized
                     && let (Some(motion), Some(to)) = (&mut window.motion, to)
-                    && motion.kind == Kind::Minimize
+                    && matches!(motion.kind, Kind::Minimize | Kind::Bend)
                 {
                     motion.retarget(to);
+                    if let Some(lamp) = &mut window.lamp {
+                        lamp.retarget(to.frame);
+                    }
                 }
             }
         }
