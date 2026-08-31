@@ -23,6 +23,7 @@ use smithay::{
         utils::RendererSurfaceStateUserData,
     },
     desktop::{PopupManager, WindowSurfaceType, layer_map_for_output},
+    input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size},
@@ -37,6 +38,7 @@ use self::{
 };
 use crate::{
     animation::Pose,
+    cursor::Cursor,
     layers::BELOW,
     lock::Locked,
     overview::{self, Overview},
@@ -104,12 +106,14 @@ impl Place {
     }
 }
 
+/// What an output shows, the cursor too when `cursor`.
 pub fn output_elements(
     renderer: &mut GlesRenderer,
     assets: &Assets,
     output: &Output,
     shell: &mut Shell,
     now: Instant,
+    cursor: bool,
 ) -> Vec<OutputElement> {
     let blocked: Vec<bool> = shell
         .windows
@@ -129,6 +133,9 @@ pub fn output_elements(
         now,
         elements: Vec::new(),
     };
+    if cursor {
+        painter.cursor(&shell.cursor, shell.pointer);
+    }
     if let Some(locked) = &shell.locked {
         painter.lock(output, locked);
         return painter.elements;
@@ -490,6 +497,62 @@ impl Painter<'_> {
                 locked.cover_color(),
                 Kind::Unspecified,
             )));
+    }
+
+    fn cursor(&mut self, cursor: &Cursor, pointer: Point<f64, Logical>) {
+        match &cursor.shown() {
+            CursorImageStatus::Hidden => {}
+            CursorImageStatus::Surface(surface) => {
+                if !surface.is_alive() {
+                    return;
+                }
+                let hotspot = with_states(surface, |states| {
+                    states
+                        .data_map
+                        .get::<CursorImageSurfaceData>()
+                        .map(|data| data.lock().unwrap().hotspot)
+                })
+                .unwrap_or_default();
+                let origin = self
+                    .place
+                    .physical(pointer - hotspot.to_f64())
+                    .to_i32_round();
+                let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                    render_elements_from_surface_tree(
+                        self.renderer,
+                        surface,
+                        origin,
+                        self.place.scale,
+                        1.0,
+                        Kind::Cursor,
+                    );
+                self.elements.extend(surfaces.into_iter().map(|element| {
+                    OutputElement::Surface(posed(
+                        element,
+                        Point::default(),
+                        Scale::from(1.0),
+                        Point::default(),
+                    ))
+                }));
+            }
+            CursorImageStatus::Named(icon) => {
+                let Some(frame) = cursor.frame(*icon, self.now) else {
+                    return;
+                };
+                let at = self.place.physical(pointer - frame.hotspot.to_f64());
+                if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+                    self.renderer,
+                    at,
+                    &frame.buffer,
+                    None,
+                    None,
+                    None,
+                    Kind::Cursor,
+                ) {
+                    self.elements.push(OutputElement::Buffer(element));
+                }
+            }
+        }
     }
 
     fn drag_icon(&mut self, icon: &DragIcon, pointer: Point<f64, Logical>) {

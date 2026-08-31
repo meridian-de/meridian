@@ -133,7 +133,9 @@ impl SeatHandler for State {
         &mut self.seat_state
     }
 
-    fn cursor_image(&mut self, _seat: &Seat<Self>, _image: CursorImageStatus) {}
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+        self.shell.cursor.set(image);
+    }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
         let client = focused.and_then(|surface| self.display.get_client(surface.id()).ok());
@@ -457,6 +459,10 @@ impl State {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
     }
+}
+
+impl smithay::input::tablet::TabletSeatHandler for State {
+    type ToolFocus = WlSurface;
 }
 
 smithay::delegate_dispatch2!(State);

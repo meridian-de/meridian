@@ -1,0 +1,219 @@
+//! The pointer's image: a surface a client sets, a shape it names from the
+//! cursor theme, or the theme's own arrow.
+
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+
+use smithay::{
+    backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
+    input::pointer::{CursorIcon, CursorImageStatus},
+    utils::{Logical, Point, Transform},
+};
+use tracing::warn;
+
+/// How large the cursor is when nothing says otherwise.
+const SIZE: u32 = 24;
+
+#[derive(Debug)]
+pub struct Cursor {
+    pub status: CursorImageStatus,
+    held: Option<CursorIcon>,
+    theme: xcursor::CursorTheme,
+    size: u32,
+    scale: i32,
+    shapes: HashMap<CursorIcon, Shape>,
+    started: Instant,
+}
+
+#[derive(Debug)]
+struct Shape {
+    frames: Vec<Frame>,
+}
+
+#[derive(Debug)]
+pub struct Frame {
+    pub buffer: MemoryRenderBuffer,
+    /// Where in the image the pointer is.
+    pub hotspot: Point<i32, Logical>,
+    delay: Duration,
+}
+
+impl Default for Cursor {
+    fn default() -> Self {
+        let name = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".to_owned());
+        let size = std::env::var("XCURSOR_SIZE")
+            .ok()
+            .and_then(|size| size.parse().ok())
+            .filter(|&size| size > 0)
+            .unwrap_or(SIZE);
+        let mut cursor = Self {
+            status: CursorImageStatus::default_named(),
+            held: None,
+            theme: xcursor::CursorTheme::load(&name),
+            size,
+            scale: 1,
+            shapes: HashMap::new(),
+            started: Instant::now(),
+        };
+        cursor.load(CursorIcon::Default);
+        cursor
+    }
+}
+
+impl Cursor {
+    /// Shows what a client asked for, loading a shape it names.
+    pub fn set(&mut self, status: CursorImageStatus) {
+        if let CursorImageStatus::Named(icon) = status {
+            self.load(icon);
+        }
+        self.status = status;
+    }
+
+    /// Shows a shape of Meridian's own over the client's, or the client's
+    /// again.
+    pub fn hold(&mut self, icon: Option<CursorIcon>) {
+        if let Some(icon) = icon {
+            self.load(icon);
+        }
+        self.held = icon;
+    }
+
+    /// What is shown now.
+    pub fn shown(&self) -> CursorImageStatus {
+        self.held
+            .map_or_else(|| self.status.clone(), CursorImageStatus::Named)
+    }
+
+    /// Loads the shapes again when the outputs' largest scale changes.
+    pub fn set_scale(&mut self, scale: f64) {
+        let scale = (scale.ceil() as i32).max(1);
+        if scale != self.scale {
+            self.scale = scale;
+            let icons: Vec<CursorIcon> = self.shapes.keys().copied().collect();
+            self.shapes.clear();
+            for icon in icons {
+                self.load(icon);
+            }
+        }
+    }
+
+    /// The frame of a named shape to show at `now`, or of the default one
+    /// when the theme has no such shape.
+    pub fn frame(&self, icon: CursorIcon, now: Instant) -> Option<&Frame> {
+        let elapsed = now.saturating_duration_since(self.started);
+        let shape = self
+            .shapes
+            .get(&icon)
+            .or_else(|| self.shapes.get(&CursorIcon::Default))?;
+        let length: Duration = shape.frames.iter().map(|frame| frame.delay).sum();
+        if length.is_zero() {
+            return shape.frames.first();
+        }
+        let mut into = Duration::from_nanos(
+            u64::try_from(elapsed.as_nanos() % length.as_nanos()).unwrap_or_default(),
+        );
+        shape.frames.iter().find(|frame| {
+            if into < frame.delay {
+                return true;
+            }
+            into -= frame.delay;
+            false
+        })
+    }
+
+    fn load(&mut self, icon: CursorIcon) {
+        if self.shapes.contains_key(&icon) {
+            return;
+        }
+        let pixels = self.size * self.scale.unsigned_abs();
+        let images = std::iter::once(icon.name())
+            .chain(icon.alt_names().iter().copied())
+            .find_map(|name| self.theme.load_icon(name))
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|content| xcursor::parser::parse_xcursor(&content))
+            .filter(|images| !images.is_empty());
+        let frames = match images {
+            Some(images) => frames(&images, pixels, self.scale),
+            None if icon == CursorIcon::Default => {
+                warn!("the cursor theme has no arrow; drawing one");
+                vec![arrow(pixels, self.scale)]
+            }
+            None => return,
+        };
+        self.shapes.insert(icon, Shape { frames });
+    }
+}
+
+fn frames(images: &[xcursor::parser::Image], pixels: u32, scale: i32) -> Vec<Frame> {
+    let nearest = images
+        .iter()
+        .map(|image| image.size)
+        .min_by_key(|&size| size.abs_diff(pixels))
+        .unwrap_or(pixels);
+    images
+        .iter()
+        .filter(|image| image.size == nearest)
+        .map(|image| Frame {
+            buffer: MemoryRenderBuffer::from_slice(
+                &image.pixels_rgba,
+                Fourcc::Abgr8888,
+                (image.width.cast_signed(), image.height.cast_signed()),
+                scale,
+                Transform::Normal,
+                None,
+            ),
+            hotspot: Point::from((image.xhot.cast_signed(), image.yhot.cast_signed()))
+                .downscale(scale),
+            delay: Duration::from_millis(u64::from(image.delay)),
+        })
+        .collect()
+}
+
+fn arrow(pixels: u32, scale: i32) -> Frame {
+    let side = i32::try_from(pixels).unwrap_or(24);
+    let unit = f64::from(side) / 24.0;
+    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, side, side)
+        .expect("a surface for the arrow");
+    {
+        let context = cairo::Context::new(&surface).expect("drawing the arrow");
+        let outline = [
+            (1.0, 1.0),
+            (1.0, 18.0),
+            (5.5, 14.0),
+            (8.5, 21.0),
+            (11.5, 19.5),
+            (8.5, 13.0),
+            (14.0, 13.0),
+        ];
+        for (x, y) in outline {
+            context.line_to(x * unit, y * unit);
+        }
+        context.close_path();
+        context.set_source_rgb(1.0, 1.0, 1.0);
+        let _ = context.fill_preserve();
+        context.set_source_rgb(0.0, 0.0, 0.0);
+        context.set_line_width(1.5 * unit);
+        let _ = context.stroke();
+    }
+    let stride = surface.stride();
+    let data = surface.data().expect("the arrow's pixels").to_vec();
+    let rows: Vec<u8> = data
+        .chunks(stride as usize)
+        .flat_map(|row| row[..side as usize * 4].to_vec())
+        .collect();
+    Frame {
+        // Cairo's premultiplied ARGB in native order, as on little-endian.
+        buffer: MemoryRenderBuffer::from_slice(
+            &rows,
+            Fourcc::Argb8888,
+            (side, side),
+            scale,
+            Transform::Normal,
+            None,
+        ),
+        hotspot: Point::from((1, 1)),
+        delay: Duration::ZERO,
+    }
+}

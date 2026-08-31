@@ -19,6 +19,7 @@ use smithay::{
     input::{
         Seat, SeatState,
         keyboard::{Keycode, XkbConfig},
+        pointer::CursorImageStatus,
     },
     output::Output,
     reexports::{
@@ -37,6 +38,7 @@ use smithay::{
     utils::{Clock, Logical, Monotonic, Point},
     wayland::{
         compositor::{CompositorClientState, CompositorState, SurfaceData},
+        cursor_shape::CursorShapeManagerState,
         keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
         presentation::Refresh,
@@ -66,6 +68,7 @@ use crate::{
     capture::Captures,
     config::{Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
+    cursor::Cursor,
     eis::Eis,
     glass,
     idle::Idle,
@@ -185,6 +188,7 @@ pub struct Shell {
     pub overview: Option<Overview>,
     /// Surfaces with glass, whether or not any of them is glass now.
     pub glazed: Vec<WlSurface>,
+    pub cursor: Cursor,
     next_window: u32,
 }
 
@@ -342,6 +346,7 @@ impl State {
 
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         glass::create_global(&dh);
+        CursorShapeManagerState::new::<Self>(&dh);
         let backend = Headless::new()?;
         let mut state = Self {
             buffers: Buffers::new(&dh, &backend),
@@ -486,6 +491,13 @@ impl State {
 
     fn frame(&mut self) {
         let now = Instant::now();
+        let scale = self
+            .shell
+            .outputs
+            .iter()
+            .map(|output| output.current_scale().fractional_scale())
+            .fold(1.0, f64::max);
+        self.shell.cursor.set_scale(scale);
         let changed = self.backend.render(&mut self.shell, now);
         if self.shell.workspaces.finish_slide(now) {
             self.tidy_workspaces();
@@ -537,7 +549,11 @@ impl State {
                 .as_ref()
                 .and_then(|locked| locked.surface_on(output));
             let icon = self.shell.drag_icon.as_ref().map(|icon| &icon.surface);
-            for surface in lock.into_iter().chain(icon) {
+            let cursor = match &self.shell.cursor.status {
+                CursorImageStatus::Surface(surface) => Some(surface),
+                _ => None,
+            };
+            for surface in lock.into_iter().chain(icon).chain(cursor) {
                 send_frames_surface_tree(surface, output, time, Some(Duration::ZERO), on_output);
                 take_presentation_feedback_surface_tree(surface, &mut feedback, on_output, flags);
             }

@@ -6,6 +6,7 @@ mod buffers;
 mod capture;
 pub mod config;
 pub mod control;
+mod cursor;
 mod eis;
 mod glass;
 mod grabs;

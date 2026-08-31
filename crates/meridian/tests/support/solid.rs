@@ -24,6 +24,9 @@ use wayland_client::{
         wl_shm_pool, wl_surface, wl_touch,
     },
 };
+use wayland_protocols::wp::cursor_shape::v1::client::{
+    wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
+};
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
 };
@@ -119,7 +122,21 @@ pub struct Solid {
     pub single_pixel: bool,
     /// Tells the test when what it drew is shown.
     pub presentation: bool,
+    /// What the pointer looks like over its windows.
+    pub cursor: Option<PointerImage>,
 }
+
+/// A cursor a client sets.
+#[derive(Debug, Clone, Copy)]
+pub enum PointerImage {
+    /// A square surface of this color, 0xRRGGBB, its top left the hotspot.
+    Square(u32),
+    Shape(wp_cursor_shape_device_v1::Shape),
+    Hidden,
+}
+
+/// How large a square cursor is.
+pub const SQUARE: i32 = 8;
 
 /// Glass across all of a window.
 #[derive(Debug, Clone, Copy)]
@@ -178,7 +195,14 @@ impl Solid {
             dmabuf: false,
             single_pixel: false,
             presentation: false,
+            cursor: None,
         }
+    }
+
+    pub fn cursor(mut self, image: PointerImage) -> Self {
+        self.input = true;
+        self.cursor = Some(image);
+        self
     }
 
     pub fn single_pixel(mut self) -> Self {
@@ -386,6 +410,8 @@ struct Client {
         wp_viewporter::WpViewporter,
     )>,
     presentation: Option<wp_presentation::WpPresentation>,
+    cursor_shapes: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
+    cursor_surface: Option<wl_surface::WlSurface>,
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -419,6 +445,8 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         dmabufs: None,
         single_pixel: None,
         presentation: None,
+        cursor_shapes: None,
+        cursor_surface: None,
         seat: heard
             .is_some()
             .then(|| globals.bind(&handle, 1..=9, ()).expect("wl_seat")),
@@ -441,6 +469,13 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
     }
     if client.options.presentation {
         client.presentation = Some(globals.bind(&handle, 1..=2, ()).expect("wp_presentation"));
+    }
+    if let Some(PointerImage::Shape(_)) = client.options.cursor {
+        client.cursor_shapes = Some(
+            globals
+                .bind(&handle, 1..=1, ())
+                .expect("wp_cursor_shape_manager_v1"),
+        );
     }
     if client.options.dmabuf {
         let manager = globals
@@ -674,6 +709,57 @@ impl Client {
         }
         manager.set_icon(toplevel, Some(&icon));
         icon.destroy();
+    }
+
+    fn set_cursor(
+        &mut self,
+        pointer: &wl_pointer::WlPointer,
+        serial: u32,
+        handle: &QueueHandle<Self>,
+    ) {
+        match self.options.cursor {
+            None => {}
+            Some(PointerImage::Hidden) => pointer.set_cursor(serial, None, 0, 0),
+            Some(PointerImage::Shape(shape)) => {
+                let shapes = self
+                    .cursor_shapes
+                    .as_ref()
+                    .expect("wp_cursor_shape_manager_v1");
+                let device = shapes.get_pointer(pointer, handle, ());
+                device.set_shape(serial, shape);
+                device.destroy();
+            }
+            Some(PointerImage::Square(color)) => {
+                let surface = self
+                    .cursor_surface
+                    .get_or_insert_with(|| {
+                        self.compositor.create_surface(handle, self.turns.clone())
+                    })
+                    .clone();
+                let pixels: Vec<u8> = (0..SQUARE * SQUARE)
+                    .flat_map(|_| (0xFF00_0000 | color).to_le_bytes())
+                    .collect();
+                let mut file = tempfile::tempfile().expect("a file for the cursor");
+                file.write_all(&pixels).expect("the cursor written");
+                let pool = self
+                    .shm
+                    .create_pool(file.as_fd(), SQUARE * SQUARE * 4, handle, ());
+                let buffer = pool.create_buffer(
+                    0,
+                    SQUARE,
+                    SQUARE,
+                    SQUARE * 4,
+                    wl_shm::Format::Argb8888,
+                    handle,
+                    (),
+                );
+                pool.destroy();
+                surface.attach(Some(&buffer), 0, 0);
+                surface.damage_buffer(0, 0, SQUARE, SQUARE);
+                surface.commit();
+                pointer.set_cursor(serial, Some(&surface), 0, 0);
+            }
+        }
     }
 
     fn glass_for(
@@ -1145,12 +1231,15 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
 impl Dispatch<wl_pointer::WlPointer, ()> for Client {
     fn event(
         client: &mut Self,
-        _: &wl_pointer::WlPointer,
+        pointer: &wl_pointer::WlPointer,
         event: wl_pointer::Event,
         (): &(),
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
+        if let wl_pointer::Event::Enter { serial, .. } = event {
+            client.set_cursor(pointer, serial, handle);
+        }
         if client.options.pointer
             && let Some(pointing) = pointing(&event)
         {
@@ -1279,6 +1368,8 @@ ignore_events!(
     wp_viewporter::WpViewporter,
     wp_viewport::WpViewport,
     wp_presentation::WpPresentation,
+    wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 );
 
 impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Client {

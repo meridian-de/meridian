@@ -196,7 +196,15 @@ impl State {
                     Ok(image) => deliver(frame, &image, transform, since),
                     Err(_) => frame.fail(CaptureFailureReason::Unknown),
                 });
-                self.backend.capture(&output, Capture { region, done });
+                let cursor = session.draw_cursor();
+                self.backend.capture(
+                    &output,
+                    Capture {
+                        region,
+                        cursor,
+                        done,
+                    },
+                );
                 None
             }
             // Nothing of a window leaves the session while it is locked.

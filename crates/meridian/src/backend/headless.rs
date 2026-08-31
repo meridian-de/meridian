@@ -62,6 +62,8 @@ struct Screen {
 /// output pixels, handed to `done` or why there is none.
 pub struct Capture {
     pub region: Rectangle<i32, Physical>,
+    /// Whether the cursor is drawn into it.
+    pub cursor: bool,
     pub done: Box<dyn FnOnce(Result<Image, &'static str>)>,
 }
 
@@ -262,6 +264,9 @@ impl Headless {
                 &screen.output,
                 shell,
                 now,
+                // Only memory, the output shows the cursor only where a
+                // picture of it asks for it.
+                screen.captures.iter().any(|capture| capture.cursor),
             );
             glass::frost(
                 &mut self.renderer,

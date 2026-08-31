@@ -34,12 +34,13 @@ struct Copying {
     outcome: Option<bool>,
 }
 
-/// An output, or a part of it in its own coordinates, as copied; none when
-/// the compositor would not.
+/// An output, or a part of it in its own coordinates, as copied, the cursor
+/// in it when `cursor`; none when the compositor would not.
 pub fn screencopy(
     stream: UnixStream,
     name: &str,
     part: Option<(i32, i32, i32, i32)>,
+    cursor: bool,
 ) -> Option<Image> {
     let connection = Connection::from_socket(stream).expect("a connection");
     let (globals, mut queue) = registry_queue_init::<Copying>(&connection).expect("the globals");
@@ -60,10 +61,11 @@ pub fn screencopy(
         .iter()
         .find(|(_, named)| named == name)
         .unwrap_or_else(|| panic!("no output named {name}"));
+    let overlay = i32::from(cursor);
     let frame = match part {
-        None => manager.capture_output(0, output, &handle, ()),
+        None => manager.capture_output(overlay, output, &handle, ()),
         Some((x, y, width, height)) => {
-            manager.capture_output_region(0, output, x, y, width, height, &handle, ())
+            manager.capture_output_region(overlay, output, x, y, width, height, &handle, ())
         }
     };
     while !copying.described && copying.outcome.is_none() {

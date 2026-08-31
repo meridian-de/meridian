@@ -1,0 +1,142 @@
+//! The pointer's image, as copies of an output that ask for it show it.
+
+mod support;
+
+use meridian::control::{Image, PointerAction, Request};
+
+use support::{
+    BACKGROUND, BLUE, RED, Session, Solid, close_to,
+    screencopy::screencopy,
+    solid::{Decorations, PointerImage, Running},
+    wait_until,
+};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
+
+const BTN_LEFT: u32 = 0x110;
+
+const REACH: i32 = 16;
+
+fn point_at(session: &Session, (x, y): (i32, i32)) {
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(x),
+        y: f64::from(y),
+    }));
+}
+
+fn copy(session: &Session, cursor: bool) -> Image {
+    let name = session.outputs()[0].name.clone();
+    screencopy(session.connect(), &name, None, cursor).expect("a copy")
+}
+
+fn drawn(image: &Image, (x, y): (i32, i32), under: [u8; 3]) -> Vec<bool> {
+    (-REACH..REACH)
+        .flat_map(|dy| (-REACH..REACH).map(move |dx| (x + dx, y + dy)))
+        .map(|(x, y)| !close_to(image.pixel(x, y), under))
+        .collect()
+}
+
+fn count(drawn: &[bool]) -> usize {
+    drawn.iter().filter(|&&drawn| drawn).count()
+}
+
+fn pointed(session: &Session, cursor: Option<PointerImage>) -> (Running, (i32, i32)) {
+    let solid = Solid::new("pointed", 0x0000FF).decorations(Decorations::Client);
+    let solid = match cursor {
+        Some(image) => solid.cursor(image),
+        None => solid,
+    };
+    let (client, window) = session.open_window(solid);
+    let middle = (window.x + window.width / 2, window.y + window.height / 2);
+    point_at(session, middle);
+    session.settle();
+    (client, middle)
+}
+
+#[test]
+fn the_cursor_is_drawn_only_into_copies_that_ask_for_it() {
+    let session = Session::start();
+    let at = (300, 200);
+    point_at(&session, at);
+    session.settle();
+    assert_eq!(count(&drawn(&copy(&session, false), at, BACKGROUND)), 0);
+    assert!(count(&drawn(&copy(&session, true), at, BACKGROUND)) > 20);
+    assert_eq!(count(&drawn(&session.screenshot(), at, BACKGROUND)), 0);
+}
+
+#[test]
+fn a_cursor_a_client_draws_is_shown() {
+    let session = Session::start();
+    let (_client, (x, y)) = pointed(&session, Some(PointerImage::Square(0xFF0000)));
+    wait_until(
+        || close_to(copy(&session, true).pixel(x + 2, y + 2), RED),
+        "the client's cursor",
+    );
+}
+
+#[test]
+fn a_client_can_hide_the_cursor() {
+    let session = Session::start();
+    let (_client, at) = pointed(&session, Some(PointerImage::Hidden));
+    wait_until(
+        || count(&drawn(&copy(&session, true), at, BLUE)) == 0,
+        "the cursor hidden",
+    );
+}
+
+#[test]
+fn a_client_names_a_shape_from_the_theme() {
+    let session = Session::start();
+    let arrow = {
+        let (_client, at) = pointed(&session, None);
+        drawn(&copy(&session, true), at, BLUE)
+    };
+    session.wait_count(0);
+    let (_client, at) = pointed(&session, Some(PointerImage::Shape(Shape::Crosshair)));
+    wait_until(
+        || {
+            let crosshair = drawn(&copy(&session, true), at, BLUE);
+            count(&crosshair) > 10 && crosshair != arrow
+        },
+        "the crosshair",
+    );
+}
+
+fn cursor_at(session: &Session, (x, y): (i32, i32)) -> Vec<bool> {
+    let (with, without) = (copy(session, true), copy(session, false));
+    (-REACH..REACH)
+        .flat_map(|dy| (-REACH..REACH).map(move |dx| (x + dx, y + dy)))
+        .map(|(x, y)| !close_to(with.pixel(x, y), without.pixel(x, y)))
+        .collect()
+}
+
+#[test]
+fn the_border_of_a_window_shows_it_resizes_there() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("framed", 0x0000FF).size(300, 200));
+    let away = (window.x + window.width + 150, window.y + window.height / 2);
+    point_at(&session, away);
+    session.settle();
+    let arrow = cursor_at(&session, away);
+    assert!(count(&arrow) > 10, "no arrow");
+
+    let corner = (window.x + window.width + 4, window.y + window.height + 4);
+    point_at(&session, corner);
+    session.settle();
+    let resize = cursor_at(&session, corner);
+    assert!(
+        count(&resize) > 10 && resize != arrow,
+        "the arrow on the corner"
+    );
+
+    // Held while the corner is dragged, wherever the pointer goes.
+    session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    let dragged = (corner.0 + 60, corner.1 + 40);
+    point_at(&session, dragged);
+    session.settle();
+    assert_eq!(cursor_at(&session, dragged), resize);
+    session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+
+    point_at(&session, away);
+    session.settle();
+    assert_eq!(cursor_at(&session, away), arrow);
+}

@@ -417,7 +417,14 @@ impl State {
         let done = Box::new(move |image: Result<crate::control::Image, &str>| {
             reply.send(image.map_or_else(Response::error, Response::Screenshot));
         });
-        self.backend.capture(&output, Capture { region, done });
+        self.backend.capture(
+            &output,
+            Capture {
+                region,
+                cursor: false,
+                done,
+            },
+        );
     }
 
     fn inject_pointer(&mut self, action: PointerAction) {

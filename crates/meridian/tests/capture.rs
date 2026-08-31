@@ -173,7 +173,7 @@ fn a_window_that_closes_ends_the_session() {
 #[test]
 fn an_output_is_copied_over_screencopy() {
     let (session, right, _client) = screens();
-    let image = screencopy(session.connect(), &right, None).expect("a copy");
+    let image = screencopy(session.connect(), &right, None, false).expect("a copy");
     assert_eq!((image.width, image.height), (WIDTH as u32, HEIGHT as u32));
     assert!(close_to(image.pixel(250, 200), RED));
 }
@@ -182,7 +182,8 @@ fn an_output_is_copied_over_screencopy() {
 fn a_part_of_an_output_is_copied() {
     let (session, right, _client) = screens();
     // From clear of the window's shadow to inside it.
-    let image = screencopy(session.connect(), &right, Some((20, 140, 90, 20))).expect("a copy");
+    let image =
+        screencopy(session.connect(), &right, Some((20, 140, 90, 20)), false).expect("a copy");
     assert_eq!((image.width, image.height), (90, 20));
     assert!(close_to(image.pixel(0, 0), BACKGROUND));
     assert!(close_to(image.pixel(89, 19), RED));
@@ -196,5 +197,5 @@ fn a_dark_output_is_not_copied() {
         &right,
         false
     ));
-    assert!(screencopy(session.connect(), &right, None).is_none());
+    assert!(screencopy(session.connect(), &right, None, false).is_none());
 }

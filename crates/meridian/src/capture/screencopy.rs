@@ -62,12 +62,15 @@ impl Dispatch2<ZwlrScreencopyManagerV1, State> for Manager {
         _display: &DisplayHandle,
         data_init: &mut DataInit<'_, State>,
     ) {
-        let (frame, output, part) = match request {
-            zwlr_screencopy_manager_v1::Request::CaptureOutput { frame, output, .. } => {
-                (frame, output, None)
-            }
+        let (frame, overlay_cursor, output, part) = match request {
+            zwlr_screencopy_manager_v1::Request::CaptureOutput {
+                frame,
+                overlay_cursor,
+                output,
+            } => (frame, overlay_cursor, output, None),
             zwlr_screencopy_manager_v1::Request::CaptureOutputRegion {
                 frame,
+                overlay_cursor,
                 output,
                 x,
                 y,
@@ -76,6 +79,7 @@ impl Dispatch2<ZwlrScreencopyManagerV1, State> for Manager {
                 ..
             } => (
                 frame,
+                overlay_cursor,
                 output,
                 Some(Rectangle::<i32, Logical>::new(
                     (x, y).into(),
@@ -91,6 +95,7 @@ impl Dispatch2<ZwlrScreencopyManagerV1, State> for Manager {
             FrameData {
                 output: output.clone(),
                 region: region.unwrap_or_default(),
+                cursor: overlay_cursor != 0,
                 used: AtomicBool::new(false),
             },
         );
@@ -127,6 +132,7 @@ fn region(
 struct FrameData {
     output: Option<Output>,
     region: Rectangle<i32, Physical>,
+    cursor: bool,
     used: AtomicBool,
 }
 
@@ -182,6 +188,7 @@ impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
             &output,
             Capture {
                 region: self.region,
+                cursor: self.cursor,
                 done,
             },
         );

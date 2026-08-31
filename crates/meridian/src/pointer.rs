@@ -54,6 +54,10 @@ impl State {
         let location = self.shell.pointer;
         let focus = self.surface_under(location);
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        if !pointer.is_grabbed() {
+            let edge = self.edge_under(location, focus.is_some());
+            self.shell.cursor.hold(edge.map(Edges::cursor));
+        }
         pointer.motion(
             self,
             focus,
@@ -199,6 +203,13 @@ impl State {
         true
     }
 
+    fn edge_under(&self, point: Point<f64, Logical>, on_surface: bool) -> Option<Edges> {
+        if on_surface || self.locked() || self.overview_active() {
+            return None;
+        }
+        self.resize_target_at(point).map(|(_, edges)| edges)
+    }
+
     pub(crate) fn resize_target_at(&self, point: Point<f64, Logical>) -> Option<(WindowId, Edges)> {
         for window in self
             .shell
@@ -273,6 +284,7 @@ impl State {
         window
             .toplevel()
             .with_pending_state(|state| state.states.set(XdgState::Resizing));
+        self.shell.cursor.hold(Some(edges.cursor()));
         let grab = ResizeGrab {
             start: self.grab_start(button),
             window: id,
@@ -284,6 +296,7 @@ impl State {
     }
 
     pub(crate) fn end_resize(&mut self, id: WindowId) {
+        self.shell.cursor.hold(None);
         if let Some(window) = self.shell.window(id) {
             window
                 .toplevel()
