@@ -235,6 +235,8 @@ pub struct Input {
     pub layout: KeyboardLayout,
     pub repeat: KeyRepeat,
     pub shortcuts: Vec<Shortcut>,
+    pub mouse: Mouse,
+    pub touchpad: Touchpad,
 }
 
 impl Default for Input {
@@ -243,6 +245,111 @@ impl Default for Input {
             layout: KeyboardLayout::default(),
             repeat: KeyRepeat::default(),
             shortcuts: default_shortcuts(),
+            mouse: Mouse::default(),
+            touchpad: Touchpad::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Mouse {
+    /// From -1 to 1, as libinput takes it.
+    pub speed: f64,
+    pub natural_scroll: bool,
+    pub left_handed: bool,
+    pub accel: AccelProfile,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Touchpad {
+    /// From -1 to 1, as libinput takes it.
+    pub speed: f64,
+    pub natural_scroll: bool,
+    pub tap_to_click: bool,
+    pub two_finger_scroll: bool,
+    pub edge_scroll: bool,
+    pub disable_while_typing: bool,
+    /// `None` follows the mouse.
+    pub left_handed: Option<bool>,
+    pub accel: AccelProfile,
+    pub click: ClickMethod,
+    pub send_events: SendEvents,
+}
+
+impl Default for Touchpad {
+    fn default() -> Self {
+        Self {
+            speed: 0.0,
+            natural_scroll: true,
+            tap_to_click: false,
+            two_finger_scroll: true,
+            edge_scroll: false,
+            disable_while_typing: true,
+            left_handed: None,
+            accel: AccelProfile::Default,
+            click: ClickMethod::Default,
+            send_events: SendEvents::Enabled,
+        }
+    }
+}
+
+/// How pointer motion speeds up; `Default` is the device's own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AccelProfile {
+    #[default]
+    Default,
+    Flat,
+    Adaptive,
+}
+
+impl AccelProfile {
+    fn parse(text: &str) -> Self {
+        match text {
+            "flat" => Self::Flat,
+            "adaptive" => Self::Adaptive,
+            _ => Self::Default,
+        }
+    }
+}
+
+/// Which button a touchpad click is: `Default` is the device's own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ClickMethod {
+    #[default]
+    Default,
+    None,
+    /// Where on the pad it is pressed.
+    Areas,
+    /// How many fingers press it.
+    Fingers,
+}
+
+impl ClickMethod {
+    fn parse(text: &str) -> Self {
+        match text {
+            "none" => Self::None,
+            "areas" => Self::Areas,
+            "fingers" => Self::Fingers,
+            _ => Self::Default,
+        }
+    }
+}
+
+/// Whether a touchpad is used at all.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SendEvents {
+    #[default]
+    Enabled,
+    Disabled,
+    DisabledOnExternalMouse,
+}
+
+impl SendEvents {
+    fn parse(text: &str) -> Self {
+        match text {
+            "disabled" => Self::Disabled,
+            "disabled-on-external-mouse" => Self::DisabledOnExternalMouse,
+            _ => Self::Enabled,
         }
     }
 }

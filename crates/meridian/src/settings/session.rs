@@ -15,8 +15,8 @@ use smithay::reexports::calloop::channel::Sender;
 use tracing::warn;
 
 use super::{
-    ButtonLayout, Desktop, KeyRepeat, KeyboardLayout, MinimizeEffect, Placement, Shading,
-    WorkspaceCount,
+    AccelProfile, ButtonLayout, ClickMethod, Desktop, Input, KeyRepeat, KeyboardLayout,
+    MinimizeEffect, Placement, SendEvents, Shading, WorkspaceCount,
     displays::{Identity, Kept, Layout},
     parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
@@ -28,6 +28,8 @@ const INTERFACE: &str = "org.gnome.desktop.interface";
 const BACKGROUND: &str = "org.gnome.desktop.background";
 const INPUT_SOURCES: &str = "org.gnome.desktop.input-sources";
 const KEYBOARD: &str = "org.gnome.desktop.peripherals.keyboard";
+const MOUSE: &str = "org.gnome.desktop.peripherals.mouse";
+const TOUCHPAD: &str = "org.gnome.desktop.peripherals.touchpad";
 const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
 const APPEARANCE: &str = "org.meridian.appearance";
 const DISPLAYS: &str = "org.meridian.displays";
@@ -96,6 +98,8 @@ struct Store {
     background: Option<gio::Settings>,
     input_sources: Option<gio::Settings>,
     keyboard: Option<gio::Settings>,
+    mouse: Option<gio::Settings>,
+    touchpad: Option<gio::Settings>,
     keybindings: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
     meridian_keybindings: Option<gio::Settings>,
@@ -158,6 +162,25 @@ impl Store {
             ),
             input_sources: open(INPUT_SOURCES, &["sources", "xkb-options"]),
             keyboard: open(KEYBOARD, &["repeat", "repeat-interval", "delay"]),
+            mouse: open(
+                MOUSE,
+                &["speed", "natural-scroll", "left-handed", "accel-profile"],
+            ),
+            touchpad: open(
+                TOUCHPAD,
+                &[
+                    "speed",
+                    "natural-scroll",
+                    "tap-to-click",
+                    "two-finger-scrolling-enabled",
+                    "edge-scrolling-enabled",
+                    "disable-while-typing",
+                    "left-handed",
+                    "accel-profile",
+                    "click-method",
+                    "send-events",
+                ],
+            ),
             keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
             appearance: open(APPEARANCE, &["animation-speed", "minimize-effect"]),
             meridian_keybindings: open(MERIDIAN_KEYBINDINGS, &meridian_keys),
@@ -174,6 +197,8 @@ impl Store {
             &self.background,
             &self.input_sources,
             &self.keyboard,
+            &self.mouse,
+            &self.touchpad,
             &self.keybindings,
             &self.appearance,
             &self.meridian_keybindings,
@@ -236,6 +261,7 @@ impl Store {
                 keyboard.uint("delay"),
             );
         }
+        self.read_pointers(input);
         let accelerators = |settings: &Option<gio::Settings>, bindings: Vec<Binding>| {
             bindings
                 .into_iter()
@@ -286,6 +312,32 @@ impl Store {
             desktop.workspaces = WorkspaceCount::Fixed(usize::try_from(count.max(1)).unwrap_or(1));
         }
         desktop
+    }
+
+    fn read_pointers(&self, input: &mut Input) {
+        if let Some(mouse) = &self.mouse {
+            input.mouse.speed = mouse.double("speed");
+            input.mouse.natural_scroll = mouse.boolean("natural-scroll");
+            input.mouse.left_handed = mouse.boolean("left-handed");
+            input.mouse.accel = AccelProfile::parse(&mouse.string("accel-profile"));
+        }
+        if let Some(pad) = &self.touchpad {
+            let touchpad = &mut input.touchpad;
+            touchpad.speed = pad.double("speed");
+            touchpad.natural_scroll = pad.boolean("natural-scroll");
+            touchpad.tap_to_click = pad.boolean("tap-to-click");
+            touchpad.two_finger_scroll = pad.boolean("two-finger-scrolling-enabled");
+            touchpad.edge_scroll = pad.boolean("edge-scrolling-enabled");
+            touchpad.disable_while_typing = pad.boolean("disable-while-typing");
+            touchpad.left_handed = match pad.string("left-handed").as_str() {
+                "left" => Some(true),
+                "right" => Some(false),
+                _ => None,
+            };
+            touchpad.accel = AccelProfile::parse(&pad.string("accel-profile"));
+            touchpad.click = ClickMethod::parse(&pad.string("click-method"));
+            touchpad.send_events = SendEvents::parse(&pad.string("send-events"));
+        }
     }
 }
 
@@ -361,4 +413,77 @@ fn read_layouts(value: &glib::Variant) -> Vec<Layout> {
 
 fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::{Mouse, Touchpad};
+
+    fn read(keyfile: &str) -> Desktop {
+        let directory = tempfile::tempdir().unwrap();
+        let schemas = directory.path().join("schemas");
+        std::fs::create_dir(&schemas).unwrap();
+        let status = std::process::Command::new("glib-compile-schemas")
+            .arg("--targetdir")
+            .arg(&schemas)
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
+            .status()
+            .expect("glib-compile-schemas runs");
+        assert!(status.success());
+        let file = directory.path().join("keyfile");
+        std::fs::write(&file, keyfile).unwrap();
+        Store::open(&SettingsSource::Keyfile { file, schemas }).read()
+    }
+
+    #[test]
+    fn mice_and_touchpads_follow_the_session() {
+        let desktop = read(
+            "[org/gnome/desktop/peripherals/mouse]\n\
+             speed=-0.5\nnatural-scroll=true\nleft-handed=true\naccel-profile='flat'\n\
+             [org/gnome/desktop/peripherals/touchpad]\n\
+             speed=0.25\nnatural-scroll=false\ntap-to-click=true\n\
+             two-finger-scrolling-enabled=false\nedge-scrolling-enabled=true\n\
+             disable-while-typing=false\nleft-handed='right'\naccel-profile='adaptive'\n\
+             click-method='fingers'\nsend-events='disabled-on-external-mouse'\n",
+        );
+        assert_eq!(
+            desktop.input.mouse,
+            Mouse {
+                speed: -0.5,
+                natural_scroll: true,
+                left_handed: true,
+                accel: AccelProfile::Flat,
+            }
+        );
+        assert_eq!(
+            desktop.input.touchpad,
+            Touchpad {
+                speed: 0.25,
+                natural_scroll: false,
+                tap_to_click: true,
+                two_finger_scroll: false,
+                edge_scroll: true,
+                disable_while_typing: false,
+                left_handed: Some(false),
+                accel: AccelProfile::Adaptive,
+                click: ClickMethod::Fingers,
+                send_events: SendEvents::DisabledOnExternalMouse,
+            }
+        );
+    }
+
+    #[test]
+    fn a_touchpad_is_held_in_either_hand_or_as_the_mouse_is() {
+        let hand = |setting: &str| {
+            read(&format!(
+                "[org/gnome/desktop/peripherals/touchpad]\nleft-handed='{setting}'\n"
+            ))
+            .input
+            .touchpad
+            .left_handed
+        };
+        assert_eq!(hand("mouse"), None);
+        assert_eq!(hand("left"), Some(true));
+    }
 }
