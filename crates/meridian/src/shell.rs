@@ -103,7 +103,7 @@ impl State {
             .skip(1)
             .find(|window| window.drawn())
             .map(|window| window.id);
-        let Some(snapshot) = self.backend.snapshot(&mut self.shell, id) else {
+        let Some(snapshot) = self.backend.gpu_mut().snapshot(&mut self.shell, id) else {
             return;
         };
         if let Some(motion) = self.shell.motion(Kind::Close, from, Some(from.shrunk())) {
@@ -465,7 +465,7 @@ impl State {
             0.0
         };
         let target = rest.iconified(icon).frame;
-        let snapshot = self.backend.snapshot(&mut self.shell, id)?;
+        let snapshot = self.backend.gpu_mut().snapshot(&mut self.shell, id)?;
         Some(Lamp::new(snapshot, target, radius))
     }
 

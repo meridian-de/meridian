@@ -4,47 +4,31 @@
 use anyhow::{Context, anyhow};
 use smithay::{
     backend::{
-        allocator::{Fourcc, dmabuf::Dmabuf, format::FormatSet},
-        drm::DrmNode,
-        egl::{EGLContext, EGLDevice, EGLDisplay},
-        renderer::{
-            Bind, Color32F, ExportMem, Frame, ImportDma, ImportMemWl, Offscreen, Renderer,
-            damage::OutputDamageTracker,
-            element::{
-                Kind,
-                surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-            },
-            gles::{GlesRenderer, GlesTexture},
-            utils::draw_render_elements,
-        },
+        allocator::Fourcc,
+        egl::{EGLDevice, EGLDisplay},
+        renderer::{Bind, Offscreen, damage::OutputDamageTracker, gles::GlesTexture},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    reexports::wayland_server::protocol::wl_buffer::WlBuffer,
-    utils::{Logical, Physical, Point, Rectangle, Size, Transform},
-    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder},
+    utils::{Physical, Size, Transform},
 };
 use std::time::Instant;
 
 use tracing::info;
 
+use super::gpu::{Capture, Gpu, read};
 use crate::{
-    control::Image,
     render::{
-        self, Assets,
+        self,
         glass::{self, Panes},
-        snapshot::{self, Snapshot},
     },
     state::Shell,
-    window::{Window, WindowId},
 };
 
 const DEFAULT_SIZE: (i32, i32) = (1280, 720);
 const REFRESH_MILLIHERTZ: i32 = 60_000;
 
 pub struct Headless {
-    renderer: GlesRenderer,
-    node: DrmNode,
-    assets: Assets,
+    pub gpu: Gpu,
     outputs: Vec<Screen>,
     made: u32,
 }
@@ -56,15 +40,6 @@ struct Screen {
     drawn: bool,
     captures: Vec<Capture>,
     panes: Panes,
-}
-
-/// A picture of an output waiting for its next frame, of this region in
-/// output pixels, handed to `done` or why there is none.
-pub struct Capture {
-    pub region: Rectangle<i32, Physical>,
-    /// Whether the cursor is drawn into it.
-    pub cursor: bool,
-    pub done: Box<dyn FnOnce(Result<Image, &'static str>)>,
 }
 
 impl Headless {
@@ -79,35 +54,11 @@ impl Headless {
         info!(node = ?device.render_device_path().ok(), "drawing headless outputs");
         // SAFETY: the display is only used from this thread, with its context.
         let display = unsafe { EGLDisplay::new(device) }.context("opening the EGL display")?;
-        let context = EGLContext::new(&display).context("creating an EGL context")?;
-        // SAFETY: the context was made for this renderer alone.
-        let mut renderer =
-            unsafe { GlesRenderer::new(context) }.context("starting the GLES renderer")?;
         Ok(Self {
-            assets: Assets::new(&mut renderer)?,
-            renderer,
-            node,
+            gpu: Gpu::new(&display, node)?,
             outputs: Vec::new(),
             made: 0,
         })
-    }
-
-    /// The formats clients can hand buffers over in, and the GPU to
-    /// allocate them on.
-    pub fn dmabuf_feedback(&self) -> Option<DmabufFeedback> {
-        DmabufFeedbackBuilder::new(self.node.dev_id(), self.renderer.dmabuf_formats())
-            .build()
-            .inspect_err(|error| tracing::warn!("no dmabuf feedback: {error}"))
-            .ok()
-    }
-
-    pub fn dmabuf_formats(&self) -> FormatSet {
-        self.renderer.dmabuf_formats()
-    }
-
-    /// Whether a client's buffer can be drawn.
-    pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
-        self.renderer.import_dmabuf(dmabuf, None).is_ok()
     }
 
     /// Makes an output of the given size, or a default one.
@@ -131,6 +82,7 @@ impl Headless {
         output.change_current_state(Some(mode), Some(Transform::Normal), None, None);
         output.set_preferred(mode);
         let target = self
+            .gpu
             .renderer
             .create_buffer(
                 Fourcc::Abgr8888,
@@ -161,6 +113,7 @@ impl Headless {
             .find(|screen| screen.output == *output)
             .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
         screen.target = self
+            .gpu
             .renderer
             .create_buffer(
                 Fourcc::Abgr8888,
@@ -169,70 +122,6 @@ impl Headless {
             .context("making an output's image")?;
         screen.drawn = false;
         Ok(())
-    }
-
-    /// A window drawn as it is, at the largest scale it can be shown at.
-    pub fn snapshot(&mut self, shell: &mut Shell, id: WindowId) -> Option<Snapshot> {
-        let blocked = shell.modal_child(id).is_some();
-        let scale = self
-            .outputs
-            .iter()
-            .map(|screen| screen.output.current_scale().fractional_scale())
-            .fold(1.0, f64::max);
-        let window = shell.windows.iter_mut().find(|window| window.id == id)?;
-        Snapshot::take(
-            &mut self.renderer,
-            &self.assets,
-            &shell.desktop.look,
-            window,
-            blocked,
-            scale,
-        )
-        .inspect_err(|error| tracing::warn!("could not take a snapshot of a window: {error}"))
-        .ok()
-    }
-
-    /// A picture of a window as it is, titlebar and all, this size.
-    pub fn picture(
-        &mut self,
-        shell: &mut Shell,
-        id: WindowId,
-        size: Size<i32, Logical>,
-    ) -> Option<Image> {
-        let blocked = shell.modal_child(id).is_some();
-        let window = shell.windows.iter_mut().find(|window| window.id == id)?;
-        let mut texture = snapshot::picture(
-            &mut self.renderer,
-            &self.assets,
-            &shell.desktop.look,
-            window,
-            blocked,
-            size,
-        )
-        .inspect_err(|error| tracing::warn!("could not draw a picture of a window: {error}"))
-        .ok()?;
-        let target = self.renderer.bind(&mut texture).ok()?;
-        read(
-            &mut self.renderer,
-            &target,
-            Rectangle::from_size((size.w, size.h).into()),
-        )
-    }
-
-    /// The pixels of a client's shared memory buffer.
-    pub fn buffer_image(&mut self, buffer: &WlBuffer) -> Option<Image> {
-        let mut texture = self
-            .renderer
-            .import_shm_buffer(buffer, None, &[])
-            .inspect_err(|error| tracing::debug!("an unreadable buffer: {error}"))
-            .ok()?;
-        let size = smithay::backend::renderer::Texture::size(&texture);
-        let target = self.renderer.bind(&mut texture).ok()?;
-        read(
-            &mut self.renderer,
-            &target,
-            Rectangle::from_size((size.w, size.h).into()),
-        )
     }
 
     pub fn capture(&mut self, output: &Output, capture: Capture) {
@@ -259,8 +148,8 @@ impl Headless {
                 continue;
             }
             let mut elements = render::output_elements(
-                &mut self.renderer,
-                &self.assets,
+                &mut self.gpu.renderer,
+                &self.gpu.assets,
                 &screen.output,
                 shell,
                 now,
@@ -269,8 +158,8 @@ impl Headless {
                 screen.captures.iter().any(|capture| capture.cursor),
             );
             glass::frost(
-                &mut self.renderer,
-                &self.assets.glass,
+                &mut self.gpu.renderer,
+                &self.gpu.assets.glass,
                 &screen.output,
                 &shell.glazed,
                 shell.desktop.look.wallpaper.primary.into(),
@@ -278,11 +167,11 @@ impl Headless {
                 &mut elements,
             );
             let age = usize::from(screen.drawn);
-            let Ok(mut framebuffer) = self.renderer.bind(&mut screen.target) else {
+            let Ok(mut framebuffer) = self.gpu.renderer.bind(&mut screen.target) else {
                 continue;
             };
             let rendered = screen.damage.render_output(
-                &mut self.renderer,
+                &mut self.gpu.renderer,
                 &mut framebuffer,
                 age,
                 &elements,
@@ -298,7 +187,7 @@ impl Headless {
             for capture in screen.captures.drain(..) {
                 let image = screen
                     .drawn
-                    .then(|| read(&mut self.renderer, &framebuffer, capture.region))
+                    .then(|| read(&mut self.gpu.renderer, &framebuffer, capture.region))
                     .flatten()
                     .ok_or("the frame could not be read back");
                 (capture.done)(image);
@@ -306,74 +195,4 @@ impl Headless {
         }
         changed
     }
-
-    /// What a window's client drew, without what Meridian draws around it,
-    /// minimized or covered as it may be.
-    pub fn window_image(&mut self, window: &Window) -> Option<Image> {
-        let geometry = window.surface.geometry();
-        let size: Size<i32, Physical> = (geometry.size.w, geometry.size.h).into();
-        if size.w <= 0 || size.h <= 0 {
-            return None;
-        }
-        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-            render_elements_from_surface_tree(
-                &mut self.renderer,
-                window.wl_surface(),
-                Point::from((-geometry.loc.x, -geometry.loc.y)),
-                1.0,
-                1.0,
-                Kind::Unspecified,
-            );
-        let mut texture: GlesTexture = self
-            .renderer
-            .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
-            .ok()?;
-        let mut target = self.renderer.bind(&mut texture).ok()?;
-        let whole = Rectangle::from_size(size);
-        {
-            let mut frame = self
-                .renderer
-                .render(&mut target, size, Transform::Normal)
-                .ok()?;
-            frame.clear(Color32F::TRANSPARENT, &[whole]).ok()?;
-            draw_render_elements::<GlesRenderer, _, _>(&mut frame, 1.0, &elements, &[whole])
-                .ok()?;
-            let _ = frame.finish().ok()?;
-        }
-        read(&mut self.renderer, &target, whole)
-    }
-}
-
-fn read(
-    renderer: &mut GlesRenderer,
-    framebuffer: &<GlesRenderer as smithay::backend::renderer::RendererSuper>::Framebuffer<'_>,
-    region: Rectangle<i32, Physical>,
-) -> Option<Image> {
-    let buffer_region = Rectangle::new(
-        (region.loc.x, region.loc.y).into(),
-        (region.size.w, region.size.h).into(),
-    );
-    let mapping = renderer
-        .copy_framebuffer(framebuffer, buffer_region, Fourcc::Abgr8888)
-        .ok()?;
-    let flipped = smithay::backend::renderer::TextureMapping::flipped(&mapping);
-    let bytes = renderer.map_texture(&mapping).ok()?;
-    let width = u32::try_from(region.size.w).ok()?;
-    let height = u32::try_from(region.size.h).ok()?;
-    let row = width as usize * 4;
-    let mut pixels = Vec::with_capacity(bytes.len());
-    // Unflipped, the bottom row comes first, as GL reads it.
-    let rows: Box<dyn Iterator<Item = &[u8]>> = if flipped {
-        Box::new(bytes.chunks_exact(row))
-    } else {
-        Box::new(bytes.chunks_exact(row).rev())
-    };
-    for line in rows {
-        pixels.extend_from_slice(line);
-    }
-    Some(Image {
-        width,
-        height,
-        pixels,
-    })
 }

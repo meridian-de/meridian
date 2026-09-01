@@ -1,0 +1,229 @@
+//! The GPU every output is drawn with, and what it draws besides them:
+//! pictures of windows and the pixels of client buffers.
+
+use anyhow::Context;
+use smithay::{
+    backend::{
+        allocator::{Fourcc, dmabuf::Dmabuf, format::FormatSet},
+        drm::DrmNode,
+        egl::{EGLContext, EGLDisplay},
+        renderer::{
+            Bind, Color32F, ExportMem, Frame, ImportDma, ImportMemWl, Offscreen, Renderer,
+            RendererSuper, Texture, TextureMapping,
+            element::{
+                Kind, RenderElement,
+                surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+            },
+            gles::{GlesRenderer, GlesTexture},
+            utils::draw_render_elements,
+        },
+    },
+    reexports::wayland_server::protocol::wl_buffer::WlBuffer,
+    utils::{Logical, Physical, Point, Rectangle, Size, Transform},
+    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder},
+};
+
+use crate::{
+    control::Image,
+    render::{
+        Assets,
+        snapshot::{self, Snapshot},
+    },
+    state::Shell,
+    window::{Window, WindowId},
+};
+
+pub struct Gpu {
+    pub renderer: GlesRenderer,
+    node: DrmNode,
+    pub assets: Assets,
+}
+
+/// A picture of an output waiting for its next frame, of this region in
+/// output pixels, handed to `done` or why there is none.
+pub struct Capture {
+    pub region: Rectangle<i32, Physical>,
+    /// Whether the cursor is drawn into it.
+    pub cursor: bool,
+    pub done: Box<dyn FnOnce(Result<Image, &'static str>)>,
+}
+
+impl Gpu {
+    /// Draws with a GLES renderer on `display`, whose GPU has `node`.
+    pub fn new(display: &EGLDisplay, node: DrmNode) -> anyhow::Result<Self> {
+        let context = EGLContext::new(display).context("creating an EGL context")?;
+        // SAFETY: the context was made for this renderer alone, which is only
+        // used from this thread.
+        let mut renderer =
+            unsafe { GlesRenderer::new(context) }.context("starting the GLES renderer")?;
+        Ok(Self {
+            assets: Assets::new(&mut renderer)?,
+            renderer,
+            node,
+        })
+    }
+
+    /// The formats clients can hand buffers over in, and the GPU to
+    /// allocate them on.
+    pub fn dmabuf_feedback(&self) -> Option<DmabufFeedback> {
+        DmabufFeedbackBuilder::new(self.node.dev_id(), self.renderer.dmabuf_formats())
+            .build()
+            .inspect_err(|error| tracing::warn!("no dmabuf feedback: {error}"))
+            .ok()
+    }
+
+    pub fn dmabuf_formats(&self) -> FormatSet {
+        self.renderer.dmabuf_formats()
+    }
+
+    /// Whether a client's buffer can be drawn.
+    pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
+        self.renderer.import_dmabuf(dmabuf, None).is_ok()
+    }
+
+    /// A window drawn as it is, at the largest scale it can be shown at.
+    pub fn snapshot(&mut self, shell: &mut Shell, id: WindowId) -> Option<Snapshot> {
+        let blocked = shell.modal_child(id).is_some();
+        let scale = shell
+            .outputs
+            .iter()
+            .map(|output| output.current_scale().fractional_scale())
+            .fold(1.0, f64::max);
+        let window = shell.windows.iter_mut().find(|window| window.id == id)?;
+        Snapshot::take(
+            &mut self.renderer,
+            &self.assets,
+            &shell.desktop.look,
+            window,
+            blocked,
+            scale,
+        )
+        .inspect_err(|error| tracing::warn!("could not take a snapshot of a window: {error}"))
+        .ok()
+    }
+
+    /// A picture of a window as it is, titlebar and all, this size.
+    pub fn picture(
+        &mut self,
+        shell: &mut Shell,
+        id: WindowId,
+        size: Size<i32, Logical>,
+    ) -> Option<Image> {
+        let blocked = shell.modal_child(id).is_some();
+        let window = shell.windows.iter_mut().find(|window| window.id == id)?;
+        let mut texture = snapshot::picture(
+            &mut self.renderer,
+            &self.assets,
+            &shell.desktop.look,
+            window,
+            blocked,
+            size,
+        )
+        .inspect_err(|error| tracing::warn!("could not draw a picture of a window: {error}"))
+        .ok()?;
+        let target = self.renderer.bind(&mut texture).ok()?;
+        read(
+            &mut self.renderer,
+            &target,
+            Rectangle::from_size((size.w, size.h).into()),
+        )
+    }
+
+    /// The pixels of a client's shared memory buffer.
+    pub fn buffer_image(&mut self, buffer: &WlBuffer) -> Option<Image> {
+        let mut texture = self
+            .renderer
+            .import_shm_buffer(buffer, None, &[])
+            .inspect_err(|error| tracing::debug!("an unreadable buffer: {error}"))
+            .ok()?;
+        let size = texture.size();
+        let target = self.renderer.bind(&mut texture).ok()?;
+        read(
+            &mut self.renderer,
+            &target,
+            Rectangle::from_size((size.w, size.h).into()),
+        )
+    }
+
+    /// What a window's client drew, without what Meridian draws around it,
+    /// minimized or covered as it may be.
+    pub fn window_image(&mut self, window: &Window) -> Option<Image> {
+        let geometry = window.surface.geometry();
+        let size: Size<i32, Physical> = (geometry.size.w, geometry.size.h).into();
+        if size.w <= 0 || size.h <= 0 {
+            return None;
+        }
+        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            render_elements_from_surface_tree(
+                &mut self.renderer,
+                window.wl_surface(),
+                Point::from((-geometry.loc.x, -geometry.loc.y)),
+                1.0,
+                1.0,
+                Kind::Unspecified,
+            );
+        self.draw_and_read(size, Color32F::TRANSPARENT, &elements)
+    }
+
+    fn draw_and_read<E>(
+        &mut self,
+        size: Size<i32, Physical>,
+        clear: Color32F,
+        elements: &[E],
+    ) -> Option<Image>
+    where
+        E: RenderElement<GlesRenderer>,
+    {
+        let mut texture: GlesTexture = self
+            .renderer
+            .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
+            .ok()?;
+        let mut target = self.renderer.bind(&mut texture).ok()?;
+        let whole = Rectangle::from_size(size);
+        {
+            let mut frame = self
+                .renderer
+                .render(&mut target, size, Transform::Normal)
+                .ok()?;
+            frame.clear(clear, &[whole]).ok()?;
+            draw_render_elements::<GlesRenderer, _, _>(&mut frame, 1.0, elements, &[whole]).ok()?;
+            let _ = frame.finish().ok()?;
+        }
+        read(&mut self.renderer, &target, whole)
+    }
+}
+
+/// The pixels of `region` of what `framebuffer` holds, top row first.
+pub fn read(
+    renderer: &mut GlesRenderer,
+    framebuffer: &<GlesRenderer as RendererSuper>::Framebuffer<'_>,
+    region: Rectangle<i32, Physical>,
+) -> Option<Image> {
+    let buffer_region = Rectangle::new(
+        (region.loc.x, region.loc.y).into(),
+        (region.size.w, region.size.h).into(),
+    );
+    let mapping = renderer
+        .copy_framebuffer(framebuffer, buffer_region, Fourcc::Abgr8888)
+        .ok()?;
+    let flipped = mapping.flipped();
+    let bytes = renderer.map_texture(&mapping).ok()?;
+    let width = u32::try_from(region.size.w).ok()?;
+    let height = u32::try_from(region.size.h).ok()?;
+    let row = width as usize * 4;
+    let mut pixels = Vec::with_capacity(bytes.len());
+    // Unflipped, the bottom row comes first, as GL reads it.
+    let rows: Box<dyn Iterator<Item = &[u8]>> = if flipped {
+        Box::new(bytes.chunks_exact(row))
+    } else {
+        Box::new(bytes.chunks_exact(row).rev())
+    };
+    for line in rows {
+        pixels.extend_from_slice(line);
+    }
+    Some(Image {
+        width,
+        height,
+        pixels,
+    })
+}

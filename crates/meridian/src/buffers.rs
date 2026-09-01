@@ -14,7 +14,7 @@ use smithay::{
     },
 };
 
-use crate::{backend::headless::Headless, state::State};
+use crate::{backend::Gpu, state::State};
 
 #[derive(Debug)]
 pub struct Buffers {
@@ -26,13 +26,13 @@ pub struct Buffers {
 }
 
 impl Buffers {
-    pub fn new(display: &DisplayHandle, backend: &Headless) -> Self {
+    pub fn new(display: &DisplayHandle, gpu: &Gpu) -> Self {
         let mut dmabuf = DmabufState::new();
-        let global = match backend.dmabuf_feedback() {
+        let global = match gpu.dmabuf_feedback() {
             Some(feedback) => {
                 dmabuf.create_global_with_default_feedback::<State>(display, &feedback)
             }
-            None => dmabuf.create_global::<State>(display, backend.dmabuf_formats()),
+            None => dmabuf.create_global::<State>(display, gpu.dmabuf_formats()),
         };
         Self {
             dmabuf,
@@ -55,7 +55,7 @@ impl DmabufHandler for State {
         dmabuf: Dmabuf,
         notifier: ImportNotifier,
     ) {
-        if self.backend.import_dmabuf(&dmabuf) {
+        if self.backend.gpu_mut().import_dmabuf(&dmabuf) {
             let _ = notifier.successful::<State>();
         } else {
             notifier.failed();

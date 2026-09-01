@@ -19,8 +19,7 @@ use smithay::{
 
 use super::write_into;
 use crate::{
-    backend::headless::Capture, control::Image, security::unsandboxed, shell::output_area,
-    state::State,
+    backend::Capture, control::Image, security::unsandboxed, shell::output_area, state::State,
 };
 
 const VERSION: u32 = 3;

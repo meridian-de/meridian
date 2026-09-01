@@ -63,7 +63,7 @@ use smithay::{
 
 use crate::{
     animation::{Kind, Motion, Pose},
-    backend::headless::Headless,
+    backend::{Backend, headless::Headless},
     buffers::Buffers,
     capture::Captures,
     config::{Config, SettingsSource},
@@ -95,7 +95,7 @@ pub struct State {
     pub signal: LoopSignal,
     pub loop_handle: LoopHandle<'static, State>,
     pub started: Instant,
-    pub backend: Headless,
+    pub backend: Backend,
     pub shell: Shell,
     pub seat: Seat<State>,
     /// The titlebar button the pointer went down on.
@@ -347,9 +347,9 @@ impl State {
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         glass::create_global(&dh);
         CursorShapeManagerState::new::<Self>(&dh);
-        let backend = Headless::new()?;
+        let backend = Backend::Headless(Headless::new()?);
         let mut state = Self {
-            buffers: Buffers::new(&dh, &backend),
+            buffers: Buffers::new(&dh, backend.gpu()),
             backend,
             compositor_state: CompositorState::new::<Self>(&dh),
             xdg_shell_state: XdgShellState::new::<Self>(&dh),

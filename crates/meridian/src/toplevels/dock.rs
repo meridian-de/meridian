@@ -140,7 +140,8 @@ impl State {
             })
             .max_by_key(|&(_, area)| area)
             .map(|(buffer, _)| buffer);
-        if let Some(image) = largest.and_then(|buffer| self.backend.buffer_image(buffer)) {
+        if let Some(image) = largest.and_then(|buffer| self.backend.gpu_mut().buffer_image(buffer))
+        {
             send_image(&image, |fd, width, height, stride| {
                 resource.image(fd, width, height, stride);
             });
@@ -161,6 +162,7 @@ impl State {
         );
         let preview = self
             .backend
+            .gpu_mut()
             .picture(&mut self.shell, id, size.into())
             .map(std::sync::Arc::new);
         if let Some(window) = self.shell.window_mut(id) {

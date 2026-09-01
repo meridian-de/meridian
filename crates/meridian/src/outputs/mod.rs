@@ -57,6 +57,17 @@ impl State {
     /// the others.
     pub fn add_output(&mut self, size: Option<Size<i32, Physical>>) -> anyhow::Result<Output> {
         let output = self.backend.add_output(size)?;
+        self.output_plugged(&output);
+        Ok(output)
+    }
+
+    /// Takes an output away, as unplugging it does.
+    pub fn remove_output(&mut self, output: &Output) {
+        self.output_unplugged(output);
+        self.backend.remove_output(output);
+    }
+
+    pub(crate) fn output_plugged(&mut self, output: &Output) {
         let x = self
             .shell
             .outputs
@@ -73,19 +84,16 @@ impl State {
             output: output.clone(),
             global: None,
         });
-        self.enable(&output);
+        self.enable(output);
         self.publish_outputs();
-        Ok(output)
     }
 
-    /// Takes an output away, as unplugging it does.
-    pub fn remove_output(&mut self, output: &Output) {
+    pub(crate) fn output_unplugged(&mut self, output: &Output) {
         if let Err(error) = self.configure_outputs(vec![(output.clone(), Setting::Disabled)], false)
         {
             tracing::warn!("{} did not leave the layout: {error}", output.name());
         }
         self.heads.retain(|head| head.output != *output);
-        self.backend.remove_output(output);
         info!(name = output.name(), "output removed");
         self.restore_layout();
         self.publish_outputs();

@@ -7,7 +7,7 @@ pub mod screencopy;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::{
-    backend::headless::Capture,
+    backend::Capture,
     control::Image,
     security::unsandboxed,
     state::State,
@@ -224,7 +224,7 @@ impl State {
                     return Some((session, frame));
                 }
                 shown.commits.store(window.commits, Ordering::Relaxed);
-                match self.backend.window_image(window) {
+                match self.backend.gpu_mut().window_image(window) {
                     Some(image) => deliver(frame, &image, Transform::Normal, since),
                     None => frame.fail(CaptureFailureReason::Unknown),
                 }

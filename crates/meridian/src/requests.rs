@@ -13,7 +13,7 @@ use smithay::{
 };
 
 use crate::{
-    backend::headless::Capture,
+    backend::Capture,
     control::{
         Event, KeyAction, OutputInfo, Place, PointerAction, Rect, Reply, Request, Response,
         Sandbox, Shot, Switch, WindowChange, WindowInfo,
