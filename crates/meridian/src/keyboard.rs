@@ -23,6 +23,7 @@ const KEYCODES: std::ops::RangeInclusive<u32> = 8..=767;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Taken {
     Quit,
+    SwitchVt(i32),
     Shortcut(Action),
     Overview(Keysym),
     Release,
@@ -62,6 +63,7 @@ impl State {
         );
         match taken {
             Some(Taken::Quit) => self.signal.stop(),
+            Some(Taken::SwitchVt(vt)) => self.backend.change_vt(vt),
             Some(Taken::Shortcut(action)) => self.run_action(action),
             Some(Taken::Overview(keysym)) => self.overview_key(keysym),
             Some(Taken::Release) | None => {}
@@ -110,6 +112,8 @@ impl State {
             && modified.contains(&Keysym::BackSpace)
         {
             Some(Taken::Quit)
+        } else if let Some(vt) = modified.iter().find_map(|&sym| virtual_terminal(sym)) {
+            Some(Taken::SwitchVt(vt))
         } else if self.locked() {
             None
         } else {
@@ -331,6 +335,14 @@ pub(crate) fn xkb_config(layout: &KeyboardLayout) -> smithay::input::keyboard::X
         options: (!layout.options.is_empty()).then(|| layout.options.clone()),
         ..smithay::input::keyboard::XkbConfig::default()
     }
+}
+
+fn virtual_terminal(keysym: Keysym) -> Option<i32> {
+    let first = Keysym::XF86_Switch_VT_1.raw();
+    let last = Keysym::XF86_Switch_VT_12.raw();
+    (first..=last)
+        .contains(&keysym.raw())
+        .then(|| (keysym.raw() - first + 1).cast_signed())
 }
 
 fn is_modifier(keysym: Keysym) -> bool {

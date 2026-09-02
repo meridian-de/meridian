@@ -1,6 +1,8 @@
 //! The GPU every output is drawn with, and what it draws besides them:
 //! pictures of windows and the pixels of client buffers.
 
+use std::time::Instant;
+
 use anyhow::Context;
 use smithay::{
     backend::{
@@ -10,6 +12,7 @@ use smithay::{
         renderer::{
             Bind, Color32F, ExportMem, Frame, ImportDma, ImportMemWl, Offscreen, Renderer,
             RendererSuper, Texture, TextureMapping,
+            damage::OutputDamageTracker,
             element::{
                 Kind, RenderElement,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
@@ -18,6 +21,7 @@ use smithay::{
             utils::draw_render_elements,
         },
     },
+    output::Output,
     reexports::wayland_server::protocol::wl_buffer::WlBuffer,
     utils::{Logical, Physical, Point, Rectangle, Size, Transform},
     wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder},
@@ -26,7 +30,8 @@ use smithay::{
 use crate::{
     control::Image,
     render::{
-        Assets,
+        self, Assets, OutputElement,
+        glass::{self, Panes},
         snapshot::{self, Snapshot},
     },
     state::Shell,
@@ -163,6 +168,51 @@ impl Gpu {
                 Kind::Unspecified,
             );
         self.draw_and_read(size, Color32F::TRANSPARENT, &elements)
+    }
+
+    /// What an output shows at `now`, glass panes frosted, the cursor only
+    /// when asked for.
+    pub fn output_elements(
+        &mut self,
+        output: &Output,
+        shell: &mut Shell,
+        now: Instant,
+        cursor: bool,
+        panes: &mut Panes,
+    ) -> Vec<OutputElement> {
+        let mut elements =
+            render::output_elements(&mut self.renderer, &self.assets, output, shell, now, cursor);
+        glass::frost(
+            &mut self.renderer,
+            &self.assets.glass,
+            output,
+            &shell.glazed,
+            shell.desktop.look.wallpaper.primary.into(),
+            panes,
+            &mut elements,
+        );
+        elements
+    }
+
+    /// An output as `elements` draw it, from scratch, into memory, and the
+    /// `region` of it read back.
+    pub fn output_image(
+        &mut self,
+        output: &Output,
+        clear: Color32F,
+        elements: &[OutputElement],
+        region: Rectangle<i32, Physical>,
+    ) -> Option<Image> {
+        let size = output.current_mode()?.size;
+        let mut texture: GlesTexture = self
+            .renderer
+            .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
+            .ok()?;
+        let mut target = self.renderer.bind(&mut texture).ok()?;
+        OutputDamageTracker::from_output(output)
+            .render_output(&mut self.renderer, &mut target, 0, elements, clear)
+            .ok()?;
+        read(&mut self.renderer, &target, region)
     }
 
     fn draw_and_read<E>(

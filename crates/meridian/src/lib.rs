@@ -12,6 +12,7 @@ mod glass;
 mod grabs;
 mod handlers;
 mod idle;
+mod input;
 mod instance;
 mod keyboard;
 mod layers;

@@ -1,0 +1,97 @@
+//! Events from the input devices a backend reads, handed to the seat.
+
+use smithay::{
+    backend::input::{
+        AbsolutePositionEvent, Axis, AxisSource, Device, DeviceCapability, Event, InputBackend,
+        InputEvent, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+        TouchEvent,
+    },
+    input::pointer::AxisFrame,
+    utils::{Logical, Point},
+};
+
+use crate::{eis::DETENT, shell::output_area, state::State};
+
+impl State {
+    pub(crate) fn process_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
+        match event {
+            InputEvent::DeviceAdded { device }
+                if device.has_capability(DeviceCapability::Touch) =>
+            {
+                self.add_touchscreen();
+            }
+            InputEvent::DeviceRemoved { device }
+                if device.has_capability(DeviceCapability::Touch) =>
+            {
+                self.remove_touchscreen();
+            }
+            InputEvent::Keyboard { event } => {
+                self.key(event.key_code(), event.state(), event.time());
+            }
+            InputEvent::PointerMotion { event } => {
+                self.pointer_moved_by(event.delta(), event.time());
+            }
+            InputEvent::PointerMotionAbsolute { event } => {
+                let bounds = self.layout_bounds();
+                let at = event.position_transformed(bounds.size) + bounds.loc.to_f64();
+                self.pointer_moved(at, event.time());
+            }
+            InputEvent::PointerButton { event } => {
+                self.pointer_button(event.button_code(), event.state(), event.time());
+            }
+            InputEvent::PointerAxis { event } => self.pointer_scrolled(axis_frame::<B>(&event)),
+            InputEvent::TouchDown { event } => {
+                if let Some(at) = self.touched_at::<B, _>(&event) {
+                    self.touch_down(finger(event.slot()), at, event.time());
+                }
+            }
+            InputEvent::TouchMotion { event } => {
+                if let Some(at) = self.touched_at::<B, _>(&event) {
+                    self.touch_moved(finger(event.slot()), at, event.time());
+                }
+            }
+            InputEvent::TouchUp { event } => self.touch_up(finger(event.slot()), event.time()),
+            InputEvent::TouchCancel { event } => self.touch_cancelled(finger(event.slot())),
+            InputEvent::TouchFrame { .. } => self.touch_frame(),
+            _ => {}
+        }
+    }
+
+    fn touched_at<B: InputBackend, E: AbsolutePositionEvent<B>>(
+        &self,
+        event: &E,
+    ) -> Option<Point<f64, Logical>> {
+        let output = self
+            .primary_output()
+            .or_else(|| self.shell.outputs.first().cloned())?;
+        let area = output_area(&output);
+        Some(event.position_transformed(area.size) + area.loc.to_f64())
+    }
+}
+
+fn finger(slot: smithay::backend::input::TouchSlot) -> u32 {
+    u32::try_from(i32::from(slot)).unwrap_or(0)
+}
+
+fn axis_frame<B: InputBackend>(event: &B::PointerAxisEvent) -> AxisFrame {
+    let source = event.source();
+    let mut frame = AxisFrame::new(event.time()).source(source);
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        let steps = event.amount_v120(axis);
+        let amount = event
+            .amount(axis)
+            .unwrap_or_else(|| steps.unwrap_or(0.0) / 120.0 * DETENT);
+        if amount != 0.0 {
+            frame = frame
+                .relative_direction(axis, event.relative_direction(axis))
+                .value(axis, amount);
+            if let Some(steps) = steps {
+                frame = frame.v120(axis, steps as i32);
+            }
+        } else if source == AxisSource::Finger && event.amount(axis) == Some(0.0) {
+            // Fingers lifted off the touchpad: kinetic scrolling may start.
+            frame = frame.stop(axis);
+        }
+    }
+    frame
+}

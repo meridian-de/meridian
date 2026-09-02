@@ -49,7 +49,7 @@ fn subscribers_hear_of_windows_a_line_each() {
     let control = directory.path().join("control.sock");
     let _meridian = Running(
         Command::new(env!("CARGO_BIN_EXE_meridian"))
-            .args(["--output-size", "640x480", "--control"])
+            .args(["--headless", "--output-size", "640x480", "--control"])
             .arg(&control)
             .env("XDG_RUNTIME_DIR", directory.path())
             .env_remove("WAYLAND_DISPLAY")
@@ -88,7 +88,7 @@ fn the_startup_command_runs_inside_the_session_and_quit_ends_it() {
     let written = directory.path().join("startup.env");
     let mut meridian = Running(
         Command::new(env!("CARGO_BIN_EXE_meridian"))
-            .args(["--output-size", "640x480", "--control"])
+            .args(["--headless", "--output-size", "640x480", "--control"])
             .arg(&control)
             .arg("--startup")
             .arg(format!(

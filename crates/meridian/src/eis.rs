@@ -40,7 +40,7 @@ use crate::{
 };
 
 const VERSION: u32 = 1;
-const DETENT: f64 = 15.0;
+pub(crate) const DETENT: f64 = 15.0;
 
 #[derive(Debug, Default)]
 pub struct Eis {

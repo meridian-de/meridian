@@ -1,7 +1,10 @@
 use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
 
 use clap::Parser;
-use meridian::{Config, config::SettingsSource};
+use meridian::{
+    Config,
+    config::{BackendKind, SettingsSource},
+};
 use smithay::utils::{Physical, Size};
 use tracing_subscriber::EnvFilter;
 
@@ -12,11 +15,14 @@ struct Cli {
     /// Run a command once the compositor is up.
     #[arg(short, long, value_name = "COMMAND")]
     startup: Option<String>,
-    /// Size of the outputs, like 1600x900.
-    #[arg(short, long, value_name = "WxH", value_parser = parse_size)]
+    /// Draw into memory rather than on the seat's displays.
+    #[arg(long)]
+    headless: bool,
+    /// Size of the headless outputs, like 1600x900.
+    #[arg(short, long, value_name = "WxH", value_parser = parse_size, requires = "headless")]
     output_size: Option<Size<i32, Physical>>,
     /// Number of headless outputs.
-    #[arg(long, default_value_t = 1)]
+    #[arg(long, default_value_t = 1, requires = "headless")]
     outputs: usize,
     /// Path of the control socket.
     #[arg(short, long, value_name = "PATH")]
@@ -47,10 +53,15 @@ fn main() -> ExitCode {
         .with_ansi(std::io::stderr().is_terminal())
         .init();
     let cli = Cli::parse();
-    let config = Config {
-        backend: meridian::config::BackendKind::Headless {
+    let backend = if cli.headless {
+        BackendKind::Headless {
             outputs: cli.outputs,
-        },
+        }
+    } else {
+        BackendKind::Tty
+    };
+    let config = Config {
+        backend,
         output_size: cli.output_size,
         control_socket: cli.control,
         startup: cli.startup,

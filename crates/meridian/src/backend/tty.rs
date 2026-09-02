@@ -1,0 +1,740 @@
+//! The displays and input devices of a seat, taken over from a virtual
+//! terminal through the session's seat manager.
+
+use std::{path::PathBuf, time::Instant};
+
+use anyhow::{Context, anyhow};
+use smithay::{
+    backend::{
+        allocator::{
+            Fourcc,
+            gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
+        },
+        drm::{
+            DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType,
+            compositor::{DrmCompositor, FrameFlags, PrimaryPlaneElement},
+            exporter::gbm::GbmFramebufferExporter,
+            output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
+        },
+        egl::{EGLDevice, EGLDisplay},
+        input::InputEvent,
+        libinput::{LibinputInputBackend, LibinputSessionInterface},
+        renderer::{Color32F, gles::GlesRenderer},
+        session::{Event as SessionEvent, Session, libseat::LibSeatSession},
+        udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
+    },
+    input::keyboard::LedState,
+    output::{Mode, Output, PhysicalProperties},
+    reexports::{
+        calloop::LoopHandle,
+        drm::control::{
+            AtomicCommitFlags, Device as _, ModeTypeFlags, PropertyValueSet, RawResourceHandle,
+            atomic::AtomicModeReq, connector, crtc, property,
+        },
+        input::{
+            self as libinput, AccelProfile as LibinputAccel, ClickMethod as LibinputClick,
+            DeviceCapability, Libinput, ScrollMethod, SendEventsMode,
+        },
+        rustix::fs::OFlags,
+    },
+    utils::{DeviceFd, Transform},
+};
+use smithay_drm_extras::{
+    display_info,
+    drm_scanner::{DrmScanEvent, DrmScanner},
+};
+use tracing::{info, warn};
+
+use super::{
+    Backend,
+    gpu::{Capture, Gpu},
+};
+use crate::{
+    render::{OutputElement, glass::Panes},
+    settings::{AccelProfile, ClickMethod, Input, SendEvents},
+    state::{Shell, State},
+};
+
+type Allocator = GbmAllocator<DrmDeviceFd>;
+type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
+
+const COLOR_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Abgr8888];
+
+const CONNECTOR_STATE: &[&str] = &["CRTC_ID"];
+const CRTC_STATE: &[&str] = &["ACTIVE", "VRR_ENABLED"];
+const PLANE_STATE: &[&str] = &[
+    "FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H",
+];
+
+pub struct Tty {
+    pub gpu: Gpu,
+    session: LibSeatSession,
+    libinput: Libinput,
+    outputs: DrmOutputManager<Allocator, Exporter, (), DrmDeviceFd>,
+    scanner: DrmScanner,
+    screens: Vec<Screen>,
+    devices: Vec<libinput::Device>,
+    console: Console,
+}
+
+#[derive(Default)]
+struct Console {
+    values: Vec<(RawResourceHandle, property::Handle, property::RawValue)>,
+    /// Each CRTC's `MODE_ID` and the mode it showed. The console's blob of
+    /// it goes once a frame of ours replaces it, so a new one is made.
+    modes: Vec<(
+        crtc::Handle,
+        property::Handle,
+        Option<smithay::reexports::drm::control::Mode>,
+    )>,
+}
+
+struct Screen {
+    output: Output,
+    crtc: crtc::Handle,
+    modes: Vec<smithay::reexports::drm::control::Mode>,
+    drm: DrmOutput<Allocator, Exporter, (), DrmDeviceFd>,
+    queued: bool,
+    dark: bool,
+    captures: Vec<Capture>,
+    panes: Panes,
+}
+
+impl Tty {
+    /// Takes the seat, draws with the GPU its displays hang off and reads
+    /// its input devices, their events handled on `handle`.
+    pub fn new(handle: &LoopHandle<'static, State>) -> anyhow::Result<Self> {
+        let (mut session, notifier) =
+            LibSeatSession::new().map_err(|error| anyhow!("taking the seat: {error}"))?;
+        let seat = session.seat();
+        let path = gpu_path(&seat)?;
+        let udev = UdevBackend::new(&seat).context("watching the seat's devices")?;
+        let node =
+            DrmNode::from_path(&path).with_context(|| format!("{} is no GPU", path.display()))?;
+        info!(gpu = %path.display(), seat, "taking over the displays");
+
+        let fd = session
+            .open(
+                &path,
+                OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+            )
+            .map_err(|error| anyhow!("opening {}: {error}", path.display()))?;
+        let fd = DrmDeviceFd::new(DeviceFd::from(fd));
+        // Lit displays are kept as they are, so one already showing the mode
+        // it is given does not go dark for a modeset.
+        let (drm, drm_events) = DrmDevice::new(fd.clone(), false).context("opening the GPU")?;
+        let console = console_state(&drm);
+        let gbm = GbmDevice::new(fd).context("allocating on the GPU")?;
+        // SAFETY: the display is only used from this thread, with its context.
+        let egl = unsafe { EGLDisplay::new(gbm.clone()) }.context("opening the EGL display")?;
+        let render_node = EGLDevice::device_for_display(&egl)
+            .ok()
+            .and_then(|device| device.try_get_render_node().ok().flatten())
+            .unwrap_or(node);
+        let gpu = Gpu::new(&egl, render_node)?;
+        let render_formats = gpu.renderer.egl_context().dmabuf_render_formats().clone();
+        let outputs = DrmOutputManager::new(
+            drm,
+            GbmAllocator::new(
+                gbm.clone(),
+                GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+            ),
+            GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
+            Some(gbm),
+            COLOR_FORMATS,
+            render_formats,
+        );
+
+        let mut libinput = Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(
+            session.clone().into(),
+        );
+        libinput
+            .udev_assign_seat(&seat)
+            .map_err(|()| anyhow!("reading the input devices of {seat}"))?;
+
+        insert(
+            handle,
+            LibinputInputBackend::new(libinput.clone()),
+            |event, (), state| {
+                state.tty_input(event);
+            },
+        )?;
+        insert(handle, notifier, |event, (), state| {
+            state.tty_session(event);
+        })?;
+        insert(handle, drm_events, |event, _, state| match event {
+            DrmEvent::VBlank(crtc) => state.tty_shown(crtc),
+            DrmEvent::Error(error) => warn!("the GPU failed: {error}"),
+        })?;
+        let dev_id = node.dev_id();
+        insert(handle, udev, move |event, _, state| {
+            if let UdevEvent::Changed { device_id } = event
+                && device_id == dev_id
+            {
+                state.tty_scan();
+            }
+        })?;
+
+        Ok(Self {
+            gpu,
+            session,
+            libinput,
+            outputs,
+            scanner: DrmScanner::new(),
+            screens: Vec::new(),
+            devices: Vec::new(),
+            console,
+        })
+    }
+
+    pub fn change_vt(&mut self, vt: i32) {
+        if let Err(error) = self.session.change_vt(vt) {
+            warn!("cannot switch to virtual terminal {vt}: {error}");
+        }
+    }
+
+    pub fn configure_devices(&mut self, input: &Input) {
+        for device in &mut self.devices {
+            configure(device, input);
+        }
+    }
+
+    pub fn update_leds(&mut self, leds: LedState) {
+        for device in &mut self.devices {
+            if device.has_capability(DeviceCapability::Keyboard) {
+                device.led_update(leds.into());
+            }
+        }
+    }
+
+    /// Shows a mode the display lists.
+    pub fn set_mode(&mut self, output: &Output, mode: Mode) -> anyhow::Result<()> {
+        let screen = self
+            .screens
+            .iter_mut()
+            .find(|screen| screen.output == *output)
+            .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
+        let drm_mode = screen
+            .modes
+            .iter()
+            .copied()
+            .find(|&listed| Mode::from(listed) == mode)
+            .ok_or_else(|| anyhow!("{} does not list that mode", output.name()))?;
+        screen
+            .drm
+            .use_mode(
+                drm_mode,
+                &mut self.gpu.renderer,
+                &DrmOutputRenderElements::<GlesRenderer, OutputElement>::default(),
+            )
+            .map_err(|error| anyhow!("{error}"))?;
+        screen.queued = false;
+        Ok(())
+    }
+
+    pub fn awaits_frame(&self) -> bool {
+        self.session.is_active() && self.screens.iter().any(|screen| screen.queued)
+    }
+
+    pub fn capture(&mut self, output: &Output, capture: Capture) {
+        match self
+            .screens
+            .iter_mut()
+            .find(|screen| screen.output == *output)
+        {
+            Some(screen) => screen.captures.push(capture),
+            None => (capture.done)(Err("the output is gone")),
+        }
+    }
+
+    /// Queues a frame on every display that shows what it did and has
+    /// shown its last one, and hands out the pictures waiting for a frame.
+    /// The outputs whose picture changed.
+    pub fn render(&mut self, shell: &mut Shell, now: Instant) -> Vec<Output> {
+        let mut changed = Vec::new();
+        let active = self.session.is_active();
+        for screen in &mut self.screens {
+            let shown =
+                shell.outputs.contains(&screen.output) && !shell.unlit.contains(&screen.output);
+            if !active || !shown {
+                for capture in screen.captures.drain(..) {
+                    (capture.done)(Err("the output is turned off"));
+                }
+                if active && !screen.dark {
+                    screen.dark = true;
+                    if let Err(error) = screen.drm.with_compositor(DrmCompositor::clear) {
+                        warn!("{} did not turn off: {error}", screen.output.name());
+                    }
+                }
+                continue;
+            }
+            let clear: Color32F = shell.desktop.look.wallpaper.primary.into();
+            let elements =
+                self.gpu
+                    .output_elements(&screen.output, shell, now, true, &mut screen.panes);
+            if screen.dark {
+                screen.dark = false;
+                screen.queued = false;
+                screen.drm.reset_buffers();
+            }
+            if !screen.queued && screen.draw(&mut self.gpu.renderer, &elements, clear) {
+                changed.push(screen.output.clone());
+            }
+            for capture in screen.captures.drain(..) {
+                let image = if capture.cursor {
+                    self.gpu
+                        .output_image(&screen.output, clear, &elements, capture.region)
+                } else {
+                    let bare = self.gpu.output_elements(
+                        &screen.output,
+                        shell,
+                        now,
+                        false,
+                        &mut screen.panes,
+                    );
+                    self.gpu
+                        .output_image(&screen.output, clear, &bare, capture.region)
+                };
+                (capture.done)(image.ok_or("the frame could not be read back"));
+            }
+        }
+        changed
+    }
+}
+
+impl Drop for Tty {
+    fn drop(&mut self) {
+        if self.session.is_active() && !self.console.values.is_empty() {
+            let device = self.outputs.device();
+            let mut request = AtomicModeReq::new();
+            for &(object, property, value) in &self.console.values {
+                request.add_raw_property(object, property, value);
+            }
+            for &(crtc, property, mode) in &self.console.modes {
+                match mode.map(|mode| device.create_property_blob(&mode)) {
+                    Some(Ok(blob)) => request.add_property(crtc, property, blob),
+                    Some(Err(error)) => warn!("no mode for the console's {crtc:?}: {error}"),
+                    None => request.add_raw_property(crtc.into(), property, 0),
+                }
+            }
+            if let Err(error) = device.atomic_commit(AtomicCommitFlags::ALLOW_MODESET, request) {
+                warn!("the console did not get the displays back: {error}");
+            }
+        }
+        // Keeps the displays and the device from undoing that as they go.
+        self.outputs.pause();
+    }
+}
+
+impl Screen {
+    fn draw(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        elements: &[OutputElement],
+        clear: Color32F,
+    ) -> bool {
+        let drawn = match self
+            .drm
+            .render_frame(renderer, elements, clear, FrameFlags::DEFAULT)
+        {
+            Ok(frame) => {
+                if frame.needs_sync()
+                    && let PrimaryPlaneElement::Swapchain(element) = &frame.primary_element
+                {
+                    let _ = element.sync.wait();
+                }
+                !frame.is_empty
+            }
+            Err(error) => {
+                warn!("{} could not be drawn: {error}", self.output.name());
+                return false;
+            }
+        };
+        if drawn {
+            match self.drm.queue_frame(()) {
+                Ok(()) => self.queued = true,
+                Err(error) => warn!("{} did not take its frame: {error}", self.output.name()),
+            }
+        }
+        drawn
+    }
+}
+
+impl State {
+    fn tty(&mut self) -> Option<&mut Tty> {
+        match &mut self.backend {
+            Backend::Tty(tty) => Some(tty),
+            Backend::Headless(_) => None,
+        }
+    }
+
+    pub(crate) fn tty_scan(&mut self) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        let events = match tty.scanner.scan_connectors(tty.outputs.device()) {
+            Ok(events) => events,
+            Err(error) => {
+                warn!("cannot list the displays: {error}");
+                return;
+            }
+        };
+        let mut plugged = Vec::new();
+        let mut unplugged = Vec::new();
+        for event in events {
+            match event {
+                DrmScanEvent::Connected {
+                    connector,
+                    crtc: Some(crtc),
+                } => plugged.extend(tty.connect(&connector, crtc)),
+                DrmScanEvent::Disconnected {
+                    crtc: Some(crtc), ..
+                } => unplugged.extend(tty.disconnect(crtc)),
+                _ => {}
+            }
+        }
+        for output in &unplugged {
+            self.output_unplugged(output);
+        }
+        for output in &plugged {
+            self.output_plugged(output);
+        }
+        if !plugged.is_empty() {
+            self.restore_layout();
+        }
+    }
+
+    fn tty_input(&mut self, mut event: InputEvent<LibinputInputBackend>) {
+        let input = self.shell.desktop.input.clone();
+        let leds = self
+            .seat
+            .get_keyboard()
+            .map(|keyboard| keyboard.led_state());
+        if let Some(tty) = self.tty() {
+            match &mut event {
+                InputEvent::DeviceAdded { device } => {
+                    configure(device, &input);
+                    if let Some(leds) = leds
+                        && device.has_capability(DeviceCapability::Keyboard)
+                    {
+                        device.led_update(leds.into());
+                    }
+                    tty.devices.push(device.clone());
+                }
+                InputEvent::DeviceRemoved { device } => {
+                    tty.devices.retain(|known| known != device);
+                }
+                _ => {}
+            }
+        }
+        self.process_input(event);
+    }
+
+    fn tty_session(&mut self, event: SessionEvent) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        match event {
+            SessionEvent::PauseSession => {
+                info!("the session is paused");
+                tty.libinput.suspend();
+                tty.outputs.pause();
+            }
+            SessionEvent::ActivateSession => {
+                info!("the session is back");
+                if tty.libinput.resume().is_err() {
+                    warn!("the input devices did not come back");
+                }
+                if let Err(error) = tty.outputs.lock().activate(false) {
+                    warn!("the displays did not come back: {error}");
+                }
+                for screen in &mut tty.screens {
+                    screen.queued = false;
+                    screen.drm.reset_buffers();
+                }
+                self.tty_scan();
+            }
+        }
+    }
+
+    fn tty_shown(&mut self, crtc: crtc::Handle) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        if let Some(screen) = tty.screens.iter_mut().find(|screen| screen.crtc == crtc) {
+            if let Err(error) = screen.drm.frame_submitted() {
+                warn!("{} did not show its frame: {error}", screen.output.name());
+            }
+            screen.queued = false;
+        }
+        self.frame();
+    }
+}
+
+impl Tty {
+    fn connect(&mut self, connector: &connector::Info, crtc: crtc::Handle) -> Option<Output> {
+        let name = format!(
+            "{}-{}",
+            connector.interface().as_str(),
+            connector.interface_id()
+        );
+        let device = self.outputs.device();
+        if non_desktop(device, connector.handle()) {
+            info!(name, "a display not for the desktop is left alone");
+            return None;
+        }
+        let modes = connector.modes().to_vec();
+        let shown = shown_mode(device, connector, crtc);
+        let preferred = modes
+            .iter()
+            .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
+            .or_else(|| modes.first())
+            .copied()?;
+        // The shown mode itself, since a listed twin can differ in flags
+        // enough to need a modeset.
+        let initial = shown
+            .filter(|&shown| {
+                modes
+                    .iter()
+                    .any(|&mode| Mode::from(mode) == Mode::from(shown))
+            })
+            .unwrap_or(preferred);
+        let (make, product, serial) = display_info::for_connector(device, connector.handle())
+            .map(|info| (info.make(), info.model(), info.serial()))
+            .unwrap_or_default();
+        let named = |text: Option<String>| text.unwrap_or_else(|| "Unknown".to_owned());
+        let (width, height) = connector.size().unwrap_or((0, 0));
+        let output = Output::new(
+            name,
+            PhysicalProperties {
+                size: (width.cast_signed(), height.cast_signed()).into(),
+                subpixel: connector.subpixel().into(),
+                make: named(make),
+                model: named(product),
+                serial_number: named(serial),
+            },
+        );
+        for &mode in &modes {
+            output.add_mode(mode.into());
+        }
+        output.set_preferred(preferred.into());
+        output.change_current_state(Some(initial.into()), Some(Transform::Normal), None, None);
+        let planes = device.planes(&crtc).ok();
+        let drm = self
+            .outputs
+            .lock()
+            .initialize_output::<_, OutputElement>(
+                crtc,
+                initial,
+                &[connector.handle()],
+                &output,
+                planes,
+                &mut self.gpu.renderer,
+                &DrmOutputRenderElements::default(),
+            )
+            .inspect_err(|error| warn!("{} cannot be driven: {error}", output.name()))
+            .ok()?;
+        self.screens.push(Screen {
+            output: output.clone(),
+            crtc,
+            modes,
+            drm,
+            queued: false,
+            dark: false,
+            captures: Vec::new(),
+            panes: Panes::default(),
+        });
+        Some(output)
+    }
+
+    fn disconnect(&mut self, crtc: crtc::Handle) -> Option<Output> {
+        let index = self.screens.iter().position(|screen| screen.crtc == crtc)?;
+        let screen = self.screens.remove(index);
+        for capture in screen.captures {
+            (capture.done)(Err("the output is gone"));
+        }
+        Some(screen.output)
+    }
+}
+
+fn gpu_path(seat: &str) -> anyhow::Result<PathBuf> {
+    if let Some(path) = primary_gpu(seat).context("looking for the seat's GPU")? {
+        return Ok(path);
+    }
+    all_gpus(seat)
+        .context("looking for the seat's GPUs")?
+        .into_iter()
+        .find(|path| DrmNode::from_path(path).is_ok_and(|node| node.ty() == NodeType::Primary))
+        .ok_or_else(|| anyhow!("the seat {seat} has no GPU"))
+}
+
+fn shown_mode(
+    device: &DrmDevice,
+    connector: &connector::Info,
+    crtc: crtc::Handle,
+) -> Option<smithay::reexports::drm::control::Mode> {
+    let encoder = device.get_encoder(connector.current_encoder()?).ok()?;
+    if encoder.crtc() != Some(crtc) {
+        return None;
+    }
+    device.get_crtc(crtc).ok()?.mode()
+}
+
+fn console_state(device: &DrmDevice) -> Console {
+    let Ok(resources) = device.resource_handles() else {
+        return Console::default();
+    };
+    let planes = device.plane_handles().unwrap_or_default();
+    let mut console = Console::default();
+    let named = |property: property::Handle, names: &[&str]| {
+        device
+            .get_property(property)
+            .is_ok_and(|info| info.name().to_str().is_ok_and(|name| names.contains(&name)))
+    };
+    let mut take =
+        |object: RawResourceHandle, names: &[&str], found: std::io::Result<PropertyValueSet>| {
+            let Ok(found) = found else {
+                return;
+            };
+            let (properties, values) = found.as_props_and_values();
+            for (&property, &value) in properties.iter().zip(values) {
+                if named(property, names) {
+                    console.values.push((object, property, value));
+                }
+            }
+        };
+    for &connector in resources.connectors() {
+        take(
+            connector.into(),
+            CONNECTOR_STATE,
+            device.get_properties(connector),
+        );
+    }
+    for &crtc in resources.crtcs() {
+        take(crtc.into(), CRTC_STATE, device.get_properties(crtc));
+    }
+    for plane in planes {
+        take(plane.into(), PLANE_STATE, device.get_properties(plane));
+    }
+    for &crtc in resources.crtcs() {
+        let mode_id = device.get_properties(crtc).ok().and_then(|found| {
+            let (properties, _) = found.as_props_and_values();
+            properties
+                .iter()
+                .copied()
+                .find(|&property| named(property, &["MODE_ID"]))
+        });
+        if let Some(mode_id) = mode_id {
+            let mode = device.get_crtc(crtc).ok().and_then(|info| info.mode());
+            console.modes.push((crtc, mode_id, mode));
+        }
+    }
+    console
+}
+
+fn non_desktop(device: &DrmDevice, connector: connector::Handle) -> bool {
+    let Ok(properties) = device.get_properties(connector) else {
+        return false;
+    };
+    properties.into_iter().any(|(handle, value)| {
+        device.get_property(handle).is_ok_and(|info| {
+            info.name().to_str() == Ok("non-desktop")
+                && info.value_type().convert_value(value).as_boolean() == Some(true)
+        })
+    })
+}
+
+fn insert<S, F>(handle: &LoopHandle<'static, State>, source: S, callback: F) -> anyhow::Result<()>
+where
+    S: smithay::reexports::calloop::EventSource + 'static,
+    F: FnMut(S::Event, &mut S::Metadata, &mut State) -> S::Ret + 'static,
+{
+    handle
+        .insert_source(source, callback)
+        .map_err(|error| anyhow!("watching the seat: {}", error.error))?;
+    Ok(())
+}
+
+fn configure(device: &mut libinput::Device, input: &Input) {
+    let touchpad = device.config_tap_finger_count() > 0;
+    let (speed, accel, natural_scroll, left_handed) = if touchpad {
+        let pad = &input.touchpad;
+        (
+            pad.speed,
+            pad.accel,
+            pad.natural_scroll,
+            pad.left_handed.unwrap_or(input.mouse.left_handed),
+        )
+    } else {
+        let mouse = &input.mouse;
+        (
+            mouse.speed,
+            mouse.accel,
+            mouse.natural_scroll,
+            mouse.left_handed,
+        )
+    };
+    // What a device does not offer, it refuses; there is nothing to do then.
+    if device.config_accel_is_available() {
+        let _ = device.config_accel_set_speed(speed.clamp(-1.0, 1.0));
+        let profile = match accel {
+            AccelProfile::Flat => Some(LibinputAccel::Flat),
+            AccelProfile::Adaptive => Some(LibinputAccel::Adaptive),
+            AccelProfile::Default => device.config_accel_default_profile(),
+        };
+        if let Some(profile) = profile {
+            let _ = device.config_accel_set_profile(profile);
+        }
+    }
+    if device.config_scroll_has_natural_scroll() {
+        let _ = device.config_scroll_set_natural_scroll_enabled(natural_scroll);
+    }
+    if device.config_left_handed_is_available() {
+        let _ = device.config_left_handed_set(left_handed);
+    }
+    if !touchpad {
+        return;
+    }
+    let pad = &input.touchpad;
+    let _ = device.config_tap_set_enabled(pad.tap_to_click);
+    let scrolls = device.config_scroll_methods();
+    let scroll = if pad.two_finger_scroll && scrolls.contains(&ScrollMethod::TwoFinger) {
+        ScrollMethod::TwoFinger
+    } else if pad.edge_scroll && scrolls.contains(&ScrollMethod::Edge) {
+        ScrollMethod::Edge
+    } else {
+        ScrollMethod::NoScroll
+    };
+    let _ = device.config_scroll_set_method(scroll);
+    if device.config_dwt_is_available() {
+        let _ = device.config_dwt_set_enabled(pad.disable_while_typing);
+    }
+    let clicks = device.config_click_methods();
+    // libinput's bindings cannot ask for no click method; the device's own
+    // stands in for it.
+    let click = match pad.click {
+        ClickMethod::Areas if clicks.contains(&LibinputClick::ButtonAreas) => {
+            Some(LibinputClick::ButtonAreas)
+        }
+        ClickMethod::Fingers if clicks.contains(&LibinputClick::Clickfinger) => {
+            Some(LibinputClick::Clickfinger)
+        }
+        _ => device.config_click_default_method(),
+    };
+    if let Some(click) = click {
+        let _ = device.config_click_set_method(click);
+    }
+    let modes = device.config_send_events_modes();
+    let mode = match pad.send_events {
+        SendEvents::Disabled if modes.contains(SendEventsMode::DISABLED) => {
+            SendEventsMode::DISABLED
+        }
+        SendEvents::DisabledOnExternalMouse
+            if modes.contains(SendEventsMode::DISABLED_ON_EXTERNAL_MOUSE) =>
+        {
+            SendEventsMode::DISABLED_ON_EXTERNAL_MOUSE
+        }
+        _ => SendEventsMode::ENABLED,
+    };
+    let _ = device.config_send_events_set_mode(mode);
+}

@@ -87,7 +87,13 @@ impl Desktop {
         let bus = Bus::start(root);
         prepare(root, &bus);
         let meridian = Command::new(env!("CARGO_BIN_EXE_meridian"))
-            .args(["--session", "--output-size", "640x480", "--control"])
+            .args([
+                "--session",
+                "--headless",
+                "--output-size",
+                "640x480",
+                "--control",
+            ])
             .arg(root.join("control.sock"))
             .env("XDG_RUNTIME_DIR", root)
             .env("XDG_CONFIG_HOME", root.join("home"))

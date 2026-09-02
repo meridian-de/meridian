@@ -62,9 +62,10 @@ impl State {
     }
 
     /// Takes an output away, as unplugging it does.
-    pub fn remove_output(&mut self, output: &Output) {
+    pub fn remove_output(&mut self, output: &Output) -> anyhow::Result<()> {
+        self.backend.remove_output(output)?;
         self.output_unplugged(output);
-        self.backend.remove_output(output);
+        Ok(())
     }
 
     pub(crate) fn output_plugged(&mut self, output: &Output) {

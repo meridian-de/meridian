@@ -87,6 +87,22 @@ fn a_shortcut_is_not_typed_into_the_window() {
 }
 
 #[test]
+fn ctrl_alt_function_keys_are_for_virtual_terminals_not_windows() {
+    const KEY_F2: u32 = 60;
+    let session = Session::start();
+    let (client, _) = open(&session, "first", 100);
+    session.chord(&["Control_L", "Alt_L", "F2"]);
+    session.type_text("x");
+    client
+        .heard()
+        .wait_for("x", |heard| *heard == Heard::Text("x".to_owned()));
+    assert!(!client.heard().heard().contains(&Heard::Key {
+        code: KEY_F2,
+        pressed: true,
+    }));
+}
+
+#[test]
 fn alt_tab_goes_to_the_window_used_longest_ago() {
     let session = Session::start();
     let (_first_client, first) = open(&session, "first", 100);

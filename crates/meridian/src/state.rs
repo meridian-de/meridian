@@ -63,10 +63,10 @@ use smithay::{
 
 use crate::{
     animation::{Kind, Motion, Pose},
-    backend::{Backend, headless::Headless},
+    backend::{Backend, headless::Headless, tty::Tty},
     buffers::Buffers,
     capture::Captures,
-    config::{Config, SettingsSource},
+    config::{BackendKind, Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
     cursor::Cursor,
     eis::Eis,
@@ -347,7 +347,10 @@ impl State {
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         glass::create_global(&dh);
         CursorShapeManagerState::new::<Self>(&dh);
-        let backend = Backend::Headless(Headless::new()?);
+        let backend = match config.backend {
+            BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),
+            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle)?)),
+        };
         let mut state = Self {
             buffers: Buffers::new(&dh, backend.gpu()),
             backend,
@@ -408,9 +411,13 @@ impl State {
         state.load_wallpaper();
         crate::tearing::create_global(&state.display);
         crate::virtual_pointer::create_global(&state.display);
-        let crate::config::BackendKind::Headless { outputs } = config.backend;
-        for _ in 0..outputs {
-            state.add_output(config.output_size)?;
+        match config.backend {
+            BackendKind::Headless { outputs } => {
+                for _ in 0..outputs {
+                    state.add_output(config.output_size)?;
+                }
+            }
+            BackendKind::Tty => state.tty_scan(),
         }
         state.restore_layout();
 
@@ -448,6 +455,9 @@ impl State {
         let input = self.shell.desktop.input.clone();
         if previous.input.layout != input.layout || previous.input.repeat != input.repeat {
             self.configure_keyboard(&input.layout, input.repeat.rate, input.repeat.delay_ms);
+        }
+        if previous.input.mouse != input.mouse || previous.input.touchpad != input.touchpad {
+            self.backend.configure_devices(&input);
         }
     }
 
@@ -489,7 +499,7 @@ impl State {
         }
     }
 
-    fn frame(&mut self) {
+    pub(crate) fn frame(&mut self) {
         let now = Instant::now();
         let scale = self
             .shell
@@ -575,7 +585,10 @@ impl State {
 fn start_frame_clock(handle: &LoopHandle<'static, State>) -> anyhow::Result<()> {
     handle
         .insert_source(Timer::from_duration(FRAME), |_, (), state| {
-            state.frame();
+            // A display about to show a frame ticks the clock itself.
+            if !state.backend.awaits_frame() {
+                state.frame();
+            }
             TimeoutAction::ToDuration(
                 state
                     .shell

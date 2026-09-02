@@ -169,8 +169,10 @@ impl State {
         else {
             return Response::error(format!("no output named {name}"));
         };
-        self.remove_output(&output);
-        Response::Done
+        match self.remove_output(&output) {
+            Ok(()) => Response::Done,
+            Err(error) => Response::error(format!("{name} stays: {error:#}")),
+        }
     }
 
     fn inject_key(&mut self, keysym: &str, action: KeyAction) -> Response {

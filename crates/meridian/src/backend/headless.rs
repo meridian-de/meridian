@@ -16,13 +16,7 @@ use std::time::Instant;
 use tracing::info;
 
 use super::gpu::{Capture, Gpu, read};
-use crate::{
-    render::{
-        self,
-        glass::{self, Panes},
-    },
-    state::Shell,
-};
+use crate::{render::glass::Panes, state::Shell};
 
 const DEFAULT_SIZE: (i32, i32) = (1280, 720);
 const REFRESH_MILLIHERTZ: i32 = 60_000;
@@ -147,25 +141,12 @@ impl Headless {
                 screen.drawn = false;
                 continue;
             }
-            let mut elements = render::output_elements(
-                &mut self.gpu.renderer,
-                &self.gpu.assets,
-                &screen.output,
-                shell,
-                now,
-                // Only memory, the output shows the cursor only where a
-                // picture of it asks for it.
-                screen.captures.iter().any(|capture| capture.cursor),
-            );
-            glass::frost(
-                &mut self.gpu.renderer,
-                &self.gpu.assets.glass,
-                &screen.output,
-                &shell.glazed,
-                shell.desktop.look.wallpaper.primary.into(),
-                &mut screen.panes,
-                &mut elements,
-            );
+            // Only memory, the output shows the cursor only where a picture
+            // of it asks for it.
+            let cursor = screen.captures.iter().any(|capture| capture.cursor);
+            let elements =
+                self.gpu
+                    .output_elements(&screen.output, shell, now, cursor, &mut screen.panes);
             let age = usize::from(screen.drawn);
             let Ok(mut framebuffer) = self.gpu.renderer.bind(&mut screen.target) else {
                 continue;

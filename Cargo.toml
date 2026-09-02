@@ -11,6 +11,7 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 # Master carries protocols and fixes the last release (0.7.0, 2025-06) does not.
 smithay = { git = "https://github.com/Smithay/smithay.git", rev = "79bbed5e1199090d787115614847a79c76607181", default-features = false }
+smithay-drm-extras = { git = "https://github.com/Smithay/smithay.git", rev = "79bbed5e1199090d787115614847a79c76607181" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

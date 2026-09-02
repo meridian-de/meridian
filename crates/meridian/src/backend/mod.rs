@@ -2,58 +2,74 @@
 
 pub mod gpu;
 pub mod headless;
+pub mod tty;
 
 use std::time::Instant;
 
+use anyhow::bail;
 use smithay::{
+    input::keyboard::LedState,
     output::{Mode, Output},
     utils::{Physical, Size},
 };
 
 pub use gpu::{Capture, Gpu};
 use headless::Headless;
+use tty::Tty;
 
-use crate::state::Shell;
+use crate::{settings::Input, state::Shell};
 
 pub enum Backend {
-    Headless(Headless),
+    Headless(Box<Headless>),
+    Tty(Box<Tty>),
 }
 
 impl Backend {
     pub fn gpu(&self) -> &Gpu {
         match self {
             Self::Headless(headless) => &headless.gpu,
+            Self::Tty(tty) => &tty.gpu,
         }
     }
 
     pub fn gpu_mut(&mut self) -> &mut Gpu {
         match self {
             Self::Headless(headless) => &mut headless.gpu,
+            Self::Tty(tty) => &mut tty.gpu,
         }
     }
 
-    /// Makes an output of the given size, or a default one.
+    /// Makes an output of the given size, or a default one, where outputs
+    /// are only memory.
     pub fn add_output(&mut self, size: Option<Size<i32, Physical>>) -> anyhow::Result<Output> {
         match self {
             Self::Headless(headless) => headless.add_output(size),
+            Self::Tty(_) => bail!("displays are plugged in, not made"),
         }
     }
 
-    pub fn remove_output(&mut self, output: &Output) {
+    /// Takes away an output that is only memory.
+    pub fn remove_output(&mut self, output: &Output) -> anyhow::Result<()> {
         match self {
-            Self::Headless(headless) => headless.remove_output(output),
+            Self::Headless(headless) => {
+                headless.remove_output(output);
+                Ok(())
+            }
+            Self::Tty(_) => bail!("displays are unplugged, not taken away"),
         }
     }
 
     pub fn set_mode(&mut self, output: &Output, mode: Mode) -> anyhow::Result<()> {
         match self {
             Self::Headless(headless) => headless.set_mode(output, mode),
+            Self::Tty(tty) => tty.set_mode(output, mode),
         }
     }
 
     pub fn capture(&mut self, output: &Output, capture: Capture) {
         match self {
             Self::Headless(headless) => headless.capture(output, capture),
+            Self::Tty(tty) => tty.capture(output, capture),
         }
     }
 
@@ -62,6 +78,37 @@ impl Backend {
     pub fn render(&mut self, shell: &mut Shell, now: Instant) -> Vec<Output> {
         match self {
             Self::Headless(headless) => headless.render(shell, now),
+            Self::Tty(tty) => tty.render(shell, now),
+        }
+    }
+
+    /// Whether a display is about to show a frame, and draws the next one
+    /// once it has.
+    pub fn awaits_frame(&self) -> bool {
+        match self {
+            Self::Headless(_) => false,
+            Self::Tty(tty) => tty.awaits_frame(),
+        }
+    }
+
+    /// Switches to another virtual terminal, where there are any.
+    pub fn change_vt(&mut self, vt: i32) {
+        if let Self::Tty(tty) = self {
+            tty.change_vt(vt);
+        }
+    }
+
+    /// Sets the mice and touchpads up as the settings say.
+    pub fn configure_devices(&mut self, input: &Input) {
+        if let Self::Tty(tty) = self {
+            tty.configure_devices(input);
+        }
+    }
+
+    /// Lights the keyboards' lock lights as the seat's keyboard has them.
+    pub fn update_leds(&mut self, leds: LedState) {
+        if let Self::Tty(tty) = self {
+            tty.update_leds(leds);
         }
     }
 }
