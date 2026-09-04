@@ -15,14 +15,14 @@ struct Cli {
     /// Run a command once the compositor is up.
     #[arg(short, long, value_name = "COMMAND")]
     startup: Option<String>,
-    /// Draw into memory rather than on the seat's displays.
+    /// Draw into memory without physical displays or nested windows.
     #[arg(long)]
     headless: bool,
-    /// Size of the headless outputs, like 1600x900.
-    #[arg(short, long, value_name = "WxH", value_parser = parse_size, requires = "headless")]
+    /// Size of the outputs drawn into memory or windows, like 1600x900.
+    #[arg(short, long, value_name = "WxH", value_parser = parse_size)]
     output_size: Option<Size<i32, Physical>>,
-    /// Number of headless outputs.
-    #[arg(long, default_value_t = 1, requires = "headless")]
+    /// Number of outputs drawn into memory or windows.
+    #[arg(long, default_value_t = 1)]
     outputs: usize,
     /// Path of the control socket.
     #[arg(short, long, value_name = "PATH")]
@@ -53,8 +53,17 @@ fn main() -> ExitCode {
         .with_ansi(std::io::stderr().is_terminal())
         .init();
     let cli = Cli::parse();
+    // Inside another compositor, the outputs are its windows; otherwise the
+    // seat's displays.
     let backend = if cli.headless {
         BackendKind::Headless {
+            outputs: cli.outputs,
+        }
+    } else if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+    {
+        BackendKind::Nested {
             outputs: cli.outputs,
         }
     } else {

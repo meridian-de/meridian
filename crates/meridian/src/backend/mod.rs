@@ -2,6 +2,7 @@
 
 pub mod gpu;
 pub mod headless;
+pub mod nested;
 pub mod tty;
 
 use std::time::Instant;
@@ -15,12 +16,14 @@ use smithay::{
 
 pub use gpu::{Capture, Gpu};
 use headless::Headless;
+use nested::Nested;
 use tty::Tty;
 
 use crate::{settings::Input, state::Shell};
 
 pub enum Backend {
     Headless(Box<Headless>),
+    Nested(Box<Nested>),
     Tty(Box<Tty>),
 }
 
@@ -28,6 +31,7 @@ impl Backend {
     pub fn gpu(&self) -> &Gpu {
         match self {
             Self::Headless(headless) => &headless.gpu,
+            Self::Nested(nested) => &nested.gpu,
             Self::Tty(tty) => &tty.gpu,
         }
     }
@@ -35,24 +39,30 @@ impl Backend {
     pub fn gpu_mut(&mut self) -> &mut Gpu {
         match self {
             Self::Headless(headless) => &mut headless.gpu,
+            Self::Nested(nested) => &mut nested.gpu,
             Self::Tty(tty) => &mut tty.gpu,
         }
     }
 
     /// Makes an output of the given size, or a default one, where outputs
-    /// are only memory.
+    /// are memory or windows.
     pub fn add_output(&mut self, size: Option<Size<i32, Physical>>) -> anyhow::Result<Output> {
         match self {
             Self::Headless(headless) => headless.add_output(size),
+            Self::Nested(nested) => Ok(nested.add_output(size)),
             Self::Tty(_) => bail!("displays are plugged in, not made"),
         }
     }
 
-    /// Takes away an output that is only memory.
+    /// Takes away an output that is memory or a window.
     pub fn remove_output(&mut self, output: &Output) -> anyhow::Result<()> {
         match self {
             Self::Headless(headless) => {
                 headless.remove_output(output);
+                Ok(())
+            }
+            Self::Nested(nested) => {
+                nested.remove_output(output);
                 Ok(())
             }
             Self::Tty(_) => bail!("displays are unplugged, not taken away"),
@@ -62,6 +72,7 @@ impl Backend {
     pub fn set_mode(&mut self, output: &Output, mode: Mode) -> anyhow::Result<()> {
         match self {
             Self::Headless(headless) => headless.set_mode(output, mode),
+            Self::Nested(nested) => nested.set_mode(output, mode),
             Self::Tty(tty) => tty.set_mode(output, mode),
         }
     }
@@ -69,6 +80,7 @@ impl Backend {
     pub fn capture(&mut self, output: &Output, capture: Capture) {
         match self {
             Self::Headless(headless) => headless.capture(output, capture),
+            Self::Nested(nested) => nested.capture(output, capture),
             Self::Tty(tty) => tty.capture(output, capture),
         }
     }
@@ -78,6 +90,7 @@ impl Backend {
     pub fn render(&mut self, shell: &mut Shell, now: Instant) -> Vec<Output> {
         match self {
             Self::Headless(headless) => headless.render(shell, now),
+            Self::Nested(nested) => nested.render(shell, now),
             Self::Tty(tty) => tty.render(shell, now),
         }
     }
@@ -86,7 +99,7 @@ impl Backend {
     /// once it has.
     pub fn awaits_frame(&self) -> bool {
         match self {
-            Self::Headless(_) => false,
+            Self::Headless(_) | Self::Nested(_) => false,
             Self::Tty(tty) => tty.awaits_frame(),
         }
     }

@@ -1,0 +1,233 @@
+//! The `meridian` program run inside another compositor: here, meridian.
+
+mod support;
+
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::{
+        fd::AsRawFd,
+        unix::{fs::FileTypeExt, net::UnixStream},
+    },
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use rustix::io::{FdFlags, fcntl_setfd};
+use support::{RED, Session, Solid, assert_color, close_to, wait_until};
+
+const TITLEBAR: i32 = 46;
+
+/// Held while a connection is handed down, so no other child started
+/// meanwhile inherits it.
+static HANDING_DOWN: Mutex<()> = Mutex::new(());
+
+struct Nested {
+    child: Child,
+    directory: tempfile::TempDir,
+    control: PathBuf,
+}
+
+impl Nested {
+    fn start(host: &Session, size: &str) -> Self {
+        Self::start_with(host, &["--output-size", size], tempfile::tempdir().unwrap())
+    }
+
+    fn start_with(host: &Session, arguments: &[&str], directory: tempfile::TempDir) -> Self {
+        let control = directory.path().join("control.sock");
+        let connection = host.connect();
+        let handing_down = HANDING_DOWN.lock().unwrap();
+        // Handed down to the child, which takes it as its connection.
+        fcntl_setfd(&connection, FdFlags::empty()).unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(arguments)
+            .arg("--control")
+            .arg(&control)
+            .env("WAYLAND_SOCKET", connection.as_raw_fd().to_string())
+            .env("XDG_RUNTIME_DIR", directory.path())
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("meridian runs");
+        drop(connection);
+        drop(handing_down);
+        wait_for(&control);
+        Self {
+            child,
+            directory,
+            control,
+        }
+    }
+
+    fn ask(&self, words: &[&str]) -> serde_json::Value {
+        let mut stream = UnixStream::connect(&self.control).expect("meridian is listening");
+        stream
+            .write_all(format!("{}\n", words.join("\x1f")).as_bytes())
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&line).expect("a line of JSON");
+        assert_eq!(answer["ok"], true, "{words:?}: {answer}");
+        answer
+    }
+
+    fn connect(&self) -> UnixStream {
+        let socket = std::fs::read_dir(self.directory.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|entry| {
+                entry.file_type().is_ok_and(|kind| kind.is_socket())
+                    && entry.file_name().to_string_lossy().starts_with("wayland-")
+            })
+            .expect("a Wayland socket")
+            .path();
+        UnixStream::connect(socket).unwrap()
+    }
+
+    fn ended_well(&mut self) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status.success();
+            }
+            assert!(Instant::now() < deadline, "meridian never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Nested {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn wait_for(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !path.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "{} never appeared",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn meridian_runs_as_a_window_of_itself() {
+    let host = Session::start();
+    let mut nested = Nested::start(&host, "500x400");
+    let window = host.wait_window("meridian");
+    assert_eq!((window.width, window.height), (500, 400 + TITLEBAR));
+
+    let _inner = Solid::new("inner", 0xFF0000)
+        .size(200, 100)
+        .run(nested.connect());
+    nested.ask(&["wait", "window", "inner"]);
+    nested.ask(&["wait", "idle"]);
+    host.settle();
+    // The inner window sits in the middle of the nested output.
+    let middle = (window.x + 250, window.y + TITLEBAR + 200);
+    wait_until(
+        || close_to(host.screenshot().pixel(middle.0, middle.1), RED),
+        "the inner window shows through",
+    );
+    assert_color(&host.screenshot(), middle, RED);
+
+    nested.ask(&["quit"]);
+    assert!(nested.ended_well());
+}
+
+#[test]
+fn closing_the_last_window_ends_it() {
+    let host = Session::start();
+    let mut nested = Nested::start(&host, "500x400");
+    let window = host.wait_window("meridian");
+    host.request(meridian::control::Request::Close(window.id));
+    assert!(nested.ended_well());
+}
+
+#[test]
+fn a_click_on_the_window_reaches_the_window_inside() {
+    let host = Session::start();
+    let nested = Nested::start(&host, "500x400");
+    let window = host.wait_window("meridian");
+    let mut windows = Vec::new();
+    for (app_id, x) in [("left", 0), ("right", 250)] {
+        windows.push(
+            Solid::new(app_id, 0x0000FF)
+                .size(200, 100)
+                .run(nested.connect()),
+        );
+        let id = nested.ask(&["wait", "window", app_id])["window"]["id"].to_string();
+        nested.ask(&["move", &id, &x.to_string(), "0"]);
+    }
+    nested.ask(&["wait", "idle"]);
+    let focused = || {
+        nested.ask(&["windows"])["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|window| window["focused"] == true)
+            .map(|window| window["app_id"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(focused().as_deref(), Some("right"));
+
+    host.click(window.x + 50, window.y + TITLEBAR + TITLEBAR + 50);
+    wait_until(
+        || focused().as_deref() == Some("left"),
+        "the click focused left",
+    );
+}
+
+#[test]
+fn the_output_follows_its_window_as_the_host_sizes_it() {
+    let host = Session::start();
+    let nested = Nested::start(&host, "500x400");
+    let window = host.wait_window("meridian");
+    host.maximize(window.id, meridian::control::Switch::On);
+    let area = host.outputs()[0].usable;
+    let size = || {
+        let output = &nested.ask(&["outputs"])["outputs"][0];
+        (output["width"].as_i64(), output["height"].as_i64())
+    };
+    wait_until(
+        || {
+            size()
+                == (
+                    Some(area.width.into()),
+                    Some((area.height - TITLEBAR).into()),
+                )
+        },
+        "the output took the maximized window's size",
+    );
+}
+
+#[test]
+fn a_window_closed_takes_its_output_and_leaves_the_rest() {
+    let host = Session::start();
+    let directory = tempfile::tempdir().unwrap();
+    let mut nested = Nested::start_with(
+        &host,
+        &["--output-size", "400x300", "--outputs", "2"],
+        directory,
+    );
+    host.wait_count(2);
+    let window = host.wait_window("WL-2");
+    host.request(meridian::control::Request::Close(window.id));
+    let names = || -> Vec<String> {
+        nested.ask(&["outputs"])["outputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|output| output["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    wait_until(|| names() == ["WL-1"], "WL-2 went away");
+    nested.ask(&["quit"]);
+    assert!(nested.ended_well());
+}

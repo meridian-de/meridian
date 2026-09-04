@@ -280,23 +280,14 @@ impl Tty {
             if !screen.queued && screen.draw(&mut self.gpu.renderer, &elements, clear) {
                 changed.push(screen.output.clone());
             }
-            for capture in screen.captures.drain(..) {
-                let image = if capture.cursor {
-                    self.gpu
-                        .output_image(&screen.output, clear, &elements, capture.region)
-                } else {
-                    let bare = self.gpu.output_elements(
-                        &screen.output,
-                        shell,
-                        now,
-                        false,
-                        &mut screen.panes,
-                    );
-                    self.gpu
-                        .output_image(&screen.output, clear, &bare, capture.region)
-                };
-                (capture.done)(image.ok_or("the frame could not be read back"));
-            }
+            self.gpu.hand_out(
+                &mut screen.captures,
+                &screen.output,
+                shell,
+                now,
+                &elements,
+                &mut screen.panes,
+            );
         }
         changed
     }
@@ -364,7 +355,7 @@ impl State {
     fn tty(&mut self) -> Option<&mut Tty> {
         match &mut self.backend {
             Backend::Tty(tty) => Some(tty),
-            Backend::Headless(_) => None,
+            Backend::Headless(_) | Backend::Nested(_) => None,
         }
     }
 

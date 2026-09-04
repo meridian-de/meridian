@@ -46,6 +46,8 @@ impl Default for Config {
 pub enum BackendKind {
     /// Outputs of nothing but memory, drawn on the first GPU's render node.
     Headless { outputs: usize },
+    /// Outputs that are windows of the compositor this one runs in.
+    Nested { outputs: usize },
     /// The displays and input devices of the seat, from a virtual terminal.
     Tty,
 }

@@ -3,12 +3,12 @@
 
 use std::time::Instant;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use smithay::{
     backend::{
         allocator::{Fourcc, dmabuf::Dmabuf, format::FormatSet},
         drm::DrmNode,
-        egl::{EGLContext, EGLDisplay},
+        egl::{EGLContext, EGLDevice, EGLDisplay},
         renderer::{
             Bind, Color32F, ExportMem, Frame, ImportDma, ImportMemWl, Offscreen, Renderer,
             RendererSuper, Texture, TextureMapping,
@@ -66,6 +66,25 @@ impl Gpu {
             renderer,
             node,
         })
+    }
+
+    /// Draws with the first GPU that has a render node.
+    pub fn any() -> anyhow::Result<Self> {
+        let (device, node) = EGLDevice::enumerate()
+            .context("listing EGL devices")?
+            .find_map(|device| {
+                let node = device.try_get_render_node().ok().flatten()?;
+                Some((device, node))
+            })
+            .ok_or_else(|| anyhow!("no GPU with a render node"))?;
+        tracing::info!(node = ?device.render_device_path().ok(), "drawing on the GPU");
+        // SAFETY: the display is only used from this thread, with its context.
+        let display = unsafe { EGLDisplay::new(device) }.context("opening the EGL display")?;
+        Self::new(&display, node)
+    }
+
+    pub fn node(&self) -> DrmNode {
+        self.node
     }
 
     /// The formats clients can hand buffers over in, and the GPU to
@@ -213,6 +232,30 @@ impl Gpu {
             .render_output(&mut self.renderer, &mut target, 0, elements, clear)
             .ok()?;
         read(&mut self.renderer, &target, region)
+    }
+
+    /// Hands each picture of `output` waiting for a frame what `elements`
+    /// show, or, left without the cursor, what the output shows at `now`
+    /// without it.
+    pub fn hand_out(
+        &mut self,
+        captures: &mut Vec<Capture>,
+        output: &Output,
+        shell: &mut Shell,
+        now: Instant,
+        elements: &[OutputElement],
+        panes: &mut Panes,
+    ) {
+        let clear: Color32F = shell.desktop.look.wallpaper.primary.into();
+        for capture in captures.drain(..) {
+            let image = if capture.cursor {
+                self.output_image(output, clear, elements, capture.region)
+            } else {
+                let bare = self.output_elements(output, shell, now, false, panes);
+                self.output_image(output, clear, &bare, capture.region)
+            };
+            (capture.done)(image.ok_or("the frame could not be read back"));
+        }
     }
 
     fn draw_and_read<E>(

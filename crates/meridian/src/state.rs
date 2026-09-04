@@ -63,7 +63,7 @@ use smithay::{
 
 use crate::{
     animation::{Kind, Motion, Pose},
-    backend::{Backend, headless::Headless, tty::Tty},
+    backend::{Backend, headless::Headless, nested::Nested, tty::Tty},
     buffers::Buffers,
     capture::Captures,
     config::{BackendKind, Config, SettingsSource},
@@ -349,6 +349,7 @@ impl State {
         CursorShapeManagerState::new::<Self>(&dh);
         let backend = match config.backend {
             BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),
+            BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),
             BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle)?)),
         };
         let mut state = Self {
@@ -412,7 +413,7 @@ impl State {
         crate::tearing::create_global(&state.display);
         crate::virtual_pointer::create_global(&state.display);
         match config.backend {
-            BackendKind::Headless { outputs } => {
+            BackendKind::Headless { outputs } | BackendKind::Nested { outputs } => {
                 for _ in 0..outputs {
                     state.add_output(config.output_size)?;
                 }

@@ -5,7 +5,6 @@ use anyhow::{Context, anyhow};
 use smithay::{
     backend::{
         allocator::Fourcc,
-        egl::{EGLDevice, EGLDisplay},
         renderer::{Bind, Offscreen, damage::OutputDamageTracker, gles::GlesTexture},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
@@ -38,18 +37,9 @@ struct Screen {
 
 impl Headless {
     pub fn new() -> anyhow::Result<Self> {
-        let (device, node) = EGLDevice::enumerate()
-            .context("listing EGL devices")?
-            .find_map(|device| {
-                let node = device.try_get_render_node().ok().flatten()?;
-                Some((device, node))
-            })
-            .ok_or_else(|| anyhow!("no GPU with a render node"))?;
-        info!(node = ?device.render_device_path().ok(), "drawing headless outputs");
-        // SAFETY: the display is only used from this thread, with its context.
-        let display = unsafe { EGLDisplay::new(device) }.context("opening the EGL display")?;
+        info!("drawing headless outputs");
         Ok(Self {
-            gpu: Gpu::new(&display, node)?,
+            gpu: Gpu::any()?,
             outputs: Vec::new(),
             made: 0,
         })
