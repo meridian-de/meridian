@@ -5,6 +5,7 @@ pub mod lamp;
 pub mod rounded;
 pub mod shadow;
 pub mod snapshot;
+pub mod titlebar;
 pub mod wallpaper;
 
 use std::{sync::Arc, time::Instant};
@@ -36,6 +37,7 @@ use self::{
     lamp::{LampElement, LampShader},
     rounded::{Radii, RoundedRect, RoundedSurface, Shaders},
     shadow::Shadows,
+    titlebar::{TitlebarShader, TitlebarShape},
     wallpaper::WallpaperShaders,
 };
 use crate::{
@@ -47,7 +49,6 @@ use crate::{
     settings::Look,
     shell::output_area,
     state::{Closing, DragIcon, Shell},
-    titlebar,
     wallpaper::Picture,
     window::{CORNER_RADIUS, Window, WindowId},
 };
@@ -65,6 +66,7 @@ smithay::backend::renderer::element::render_elements! {
     Buffer = MemoryRenderBufferRenderElement<GlesRenderer>,
     Texture = TextureRenderElement<GlesTexture>,
     Shape = RoundedRect,
+    Titlebar = TitlebarShape,
     Solid = SolidColorRenderElement,
     Glass = GlassElement,
     Lamp = LampElement,
@@ -78,6 +80,7 @@ pub struct Assets {
     pub glass: GlassShaders,
     pub lamp: LampShader,
     pub wallpaper: WallpaperShaders,
+    pub titlebar: TitlebarShader,
 }
 
 impl Assets {
@@ -91,6 +94,7 @@ impl Assets {
             lamp: LampShader::compile(renderer).context("compiling the lamp shader")?,
             wallpaper: WallpaperShaders::compile(renderer)
                 .context("compiling the wallpaper shaders")?,
+            titlebar: TitlebarShader::compile(renderer).context("compiling the titlebar shader")?,
         })
     }
 }
@@ -650,7 +654,7 @@ impl Painter<'_> {
         if window.titlebar_height() == 0 {
             return;
         }
-        let drawn = titlebar::Content {
+        let drawn = crate::titlebar::Content {
             width: framing.real_content.size.w,
             title: window.title(),
             active: window.activated,
@@ -658,28 +662,42 @@ impl Painter<'_> {
             rounded: !window.fills(),
         };
         let frame = framing.pose.frame;
-        // Stretched only when posed: a titlebar drawn as it is stays sharp.
-        let (src, size) = if frame == window.frame().to_f64() {
-            (None, None)
-        } else {
-            let whole = Size::from((drawn.width, window.titlebar_height()));
-            (
-                Some(Rectangle::from_size(whole.to_f64())),
-                Some(Size::<f64, Logical>::from((frame.size.w, framing.titlebar)).to_i32_round()),
-            )
-        };
-        let buffer = window.titlebar.buffer(self.look, drawn);
-        if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
-            self.renderer,
-            self.place.physical(frame.loc),
-            buffer,
-            Some(framing.pose.alpha),
-            src,
-            size,
-            Kind::Unspecified,
-        ) {
-            self.elements.push(OutputElement::Buffer(element));
+        let area = Rectangle::new(frame.loc, (frame.size.w, framing.titlebar).into());
+        let bar = Size::from((f64::from(drawn.width), f64::from(crate::titlebar::HEIGHT)));
+        let stretch = (area.size.w / bar.w, area.size.h / bar.h);
+        let text_scale = self.place.scale.x.ceil() as i32;
+        let posed = frame != window.frame().to_f64();
+        let (paint, title) = window.titlebar.draw(self.look, &drawn, text_scale);
+        if let Some(title) = title {
+            let at = area.loc + Point::from((title.at.x * stretch.0, title.at.y * stretch.1));
+            // Stretched only when posed: a title drawn as it is stays sharp.
+            // A size alone would cut the buffer to it rather than scale it.
+            let size = posed.then(|| {
+                Size::<f64, Logical>::from((title.size.w * stretch.0, title.size.h * stretch.1))
+                    .to_i32_round()
+            });
+            if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+                self.renderer,
+                self.place.physical(at),
+                &title.buffer,
+                Some(framing.pose.alpha),
+                posed.then(|| Rectangle::from_size(title.size)),
+                size,
+                Kind::Unspecified,
+            ) {
+                self.elements.push(OutputElement::Buffer(element));
+            }
         }
+        self.elements
+            .push(OutputElement::Titlebar(TitlebarShape::new(
+                window.ids.titlebar.clone(),
+                window.titlebar.commit,
+                &self.assets.titlebar,
+                Rectangle::new(area.loc - self.place.origin.to_f64(), area.size),
+                bar,
+                paint,
+                framing.pose.alpha,
+            )));
     }
 }
 

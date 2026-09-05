@@ -97,6 +97,7 @@ pub struct ElementIds {
     /// The shadow of the window unfocused, then focused.
     pub shadow: [SliceIds; 2],
     pub dim: Id,
+    pub titlebar: Id,
 }
 
 impl Default for ElementIds {
@@ -104,6 +105,7 @@ impl Default for ElementIds {
         Self {
             shadow: std::array::from_fn(|_| std::array::from_fn(|_| Id::new())),
             dim: Id::new(),
+            titlebar: Id::new(),
         }
     }
 }

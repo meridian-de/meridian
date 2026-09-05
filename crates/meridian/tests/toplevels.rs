@@ -234,6 +234,7 @@ fn the_dock_is_given_the_icons_windows_set() {
         width: 16,
         height: 16,
         middle: 0xFF30_C060,
+        top_left: 0xFF30_C060,
     };
     heard.wait_for("the drawn icon", icon("drawn", None, Some(drawn)));
 }
@@ -263,6 +264,9 @@ fn the_dock_is_given_a_picture_of_a_window_as_it_is_minimized() {
     let ratio = f64::from(picture.width) / f64::from(picture.height);
     assert!((ratio - f64::from(left.width) / f64::from(left.height)).abs() < 0.05);
     assert_eq!(picture.middle, 0xFF30_60C0);
+    // The titlebar Meridian draws for it, above what it drew.
+    assert_eq!(picture.top_left >> 24, 0xFF, "no titlebar");
+    assert_ne!(picture.top_left, 0xFF30_60C0, "no titlebar");
     let minimized = States {
         minimized: true,
         ..NONE

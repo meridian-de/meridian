@@ -1,10 +1,12 @@
-//! The header bar Meridian draws over windows it decorates, after libadwaita's.
-
-use std::f64::consts::PI;
+//! The header bar Meridian draws over windows it decorates, after libadwaita's:
+//! how it is laid out and painted, and where its buttons are.
 
 use smithay::{
-    backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
-    utils::Transform,
+    backend::{
+        allocator::Fourcc,
+        renderer::{element::memory::MemoryRenderBuffer, utils::CommitCounter},
+    },
+    utils::{Logical, Point, Size, Transform},
 };
 
 use crate::settings::{Look, WindowButton};
@@ -16,13 +18,19 @@ pub const HEIGHT: i32 = 46;
 const PADDING: f64 = 6.0;
 const SLOT_WIDTH: f64 = 34.0;
 const SLOT_SPACING: f64 = 3.0;
-const CIRCLE_RADIUS: f64 = 12.0;
 const TITLE_MARGIN: f64 = 12.0;
 // Backdrop header bars dim what is on them rather than recolor it.
-const BACKDROP_CONTENT_ALPHA: f64 = 0.5;
+const BACKDROP_CONTENT_ALPHA: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy)]
-struct Rgba(f64, f64, f64, f64);
+struct Rgba(f32, f32, f32, f32);
+
+impl Rgba {
+    fn premultiplied(self, alpha: f32) -> [f32; 4] {
+        let a = self.3 * alpha;
+        [self.0 * a, self.1 * a, self.2 * a, a]
+    }
+}
 
 struct Palette {
     background: Rgba,
@@ -57,10 +65,43 @@ pub struct Content {
     pub rounded: bool,
 }
 
-/// A window's titlebar, drawn again only when what it shows changes.
+/// How the GPU paints the bar, in its logical pixels: colors premultiplied,
+/// each button's middle across it, if it has one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Paint {
+    pub background: [f32; 4],
+    pub foreground: [f32; 4],
+    pub radius: f32,
+    pub close: Option<f32>,
+    pub maximize: Option<f32>,
+    pub minimize: Option<f32>,
+    pub maximized: bool,
+}
+
+/// The title, laid out and drawn, and where on the bar it goes.
+#[derive(Debug)]
+pub struct Title {
+    pub buffer: MemoryRenderBuffer,
+    pub at: Point<f64, Logical>,
+    pub size: Size<f64, Logical>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Written {
+    text: String,
+    font: String,
+    color: [f32; 4],
+    width: f64,
+    scale: i32,
+}
+
+/// A window's titlebar: what the GPU paints it with, counted as it changes,
+/// and its title, drawn again only when it changes.
 #[derive(Debug, Default)]
 pub struct Titlebar {
-    drawn: Option<(Look, Content, MemoryRenderBuffer)>,
+    pub commit: CommitCounter,
+    painted: Option<Paint>,
+    title: Option<(Written, Title)>,
 }
 
 impl Titlebar {
@@ -77,16 +118,77 @@ impl Titlebar {
         (side(look.buttons.left.len()) + side(look.buttons.right.len()) + 2.0 * TITLE_MARGIN) as i32
     }
 
-    pub fn buffer(&mut self, look: &Look, content: Content) -> &MemoryRenderBuffer {
-        let stale = self
-            .drawn
-            .as_ref()
-            .is_none_or(|(drawn_look, drawn, _)| drawn_look != look || *drawn != content);
-        if stale {
-            let buffer = draw(look, &content);
-            self.drawn = Some((look.clone(), content, buffer));
+    /// How the bar is painted, and its title at `scale`, if it has one
+    /// with room for it.
+    pub fn draw(&mut self, look: &Look, content: &Content, scale: i32) -> (Paint, Option<&Title>) {
+        let palette = match (look.dark, content.active) {
+            (false, true) => &LIGHT,
+            (false, false) => &LIGHT_BACKDROP,
+            (true, true) => &DARK,
+            (true, false) => &DARK_BACKDROP,
+        };
+        let content_alpha = if content.active {
+            1.0
+        } else {
+            BACKDROP_CONTENT_ALPHA
+        };
+        let width = f64::from(content.width);
+        let mut paint = Paint {
+            background: palette.background.premultiplied(1.0),
+            foreground: palette.foreground.premultiplied(content_alpha),
+            radius: if content.rounded {
+                crate::window::CORNER_RADIUS as f32
+            } else {
+                0.0
+            },
+            close: None,
+            maximize: None,
+            minimize: None,
+            maximized: content.maximized,
+        };
+        let mut left_edge = PADDING;
+        let mut right_edge = width - PADDING;
+        for (button, center) in slots(look, content.width) {
+            let slot = match button {
+                WindowButton::Close => &mut paint.close,
+                WindowButton::Maximize => &mut paint.maximize,
+                WindowButton::Minimize => &mut paint.minimize,
+            };
+            *slot = Some(center as f32);
+            if center < width / 2.0 {
+                left_edge = left_edge.max(center + SLOT_WIDTH / 2.0);
+            } else {
+                right_edge = right_edge.min(center - SLOT_WIDTH / 2.0);
+            }
         }
-        &self.drawn.as_ref().expect("drawn above").2
+        if self.painted != Some(paint) {
+            self.painted = Some(paint);
+            self.commit.increment();
+        }
+
+        // Centered on the whole bar, shrunk evenly so it never runs under the
+        // buttons of either side.
+        let half = (width / 2.0 - left_edge).min(right_edge - width / 2.0) - TITLE_MARGIN;
+        if half <= 0.0 || content.title.is_empty() {
+            self.title = None;
+            return (paint, None);
+        }
+        let written = Written {
+            text: content.title.clone(),
+            font: look.title_font.clone(),
+            color: palette.foreground.premultiplied(content_alpha),
+            width: 2.0 * half,
+            scale,
+        };
+        if self
+            .title
+            .as_ref()
+            .is_none_or(|(drawn, _)| *drawn != written)
+        {
+            let title = write(&written, (width / 2.0 - half, f64::from(HEIGHT) / 2.0));
+            self.title = Some((written, title));
+        }
+        (paint, self.title.as_ref().map(|(_, title)| title))
     }
 
     /// The button under a point on the bar, in its own coordinates.
@@ -114,132 +216,61 @@ fn slots(look: &Look, width: i32) -> Vec<(WindowButton, f64)> {
     slots
 }
 
-fn set_source(cr: &cairo::Context, color: Rgba, alpha: f64) {
-    cr.set_source_rgba(color.0, color.1, color.2, color.3 * alpha);
-}
-
-// Glyphs in a 16 px box, as symbolic icons are.
-fn draw_icon(cr: &cairo::Context, button: WindowButton, maximized: bool, x: f64, y: f64) {
-    cr.save().ok();
-    cr.translate(x - 8.0, y - 8.0);
-    match button {
-        WindowButton::Close => {
-            cr.set_line_width(1.5);
-            cr.set_line_cap(cairo::LineCap::Round);
-            cr.move_to(4.5, 4.5);
-            cr.line_to(11.5, 11.5);
-            cr.move_to(11.5, 4.5);
-            cr.line_to(4.5, 11.5);
-            cr.stroke().ok();
-        }
-        WindowButton::Maximize => {
-            cr.set_line_width(1.0);
-            if maximized {
-                cr.rectangle(4.5, 6.5, 5.0, 5.0);
-                cr.move_to(6.5, 4.5);
-                cr.line_to(11.5, 4.5);
-                cr.line_to(11.5, 9.5);
-            } else {
-                cr.rectangle(4.5, 4.5, 7.0, 7.0);
-            }
-            cr.stroke().ok();
-        }
-        WindowButton::Minimize => {
-            cr.rectangle(4.0, 10.0, 8.0, 1.5);
-            cr.fill().ok();
-        }
-    }
-    cr.restore().ok();
-}
-
-fn draw(look: &Look, content: &Content) -> MemoryRenderBuffer {
-    let width = content.width.max(1);
-    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, HEIGHT)
-        .expect("a titlebar-sized image");
+fn write(written: &Written, (left, middle): (f64, f64)) -> Title {
+    let layout = |context: &cairo::Context| {
+        let layout = pangocairo::functions::create_layout(context);
+        pangocairo::functions::context_set_resolution(&layout.context(), 96.0);
+        layout.context_changed();
+        layout.set_font_description(Some(&pangocairo::pango::FontDescription::from_string(
+            &written.font,
+        )));
+        layout.set_text(&written.text);
+        layout.set_single_paragraph_mode(true);
+        layout.set_ellipsize(pangocairo::pango::EllipsizeMode::End);
+        layout.set_width((written.width * f64::from(pangocairo::pango::SCALE)) as i32);
+        layout.set_alignment(pangocairo::pango::Alignment::Center);
+        layout
+    };
+    let measure =
+        cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).expect("a one pixel image");
+    let (_, height) =
+        layout(&cairo::Context::new(&measure).expect("a context on an image")).pixel_size();
+    let scale = written.scale.max(1);
+    let exact = Point::<f64, Logical>::from((left, middle - f64::from(height) / 2.0));
+    let at = Point::from((exact.x.floor(), exact.y.floor()));
+    let shift = exact - at;
+    let width = (written.width + shift.x).ceil() as i32;
+    let height = (f64::from(height.max(1)) + shift.y).ceil() as i32;
+    let mut surface =
+        cairo::ImageSurface::create(cairo::Format::ARgb32, width * scale, height * scale)
+            .expect("a title-sized image");
     {
-        let cr = cairo::Context::new(&surface).expect("a context on an image");
-        paint(&cr, look, content);
+        let context = cairo::Context::new(&surface).expect("a context on an image");
+        context.scale(f64::from(scale), f64::from(scale));
+        context.translate(shift.x, shift.y);
+        let laid_out = layout(&context);
+        let [r, g, b, a] = written.color.map(f64::from);
+        let unmultiplied = |channel: f64| if a > 0.0 { channel / a } else { 0.0 };
+        context.set_source_rgba(unmultiplied(r), unmultiplied(g), unmultiplied(b), a);
+        pangocairo::functions::show_layout(&context, &laid_out);
     }
     surface.flush();
-    let stride = surface.stride();
     let data = surface.data().expect("the only reference to the image");
-    // Cairo's ARGB32 is native-endian, which is DRM's ARGB8888 on little-endian
-    // machines.
-    debug_assert_eq!(stride, width * 4);
-    MemoryRenderBuffer::from_slice(
+    // Cairo's ARGB32 is native-endian, which is DRM's ARGB8888 on
+    // little-endian machines.
+    let buffer = MemoryRenderBuffer::from_slice(
         &data,
         Fourcc::Argb8888,
-        (width, HEIGHT),
-        1,
+        (width * scale, height * scale),
+        scale,
         Transform::Normal,
         None,
-    )
-}
-
-fn paint(cr: &cairo::Context, look: &Look, content: &Content) {
-    let width = f64::from(content.width);
-    let height = f64::from(HEIGHT);
-    if content.rounded {
-        let radius = f64::from(crate::window::CORNER_RADIUS);
-        cr.arc(radius, radius, radius, PI, 1.5 * PI);
-        cr.arc(width - radius, radius, radius, 1.5 * PI, 2.0 * PI);
-        cr.line_to(width, height);
-        cr.line_to(0.0, height);
-        cr.close_path();
-        cr.clip();
+    );
+    Title {
+        buffer,
+        at,
+        size: (f64::from(width), f64::from(height)).into(),
     }
-
-    let palette = match (look.dark, content.active) {
-        (false, true) => &LIGHT,
-        (false, false) => &LIGHT_BACKDROP,
-        (true, true) => &DARK,
-        (true, false) => &DARK_BACKDROP,
-    };
-    let content_alpha = if content.active {
-        1.0
-    } else {
-        BACKDROP_CONTENT_ALPHA
-    };
-    set_source(cr, palette.background, 1.0);
-    cr.paint().ok();
-
-    let middle = height / 2.0;
-    let mut left_edge = PADDING;
-    let mut right_edge = width - PADDING;
-    for (button, center) in slots(look, content.width) {
-        set_source(cr, palette.foreground, 0.1 * content_alpha);
-        cr.arc(center, middle, CIRCLE_RADIUS, 0.0, 2.0 * PI);
-        cr.fill().ok();
-        set_source(cr, palette.foreground, content_alpha);
-        draw_icon(cr, button, content.maximized, center, middle);
-        if center < width / 2.0 {
-            left_edge = left_edge.max(center + SLOT_WIDTH / 2.0);
-        } else {
-            right_edge = right_edge.min(center - SLOT_WIDTH / 2.0);
-        }
-    }
-
-    // Centered on the whole bar, shrunk evenly so it never runs under the
-    // buttons of either side.
-    let half = (width / 2.0 - left_edge).min(right_edge - width / 2.0) - TITLE_MARGIN;
-    if half <= 0.0 || content.title.is_empty() {
-        return;
-    }
-    let layout = pangocairo::functions::create_layout(cr);
-    pangocairo::functions::context_set_resolution(&layout.context(), 96.0);
-    layout.context_changed();
-    layout.set_font_description(Some(&pangocairo::pango::FontDescription::from_string(
-        &look.title_font,
-    )));
-    layout.set_text(&content.title);
-    layout.set_single_paragraph_mode(true);
-    layout.set_ellipsize(pangocairo::pango::EllipsizeMode::End);
-    layout.set_width((2.0 * half * f64::from(pangocairo::pango::SCALE)) as i32);
-    layout.set_alignment(pangocairo::pango::Alignment::Center);
-    let (_, text_height) = layout.pixel_size();
-    set_source(cr, palette.foreground, content_alpha);
-    cr.move_to(width / 2.0 - half, middle - f64::from(text_height) / 2.0);
-    pangocairo::functions::show_layout(cr, &layout);
 }
 
 #[cfg(test)]

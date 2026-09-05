@@ -243,19 +243,24 @@ pub struct Picture {
     pub width: u32,
     pub height: u32,
     pub middle: u32,
+    /// Near the left end of the top, where a titlebar is.
+    pub top_left: u32,
 }
 
 impl Picture {
     fn read(fd: std::os::fd::OwnedFd, width: u32, height: u32, stride: u32) -> Self {
-        let mut pixel = [0; 4];
-        let at = u64::from(height / 2 * stride + width / 2 * 4);
-        File::from(fd)
-            .read_exact_at(&mut pixel, at)
-            .expect("the picture read");
+        let file = File::from(fd);
+        let pixel = |x: u32, y: u32| {
+            let mut pixel = [0; 4];
+            file.read_exact_at(&mut pixel, u64::from(y * stride + x * 4))
+                .expect("the picture read");
+            u32::from_le_bytes(pixel)
+        };
         Self {
             width,
             height,
-            middle: u32::from_le_bytes(pixel),
+            middle: pixel(width / 2, height / 2),
+            top_left: pixel(width / 8, 4),
         }
     }
 }

@@ -198,6 +198,33 @@ fn windows_keep_their_sizes_to_each_other() {
 }
 
 #[test]
+fn titles_stay_whole_in_the_middle_of_windows_shown_smaller() {
+    let overview = Overview::start(false);
+    overview.open();
+    let red = overview.window("red");
+    let place = overview.place(red.id);
+    assert!(place.width * 10 < red.width * 9, "{place:?} is not smaller");
+    let shot = overview.session.screenshot();
+    let left = place.x + 6;
+    let bar_end = (place.y..place.y + place.height)
+        .find(|&y| close_to(shot.pixel(left, y), rgb(WINDOWS[0].1)))
+        .expect("red under the titlebar");
+    // Short of the close button on the right, about as wide as the bar is tall.
+    let right = place.x + place.width - (bar_end - place.y) - 4;
+    let written: Vec<(i32, i32)> = (place.y + 2..bar_end - 1)
+        .flat_map(|y| (left..right).map(move |x| (x, y)))
+        .filter(|&(x, y)| shot.pixel(x, y).iter().all(|&channel| channel < 0xB0))
+        .collect();
+    let first = written.iter().map(|&(x, _)| x).min().expect("a title");
+    let last = written.iter().map(|&(x, _)| x).max().expect("a title");
+    let middle = place.x + place.width / 2;
+    assert!(
+        (i32::midpoint(first, last) - middle).abs() <= 3,
+        "written from {first} to {last} in a window around {middle}"
+    );
+}
+
+#[test]
 fn the_selected_window_has_its_title_under_it() {
     let overview = Overview::start(false);
     overview.open();

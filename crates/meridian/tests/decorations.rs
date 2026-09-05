@@ -1,6 +1,9 @@
 mod support;
 
-use meridian::control::{Image, Switch, WindowInfo};
+use meridian::{
+    control::{Image, Switch, WindowInfo},
+    settings::ButtonLayout,
+};
 
 use support::{
     BACKGROUND, Decorations, RED, Session, Solid, assert_color, close_to, solid::Running,
@@ -16,7 +19,7 @@ fn darker(color: [u8; 3], than: [u8; 3]) -> bool {
     color
         .iter()
         .zip(than)
-        .all(|(&color, than)| than >= color + 12)
+        .all(|(&color, than)| u16::from(than) >= u16::from(color) + 12)
 }
 
 fn open(session: &Session, decorations: Decorations) -> (Running, WindowInfo) {
@@ -109,4 +112,38 @@ fn a_rounded_client_side_window_keeps_its_clear_corners() {
         );
     }
     assert!(close_to(at(&image, &window, window.width / 2, 1), RED));
+}
+
+#[test]
+fn the_titlebar_shows_its_buttons_and_title() {
+    let session = Session::configured(|config| {
+        config.desktop.look.buttons = ButtonLayout::parse("minimize:maximize,close");
+    });
+    let (_client, window) = open(&session, Decorations::Server);
+    let image = session.screenshot();
+    let middle = TITLEBAR / 2;
+    let bar = at(&image, &window, window.width / 2, 4);
+    // Slots are 34 wide from 6 in, 3 apart; glyphs sit in a 16 px box.
+    let (close, maximize, minimize) = (-(6 + 17), -(6 + 34 + 3 + 17), 6 + 17);
+    for center in [close, maximize, minimize] {
+        let ring = at(&image, &window, center, middle - 10);
+        assert!(
+            darker(ring, bar),
+            "{ring:02x?} under {bar:02x?} at {center}"
+        );
+        assert!(!darker(at(&image, &window, center, middle - 14), ring));
+    }
+    let ring = at(&image, &window, close, middle - 10);
+    let glyphs = [
+        (close, middle),
+        (maximize - 4, middle - 3),
+        (minimize, middle + 2),
+    ];
+    for (x, y) in glyphs {
+        let glyph = at(&image, &window, x, y);
+        assert!(darker(glyph, ring), "{glyph:02x?} at ({x}, {y})");
+    }
+    let title =
+        (-30..30).any(|dx| darker(at(&image, &window, window.width / 2 + dx, middle), ring));
+    assert!(title, "no title across the middle of the bar");
 }

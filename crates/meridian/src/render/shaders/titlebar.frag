@@ -1,0 +1,91 @@
+precision highp float;
+
+varying vec2 v_coords;
+uniform float alpha;
+
+#if defined(DEBUG_FLAGS)
+uniform float tint;
+#endif
+
+// The bar as laid out, in logical pixels, and how many of them one pixel
+// drawn covers.
+uniform vec2 bar_size;
+uniform float pixel;
+// Of the top corners.
+uniform float radius;
+// Premultiplied.
+uniform vec4 background;
+uniform vec4 foreground;
+// Where each button's middle is across the bar; below zero when it has none.
+uniform float close;
+uniform float maximize;
+uniform float minimize;
+uniform float maximized;
+
+//_COVERAGE_
+
+// How much of a pixel a shape covers, from how far outside it the pixel's
+// middle is, in logical pixels.
+float fill(float distance) {
+    return clamp(0.5 - distance / pixel, 0.0, 1.0);
+}
+
+float segment(vec2 p, vec2 a, vec2 b) {
+    vec2 pa = p - a;
+    vec2 ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+
+// Signed: negative inside.
+float box(vec2 p, vec2 low, vec2 high) {
+    vec2 d = abs(p - (low + high) * 0.5) - (high - low) * 0.5;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
+vec4 over(vec4 top, vec4 under) {
+    return top + under * (1.0 - top.a);
+}
+
+// Glyphs in a 16 px box, as symbolic icons are.
+float glyph(vec2 q, float kind) {
+    if (kind < 0.5) {
+        return min(segment(q, vec2(4.5), vec2(11.5)),
+                   segment(q, vec2(11.5, 4.5), vec2(4.5, 11.5))) - 0.75;
+    }
+    if (kind < 1.5) {
+        if (maximized > 0.5) {
+            float front = abs(box(q, vec2(4.5, 6.5), vec2(9.5, 11.5))) - 0.5;
+            float back = min(segment(q, vec2(6.5, 4.5), vec2(11.5, 4.5)),
+                             segment(q, vec2(11.5, 4.5), vec2(11.5, 9.5))) - 0.5;
+            return min(front, back);
+        }
+        return abs(box(q, vec2(4.5), vec2(11.5))) - 0.5;
+    }
+    return box(q, vec2(4.0, 10.0), vec2(12.0, 11.5));
+}
+
+vec4 button(vec4 under, vec2 p, float center, float kind) {
+    if (center < 0.0)
+        return under;
+    vec2 middle = vec2(center, bar_size.y * 0.5);
+    vec4 ring = foreground * 0.1 * fill(length(p - middle) - 12.0);
+    vec4 drawn = foreground * fill(glyph(p - middle + 8.0, kind));
+    return over(drawn, over(ring, under));
+}
+
+void main() {
+    vec2 p = v_coords * bar_size;
+    vec4 color = background
+        * coverage(p / pixel, bar_size / pixel, vec4(radius, radius, 0.0, 0.0) / pixel);
+    color = button(color, p, close, 0.0);
+    color = button(color, p, maximize, 1.0);
+    color = button(color, p, minimize, 2.0);
+    color = color * alpha;
+
+#if defined(DEBUG_FLAGS)
+    if (tint == 1.0)
+        color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
+#endif
+
+    gl_FragColor = color;
+}
