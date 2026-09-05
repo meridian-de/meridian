@@ -5,6 +5,7 @@ pub mod lamp;
 pub mod rounded;
 pub mod shadow;
 pub mod snapshot;
+pub mod wallpaper;
 
 use std::{sync::Arc, time::Instant};
 
@@ -35,6 +36,7 @@ use self::{
     lamp::{LampElement, LampShader},
     rounded::{Radii, RoundedRect, RoundedSurface, Shaders},
     shadow::Shadows,
+    wallpaper::WallpaperShaders,
 };
 use crate::{
     animation::Pose,
@@ -46,7 +48,7 @@ use crate::{
     shell::output_area,
     state::{Closing, DragIcon, Shell},
     titlebar,
-    wallpaper::{self, Picture},
+    wallpaper::Picture,
     window::{CORNER_RADIUS, Window, WindowId},
 };
 
@@ -75,6 +77,7 @@ pub struct Assets {
     pub shadows: Shadows,
     pub glass: GlassShaders,
     pub lamp: LampShader,
+    pub wallpaper: WallpaperShaders,
 }
 
 impl Assets {
@@ -86,6 +89,8 @@ impl Assets {
             shadows: Shadows::new(renderer).context("baking the shadows")?,
             glass: GlassShaders::compile(renderer).context("compiling the glass shaders")?,
             lamp: LampShader::compile(renderer).context("compiling the lamp shader")?,
+            wallpaper: WallpaperShaders::compile(renderer)
+                .context("compiling the wallpaper shaders")?,
         })
     }
 }
@@ -416,29 +421,18 @@ impl Painter<'_> {
         picture: Option<&Arc<Picture>>,
         bounds: Rectangle<i32, Logical>,
     ) {
-        let Some(size) = output.current_mode().map(|mode| mode.size) else {
-            return;
-        };
         let wallpaper = &look.wallpaper;
         let picture = picture.filter(|_| wallpaper.picture_uri(look.dark).is_some());
-        let buffer = wallpaper::buffer(
+        match wallpaper::element(
+            self.renderer,
+            &self.assets.wallpaper,
             output,
             wallpaper,
             picture,
-            output_area(output),
             bounds,
-            size,
-        );
-        match MemoryRenderBufferRenderElement::from_buffer(
-            self.renderer,
-            Point::<f64, Physical>::default(),
-            &buffer,
-            None,
-            None,
-            None,
-            Kind::Unspecified,
         ) {
-            Ok(element) => self.elements.push(OutputElement::Buffer(element)),
+            Ok(Some(element)) => self.elements.push(OutputElement::Texture(element)),
+            Ok(None) => {}
             Err(error) => tracing::warn!("cannot draw the wallpaper: {error}"),
         }
     }

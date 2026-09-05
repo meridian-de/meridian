@@ -141,6 +141,30 @@ fn a_scaled_picture_fits_without_cropping() {
 }
 
 #[test]
+fn a_picture_drawn_smaller_is_averaged_rather_than_picked_from() {
+    // Four times the screen, one white column in every four: each pixel
+    // of the screen covers four columns, a quarter of them white.
+    let desk = Desk::new();
+    let (width, height) = (
+        desk.width.unsigned_abs() * 4,
+        desk.height.unsigned_abs() * 4,
+    );
+    let stripes = desk.picture("stripes.png", width, height, |x, _| {
+        if x % 4 == 3 {
+            [0xFF, 0xFF, 0xFF, 0xFF]
+        } else {
+            [0x00, 0x00, 0x00, 0xFF]
+        }
+    });
+    desk.show(&stripes, Placement::Stretched);
+    let quarter = [0x40; 3];
+    desk.screen_shows(&[
+        ((desk.width / 2, desk.height / 2), quarter),
+        ((desk.width / 3, desk.height / 3), quarter),
+    ]);
+}
+
+#[test]
 fn a_zoomed_picture_fills_and_crops() {
     let desk = Desk::new();
     desk.show(&desk.red(), Placement::Zoomed);
