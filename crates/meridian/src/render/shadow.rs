@@ -1,21 +1,26 @@
 //! Drop shadows of server-side frames: the frame's outline blurred, baked
-//! once for each look and cut into the corners and one pixel wide edges that
-//! every window stretches to its own size. Nothing is drawn under the window,
-//! so a translucent one shows no dark slab.
+//! on the GPU once for each look and cut into the corners and one pixel wide
+//! edges that every window stretches to its own size. Nothing is drawn under
+//! the window, so a translucent one shows no dark slab.
 
 use smithay::{
     backend::{
         allocator::Fourcc,
         renderer::{
-            ImportMem, Renderer,
+            Bind, Color32F, Frame, Offscreen, Renderer,
             element::{Id, Kind, texture::TextureRenderElement},
-            gles::{GlesError, GlesRenderer, GlesTexture},
+            gles::{
+                GlesError, GlesPixelProgram, GlesRenderer, GlesTexture, Uniform, UniformName,
+                UniformType,
+            },
         },
     },
-    utils::{Buffer, Logical, Point, Rectangle, Scale, Transform},
+    utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
 use crate::window::CORNER_RADIUS;
+
+const COVERAGE: &str = include_str!("shaders/coverage.glsl");
 
 struct Layer {
     spread: f64,
@@ -61,57 +66,11 @@ const INACTIVE: Look = Look {
     outline: 0.048,
 };
 
-fn coverage(x: f64, y: f64, size: f64, radius: f64) -> f64 {
-    const SAMPLES: u32 = 4;
-    let inside = |px: f64, py: f64| {
-        let dx = (radius - px).max(px - (size - radius)).max(0.0);
-        let dy = (radius - py).max(py - (size - radius)).max(0.0);
-        dx * dx + dy * dy <= radius * radius
-            && (0.0..=size).contains(&px)
-            && (0.0..=size).contains(&py)
-    };
-    let step = |i: u32| (f64::from(i) + 0.5) / f64::from(SAMPLES);
-    let hits = (0..SAMPLES)
-        .flat_map(|i| (0..SAMPLES).map(move |j| (i, j)))
-        .filter(|&(i, j)| inside(x + step(i), y + step(j)))
-        .count();
-    hits as f64 / f64::from(SAMPLES * SAMPLES)
-}
-
 fn reach(layer: &Layer) -> i32 {
     (3.0 * layer.deviation).ceil() as i32
 }
 
-fn kernel(deviation: f64, reach: i32) -> Vec<f64> {
-    let cumulative = |x: f64| 0.5 * erfc(-x / (deviation * std::f64::consts::SQRT_2));
-    (-reach..=reach)
-        .map(|k| cumulative(f64::from(k) + 0.5) - cumulative(f64::from(k) - 0.5))
-        .collect()
-}
-
-fn erfc(x: f64) -> f64 {
-    let z = x.abs();
-    let t = 1.0 / (1.0 + 0.5 * z);
-    let polynomial = [
-        -1.265_512_23,
-        1.000_023_68,
-        0.374_091_96,
-        0.096_784_18,
-        -0.186_288_06,
-        0.278_868_07,
-        -1.135_203_98,
-        1.488_515_87,
-        -0.822_152_23,
-        0.170_872_77,
-    ]
-    .iter()
-    .rev()
-    .fold(0.0, |sum, coefficient| sum * t + coefficient);
-    let value = t * (-z * z + polynomial).exp();
-    if x >= 0.0 { value } else { 2.0 - value }
-}
-
-/// A shadow image, square, as alpha over black.
+/// How a shadow image, square, is laid out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Baked {
     pub size: i32,
@@ -119,13 +78,10 @@ pub struct Baked {
     pub margin: i32,
     /// How far in from each frame corner the shadow still bends with it.
     pub corner: i32,
-    /// Row by row.
-    pub alpha: Vec<u8>,
 }
 
 impl Baked {
-    fn bake(look: &Look) -> Self {
-        let radius = f64::from(CORNER_RADIUS);
+    fn measure(look: &Look) -> Self {
         let reach_all = look.layers.iter().map(reach).max().unwrap_or(0);
         let margin = look
             .layers
@@ -135,75 +91,57 @@ impl Baked {
         let corner = CORNER_RADIUS + reach_all;
         // Both corners and one pixel between them, where the edges are the
         // same all along.
-        let frame = 2 * corner + 1;
-        let size = frame + 2 * margin;
-        let length = (size * size) as usize;
-        let index = |x: i32, y: i32| (y * size + x) as usize;
-        let blur = |from: &[f64], weights: &[f64], reach: i32, step: (i32, i32)| {
-            let mut to = vec![0.0; length];
-            for y in 0..size {
-                for x in 0..size {
-                    to[index(x, y)] = (-reach..=reach)
-                        .map(|k| (x + k * step.0, y + k * step.1, k))
-                        .filter(|&(sx, sy, _)| (0..size).contains(&sx) && (0..size).contains(&sy))
-                        .map(|(sx, sy, k)| from[index(sx, sy)] * weights[(k + reach) as usize])
-                        .sum();
-                }
-            }
-            to
-        };
-
-        // What each pixel lets through of what is under it.
-        let mut kept = vec![1.0; length];
-        for layer in &look.layers {
-            let mut shape = vec![0.0; length];
-            for y in 0..size {
-                for x in 0..size {
-                    shape[index(x, y)] = coverage(
-                        f64::from(x - margin) + layer.spread,
-                        f64::from(y - margin) + layer.spread,
-                        f64::from(frame) + 2.0 * layer.spread,
-                        (radius + layer.spread).max(0.0),
-                    );
-                }
-            }
-            let reach = reach(layer);
-            let weights = kernel(layer.deviation, reach);
-            let blurred = blur(
-                &blur(&shape, &weights, reach, (1, 0)),
-                &weights,
-                reach,
-                (0, 1),
-            );
-            for (kept, blurred) in kept.iter_mut().zip(blurred) {
-                *kept *= 1.0 - layer.alpha * blurred;
-            }
-        }
-
-        let mut alpha = Vec::with_capacity(length);
-        for y in 0..size {
-            for x in 0..size {
-                let (fx, fy) = (f64::from(x - margin), f64::from(y - margin));
-                let window = coverage(fx, fy, f64::from(frame), radius);
-                let line =
-                    coverage(fx + 1.0, fy + 1.0, f64::from(frame + 2), radius + 1.0) - window;
-                let shadow = 1.0 - kept[index(x, y)] * (1.0 - look.outline * line);
-                alpha.push(((shadow * (1.0 - window)).clamp(0.0, 1.0) * 255.0).round() as u8);
-            }
-        }
+        let size = 2 * corner + 1 + 2 * margin;
         Self {
             size,
             margin,
             corner,
-            alpha,
         }
     }
 
-    fn pixels(&self) -> Vec<u8> {
-        self.alpha
-            .iter()
-            .flat_map(|&alpha| [0, 0, 0, alpha])
-            .collect()
+    fn frame(&self) -> i32 {
+        self.size - 2 * self.margin
+    }
+
+    fn bake(
+        &self,
+        renderer: &mut GlesRenderer,
+        program: &GlesPixelProgram,
+        look: &Look,
+    ) -> Result<GlesTexture, GlesError> {
+        let mut texture: GlesTexture =
+            renderer.create_buffer(Fourcc::Abgr8888, (self.size, self.size).into())?;
+        let whole = Rectangle::<i32, Physical>::from_size((self.size, self.size).into());
+        let layer = |layer: &Layer| {
+            (
+                layer.spread as f32,
+                layer.deviation as f32,
+                layer.alpha as f32,
+            )
+        };
+        let mut target = renderer.bind(&mut texture)?;
+        let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
+        frame.clear(Color32F::TRANSPARENT, &[whole])?;
+        frame.render_pixel_shader_to(
+            program,
+            Rectangle::from_size((1.0, 1.0).into()),
+            whole,
+            Size::from((1, 1)),
+            None,
+            1.0,
+            &[
+                Uniform::new("image", self.size as f32),
+                Uniform::new("margin", self.margin as f32),
+                Uniform::new("frame", self.frame() as f32),
+                Uniform::new("radius", CORNER_RADIUS as f32),
+                Uniform::new("first", layer(&look.layers[0])),
+                Uniform::new("second", layer(&look.layers[1])),
+                Uniform::new("outline", look.outline as f32),
+            ],
+        )?;
+        let _ = frame.finish()?;
+        drop(target);
+        Ok(texture)
     }
 
     /// Where each of the eight pieces is taken from and drawn to, around a
@@ -294,19 +232,27 @@ impl Shadows {
     /// # Errors
     /// When the renderer cannot take the images.
     pub fn new(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
-        let mut upload = |look: &Look| {
-            let baked = Baked::bake(look);
-            let texture = renderer.import_memory(
-                &baked.pixels(),
-                Fourcc::Argb8888,
-                (baked.size, baked.size).into(),
-                false,
-            )?;
+        let float = |name: &'static str| UniformName::new(name, UniformType::_1f);
+        let program = renderer.compile_custom_pixel_shader(
+            include_str!("shaders/shadow.frag").replace("//_COVERAGE_", COVERAGE),
+            &[
+                float("image"),
+                float("margin"),
+                float("frame"),
+                float("radius"),
+                UniformName::new("first", UniformType::_3f),
+                UniformName::new("second", UniformType::_3f),
+                float("outline"),
+            ],
+        )?;
+        let mut bake = |look: &Look| {
+            let baked = Baked::measure(look);
+            let texture = baked.bake(renderer, &program, look)?;
             Ok::<_, GlesError>((baked, texture))
         };
         Ok(Self {
-            active: upload(&ACTIVE)?,
-            inactive: upload(&INACTIVE)?,
+            active: bake(&ACTIVE)?,
+            inactive: bake(&INACTIVE)?,
         })
     }
 
@@ -373,26 +319,41 @@ impl Shadows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::gpu::{Gpu, read};
 
-    fn at(baked: &Baked, x: i32, y: i32) -> u8 {
-        baked.alpha[(y * baked.size + x) as usize]
+    fn baked(look: &Look) -> (Baked, Vec<u8>) {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let baked = Baked::measure(look);
+        let shaders = Shadows::new(&mut gpu.renderer).expect("the shadows bake");
+        let mut texture = if std::ptr::eq(look, &ACTIVE) {
+            shaders.active.1
+        } else {
+            shaders.inactive.1
+        };
+        let target = gpu.renderer.bind(&mut texture).unwrap();
+        let image = read(
+            &mut gpu.renderer,
+            &target,
+            Rectangle::from_size((baked.size, baked.size).into()),
+        )
+        .expect("the shadow reads back");
+        let alpha = image.pixels.chunks_exact(4).map(|pixel| pixel[3]).collect();
+        (baked, alpha)
     }
 
-    #[test]
-    fn erfc_matches_known_values() {
-        assert!((erfc(0.0) - 1.0).abs() < 1e-6);
-        assert!((erfc(1.0) - 0.157_299_2).abs() < 1e-6);
-        assert!((erfc(-1.0) - 1.842_700_8).abs() < 1e-6);
+    fn at((baked, alpha): &(Baked, Vec<u8>), x: i32, y: i32) -> u8 {
+        alpha[(y * baked.size + x) as usize]
     }
 
     #[test]
     fn the_shadow_is_clear_under_the_frame_and_fades_outwards() {
-        let baked = Baked::bake(&ACTIVE);
-        let middle = baked.size / 2;
-        assert_eq!(at(&baked, middle, middle), 0);
-        let below = baked.size - baked.margin;
-        let darkness: Vec<u8> = (0..baked.margin)
-            .map(|down| at(&baked, middle, below + down))
+        let shadow = baked(&ACTIVE);
+        let (size, margin) = (shadow.0.size, shadow.0.margin);
+        let middle = size / 2;
+        assert_eq!(at(&shadow, middle, middle), 0);
+        let below = size - margin;
+        let darkness: Vec<u8> = (0..margin)
+            .map(|down| at(&shadow, middle, below + down))
             .collect();
         assert!(darkness[0] > 0, "{darkness:?}");
         assert!(
@@ -404,15 +365,19 @@ mod tests {
 
     #[test]
     fn a_focused_window_casts_the_deeper_shadow() {
-        let active = Baked::bake(&ACTIVE);
-        let inactive = Baked::bake(&INACTIVE);
-        let just_below = |baked: &Baked| at(baked, baked.size / 2, baked.size - baked.margin + 2);
-        assert!(just_below(&active) > just_below(&inactive));
+        let just_below = |shadow: &(Baked, Vec<u8>)| {
+            at(
+                shadow,
+                shadow.0.size / 2,
+                shadow.0.size - shadow.0.margin + 2,
+            )
+        };
+        assert!(just_below(&baked(&ACTIVE)) > just_below(&baked(&INACTIVE)));
     }
 
     #[test]
     fn slices_cover_everything_around_the_frame_once() {
-        let baked = Baked::bake(&ACTIVE);
+        let baked = Baked::measure(&ACTIVE);
         let (width, height) = (300, 200);
         let slices = baked.slices(width, height);
         assert_eq!(slices.len(), 8);
@@ -437,7 +402,7 @@ mod tests {
 
     #[test]
     fn a_frame_narrower_than_two_corners_has_no_edges_across() {
-        let baked = Baked::bake(&ACTIVE);
+        let baked = Baked::measure(&ACTIVE);
         let slices = baked.slices(20, 200);
         assert_eq!(slices.len(), 6);
     }
