@@ -365,17 +365,28 @@ impl Painter<'_> {
             frame.loc.x + (frame.size.w - f64::from(title.size.w)) / 2.0,
             frame.loc.y + frame.size.h + overview::TITLE_BELOW,
         ));
+        let alpha = overview.shown.value(self.now) as f32;
+        let text = at + Point::from((overview::TITLE_PAD_X, overview::TITLE_PAD_Y));
         if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
             self.renderer,
-            self.place.physical(at),
-            &title.buffer,
-            Some(overview.shown.value(self.now) as f32),
+            self.place.physical(text),
+            &title.text,
+            Some(alpha),
             None,
             None,
             Kind::Unspecified,
         ) {
             self.elements.push(OutputElement::Buffer(element));
         }
+        let size = title.size.to_f64();
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            title.pill.clone(),
+            &self.assets.shaders,
+            Rectangle::new(at - self.place.origin.to_f64(), size),
+            overview::TITLE_PILL,
+            Radii::all(size.h / 2.0),
+            alpha,
+        )));
     }
 
     fn overview_backdrop(

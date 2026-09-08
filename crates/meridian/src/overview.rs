@@ -3,7 +3,7 @@
 //! where they are for their clients and keep drawing; only where they are
 //! drawn changes.
 
-use std::{f64::consts::PI, time::Instant};
+use std::time::Instant;
 
 use smithay::{
     backend::{
@@ -34,9 +34,11 @@ pub const HIGHLIGHT_COLOR: [f32; 4] = [0.3, 0.3, 0.3, 0.3];
 /// Premultiplied black over the outputs.
 pub const DIM_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.4];
 /// The title's pill: text inset, how far below the window, how wide at most.
-const TITLE_PAD_X: f64 = 12.0;
-const TITLE_PAD_Y: f64 = 6.0;
+pub const TITLE_PAD_X: f64 = 12.0;
+pub const TITLE_PAD_Y: f64 = 6.0;
 pub const TITLE_BELOW: f64 = 10.0;
+/// Premultiplied.
+pub const TITLE_PILL: [f32; 4] = [0.0, 0.0, 0.0, 0.6];
 const TITLE_MAX_WIDTH: f64 = 360.0;
 
 #[derive(Debug)]
@@ -65,8 +67,10 @@ struct Place {
 /// The selected window's title, drawn in a pill.
 #[derive(Debug)]
 pub struct Title {
-    pub buffer: MemoryRenderBuffer,
+    /// The text alone, white; the GPU paints the pill under it.
+    pub text: MemoryRenderBuffer,
     pub size: Size<i32, Logical>,
+    pub pill: Id,
 }
 
 impl Overview {
@@ -526,40 +530,28 @@ fn draw_title(title: &str, font: &str) -> Title {
     let width = (f64::from(text_width) + 2.0 * TITLE_PAD_X).ceil() as i32;
     let height = (f64::from(text_height) + 2.0 * TITLE_PAD_Y).ceil() as i32;
 
-    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height)
+    let (text_width, text_height) = (text_width.max(1), text_height.max(1));
+    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, text_width, text_height)
         .expect("a title-sized image");
     {
         let cr = cairo::Context::new(&surface).expect("a context on an image");
-        let radius = f64::from(height) / 2.0;
-        cr.new_sub_path();
-        cr.arc(radius, radius, radius, 0.5 * PI, 1.5 * PI);
-        cr.arc(
-            f64::from(width) - radius,
-            radius,
-            radius,
-            1.5 * PI,
-            2.5 * PI,
-        );
-        cr.close_path();
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.6);
-        cr.fill().ok();
         pangocairo::functions::update_layout(&cr, &layout);
         cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-        cr.move_to(TITLE_PAD_X, TITLE_PAD_Y);
         pangocairo::functions::show_layout(&cr, &layout);
     }
     surface.flush();
     let data = surface.data().expect("the only reference to the image");
     Title {
-        buffer: MemoryRenderBuffer::from_slice(
+        text: MemoryRenderBuffer::from_slice(
             &data,
             Fourcc::Argb8888,
-            (width, height),
+            (text_width, text_height),
             1,
             Transform::Normal,
             None,
         ),
         size: (width, height).into(),
+        pill: Id::new(),
     }
 }
 

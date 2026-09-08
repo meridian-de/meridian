@@ -233,10 +233,13 @@ fn the_selected_window_has_its_title_under_it() {
     let x = place.x + place.width / 2;
     let bottom = place.y + place.height;
     let backdrop = shot.pixel(2, bottom + 10);
-    assert!(
-        (bottom..bottom + 40).any(|y| darker(shot.pixel(x - 20, y), backdrop, 40)),
-        "no title under the selected window"
-    );
+    let pill = (bottom..bottom + 40)
+        .find(|&y| darker(shot.pixel(x - 20, y), backdrop, 40))
+        .expect("no title under the selected window");
+    // Written in white on the pill.
+    let written =
+        (pill..pill + 30).any(|y| (x - 60..x + 60).any(|x| darker(backdrop, shot.pixel(x, y), 40)));
+    assert!(written, "no text on the title's pill");
 }
 
 #[test]
