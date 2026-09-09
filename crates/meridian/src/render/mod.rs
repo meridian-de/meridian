@@ -14,7 +14,7 @@ use anyhow::Context;
 use smithay::{
     backend::renderer::{
         element::{
-            AsRenderElements, Element, Kind,
+            AsRenderElements, Element, Id, Kind,
             memory::MemoryRenderBufferRenderElement,
             solid::SolidColorRenderElement,
             surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
@@ -29,7 +29,10 @@ use smithay::{
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size},
-    wayland::{compositor::with_states, shell::wlr_layer::Layer},
+    wayland::{
+        compositor::{TraversalAction, with_states, with_surface_tree_downward},
+        shell::wlr_layer::Layer,
+    },
 };
 
 use self::{
@@ -42,6 +45,7 @@ use self::{
 };
 use crate::{
     animation::Pose,
+    color::{Conversion, management::SurfaceColor},
     cursor::Cursor,
     layers::BELOW,
     lock::Locked,
@@ -638,9 +642,14 @@ impl Painter<'_> {
         );
         let shaders = &self.assets.shaders;
         let in_place = moved == Point::default() && stretch == Scale::from(1.0);
+        let conversions = conversions(window.wl_surface());
         let surfaces = surfaces.into_iter().map(|element| {
+            let conversion = conversions
+                .iter()
+                .find(|(id, _)| id == element.id())
+                .map(|&(_, conversion)| conversion);
             posed(
-                RoundedSurface::new(element, shaders, shape, radii, in_place),
+                RoundedSurface::new(element, shaders, shape, radii, in_place, conversion),
                 real_origin,
                 stretch,
                 moved,
@@ -710,6 +719,27 @@ impl Painter<'_> {
                 framing.pose.alpha,
             )));
     }
+}
+
+fn conversions(root: &WlSurface) -> Vec<(Id, Conversion)> {
+    let mut found = Vec::new();
+    with_surface_tree_downward(
+        root,
+        (),
+        |_, _, ()| TraversalAction::DoChildren(()),
+        |surface, states, ()| {
+            let conversion = states
+                .cached_state
+                .get::<SurfaceColor>()
+                .current()
+                .conversion;
+            if let Some(conversion) = conversion {
+                found.push((Id::from_wayland_resource(surface), conversion));
+            }
+        },
+        |_, _, ()| true,
+    );
+    found
 }
 
 fn posed<E: Element>(

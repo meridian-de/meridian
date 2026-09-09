@@ -4,6 +4,7 @@ mod animation;
 mod backend;
 mod buffers;
 mod capture;
+mod color;
 pub mod config;
 pub mod control;
 mod cursor;

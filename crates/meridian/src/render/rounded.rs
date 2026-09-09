@@ -18,12 +18,16 @@ use smithay::{
     utils::{Buffer, Logical, Physical, Rectangle, Scale, Size, Transform, user_data::UserDataMap},
 };
 
+use crate::color::Conversion;
+
 const COVERAGE: &str = include_str!("shaders/coverage.glsl");
+const COLOR: &str = include_str!("shaders/color.glsl");
 
 /// The programs the elements here draw with, compiled once per renderer.
 #[derive(Debug, Clone)]
 pub struct Shaders {
     texture: GlesTexProgram,
+    converted: GlesTexProgram,
     rect: GlesPixelProgram,
 }
 
@@ -31,18 +35,35 @@ impl Shaders {
     /// # Errors
     /// When the GPU driver refuses a shader.
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
-        let with_coverage = |source: &str| source.replace("//_COVERAGE_", COVERAGE);
+        let with_coverage = |source: &str| {
+            source
+                .replace("//_COVERAGE_", COVERAGE)
+                .replace("//_COLOR_", COLOR)
+        };
         let shape = [
             UniformName::new("shape_size", UniformType::_2f),
             UniformName::new("radii", UniformType::_4f),
         ];
-        let texture = renderer.compile_custom_texture_shader(
-            with_coverage(include_str!("shaders/rounded_texture.frag")),
+        let rounded = [
+            UniformName::new("to_shape", UniformType::Matrix3x3),
+            shape[0].clone(),
+            shape[1].clone(),
+        ];
+        let source = with_coverage(include_str!("shaders/rounded_texture.frag"));
+        let texture = renderer.compile_custom_texture_shader(&source, &rounded)?;
+        let converted = renderer.compile_custom_texture_shader(
+            source.replace("//_DEFINES_", "#define CONVERT\n//_DEFINES_"),
             &[
-                UniformName::new("to_shape", UniformType::Matrix3x3),
-                shape[0].clone(),
-                shape[1].clone(),
-            ],
+                rounded.as_slice(),
+                &[
+                    UniformName::new("tf", UniformType::_1f),
+                    UniformName::new("tf_power", UniformType::_1f),
+                    UniformName::new("source_lum", UniformType::_3f),
+                    UniformName::new("output_lum", UniformType::_3f),
+                    UniformName::new("to_output", UniformType::Matrix3x3),
+                ],
+            ]
+            .concat(),
         )?;
         let rect = renderer.compile_custom_pixel_shader(
             with_coverage(include_str!("shaders/rounded_rect.frag")),
@@ -52,7 +73,11 @@ impl Shaders {
                 shape[1].clone(),
             ],
         )?;
-        Ok(Self { texture, rect })
+        Ok(Self {
+            texture,
+            converted,
+            rect,
+        })
     }
 }
 
@@ -144,6 +169,7 @@ impl Radii {
 pub struct RoundedSurface {
     inner: WaylandSurfaceRenderElement<GlesRenderer>,
     program: GlesTexProgram,
+    conversion: Option<Conversion>,
     shape: Rectangle<f64, Physical>,
     radii: Radii,
     in_place: bool,
@@ -156,10 +182,17 @@ impl RoundedSurface {
         shape: Rectangle<f64, Physical>,
         radii: Radii,
         in_place: bool,
+        conversion: Option<Conversion>,
     ) -> Self {
+        let program = if conversion.is_some() {
+            &shaders.converted
+        } else {
+            &shaders.texture
+        };
         Self {
             inner,
-            program: shaders.texture.clone(),
+            program: program.clone(),
+            conversion,
             shape,
             radii,
             in_place,
@@ -168,6 +201,10 @@ impl RoundedSurface {
 
     fn rounded(&self) -> bool {
         !self.radii.is_square()
+    }
+
+    fn shaded(&self) -> bool {
+        self.rounded() || self.conversion.is_some()
     }
 }
 
@@ -240,29 +277,44 @@ impl RenderElement<GlesRenderer> for RoundedSurface {
                 .inner
                 .draw(frame, src, dst, damage, opaque_regions, cache);
         };
-        if !self.rounded() {
+        if !self.shaded() {
             return self
                 .inner
                 .draw(frame, src, dst, damage, opaque_regions, cache);
         }
         let to_shape = texture_to_shape(src, dst, texture.size(), self.transform(), self.shape);
-        frame.override_default_tex_program(
-            self.program.clone(),
-            vec![
+        let mut uniforms = vec![
+            Uniform::new(
+                "to_shape",
+                UniformValue::Matrix3x3 {
+                    matrices: vec![to_shape.to_cols_array()],
+                    transpose: false,
+                },
+            ),
+            Uniform::new(
+                "shape_size",
+                (self.shape.size.w as f32, self.shape.size.h as f32),
+            ),
+            Uniform::new("radii", self.radii.uniform()),
+        ];
+        if let Some(conversion) = &self.conversion {
+            let [low, high, reference] = conversion.source;
+            let [out_low, out_high, out_reference] = conversion.output;
+            uniforms.extend([
+                Uniform::new("tf", conversion.transfer.0),
+                Uniform::new("tf_power", conversion.transfer.1),
+                Uniform::new("source_lum", (low, high, reference)),
+                Uniform::new("output_lum", (out_low, out_high, out_reference)),
                 Uniform::new(
-                    "to_shape",
+                    "to_output",
                     UniformValue::Matrix3x3 {
-                        matrices: vec![to_shape.to_cols_array()],
+                        matrices: vec![conversion.matrix],
                         transpose: false,
                     },
                 ),
-                Uniform::new(
-                    "shape_size",
-                    (self.shape.size.w as f32, self.shape.size.h as f32),
-                ),
-                Uniform::new("radii", self.radii.uniform()),
-            ],
-        );
+            ]);
+        }
+        frame.override_default_tex_program(self.program.clone(), uniforms);
         let drawn = self
             .inner
             .draw(frame, src, dst, damage, opaque_regions, cache);
@@ -271,8 +323,9 @@ impl RenderElement<GlesRenderer> for RoundedSurface {
     }
 
     fn underlying_storage(&self, renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
-        // Scanned out directly, the corners would not be cut.
-        if self.rounded() {
+        // Scanned out directly, the corners would not be cut, nor the colors
+        // converted.
+        if self.shaded() {
             None
         } else {
             self.inner.underlying_storage(renderer)

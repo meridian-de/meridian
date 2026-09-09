@@ -349,6 +349,7 @@ impl State {
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         glass::create_global(&dh);
         hdr::create_global(&dh);
+        crate::color::management::create_global(&dh);
         CursorShapeManagerState::new::<Self>(&dh);
         let backend = match config.backend {
             BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),

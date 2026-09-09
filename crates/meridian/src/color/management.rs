@@ -1,0 +1,626 @@
+//! `color-management-v1`: clients say what color space their surfaces are
+//! in, from parameters, and learn what outputs show. Surfaces in another
+//! space than the output's are converted as they are drawn.
+
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
+
+use smithay::{
+    reexports::{
+        wayland_protocols::wp::color_management::v1::server::{
+            wp_color_management_output_v1::{self, WpColorManagementOutputV1},
+            wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1},
+            wp_color_management_surface_v1::{self, WpColorManagementSurfaceV1},
+            wp_color_manager_v1::{self, WpColorManagerV1},
+            wp_image_description_creator_params_v1::{self, WpImageDescriptionCreatorParamsV1},
+            wp_image_description_info_v1::WpImageDescriptionInfoV1,
+            wp_image_description_v1::{self, WpImageDescriptionV1},
+        },
+        wayland_server::{
+            Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak, backend::ClientId,
+            protocol::wl_surface::WlSurface,
+        },
+    },
+    wayland::{
+        Dispatch2, GlobalDispatch2,
+        compositor::{Cacheable, with_states},
+    },
+};
+
+use super::{
+    Conversion, Description, Luminances, NamedPrimaries, OUTPUT, Primaries, TransferFunction,
+};
+use crate::state::State;
+
+const VERSION: u32 = 2;
+
+const OUTPUT_IDENTITY: u64 = 1;
+static NEXT_IDENTITY: AtomicU64 = AtomicU64::new(OUTPUT_IDENTITY + 1);
+
+/// The color space a surface's content is in, double-buffered with the
+/// rest of its state, and how it is drawn on the outputs.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SurfaceColor {
+    pub description: Option<Description>,
+    pub conversion: Option<Conversion>,
+}
+
+impl Cacheable for SurfaceColor {
+    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+        *self
+    }
+
+    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
+        *into = self;
+    }
+}
+
+#[derive(Debug, Default)]
+struct Managed(AtomicBool);
+
+pub fn create_global(display: &DisplayHandle) {
+    display.create_global::<State, WpColorManagerV1, _>(VERSION, ManagerGlobal);
+}
+
+fn transfer_functions(
+    version: u32,
+) -> Vec<(wp_color_manager_v1::TransferFunction, TransferFunction)> {
+    use wp_color_manager_v1::TransferFunction as Named;
+    let mut named = vec![
+        (Named::Bt1886, TransferFunction::Bt1886),
+        (Named::Gamma22, TransferFunction::Gamma22),
+        (Named::Gamma28, TransferFunction::Gamma28),
+        (Named::ExtLinear, TransferFunction::ExtLinear),
+        (Named::St2084Pq, TransferFunction::St2084Pq),
+    ];
+    // The piecewise sRGB curve is named differently since version 2.
+    if version >= 2 {
+        named.push((Named::CompoundPower24, TransferFunction::CompoundPower24));
+    } else {
+        named.push((Named::Srgb, TransferFunction::Srgb));
+    }
+    named
+}
+
+fn named_primaries(named: NamedPrimaries) -> wp_color_manager_v1::Primaries {
+    use wp_color_manager_v1::Primaries as Named;
+    match named {
+        NamedPrimaries::Srgb => Named::Srgb,
+        NamedPrimaries::PalM => Named::PalM,
+        NamedPrimaries::Pal => Named::Pal,
+        NamedPrimaries::Ntsc => Named::Ntsc,
+        NamedPrimaries::GenericFilm => Named::GenericFilm,
+        NamedPrimaries::Bt2020 => Named::Bt2020,
+        NamedPrimaries::DciP3 => Named::DciP3,
+        NamedPrimaries::DisplayP3 => Named::DisplayP3,
+        NamedPrimaries::AdobeRgb => Named::AdobeRgb,
+    }
+}
+
+#[derive(Debug)]
+struct ManagerGlobal;
+
+impl GlobalDispatch2<WpColorManagerV1, State> for ManagerGlobal {
+    fn bind(
+        &self,
+        _state: &mut State,
+        _display: &DisplayHandle,
+        _client: &Client,
+        resource: New<WpColorManagerV1>,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        use wp_color_manager_v1::Feature;
+        let manager = data_init.init(resource, Manager);
+        manager.supported_intent(wp_color_manager_v1::RenderIntent::Perceptual);
+        for feature in [
+            Feature::Parametric,
+            Feature::SetPrimaries,
+            Feature::SetTfPower,
+            Feature::SetLuminances,
+            Feature::SetMasteringDisplayPrimaries,
+        ] {
+            manager.supported_feature(feature);
+        }
+        for (named, _) in transfer_functions(manager.version()) {
+            manager.supported_tf_named(named);
+        }
+        for named in NamedPrimaries::ALL {
+            manager.supported_primaries_named(named_primaries(named));
+        }
+        manager.done();
+    }
+}
+
+#[derive(Debug)]
+struct Manager;
+
+impl Dispatch2<WpColorManagerV1, State> for Manager {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        resource: &WpColorManagerV1,
+        request: wp_color_manager_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        use wp_color_manager_v1::Request;
+        match request {
+            Request::GetOutput { id, .. } => {
+                data_init.init(id, OutputColor);
+            }
+            Request::GetSurface { id, surface } => {
+                let taken = with_states(&surface, |states| {
+                    states
+                        .data_map
+                        .get_or_insert_threadsafe(Managed::default)
+                        .0
+                        .swap(true, Ordering::SeqCst)
+                });
+                if taken {
+                    resource.post_error(
+                        wp_color_manager_v1::Error::SurfaceExists,
+                        "the surface has its colour managed already",
+                    );
+                    return;
+                }
+                data_init.init(id, SurfaceObject(surface.downgrade()));
+            }
+            Request::GetSurfaceFeedback { id, surface } => {
+                data_init.init(id, Feedback(surface.downgrade()));
+            }
+            Request::CreateParametricCreator { obj } => {
+                data_init.init(obj, Creator(Mutex::new(Params::default())));
+            }
+            Request::CreateIccCreator { .. } | Request::CreateWindowsScrgb { .. } => {
+                resource.post_error(
+                    wp_color_manager_v1::Error::UnsupportedFeature,
+                    "only parametric image descriptions are supported",
+                );
+            }
+            Request::GetImageDescription {
+                image_description, ..
+            } => {
+                // References come from other extensions, none of which are
+                // offered.
+                let description = data_init.init(
+                    image_description,
+                    Record {
+                        description: None,
+                        informative: false,
+                    },
+                );
+                description.failed(
+                    wp_image_description_v1::Cause::Unsupported,
+                    "no image description is known by reference".to_owned(),
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Record {
+    description: Option<Description>,
+    informative: bool,
+}
+
+fn output_description(data_init: &mut DataInit<'_, State>, id: New<WpImageDescriptionV1>) {
+    let description = data_init.init(
+        id,
+        Record {
+            description: Some(OUTPUT),
+            informative: true,
+        },
+    );
+    ready(&description, OUTPUT_IDENTITY);
+}
+
+fn ready(description: &WpImageDescriptionV1, identity: u64) {
+    if description.version() >= 2 {
+        description.ready2((identity >> 32) as u32, identity as u32);
+    } else {
+        description.ready(identity as u32);
+    }
+}
+
+impl Dispatch2<WpImageDescriptionV1, State> for Record {
+    fn request(
+        &self,
+        state: &mut State,
+        _client: &Client,
+        resource: &WpImageDescriptionV1,
+        request: wp_image_description_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        let wp_image_description_v1::Request::GetInformation { information } = request else {
+            return;
+        };
+        let Some(description) = self.description.filter(|_| self.informative) else {
+            resource.post_error(
+                wp_image_description_v1::Error::NoInformation,
+                "the image description does not tell what it is",
+            );
+            return;
+        };
+        let info = data_init.init(information, Info);
+        // Done destroys the object, which may be only once the request that
+        // made it is through.
+        state
+            .loop_handle
+            .insert_idle(move |_| tell(&info, &description));
+    }
+}
+
+#[derive(Debug)]
+struct Info;
+
+impl Dispatch2<WpImageDescriptionInfoV1, State> for Info {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &WpImageDescriptionInfoV1,
+        _request: <WpImageDescriptionInfoV1 as Resource>::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+    }
+}
+
+fn tell(info: &WpImageDescriptionInfoV1, description: &Description) {
+    let million = |value: f64| (value * 1_000_000.0).round() as i32;
+    let Primaries {
+        red,
+        green,
+        blue,
+        white,
+    } = description.primaries;
+    let [rx, ry, gx, gy, bx, by, wx, wy] = [
+        red.0, red.1, green.0, green.1, blue.0, blue.1, white.0, white.1,
+    ]
+    .map(million);
+    info.primaries(rx, ry, gx, gy, bx, by, wx, wy);
+    if let Some(named) = description.named {
+        info.primaries_named(named_primaries(named));
+    }
+    if let TransferFunction::Power(exponent) = description.transfer {
+        info.tf_power((exponent * 10_000.0).round() as u32);
+    } else if let Some((named, _)) = transfer_functions(info.version())
+        .into_iter()
+        .find(|&(_, transfer)| transfer == description.transfer)
+    {
+        info.tf_named(named);
+    }
+    let Luminances {
+        min,
+        max,
+        reference,
+    } = description.luminances;
+    let min = (min * 10_000.0).round() as u32;
+    info.luminances(min, max.round() as u32, reference.round() as u32);
+    info.target_primaries(rx, ry, gx, gy, bx, by, wx, wy);
+    info.target_luminance(min, max.round() as u32);
+    info.done();
+}
+
+#[derive(Debug)]
+struct OutputColor;
+
+impl Dispatch2<WpColorManagementOutputV1, State> for OutputColor {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &WpColorManagementOutputV1,
+        request: wp_color_management_output_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        if let wp_color_management_output_v1::Request::GetImageDescription { image_description } =
+            request
+        {
+            output_description(data_init, image_description);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct SurfaceObject(Weak<WlSurface>);
+
+impl Dispatch2<WpColorManagementSurfaceV1, State> for SurfaceObject {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        resource: &WpColorManagementSurfaceV1,
+        request: wp_color_management_surface_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+        use wp_color_management_surface_v1::{Error, Request};
+        let Ok(surface) = self.0.upgrade() else {
+            if !matches!(request, Request::Destroy) {
+                resource.post_error(Error::Inert, "the surface is gone");
+            }
+            return;
+        };
+        let color = match request {
+            Request::SetImageDescription {
+                image_description,
+                render_intent,
+            } => {
+                if render_intent != WEnum::Value(wp_color_manager_v1::RenderIntent::Perceptual) {
+                    resource.post_error(Error::RenderIntent, "only perceptual is supported");
+                    return;
+                }
+                let Some(description) = image_description
+                    .data::<Record>()
+                    .and_then(|record| record.description)
+                else {
+                    resource.post_error(Error::ImageDescription, "the image description failed");
+                    return;
+                };
+                SurfaceColor {
+                    description: Some(description),
+                    conversion: Conversion::between(&description, &OUTPUT),
+                }
+            }
+            Request::UnsetImageDescription | Request::Destroy => SurfaceColor::default(),
+            _ => return,
+        };
+        with_states(&surface, |states| {
+            *states.cached_state.get::<SurfaceColor>().pending() = color;
+        });
+    }
+
+    fn destroyed(
+        &self,
+        _state: &mut State,
+        _client: ClientId,
+        _resource: &WpColorManagementSurfaceV1,
+    ) {
+        if let Ok(surface) = self.0.upgrade() {
+            with_states(&surface, |states| {
+                *states.cached_state.get::<SurfaceColor>().pending() = SurfaceColor::default();
+                if let Some(managed) = states.data_map.get::<Managed>() {
+                    managed.0.store(false, Ordering::SeqCst);
+                }
+            });
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Feedback(Weak<WlSurface>);
+
+impl Dispatch2<WpColorManagementSurfaceFeedbackV1, State> for Feedback {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        resource: &WpColorManagementSurfaceFeedbackV1,
+        request: wp_color_management_surface_feedback_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        use wp_color_management_surface_feedback_v1::{Error, Request};
+        let (Request::GetPreferred {
+            image_description: id,
+        }
+        | Request::GetPreferredParametric {
+            image_description: id,
+        }) = request
+        else {
+            return;
+        };
+        if self.0.upgrade().is_err() {
+            resource.post_error(Error::Inert, "the surface is gone");
+            return;
+        }
+        output_description(data_init, id);
+    }
+}
+
+#[derive(Debug, Default)]
+struct Params {
+    transfer: Option<TransferFunction>,
+    primaries: Option<(Primaries, Option<NamedPrimaries>)>,
+    luminances: Option<Luminances>,
+    mastering_primaries: bool,
+    mastering_luminance: Option<(f64, f64)>,
+    max_cll: Option<u32>,
+    max_fall: Option<u32>,
+}
+
+#[derive(Debug)]
+struct Creator(Mutex<Params>);
+
+impl Dispatch2<WpImageDescriptionCreatorParamsV1, State> for Creator {
+    #[allow(clippy::too_many_lines)]
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        resource: &WpImageDescriptionCreatorParamsV1,
+        request: wp_image_description_creator_params_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        use wp_image_description_creator_params_v1::{Error, Request};
+        let mut params = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let already = |set: bool| {
+            if set {
+                resource.post_error(Error::AlreadySet, "that is set already");
+            }
+            set
+        };
+        let chromaticity =
+            |x: i32, y: i32| (f64::from(x) / 1_000_000.0, f64::from(y) / 1_000_000.0);
+        match request {
+            Request::SetTfNamed { tf } => {
+                if already(params.transfer.is_some()) {
+                    return;
+                }
+                let found = transfer_functions(resource.version())
+                    .into_iter()
+                    .find(|&(named, _)| tf == WEnum::Value(named));
+                match found {
+                    Some((_, transfer)) => params.transfer = Some(transfer),
+                    None => resource
+                        .post_error(Error::InvalidTf, "that transfer function is not supported"),
+                }
+            }
+            Request::SetTfPower { eexp } => {
+                if already(params.transfer.is_some()) {
+                    return;
+                }
+                if (10_000..=100_000).contains(&eexp) {
+                    params.transfer = Some(TransferFunction::Power(f64::from(eexp) / 10_000.0));
+                } else {
+                    resource.post_error(Error::InvalidTf, "the exponent is outside 1 to 10");
+                }
+            }
+            Request::SetPrimariesNamed { primaries } => {
+                if already(params.primaries.is_some()) {
+                    return;
+                }
+                let found = NamedPrimaries::ALL
+                    .into_iter()
+                    .find(|&named| primaries == WEnum::Value(named_primaries(named)));
+                match found {
+                    Some(named) => params.primaries = Some((named.primaries(), Some(named))),
+                    None => resource.post_error(
+                        Error::InvalidPrimariesNamed,
+                        "those primaries are not supported",
+                    ),
+                }
+            }
+            Request::SetPrimaries {
+                r_x,
+                r_y,
+                g_x,
+                g_y,
+                b_x,
+                b_y,
+                w_x,
+                w_y,
+            } => {
+                if already(params.primaries.is_some()) {
+                    return;
+                }
+                let primaries = Primaries {
+                    red: chromaticity(r_x, r_y),
+                    green: chromaticity(g_x, g_y),
+                    blue: chromaticity(b_x, b_y),
+                    white: chromaticity(w_x, w_y),
+                };
+                params.primaries = Some((primaries, None));
+            }
+            Request::SetLuminances {
+                min_lum,
+                max_lum,
+                reference_lum,
+            } => {
+                if already(params.luminances.is_some()) {
+                    return;
+                }
+                let min = f64::from(min_lum) / 10_000.0;
+                let (max, reference) = (f64::from(max_lum), f64::from(reference_lum));
+                if max <= min || reference <= min {
+                    resource.post_error(Error::InvalidLuminance, "the luminances are out of order");
+                    return;
+                }
+                params.luminances = Some(Luminances::new(min, max, reference));
+            }
+            Request::SetMasteringDisplayPrimaries { .. } => {
+                if !already(params.mastering_primaries) {
+                    params.mastering_primaries = true;
+                }
+            }
+            Request::SetMasteringLuminance { min_lum, max_lum } => {
+                if already(params.mastering_luminance.is_some()) {
+                    return;
+                }
+                let (min, max) = (f64::from(min_lum) / 10_000.0, f64::from(max_lum));
+                if max <= min {
+                    resource.post_error(Error::InvalidLuminance, "the luminances are out of order");
+                    return;
+                }
+                params.mastering_luminance = Some((min, max));
+            }
+            Request::SetMaxCll { max_cll } => {
+                if !already(params.max_cll.is_some()) {
+                    params.max_cll = Some(max_cll);
+                }
+            }
+            Request::SetMaxFall { max_fall } => {
+                if !already(params.max_fall.is_some()) {
+                    params.max_fall = Some(max_fall);
+                }
+            }
+            Request::Create { image_description } => {
+                let (Some(transfer), Some((primaries, named))) =
+                    (params.transfer, params.primaries)
+                else {
+                    resource.post_error(
+                        Error::IncompleteSet,
+                        "a transfer function and primaries are needed",
+                    );
+                    return;
+                };
+                if !light_levels_fit(&params, resource.version()) {
+                    resource
+                        .post_error(Error::InvalidLuminance, "the light levels are out of order");
+                    return;
+                }
+                let mut luminances = params
+                    .luminances
+                    .unwrap_or_else(|| transfer.default_luminances());
+                // PQ is absolute: its range is ten thousand above its minimum.
+                if transfer == TransferFunction::St2084Pq {
+                    luminances.max = luminances.min + 10_000.0;
+                }
+                let description = data_init.init(
+                    image_description,
+                    Record {
+                        description: Some(Description {
+                            transfer,
+                            primaries,
+                            named,
+                            luminances,
+                        }),
+                        informative: false,
+                    },
+                );
+                ready(&description, NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn light_levels_fit(params: &Params, version: u32) -> bool {
+    if let (Some(cll), Some(fall)) = (params.max_cll, params.max_fall)
+        && fall > cll
+    {
+        return false;
+    }
+    if version >= 2 {
+        return true;
+    }
+    let Some((min, max)) = params.mastering_luminance else {
+        return true;
+    };
+    [params.max_cll, params.max_fall]
+        .into_iter()
+        .flatten()
+        .all(|level| f64::from(level) > min && f64::from(level) <= max)
+}

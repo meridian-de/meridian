@@ -27,10 +27,17 @@ uniform vec4 radii;
 
 //_COVERAGE_
 
+#if defined(CONVERT)
+//_COLOR_
+#endif
+
 void main() {
     vec4 color = texture2D(tex, v_coords);
 #if defined(NO_ALPHA)
     color = vec4(color.rgb, 1.0);
+#endif
+#if defined(CONVERT)
+    color = convert(color);
 #endif
     vec2 p = (to_shape * vec3(v_coords, 1.0)).xy;
     color = color * alpha * coverage(p, shape_size, radii);

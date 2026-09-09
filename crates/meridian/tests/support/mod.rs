@@ -4,6 +4,7 @@
 
 pub mod capture;
 pub mod clipboard;
+pub mod color;
 pub mod displays;
 pub mod dnd;
 pub mod eis;

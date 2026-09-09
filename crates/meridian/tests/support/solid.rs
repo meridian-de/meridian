@@ -24,6 +24,10 @@ use wayland_client::{
         wl_shm_pool, wl_surface, wl_touch,
     },
 };
+use wayland_protocols::wp::color_management::v1::client::{
+    wp_color_management_surface_v1, wp_color_manager_v1, wp_image_description_creator_params_v1,
+    wp_image_description_v1,
+};
 use wayland_protocols::wp::cursor_shape::v1::client::{
     wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
 };
@@ -124,6 +128,19 @@ pub struct Solid {
     pub presentation: bool,
     /// What the pointer looks like over its windows.
     pub cursor: Option<PointerImage>,
+    /// The color space its window says it is drawn in.
+    pub color_space: Option<ColorSpace>,
+}
+
+/// A color space a window says, over color-management-v1, it is drawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorSpace {
+    /// PQ-encoded BT.2020, as HDR video is.
+    Pq,
+    /// Light itself, sRGB primaries.
+    Linear,
+    /// What the outputs show: sRGB primaries at gamma 2.2.
+    Gamma22,
 }
 
 /// A cursor a client sets.
@@ -196,6 +213,7 @@ impl Solid {
             single_pixel: false,
             presentation: false,
             cursor: None,
+            color_space: None,
         }
     }
 
@@ -247,6 +265,11 @@ impl Solid {
 
     pub fn icon_color(mut self, color: u32) -> Self {
         self.icon_color = Some(color);
+        self
+    }
+
+    pub fn color_space(mut self, space: ColorSpace) -> Self {
+        self.color_space = Some(space);
         self
     }
 
@@ -411,6 +434,7 @@ struct Client {
     )>,
     presentation: Option<wp_presentation::WpPresentation>,
     cursor_shapes: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
+    colors: Option<wp_color_manager_v1::WpColorManagerV1>,
     cursor_surface: Option<wl_surface::WlSurface>,
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
@@ -446,6 +470,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         single_pixel: None,
         presentation: None,
         cursor_shapes: None,
+        colors: None,
         cursor_surface: None,
         seat: heard
             .is_some()
@@ -459,6 +484,13 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         turns: Turns::default(),
         options,
     };
+    if client.options.color_space.is_some() {
+        client.colors = Some(
+            globals
+                .bind(&handle, 1..=2, ())
+                .expect("wp_color_manager_v1"),
+        );
+    }
     if client.options.single_pixel {
         client.single_pixel = Some((
             globals
@@ -536,6 +568,24 @@ impl Client {
                 decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
                 decoration
             });
+        if let (Some(space), Some(colors)) = (self.options.color_space, &self.colors)
+            && !child
+        {
+            use wp_color_manager_v1::{Primaries, RenderIntent, TransferFunction};
+            let (tf, primaries) = match space {
+                ColorSpace::Pq => (TransferFunction::St2084Pq, Primaries::Bt2020),
+                ColorSpace::Linear => (TransferFunction::ExtLinear, Primaries::Srgb),
+                ColorSpace::Gamma22 => (TransferFunction::Gamma22, Primaries::Srgb),
+            };
+            let params = colors.create_parametric_creator(handle, ());
+            params.set_tf_named(tf);
+            params.set_primaries_named(primaries);
+            let description = params.create(handle, ());
+            colors
+                .get_surface(&surface, handle, ())
+                .set_image_description(&description, RenderIntent::Perceptual);
+            description.destroy();
+        }
         if self.options.tearing
             && !child
             && let Some(manager) = &self.tearing
@@ -1343,6 +1393,10 @@ macro_rules! ignore_events {
 }
 
 ignore_events!(
+    wp_color_manager_v1::WpColorManagerV1,
+    wp_color_management_surface_v1::WpColorManagementSurfaceV1,
+    wp_image_description_creator_params_v1::WpImageDescriptionCreatorParamsV1,
+    wp_image_description_v1::WpImageDescriptionV1,
     wp_tearing_control_manager_v1::WpTearingControlManagerV1,
     wp_tearing_control_v1::WpTearingControlV1,
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
