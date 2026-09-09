@@ -71,6 +71,7 @@ use crate::{
     cursor::Cursor,
     eis::Eis,
     glass,
+    hdr::{self, Hdr},
     idle::Idle,
     keyboard::SuperTap,
     lock::Locked,
@@ -148,6 +149,7 @@ pub struct State {
     pub power: PowerManagement,
     pub idle: Idle,
     pub eis: Eis,
+    pub hdr: Hdr,
     pub captures: Captures,
     pub buffers: Buffers,
     pub toplevels: Toplevels,
@@ -346,6 +348,7 @@ impl State {
 
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         glass::create_global(&dh);
+        hdr::create_global(&dh);
         CursorShapeManagerState::new::<Self>(&dh);
         let backend = match config.backend {
             BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),
@@ -381,6 +384,7 @@ impl State {
             power: PowerManagement::new(&dh),
             idle: Idle::new(&dh),
             eis: Eis::new(&dh),
+            hdr: Hdr::default(),
             captures: Captures::new(&dh),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),

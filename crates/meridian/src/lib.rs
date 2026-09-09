@@ -11,6 +11,7 @@ mod eis;
 mod glass;
 mod grabs;
 mod handlers;
+mod hdr;
 mod idle;
 mod input;
 mod instance;

@@ -61,3 +61,15 @@ pub mod glass {
 
     wayland_scanner::generate_server_code!("../../protocols/meridian-glass-v1.xml");
 }
+
+pub mod hdr {
+    use smithay::reexports::wayland_server;
+
+    pub mod __interfaces {
+        use smithay::reexports::wayland_server::backend as wayland_backend;
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-hdr-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_server_code!("../../protocols/meridian-hdr-v1.xml");
+}

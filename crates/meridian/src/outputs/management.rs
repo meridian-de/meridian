@@ -263,6 +263,7 @@ impl State {
             })
             .collect();
         self.output_management.publish(displays);
+        self.hdr_refresh();
     }
 }
 

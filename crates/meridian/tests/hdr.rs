@@ -1,0 +1,44 @@
+//! High dynamic range on the displays, as display settings switch it.
+
+mod support;
+
+use meridian::{config::BackendKind, control::Request};
+use support::{
+    Session,
+    hdr::{Follower, Heard},
+};
+
+#[test]
+fn a_display_says_it_cannot_show_hdr_and_refuses_it() {
+    let session = Session::start();
+    let mut display = Follower::follow(session.connect(), "HEADLESS-1");
+    assert_eq!(
+        display.heard(),
+        [Heard::Capable(false), Heard::Enabled(false), Heard::Done]
+    );
+    display.set_enabled(true);
+    assert_eq!(display.heard(), [Heard::Failed]);
+    display.set_enabled(false);
+    assert_eq!(
+        display.heard(),
+        [Heard::Capable(false), Heard::Enabled(false), Heard::Done]
+    );
+}
+
+#[test]
+fn a_display_that_is_not_there_is_gone() {
+    let session = Session::start();
+    let mut display = Follower::follow(session.connect(), "HEADLESS-9");
+    assert_eq!(display.heard(), [Heard::Gone]);
+}
+
+#[test]
+fn a_display_unplugged_is_gone() {
+    let session = Session::configured(|config| {
+        config.backend = BackendKind::Headless { outputs: 2 };
+    });
+    let mut display = Follower::follow(session.connect(), "HEADLESS-2");
+    assert_eq!(display.heard().len(), 3);
+    session.request(Request::Unplug("HEADLESS-2".to_owned()));
+    assert_eq!(display.heard(), [Heard::Gone]);
+}

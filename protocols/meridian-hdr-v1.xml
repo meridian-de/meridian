@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="meridian_hdr_v1">
+  <copyright>
+    Copyright (c) 2026 sachesi
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <interface name="meridian_hdr_manager_v1" version="1">
+    <description summary="high dynamic range on the displays">
+      For display settings: which displays can show high dynamic range, and
+      switching it on and off. wlr-output-management has no word for it.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Displays got from it are left alone.
+      </description>
+    </request>
+
+    <request name="get_display">
+      <description summary="high dynamic range on one display">
+        The display is named by its connector, as wlr-output-management and
+        wl_output name it.
+      </description>
+      <arg name="id" type="new_id" interface="meridian_hdr_display_v1"/>
+      <arg name="name" type="string"/>
+    </request>
+  </interface>
+
+  <interface name="meridian_hdr_display_v1" version="1">
+    <description summary="high dynamic range on one display">
+      Sends capable and enabled, then done, at once and whenever either
+      changes. A display that is not there, or goes away, sends gone and
+      nothing after it.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="set_enabled">
+      <description summary="switch high dynamic range on or off">
+        Answered by enabled and done when the display took it, or by failed
+        when it did not and is left as it was.
+      </description>
+      <arg name="enabled" type="uint"/>
+    </request>
+
+    <event name="capable">
+      <description summary="whether the display can show high dynamic range">
+        Both the display and the compositor's renderer have to.
+      </description>
+      <arg name="capable" type="uint"/>
+    </event>
+
+    <event name="enabled">
+      <arg name="enabled" type="uint"/>
+    </event>
+
+    <event name="done">
+      <description summary="the events before it describe the display"/>
+    </event>
+
+    <event name="failed">
+      <description summary="the last set_enabled was not taken"/>
+    </event>
+
+    <event name="gone">
+      <description summary="there is no such display any more"/>
+    </event>
+  </interface>
+</protocol>

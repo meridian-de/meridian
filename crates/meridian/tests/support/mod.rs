@@ -9,6 +9,7 @@ pub mod dnd;
 pub mod eis;
 pub mod glass;
 pub mod handoff;
+pub mod hdr;
 pub mod heard;
 pub mod idle;
 pub mod locker;
