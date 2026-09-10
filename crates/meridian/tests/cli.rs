@@ -132,3 +132,108 @@ fn the_startup_command_runs_inside_the_session_and_quit_ends_it() {
     assert!(status.success(), "{status}");
     assert!(!control.exists(), "the control socket was left behind");
 }
+
+fn meridianctl(control: &Path, words: &[&str]) -> (Option<i32>, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_meridianctl"))
+        .arg("-s")
+        .arg(control)
+        .args(words)
+        .output()
+        .expect("meridianctl runs");
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+    )
+}
+
+#[test]
+fn meridianctl_prints_the_answer_and_says_how_it_went() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("control.sock");
+    let _meridian = Running(
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(["--headless", "--output-size", "640x480", "--control"])
+            .arg(&control)
+            .env("XDG_RUNTIME_DIR", directory.path())
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("meridian runs"),
+    );
+    wait_for(&control);
+
+    let (status, printed) = meridianctl(&control, &["outputs"]);
+    assert_eq!(status, Some(0));
+    let answer: serde_json::Value = serde_json::from_str(printed.trim()).unwrap();
+    assert_eq!(answer["outputs"][0]["width"], 640);
+
+    let (status, printed) = meridianctl(&control, &["focus"]);
+    assert_eq!(status, Some(1));
+    assert!(printed.contains("focus needs a window id"), "{printed}");
+
+    let (status, _) = meridianctl(&directory.path().join("nothing.sock"), &["outputs"]);
+    assert_eq!(status, Some(2));
+
+    let mut subscribed = Running(
+        Command::new(env!("CARGO_BIN_EXE_meridianctl"))
+            .arg("-s")
+            .arg(&control)
+            .arg("subscribe")
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("meridianctl runs"),
+    );
+    let mut lines = BufReader::new(subscribed.0.stdout.take().unwrap()).lines();
+    assert!(lines.next().unwrap().unwrap().starts_with(r#"{"ok":true"#));
+    let socket = std::fs::read_dir(directory.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_socket())
+                && entry.file_name().to_string_lossy().starts_with("wayland-")
+        })
+        .expect("a Wayland socket")
+        .path();
+    let _client = Solid::new("watched", 0xFF0000).run(UnixStream::connect(socket).unwrap());
+    let heard = lines.next().unwrap().unwrap();
+    assert!(heard.contains(r#""app_id":"watched""#), "{heard}");
+}
+
+#[test]
+fn a_screenshot_being_written_holds_nothing_up() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("control.sock");
+    // Large enough that writing its picture takes a while.
+    let _meridian = Running(
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(["--headless", "--output-size", "3840x2160", "--control"])
+            .arg(&control)
+            .env("XDG_RUNTIME_DIR", directory.path())
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("meridian runs"),
+    );
+    wait_for(&control);
+    let picture = directory.path().join("shot.png");
+    let mut shooting = UnixStream::connect(&control).unwrap();
+    writeln!(shooting, "screenshot\x1f{}", picture.display()).unwrap();
+    let shot = std::thread::spawn(move || {
+        let mut line = String::new();
+        BufReader::new(shooting).read_line(&mut line).unwrap();
+        (Instant::now(), line)
+    });
+    // Being written from here on.
+    wait_for(&picture);
+    let outputs = ask(&control, &["outputs"]);
+    let answered = Instant::now();
+    assert_eq!(outputs["ok"], true);
+    let (written, line) = shot.join().unwrap();
+    assert!(line.starts_with(r#"{"ok":true"#), "{line}");
+    assert!(
+        answered < written,
+        "the outputs were told only once the screenshot was written"
+    );
+}

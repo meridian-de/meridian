@@ -18,7 +18,7 @@ libexec := prefix + "/libexec"
 bindir := destdir + prefix + "/bin"
 datadir := destdir + prefix + "/share"
 release := "target/release"
-programs := "meridian"
+programs := "meridian meridianctl"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
 
