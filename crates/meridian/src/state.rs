@@ -517,6 +517,7 @@ impl State {
             .map(|output| output.current_scale().fractional_scale())
             .fold(1.0, f64::max);
         self.shell.cursor.set_scale(scale);
+        self.follow_refresh_rates();
         let changed = self.backend.render(&mut self.shell, now);
         if self.shell.workspaces.finish_slide(now) {
             self.tidy_workspaces();

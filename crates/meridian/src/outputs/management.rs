@@ -46,6 +46,7 @@ struct Current {
     position: Point<i32, Logical>,
     transform: Transform,
     scale: f64,
+    variable_refresh_rate: bool,
 }
 
 #[derive(Debug)]
@@ -222,8 +223,14 @@ impl Head {
         if was.is_none_or(|was| was.scale.to_bits() != current.scale.to_bits()) {
             head.scale(current.scale);
         }
-        if before.is_none() && version >= 4 {
-            head.adaptive_sync(AdaptiveSyncState::Disabled);
+        if version >= 4
+            && was.is_none_or(|was| was.variable_refresh_rate != current.variable_refresh_rate)
+        {
+            head.adaptive_sync(if current.variable_refresh_rate {
+                AdaptiveSyncState::Enabled
+            } else {
+                AdaptiveSyncState::Disabled
+            });
         }
     }
 }
@@ -257,6 +264,7 @@ impl State {
                         position: output_area(output).loc,
                         transform: output.current_transform(),
                         scale: output.current_scale().fractional_scale(),
+                        variable_refresh_rate: head.variable_refresh_rate,
                     }),
                 };
                 (output.clone(), described)

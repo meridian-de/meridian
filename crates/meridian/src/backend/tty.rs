@@ -11,7 +11,7 @@ use smithay::{
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
         drm::{
-            DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType,
+            DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType, Planes, VrrSupport,
             compositor::{DrmCompositor, FrameFlags, PrimaryPlaneElement},
             exporter::gbm::GbmFramebufferExporter,
             output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
@@ -230,6 +230,40 @@ impl Tty {
             .map_err(|error| anyhow!("{error}"))?;
         screen.queued = false;
         Ok(())
+    }
+
+    /// Whether every connector showing an output lets its refresh rate
+    /// follow what is drawn.
+    pub fn has_variable_refresh_rate(&self, output: &Output) -> bool {
+        self.screens
+            .iter()
+            .find(|screen| screen.output == *output)
+            .is_some_and(|screen| {
+                screen.drm.with_compositor(|compositor| {
+                    let connectors: Vec<connector::Handle> =
+                        compositor.current_connectors().into_iter().collect();
+                    !connectors.is_empty()
+                        && connectors.into_iter().all(|connector| {
+                            matches!(
+                                compositor.vrr_supported(connector),
+                                Ok(VrrSupport::Supported | VrrSupport::RequiresModeset)
+                            )
+                        })
+                })
+            })
+    }
+
+    /// Lets an output's refresh rate follow what is drawn from its next
+    /// frame on, or not. False when it cannot.
+    pub fn use_variable_refresh_rate(&mut self, output: &Output, on: bool) -> bool {
+        let Some(screen) = self.screens.iter().find(|screen| screen.output == *output) else {
+            return false;
+        };
+        screen
+            .drm
+            .with_compositor(|compositor| compositor.use_vrr(on))
+            .inspect_err(|error| warn!("{} kept its refresh rate: {error}", output.name()))
+            .is_ok()
     }
 
     pub fn awaits_frame(&self) -> bool {
@@ -512,6 +546,9 @@ impl Tty {
         output.set_preferred(preferred.into());
         output.change_current_state(Some(initial.into()), Some(Transform::Normal), None, None);
         let planes = device.planes(&crtc).ok();
+        if let Some(planes) = &planes {
+            clear_planes(device, crtc, planes);
+        }
         let drm = self
             .outputs
             .lock()
@@ -622,6 +659,46 @@ fn console_state(device: &DrmDevice) -> Console {
         }
     }
     console
+}
+
+fn clear_planes(device: &DrmDevice, crtc: crtc::Handle, planes: &Planes) {
+    if !device.is_atomic() {
+        return;
+    }
+    let mut request = AtomicModeReq::new();
+    for plane in planes.cursor.iter().chain(&planes.overlay) {
+        let lit = device
+            .get_plane(plane.handle)
+            .is_ok_and(|info| info.crtc() == Some(crtc) && info.framebuffer().is_some());
+        let Some(found) = lit
+            .then(|| device.get_properties(plane.handle).ok())
+            .flatten()
+        else {
+            continue;
+        };
+        let (properties, _) = found.as_props_and_values();
+        for &property in properties {
+            let Ok(info) = device.get_property(property) else {
+                continue;
+            };
+            match info.name().to_str() {
+                Ok("FB_ID") => {
+                    request.add_property(
+                        plane.handle,
+                        property,
+                        property::Value::Framebuffer(None),
+                    );
+                }
+                Ok("CRTC_ID") => {
+                    request.add_property(plane.handle, property, property::Value::CRTC(None));
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Err(error) = device.atomic_commit(AtomicCommitFlags::empty(), request) {
+        warn!("the planes left lit on {crtc:?} stay: {error}");
+    }
 }
 
 fn non_desktop(device: &DrmDevice, connector: connector::Handle) -> bool {

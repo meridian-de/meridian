@@ -104,6 +104,27 @@ impl Backend {
         }
     }
 
+    /// Whether an output's refresh rate can follow what is drawn.
+    pub fn has_variable_refresh_rate(&self, output: &Output) -> bool {
+        match self {
+            // No output it makes has one.
+            Self::Headless(_) => false,
+            // Its window is shown as the host paces it.
+            Self::Nested(_) => true,
+            Self::Tty(tty) => tty.has_variable_refresh_rate(output),
+        }
+    }
+
+    /// Lets an output's refresh rate follow what is drawn, or not. False
+    /// when it cannot.
+    pub fn use_variable_refresh_rate(&mut self, output: &Output, on: bool) -> bool {
+        match self {
+            Self::Headless(_) => !on,
+            Self::Nested(_) => true,
+            Self::Tty(tty) => tty.use_variable_refresh_rate(output, on),
+        }
+    }
+
     /// Switches to another virtual terminal, where there are any.
     pub fn change_vt(&mut self, vt: i32) {
         if let Self::Tty(tty) = self {

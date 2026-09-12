@@ -184,7 +184,7 @@ impl Store {
             keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
             appearance: open(APPEARANCE, &["animation-speed", "minimize-effect"]),
             meridian_keybindings: open(MERIDIAN_KEYBINDINGS, &meridian_keys),
-            displays: open(DISPLAYS, &["layouts"]),
+            displays: open(DISPLAYS, &["layouts", "variable-refresh-rate"]),
             workspaces: open(WORKSPACES, &["dynamic"]),
             workspace_count: open(WM, &["num-workspaces"]),
         }
@@ -301,6 +301,8 @@ impl Store {
         }
         if let Some(displays) = &self.displays {
             desktop.layouts = read_layouts(&displays.value("layouts"));
+            desktop.variable_refresh_rate_always =
+                displays.string("variable-refresh-rate") == "always";
         }
         if let Some(workspaces) = &self.workspaces
             && !workspaces.boolean("dynamic")

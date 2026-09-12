@@ -362,7 +362,7 @@ impl State {
                         width: usable.size.w,
                         height: usable.size.h,
                     },
-                    adaptive_sync: false,
+                    adaptive_sync: head.refresh_following,
                     hdr: false,
                     tearing: self.tearing(output),
                 }

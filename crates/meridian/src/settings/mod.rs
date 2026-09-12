@@ -20,6 +20,9 @@ pub struct Desktop {
     pub workspaces: WorkspaceCount,
     /// How each set of displays was kept.
     pub layouts: Vec<displays::Layout>,
+    /// Displays that have a variable refresh rate turned on use it all the
+    /// time, not only while a window fills them.
+    pub variable_refresh_rate_always: bool,
 }
 
 /// How many workspaces there are.

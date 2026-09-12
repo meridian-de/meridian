@@ -18,6 +18,7 @@ use smithay::{
 use tracing::info;
 
 use crate::{
+    backend::Backend,
     settings::displays::{Identity, Kept, kept_in, layout_for},
     shell::output_area,
     state::State,
@@ -33,6 +34,11 @@ const GLOBAL_LINGER: Duration = Duration::from_secs(10);
 pub struct Head {
     pub output: Output,
     global: Option<GlobalId>,
+    /// Its refresh rate is to follow what is drawn, when the settings say
+    /// so for what it shows.
+    pub variable_refresh_rate: bool,
+    /// Its refresh rate follows what is drawn.
+    pub refresh_following: bool,
 }
 
 /// What a display is asked to become; what is left out stays as it is.
@@ -81,9 +87,13 @@ impl State {
             .unwrap_or(0);
         output.change_current_state(None, None, None, Some((x, 0).into()));
         info!(name = output.name(), "output added");
+        // A window on another compositor is shown as that one paces it.
+        let nested = matches!(self.backend, Backend::Nested(_));
         self.heads.push(Head {
             output: output.clone(),
             global: None,
+            variable_refresh_rate: nested,
+            refresh_following: nested,
         });
         self.enable(output);
         self.publish_outputs();
@@ -114,7 +124,14 @@ impl State {
             .iter()
             .filter_map(|head| {
                 let kept = kept_in(&layout, &identity(&head.output))?;
-                Some((head.output.clone(), kept_setting(&head.output, kept)))
+                let mut setting = kept_setting(&head.output, kept);
+                // Kept for a display that may no longer have it.
+                if let Setting::Enabled(change) = &mut setting
+                    && self.backend.has_variable_refresh_rate(&head.output)
+                {
+                    change.variable_refresh_rate = Some(kept.variable_refresh_rate);
+                }
+                Some((head.output.clone(), setting))
             })
             .collect();
         if let Err(error) = self.configure_outputs(settings, false) {
@@ -174,8 +191,9 @@ impl State {
             {
                 return Err(format!("{name} cannot be scaled by {scale}"));
             }
-            // No output the headless backend makes has one.
-            if change.variable_refresh_rate == Some(true) {
+            if change.variable_refresh_rate == Some(true)
+                && !self.backend.has_variable_refresh_rate(output)
+            {
                 return Err(format!("{name} has no variable refresh rate"));
             }
         }
@@ -214,6 +232,11 @@ impl State {
                         change.scale.map(Scale::Fractional),
                         change.position,
                     );
+                    if let Some(wanted) = change.variable_refresh_rate
+                        && let Some(head) = self.heads.iter_mut().find(|head| head.output == output)
+                    {
+                        head.variable_refresh_rate = wanted;
+                    }
                     self.enable(&output);
                 }
             }
@@ -221,6 +244,29 @@ impl State {
         self.outputs_changed(&homes);
         self.publish_outputs();
         Ok(())
+    }
+
+    /// Lets the refresh rate of each display that is to have it follow
+    /// what is drawn: all the time, or, as the settings have it by default,
+    /// while a window fills the display, so the desktop itself refreshes at
+    /// a steady rate.
+    pub(crate) fn follow_refresh_rates(&mut self) {
+        let always = self.shell.desktop.variable_refresh_rate_always;
+        for index in 0..self.heads.len() {
+            let head = &self.heads[index];
+            let output = head.output.clone();
+            let on = head.variable_refresh_rate
+                && self.enabled(&output)
+                && (always
+                    || self.shell.windows.iter().any(|window| {
+                        window.fullscreen() && window.filling.as_ref() == Some(&output)
+                    }));
+            if on != self.heads[index].refresh_following
+                && self.backend.use_variable_refresh_rate(&output, on)
+            {
+                self.heads[index].refresh_following = on;
+            }
+        }
     }
 
     fn home_of(&self, window: &Window) -> Option<Output> {
@@ -363,7 +409,6 @@ fn kept_setting(output: &Output, kept: &Kept) -> Setting {
         position: Some((kept.x, kept.y).into()),
         transform: Some(transform),
         scale: Some(kept.scale),
-        // Kept for a display that may no longer have it.
         variable_refresh_rate: None,
     })
 }
