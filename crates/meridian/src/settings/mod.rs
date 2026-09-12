@@ -7,7 +7,8 @@ mod shortcuts;
 
 pub(crate) use self::session::Watcher;
 pub use self::shortcuts::{
-    Action, Modifiers, Shortcut, WorkspaceTarget, default_shortcuts, lower, parse_accelerator,
+    Action, Modifiers, ShellAction, Shortcut, WorkspaceTarget, default_shortcuts, lower,
+    parse_accelerator,
 };
 
 /// Everything Meridian follows of the session's settings.

@@ -1,8 +1,11 @@
 //! Keys: the shortcuts Meridian keeps, and the rest to the focused window.
 
+use std::time::Duration;
+
 use smithay::{
     backend::input::{InputTime, KeyState},
     input::keyboard::{FilterResult, Keycode, Keysym, KeysymHandle, ModifiersState, xkb},
+    reexports::calloop::timer::{TimeoutAction, Timer},
     utils::SERIAL_COUNTER,
     wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
 };
@@ -10,7 +13,7 @@ use tracing::warn;
 
 use crate::{
     control::KeyAction,
-    settings::{Action, KeyboardLayout, Modifiers, lower},
+    settings::{Action, KeyboardLayout, Modifiers, ShellAction, lower},
     state::State,
     window::{Window, WindowId},
 };
@@ -44,6 +47,9 @@ pub enum SuperTap {
 impl State {
     pub(crate) fn key(&mut self, code: Keycode, state: KeyState, time: InputTime) {
         self.seat_used();
+        if let Some(repeat) = self.shell_actions.repeat.take() {
+            self.loop_handle.remove(repeat);
+        }
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         let serial = SERIAL_COUNTER.next_serial();
         let pressed = state == KeyState::Pressed;
@@ -64,7 +70,14 @@ impl State {
         match taken {
             Some(Taken::Quit) => self.signal.stop(),
             Some(Taken::SwitchVt(vt)) => self.backend.change_vt(vt),
-            Some(Taken::Shortcut(action)) => self.run_action(action),
+            Some(Taken::Shortcut(action)) => {
+                if let Action::Shell(action) = action
+                    && action.repeats()
+                {
+                    self.repeat_shell_action(action);
+                }
+                self.run_action(action);
+            }
             Some(Taken::Overview(keysym)) => self.overview_key(keysym),
             Some(Taken::Release) | None => {}
         }
@@ -114,8 +127,6 @@ impl State {
             Some(Taken::Quit)
         } else if let Some(vt) = modified.iter().find_map(|&sym| virtual_terminal(sym)) {
             Some(Taken::SwitchVt(vt))
-        } else if self.locked() {
-            None
         } else {
             // Shift turns Tab into ISO_Left_Tab, so a shortcut naming Shift
             // and Tab is found on the unshifted level. Shortcuts name Latin
@@ -127,6 +138,7 @@ impl State {
                 .chain(keysym.raw_latin_sym_or_raw_current_sym())
                 .map(lower);
             let inhibited = self.shortcuts_inhibited();
+            let locked = self.locked();
             candidates
                 .filter_map(|sym| {
                     self.shell
@@ -137,11 +149,14 @@ impl State {
                         .find(|shortcut| shortcut.modifiers == held && shortcut.keysym == sym)
                 })
                 .map(|shortcut| shortcut.action.clone())
-                .find(|action| !inhibited || *action == Action::RestoreShortcuts)
+                .find(|action| {
+                    (!locked || matches!(action, Action::Shell(_)))
+                        && (!inhibited || *action == Action::RestoreShortcuts)
+                })
                 .map(Taken::Shortcut)
                 .or_else(|| {
                     let keysym = keysym.modified_sym();
-                    (self.overview_active() && !is_modifier(keysym))
+                    (!locked && self.overview_active() && !is_modifier(keysym))
                         .then_some(Taken::Overview(keysym))
                 })
         };
@@ -219,11 +234,34 @@ impl State {
                 "if [ -n \"$TERMINAL\" ]; then exec $TERMINAL; else {FIND_TERMINAL}; fi"
             )),
             Action::HomeFolder => self.spawn("gio open \"$HOME\""),
+            // A lock daemon already running takes the request over.
+            Action::LockScreen => self.spawn("meridian-lock"),
             Action::RestoreShortcuts => self.restore_shortcuts(),
             Action::Overview => self.toggle_overview(),
             Action::SwitchWorkspace(target) => self.workspace_shortcut(target, false),
             Action::MoveToWorkspace(target) => self.workspace_shortcut(target, true),
             Action::Command(command) => self.spawn(&command),
+            Action::Shell(action) => self.shell_actions.activate(action.name()),
+        }
+    }
+
+    fn repeat_shell_action(&mut self, action: ShellAction) {
+        let repeat = self.shell.desktop.input.repeat;
+        if repeat.rate <= 0 {
+            return;
+        }
+        let delay = Duration::from_millis(repeat.delay_ms.max(1).unsigned_abs().into());
+        let interval = Duration::from_secs(1) / repeat.rate.unsigned_abs();
+        let token = self.loop_handle.insert_source(
+            Timer::from_duration(delay),
+            move |_, (), state: &mut State| {
+                state.shell_actions.activate(action.name());
+                TimeoutAction::ToDuration(interval)
+            },
+        );
+        match token {
+            Ok(token) => self.shell_actions.repeat = Some(token),
+            Err(error) => warn!("cannot repeat {}: {error}", action.name()),
         }
     }
 

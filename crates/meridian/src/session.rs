@@ -1,10 +1,11 @@
 //! Being the desktop session: what D-Bus and systemd start finds it, and the
 //! programs set to start with the desktop are started.
 
-use std::{collections::HashMap, ffi::OsString, path::PathBuf};
+use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::mpsc};
 
 use gio::prelude::*;
-use tracing::warn;
+use smithay::reexports::calloop::RegistrationToken;
+use tracing::{debug, warn};
 
 const EXPORTED: [&str; 5] = [
     "WAYLAND_DISPLAY",
@@ -71,6 +72,85 @@ impl DesktopSession {
     }
 }
 
+/// Tells the desktop shell to run its actions, from a thread of its own
+/// so a slow shell blocks that thread without stalling the compositor. The
+/// thread starts with the first action and ends when this is dropped.
+#[derive(Debug)]
+pub struct ShellActions {
+    address: Option<String>,
+    sender: Option<mpsc::Sender<&'static str>>,
+    /// Tells an action again and again while its key is held.
+    pub repeat: Option<RegistrationToken>,
+}
+
+impl ShellActions {
+    /// Tells the shell on the session bus `environment` names, or on
+    /// Meridian's own when it names none.
+    pub fn new(environment: &[(OsString, OsString)]) -> Self {
+        Self {
+            address: environment
+                .iter()
+                .rev()
+                .find(|(name, _)| name == "DBUS_SESSION_BUS_ADDRESS")
+                .map(|(_, address)| address.to_string_lossy().into_owned()),
+            sender: None,
+            repeat: None,
+        }
+    }
+
+    pub fn activate(&mut self, action: &'static str) {
+        if self.sender.is_none() {
+            let (sender, receiver) = mpsc::channel();
+            let address = self.address.clone();
+            let started = std::thread::Builder::new()
+                .name("shell actions".to_owned())
+                .spawn(move || {
+                    let bus = match address {
+                        Some(address) => bus_at(&address),
+                        None => session_bus(),
+                    };
+                    let Some(bus) = bus else {
+                        return;
+                    };
+                    for action in receiver {
+                        activate(&bus, action);
+                    }
+                });
+            if let Err(error) = started {
+                warn!("cannot start telling the shell its actions: {error}");
+                return;
+            }
+            self.sender = Some(sender);
+        }
+        if let Some(sender) = &self.sender {
+            let _ = sender.send(action);
+        }
+    }
+}
+
+fn activate(bus: &gio::DBusConnection, action: &str) {
+    let arguments = (
+        action,
+        Vec::<glib::Variant>::new(),
+        HashMap::<String, glib::Variant>::new(),
+    )
+        .to_variant();
+    // A shell that is not running has nothing to be told.
+    if let Err(error) = bus.call_sync(
+        Some(SHELL.name),
+        SHELL.path,
+        SHELL.interface,
+        "Activate",
+        Some(&arguments),
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        -1,
+        gio::Cancellable::NONE,
+    ) {
+        debug!("the shell did not take {action}: {error}");
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Destination {
     name: &'static str,
@@ -82,6 +162,12 @@ const BUS: Destination = Destination {
     name: "org.freedesktop.DBus",
     path: "/org/freedesktop/DBus",
     interface: "org.freedesktop.DBus",
+};
+
+const SHELL: Destination = Destination {
+    name: "org.meridian.Shell",
+    path: "/org/meridian/Shell",
+    interface: "org.gtk.Actions",
 };
 
 const SYSTEMD: Destination = Destination {
@@ -98,10 +184,22 @@ fn session_bus() -> Option<gio::DBusConnection> {
             Some(bus)
         }
         Err(error) => {
-            warn!("no session bus for the session's environment: {error}");
+            warn!("no session bus: {error}");
             None
         }
     }
+}
+
+fn bus_at(address: &str) -> Option<gio::DBusConnection> {
+    gio::DBusConnection::for_address_sync(
+        address,
+        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+        None,
+        gio::Cancellable::NONE,
+    )
+    .inspect_err(|error| warn!("no session bus at {address}: {error}"))
+    .ok()
 }
 
 fn call(bus: &gio::DBusConnection, to: Destination, method: &str, arguments: &glib::Variant) {

@@ -30,6 +30,7 @@ pub enum Action {
     SwitchLayoutBackward,
     Terminal,
     HomeFolder,
+    LockScreen,
     /// Takes the shortcuts back from a window that has every key to itself.
     RestoreShortcuts,
     Overview,
@@ -38,6 +39,47 @@ pub enum Action {
     MoveToWorkspace(WorkspaceTarget),
     /// Runs a command through the shell.
     Command(String),
+    /// The sound, the brightness and the media, which the shell looks after
+    /// and which work on the lock screen too.
+    Shell(ShellAction),
+}
+
+/// What the shell is told to do, by the name of its action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellAction {
+    VolumeUp,
+    VolumeDown,
+    VolumeMute,
+    MicMute,
+    BrightnessUp,
+    BrightnessDown,
+    PlayPause,
+    NextTrack,
+    PreviousTrack,
+}
+
+impl ShellAction {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::VolumeUp => "volume-up",
+            Self::VolumeDown => "volume-down",
+            Self::VolumeMute => "volume-mute",
+            Self::MicMute => "mic-mute",
+            Self::BrightnessUp => "brightness-up",
+            Self::BrightnessDown => "brightness-down",
+            Self::PlayPause => "play-pause",
+            Self::NextTrack => "next-track",
+            Self::PreviousTrack => "previous-track",
+        }
+    }
+
+    /// Whether it goes on again and again while its key is held.
+    pub fn repeats(self) -> bool {
+        matches!(
+            self,
+            Self::VolumeUp | Self::VolumeDown | Self::BrightnessUp | Self::BrightnessDown
+        )
+    }
 }
 
 /// A workspace a shortcut goes to.
@@ -238,13 +280,27 @@ pub fn meridian_bindings() -> Vec<Binding> {
     vec![
         binding("terminal", Action::Terminal, &["<Super>Return"]),
         binding("home-folder", Action::HomeFolder, &["<Super>e"]),
+        binding("lock-screen", Action::LockScreen, &["<Super>l"]),
         binding("overview", Action::Overview, &["<Super>s"]),
         binding(
             "restore-shortcuts",
             Action::RestoreShortcuts,
             &["<Super>Escape"],
         ),
+        shell_binding(ShellAction::VolumeUp, &["XF86AudioRaiseVolume"]),
+        shell_binding(ShellAction::VolumeDown, &["XF86AudioLowerVolume"]),
+        shell_binding(ShellAction::VolumeMute, &["XF86AudioMute"]),
+        shell_binding(ShellAction::MicMute, &["XF86AudioMicMute"]),
+        shell_binding(ShellAction::BrightnessUp, &["XF86MonBrightnessUp"]),
+        shell_binding(ShellAction::BrightnessDown, &["XF86MonBrightnessDown"]),
+        shell_binding(ShellAction::PlayPause, &["XF86AudioPlay", "XF86AudioPause"]),
+        shell_binding(ShellAction::NextTrack, &["XF86AudioNext"]),
+        shell_binding(ShellAction::PreviousTrack, &["XF86AudioPrev"]),
     ]
+}
+
+fn shell_binding(action: ShellAction, defaults: &'static [&'static str]) -> Binding {
+    binding(action.name(), Action::Shell(action), defaults)
 }
 
 fn binding(key: &'static str, action: Action, defaults: &'static [&'static str]) -> Binding {

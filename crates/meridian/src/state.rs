@@ -79,6 +79,7 @@ use crate::{
     overview::Overview,
     render::snapshot::Snapshot,
     security::unsandboxed,
+    session::ShellActions,
     settings::{Desktop, Input, Watcher, WindowButton},
     toplevels::{Dock, Toplevels},
     touch::Finger,
@@ -109,6 +110,7 @@ pub struct State {
     /// Keys whose press a shortcut took, so their release is kept too.
     pub taken_keys: HashSet<Keycode>,
     pub super_tap: SuperTap,
+    pub shell_actions: ShellActions,
     pub control: Option<ControlSocket>,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
@@ -404,6 +406,7 @@ impl State {
             environment: config.environment.clone(),
             taken_keys: HashSet::new(),
             super_tap: SuperTap::Up,
+            shell_actions: ShellActions::new(&config.environment),
             control: None,
             settings: None,
             waits: Waits::default(),
