@@ -243,7 +243,7 @@ impl Tty {
             .find(|screen| screen.output == *output)
         {
             Some(screen) => screen.captures.push(capture),
-            None => (capture.done)(Err("the output is gone")),
+            None => capture.fail("the output is gone"),
         }
     }
 
@@ -258,7 +258,7 @@ impl Tty {
                 shell.outputs.contains(&screen.output) && !shell.unlit.contains(&screen.output);
             if !active || !shown {
                 for capture in screen.captures.drain(..) {
-                    (capture.done)(Err("the output is turned off"));
+                    capture.fail("the output is turned off");
                 }
                 if active && !screen.dark {
                     screen.dark = true;
@@ -286,6 +286,7 @@ impl Tty {
                 shell,
                 now,
                 &elements,
+                true,
                 &mut screen.panes,
             );
         }
@@ -542,7 +543,7 @@ impl Tty {
         let index = self.screens.iter().position(|screen| screen.crtc == crtc)?;
         let screen = self.screens.remove(index);
         for capture in screen.captures {
-            (capture.done)(Err("the output is gone"));
+            capture.fail("the output is gone");
         }
         Some(screen.output)
     }

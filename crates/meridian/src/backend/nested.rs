@@ -323,7 +323,7 @@ impl Nested {
             .find(|screen| screen.output == *output)
         {
             Some(screen) => screen.captures.push(capture),
-            None => (capture.done)(Err("the output is gone")),
+            None => capture.fail("the output is gone"),
         }
     }
 
@@ -335,7 +335,7 @@ impl Nested {
         for screen in &mut self.screens {
             if !shell.outputs.contains(&screen.output) || shell.unlit.contains(&screen.output) {
                 for capture in screen.captures.drain(..) {
-                    (capture.done)(Err("the output is turned off"));
+                    capture.fail("the output is turned off");
                 }
                 continue;
             }
@@ -355,6 +355,7 @@ impl Nested {
                 shell,
                 now,
                 &elements,
+                true,
                 &mut screen.panes,
             );
         }

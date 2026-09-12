@@ -216,6 +216,53 @@ pub fn output_elements(
     painter.elements
 }
 
+/// The pointer's image by itself, its top left corner at the origin.
+pub struct CursorImage {
+    pub elements: Vec<RelocateRenderElement<OutputElement>>,
+    /// Where the image is around the pointer, which is at the origin.
+    pub area: Rectangle<i32, Physical>,
+}
+
+/// The pointer's image at `scale`. None while it is hidden.
+pub fn cursor_image(
+    renderer: &mut GlesRenderer,
+    assets: &Assets,
+    shell: &Shell,
+    scale: f64,
+    now: Instant,
+) -> Option<CursorImage> {
+    let scale = Scale::from(scale);
+    let mut painter = Painter {
+        renderer,
+        assets,
+        look: &shell.desktop.look,
+        place: Place {
+            origin: Point::default(),
+            scale,
+        },
+        now,
+        elements: Vec::new(),
+    };
+    painter.cursor(&shell.cursor, Point::default());
+    let area = painter
+        .elements
+        .iter()
+        .map(|element| element.geometry(scale))
+        .reduce(Rectangle::merge)?;
+    let elements = painter
+        .elements
+        .into_iter()
+        .map(|element| {
+            RelocateRenderElement::from_element(
+                element,
+                Point::default() - area.loc,
+                Relocate::Relative,
+            )
+        })
+        .collect();
+    Some(CursorImage { elements, area })
+}
+
 fn window_surface_elements(
     renderer: &mut GlesRenderer,
     surface: &WlSurface,

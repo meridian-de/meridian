@@ -1,7 +1,10 @@
 //! The GPU every output is drawn with, and what it draws besides them:
 //! pictures of windows and the pixels of client buffers.
 
-use std::time::Instant;
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
+};
 
 use anyhow::{Context, anyhow};
 use smithay::{
@@ -10,24 +13,25 @@ use smithay::{
         drm::DrmNode,
         egl::{EGLContext, EGLDevice, EGLDisplay},
         renderer::{
-            Bind, Color32F, ExportMem, Frame, ImportDma, ImportMemWl, Offscreen, Renderer,
-            RendererSuper, Texture, TextureMapping,
+            Bind, Color32F, ExportMem, ImportDma, ImportMemWl, Offscreen, RendererSuper, Texture,
+            TextureMapping, buffer_dimensions,
             damage::OutputDamageTracker,
             element::{
                 Kind, RenderElement,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             },
             gles::{GlesRenderer, GlesTexture},
-            utils::draw_render_elements,
+            sync::SyncPoint,
         },
     },
     output::Output,
     reexports::wayland_server::protocol::wl_buffer::WlBuffer,
-    utils::{Logical, Physical, Point, Rectangle, Size, Transform},
-    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder},
+    utils::{Logical, Physical, Point, Rectangle, Size},
+    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, get_dmabuf},
 };
 
 use crate::{
+    capture::write_into,
     control::Image,
     render::{
         self, Assets, OutputElement,
@@ -44,13 +48,51 @@ pub struct Gpu {
     pub assets: Assets,
 }
 
-/// A picture of an output waiting for its next frame, of this region in
-/// output pixels, handed to `done` or why there is none.
+/// A picture of an output waiting for its next frame.
 pub struct Capture {
-    pub region: Rectangle<i32, Physical>,
     /// Whether the cursor is drawn into it.
     pub cursor: bool,
-    pub done: Box<dyn FnOnce(Result<Image, &'static str>)>,
+    pub into: CaptureInto,
+}
+
+pub enum CaptureInto {
+    /// This region of the output, in its pixels, read back into memory and
+    /// handed to `done`, or why there is none.
+    Memory {
+        region: Rectangle<i32, Physical>,
+        done: Box<dyn FnOnce(Result<Image, &'static str>)>,
+    },
+    /// The whole output, drawn into a client's buffer.
+    Buffer(BufferCopy),
+}
+
+impl Capture {
+    /// Tells whoever waits for the picture why there is none.
+    pub fn fail(self, why: &'static str) {
+        match self.into {
+            CaptureInto::Memory { done, .. } => done(Err(why)),
+            CaptureInto::Buffer(copy) => (copy.done)(Err(why)),
+        }
+    }
+}
+
+/// A client's buffer drawn into on the GPU, and what the client was handed
+/// before, to tell what changed since.
+pub struct BufferCopy {
+    pub buffer: WlBuffer,
+    pub seen: Arc<Mutex<OutputDamageTracker>>,
+    pub done: CopyDone,
+}
+
+/// Hears what was drawn, or nothing when nothing changed and the buffer was
+/// left alone.
+pub type CopyDone = Box<dyn FnOnce(Result<Option<Drawn>, &'static str>)>;
+
+/// What changed since the last copy, in the tracker's physical pixels, and
+/// when the GPU is done drawing it.
+pub struct Drawn {
+    pub damage: Vec<Rectangle<i32, Physical>>,
+    pub sync: SyncPoint,
 }
 
 impl Gpu {
@@ -98,6 +140,11 @@ impl Gpu {
 
     pub fn dmabuf_formats(&self) -> FormatSet {
         self.renderer.dmabuf_formats()
+    }
+
+    /// The formats the GPU draws into.
+    pub fn render_formats(&self) -> FormatSet {
+        self.renderer.egl_context().dmabuf_render_formats().clone()
     }
 
     /// Whether a client's buffer can be drawn.
@@ -171,22 +218,75 @@ impl Gpu {
 
     /// What a window's client drew, without what Meridian draws around it,
     /// minimized or covered as it may be.
-    pub fn window_image(&mut self, window: &Window) -> Option<Image> {
+    pub fn window_elements(
+        &mut self,
+        window: &Window,
+    ) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
         let geometry = window.surface.geometry();
-        let size: Size<i32, Physical> = (geometry.size.w, geometry.size.h).into();
-        if size.w <= 0 || size.h <= 0 {
-            return None;
-        }
-        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-            render_elements_from_surface_tree(
+        render_elements_from_surface_tree(
+            &mut self.renderer,
+            window.wl_surface(),
+            Point::from((-geometry.loc.x, -geometry.loc.y)),
+            1.0,
+            1.0,
+            Kind::Unspecified,
+        )
+    }
+
+    /// Draws `elements` over `clear` into a client's buffer, when anything
+    /// changed since `seen` last saw them: a GPU buffer is drawn into
+    /// directly, shared memory is drawn and read back.
+    pub fn copy<E>(
+        &mut self,
+        buffer: &WlBuffer,
+        seen: &Mutex<OutputDamageTracker>,
+        elements: &[E],
+        clear: Color32F,
+    ) -> Result<Option<Drawn>, &'static str>
+    where
+        E: RenderElement<GlesRenderer>,
+    {
+        let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let (damage, _) = seen
+            .damage_output(1, elements)
+            .map_err(|_| "the capture has no size")?;
+        let Some(damage) = damage.filter(|damage| !damage.is_empty()).cloned() else {
+            return Ok(None);
+        };
+        let sync = if let Ok(dmabuf) = get_dmabuf(buffer) {
+            let mut dmabuf = dmabuf.clone();
+            let mut target = self
+                .renderer
+                .bind(&mut dmabuf)
+                .map_err(|_| "the buffer cannot be drawn into")?;
+            seen.render_output(&mut self.renderer, &mut target, 0, elements, clear)
+                .map_err(|_| "the frame could not be drawn")?
+                .sync
+        } else {
+            let size = buffer_dimensions(buffer)
+                .ok_or("the buffer is neither shared memory nor a GPU buffer")?;
+            let mut texture: GlesTexture = self
+                .renderer
+                .create_buffer(Fourcc::Abgr8888, size)
+                .map_err(|_| "no memory to draw the frame in")?;
+            let mut target = self
+                .renderer
+                .bind(&mut texture)
+                .map_err(|_| "no memory to draw the frame in")?;
+            seen.render_output(&mut self.renderer, &mut target, 0, elements, clear)
+                .map_err(|_| "the frame could not be drawn")?;
+            let image = read(
                 &mut self.renderer,
-                window.wl_surface(),
-                Point::from((-geometry.loc.x, -geometry.loc.y)),
-                1.0,
-                1.0,
-                Kind::Unspecified,
-            );
-        self.draw_and_read(size, Color32F::TRANSPARENT, &elements)
+                &target,
+                Rectangle::from_size((size.w, size.h).into()),
+            )
+            .ok_or("the frame could not be read back")?;
+            if !write_into(buffer, &image) {
+                return Err("the buffer is too small for the frame");
+            }
+            SyncPoint::signaled()
+        };
+        Ok(Some(Drawn { damage, sync }))
     }
 
     /// What an output shows at `now`, glass panes frosted, the cursor only
@@ -235,8 +335,9 @@ impl Gpu {
     }
 
     /// Hands each picture of `output` waiting for a frame what `elements`
-    /// show, or, left without the cursor, what the output shows at `now`
-    /// without it.
+    /// show, or, left without the cursor while `elements` show it, what the
+    /// output shows at `now` without it.
+    #[allow(clippy::too_many_arguments)]
     pub fn hand_out(
         &mut self,
         captures: &mut Vec<Capture>,
@@ -244,45 +345,32 @@ impl Gpu {
         shell: &mut Shell,
         now: Instant,
         elements: &[OutputElement],
+        cursor_shown: bool,
         panes: &mut Panes,
     ) {
+        if captures.is_empty() {
+            return;
+        }
         let clear: Color32F = shell.desktop.look.wallpaper.primary.into();
+        let mut bare = None;
         for capture in captures.drain(..) {
-            let image = if capture.cursor {
-                self.output_image(output, clear, elements, capture.region)
+            let shown = if capture.cursor || !cursor_shown {
+                elements
             } else {
-                let bare = self.output_elements(output, shell, now, false, panes);
-                self.output_image(output, clear, &bare, capture.region)
+                bare.get_or_insert_with(|| self.output_elements(output, shell, now, false, panes))
+                    .as_slice()
             };
-            (capture.done)(image.ok_or("the frame could not be read back"));
+            match capture.into {
+                CaptureInto::Memory { region, done } => done(
+                    self.output_image(output, clear, shown, region)
+                        .ok_or("the frame could not be read back"),
+                ),
+                CaptureInto::Buffer(copy) => {
+                    let drawn = self.copy(&copy.buffer, &copy.seen, shown, clear);
+                    (copy.done)(drawn);
+                }
+            }
         }
-    }
-
-    fn draw_and_read<E>(
-        &mut self,
-        size: Size<i32, Physical>,
-        clear: Color32F,
-        elements: &[E],
-    ) -> Option<Image>
-    where
-        E: RenderElement<GlesRenderer>,
-    {
-        let mut texture: GlesTexture = self
-            .renderer
-            .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
-            .ok()?;
-        let mut target = self.renderer.bind(&mut texture).ok()?;
-        let whole = Rectangle::from_size(size);
-        {
-            let mut frame = self
-                .renderer
-                .render(&mut target, size, Transform::Normal)
-                .ok()?;
-            frame.clear(clear, &[whole]).ok()?;
-            draw_render_elements::<GlesRenderer, _, _>(&mut frame, 1.0, elements, &[whole]).ok()?;
-            let _ = frame.finish().ok()?;
-        }
-        read(&mut self.renderer, &target, whole)
     }
 }
 

@@ -13,7 +13,7 @@ use smithay::{
 };
 
 use crate::{
-    backend::Capture,
+    backend::{Capture, CaptureInto},
     control::{
         Event, KeyAction, OutputInfo, Place, PointerAction, Rect, Reply, Request, Response,
         Sandbox, Shot, Switch, WindowChange, WindowInfo,
@@ -422,9 +422,8 @@ impl State {
         self.backend.capture(
             &output,
             Capture {
-                region,
                 cursor: false,
-                done,
+                into: CaptureInto::Memory { region, done },
             },
         );
     }

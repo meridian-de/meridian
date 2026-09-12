@@ -14,7 +14,7 @@ use smithay::{
     utils::{Physical, Size},
 };
 
-pub use gpu::{Capture, Gpu};
+pub use gpu::{BufferCopy, Capture, CaptureInto, Drawn, Gpu};
 use headless::Headless;
 use nested::Nested;
 use tty::Tty;

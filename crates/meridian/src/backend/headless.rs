@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use tracing::info;
 
-use super::gpu::{Capture, Gpu, read};
+use super::gpu::{Capture, Gpu};
 use crate::{render::glass::Panes, state::Shell};
 
 const DEFAULT_SIZE: (i32, i32) = (1280, 720);
@@ -115,7 +115,7 @@ impl Headless {
             .find(|screen| &screen.output == output)
         {
             Some(screen) => screen.captures.push(capture),
-            None => (capture.done)(Err("the output is gone")),
+            None => capture.fail("the output is gone"),
         }
     }
 
@@ -126,7 +126,7 @@ impl Headless {
         for screen in &mut self.outputs {
             if !shell.outputs.contains(&screen.output) || shell.unlit.contains(&screen.output) {
                 for capture in screen.captures.drain(..) {
-                    (capture.done)(Err("the output is turned off"));
+                    capture.fail("the output is turned off");
                 }
                 screen.drawn = false;
                 continue;
@@ -155,13 +155,16 @@ impl Headless {
                 changed.push(screen.output.clone());
             }
             screen.drawn = rendered.is_ok();
-            for capture in screen.captures.drain(..) {
-                let image = screen
-                    .drawn
-                    .then(|| read(&mut self.gpu.renderer, &framebuffer, capture.region))
-                    .flatten()
-                    .ok_or("the frame could not be read back");
-                (capture.done)(image);
+            if screen.drawn {
+                self.gpu.hand_out(
+                    &mut screen.captures,
+                    &screen.output,
+                    shell,
+                    now,
+                    &elements,
+                    cursor,
+                    &mut screen.panes,
+                );
             }
         }
         changed

@@ -19,7 +19,11 @@ use smithay::{
 
 use super::write_into;
 use crate::{
-    backend::Capture, control::Image, security::unsandboxed, shell::output_area, state::State,
+    backend::{Capture, CaptureInto},
+    control::Image,
+    security::unsandboxed,
+    shell::output_area,
+    state::State,
 };
 
 const VERSION: u32 = 3;
@@ -186,9 +190,11 @@ impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
         state.backend.capture(
             &output,
             Capture {
-                region: self.region,
                 cursor: self.cursor,
-                done,
+                into: CaptureInto::Memory {
+                    region: self.region,
+                    done,
+                },
             },
         );
     }

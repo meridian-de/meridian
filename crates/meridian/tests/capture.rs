@@ -171,6 +171,19 @@ fn a_window_that_closes_ends_the_session() {
 }
 
 #[test]
+fn a_frame_asked_for_after_the_window_closed_ends_the_session() {
+    let (session, [(_red_client, red), _green]) = windows();
+    let capture = Capture::new(session.connect(), &Source::Window("red"));
+    capture.take();
+    session.request(Request::Close(red));
+    session.wait_count(1);
+    let _frame = capture.shoot();
+    capture
+        .heard()
+        .wait_for("the session stopped", |heard| *heard == Captured::Stopped);
+}
+
+#[test]
 fn an_output_is_copied_over_screencopy() {
     let (session, right, _client) = screens();
     let image = screencopy(session.connect(), &right, None, false).expect("a copy");
