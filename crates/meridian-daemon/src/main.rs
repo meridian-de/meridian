@@ -1,0 +1,48 @@
+//! meridian-daemon: the session's sound and backlight on D-Bus, as
+//! org.meridian.Daemon, for the top bar and the keys. D-Bus starts it when
+//! first asked.
+
+mod audio;
+mod brightness;
+mod bus;
+mod mixer;
+
+use std::{cell::RefCell, rc::Rc};
+
+use gio::{BusNameOwnerFlags, BusType};
+
+use crate::{audio::Audio, brightness::Brightness};
+
+const LOG_DOMAIN: &str = "meridian-daemon";
+const NAME: &str = "org.meridian.Daemon";
+
+fn main() -> glib::ExitCode {
+    pipewire::init();
+    let main_loop = glib::MainLoop::new(None, false);
+    let objects: Rc<RefCell<Vec<Box<dyn std::any::Any>>>> = Rc::default();
+    let kept = Rc::clone(&objects);
+    let quit = main_loop.clone();
+    let owner = gio::bus_own_name(
+        BusType::Session,
+        NAME,
+        BusNameOwnerFlags::NONE,
+        move |connection, _| {
+            let mut kept = kept.borrow_mut();
+            match Brightness::new(&connection) {
+                Ok(brightness) => kept.push(Box::new(brightness)),
+                Err(error) => glib::g_warning!(LOG_DOMAIN, "no brightness: {error}"),
+            }
+            match Audio::new(&connection) {
+                Ok(audio) => kept.push(Box::new(audio)),
+                Err(error) => glib::g_warning!(LOG_DOMAIN, "no sound: {error}"),
+            }
+        },
+        |_, _| {},
+        // Another one has the name, or the bus went away.
+        move |_, _| quit.quit(),
+    );
+    main_loop.run();
+    gio::bus_unown_name(owner);
+    objects.borrow_mut().clear();
+    glib::ExitCode::SUCCESS
+}

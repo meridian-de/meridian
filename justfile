@@ -16,9 +16,11 @@ destdir := env("DESTDIR", "")
 # Distributions without /usr/libexec pass their own, e.g. libexec=/usr/lib/meridian.
 libexec := prefix + "/libexec"
 bindir := destdir + prefix + "/bin"
+libexecdir := destdir + libexec
 datadir := destdir + prefix + "/share"
 release := "target/release"
 programs := "meridian meridianctl"
+helpers := "meridian-daemon"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
 
@@ -44,18 +46,24 @@ check:
 
 # Install the release build. Does not build: run `just build` first.
 install:
-    @for program in {{programs}}; do test -x {{release}}/$program || { echo "error: {{release}}/$program missing; run 'just build' first" >&2; exit 1; }; done
+    @for program in {{programs}} {{helpers}}; do test -x {{release}}/$program || { echo "error: {{release}}/$program missing; run 'just build' first" >&2; exit 1; }; done
     for program in {{programs}}; do install -Dm755 {{release}}/$program {{bindir}}/$program; done
+    for program in {{helpers}}; do install -Dm755 {{release}}/$program {{libexecdir}}/$program; done
     install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml
-    mkdir -p {{datadir}}/wayland-sessions
+    mkdir -p {{datadir}}/wayland-sessions {{datadir}}/dbus-1/services
     # Display managers list the sessions they can start from wayland-sessions.
     {{paths}} data/meridian.desktop.in > {{datadir}}/wayland-sessions/meridian.desktop
+    # The top bar's sound and the volume keys go through the daemon over D-Bus,
+    # which starts it when first asked.
+    {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     @echo "installed to {{prefix}}"
 
 uninstall:
     for program in {{programs}}; do rm -f {{bindir}}/$program; done
+    for program in {{helpers}}; do rm -f {{libexecdir}}/$program; done
     rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml
     rm -f {{datadir}}/wayland-sessions/meridian.desktop
+    rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service
     glib-compile-schemas {{datadir}}/glib-2.0/schemas || true

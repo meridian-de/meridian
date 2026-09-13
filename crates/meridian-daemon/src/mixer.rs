@@ -1,0 +1,579 @@
+//! PipeWire's sound outputs, their volumes and the defaults WirePlumber
+//! chose, followed as they change and set as asked.
+//!
+//! Volumes are read and set the way WirePlumber's mixer does: on the route
+//! of the device behind a node when it has one, so that it is saved with
+//! the device, otherwise on the node itself, and on a cubic scale, so that
+//! the middle of a slider sounds half as loud.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    io::Cursor,
+    rc::{Rc, Weak},
+};
+
+use pipewire::{
+    context::ContextRc,
+    core::{CoreRc, PW_ID_CORE},
+    device::{Device, DeviceListener},
+    metadata::{Metadata, MetadataListener},
+    node::{Node, NodeChangeMask, NodeListener},
+    registry::{GlobalObject, RegistryRc},
+    spa::{
+        param::ParamType,
+        pod::{
+            Object, Pod, Property, PropertyFlags, Value, ValueArray, deserialize::PodDeserializer,
+            serialize::PodSerializer,
+        },
+        sys as spa,
+        utils::dict::DictRef,
+    },
+    types::ObjectType,
+};
+use rustix::io::Errno;
+
+use crate::LOG_DOMAIN;
+
+const SINK: &str = "Audio/Sink";
+const SOURCE: &str = "Audio/Source";
+const DEFAULT_SINK: &str = "default.audio.sink";
+const DEFAULT_SOURCE: &str = "default.audio.source";
+const CONFIGURED_SINK: &str = "default.configured.audio.sink";
+
+/// A sound output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    pub name: String,
+    pub description: String,
+}
+
+/// What the top bar shows of the sound.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sound {
+    /// By description.
+    pub outputs: Vec<Output>,
+    pub default_output: Option<String>,
+    /// Of the default output, on the cubic scale.
+    pub volume: f64,
+    pub muted: bool,
+    /// Whether the default input is muted, when there is one.
+    pub input_muted: Option<bool>,
+}
+
+/// The PipeWire connection. Dropping it disconnects.
+pub struct Mixer {
+    graph: Rc<RefCell<Graph>>,
+    _core: CoreRc,
+    _registry: RegistryRc,
+    _listeners: (pipewire::core::Listener, pipewire::registry::Listener),
+}
+
+impl Mixer {
+    /// Connects, calling `changed` whenever what [`Mixer::sound`] tells
+    /// may have changed, and `lost` once PipeWire goes away. Both are
+    /// called from an idle source, never from within the mixer's own calls.
+    pub fn connect(
+        context: &ContextRc,
+        changed: impl Fn() + 'static,
+        lost: impl Fn() + 'static,
+    ) -> Result<Self, pipewire::Error> {
+        let core = context.connect_rc(None)?;
+        let registry = core.get_registry_rc()?;
+        let graph = Rc::new(RefCell::new(Graph {
+            changed: Notice::new(changed),
+            ..Graph::default()
+        }));
+        let lost = Notice::new(lost);
+        let core_listener = core
+            .add_listener_local()
+            .error(move |id, _seq, res, message| {
+                if id == PW_ID_CORE && res == -Errno::PIPE.raw_os_error() {
+                    glib::g_warning!(LOG_DOMAIN, "PipeWire went away: {message}");
+                    lost.post();
+                }
+            })
+            .register();
+        let registry_listener = {
+            let weak = Rc::downgrade(&graph);
+            let bound = registry.clone();
+            let removed = Rc::downgrade(&graph);
+            registry
+                .add_listener_local()
+                .global(move |global| {
+                    if let Some(graph) = weak.upgrade() {
+                        adopt(&graph, &bound, global);
+                    }
+                })
+                .global_remove(move |id| {
+                    if let Some(graph) = removed.upgrade() {
+                        graph.borrow_mut().forget(id);
+                    }
+                })
+                .register()
+        };
+        Ok(Self {
+            graph,
+            _core: core,
+            _registry: registry,
+            _listeners: (core_listener, registry_listener),
+        })
+    }
+
+    pub fn sound(&self) -> Sound {
+        self.graph.borrow().sound()
+    }
+
+    /// Sets the default output's volume and whether it is muted.
+    pub fn set_volume(&self, volume: f64, muted: bool) {
+        let graph = self.graph.borrow();
+        if let Some(id) = graph.default_node(SINK) {
+            graph.set_volume(id, Some(volume), muted);
+        }
+    }
+
+    pub fn set_input_muted(&self, muted: bool) {
+        let graph = self.graph.borrow();
+        if let Some(id) = graph.default_node(SOURCE) {
+            graph.set_volume(id, None, muted);
+        }
+    }
+
+    pub fn set_default_output(&self, name: &str) {
+        if let Some((metadata, _)) = &self.graph.borrow().metadata {
+            let value = serde_json::json!({ "name": name }).to_string();
+            metadata.set_property(0, CONFIGURED_SINK, Some("Spa:String:JSON"), Some(&value));
+        }
+    }
+}
+
+struct Notice {
+    callback: Rc<dyn Fn()>,
+    posted: Rc<Cell<bool>>,
+}
+
+impl Notice {
+    fn new(callback: impl Fn() + 'static) -> Self {
+        Self {
+            callback: Rc::new(callback),
+            posted: Rc::default(),
+        }
+    }
+
+    fn post(&self) {
+        if self.posted.replace(true) {
+            return;
+        }
+        let callback = Rc::clone(&self.callback);
+        let posted = Rc::clone(&self.posted);
+        glib::idle_add_local_once(move || {
+            posted.set(false);
+            callback();
+        });
+    }
+}
+
+impl Default for Notice {
+    fn default() -> Self {
+        Self::new(|| {})
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Volume {
+    muted: bool,
+    channels: Vec<f32>,
+}
+
+impl Volume {
+    fn from_props(object: &Object) -> Option<Self> {
+        let mut muted = None;
+        let mut channels = None;
+        for property in &object.properties {
+            match (property.key, &property.value) {
+                (spa::SPA_PROP_mute, Value::Bool(value)) => muted = Some(*value),
+                (spa::SPA_PROP_channelVolumes, Value::ValueArray(ValueArray::Float(values))) => {
+                    channels = Some(values.clone());
+                }
+                _ => {}
+            }
+        }
+        Some(Self {
+            muted: muted?,
+            channels: channels?,
+        })
+    }
+
+    fn level(&self) -> f64 {
+        self.channels
+            .first()
+            .map_or(0.0, |&linear| f64::from(linear.max(0.0)).cbrt())
+    }
+}
+
+#[derive(Debug)]
+struct Route {
+    index: i32,
+    device: i32,
+    volume: Volume,
+}
+
+impl Route {
+    fn from_param(object: &Object) -> Option<Self> {
+        let mut index = None;
+        let mut device = None;
+        let mut volume = None;
+        for property in &object.properties {
+            match (property.key, &property.value) {
+                (spa::SPA_PARAM_ROUTE_index, Value::Int(value)) => index = Some(*value),
+                (spa::SPA_PARAM_ROUTE_device, Value::Int(value)) => device = Some(*value),
+                (spa::SPA_PARAM_ROUTE_props, Value::Object(props)) => {
+                    volume = Volume::from_props(props);
+                }
+                _ => {}
+            }
+        }
+        Some(Self {
+            index: index?,
+            device: device?,
+            volume: volume?,
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+struct NodeFacts {
+    name: Option<String>,
+    description: Option<String>,
+    media_class: String,
+    device: Option<u32>,
+    profile_device: Option<i32>,
+}
+
+struct NodeEntry {
+    proxy: Node,
+    _listener: NodeListener,
+    facts: NodeFacts,
+    volume: Option<Volume>,
+}
+
+struct DeviceEntry {
+    proxy: Device,
+    _listener: DeviceListener,
+    routes: Vec<Route>,
+}
+
+#[derive(Default)]
+struct Graph {
+    nodes: HashMap<u32, NodeEntry>,
+    devices: HashMap<u32, DeviceEntry>,
+    metadata: Option<(Metadata, MetadataListener)>,
+    metadata_id: Option<u32>,
+    default_sink: Option<String>,
+    default_source: Option<String>,
+    changed: Notice,
+}
+
+enum Target<'a> {
+    Node(&'a Node),
+    Route(&'a Device, &'a Route),
+}
+
+impl Graph {
+    fn forget(&mut self, id: u32) {
+        let known = self.nodes.remove(&id).is_some() || self.devices.remove(&id).is_some();
+        if self.metadata_id == Some(id) {
+            self.metadata = None;
+            self.metadata_id = None;
+            self.default_sink = None;
+            self.default_source = None;
+        } else if !known {
+            return;
+        }
+        self.changed.post();
+    }
+
+    fn named(&self, name: &str, class: &str) -> Option<u32> {
+        self.nodes
+            .iter()
+            .find(|(_, node)| {
+                node.facts.name.as_deref() == Some(name)
+                    && node.facts.media_class.starts_with(class)
+            })
+            .map(|(&id, _)| id)
+    }
+
+    fn default_node(&self, class: &str) -> Option<u32> {
+        let name = match class {
+            SINK => self.default_sink.as_deref(),
+            _ => self.default_source.as_deref(),
+        }?;
+        self.named(name, class)
+    }
+
+    fn volume(&self, id: u32) -> Option<(Target<'_>, &Volume)> {
+        let node = self.nodes.get(&id)?;
+        let route = node.facts.device.zip(node.facts.profile_device).and_then(
+            |(device, profile_device)| {
+                let device = self.devices.get(&device)?;
+                let route = device
+                    .routes
+                    .iter()
+                    .find(|route| route.device == profile_device)?;
+                Some((Target::Route(&device.proxy, route), &route.volume))
+            },
+        );
+        route.or_else(|| Some((Target::Node(&node.proxy), node.volume.as_ref()?)))
+    }
+
+    fn sound(&self) -> Sound {
+        let mut outputs: Vec<Output> = self
+            .nodes
+            .values()
+            .filter(|node| node.facts.media_class == SINK)
+            .filter_map(|node| {
+                let name = node.facts.name.clone()?;
+                let description = node
+                    .facts
+                    .description
+                    .clone()
+                    .unwrap_or_else(|| name.clone());
+                Some(Output { name, description })
+            })
+            .collect();
+        outputs.sort_by(|a, b| a.description.cmp(&b.description));
+        let mut sound = Sound {
+            input_muted: self
+                .default_node(SOURCE)
+                .and_then(|id| self.volume(id))
+                .map(|(_, volume)| volume.muted),
+            ..Sound::default()
+        };
+        if let Some(id) = self.default_node(SINK) {
+            sound.default_output.clone_from(&self.nodes[&id].facts.name);
+            if let Some((_, volume)) = self.volume(id) {
+                sound.volume = volume.level();
+                sound.muted = volume.muted;
+            }
+        }
+        sound.outputs = outputs;
+        sound
+    }
+
+    fn set_volume(&self, id: u32, level: Option<f64>, muted: bool) {
+        let Some((target, volume)) = self.volume(id) else {
+            return;
+        };
+        let mut properties = vec![property(spa::SPA_PROP_mute, Value::Bool(muted))];
+        if let Some(level) = level {
+            let linear = level.max(0.0).powi(3) as f32;
+            properties.push(property(
+                spa::SPA_PROP_channelVolumes,
+                Value::ValueArray(ValueArray::Float(vec![linear; volume.channels.len()])),
+            ));
+        }
+        let props = Object {
+            type_: spa::SPA_TYPE_OBJECT_Props,
+            id: spa::SPA_PARAM_Props,
+            properties,
+        };
+        match target {
+            Target::Node(node) => {
+                with_pod(props, |pod| node.set_param(ParamType::Props, 0, pod));
+            }
+            Target::Route(device, route) => {
+                let route = Object {
+                    type_: spa::SPA_TYPE_OBJECT_ParamRoute,
+                    id: spa::SPA_PARAM_Route,
+                    properties: vec![
+                        property(spa::SPA_PARAM_ROUTE_index, Value::Int(route.index)),
+                        property(spa::SPA_PARAM_ROUTE_device, Value::Int(route.device)),
+                        property(spa::SPA_PARAM_ROUTE_props, Value::Object(props)),
+                        property(spa::SPA_PARAM_ROUTE_save, Value::Bool(true)),
+                    ],
+                };
+                with_pod(route, |pod| device.set_param(ParamType::Route, 0, pod));
+            }
+        }
+    }
+}
+
+fn property(key: u32, value: Value) -> Property {
+    Property {
+        key,
+        flags: PropertyFlags::empty(),
+        value,
+    }
+}
+
+fn with_pod(object: Object, use_pod: impl FnOnce(&Pod)) {
+    let Ok((bytes, _)) = PodSerializer::serialize(Cursor::new(Vec::new()), &Value::Object(object))
+    else {
+        return;
+    };
+    if let Some(pod) = Pod::from_bytes(&bytes.into_inner()) {
+        use_pod(pod);
+    }
+}
+
+fn object_of(pod: Option<&Pod>) -> Option<Object> {
+    match PodDeserializer::deserialize_any_from(pod?.as_bytes()) {
+        Ok((_, Value::Object(object))) => Some(object),
+        _ => None,
+    }
+}
+
+fn prop<'a>(props: Option<&'a DictRef>, key: &str) -> Option<&'a str> {
+    props?.get(key)
+}
+
+fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObject<&DictRef>) {
+    let props = global.props;
+    match global.type_ {
+        ObjectType::Node
+            if prop(props, "media.class").is_some_and(|class| class.contains("Audio")) =>
+        {
+            let Ok(proxy) = registry.bind::<Node, _>(global) else {
+                return;
+            };
+            let listener = follow_node(&proxy, global.id, Rc::downgrade(graph));
+            proxy.subscribe_params(&[ParamType::Props]);
+            graph.borrow_mut().nodes.insert(
+                global.id,
+                NodeEntry {
+                    proxy,
+                    _listener: listener,
+                    facts: NodeFacts::default(),
+                    volume: None,
+                },
+            );
+        }
+        ObjectType::Device if prop(props, "media.class") == Some("Audio/Device") => {
+            let Ok(proxy) = registry.bind::<Device, _>(global) else {
+                return;
+            };
+            let listener = follow_device(&proxy, global.id, Rc::downgrade(graph));
+            proxy.subscribe_params(&[ParamType::Route]);
+            graph.borrow_mut().devices.insert(
+                global.id,
+                DeviceEntry {
+                    proxy,
+                    _listener: listener,
+                    routes: Vec::new(),
+                },
+            );
+        }
+        ObjectType::Metadata if prop(props, "metadata.name") == Some("default") => {
+            let Ok(proxy) = registry.bind::<Metadata, _>(global) else {
+                return;
+            };
+            let listener = follow_defaults(&proxy, Rc::downgrade(graph));
+            let mut graph = graph.borrow_mut();
+            graph.metadata = Some((proxy, listener));
+            graph.metadata_id = Some(global.id);
+        }
+        _ => {}
+    }
+}
+
+fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListener {
+    let params = graph.clone();
+    proxy
+        .add_listener_local()
+        .info(move |info| {
+            // Other changes come without the properties.
+            if !info.change_mask().contains(NodeChangeMask::PROPS) {
+                return;
+            }
+            let Some(graph) = graph.upgrade() else {
+                return;
+            };
+            let mut graph = graph.borrow_mut();
+            let Some(node) = graph.nodes.get_mut(&id) else {
+                return;
+            };
+            let props = info.props();
+            let facts = NodeFacts {
+                name: prop(props, "node.name").map(str::to_owned),
+                description: prop(props, "node.description").map(str::to_owned),
+                media_class: prop(props, "media.class").unwrap_or_default().to_owned(),
+                device: prop(props, "device.id").and_then(|id| id.parse().ok()),
+                profile_device: prop(props, "card.profile.device").and_then(|id| id.parse().ok()),
+            };
+            node.facts = facts;
+            graph.changed.post();
+        })
+        .param(move |_seq, kind, _index, _next, pod| {
+            if kind != ParamType::Props {
+                return;
+            }
+            let Some(volume) = object_of(pod).as_ref().and_then(Volume::from_props) else {
+                return;
+            };
+            let Some(graph) = params.upgrade() else {
+                return;
+            };
+            let mut graph = graph.borrow_mut();
+            if let Some(node) = graph.nodes.get_mut(&id)
+                && node.volume.as_ref() != Some(&volume)
+            {
+                node.volume = Some(volume);
+                graph.changed.post();
+            }
+        })
+        .register()
+}
+
+fn follow_device(proxy: &Device, id: u32, graph: Weak<RefCell<Graph>>) -> DeviceListener {
+    proxy
+        .add_listener_local()
+        .param(move |_seq, kind, _index, _next, pod| {
+            if kind != ParamType::Route {
+                return;
+            }
+            let Some(route) = object_of(pod).as_ref().and_then(Route::from_param) else {
+                return;
+            };
+            let Some(graph) = graph.upgrade() else {
+                return;
+            };
+            let mut graph = graph.borrow_mut();
+            let Some(device) = graph.devices.get_mut(&id) else {
+                return;
+            };
+            device.routes.retain(|kept| kept.device != route.device);
+            device.routes.push(route);
+            graph.changed.post();
+        })
+        .register()
+}
+
+fn follow_defaults(proxy: &Metadata, graph: Weak<RefCell<Graph>>) -> MetadataListener {
+    proxy
+        .add_listener_local()
+        .property(move |subject, key, _type, value| {
+            let Some(graph) = graph.upgrade() else {
+                return 0;
+            };
+            if subject != 0 {
+                return 0;
+            }
+            let name = value.and_then(|value| {
+                let value: serde_json::Value = serde_json::from_str(value).ok()?;
+                Some(value.get("name")?.as_str()?.to_owned())
+            });
+            let mut graph = graph.borrow_mut();
+            match key {
+                Some(DEFAULT_SINK) => graph.default_sink = name,
+                Some(DEFAULT_SOURCE) => graph.default_source = name,
+                Some(_) => return 0,
+                None => {
+                    graph.default_sink = None;
+                    graph.default_source = None;
+                }
+            }
+            graph.changed.post();
+            0
+        })
+        .register()
+}

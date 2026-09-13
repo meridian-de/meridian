@@ -1,0 +1,330 @@
+//! The daemon's sound, against PipeWire and WirePlumber of the test's own,
+//! with null sinks standing in for speakers.
+
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use gio::{DBusCallFlags, DBusConnection, DBusConnectionFlags, prelude::*};
+use glib::Variant;
+use tempfile::TempDir;
+
+const NAME: &str = "org.meridian.Daemon";
+const PATH: &str = "/org/meridian/Audio";
+const INTERFACE: &str = "org.meridian.Audio";
+
+struct Killed(Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+struct Session {
+    processes: Vec<Killed>,
+    bus: DBusConnection,
+    address: String,
+    directory: TempDir,
+}
+
+impl Session {
+    fn start() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        for name in ["runtime", "config", "state", "data"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        let config = root.join("bus.conf");
+        fs::write(
+            &config,
+            format!(
+                "<busconfig>\n<type>session</type>\n<listen>unix:dir={}</listen>\n\
+                 <auth>EXTERNAL</auth>\n<policy context=\"default\">\
+                 <allow send_destination=\"*\" eavesdrop=\"true\"/>\
+                 <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy>\n</busconfig>\n",
+                root.display()
+            ),
+        )
+        .unwrap();
+        let mut bus = Command::new("dbus-daemon")
+            .arg(format!("--config-file={}", config.display()))
+            .args(["--nofork", "--print-address"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("dbus-daemon runs");
+        let mut address = String::new();
+        BufReader::new(bus.stdout.take().unwrap())
+            .read_line(&mut address)
+            .unwrap();
+        let address = address.trim().to_owned();
+        let connection = DBusConnection::for_address_sync(
+            &address,
+            DBusConnectionFlags::AUTHENTICATION_CLIENT
+                | DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+            None,
+            gio::Cancellable::NONE,
+        )
+        .unwrap();
+        Self {
+            processes: vec![Killed(bus)],
+            bus: connection,
+            address,
+            directory,
+        }
+    }
+
+    fn runtime(&self) -> PathBuf {
+        self.directory.path().join("runtime")
+    }
+
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let root = self.directory.path();
+        let mut command = Command::new(program);
+        command
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", root)
+            .env("XDG_RUNTIME_DIR", self.runtime())
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("DBUS_SESSION_BUS_ADDRESS", &self.address)
+            .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    fn spawn(&mut self, program: impl AsRef<std::ffi::OsStr>) {
+        let child = self.command(program).spawn().expect("the program runs");
+        self.processes.push(Killed(child));
+    }
+
+    fn run(&self, program: &str, arguments: &[&str]) -> String {
+        let output = self
+            .command(program)
+            .args(arguments)
+            .stdout(Stdio::piped())
+            .output()
+            .unwrap_or_else(|error| panic!("{program} does not run: {error}"));
+        assert!(output.status.success(), "{program} {arguments:?} failed");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn start_sound(&mut self) {
+        self.spawn("pipewire");
+        let socket = self.runtime().join("pipewire-0");
+        wait_until("PipeWire's socket", || socket.exists());
+        self.spawn("wireplumber");
+        wait_until("WirePlumber", || {
+            self.run("pw-dump", &[]).contains("\"sm-settings\"")
+        });
+        for name in ["one", "two"] {
+            self.run(
+                "pw-cli",
+                &[
+                    "create-node",
+                    "adapter",
+                    &format!(
+                        "{{ factory.name=support.null-audio-sink node.name={name} \
+                         node.description=Speakers-{name} media.class=Audio/Sink \
+                         object.linger=true audio.position=[FL FR] }}"
+                    ),
+                ],
+            );
+        }
+        self.run(
+            "pw-cli",
+            &[
+                "create-node",
+                "adapter",
+                "{ factory.name=support.null-audio-sink node.name=microphone \
+                 node.description=Microphone media.class=Audio/Source/Virtual \
+                 object.linger=true audio.position=[MONO] }",
+            ],
+        );
+    }
+
+    fn start_daemon(&mut self) {
+        self.spawn(env!("CARGO_BIN_EXE_meridian-daemon"));
+        wait_until("the daemon's name", || {
+            self.bus
+                .call_sync(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    "org.freedesktop.DBus",
+                    "NameHasOwner",
+                    Some(&(NAME,).to_variant()),
+                    None,
+                    DBusCallFlags::NONE,
+                    -1,
+                    gio::Cancellable::NONE,
+                )
+                .is_ok_and(|reply| reply.get() == Some((true,)))
+        });
+    }
+
+    fn with_sound() -> Self {
+        let mut session = Self::start();
+        session.start_sound();
+        session.start_daemon();
+        wait_until("an output", || {
+            session.get("Available") == true.to_variant()
+        });
+        session
+    }
+
+    fn get(&self, property: &str) -> Variant {
+        let reply = self
+            .bus
+            .call_sync(
+                Some(NAME),
+                PATH,
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                Some(&(INTERFACE, property).to_variant()),
+                None,
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .unwrap();
+        reply.child_value(0).as_variant().unwrap()
+    }
+
+    fn volume(&self) -> f64 {
+        self.get("Volume").get().unwrap()
+    }
+
+    fn call(&self, method: &str, arguments: &Variant) {
+        self.bus
+            .call_sync(
+                Some(NAME),
+                PATH,
+                INTERFACE,
+                method,
+                Some(arguments),
+                None,
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .unwrap();
+    }
+
+    fn wpctl_volume(&self) -> (f64, bool) {
+        let told = self.run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]);
+        let volume = told
+            .split_whitespace()
+            .nth(1)
+            .and_then(|volume| volume.parse().ok())
+            .unwrap_or_else(|| panic!("wpctl said {told:?}"));
+        (volume, told.contains("[MUTED]"))
+    }
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.02
+}
+
+#[test]
+fn the_outputs_are_listed_by_description_with_the_default_first_chosen() {
+    let session = Session::with_sound();
+    assert_eq!(
+        session.get("Outputs"),
+        vec![("one", "Speakers-one"), ("two", "Speakers-two")].to_variant()
+    );
+    assert_eq!(session.get("DefaultOutput"), "one".to_variant());
+}
+
+#[test]
+fn a_volume_set_is_the_default_outputs() {
+    let session = Session::with_sound();
+    session.call("SetVolume", &(0.25,).to_variant());
+    wait_until("the volume set", || close(session.volume(), 0.25));
+    let (volume, muted) = session.wpctl_volume();
+    assert!(close(volume, 0.25), "wpctl tells {volume}");
+    assert!(!muted);
+}
+
+#[test]
+fn the_volume_follows_what_others_set() {
+    let session = Session::with_sound();
+    session.run("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", "0.5"]);
+    wait_until("the volume wpctl set", || close(session.volume(), 0.5));
+}
+
+#[test]
+fn muting_keeps_the_volume_and_turning_it_up_unmutes() {
+    let session = Session::with_sound();
+    session.call("SetVolume", &(0.4,).to_variant());
+    wait_until("the volume set", || close(session.volume(), 0.4));
+    session.call("SetMuted", &(true,).to_variant());
+    wait_until("muted", || session.get("Muted") == true.to_variant());
+    assert!(close(session.volume(), 0.4));
+    session.call("SetVolume", &(0.6,).to_variant());
+    wait_until("unmuted", || session.get("Muted") == false.to_variant());
+    assert!(close(session.volume(), 0.6));
+}
+
+#[test]
+fn the_default_output_is_chosen() {
+    let session = Session::with_sound();
+    session.call("SetDefaultOutput", &("two",).to_variant());
+    wait_until("the second output", || {
+        session.get("DefaultOutput") == "two".to_variant()
+    });
+}
+
+#[test]
+fn the_default_input_is_muted() {
+    let session = Session::with_sound();
+    wait_until("an input", || session.get("HasInput") == true.to_variant());
+    assert_eq!(session.get("InputMuted"), false.to_variant());
+    session.call("SetInputMuted", &(true,).to_variant());
+    wait_until("the input muted", || {
+        session.get("InputMuted") == true.to_variant()
+    });
+}
+
+#[test]
+fn sound_that_starts_later_is_found() {
+    let mut session = Session::start();
+    session.start_daemon();
+    assert_eq!(session.get("Available"), false.to_variant());
+    session.start_sound();
+    wait_until("an output", || {
+        session.get("Available") == true.to_variant()
+    });
+}
+
+#[test]
+fn sound_that_goes_away_is_announced_gone() {
+    let mut session = Session::with_sound();
+    // PipeWire, after the bus.
+    session.processes.remove(1);
+    wait_until("no output", || {
+        session.get("Available") == false.to_variant()
+    });
+    assert_eq!(
+        session.get("Outputs"),
+        Vec::<(String, String)>::new().to_variant()
+    );
+}

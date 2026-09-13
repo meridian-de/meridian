@@ -1,0 +1,2 @@
+# Names of the projects Meridian talks to, read as words in docs.
+doc-valid-idents = ["PipeWire", "WirePlumber", ".."]
