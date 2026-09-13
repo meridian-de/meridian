@@ -8,6 +8,9 @@
 #   sudo just install              (prefix /usr)
 #   sudo just prefix=/usr/local install
 #   sudo just uninstall
+#
+# The autostart entries and the PAM file go under /etc whatever the prefix,
+# since that is the only place they are read from.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -18,9 +21,10 @@ libexec := prefix + "/libexec"
 bindir := destdir + prefix + "/bin"
 libexecdir := destdir + libexec
 datadir := destdir + prefix + "/share"
+sysconfdir := destdir + "/etc"
 release := "target/release"
 programs := "meridian meridianctl"
-helpers := "meridian-daemon"
+helpers := "meridian-daemon meridian-polkit-agent"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
 
@@ -50,12 +54,14 @@ install:
     for program in {{programs}}; do install -Dm755 {{release}}/$program {{bindir}}/$program; done
     for program in {{helpers}}; do install -Dm755 {{release}}/$program {{libexecdir}}/$program; done
     install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml
-    mkdir -p {{datadir}}/wayland-sessions {{datadir}}/dbus-1/services
+    mkdir -p {{datadir}}/wayland-sessions {{datadir}}/dbus-1/services {{sysconfdir}}/xdg/autostart
     # Display managers list the sessions they can start from wayland-sessions.
     {{paths}} data/meridian.desktop.in > {{datadir}}/wayland-sessions/meridian.desktop
     # The top bar's sound and the volume keys go through the daemon over D-Bus,
     # which starts it when first asked.
     {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
+    # Nothing D-Bus activates the shell, the locker or the agent; the session starts them.
+    for entry in meridian-polkit-agent; do {{paths}} data/$entry.desktop.in > {{sysconfdir}}/xdg/autostart/$entry.desktop; done
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     @echo "installed to {{prefix}}"
@@ -66,4 +72,5 @@ uninstall:
     rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml
     rm -f {{datadir}}/wayland-sessions/meridian.desktop
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service
+    rm -f {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
     glib-compile-schemas {{datadir}}/glib-2.0/schemas || true
