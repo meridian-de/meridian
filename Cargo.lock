@@ -1011,6 +1011,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-testing"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "meridian",
+ "rustix 1.1.5",
+ "tempfile",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

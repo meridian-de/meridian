@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/meridian", "crates/meridian-daemon"]
+members = [
+    "crates/meridian",
+    "crates/meridian-daemon",
+    "crates/meridian-testing",
+]
 
 [workspace.package]
 version = "0.1.0"

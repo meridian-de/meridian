@@ -1,0 +1,217 @@
+use std::{
+    ffi::OsStr,
+    fmt::Write as _,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use tempfile::TempDir;
+
+use crate::{Bus, Client, Compositor};
+
+const SCHEMAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
+
+/// Settings a session starts with unless a test says otherwise: the look as
+/// it is drawn, still, and nothing blinking.
+const SETTINGS: &[(&str, &str, &str)] = &[
+    ("org/gnome/desktop/interface", "enable-animations", "false"),
+    ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    ("org/gnome/desktop/interface", "cursor-blink", "false"),
+    ("org/meridian/appearance", "glass", "false"),
+];
+
+/// A session of a test's own: meridian, a session bus and, when asked for,
+/// a system bus, with directories and settings of its own for the programs
+/// it runs.
+pub struct Session {
+    // Dropped in this order: what runs in the session before the session.
+    compositor: Compositor,
+    session_bus: Bus,
+    system_bus: Option<Bus>,
+    directory: TempDir,
+}
+
+pub struct SessionBuilder {
+    size: (i32, i32),
+    system_bus: bool,
+    settings: Vec<(String, String, String)>,
+}
+
+impl SessionBuilder {
+    #[must_use]
+    pub fn size(mut self, width: i32, height: i32) -> Self {
+        self.size = (width, height);
+        self
+    }
+
+    /// A system bus of its own, instead of none at all.
+    #[must_use]
+    pub fn system_bus(mut self) -> Self {
+        self.system_bus = true;
+        self
+    }
+
+    /// A setting to start with, a `GSettings` path, key and value.
+    #[must_use]
+    pub fn setting(mut self, path: &str, key: &str, value: &str) -> Self {
+        self.settings
+            .push((path.to_owned(), key.to_owned(), value.to_owned()));
+        self
+    }
+
+    pub fn start(self) -> Session {
+        let directory = tempfile::Builder::new()
+            .prefix("meridian-test-")
+            .tempdir()
+            .expect("a directory for the session");
+        let root = directory.path();
+        for name in ["runtime", "config", "cache", "state", "data", "schemas"] {
+            fs::create_dir_all(root.join(name)).expect("the session's directories");
+        }
+        rustix::fs::chmod(root.join("runtime"), rustix::fs::Mode::from_raw_mode(0o700))
+            .expect("the runtime directory private");
+        write_settings(root, &self.settings);
+        compile_schemas(&root.join("schemas"));
+        let session_bus = Bus::start(&root.join("session-bus"));
+        let system_bus = self
+            .system_bus
+            .then(|| Bus::start(&root.join("system-bus")));
+        Session {
+            compositor: Compositor::start(self.size),
+            session_bus,
+            system_bus,
+            directory,
+        }
+    }
+}
+
+impl Session {
+    pub fn builder() -> SessionBuilder {
+        SessionBuilder {
+            size: (960, 640),
+            system_bus: false,
+            settings: Vec::new(),
+        }
+    }
+
+    pub fn start() -> Self {
+        Self::builder().start()
+    }
+
+    pub fn compositor(&self) -> &Compositor {
+        &self.compositor
+    }
+
+    pub fn session_bus(&self) -> &Bus {
+        &self.session_bus
+    }
+
+    /// The system bus of its own; only there when the builder asked.
+    pub fn system_bus(&self) -> &Bus {
+        self.system_bus
+            .as_ref()
+            .expect("a session started with a system bus")
+    }
+
+    pub fn directory(&self) -> &Path {
+        self.directory.path()
+    }
+
+    pub fn runtime(&self) -> PathBuf {
+        self.directory().join("runtime")
+    }
+
+    /// `program` to run in the session, in its environment and nothing
+    /// else of the test's.
+    pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(program);
+        command.env_clear();
+        for (key, value) in self.environment() {
+            command.env(key, value);
+        }
+        command
+    }
+
+    /// The session's environment, as a program in it has it.
+    pub fn environment(&self) -> Vec<(&'static str, String)> {
+        let root = self.directory();
+        let path = |name: &str| root.join(name).display().to_string();
+        vec![
+            ("PATH", std::env::var("PATH").unwrap_or_default()),
+            ("HOME", root.display().to_string()),
+            ("LANG", "C.UTF-8".to_owned()),
+            ("XDG_RUNTIME_DIR", path("runtime")),
+            ("XDG_CONFIG_HOME", path("config")),
+            ("XDG_CACHE_HOME", path("cache")),
+            ("XDG_STATE_HOME", path("state")),
+            ("XDG_DATA_HOME", path("data")),
+            ("GSETTINGS_BACKEND", "keyfile".to_owned()),
+            ("GSETTINGS_SCHEMA_DIR", path("schemas")),
+            ("GSK_RENDERER", "cairo".to_owned()),
+            ("GDK_DEBUG", "no-portals".to_owned()),
+            ("GTK_A11Y", "none".to_owned()),
+            ("GIO_USE_VFS", "local".to_owned()),
+            ("NO_AT_BRIDGE", "1".to_owned()),
+            (
+                "DBUS_SESSION_BUS_ADDRESS",
+                self.session_bus.address().to_owned(),
+            ),
+            (
+                "DBUS_SYSTEM_BUS_ADDRESS",
+                self.system_bus
+                    .as_ref()
+                    .map_or_else(|| "disabled:".to_owned(), |bus| bus.address().to_owned()),
+            ),
+        ]
+    }
+
+    /// Runs `command` as a client of the session's compositor.
+    pub fn client(&self, command: Command) -> Client {
+        Client::start(command, Some(&self.compositor))
+    }
+
+    /// Runs `command` with no display.
+    pub fn program(&self, command: Command) -> Client {
+        Client::start(command, None)
+    }
+}
+
+fn write_settings(root: &Path, overrides: &[(String, String, String)]) {
+    let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    let defaults = SETTINGS
+        .iter()
+        .map(|&(path, key, value)| (path.to_owned(), key.to_owned(), value.to_owned()));
+    for (path, key, value) in defaults.chain(overrides.iter().cloned()) {
+        let index = groups
+            .iter()
+            .position(|(group, _)| *group == path)
+            .unwrap_or_else(|| {
+                groups.push((path, Vec::new()));
+                groups.len() - 1
+            });
+        let keys = &mut groups[index].1;
+        keys.retain(|(kept, _)| *kept != key);
+        keys.push((key, value));
+    }
+    let mut keyfile = String::new();
+    for (group, keys) in groups {
+        let _ = writeln!(keyfile, "[{group}]");
+        for (key, value) in keys {
+            let _ = writeln!(keyfile, "{key}={value}");
+        }
+    }
+    let directory = root.join("config/glib-2.0/settings");
+    fs::create_dir_all(&directory).expect("a directory for the settings");
+    fs::write(directory.join("keyfile"), keyfile).expect("the settings written");
+}
+
+fn compile_schemas(target: &Path) {
+    let status = Command::new("glib-compile-schemas")
+        .arg("--targetdir")
+        .arg(target)
+        .arg(SCHEMAS)
+        .status()
+        .expect("glib-compile-schemas runs");
+    assert!(status.success(), "the schemas did not compile");
+}

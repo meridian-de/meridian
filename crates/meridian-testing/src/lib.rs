@@ -1,0 +1,54 @@
+//! A Meridian session of a test's own, for testing the programs that run in
+//! one: the compositor in-process, private session and system buses, and
+//! directories and settings no one else's, for the programs under test to
+//! run in as children.
+
+// Failing the test is what these do when something is not as it should be.
+#![allow(clippy::missing_panics_doc)]
+
+mod bus;
+mod client;
+mod compositor;
+mod service;
+mod session;
+
+use std::{
+    process::Child,
+    thread,
+    time::{Duration, Instant},
+};
+
+pub use self::{
+    bus::Bus,
+    client::Client,
+    compositor::Compositor,
+    service::{Answer, Call, Service, ServiceBuilder},
+    session::{Session, SessionBuilder},
+};
+pub use meridian::{
+    WindowId,
+    control::{KeyAction, WindowInfo},
+};
+
+/// How long a test waits for what it expects before failing.
+pub const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Waits until `done`, failing the test after [`PATIENCE`].
+#[track_caller]
+pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[derive(Debug)]
+struct Killed(Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
