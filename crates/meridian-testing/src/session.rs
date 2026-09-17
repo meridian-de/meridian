@@ -3,9 +3,13 @@ use std::{
     fmt::Write as _,
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
 };
 
+use meridian::{
+    Config,
+    config::{BackendKind, SettingsSource},
+};
 use tempfile::TempDir;
 
 use crate::{Bus, Client, Compositor};
@@ -34,6 +38,7 @@ pub struct Session {
 
 pub struct SessionBuilder {
     size: (i32, i32),
+    outputs: usize,
     system_bus: bool,
     settings: Vec<(String, String, String)>,
 }
@@ -42,6 +47,12 @@ impl SessionBuilder {
     #[must_use]
     pub fn size(mut self, width: i32, height: i32) -> Self {
         self.size = (width, height);
+        self
+    }
+
+    #[must_use]
+    pub fn outputs(mut self, count: usize) -> Self {
+        self.outputs = count;
         self
     }
 
@@ -78,7 +89,17 @@ impl SessionBuilder {
             .system_bus
             .then(|| Bus::start(&root.join("system-bus")));
         Session {
-            compositor: Compositor::start(self.size),
+            compositor: Compositor::start(Config {
+                backend: BackendKind::Headless {
+                    outputs: self.outputs,
+                },
+                output_size: Some(self.size.into()),
+                settings: SettingsSource::Keyfile {
+                    file: root.join("config/glib-2.0/settings/keyfile"),
+                    schemas: root.join("schemas"),
+                },
+                ..Config::default()
+            }),
             session_bus,
             system_bus,
             directory,
@@ -90,6 +111,7 @@ impl Session {
     pub fn builder() -> SessionBuilder {
         SessionBuilder {
             size: (960, 640),
+            outputs: 1,
             system_bus: false,
             settings: Vec::new(),
         }
@@ -169,6 +191,12 @@ impl Session {
     /// Runs `command` as a client of the session's compositor.
     pub fn client(&self, command: Command) -> Client {
         Client::start(command, Some(&self.compositor))
+    }
+
+    /// Runs `command` as a client of the session's compositor until it
+    /// exits, for what it printed and how it ended.
+    pub fn run(&self, command: Command) -> Output {
+        Client::run(command, &self.compositor)
     }
 
     /// Runs `command` with no display.

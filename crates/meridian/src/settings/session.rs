@@ -17,7 +17,7 @@ use tracing::warn;
 use super::{
     AccelProfile, ButtonLayout, ClickMethod, Desktop, Input, KeyRepeat, KeyboardLayout,
     MinimizeEffect, Placement, SendEvents, Shading, WorkspaceCount,
-    displays::{Identity, Kept, Layout},
+    displays::{self, Layout},
     parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
 };
@@ -343,74 +343,11 @@ impl Store {
     }
 }
 
-type KeptTuple = (
-    String,
-    String,
-    String,
-    String,
-    bool,
-    i32,
-    i32,
-    i32,
-    i32,
-    i32,
-    i32,
-    f64,
-    bool,
-    bool,
-    bool,
-);
-
 fn read_layouts(value: &glib::Variant) -> Vec<Layout> {
-    let Some(layouts) = value.get::<Vec<Vec<KeptTuple>>>() else {
+    displays::from_variant(value).unwrap_or_else(|| {
         warn!("the kept display layouts are not {}", value.type_());
-        return Vec::new();
-    };
-    layouts
-        .into_iter()
-        .map(|layout| {
-            layout
-                .into_iter()
-                .map(
-                    |(
-                        connector,
-                        make,
-                        model,
-                        serial,
-                        enabled,
-                        width,
-                        height,
-                        refresh,
-                        x,
-                        y,
-                        transform,
-                        scale,
-                        primary,
-                        variable_refresh_rate,
-                        hdr,
-                    )| Kept {
-                        identity: Identity {
-                            connector,
-                            make,
-                            model,
-                            serial,
-                        },
-                        enabled,
-                        width,
-                        height,
-                        refresh,
-                        x,
-                        y,
-                        transform: u32::try_from(transform).unwrap_or(0),
-                        scale,
-                        primary,
-                        variable_refresh_rate,
-                        hdr,
-                    },
-                )
-                .collect()
-        })
-        .collect()
+        Vec::new()
+    })
 }
 
 fn path_text(path: &Path) -> String {

@@ -1,7 +1,7 @@
 use std::{
-    io::{BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader, Read},
     os::fd::AsRawFd,
-    process::{Command, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -29,21 +29,9 @@ impl Client {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let child = if let Some(compositor) = compositor {
-            let connection = compositor.connect();
-            let handing_down = HANDING_DOWN
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            // Handed down to the child, which takes it as its connection.
-            fcntl_setfd(&connection, FdFlags::empty()).expect("the connection handed down");
-            let child = command
-                .env("WAYLAND_SOCKET", connection.as_raw_fd().to_string())
-                .spawn();
-            drop(connection);
-            drop(handing_down);
-            child
-        } else {
-            command.spawn()
+        let child = match compositor {
+            Some(compositor) => spawn_with_connection(&mut command, compositor),
+            None => command.spawn(),
         };
         let mut child = child.unwrap_or_else(|error| panic!("{command:?} does not run: {error}"));
         let heard = Arc::new(Mutex::new(Vec::new()));
@@ -71,6 +59,18 @@ impl Client {
             process: Killed(child),
             heard,
         }
+    }
+
+    /// Runs `command` as a client of `compositor` until it exits.
+    pub fn run(mut command: Command, compositor: &Compositor) -> Output {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let child = spawn_with_connection(&mut command, compositor);
+        child
+            .and_then(Child::wait_with_output)
+            .unwrap_or_else(|error| panic!("{command:?} does not run: {error}"))
     }
 
     pub fn id(&self) -> u32 {
@@ -121,4 +121,19 @@ impl Client {
         .expect("the signal sent");
         self.wait()
     }
+}
+
+fn spawn_with_connection(command: &mut Command, compositor: &Compositor) -> io::Result<Child> {
+    let connection = compositor.connect();
+    let handing_down = HANDING_DOWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fcntl_setfd(&connection, FdFlags::empty()).expect("the connection handed down");
+    let child = command
+        .env("WAYLAND_SOCKET", connection.as_raw_fd().to_string())
+        .spawn();
+    // Closed before another thread can start a child that would inherit it.
+    drop(connection);
+    drop(handing_down);
+    child
 }

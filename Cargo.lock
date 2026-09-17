@@ -1174,6 +1174,7 @@ dependencies = [
  "gio-unix",
  "glam",
  "glib",
+ "meridian-displays",
  "pangocairo",
  "png",
  "reis",
@@ -1205,6 +1206,21 @@ dependencies = [
  "rustix 1.1.5",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "meridian-displays"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "meridian-testing",
+ "rustix 1.1.5",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]

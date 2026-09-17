@@ -2,25 +2,20 @@ use std::{os::unix::net::UnixStream, time::Duration};
 
 use meridian::{
     Config, Instance,
-    control::{Image, KeyAction, PointerAction, Request, Response, Shot, WindowInfo},
+    control::{Image, KeyAction, OutputInfo, PointerAction, Request, Response, Shot, WindowInfo},
 };
 
 use crate::PATIENCE;
 
 const BTN_LEFT: u32 = 0x110;
 
-/// Meridian running in the test's process, with no animations.
+/// Meridian running in the test's process.
 pub struct Compositor {
     instance: Instance,
 }
 
 impl Compositor {
-    pub fn start(size: (i32, i32)) -> Self {
-        let mut config = Config {
-            output_size: Some(size.into()),
-            ..Config::default()
-        };
-        config.desktop.animations.enabled = false;
+    pub fn start(config: Config) -> Self {
         Self {
             instance: Instance::start(config).expect("meridian starts"),
         }
@@ -45,6 +40,24 @@ impl Compositor {
             Response::Windows(windows) => windows,
             other => panic!("windows: {other:?}"),
         }
+    }
+
+    /// The outputs, left to right.
+    pub fn outputs(&self) -> Vec<OutputInfo> {
+        match self.request(Request::Outputs) {
+            Response::Outputs(mut outputs) => {
+                outputs.sort_by_key(|output| (output.x, output.y));
+                outputs
+            }
+            other => panic!("outputs: {other:?}"),
+        }
+    }
+
+    pub fn output(&self, name: &str) -> OutputInfo {
+        self.outputs()
+            .into_iter()
+            .find(|output| output.name == name)
+            .unwrap_or_else(|| panic!("no output {name}"))
     }
 
     /// Waits for a window whose title or app id matches `pattern`.

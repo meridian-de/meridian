@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/meridian",
     "crates/meridian-daemon",
+    "crates/meridian-displays",
     "crates/meridian-polkit-agent",
     "crates/meridian-testing",
 ]

@@ -23,7 +23,7 @@ libexecdir := destdir + libexec
 datadir := destdir + prefix + "/share"
 sysconfdir := destdir + "/etc"
 release := "target/release"
-programs := "meridian meridianctl"
+programs := "meridian meridianctl mdctl"
 helpers := "meridian-daemon meridian-polkit-agent"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"

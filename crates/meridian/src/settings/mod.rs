@@ -1,7 +1,6 @@
 //! The desktop's settings, as Meridian uses them: how windows look and move,
 //! and how input behaves. The session keeps them in `GSettings`.
 
-pub mod displays;
 mod session;
 mod shortcuts;
 
@@ -10,6 +9,9 @@ pub use self::shortcuts::{
     Action, Modifiers, ShellAction, Shortcut, WorkspaceTarget, default_shortcuts, lower,
     parse_accelerator,
 };
+/// How each set of displays was kept, which mdctl and the settings app keep
+/// too.
+pub use meridian_displays::layouts as displays;
 
 /// Everything Meridian follows of the session's settings.
 #[derive(Debug, Clone, Default, PartialEq)]
