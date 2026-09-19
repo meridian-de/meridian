@@ -1,0 +1,4 @@
+#%PAM-1.0
+# Only the auth stack is used: the lock asks for the password of a user who
+# is already logged in.
+auth include login

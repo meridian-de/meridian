@@ -1,0 +1,176 @@
+//! The login session as systemd-logind keeps it: requests to lock and
+//! unlock it, and a say in when the machine goes to sleep.
+
+use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
+
+use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, SignalSubscription, prelude::*};
+use glib::{VariantTy, variant::Handle};
+
+use crate::LOG_DOMAIN;
+
+const SERVICE: &str = "org.freedesktop.login1";
+const MANAGER_PATH: &str = "/org/freedesktop/login1";
+const MANAGER: &str = "org.freedesktop.login1.Manager";
+const SESSION: &str = "org.freedesktop.login1.Session";
+
+pub struct Handlers {
+    pub lock: Box<dyn Fn()>,
+    pub unlock: Box<dyn Fn()>,
+    /// The machine is about to sleep, and waits until
+    /// [`Logind::allow_sleep`], or until logind runs out of patience.
+    pub sleeping: Box<dyn Fn()>,
+}
+
+pub struct Logind {
+    bus: DBusConnection,
+    session: Option<String>,
+    sleep_delay: RefCell<Option<OwnedFd>>,
+    subscriptions: RefCell<Vec<SignalSubscription>>,
+}
+
+impl Logind {
+    /// None without a system bus, which is warned about.
+    pub fn start(handlers: Handlers) -> Option<Rc<Self>> {
+        let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+            .inspect_err(|error| {
+                glib::g_warning!(
+                    LOG_DOMAIN,
+                    "no system bus to hear about sleep or lock requests on: {error}"
+                );
+            })
+            .ok()?;
+        // "auto" is the caller's own session, or the user's graphical one
+        // for a process started outside any.
+        let session = bus
+            .call_sync(
+                Some(SERVICE),
+                MANAGER_PATH,
+                MANAGER,
+                "GetSession",
+                Some(&("auto",).to_variant()),
+                Some(VariantTy::new("(o)").expect("a valid type")),
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .inspect_err(|error| {
+                glib::g_warning!(LOG_DOMAIN, "no login session to lock on request: {error}");
+            })
+            .ok()
+            .and_then(|reply| reply.child_value(0).str().map(str::to_owned));
+        let logind = Rc::new(Self {
+            bus,
+            session,
+            sleep_delay: RefCell::default(),
+            subscriptions: RefCell::default(),
+        });
+        logind.subscribe(Rc::new(handlers));
+        logind.delay_sleep();
+        Some(logind)
+    }
+
+    fn subscribe(self: &Rc<Self>, handlers: Rc<Handlers>) {
+        let weak = Rc::downgrade(self);
+        let sleeping = Rc::clone(&handlers);
+        let mut subscriptions = vec![self.bus.subscribe_to_signal(
+            Some(SERVICE),
+            Some(MANAGER),
+            Some("PrepareForSleep"),
+            Some(MANAGER_PATH),
+            None,
+            DBusSignalFlags::NONE,
+            move |signal| {
+                let Some((starting,)) = signal.parameters.get::<(bool,)>() else {
+                    return;
+                };
+                if starting {
+                    (sleeping.sleeping)();
+                } else if let Some(logind) = weak.upgrade() {
+                    logind.delay_sleep();
+                }
+            },
+        )];
+        if let Some(session) = &self.session {
+            subscriptions.push(self.bus.subscribe_to_signal(
+                Some(SERVICE),
+                Some(SESSION),
+                None,
+                Some(session),
+                None,
+                DBusSignalFlags::NONE,
+                move |signal| match signal.signal_name {
+                    "Lock" => (handlers.lock)(),
+                    "Unlock" => (handlers.unlock)(),
+                    _ => {}
+                },
+            ));
+        }
+        self.subscriptions.replace(subscriptions);
+    }
+
+    fn delay_sleep(&self) {
+        if self.sleep_delay.borrow().is_some() {
+            return;
+        }
+        let taken = self
+            .bus
+            .call_with_unix_fd_list_sync(
+                Some(SERVICE),
+                MANAGER_PATH,
+                MANAGER,
+                "Inhibit",
+                Some(
+                    &(
+                        "sleep",
+                        "Meridian",
+                        "Lock the screen before the system sleeps",
+                        "delay",
+                    )
+                        .to_variant(),
+                ),
+                Some(VariantTy::new("(h)").expect("a valid type")),
+                DBusCallFlags::NONE,
+                -1,
+                None::<&gio::UnixFDList>,
+                gio::Cancellable::NONE,
+            )
+            .and_then(|(reply, fds)| {
+                let Handle(index) = reply.child_value(0).get::<Handle>().unwrap_or(Handle(-1));
+                fds.ok_or_else(|| {
+                    glib::Error::new(gio::IOErrorEnum::InvalidData, "no file descriptor passed")
+                })?
+                .get(index)
+            });
+        match taken {
+            Ok(fd) => {
+                self.sleep_delay.replace(Some(fd));
+            }
+            Err(error) => glib::g_warning!(
+                LOG_DOMAIN,
+                "cannot hold sleep off until the screen is locked: {error}"
+            ),
+        }
+    }
+
+    pub fn allow_sleep(&self) {
+        self.sleep_delay.take();
+    }
+
+    pub fn set_locked_hint(&self, locked: bool) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        self.bus.call(
+            Some(SERVICE),
+            session,
+            SESSION,
+            "SetLockedHint",
+            Some(&(locked,).to_variant()),
+            None,
+            DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            |_| {},
+        );
+    }
+}

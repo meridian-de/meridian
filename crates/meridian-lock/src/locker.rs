@@ -1,0 +1,256 @@
+//! One per session. Run without options it locks at once and exits once
+//! unlocked; with --daemon it stays, turns the displays off when the
+//! session has been idle for as long as the session settings say, and locks
+//! a while after that, before the machine sleeps, and when logind asks.
+//! Either way a second invocation hands its request to the first and waits
+//! for the unlock.
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+};
+
+use gio::{ApplicationCommandLine, ApplicationHoldGuard, prelude::*};
+
+use crate::{
+    LOG_DOMAIN,
+    idle::{Idle, Notice, Watch},
+    logind::{self, Logind},
+    screen::{self, LockScreen},
+};
+
+const REFUSED: &str = "the compositor refused to lock the session";
+
+pub struct Locker {
+    application: gio::Application,
+    screen: RefCell<Option<Rc<LockScreen>>>,
+    daemon: RefCell<Option<Daemon>>,
+    waiting: RefCell<Vec<(ApplicationCommandLine, ApplicationHoldGuard)>>,
+    locked: Cell<bool>,
+    sleep_waiting: Cell<bool>,
+    exit_status: Cell<i32>,
+}
+
+struct Daemon {
+    _hold: ApplicationHoldGuard,
+    screensaver: Option<gio::Settings>,
+    session: Option<gio::Settings>,
+    idle: Option<Rc<Idle>>,
+    logind: Option<Rc<Logind>>,
+}
+
+impl Locker {
+    pub fn new(application: &impl IsA<gio::Application>) -> Rc<Self> {
+        let locker = Rc::new(Self {
+            application: application.clone().upcast(),
+            screen: RefCell::default(),
+            daemon: RefCell::default(),
+            waiting: RefCell::default(),
+            locked: Cell::new(false),
+            sleep_waiting: Cell::new(false),
+            exit_status: Cell::new(0),
+        });
+        let (on_locked, on_ended) = (Rc::downgrade(&locker), Rc::downgrade(&locker));
+        let screen = LockScreen::new(
+            settings_if_installed("org.gnome.desktop.interface"),
+            screen::Handlers {
+                locked: Box::new(move || with(&on_locked, Self::on_locked)),
+                ended: Box::new(move |failed| with(&on_ended, |locker| locker.on_ended(failed))),
+            },
+        );
+        locker.screen.replace(Some(screen));
+        locker
+    }
+
+    pub fn exit_status(&self) -> i32 {
+        self.exit_status.get()
+    }
+
+    pub fn handle(self: &Rc<Self>, invocation: &ApplicationCommandLine) -> glib::ExitCode {
+        if !invocation.options_dict().contains("daemon") {
+            self.waiting
+                .borrow_mut()
+                .push((invocation.clone(), self.application.hold()));
+            self.lock();
+            return glib::ExitCode::SUCCESS;
+        }
+        if self.daemon.borrow().is_some() {
+            invocation.printerr_literal("meridian-lock is already running\n");
+            return glib::ExitCode::FAILURE;
+        }
+        self.start_daemon();
+        glib::ExitCode::SUCCESS
+    }
+
+    fn lock(&self) {
+        if let Some(screen) = self.screen.borrow().as_ref() {
+            screen.lock();
+        }
+    }
+
+    fn unlock(&self) {
+        if let Some(screen) = self.screen.borrow().as_ref() {
+            screen.unlock();
+        }
+    }
+
+    fn start_daemon(self: &Rc<Self>) {
+        let screensaver = settings_if_installed("org.gnome.desktop.screensaver");
+        let session = settings_if_installed("org.gnome.desktop.session");
+        for settings in [&screensaver, &session].into_iter().flatten() {
+            let weak = Rc::downgrade(self);
+            settings.connect_changed(None, move |_, _| with(&weak, Self::update_idle_timeout));
+        }
+        let weak = Rc::downgrade(self);
+        let idle = Idle::connect(move |notice| with(&weak, |locker| locker.on_idle(notice)));
+        if !idle.as_ref().is_some_and(|idle| idle.notifies()) {
+            glib::g_warning!(
+                LOG_DOMAIN,
+                "the compositor offers no idle notifications, so the session never locks when idle"
+            );
+        }
+        if !idle.as_ref().is_some_and(|idle| idle.powers()) {
+            glib::g_warning!(
+                LOG_DOMAIN,
+                "the compositor cannot turn displays off, so they stay on when idle"
+            );
+        }
+        let (lock, unlock, sleeping) = (
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+        );
+        let logind = Logind::start(logind::Handlers {
+            lock: Box::new(move || with(&lock, Self::lock)),
+            unlock: Box::new(move || with(&unlock, Self::unlock)),
+            sleeping: Box::new(move || with(&sleeping, Self::on_sleeping)),
+        });
+        self.daemon.replace(Some(Daemon {
+            _hold: self.application.hold(),
+            screensaver,
+            session,
+            idle,
+            logind,
+        }));
+        self.update_idle_timeout();
+    }
+
+    fn on_idle(&self, notice: Notice) {
+        let idle = self
+            .daemon
+            .borrow()
+            .as_ref()
+            .and_then(|daemon| daemon.idle.clone());
+        match notice {
+            Notice::Idle(Watch::Lock) => self.lock(),
+            Notice::Idle(Watch::Blank) => {
+                if let Some(idle) = idle {
+                    idle.turn_off();
+                }
+            }
+            Notice::Resumed(Watch::Blank) => {
+                if let Some(idle) = idle {
+                    idle.turn_on();
+                }
+            }
+            Notice::Resumed(Watch::Lock) => {}
+        }
+    }
+
+    fn lock_enabled(&self) -> bool {
+        self.daemon
+            .borrow()
+            .as_ref()
+            .and_then(|daemon| daemon.screensaver.as_ref())
+            .is_none_or(|screensaver| screensaver.boolean("lock-enabled"))
+    }
+
+    fn logind(&self) -> Option<Rc<Logind>> {
+        self.daemon
+            .borrow()
+            .as_ref()
+            .and_then(|daemon| daemon.logind.clone())
+    }
+
+    fn update_idle_timeout(&self) {
+        let lock_enabled = self.lock_enabled();
+        let daemon = self.daemon.borrow();
+        let Some(daemon) = daemon.as_ref() else {
+            return;
+        };
+        let idle_delay = daemon
+            .session
+            .as_ref()
+            .map_or(300, |session| session.uint("idle-delay"));
+        let lock_delay = daemon
+            .screensaver
+            .as_ref()
+            .map_or(0, |screensaver| screensaver.uint("lock-delay"));
+        if let Some(idle) = &daemon.idle {
+            idle.watch(Watch::Blank, idle_delay.saturating_mul(1000));
+            idle.watch(
+                Watch::Lock,
+                if lock_enabled && idle_delay > 0 {
+                    idle_delay.saturating_add(lock_delay).saturating_mul(1000)
+                } else {
+                    0
+                },
+            );
+        }
+    }
+
+    fn on_sleeping(&self) {
+        let Some(logind) = self.logind() else {
+            return;
+        };
+        if !self.lock_enabled() || self.locked.get() {
+            logind.allow_sleep();
+            return;
+        }
+        // Sleep waits until the compositor says every output is covered, so
+        // the desktop is never what shows on resume.
+        self.sleep_waiting.set(true);
+        self.lock();
+    }
+
+    fn on_locked(&self) {
+        self.locked.set(true);
+        if let Some(logind) = self.logind() {
+            logind.set_locked_hint(true);
+            if self.sleep_waiting.replace(false) {
+                logind.allow_sleep();
+            }
+        }
+    }
+
+    fn on_ended(&self, failed: bool) {
+        self.locked.set(false);
+        if let Some(logind) = self.logind() {
+            logind.set_locked_hint(false);
+            if self.sleep_waiting.replace(false) {
+                logind.allow_sleep();
+            }
+        }
+        if failed {
+            glib::g_warning!(LOG_DOMAIN, "{REFUSED}");
+            self.exit_status.set(1);
+        }
+        for (invocation, _hold) in self.waiting.take() {
+            if failed {
+                invocation.printerr_literal(&format!("{REFUSED}\n"));
+                invocation.set_exit_code(glib::ExitCode::FAILURE);
+            }
+        }
+    }
+}
+
+fn with(locker: &Weak<Locker>, act: impl FnOnce(&Locker)) {
+    if let Some(locker) = locker.upgrade() {
+        act(&locker);
+    }
+}
+
+fn settings_if_installed(schema: &str) -> Option<gio::Settings> {
+    gio::SettingsSchemaSource::default()?.lookup(schema, true)?;
+    Some(gio::Settings::new(schema))
+}

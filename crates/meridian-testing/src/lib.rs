@@ -8,9 +8,11 @@
 
 mod bus;
 mod client;
+mod clients;
 mod compositor;
 mod service;
 mod session;
+mod socket;
 
 use std::{
     process::Child,
@@ -21,13 +23,14 @@ use std::{
 pub use self::{
     bus::Bus,
     client::Client,
+    clients::{Locker, Locking, Window},
     compositor::Compositor,
-    service::{Answer, Call, Service, ServiceBuilder},
+    service::{Answer, Call, FdAnswer, Reply, Service, ServiceBuilder},
     session::{Session, SessionBuilder},
 };
 pub use meridian::{
     WindowId,
-    control::{KeyAction, WindowInfo},
+    control::{Image, KeyAction, WindowInfo},
 };
 
 /// How long a test waits for what it expects before failing.

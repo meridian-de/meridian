@@ -4,6 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    sync::Arc,
 };
 
 use meridian::{
@@ -12,25 +13,32 @@ use meridian::{
 };
 use tempfile::TempDir;
 
-use crate::{Bus, Client, Compositor};
+use crate::{Bus, Client, Compositor, socket::WaylandSocket};
 
 const SCHEMAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
 
 /// Settings a session starts with unless a test says otherwise: the look as
-/// it is drawn, still, and nothing blinking.
+/// it is drawn, still, nothing blinking, and a flat backdrop.
 const SETTINGS: &[(&str, &str, &str)] = &[
+    ("org/gnome/desktop/background", "picture-options", "'none'"),
+    ("org/gnome/desktop/background", "picture-uri", "''"),
+    ("org/gnome/desktop/background", "picture-uri-dark", "''"),
+    ("org/gnome/desktop/background", "primary-color", "'#d0d0d0'"),
     ("org/gnome/desktop/interface", "enable-animations", "false"),
     ("org/gnome/desktop/interface", "color-scheme", "'default'"),
     ("org/gnome/desktop/interface", "cursor-blink", "false"),
     ("org/meridian/appearance", "glass", "false"),
 ];
 
+const WAYLAND_DISPLAY: &str = "wayland-0";
+
 /// A session of a test's own: meridian, a session bus and, when asked for,
 /// a system bus, with directories and settings of its own for the programs
-/// it runs.
+/// it runs. Programs are found in its `bin` directory ahead of `PATH`.
 pub struct Session {
     // Dropped in this order: what runs in the session before the session.
-    compositor: Compositor,
+    _wayland_socket: WaylandSocket,
+    compositor: Arc<Compositor>,
     session_bus: Bus,
     system_bus: Option<Bus>,
     directory: TempDir,
@@ -77,7 +85,9 @@ impl SessionBuilder {
             .tempdir()
             .expect("a directory for the session");
         let root = directory.path();
-        for name in ["runtime", "config", "cache", "state", "data", "schemas"] {
+        for name in [
+            "runtime", "config", "cache", "state", "data", "schemas", "bin", "tmp",
+        ] {
             fs::create_dir_all(root.join(name)).expect("the session's directories");
         }
         rustix::fs::chmod(root.join("runtime"), rustix::fs::Mode::from_raw_mode(0o700))
@@ -88,18 +98,28 @@ impl SessionBuilder {
         let system_bus = self
             .system_bus
             .then(|| Bus::start(&root.join("system-bus")));
+        let environment = environment(root, &session_bus, system_bus.as_ref())
+            .into_iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect();
+        let compositor = Arc::new(Compositor::start(Config {
+            backend: BackendKind::Headless {
+                outputs: self.outputs,
+            },
+            output_size: Some(self.size.into()),
+            settings: SettingsSource::Keyfile {
+                file: root.join("config/glib-2.0/settings/keyfile"),
+                schemas: root.join("schemas"),
+            },
+            environment,
+            ..Config::default()
+        }));
         Session {
-            compositor: Compositor::start(Config {
-                backend: BackendKind::Headless {
-                    outputs: self.outputs,
-                },
-                output_size: Some(self.size.into()),
-                settings: SettingsSource::Keyfile {
-                    file: root.join("config/glib-2.0/settings/keyfile"),
-                    schemas: root.join("schemas"),
-                },
-                ..Config::default()
-            }),
+            _wayland_socket: WaylandSocket::listen(
+                &root.join("runtime").join(WAYLAND_DISPLAY),
+                Arc::clone(&compositor),
+            ),
+            compositor,
             session_bus,
             system_bus,
             directory,
@@ -157,35 +177,11 @@ impl Session {
 
     /// The session's environment, as a program in it has it.
     pub fn environment(&self) -> Vec<(&'static str, String)> {
-        let root = self.directory();
-        let path = |name: &str| root.join(name).display().to_string();
-        vec![
-            ("PATH", std::env::var("PATH").unwrap_or_default()),
-            ("HOME", root.display().to_string()),
-            ("LANG", "C.UTF-8".to_owned()),
-            ("XDG_RUNTIME_DIR", path("runtime")),
-            ("XDG_CONFIG_HOME", path("config")),
-            ("XDG_CACHE_HOME", path("cache")),
-            ("XDG_STATE_HOME", path("state")),
-            ("XDG_DATA_HOME", path("data")),
-            ("GSETTINGS_BACKEND", "keyfile".to_owned()),
-            ("GSETTINGS_SCHEMA_DIR", path("schemas")),
-            ("GSK_RENDERER", "cairo".to_owned()),
-            ("GDK_DEBUG", "no-portals".to_owned()),
-            ("GTK_A11Y", "none".to_owned()),
-            ("GIO_USE_VFS", "local".to_owned()),
-            ("NO_AT_BRIDGE", "1".to_owned()),
-            (
-                "DBUS_SESSION_BUS_ADDRESS",
-                self.session_bus.address().to_owned(),
-            ),
-            (
-                "DBUS_SYSTEM_BUS_ADDRESS",
-                self.system_bus
-                    .as_ref()
-                    .map_or_else(|| "disabled:".to_owned(), |bus| bus.address().to_owned()),
-            ),
-        ]
+        environment(
+            self.directory(),
+            &self.session_bus,
+            self.system_bus.as_ref(),
+        )
     }
 
     /// Runs `command` as a client of the session's compositor.
@@ -203,6 +199,40 @@ impl Session {
     pub fn program(&self, command: Command) -> Client {
         Client::start(command, None)
     }
+}
+
+fn environment(
+    root: &Path,
+    session_bus: &Bus,
+    system_bus: Option<&Bus>,
+) -> Vec<(&'static str, String)> {
+    let path = |name: &str| root.join(name).display().to_string();
+    let programs = std::env::var("PATH").unwrap_or_default();
+    vec![
+        ("PATH", format!("{}:{programs}", path("bin"))),
+        ("HOME", root.display().to_string()),
+        ("LANG", "C.UTF-8".to_owned()),
+        ("XDG_RUNTIME_DIR", path("runtime")),
+        ("WAYLAND_DISPLAY", WAYLAND_DISPLAY.to_owned()),
+        ("XDG_CONFIG_HOME", path("config")),
+        ("XDG_CACHE_HOME", path("cache")),
+        ("XDG_STATE_HOME", path("state")),
+        ("XDG_DATA_HOME", path("data")),
+        // What a program killed with the session leaves there goes with it.
+        ("TMPDIR", path("tmp")),
+        ("GSETTINGS_BACKEND", "keyfile".to_owned()),
+        ("GSETTINGS_SCHEMA_DIR", path("schemas")),
+        ("GSK_RENDERER", "cairo".to_owned()),
+        ("GDK_DEBUG", "no-portals".to_owned()),
+        ("GTK_A11Y", "none".to_owned()),
+        ("GIO_USE_VFS", "local".to_owned()),
+        ("NO_AT_BRIDGE", "1".to_owned()),
+        ("DBUS_SESSION_BUS_ADDRESS", session_bus.address().to_owned()),
+        (
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            system_bus.map_or_else(|| "disabled:".to_owned(), |bus| bus.address().to_owned()),
+        ),
+    ]
 }
 
 fn write_settings(root: &Path, overrides: &[(String, String, String)]) {

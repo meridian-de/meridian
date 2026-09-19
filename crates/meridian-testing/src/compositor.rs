@@ -26,6 +26,13 @@ impl Compositor {
         self.instance.connect().expect("a connection to meridian")
     }
 
+    /// Takes `stream` as a Wayland client's connection.
+    pub fn add_client(&self, stream: UnixStream) {
+        self.instance
+            .add_client(stream)
+            .expect("the connection handed to meridian");
+    }
+
     #[track_caller]
     pub fn request(&self, request: Request) -> Response {
         let asked = format!("{request:?}");
@@ -93,11 +100,15 @@ impl Compositor {
         self.request(Request::Type(text.to_owned()));
     }
 
-    pub fn click(&self, x: i32, y: i32) {
+    pub fn move_pointer(&self, x: i32, y: i32) {
         self.request(Request::Pointer(PointerAction::MoveTo {
             x: f64::from(x),
             y: f64::from(y),
         }));
+    }
+
+    pub fn click(&self, x: i32, y: i32) {
+        self.move_pointer(x, y);
         self.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
         self.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
     }
@@ -106,6 +117,15 @@ impl Compositor {
         match self.request(Request::Screenshot(Shot::Screen)) {
             Response::Screenshot(image) => image,
             other => panic!("screenshot: {other:?}"),
+        }
+    }
+
+    /// The screen, or None while there is nothing to take, such as with
+    /// every output off.
+    pub fn try_screenshot(&self) -> Option<Image> {
+        match self.instance.request(Request::Screenshot(Shot::Screen)) {
+            Response::Screenshot(image) => Some(image),
+            _ => None,
         }
     }
 }

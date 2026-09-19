@@ -13,6 +13,8 @@ glib = "0.22.10"
 rustix = { version = "1.1.5", features = ["fs", "process"] }
 tempfile = "3.27.0"
 meridian = { path = "../meridian" }
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
 
 [lints]
 workspace = true

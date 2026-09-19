@@ -1,4 +1,5 @@
 use std::{
+    os::fd::OwnedFd,
     sync::{Arc, Mutex, mpsc},
     thread,
 };
@@ -19,7 +20,17 @@ pub struct Call {
 /// message.
 pub type Answer = Result<Option<Variant>, (String, String)>;
 
-type Handler = Box<dyn Fn(&Call) -> Answer + Send>;
+/// A value, and the file descriptors the handles in it index.
+#[derive(Debug, Default)]
+pub struct Reply {
+    pub value: Option<Variant>,
+    pub fds: Vec<OwnedFd>,
+}
+
+/// What a service answers a call with, file descriptors and all.
+pub type FdAnswer = Result<Reply, (String, String)>;
+
+type Handler = Box<dyn Fn(&Call) -> FdAnswer + Send>;
 
 struct Object {
     path: String,
@@ -32,6 +43,7 @@ struct Object {
 /// as the test tells it to, and keeping what it was asked.
 pub struct Service {
     calls: Arc<Mutex<Vec<Call>>>,
+    connection: DBusConnection,
     main_loop: glib::MainLoop,
     thread: Option<thread::JoinHandle<()>>,
 }
@@ -56,6 +68,16 @@ impl Service {
             .filter(|call| call.method == method)
             .collect()
     }
+
+    /// Sends a signal from the object at `path`, and waits until it is out.
+    pub fn emit(&self, path: &str, interface: &str, signal: &str, parameters: Option<&Variant>) {
+        self.connection
+            .emit_signal(None, path, interface, signal, parameters)
+            .expect("the signal sent");
+        self.connection
+            .flush_sync(gio::Cancellable::NONE)
+            .expect("the signal flushed");
+    }
 }
 
 impl Drop for Service {
@@ -77,10 +99,27 @@ impl ServiceBuilder {
     /// whose calls `handler` answers.
     #[must_use]
     pub fn object(
-        mut self,
+        self,
         path: &str,
         introspection: &str,
         handler: impl Fn(&Call) -> Answer + Send + 'static,
+    ) -> Self {
+        self.object_passing_fds(path, introspection, move |call| {
+            handler(call).map(|value| Reply {
+                value,
+                fds: Vec::new(),
+            })
+        })
+    }
+
+    /// As [`ServiceBuilder::object`], for methods that answer with file
+    /// descriptors.
+    #[must_use]
+    pub fn object_passing_fds(
+        mut self,
+        path: &str,
+        introspection: &str,
+        handler: impl Fn(&Call) -> FdAnswer + Send + 'static,
     ) -> Self {
         self.objects.push(Object {
             path: path.to_owned(),
@@ -155,14 +194,15 @@ impl ServiceBuilder {
                             gio::Cancellable::NONE,
                         )
                         .expect("the service takes its name");
-                    let _ = started.send(main_loop.clone());
+                    let _ = started.send((main_loop.clone(), connection.clone()));
                     main_loop.run();
                 })
                 .expect("the service's context made the default");
         });
-        let main_loop = starting.recv().expect("the service started");
+        let (main_loop, connection) = starting.recv().expect("the service started");
         Service {
             calls,
+            connection,
             main_loop,
             thread: Some(thread),
         }
@@ -201,7 +241,13 @@ fn register(
             let answer = handler(&call);
             heard.lock().expect("the calls heard").push(call);
             match answer {
-                Ok(value) => invocation.return_value(value.as_ref()),
+                Ok(Reply { value, fds }) if fds.is_empty() => {
+                    invocation.return_value(value.as_ref());
+                }
+                Ok(Reply { value, fds }) => invocation.return_value_with_unix_fd_list(
+                    value.as_ref(),
+                    Some(&gio::UnixFDList::from_array(fds)),
+                ),
                 Err((name, message)) => invocation.return_dbus_error(&name, &message),
             }
         })

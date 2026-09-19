@@ -1,0 +1,545 @@
+//! meridian-lock against PAM through `pam_wrapper`, whose `pam_matrix` knows
+//! one password for the user running the tests, and a stand-in for logind.
+
+use std::{
+    fs,
+    os::{fd::OwnedFd, unix::fs::PermissionsExt},
+    path::Path,
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+use glib::{prelude::*, variant::Handle};
+use meridian_testing::{
+    Client, KeyAction, Locker, Locking, Reply, Service, Session, SessionBuilder, Window, wait_until,
+};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+const LOCK: &str = env!("CARGO_BIN_EXE_meridian-lock");
+const PASSWORD: &str = "secret";
+const PAM_WRAPPER: &str = "libpam_wrapper.so";
+const ABANDONED: [u8; 3] = [115, 18, 23];
+const KEY_D: u32 = 32;
+
+const LOGIND: &str = "org.freedesktop.login1";
+const MANAGER_PATH: &str = "/org/freedesktop/login1";
+const MANAGER: &str = "org.freedesktop.login1.Manager";
+const SESSION_PATH: &str = "/org/freedesktop/login1/session/c1";
+const SESSION: &str = "org.freedesktop.login1.Session";
+const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
+  <method name="GetSession"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+  <method name="Inhibit">
+    <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+    <arg type="s" direction="in"/><arg type="h" direction="out"/>
+  </method>
+  <signal name="PrepareForSleep"><arg type="b"/></signal>
+</interface></node>"#;
+const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.login1.Session">
+  <method name="SetLockedHint"><arg type="b" direction="in"/></method>
+  <signal name="Lock"/><signal name="Unlock"/>
+</interface></node>"#;
+
+fn pam_matrix() -> Option<&'static str> {
+    [
+        "/usr/lib64/pam_wrapper/pam_matrix.so",
+        "/usr/lib/pam_wrapper/pam_matrix.so",
+    ]
+    .into_iter()
+    .find(|path| Path::new(path).exists())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Off,
+    Desktop,
+    Black,
+    Locked,
+}
+
+struct Setup {
+    session: Session,
+    pam: Vec<(&'static str, String)>,
+    desktop: [u8; 3],
+}
+
+impl Setup {
+    fn start(builder: SessionBuilder) -> Option<Self> {
+        let Some(matrix) = pam_matrix() else {
+            eprintln!("pam_wrapper is not installed; skipped");
+            return None;
+        };
+        let session = builder.start();
+        let services = session.directory().join("pam.d");
+        fs::create_dir_all(&services).unwrap();
+        let passdb = services.join("passdb");
+        let user = glib::user_name().to_string_lossy().into_owned();
+        fs::write(&passdb, format!("{user}:{PASSWORD}:meridian-lock\n")).unwrap();
+        fs::write(
+            services.join("meridian-lock"),
+            format!("auth required {matrix} passdb={}\n", passdb.display()),
+        )
+        .unwrap();
+        let pam = vec![
+            ("LD_PRELOAD", PAM_WRAPPER.to_owned()),
+            ("PAM_WRAPPER", "1".to_owned()),
+            ("PAM_WRAPPER_SERVICE_DIR", services.display().to_string()),
+        ];
+        let mut setup = Self {
+            session,
+            pam,
+            desktop: [0; 3],
+        };
+        setup.look_at_desktop();
+        Some(setup)
+    }
+
+    fn look_at_desktop(&mut self) {
+        let (width, _) = size(&self.session);
+        self.session.compositor().settle();
+        self.desktop = self.session.compositor().screenshot().pixel(width / 2, 100);
+    }
+
+    fn lock(&self, arguments: &[&str]) -> Client {
+        let mut command = self.session.command(LOCK);
+        command.args(arguments).envs(self.pam.iter().cloned());
+        self.session.program(command)
+    }
+
+    fn screen(&self) -> Screen {
+        let (width, _) = size(&self.session);
+        let Some(shot) = self.session.compositor().try_screenshot() else {
+            return Screen::Off;
+        };
+        match shot.pixel(width / 2, 100) {
+            color if color == self.desktop => Screen::Desktop,
+            [0, 0, 0] => Screen::Black,
+            _ => Screen::Locked,
+        }
+    }
+
+    #[track_caller]
+    fn wait_screen(&self, wanted: Screen) {
+        wait_until(&format!("the screen {wanted:?}"), || {
+            self.screen() == wanted
+        });
+    }
+
+    #[track_caller]
+    fn awake_screen(&self, wanted: Screen) {
+        let mut spot = 0;
+        wait_until(&format!("the screen {wanted:?} once woken"), || {
+            spot = 1 - spot;
+            self.session.compositor().move_pointer(400 + spot, 300);
+            self.screen() == wanted
+        });
+    }
+
+    fn keep_busy(&self, time: Duration) {
+        let deadline = Instant::now() + time;
+        let mut x = 100;
+        while Instant::now() < deadline {
+            x = 300 - x;
+            self.session.compositor().move_pointer(x, 300);
+            thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    fn enter(&self, password: &str) {
+        let compositor = self.session.compositor();
+        compositor.type_text(password);
+        compositor.tap("Return");
+    }
+
+    fn powered(&self) -> Vec<bool> {
+        self.session
+            .compositor()
+            .outputs()
+            .iter()
+            .map(|output| output.powered)
+            .collect()
+    }
+}
+
+fn size(session: &Session) -> (i32, i32) {
+    let output = &session.compositor().outputs()[0];
+    (output.width, output.height)
+}
+
+#[track_caller]
+fn exits_with(client: &mut Client, code: i32) {
+    assert_eq!(
+        client.wait().code(),
+        Some(code),
+        "it said {:?}",
+        client.heard()
+    );
+}
+
+#[test]
+fn the_right_password_ends_the_lock_and_a_wrong_one_does_not() {
+    let Some(mut locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let victim = Window::open(locking.session.compositor(), "victim");
+    locking.look_at_desktop();
+    let mut first = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    locking.session.compositor().settle();
+
+    locking.enter("wrong");
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(locking.screen(), Screen::Locked);
+    assert!(victim.keys().is_empty());
+    assert!(first.running());
+
+    let mut second = locking.lock(&[]);
+    thread::sleep(Duration::from_secs(1));
+    assert!(
+        second.running(),
+        "a second invocation waits for the same lock"
+    );
+
+    locking.enter(PASSWORD);
+    exits_with(&mut first, 0);
+    exits_with(&mut second, 0);
+    locking.wait_screen(Screen::Desktop);
+    locking.session.compositor().type_text("d");
+    victim.wait_key(KEY_D);
+}
+
+#[test]
+fn another_locker_holding_the_session_is_left_alone() {
+    let Some(locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let other = Locker::lock(locking.session.compositor(), 0x26a269);
+    other.wait_for(Locking::Locked);
+    let mut refused = locking.lock(&[]);
+    exits_with(&mut refused, 1);
+    refused.wait_for("the compositor refused to lock the session");
+    other.unlock();
+}
+
+#[test]
+fn super_l_locks_and_a_new_locker_can_rescue_a_dead_one() {
+    let Some(locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    // Super+L runs "meridian-lock" from the session's PATH; this one brings
+    // PAM along.
+    let wrapper = locking.session.directory().join("bin/meridian-lock");
+    let environment: Vec<String> = locking
+        .pam
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect();
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexec env {} {LOCK} \"$@\"\n",
+            environment.join(" ")
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let compositor = locking.session.compositor();
+    compositor.key("Super_L", KeyAction::Press);
+    compositor.tap("l");
+    compositor.key("Super_L", KeyAction::Release);
+    locking.wait_screen(Screen::Locked);
+    let mut spawned = None;
+    wait_until("the meridian-lock Super+L started", || {
+        spawned = find_lock(&locking.session.runtime());
+        spawned.is_some()
+    });
+    rustix::process::kill_process(spawned.unwrap(), rustix::process::Signal::KILL).unwrap();
+    wait_until("the abandoned lock shown", || {
+        let (width, _) = size(&locking.session);
+        compositor
+            .try_screenshot()
+            .is_some_and(|shot| close_to(shot.pixel(width / 2, 100), ABANDONED, 4))
+    });
+
+    let mut rescue = locking.lock(&[]);
+    // The abandoned lock counts as locked too.
+    wait_until("the new lock shown", || {
+        let (width, _) = size(&locking.session);
+        compositor
+            .try_screenshot()
+            .is_some_and(|shot| !close_to(shot.pixel(width / 2, 100), ABANDONED, 4))
+    });
+    compositor.settle();
+    locking.enter(PASSWORD);
+    exits_with(&mut rescue, 0);
+    locking.wait_screen(Screen::Desktop);
+}
+
+fn close_to(color: [u8; 3], expected: [u8; 3], tolerance: u8) -> bool {
+    color
+        .iter()
+        .zip(expected)
+        .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
+}
+
+fn find_lock(runtime: &Path) -> Option<rustix::process::Pid> {
+    let ours = format!("XDG_RUNTIME_DIR={}", runtime.display()).into_bytes();
+    fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
+        let pid: i32 = entry.file_name().to_str()?.parse().ok()?;
+        let environment = fs::read(entry.path().join("environ")).ok()?;
+        let command = fs::read(entry.path().join("cmdline")).ok()?;
+        let program = command.split(|&byte| byte == 0).next()?;
+        (environment
+            .split(|&byte| byte == 0)
+            .any(|line| line == ours.as_slice())
+            && program.ends_with(b"meridian-lock"))
+        .then(|| rustix::process::Pid::from_raw(pid))
+        .flatten()
+    })
+}
+
+struct Daemon {
+    locking: Setup,
+    logind: Service,
+    inhibitors: Arc<Mutex<Vec<OwnedFd>>>,
+    daemon: Client,
+}
+
+impl Daemon {
+    fn start(idle_delay: u32, lock_delay: u32) -> Option<Self> {
+        let locking = Setup::start(
+            Session::builder()
+                .system_bus()
+                .setting(
+                    "org/gnome/desktop/session",
+                    "idle-delay",
+                    &format!("uint32 {idle_delay}"),
+                )
+                .setting(
+                    "org/gnome/desktop/screensaver",
+                    "lock-delay",
+                    &format!("uint32 {lock_delay}"),
+                ),
+        )?;
+        let inhibitors = Arc::new(Mutex::new(Vec::new()));
+        let handed = Arc::clone(&inhibitors);
+        let logind = Service::builder(LOGIND)
+            .object_passing_fds(MANAGER_PATH, MANAGER_XML, move |call| {
+                if call.method == "GetSession" {
+                    let session = glib::variant::ObjectPath::try_from(SESSION_PATH).unwrap();
+                    return Ok(Reply {
+                        value: Some((session,).to_variant()),
+                        fds: Vec::new(),
+                    });
+                }
+                let (reader, writer) = rustix::pipe::pipe().unwrap();
+                handed.lock().unwrap().push(reader);
+                Ok(Reply {
+                    value: Some((Handle(0),).to_variant()),
+                    fds: vec![writer],
+                })
+            })
+            .object(SESSION_PATH, SESSION_XML, |_| Ok(None))
+            .start(locking.session.system_bus().address());
+        let daemon = locking.lock(&["--daemon"]);
+        let daemon = Self {
+            locking,
+            logind,
+            inhibitors,
+            daemon,
+        };
+        wait_until("the daemon holding sleep off", || daemon.inhibits() == 1);
+        wait_until("the daemon asking for its session", || {
+            !daemon.logind.calls_to("GetSession").is_empty()
+        });
+        Some(daemon)
+    }
+
+    fn inhibits(&self) -> usize {
+        self.logind.calls_to("Inhibit").len()
+    }
+
+    fn released(&self) -> bool {
+        let inhibitors = self.inhibitors.lock().unwrap();
+        let Some(latest) = inhibitors.last() else {
+            return false;
+        };
+        let mut polled = [PollFd::new(latest, PollFlags::IN)];
+        poll(&mut polled, Some(&Timespec::default())).unwrap();
+        polled[0].revents().contains(PollFlags::HUP)
+    }
+
+    fn hints(&self) -> Vec<bool> {
+        self.logind
+            .calls_to("SetLockedHint")
+            .iter()
+            .filter_map(|call| call.parameters.get::<(bool,)>())
+            .map(|(locked,)| locked)
+            .collect()
+    }
+
+    #[track_caller]
+    fn wait_hint(&self, locked: bool, after: usize) {
+        wait_until(&format!("the locked hint set {locked}"), || {
+            self.hints().iter().skip(after).any(|&hint| hint == locked)
+        });
+    }
+
+    fn emit_to_session(&self, signal: &str) {
+        self.logind.emit(SESSION_PATH, SESSION, signal, None);
+    }
+
+    fn prepare_for_sleep(&self, starting: bool) {
+        self.logind.emit(
+            MANAGER_PATH,
+            MANAGER,
+            "PrepareForSleep",
+            Some(&(starting,).to_variant()),
+        );
+    }
+}
+
+impl std::ops::Deref for Daemon {
+    type Target = Setup;
+
+    fn deref(&self) -> &Setup {
+        &self.locking
+    }
+}
+
+#[test]
+fn a_second_daemon_is_refused() {
+    let Some(daemon) = Daemon::start(1, 0) else {
+        return;
+    };
+    let mut second = daemon.lock(&["--daemon"]);
+    exits_with(&mut second, 1);
+    second.wait_for("already running");
+}
+
+#[test]
+fn idling_locks_and_input_keeps_it_away() {
+    let Some(daemon) = Daemon::start(1, 0) else {
+        return;
+    };
+    daemon.keep_busy(Duration::from_millis(2500));
+    assert_eq!(daemon.screen(), Screen::Desktop);
+    assert!(daemon.hints().is_empty());
+    daemon.wait_hint(true, 0);
+    daemon.awake_screen(Screen::Locked);
+    daemon.enter(PASSWORD);
+    daemon.wait_hint(false, 0);
+    daemon.awake_screen(Screen::Desktop);
+}
+
+#[test]
+fn logind_locks_and_unlocks() {
+    let Some(daemon) = Daemon::start(1, 0) else {
+        return;
+    };
+    daemon.keep_busy(Duration::from_millis(300));
+    daemon.emit_to_session("Lock");
+    daemon.awake_screen(Screen::Locked);
+    daemon.emit_to_session("Unlock");
+    daemon.awake_screen(Screen::Desktop);
+}
+
+#[test]
+fn it_locks_before_sleep_and_lets_sleep_go_only_then() {
+    let Some(daemon) = Daemon::start(1, 0) else {
+        return;
+    };
+    daemon.keep_busy(Duration::from_millis(300));
+    let hints = daemon.hints().len();
+    daemon.prepare_for_sleep(true);
+    wait_until("sleep let go", || daemon.released());
+    // By the time sleep may go ahead, every output is covered.
+    assert_ne!(daemon.screen(), Screen::Desktop);
+    daemon.wait_hint(true, hints);
+    daemon.prepare_for_sleep(false);
+    wait_until("sleep held off again", || daemon.inhibits() == 2);
+}
+
+#[test]
+fn an_invocation_by_hand_goes_to_the_daemon() {
+    let Some(daemon) = Daemon::start(1, 0) else {
+        return;
+    };
+    daemon.keep_busy(Duration::from_millis(300));
+    let mut invocation = daemon.lock(&[]);
+    daemon.awake_screen(Screen::Locked);
+    assert!(invocation.running());
+    daemon.enter(PASSWORD);
+    exits_with(&mut invocation, 0);
+    daemon.awake_screen(Screen::Desktop);
+}
+
+#[test]
+fn with_locking_off_neither_idle_nor_sleep_locks() {
+    let Some(daemon) = Daemon::start(1, 0) else {
+        return;
+    };
+    let status = daemon
+        .session
+        .command("gsettings")
+        .args([
+            "set",
+            "org.gnome.desktop.screensaver",
+            "lock-enabled",
+            "false",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    daemon.session.compositor().move_pointer(200, 200);
+    thread::sleep(Duration::from_millis(2500));
+    daemon.awake_screen(Screen::Desktop);
+    assert!(!daemon.hints().contains(&true));
+    daemon.prepare_for_sleep(true);
+    wait_until("sleep let go", || daemon.released());
+    assert!(!daemon.hints().contains(&true));
+}
+
+#[test]
+fn displays_go_off_at_idle_and_the_lock_follows() {
+    let Some(daemon) = Daemon::start(1, 2) else {
+        return;
+    };
+    daemon.keep_busy(Duration::from_millis(300));
+    wait_until("the displays off", || !daemon.powered().contains(&true));
+    daemon.wait_hint(true, 0);
+    daemon.session.compositor().move_pointer(330, 330);
+    wait_until("the displays on", || !daemon.powered().contains(&false));
+    daemon.awake_screen(Screen::Locked);
+    daemon.enter(PASSWORD);
+    daemon.awake_screen(Screen::Desktop);
+}
+
+#[test]
+fn a_visible_inhibitor_keeps_the_displays_on() {
+    let Some(daemon) = Daemon::start(1, 2) else {
+        return;
+    };
+    let inhibitor = Window::open(daemon.session.compositor(), "inhibitor");
+    inhibitor.inhibit_idle(true);
+    daemon.keep_busy(Duration::from_millis(300));
+    thread::sleep(Duration::from_millis(1800));
+    assert!(!daemon.powered().contains(&false));
+    inhibitor.inhibit_idle(false);
+    wait_until("the displays off once let go", || {
+        !daemon.powered().contains(&true)
+    });
+}
+
+#[test]
+fn input_wakes_the_displays_after_the_daemon_dies() {
+    let Some(mut daemon) = Daemon::start(1, 2) else {
+        return;
+    };
+    daemon.keep_busy(Duration::from_millis(300));
+    wait_until("the displays off", || !daemon.powered().contains(&true));
+    daemon.daemon.terminate();
+    daemon.session.compositor().move_pointer(370, 370);
+    wait_until("the displays on", || !daemon.powered().contains(&false));
+}

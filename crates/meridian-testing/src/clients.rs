@@ -1,0 +1,505 @@
+//! Wayland clients a test runs in its own process, each on a thread and a
+//! connection of its own: a window that keeps the keys that reach it, and a
+//! screen locker.
+
+use std::{
+    io::Write,
+    net::Shutdown,
+    os::{fd::AsFd, unix::net::UnixStream},
+    sync::{Arc, Mutex},
+    thread::{self, JoinHandle},
+};
+
+use wayland_client::{
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_buffer::{self, WlBuffer},
+        wl_compositor::WlCompositor,
+        wl_keyboard::{self, WlKeyboard},
+        wl_output::WlOutput,
+        wl_registry::WlRegistry,
+        wl_seat::{self, WlSeat},
+        wl_shm::{self, WlShm},
+        wl_shm_pool::WlShmPool,
+        wl_surface::WlSurface,
+    },
+};
+use wayland_protocols::{
+    ext::session_lock::v1::client::{
+        ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+        ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
+        ext_session_lock_v1::{self, ExtSessionLockV1},
+    },
+    wp::idle_inhibit::zv1::client::{
+        zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
+        zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+    },
+    xdg::shell::client::{
+        xdg_surface::{self, XdgSurface},
+        xdg_toplevel::{self, XdgToplevel},
+        xdg_wm_base::{self, XdgWmBase},
+    },
+};
+
+use crate::{Compositor, wait_until};
+
+/// A window's size, where the compositor leaves it to the window.
+const WINDOW_SIZE: (i32, i32) = (320, 240);
+
+struct Running {
+    connection: Connection,
+    stream: UnixStream,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Running {
+    fn spawn<D: Send + 'static>(
+        connection: Connection,
+        stream: UnixStream,
+        mut queue: EventQueue<D>,
+        mut state: D,
+    ) -> Self {
+        let thread = thread::spawn(move || while queue.blocking_dispatch(&mut state).is_ok() {});
+        Self {
+            connection,
+            stream,
+            thread: Some(thread),
+        }
+    }
+
+    fn flush(&self) {
+        self.connection.flush().expect("the requests sent");
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn connect<D>(compositor: &Compositor) -> (Connection, UnixStream, GlobalList, EventQueue<D>)
+where
+    D: Dispatch<WlRegistry, GlobalListContents> + 'static,
+{
+    let stream = compositor.connect();
+    let connection = Connection::from_socket(stream.try_clone().expect("the connection shared"))
+        .expect("a Wayland connection");
+    let (globals, queue) = registry_queue_init::<D>(&connection).expect("the globals");
+    (connection, stream, globals, queue)
+}
+
+fn solid<D>(
+    shm: &WlShm,
+    (width, height): (i32, i32),
+    color: u32,
+    handle: &QueueHandle<D>,
+) -> WlBuffer
+where
+    D: Dispatch<WlShmPool, ()> + Dispatch<WlBuffer, ()> + 'static,
+{
+    let stride = width * 4;
+    let pixel = (0xFF00_0000 | color).to_le_bytes();
+    let mut file = tempfile::tempfile().expect("a file for shared memory");
+    file.write_all(&pixel.repeat((width * height).unsigned_abs() as usize))
+        .expect("the pixels written");
+    let pool = shm.create_pool(file.as_fd(), stride * height, handle, ());
+    let buffer = pool.create_buffer(
+        0,
+        width,
+        height,
+        stride,
+        wl_shm::Format::Argb8888,
+        handle,
+        (),
+    );
+    pool.destroy();
+    buffer
+}
+
+/// A window of one color that keeps the keys pressed while it has the
+/// keyboard, and keeps the session from going idle when asked.
+pub struct Window {
+    keys: Arc<Mutex<Vec<u32>>>,
+    surface: WlSurface,
+    inhibit: ZwpIdleInhibitManagerV1,
+    inhibitor: Mutex<Option<ZwpIdleInhibitorV1>>,
+    handle: QueueHandle<WindowClient>,
+    running: Running,
+}
+
+impl Window {
+    /// Opens it, titled `title`, and waits until the compositor has it.
+    pub fn open(compositor: &Compositor, title: &str) -> Self {
+        let (connection, stream, globals, queue) = connect::<WindowClient>(compositor);
+        let handle = queue.handle();
+        let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
+        let wm_base: XdgWmBase = globals.bind(&handle, 1..=6, ()).expect("xdg_wm_base");
+        let surface = globals
+            .bind::<WlCompositor, _, _>(&handle, 4..=6, ())
+            .expect("wl_compositor")
+            .create_surface(&handle, ());
+        let xdg_surface = wm_base.get_xdg_surface(&surface, &handle, ());
+        let toplevel = xdg_surface.get_toplevel(&handle, ());
+        toplevel.set_title(title.to_owned());
+        toplevel.set_app_id(title.to_owned());
+        surface.commit();
+        let _seat: WlSeat = globals.bind(&handle, 1..=9, ()).expect("wl_seat");
+        let inhibit = globals
+            .bind(&handle, 1..=1, ())
+            .expect("zwp_idle_inhibit_manager_v1");
+        let keys = Arc::default();
+        let client = WindowClient {
+            surface: surface.clone(),
+            shm,
+            size: WINDOW_SIZE,
+            keys: Arc::clone(&keys),
+            _wm_base: wm_base,
+            _xdg_surface: xdg_surface,
+            _toplevel: toplevel,
+        };
+        let running = Running::spawn(connection, stream, queue, client);
+        running.flush();
+        compositor.wait_window(title);
+        Self {
+            keys,
+            surface,
+            inhibit,
+            inhibitor: Mutex::default(),
+            handle,
+            running,
+        }
+    }
+
+    /// The evdev codes of the keys pressed on it so far.
+    pub fn keys(&self) -> Vec<u32> {
+        self.keys.lock().expect("the keys heard").clone()
+    }
+
+    /// Waits until the key with evdev code `code` was pressed on it.
+    #[track_caller]
+    pub fn wait_key(&self, code: u32) {
+        wait_until(&format!("key {code} on the window"), || {
+            self.keys().contains(&code)
+        });
+    }
+
+    /// Whether it keeps the session from going idle while it is shown.
+    pub fn inhibit_idle(&self, inhibit: bool) {
+        let mut inhibitor = self.inhibitor.lock().expect("the inhibitor");
+        if let Some(inhibitor) = inhibitor.take() {
+            inhibitor.destroy();
+        }
+        if inhibit {
+            *inhibitor = Some(
+                self.inhibit
+                    .create_inhibitor(&self.surface, &self.handle, ()),
+            );
+        }
+        self.running.flush();
+    }
+}
+
+struct WindowClient {
+    surface: WlSurface,
+    shm: WlShm,
+    size: (i32, i32),
+    keys: Arc<Mutex<Vec<u32>>>,
+    _wm_base: XdgWmBase,
+    _xdg_surface: XdgSurface,
+    _toplevel: XdgToplevel,
+}
+
+impl Dispatch<XdgWmBase, ()> for WindowClient {
+    fn event(
+        _: &mut Self,
+        wm_base: &XdgWmBase,
+        event: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<XdgSurface, ()> for WindowClient {
+    fn event(
+        client: &mut Self,
+        xdg_surface: &XdgSurface,
+        event: xdg_surface::Event,
+        (): &(),
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            xdg_surface.ack_configure(serial);
+            let buffer = solid(&client.shm, client.size, 0x3070B0, handle);
+            client.surface.attach(Some(&buffer), 0, 0);
+            client
+                .surface
+                .damage_buffer(0, 0, client.size.0, client.size.1);
+            client.surface.commit();
+        }
+    }
+}
+
+impl Dispatch<XdgToplevel, ()> for WindowClient {
+    fn event(
+        client: &mut Self,
+        _: &XdgToplevel,
+        event: xdg_toplevel::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_toplevel::Event::Configure { width, height, .. } = event {
+            client.size = if width > 0 && height > 0 {
+                (width, height)
+            } else {
+                WINDOW_SIZE
+            };
+        }
+    }
+}
+
+impl Dispatch<WlSeat, ()> for WindowClient {
+    fn event(
+        _: &mut Self,
+        seat: &WlSeat,
+        event: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(capabilities),
+        } = event
+            && capabilities.contains(wl_seat::Capability::Keyboard)
+        {
+            seat.get_keyboard(handle, ());
+        }
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for WindowClient {
+    fn event(
+        client: &mut Self,
+        _: &WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Key {
+            key,
+            state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+            ..
+        } = event
+        {
+            client.keys.lock().expect("the keys heard").push(key);
+        }
+    }
+}
+
+/// A screen locker covering every output in one color.
+pub struct Locker {
+    heard: Arc<Mutex<Vec<Locking>>>,
+    lock: ExtSessionLockV1,
+    running: Running,
+}
+
+/// What a [`Locker`] was told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Locking {
+    /// The session is its to hold.
+    Locked,
+    /// It was refused the lock, or the lock was taken back.
+    Finished,
+}
+
+impl Locker {
+    /// Asks for the lock, covering each output in `color` (0xRRGGBB).
+    pub fn lock(compositor: &Compositor, color: u32) -> Self {
+        let (connection, stream, globals, queue) = connect::<LockerClient>(compositor);
+        let handle = queue.handle();
+        let manager: ExtSessionLockManagerV1 = globals
+            .bind(&handle, 1..=1, ())
+            .expect("ext_session_lock_manager_v1");
+        let surfaces = globals
+            .bind::<WlCompositor, _, _>(&handle, 4..=6, ())
+            .expect("wl_compositor");
+        let lock = manager.lock(&handle, ());
+        let mut lock_surfaces = Vec::new();
+        for global in globals.contents().clone_list() {
+            if global.interface == "wl_output" {
+                let output: WlOutput = globals.registry().bind(global.name, 4, &handle, ());
+                let surface = surfaces.create_surface(&handle, ());
+                let lock_surface =
+                    lock.get_lock_surface(&surface, &output, &handle, surface.clone());
+                lock_surfaces.push(lock_surface);
+            }
+        }
+        let heard = Arc::default();
+        let client = LockerClient {
+            shm: globals.bind(&handle, 1..=1, ()).expect("wl_shm"),
+            color,
+            heard: Arc::clone(&heard),
+            _lock_surfaces: lock_surfaces,
+        };
+        let running = Running::spawn(connection, stream, queue, client);
+        running.flush();
+        Self {
+            heard,
+            lock,
+            running,
+        }
+    }
+
+    pub fn heard(&self) -> Vec<Locking> {
+        self.heard.lock().expect("what it heard").clone()
+    }
+
+    #[track_caller]
+    pub fn wait_for(&self, locking: Locking) {
+        wait_until(&format!("the locker told {locking:?}"), || {
+            self.heard().contains(&locking)
+        });
+    }
+
+    pub fn unlock(&self) {
+        self.lock.unlock_and_destroy();
+        self.running.flush();
+    }
+}
+
+struct LockerClient {
+    shm: WlShm,
+    color: u32,
+    heard: Arc<Mutex<Vec<Locking>>>,
+    _lock_surfaces: Vec<ExtSessionLockSurfaceV1>,
+}
+
+impl Dispatch<ExtSessionLockV1, ()> for LockerClient {
+    fn event(
+        client: &mut Self,
+        _: &ExtSessionLockV1,
+        event: ext_session_lock_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let heard = match event {
+            ext_session_lock_v1::Event::Locked => Locking::Locked,
+            ext_session_lock_v1::Event::Finished => Locking::Finished,
+            _ => return,
+        };
+        client.heard.lock().expect("what it heard").push(heard);
+    }
+}
+
+impl Dispatch<ExtSessionLockSurfaceV1, WlSurface> for LockerClient {
+    fn event(
+        client: &mut Self,
+        lock_surface: &ExtSessionLockSurfaceV1,
+        event: ext_session_lock_surface_v1::Event,
+        surface: &WlSurface,
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let ext_session_lock_surface_v1::Event::Configure {
+            serial,
+            width,
+            height,
+        } = event
+        {
+            lock_surface.ack_configure(serial);
+            let size = (width.cast_signed(), height.cast_signed());
+            let buffer = solid(&client.shm, size, client.color, handle);
+            surface.attach(Some(&buffer), 0, 0);
+            surface.damage_buffer(0, 0, size.0, size.1);
+            surface.commit();
+        }
+    }
+}
+
+macro_rules! ignore_events {
+    ($client:ty: $($proxy:ty),+) => {
+        $(
+            impl Dispatch<$proxy, ()> for $client {
+                fn event(
+                    _: &mut Self,
+                    _: &$proxy,
+                    _: <$proxy as wayland_client::Proxy>::Event,
+                    (): &(),
+                    _: &Connection,
+                    _: &QueueHandle<Self>,
+                ) {
+                }
+            }
+        )+
+    };
+}
+
+ignore_events!(WindowClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwpIdleInhibitManagerV1, ZwpIdleInhibitorV1);
+ignore_events!(LockerClient: WlCompositor, WlSurface, WlShm, WlShmPool, WlOutput, ExtSessionLockManagerV1);
+
+impl Dispatch<WlBuffer, ()> for WindowClient {
+    fn event(
+        _: &mut Self,
+        buffer: &WlBuffer,
+        event: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            buffer.destroy();
+        }
+    }
+}
+
+impl Dispatch<WlBuffer, ()> for LockerClient {
+    fn event(
+        _: &mut Self,
+        buffer: &WlBuffer,
+        event: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            buffer.destroy();
+        }
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for WindowClient {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wayland_client::protocol::wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for LockerClient {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wayland_client::protocol::wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}

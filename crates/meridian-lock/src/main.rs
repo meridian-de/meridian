@@ -1,0 +1,57 @@
+//! meridian-lock: locks the session, by hand, when idle, before sleep and
+//! when the session manager asks.
+
+mod idle;
+mod locker;
+mod logind;
+mod pam;
+mod screen;
+
+use std::{cell::RefCell, rc::Rc};
+
+use adw::prelude::*;
+
+use crate::locker::Locker;
+
+const LOG_DOMAIN: &str = "meridian-lock";
+
+fn main() -> glib::ExitCode {
+    let application = adw::Application::builder()
+        .application_id("org.meridian.Lock")
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .build();
+    application.add_main_option(
+        "daemon",
+        glib::Char::from(0),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Stay running, and lock when idle, before sleep and when the session manager asks",
+        None,
+    );
+    let locker: Rc<RefCell<Option<Rc<Locker>>>> = Rc::default();
+    let started = Rc::clone(&locker);
+    application.connect_startup(move |application| {
+        if !gtk4_session_lock::is_supported() {
+            glib::g_warning!(
+                LOG_DOMAIN,
+                "the compositor does not support ext-session-lock-v1"
+            );
+        }
+        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+        started.replace(Some(Locker::new(application)));
+    });
+    let asked = Rc::clone(&locker);
+    application.connect_command_line(move |_, invocation| {
+        asked
+            .borrow()
+            .clone()
+            .map_or(glib::ExitCode::FAILURE, |locker| locker.handle(invocation))
+    });
+    let status = application.run();
+    let failed = locker.take().map_or(0, |locker| locker.exit_status());
+    if failed == 0 {
+        status
+    } else {
+        glib::ExitCode::FAILURE
+    }
+}

@@ -120,10 +120,19 @@ impl Instance {
     /// When no socket pair can be made, or the compositor has stopped.
     pub fn connect(&self) -> io::Result<UnixStream> {
         let (client, server) = UnixStream::pair()?;
-        self.sender
-            .send(Message::Connect(server))
-            .map_err(|_| io::Error::other("the compositor has stopped"))?;
+        self.add_client(server)?;
         Ok(client)
+    }
+
+    /// Takes `stream` as a Wayland client's connection, such as one
+    /// accepted on a socket of the caller's.
+    ///
+    /// # Errors
+    /// When the compositor has stopped.
+    pub fn add_client(&self, stream: UnixStream) -> io::Result<()> {
+        self.sender
+            .send(Message::Connect(stream))
+            .map_err(|_| io::Error::other("the compositor has stopped"))
     }
 }
 
