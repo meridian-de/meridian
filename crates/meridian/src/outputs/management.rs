@@ -135,6 +135,19 @@ impl OutputManagement {
     }
 }
 
+fn describe(make: &str, model: &str, connector: &str) -> String {
+    let named = [make, model]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if named.is_empty() {
+        connector.to_owned()
+    } else {
+        format!("{named} ({connector})")
+    }
+}
+
 fn announce(
     display: &DisplayHandle,
     manager: &ZwlrOutputManagerV1,
@@ -252,7 +265,7 @@ impl State {
                 }
                 let described = Described {
                     name: output.name(),
-                    description: output.description(),
+                    description: describe(&properties.make, &properties.model, &output.name()),
                     make: properties.make,
                     model: properties.model,
                     serial_number: properties.serial_number,
@@ -522,5 +535,17 @@ impl Dispatch2<ZwlrOutputConfigurationHeadV1, State> for ConfigurationHeadData {
             } => change.variable_refresh_rate = Some(state == AdaptiveSyncState::Enabled),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::describe;
+
+    #[test]
+    fn a_display_is_described_by_make_and_model_or_else_its_connector() {
+        assert_eq!(describe("Dell", "U2720Q", "DP-1"), "Dell U2720Q (DP-1)");
+        assert_eq!(describe("", "Wide 27", "DP-2"), "Wide 27 (DP-2)");
+        assert_eq!(describe("", "", "HEADLESS-1"), "HEADLESS-1");
     }
 }
