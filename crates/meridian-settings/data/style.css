@@ -1,0 +1,30 @@
+.accent-swatch {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 9999px;
+  color: white;
+}
+
+.accent-swatch > image {
+  opacity: 0;
+}
+
+.accent-swatch:checked > image {
+  opacity: 1;
+}
+
+.accent-swatch.blue { background: var(--accent-blue); }
+.accent-swatch.teal { background: var(--accent-teal); }
+.accent-swatch.green { background: var(--accent-green); }
+.accent-swatch.yellow { background: var(--accent-yellow); }
+.accent-swatch.orange { background: var(--accent-orange); }
+.accent-swatch.red { background: var(--accent-red); }
+.accent-swatch.pink { background: var(--accent-pink); }
+.accent-swatch.purple { background: var(--accent-purple); }
+.accent-swatch.slate { background: var(--accent-slate); }
+
+.wallpaper-thumbnail {
+  border-radius: 6px;
+  background: alpha(currentColor, 0.1);
+}

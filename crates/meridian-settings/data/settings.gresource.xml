@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/org/meridian/Settings">
+    <file preprocess="xml-stripblanks">add-source.ui</file>
+    <file preprocess="xml-stripblanks">appearance.ui</file>
+    <file preprocess="xml-stripblanks">custom-shortcut.ui</file>
+    <file preprocess="xml-stripblanks">displays.ui</file>
+    <file preprocess="xml-stripblanks">dock.ui</file>
+    <file preprocess="xml-stripblanks">keyboard.ui</file>
+    <file preprocess="xml-stripblanks">mouse.ui</file>
+    <file preprocess="xml-stripblanks">multitasking.ui</file>
+    <file preprocess="xml-stripblanks">screen-lock.ui</file>
+    <file preprocess="xml-stripblanks">set-shortcut.ui</file>
+    <file preprocess="xml-stripblanks">shortcuts.ui</file>
+    <file preprocess="xml-stripblanks">sound.ui</file>
+    <file preprocess="xml-stripblanks">top-bar.ui</file>
+    <file preprocess="xml-stripblanks">window.ui</file>
+    <file>style.css</file>
+    <file alias="icons/scalable/actions/preferences-desktop-multitasking-symbolic.svg">icons/preferences-desktop-multitasking-symbolic.svg</file>
+  </gresource>
+</gresources>

@@ -1,0 +1,43 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.Dialog dialog {
+  title: "Add Shortcut";
+  focus-widget: name;
+  content-width: 420;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Button cancel {
+        label: "Cancel";
+      }
+
+      [end]
+      Button save {
+        label: "Add";
+        sensitive: false;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+
+    content: Adw.PreferencesPage {
+      Adw.PreferencesGroup {
+        Adw.EntryRow name {
+          title: "Name";
+        }
+
+        Adw.EntryRow command {
+          title: "Command";
+        }
+      }
+    };
+  };
+}

@@ -1,0 +1,20 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup keys_group {
+    title: "Volume Keys";
+
+    Adw.SpinRow volume_step {
+      title: "Volume Step";
+      subtitle: "Percent for each press of a volume key";
+
+      adjustment: Adjustment {
+        lower: 1;
+        upper: 25;
+        step-increment: 1;
+        page-increment: 5;
+      };
+    }
+  }
+}

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Change the look of the desktop and when the screen locks
+Exec=@bindir@/meridian-settings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;
+StartupNotify=true

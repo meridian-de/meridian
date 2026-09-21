@@ -1,0 +1,23 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup workspaces_group {
+    title: "Workspaces";
+
+    Adw.SwitchRow dynamic {
+      title: "Dynamic Workspaces";
+      subtitle: "One empty workspace is always kept at the end, and empty ones go once left";
+    }
+
+    Adw.SpinRow count {
+      title: "Number of Workspaces";
+
+      adjustment: Adjustment {
+        lower: 1;
+        upper: 36;
+        step-increment: 1;
+      };
+    }
+  }
+}

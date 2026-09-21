@@ -1,0 +1,885 @@
+//! meridian-settings in a session of its own, placed in the top-left corner,
+//! driven with the pointer and keys as a person would, with a window in a
+//! titlebar of meridian's beside it.
+
+use meridian_testing::{Client, Session, SessionBuilder, Window, WindowId, wait_until};
+
+const SETTINGS: &str = env!("CARGO_BIN_EXE_meridian-settings");
+
+// Where things sit in the settings window, from its top-left corner.
+const ROW_X: i32 = 400;
+const SWITCH_X: i32 = 840;
+
+#[derive(Clone, Copy)]
+enum Page {
+    Displays = 1,
+    Sound,
+    Panel,
+    Dock,
+    Keyboard,
+    Shortcuts,
+    Mouse,
+    Multitasking,
+    ScreenLock,
+}
+
+impl Page {
+    fn at(self) -> (i32, i32) {
+        (80, 72 + 44 * self as i32)
+    }
+}
+
+// Titlebar buttons of meridian's own decorations: their row, and where the
+// first sits from the window's edge, one slot after another.
+const TITLEBAR: i32 = 46;
+const FIRST_SLOT: i32 = 6 + 17;
+const SLOT_STEP: i32 = 34 + 3;
+
+struct Settings {
+    session: Session,
+    _app: Client,
+    window: WindowId,
+    beside: WindowId,
+    _beside: Window,
+}
+
+impl Settings {
+    fn start(builder: SessionBuilder) -> Self {
+        let session = builder.start();
+        let compositor = session.compositor();
+        let app = session.client(session.command(SETTINGS));
+        let window = compositor.wait_window("org.meridian.Settings").id;
+        compositor.move_window(window, 0, 0);
+        let beside_window = Window::open_decorated(compositor, "beside");
+        let beside = compositor.wait_window("beside").id;
+        compositor.move_window(beside, 1100, 200);
+        compositor.focus(window);
+        compositor.settle();
+        Self {
+            session,
+            _app: app,
+            window,
+            beside,
+            _beside: beside_window,
+        }
+    }
+
+    fn standard() -> Self {
+        Self::start(Session::builder().size(1600, 900))
+    }
+
+    fn tall(self, height: i32) -> Self {
+        let compositor = self.session.compositor();
+        let width = compositor.window(self.window).width;
+        compositor.resize_window(self.window, width, height);
+        compositor.settle();
+        self
+    }
+
+    fn open(&self, page: Page) {
+        let (x, y) = page.at();
+        self.click(x, y);
+    }
+
+    fn click(&self, x: i32, y: i32) {
+        let compositor = self.session.compositor();
+        compositor.click(x, y);
+        compositor.settle();
+    }
+
+    fn click_to_open(&self, x: i32, y: i32) {
+        let compositor = self.session.compositor();
+        let before = compositor.screenshot();
+        compositor.click(x, y);
+        wait_until("something to open", || compositor.screenshot() != before);
+        compositor.settle();
+    }
+
+    fn keys(&self, keysyms: &[&str]) {
+        for keysym in keysyms {
+            self.session.compositor().tap(keysym);
+        }
+        self.session.compositor().settle();
+    }
+
+    fn pick(&self, row_y: i32, keys: &[&str]) {
+        self.click_to_open(ROW_X, row_y);
+        self.keys(keys);
+        self.keys(&["Return"]);
+    }
+
+    fn get(&self, schema: &str, key: &str) -> String {
+        let mut command = self.session.command("gsettings");
+        command.args(["get", schema, key]);
+        let output = command.output().expect("gsettings runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn set(&self, schema: &str, key: &str, value: &str) {
+        let mut command = self.session.command("gsettings");
+        command.args(["set", schema, key, value]);
+        assert!(command.status().expect("gsettings runs").success());
+    }
+
+    #[track_caller]
+    fn wait_value(&self, schema: &str, key: &str, value: &str) {
+        wait_until(&format!("{schema} {key} to be {value}"), || {
+            self.get(schema, key) == value
+        });
+    }
+
+    fn titlebar(&self) -> [u8; 3] {
+        let compositor = self.session.compositor();
+        let beside = compositor.window(self.beside);
+        compositor
+            .screenshot()
+            .pixel(beside.x + beside.width / 2, beside.y + 8)
+    }
+
+    fn pixel(&self, x: i32, y: i32) -> [u8; 3] {
+        self.session.compositor().screenshot().pixel(x, y)
+    }
+}
+
+fn brightness([red, green, blue]: [u8; 3]) -> u32 {
+    u32::from(red) + u32::from(green) + u32::from(blue)
+}
+
+mod appearance {
+    use super::*;
+
+    const DARK_STYLE: i32 = 137;
+    const DARK_SWITCH: (i32, i32) = (840, 137);
+    const ACCENT_Y: i32 = 222;
+    const ACCENT_X: i32 = 348;
+    const ACCENT_STEP: i32 = 30;
+    const REMOVE_PICTURE: (i32, i32) = (746, 339);
+    const TITLEBAR_BUTTONS: i32 = 567;
+    const BUTTON_PLACEMENT: i32 = 622;
+    // In a window TALL_HEIGHT high.
+    const TALL_HEIGHT: i32 = 900;
+    const ANIMATIONS_SWITCH: (i32, i32) = (840, 755);
+    const ANIMATION_SPEED: i32 = 809;
+    const MINIMIZE_EFFECT: i32 = 864;
+    // In a window 1150 high.
+    const GLASS_SWITCH: (i32, i32) = (840, 983);
+
+    fn settings() -> Settings {
+        Settings::start(Session::builder().size(1600, 900).setting(
+            "org/gnome/desktop/wm/preferences",
+            "button-layout",
+            "'close,minimize,maximize:'",
+        ))
+    }
+
+    #[test]
+    fn dark_style_reaches_the_titlebars() {
+        let settings = settings();
+        let before = settings.titlebar();
+        settings.click(ROW_X, DARK_STYLE);
+        settings.wait_value(
+            "org.gnome.desktop.interface",
+            "color-scheme",
+            "'prefer-dark'",
+        );
+        wait_until("the titlebar to darken", || {
+            brightness(settings.titlebar()) < brightness(before)
+        });
+    }
+
+    #[test]
+    fn a_change_made_elsewhere_shows() {
+        let settings = settings();
+        let before = settings.pixel(DARK_SWITCH.0, DARK_SWITCH.1);
+        settings.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+        wait_until("the switch to move", || {
+            settings.pixel(DARK_SWITCH.0, DARK_SWITCH.1) != before
+        });
+    }
+
+    #[test]
+    fn an_accent_color() {
+        let settings = settings();
+        settings.click(ACCENT_X + 7 * ACCENT_STEP, ACCENT_Y);
+        settings.wait_value("org.gnome.desktop.interface", "accent-color", "'purple'");
+    }
+
+    #[test]
+    fn removing_the_picture() {
+        let settings = settings();
+        let picture = settings.session.directory().join("picture.png");
+        meridian_testing::Image {
+            width: 32,
+            height: 32,
+            pixels: [0, 0, 0xFF, 0xFF].repeat(32 * 32),
+        }
+        .write_png(&picture)
+        .unwrap();
+        let uri = format!("'file://{}'", picture.display());
+        for key in ["picture-uri", "picture-uri-dark"] {
+            settings.set("org.gnome.desktop.background", key, &uri);
+        }
+        settings.session.compositor().settle();
+        settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
+        settings.wait_value("org.gnome.desktop.background", "picture-uri", "''");
+        assert_eq!(
+            settings.get("org.gnome.desktop.background", "picture-uri-dark"),
+            "''"
+        );
+    }
+
+    #[test]
+    fn a_layout_set_elsewhere_is_kept_until_changed() {
+        let settings = settings();
+        assert_eq!(
+            settings.get("org.gnome.desktop.wm.preferences", "button-layout"),
+            "'close,minimize,maximize:'"
+        );
+        // Read as buttons on the left, which a new set of buttons keeps.
+        settings.pick(TITLEBAR_BUTTONS, &["Down", "Down"]);
+        settings.wait_value(
+            "org.gnome.desktop.wm.preferences",
+            "button-layout",
+            "'close,minimize:appmenu'",
+        );
+    }
+
+    #[test]
+    fn animation_speed() {
+        let settings = settings().tall(TALL_HEIGHT);
+        settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
+        settings.wait_value("org.gnome.desktop.interface", "enable-animations", "true");
+        settings.pick(ANIMATION_SPEED, &["End"]);
+        settings.wait_value("org.meridian.appearance", "animation-speed", "2.0");
+    }
+
+    #[test]
+    fn minimize_effect() {
+        let settings = settings().tall(TALL_HEIGHT);
+        settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
+        settings.wait_value("org.gnome.desktop.interface", "enable-animations", "true");
+        settings.pick(MINIMIZE_EFFECT, &["End"]);
+        settings.wait_value("org.meridian.appearance", "minimize-effect", "'magic-lamp'");
+        settings.pick(MINIMIZE_EFFECT, &["Home"]);
+        settings.wait_value("org.meridian.appearance", "minimize-effect", "'scale'");
+    }
+
+    #[test]
+    fn titlebar_buttons_are_drawn_where_asked() {
+        let settings = settings();
+        settings.pick(BUTTON_PLACEMENT, &["Down"]);
+        settings.wait_value(
+            "org.gnome.desktop.wm.preferences",
+            "button-layout",
+            "'appmenu:minimize,maximize,close'",
+        );
+        settings.pick(TITLEBAR_BUTTONS, &["Down", "Down"]);
+        settings.wait_value(
+            "org.gnome.desktop.wm.preferences",
+            "button-layout",
+            "'appmenu:minimize,close'",
+        );
+        // Right to left: close, then minimize.
+        let compositor = settings.session.compositor();
+        let beside = compositor.window(settings.beside);
+        let right = beside.x + beside.width - FIRST_SLOT;
+        compositor.click(right - SLOT_STEP, beside.y + TITLEBAR / 2);
+        wait_until("the window beside to minimize", || {
+            compositor.window(settings.beside).minimized
+        });
+    }
+
+    #[test]
+    fn glass() {
+        let settings = Settings::start(Session::builder().size(1600, 1200)).tall(1150);
+        settings.click(GLASS_SWITCH.0, GLASS_SWITCH.1);
+        settings.wait_value("org.meridian.appearance", "glass", "true");
+    }
+}
+
+mod displays {
+    use super::*;
+
+    const TALL_HEIGHT: i32 = 900;
+    // Their arrangement, HEADLESS-2 on the left, whether they mirror and
+    // which is primary, then a group each, the first for HEADLESS-1, and the
+    // question whether to keep a change.
+    const RIGHT_DISPLAY: (i32, i32) = (730, 226);
+    const BELOW_LEFT_DISPLAY: (i32, i32) = (469, 371);
+    const MIRROR: i32 = 377;
+    const PRIMARY_DISPLAY: i32 = 431;
+    const FIRST_DISPLAY: i32 = 549;
+    // Mirrored there is nothing to drag.
+    const MIRRORED: i32 = 137;
+    // With one display on there is no arrangement.
+    const FIRST_DISPLAY_ALONE: i32 = 136;
+    const SCALE_ROW: i32 = 110;
+    const ORIENTATION_ROW: i32 = 165;
+    const KEEP: (i32, i32) = (480, 472);
+    const REVERT: (i32, i32) = (480, 528);
+
+    fn settings() -> Settings {
+        let settings =
+            Settings::start(Session::builder().size(1600, 900).outputs(2)).tall(TALL_HEIGHT);
+        settings.open(Page::Displays);
+        settings
+    }
+
+    impl Settings {
+        fn layouts(&self) -> String {
+            self.get("org.meridian.displays", "layouts")
+        }
+
+        #[track_caller]
+        fn wait_output(
+            &self,
+            name: &str,
+            what: &str,
+            check: impl Fn(&meridian_testing::OutputInfo) -> bool,
+        ) {
+            wait_until(&format!("{name} {what}"), || {
+                check(&self.session.compositor().output(name))
+            });
+        }
+
+        fn keep(&self) {
+            self.click(KEEP.0, KEEP.1);
+        }
+    }
+
+    #[test]
+    fn a_scale_that_is_kept() {
+        let settings = settings();
+        settings.pick(FIRST_DISPLAY + SCALE_ROW, &["Down", "Down", "Down", "Down"]);
+        settings.wait_output("HEADLESS-1", "at 200%", |output| {
+            (output.scale, output.width, output.height) == (2.0, 800, 450)
+        });
+        settings.keep();
+        let compositor = settings.session.compositor();
+        assert!((compositor.output("HEADLESS-1").scale - 2.0).abs() < f64::EPSILON);
+        // Still against the display it was beside.
+        assert_eq!(compositor.output("HEADLESS-2").x, 800);
+        // For the next time these displays are plugged in.
+        let kept =
+            "('HEADLESS-1', '', '', '', true, 1600, 900, 60000, 0, 0, 0, 2.0, false, false, false)";
+        wait_until("the scale to be kept", || settings.layouts().contains(kept));
+    }
+
+    #[test]
+    fn an_orientation_that_is_reverted() {
+        let settings = settings();
+        settings.pick(FIRST_DISPLAY + ORIENTATION_ROW, &["Down"]);
+        settings.wait_output("HEADLESS-1", "turned", |output| {
+            (output.width, output.height) == (900, 1600)
+        });
+        settings.click(REVERT.0, REVERT.1);
+        settings.wait_output("HEADLESS-1", "turned back", |output| {
+            (output.width, output.height) == (1600, 900)
+        });
+        assert_eq!(settings.layouts(), "@aa(ssssbiiiiiidbbb) []");
+    }
+
+    #[test]
+    fn mirroring_and_joining() {
+        let settings = settings();
+        settings.click(SWITCH_X, MIRROR);
+        for name in ["HEADLESS-1", "HEADLESS-2"] {
+            settings.wait_output(name, "at the origin", |output| {
+                (output.x, output.y) == (0, 0)
+            });
+        }
+        settings.keep();
+        settings.click(SWITCH_X, MIRRORED);
+        wait_until("the displays side by side", || {
+            let mut xs: Vec<i32> = settings
+                .session
+                .compositor()
+                .outputs()
+                .iter()
+                .map(|output| output.x)
+                .collect();
+            xs.sort_unstable();
+            xs == [0, 1600]
+        });
+        settings.keep();
+    }
+
+    #[test]
+    fn choosing_the_primary_display() {
+        let settings = settings();
+        // HEADLESS-1, the one after None.
+        settings.pick(PRIMARY_DISPLAY, &["Down"]);
+        settings.wait_output("HEADLESS-1", "primary", |output| output.primary);
+    }
+
+    #[test]
+    fn dragging_a_display_below_the_other() {
+        let settings = settings();
+        // Let go a little off, to line up with the display it goes against.
+        settings.session.compositor().drag(
+            RIGHT_DISPLAY,
+            (BELOW_LEFT_DISPLAY.0 + 10, BELOW_LEFT_DISPLAY.1 - 10),
+        );
+        settings.wait_output("HEADLESS-2", "below", |output| {
+            (output.x, output.y) == (0, 900)
+        });
+        assert_eq!(settings.session.compositor().output("HEADLESS-1").x, 0);
+        settings.keep();
+    }
+
+    #[test]
+    fn turning_a_display_off_and_on() {
+        let settings = settings();
+        settings.click(SWITCH_X, FIRST_DISPLAY);
+        settings.wait_output("HEADLESS-1", "off", |output| output.width == 0);
+        settings.keep();
+        settings.click(SWITCH_X, FIRST_DISPLAY_ALONE);
+        settings.wait_output("HEADLESS-1", "on again, on the right", |output| {
+            (output.x, output.width, output.height) == (1600, 1600, 900)
+        });
+        settings.keep();
+    }
+}
+
+mod keyboard {
+    use super::*;
+
+    const SOURCES: &str = "org.gnome.desktop.input-sources";
+    // With two input sources: rows 55 px apart, the add row after them.
+    const FIRST_SOURCE: i32 = 171;
+    const SOURCE_STEP: i32 = 55;
+    const MOVE_UP_X: i32 = 806;
+    const REMOVE_X: i32 = 846;
+    const REPEAT_SWITCH: (i32, i32) = (815, 390);
+
+    fn settings() -> Settings {
+        let settings = Settings::start(Session::builder().size(1600, 900).setting(
+            "org/gnome/desktop/input-sources",
+            "sources",
+            "[('xkb', 'us'), ('xkb', 'de')]",
+        ));
+        settings.open(Page::Keyboard);
+        settings
+    }
+
+    #[test]
+    fn adding_a_layout() {
+        let settings = settings();
+        settings.click_to_open(ROW_X, FIRST_SOURCE + 2 * SOURCE_STEP);
+        settings.session.compositor().type_text("Greek (simple)");
+        settings.keys(&["Return"]);
+        settings.wait_value(
+            SOURCES,
+            "sources",
+            "[('xkb', 'us'), ('xkb', 'de'), ('xkb', 'gr+simple')]",
+        );
+    }
+
+    #[test]
+    fn moving_a_layout_up_and_removing_one() {
+        let settings = settings();
+        settings.click(MOVE_UP_X, FIRST_SOURCE + SOURCE_STEP);
+        settings.wait_value(SOURCES, "sources", "[('xkb', 'de'), ('xkb', 'us')]");
+        settings.click(REMOVE_X, FIRST_SOURCE);
+        settings.wait_value(SOURCES, "sources", "[('xkb', 'us')]");
+    }
+
+    #[test]
+    fn key_repeat() {
+        let settings = settings();
+        settings.click(REPEAT_SWITCH.0, REPEAT_SWITCH.1);
+        settings.wait_value("org.gnome.desktop.peripherals.keyboard", "repeat", "false");
+    }
+}
+
+mod shortcuts {
+    use super::*;
+
+    const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
+    const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
+    const CLOSE_WINDOW: i32 = 137;
+    const MINIMIZE_WINDOW: i32 = 301;
+    const RESET_SHORTCUT: (i32, i32) = (479, 471);
+    const REPLACE_SHORTCUT: (i32, i32) = (537, 471);
+    // With the window made tall enough for the System group, below
+    // Workspaces.
+    const SYSTEM_HEIGHT: i32 = 1740;
+    const OPEN_TERMINAL: i32 = 1590;
+    const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1001);
+    // Custom shortcuts, below the rest in a window taller still.
+    const TALLER_HEIGHT: i32 = 2800;
+    const ADD_CUSTOM: (i32, i32) = (859, 2441);
+    const FIRST_CUSTOM: i32 = 2501;
+    const SECOND_CUSTOM: i32 = 2556;
+    const EDIT_CUSTOM_X: i32 = 805;
+    const REMOVE_CUSTOM_X: i32 = 845;
+    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1532);
+
+    fn settings() -> Settings {
+        let settings = Settings::standard();
+        settings.open(Page::Shortcuts);
+        settings
+    }
+
+    impl Settings {
+        fn chord(&self, keysyms: &[&str]) {
+            let compositor = self.session.compositor();
+            compositor.chord(keysyms);
+            compositor.settle();
+        }
+    }
+
+    #[test]
+    fn recording_a_shortcut() {
+        let settings = settings();
+        settings.click_to_open(ROW_X, CLOSE_WINDOW);
+        settings.chord(&["Shift_L", "Super_L", "q"]);
+        settings.wait_value(KEYBINDINGS, "close", "['<Shift><Super>q']");
+    }
+
+    #[test]
+    fn a_shortcut_meridian_takes_is_recorded_and_moved_on_replace() {
+        let settings = settings();
+        settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
+        settings.chord(&["Alt_L", "F4"]);
+        let windows = settings.session.compositor().windows();
+        assert!(
+            windows
+                .iter()
+                .any(|window| window.app_id == "org.meridian.Settings")
+        );
+        // Close Window has it, until Replace.
+        assert_eq!(settings.get(KEYBINDINGS, "minimize"), "['<Super>h']");
+        settings.click(REPLACE_SHORTCUT.0, REPLACE_SHORTCUT.1);
+        settings.wait_value(KEYBINDINGS, "minimize", "['<Alt>F4']");
+        assert_eq!(settings.get(KEYBINDINGS, "close"), "@as []");
+    }
+
+    #[test]
+    fn turning_a_shortcut_off_and_resetting_it() {
+        let settings = settings();
+        settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
+        settings.keys(&["BackSpace"]);
+        settings.wait_value(KEYBINDINGS, "minimize", "@as []");
+        // The dialog takes a moment to go.
+        settings.session.compositor().settle();
+        settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
+        settings.click(RESET_SHORTCUT.0, RESET_SHORTCUT.1);
+        settings.wait_value(KEYBINDINGS, "minimize", "['<Super>h']");
+    }
+
+    fn system() -> Settings {
+        let settings =
+            Settings::start(Session::builder().size(1600, SYSTEM_HEIGHT)).tall(SYSTEM_HEIGHT);
+        settings.open(Page::Shortcuts);
+        settings
+    }
+
+    #[test]
+    fn recording_the_terminal_shortcut() {
+        let settings = system();
+        settings.click_to_open(ROW_X, OPEN_TERMINAL);
+        settings.chord(&["Control_L", "Alt_L", "t"]);
+        settings.wait_value(MERIDIAN_KEYBINDINGS, "terminal", "['<Control><Alt>t']");
+    }
+
+    #[test]
+    fn recording_the_shortcut_that_takes_shortcuts_back() {
+        let settings = system();
+        settings.click_to_open(ROW_X, OPEN_TERMINAL);
+        settings.chord(&["Super_L", "Escape"]);
+        // Take Back Shortcuts has it, until Replace.
+        settings.click(SYSTEM_REPLACE_SHORTCUT.0, SYSTEM_REPLACE_SHORTCUT.1);
+        settings.wait_value(MERIDIAN_KEYBINDINGS, "terminal", "['<Super>Escape']");
+        assert_eq!(
+            settings.get(MERIDIAN_KEYBINDINGS, "restore-shortcuts"),
+            "@as []"
+        );
+    }
+
+    fn custom() -> Settings {
+        let settings = Settings::start(Session::builder().size(1600, TALLER_HEIGHT).setting(
+            "org/meridian/keybindings",
+            "custom-shortcuts",
+            "[('Files', 'nautilus --new-window', '<Super>f'), ('', 'foot -e htop', '')]",
+        ))
+        .tall(TALLER_HEIGHT);
+        settings.open(Page::Shortcuts);
+        settings
+    }
+
+    #[test]
+    fn adding_a_custom_one() {
+        let settings = custom();
+        settings.click_to_open(ADD_CUSTOM.0, ADD_CUSTOM.1);
+        let compositor = settings.session.compositor();
+        compositor.type_text("Top");
+        settings.keys(&["Tab"]);
+        compositor.type_text("foot -e top");
+        settings.keys(&["Return"]);
+        settings.wait_value(
+            MERIDIAN_KEYBINDINGS,
+            "custom-shortcuts",
+            "[('Files', 'nautilus --new-window', '<Super>f'), ('', 'foot -e htop', ''), \
+             ('Top', 'foot -e top', '')]",
+        );
+        compositor.settle();
+        // Its shortcut is asked for next.
+        settings.chord(&["Super_L", "t"]);
+        settings.wait_value(
+            MERIDIAN_KEYBINDINGS,
+            "custom-shortcuts",
+            "[('Files', 'nautilus --new-window', '<Super>f'), ('', 'foot -e htop', ''), \
+             ('Top', 'foot -e top', '<Super>t')]",
+        );
+    }
+
+    #[test]
+    fn a_custom_one_takes_a_shortcut_from_a_window_action_on_replace() {
+        let settings = custom();
+        settings.click_to_open(ROW_X, SECOND_CUSTOM);
+        settings.chord(&["Super_L", "h"]);
+        settings.click(TALLER_REPLACE_SHORTCUT.0, TALLER_REPLACE_SHORTCUT.1);
+        settings.wait_value(
+            MERIDIAN_KEYBINDINGS,
+            "custom-shortcuts",
+            "[('Files', 'nautilus --new-window', '<Super>f'), ('', 'foot -e htop', '<Super>h')]",
+        );
+        assert_eq!(settings.get(KEYBINDINGS, "minimize"), "@as []");
+    }
+
+    #[test]
+    fn a_window_action_takes_a_shortcut_from_a_custom_one_on_replace() {
+        let settings = custom();
+        settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
+        settings.chord(&["Super_L", "f"]);
+        settings.click(TALLER_REPLACE_SHORTCUT.0, TALLER_REPLACE_SHORTCUT.1);
+        settings.wait_value(KEYBINDINGS, "minimize", "['<Super>f']");
+        assert_eq!(
+            settings.get(MERIDIAN_KEYBINDINGS, "custom-shortcuts"),
+            "[('Files', 'nautilus --new-window', ''), ('', 'foot -e htop', '')]"
+        );
+    }
+
+    #[test]
+    fn naming_a_custom_one_and_removing_another() {
+        let settings = custom();
+        settings.click_to_open(EDIT_CUSTOM_X, SECOND_CUSTOM);
+        settings.session.compositor().type_text("Htop");
+        settings.keys(&["Return"]);
+        settings.wait_value(
+            MERIDIAN_KEYBINDINGS,
+            "custom-shortcuts",
+            "[('Files', 'nautilus --new-window', '<Super>f'), ('Htop', 'foot -e htop', '')]",
+        );
+        settings.session.compositor().settle();
+        settings.click(REMOVE_CUSTOM_X, FIRST_CUSTOM);
+        settings.wait_value(
+            MERIDIAN_KEYBINDINGS,
+            "custom-shortcuts",
+            "[('Htop', 'foot -e htop', '')]",
+        );
+    }
+}
+
+mod mouse {
+    use super::*;
+
+    const MOUSE: &str = "org.gnome.desktop.peripherals.mouse";
+    const PRIMARY_BUTTON: i32 = 137;
+    const MOUSE_ACCELERATION: i32 = 247;
+    const MOUSE_NATURAL: i32 = 302;
+
+    fn settings() -> Settings {
+        let settings = Settings::standard();
+        settings.open(Page::Mouse);
+        settings
+    }
+
+    #[test]
+    fn the_primary_button() {
+        let settings = settings();
+        settings.pick(PRIMARY_BUTTON, &["Down", "Down"]);
+        settings.wait_value(MOUSE, "left-handed", "true");
+    }
+
+    #[test]
+    fn acceleration_and_natural_scrolling() {
+        let settings = settings();
+        settings.click(ROW_X, MOUSE_ACCELERATION);
+        settings.wait_value(MOUSE, "accel-profile", "'flat'");
+        settings.click(ROW_X, MOUSE_NATURAL);
+        settings.wait_value(MOUSE, "natural-scroll", "true");
+    }
+}
+
+mod dock {
+    use super::*;
+
+    const DOCK: &str = "org.meridian.dock";
+    const VISIBILITY: i32 = 137;
+    const ICON_SIZE_END: (i32, i32) = (849, 207);
+    const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 317);
+    // In a window 1150 high.
+    const SHOW_APPS: (i32, i32) = (840, 507);
+    const SHOW_APPS_SQUARES: (i32, i32) = (729, 561);
+    const SHOW_DOWNLOADS: (i32, i32) = (840, 616);
+    const REMOVE_FOLDER: (i32, i32) = (845, 806);
+
+    fn settings() -> Settings {
+        let settings = Settings::start(Session::builder().size(1600, 900).setting(
+            "org/meridian/dock",
+            "icon-size",
+            "40",
+        ));
+        settings.open(Page::Dock);
+        settings
+    }
+
+    fn applets() -> Settings {
+        let settings = Settings::start(Session::builder().size(1600, 1200).setting(
+            "org/meridian/dock",
+            "folders",
+            "['file:///home/someone/Projects']",
+        ))
+        .tall(1150);
+        settings.open(Page::Dock);
+        settings
+    }
+
+    #[test]
+    fn hiding_the_dock() {
+        let settings = settings();
+        settings.pick(VISIBILITY, &["End"]);
+        settings.wait_value(DOCK, "visibility", "'autohide'");
+    }
+
+    #[test]
+    fn hiding_the_dock_from_windows() {
+        let settings = settings();
+        settings.pick(VISIBILITY, &["End", "Up"]);
+        settings.wait_value(DOCK, "visibility", "'dodge'");
+    }
+
+    #[test]
+    fn the_magnification_size() {
+        let settings = settings();
+        settings.click(MAGNIFICATION_SIZE_END.0, MAGNIFICATION_SIZE_END.1);
+        wait_until("the icons to grow further", || {
+            settings
+                .get(DOCK, "magnification-scale")
+                .parse::<f64>()
+                .is_ok_and(|scale| scale > 2.3)
+        });
+    }
+
+    #[test]
+    fn the_icon_size() {
+        let settings = settings();
+        assert_eq!(settings.get(DOCK, "icon-size"), "40");
+        settings.click(ICON_SIZE_END.0, ICON_SIZE_END.1);
+        wait_until("the icons to grow larger", || {
+            settings
+                .get(DOCK, "icon-size")
+                .parse::<i32>()
+                .is_ok_and(|size| size > 110)
+        });
+    }
+
+    #[test]
+    fn show_apps_leaves_the_dock() {
+        let settings = applets();
+        settings.click(SHOW_APPS.0, SHOW_APPS.1);
+        settings.wait_value(DOCK, "show-launcher", "false");
+    }
+
+    #[test]
+    fn show_apps_takes_another_icon() {
+        let settings = applets();
+        settings.click(SHOW_APPS_SQUARES.0, SHOW_APPS_SQUARES.1);
+        settings.wait_value(DOCK, "launcher-icon", "'view-grid-symbolic'");
+    }
+
+    #[test]
+    fn downloads_leave_the_dock() {
+        let settings = applets();
+        settings.click(SHOW_DOWNLOADS.0, SHOW_DOWNLOADS.1);
+        settings.wait_value(DOCK, "show-downloads", "false");
+    }
+
+    #[test]
+    fn a_folder_is_listed_and_taken_off() {
+        let settings = applets();
+        settings.click(REMOVE_FOLDER.0, REMOVE_FOLDER.1);
+        settings.wait_value(DOCK, "folders", "@as []");
+    }
+}
+
+#[test]
+fn a_fixed_number_of_workspaces() {
+    const DYNAMIC_SWITCH: (i32, i32) = (840, 137);
+    const MORE_WORKSPACES: (i32, i32) = (845, 191);
+    let settings = Settings::standard();
+    settings.open(Page::Multitasking);
+    settings.click(DYNAMIC_SWITCH.0, DYNAMIC_SWITCH.1);
+    settings.wait_value("org.meridian.workspaces", "dynamic", "false");
+    settings.click(MORE_WORKSPACES.0, MORE_WORKSPACES.1);
+    settings.wait_value("org.gnome.desktop.wm.preferences", "num-workspaces", "5");
+    wait_until("meridian to have five workspaces", || {
+        settings.session.compositor().workspaces() == 5
+    });
+}
+
+#[test]
+fn the_volume_step() {
+    const MORE_VOLUME_STEP: (i32, i32) = (846, 137);
+    let settings = Settings::standard();
+    settings.open(Page::Sound);
+    settings.click(MORE_VOLUME_STEP.0, MORE_VOLUME_STEP.1);
+    settings.wait_value("org.meridian.sound", "volume-step", "6");
+}
+
+#[test]
+fn the_panel_style() {
+    const PANEL_STYLE: i32 = 137;
+    let settings = Settings::standard();
+    settings.open(Page::Panel);
+    settings.pick(PANEL_STYLE, &["End"]);
+    settings.wait_value("org.meridian.panel", "style", "'floating'");
+}
+
+mod screen_lock {
+    use super::*;
+
+    const BLANK_DELAY: i32 = 137;
+    const AUTOMATIC_LOCK: i32 = 255;
+
+    fn settings() -> Settings {
+        let settings = Settings::start(Session::builder().size(1600, 900).setting(
+            "org/gnome/desktop/session",
+            "idle-delay",
+            "uint32 420",
+        ));
+        settings.open(Page::ScreenLock);
+        settings
+    }
+
+    #[test]
+    fn a_delay_not_offered_is_kept_and_listed() {
+        let settings = settings();
+        assert_eq!(
+            settings.get("org.gnome.desktop.session", "idle-delay"),
+            "uint32 420"
+        );
+        // Seven minutes is an item of its own after Never.
+        settings.pick(BLANK_DELAY, &["End", "Up"]);
+        settings.wait_value("org.gnome.desktop.session", "idle-delay", "uint32 0");
+    }
+
+    #[test]
+    fn automatic_lock() {
+        let settings = settings();
+        settings.click(ROW_X, AUTOMATIC_LOCK);
+        settings.wait_value("org.gnome.desktop.screensaver", "lock-enabled", "false");
+    }
+}

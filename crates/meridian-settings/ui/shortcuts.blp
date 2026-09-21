@@ -1,0 +1,39 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup windows {
+    title: "Windows";
+  }
+
+  Adw.PreferencesGroup workspaces {
+    title: "Workspaces";
+  }
+
+  Adw.PreferencesGroup typing {
+    title: "Typing";
+  }
+
+  Adw.PreferencesGroup system {
+    title: "System";
+  }
+
+  Adw.PreferencesGroup media {
+    title: "Sound, Media and Brightness";
+  }
+
+  Adw.PreferencesGroup custom {
+    title: "Custom Shortcuts";
+    description: "Run a command of your own";
+
+    header-suffix: Button add_custom {
+      icon-name: "list-add-symbolic";
+      tooltip-text: "Add Shortcut";
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    };
+  }
+}

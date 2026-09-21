@@ -2,7 +2,10 @@
 //! and meridian's HDR protocol where the compositor has it, set up one
 //! request at a time, each waited for.
 
-use std::fmt;
+use std::{
+    fmt, io,
+    os::fd::{AsFd, BorrowedFd},
+};
 
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
@@ -248,6 +251,28 @@ impl Outputs {
             .map_err(|_| Error::Lost)
     }
 
+    /// Reads what the compositor sent without waiting for more, for a main
+    /// loop that watches [`Outputs::as_fd`]. True when the displays changed.
+    ///
+    /// # Errors
+    /// When the connection to the compositor is lost.
+    pub fn dispatch(&mut self) -> Result<bool, Error> {
+        self.state.described = false;
+        self.connection.flush().map_err(|_| Error::Lost)?;
+        if let Some(guard) = self.queue.prepare_read() {
+            match guard.read() {
+                Ok(_) => {}
+                Err(wayland_client::backend::WaylandError::Io(error))
+                    if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => return Err(Error::Lost),
+            }
+        }
+        self.queue
+            .dispatch_pending(&mut self.state)
+            .map_err(|_| Error::Lost)?;
+        Ok(self.state.described)
+    }
+
     fn send(&mut self, setups: &[Setup], commit: bool) -> Result<bool, Error> {
         let handle = self.queue.handle();
         let configuration = self
@@ -357,6 +382,12 @@ impl Outputs {
             succeeded &= answer;
         }
         Ok(succeeded)
+    }
+}
+
+impl AsFd for Outputs {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.connection.as_fd()
     }
 }
 

@@ -35,6 +35,10 @@ use wayland_protocols::{
         zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
         zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
     },
+    xdg::decoration::zv1::client::{
+        zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+        zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
+    },
     xdg::shell::client::{
         xdg_surface::{self, XdgSurface},
         xdg_toplevel::{self, XdgToplevel},
@@ -135,6 +139,15 @@ pub struct Window {
 impl Window {
     /// Opens it, titled `title`, and waits until the compositor has it.
     pub fn open(compositor: &Compositor, title: &str) -> Self {
+        Self::open_framed(compositor, title, false)
+    }
+
+    /// Opens it in a titlebar of the compositor's.
+    pub fn open_decorated(compositor: &Compositor, title: &str) -> Self {
+        Self::open_framed(compositor, title, true)
+    }
+
+    fn open_framed(compositor: &Compositor, title: &str, decorated: bool) -> Self {
         let (connection, stream, globals, queue) = connect::<WindowClient>(compositor);
         let handle = queue.handle();
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
@@ -147,6 +160,14 @@ impl Window {
         let toplevel = xdg_surface.get_toplevel(&handle, ());
         toplevel.set_title(title.to_owned());
         toplevel.set_app_id(title.to_owned());
+        let decoration = decorated.then(|| {
+            let manager: ZxdgDecorationManagerV1 = globals
+                .bind(&handle, 1..=1, ())
+                .expect("zxdg_decoration_manager_v1");
+            let decoration = manager.get_toplevel_decoration(&toplevel, &handle, ());
+            decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+            decoration
+        });
         surface.commit();
         let _seat: WlSeat = globals.bind(&handle, 1..=9, ()).expect("wl_seat");
         let inhibit = globals
@@ -161,6 +182,7 @@ impl Window {
             _wm_base: wm_base,
             _xdg_surface: xdg_surface,
             _toplevel: toplevel,
+            _decoration: decoration,
         };
         let running = Running::spawn(connection, stream, queue, client);
         running.flush();
@@ -212,6 +234,7 @@ struct WindowClient {
     _wm_base: XdgWmBase,
     _xdg_surface: XdgSurface,
     _toplevel: XdgToplevel,
+    _decoration: Option<ZxdgToplevelDecorationV1>,
 }
 
 impl Dispatch<XdgWmBase, ()> for WindowClient {
@@ -266,6 +289,30 @@ impl Dispatch<XdgToplevel, ()> for WindowClient {
                 WINDOW_SIZE
             };
         }
+    }
+}
+
+impl Dispatch<ZxdgDecorationManagerV1, ()> for WindowClient {
+    fn event(
+        _: &mut Self,
+        _: &ZxdgDecorationManagerV1,
+        _: <ZxdgDecorationManagerV1 as wayland_client::Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZxdgToplevelDecorationV1, ()> for WindowClient {
+    fn event(
+        _: &mut Self,
+        _: &ZxdgToplevelDecorationV1,
+        _: zxdg_toplevel_decoration_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
     }
 }
 

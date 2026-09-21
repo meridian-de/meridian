@@ -1,0 +1,70 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup {
+    title: "Input Sources";
+    description: "The first one is where every session starts. Super+Space moves to the next, Shift+Super+Space back.";
+
+    ListBox sources {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+
+      Adw.ButtonRow add_source {
+        title: "Add Input Source…";
+        start-icon-name: "list-add-symbolic";
+      }
+    }
+  }
+
+  Adw.PreferencesGroup typing_group {
+    title: "Typing";
+
+    Adw.ExpanderRow repeat_keys {
+      title: "Repeat Keys";
+      subtitle: "A held key types again and again";
+      show-enable-switch: true;
+
+      Adw.ActionRow {
+        title: "Delay";
+
+        [suffix]
+        Scale repeat_delay {
+          width-request: 200;
+          valign: center;
+          draw-value: false;
+
+          adjustment: Adjustment {
+            lower: 100;
+            upper: 2000;
+            step-increment: 10;
+            page-increment: 100;
+          };
+        }
+      }
+
+      Adw.ActionRow {
+        title: "Speed";
+
+        [suffix]
+        Scale repeat_speed {
+          width-request: 200;
+          valign: center;
+          draw-value: false;
+          // The key holds the time between repeats; faster is to the right.
+          inverted: true;
+
+          adjustment: Adjustment {
+            lower: 10;
+            upper: 110;
+            step-increment: 1;
+            page-increment: 10;
+          };
+        }
+      }
+    }
+  }
+}

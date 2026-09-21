@@ -1,0 +1,36 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.Dialog dialog {
+  title: "Add Input Source";
+  content-width: 420;
+  content-height: 560;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
+
+    [top]
+    SearchBar {
+      search-mode-enabled: true;
+      show-close-button: false;
+
+      child: SearchEntry search {
+        placeholder-text: "Search layouts";
+        hexpand: true;
+      };
+    }
+
+    content: ScrolledWindow {
+      hscrollbar-policy: never;
+
+      child: ListView layouts {
+        single-click-activate: true;
+
+        styles [
+          "navigation-sidebar",
+        ]
+      };
+    };
+  };
+}

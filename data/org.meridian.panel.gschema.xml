@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.meridian.panel" path="/org/meridian/panel/">
+    <key name="style" type="s">
+      <choices>
+        <choice value="solid"/>
+        <choice value="scheme"/>
+        <choice value="floating"/>
+      </choices>
+      <default>'solid'</default>
+      <summary>How the top bar looks</summary>
+      <description>"solid" is a black bar whatever the style; "scheme" follows the light or dark style; "floating" leaves the bar clear, with its items on islands of their own.</description>
+    </key>
+    <key name="show-workspaces" type="b">
+      <default>true</default>
+      <summary>Show the workspaces</summary>
+      <description>A dot for each workspace at the start of the bar, the one shown drawn long; clicking one switches to it.</description>
+    </key>
+    <key name="window-icon" type="b">
+      <default>true</default>
+      <summary>Show the focused window's icon</summary>
+    </key>
+    <key name="window-label" type="s">
+      <choices>
+        <choice value="title"/>
+        <choice value="app-name"/>
+        <choice value="none"/>
+      </choices>
+      <default>'title'</default>
+      <summary>What names the focused window</summary>
+      <description>Its title, the name of its app, or nothing. Clicking it opens the app's menu.</description>
+    </key>
+  </schema>
+</schemalist>

@@ -1,7 +1,7 @@
 use std::{os::unix::net::UnixStream, time::Duration};
 
 use meridian::{
-    Config, Instance,
+    Config, Instance, WindowId,
     control::{Image, KeyAction, OutputInfo, PointerAction, Request, Response, Shot, WindowInfo},
 };
 
@@ -78,6 +78,39 @@ impl Compositor {
         }
     }
 
+    pub fn window(&self, id: WindowId) -> WindowInfo {
+        self.windows()
+            .into_iter()
+            .find(|window| window.id == id)
+            .unwrap_or_else(|| panic!("no window {id:?}"))
+    }
+
+    /// Moves a window's frame to `x`, `y`.
+    pub fn move_window(&self, window: WindowId, x: i32, y: i32) {
+        self.request(Request::Move { window, x, y });
+    }
+
+    /// Resizes a window's frame, titlebar included.
+    pub fn resize_window(&self, window: WindowId, width: i32, height: i32) {
+        self.request(Request::Resize {
+            window,
+            width,
+            height,
+        });
+    }
+
+    pub fn focus(&self, window: WindowId) {
+        self.request(Request::Focus(window));
+    }
+
+    /// How many workspaces there are.
+    pub fn workspaces(&self) -> usize {
+        match self.request(Request::Workspaces(None)) {
+            Response::Workspaces { count, .. } => count,
+            other => panic!("workspaces: {other:?}"),
+        }
+    }
+
     /// Waits out client commits, and the frame they are drawn in.
     pub fn settle(&self) {
         self.request(Request::WaitIdle {
@@ -96,6 +129,16 @@ impl Compositor {
         self.key(keysym, KeyAction::Tap);
     }
 
+    /// Presses the keys in order, then lets go of them in reverse.
+    pub fn chord(&self, keysyms: &[&str]) {
+        for keysym in keysyms {
+            self.key(keysym, KeyAction::Press);
+        }
+        for keysym in keysyms.iter().rev() {
+            self.key(keysym, KeyAction::Release);
+        }
+    }
+
     pub fn type_text(&self, text: &str) {
         self.request(Request::Type(text.to_owned()));
     }
@@ -110,6 +153,21 @@ impl Compositor {
     pub fn click(&self, x: i32, y: i32) {
         self.move_pointer(x, y);
         self.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+        self.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    }
+
+    /// Drags with the left button held, in steps a gesture follows.
+    pub fn drag(&self, from: (i32, i32), to: (i32, i32)) {
+        const STEPS: i32 = 10;
+        self.move_pointer(from.0, from.1);
+        self.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+        for step in 1..=STEPS {
+            self.move_pointer(
+                from.0 + (to.0 - from.0) * step / STEPS,
+                from.1 + (to.1 - from.1) * step / STEPS,
+            );
+            self.settle();
+        }
         self.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
     }
 

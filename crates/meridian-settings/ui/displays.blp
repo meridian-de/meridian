@@ -1,0 +1,33 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ToastOverlay page {
+  child: Adw.PreferencesPage heads {
+    Adw.PreferencesGroup arrangement {
+      title: "Arrangement";
+      description: "Drag the displays to match where they stand";
+      visible: false;
+    }
+
+    Adw.PreferencesGroup layout {
+      visible: false;
+
+      Adw.SwitchRow mirror {
+        title: "Mirror";
+        subtitle: "Every display shows the same";
+      }
+
+      Adw.ComboRow primary {
+        title: "Primary Display";
+        subtitle: "Where panels and notifications open";
+
+        model: StringList {};
+      }
+    }
+
+    Adw.PreferencesGroup unavailable {
+      visible: false;
+      description: "This session does not let applications set up displays.";
+    }
+  };
+}

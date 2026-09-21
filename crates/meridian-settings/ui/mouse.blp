@@ -1,0 +1,110 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup mouse_group {
+    title: "Mouse";
+
+    Adw.ComboRow primary_button {
+      title: "Primary Button";
+      subtitle: "The button that clicks, on the mouse and the touchpad";
+
+      model: StringList {
+        strings [
+          "Left",
+          "Right",
+        ]
+      };
+    }
+
+    Adw.ActionRow {
+      title: "Pointer Speed";
+
+      [suffix]
+      Scale mouse_speed {
+        width-request: 200;
+        valign: center;
+        draw-value: false;
+
+        adjustment: Adjustment {
+          lower: -1;
+          upper: 1;
+          step-increment: 0.05;
+          page-increment: 0.25;
+        };
+      }
+    }
+
+    Adw.SwitchRow mouse_acceleration {
+      title: "Mouse Acceleration";
+      subtitle: "The pointer goes further the faster the mouse moves";
+    }
+
+    Adw.SwitchRow mouse_natural {
+      title: "Natural Scrolling";
+      subtitle: "The content moves the way the wheel turns";
+    }
+  }
+
+  Adw.PreferencesGroup touchpad_group {
+    title: "Touchpad";
+
+    Adw.SwitchRow touchpad_enabled {
+      title: "Touchpad";
+    }
+
+    Adw.SwitchRow disable_while_typing {
+      title: "Disable While Typing";
+    }
+
+    Adw.ActionRow {
+      title: "Pointer Speed";
+
+      [suffix]
+      Scale touchpad_speed {
+        width-request: 200;
+        valign: center;
+        draw-value: false;
+
+        adjustment: Adjustment {
+          lower: -1;
+          upper: 1;
+          step-increment: 0.05;
+          page-increment: 0.25;
+        };
+      }
+    }
+
+    Adw.SwitchRow tap_to_click {
+      title: "Tap to Click";
+    }
+
+    Adw.SwitchRow touchpad_natural {
+      title: "Natural Scrolling";
+      subtitle: "The content moves the way the fingers do";
+    }
+
+    Adw.ComboRow scrolling {
+      title: "Scrolling";
+
+      model: StringList {
+        strings [
+          "Two Fingers",
+          "Along the Edge",
+          "Off",
+        ]
+      };
+    }
+
+    Adw.ComboRow secondary_click {
+      title: "Secondary Click";
+
+      model: StringList {
+        strings [
+          "Two Fingers",
+          "Bottom Right Corner",
+        ]
+      };
+    }
+  }
+}

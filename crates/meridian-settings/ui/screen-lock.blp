@@ -1,0 +1,55 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup blank_group {
+    title: "Screen";
+
+    Adw.ComboRow blank_delay {
+      title: "Blank Screen Delay";
+      subtitle: "How long without input before the screen turns off";
+
+      model: StringList {
+        strings [
+          "1 minute",
+          "2 minutes",
+          "3 minutes",
+          "4 minutes",
+          "5 minutes",
+          "8 minutes",
+          "10 minutes",
+          "12 minutes",
+          "15 minutes",
+          "Never",
+        ]
+      };
+    }
+  }
+
+  Adw.PreferencesGroup lock_group {
+    title: "Screen Lock";
+
+    Adw.SwitchRow lock_enabled {
+      title: "Automatic Screen Lock";
+      subtitle: "Lock after the screen turns off, and before the computer sleeps";
+    }
+
+    Adw.ComboRow lock_delay {
+      title: "Lock Delay";
+      subtitle: "How long after the screen turns off it locks";
+
+      model: StringList {
+        strings [
+          "Screen Turns Off",
+          "30 seconds",
+          "1 minute",
+          "2 minutes",
+          "3 minutes",
+          "5 minutes",
+          "30 minutes",
+          "1 hour",
+        ]
+      };
+    }
+  }
+}

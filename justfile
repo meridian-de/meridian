@@ -23,7 +23,7 @@ libexecdir := destdir + libexec
 datadir := destdir + prefix + "/share"
 sysconfdir := destdir + "/etc"
 release := "target/release"
-programs := "meridian meridianctl mdctl meridian-lock"
+programs := "meridian meridianctl mdctl meridian-lock meridian-settings"
 helpers := "meridian-daemon meridian-polkit-agent"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
@@ -55,9 +55,10 @@ install:
     for program in {{helpers}}; do install -Dm755 {{release}}/$program {{libexecdir}}/$program; done
     install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml
     install -Dm644 data/meridian-lock.pam {{sysconfdir}}/pam.d/meridian-lock
-    mkdir -p {{datadir}}/wayland-sessions {{datadir}}/dbus-1/services {{sysconfdir}}/xdg/autostart
+    mkdir -p {{datadir}}/wayland-sessions {{datadir}}/applications {{datadir}}/dbus-1/services {{sysconfdir}}/xdg/autostart
     # Display managers list the sessions they can start from wayland-sessions.
     {{paths}} data/meridian.desktop.in > {{datadir}}/wayland-sessions/meridian.desktop
+    {{paths}} data/org.meridian.Settings.desktop.in > {{datadir}}/applications/org.meridian.Settings.desktop
     # The top bar's sound and the volume keys go through the daemon over D-Bus,
     # which starts it when first asked.
     {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
@@ -65,6 +66,7 @@ install:
     for entry in meridian-lock meridian-polkit-agent; do {{paths}} data/$entry.desktop.in > {{sysconfdir}}/xdg/autostart/$entry.desktop; done
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
+    [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
     @echo "installed to {{prefix}}"
 
 uninstall:
@@ -72,7 +74,8 @@ uninstall:
     for program in {{helpers}}; do rm -f {{libexecdir}}/$program; done
     rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml
     rm -f {{sysconfdir}}/pam.d/meridian-lock
-    rm -f {{datadir}}/wayland-sessions/meridian.desktop
+    rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service
     rm -f {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
     glib-compile-schemas {{datadir}}/glib-2.0/schemas || true
+    update-desktop-database -q {{datadir}}/applications || true

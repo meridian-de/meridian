@@ -1,0 +1,143 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup dock_group {
+    title: "Dock";
+    description: "Apps are pinned and unpinned from their icon's menu in the dock";
+
+    Adw.ComboRow visibility {
+      title: "Auto-Hide";
+
+      model: StringList {
+        strings [
+          "Off",
+          "Smart",
+          "Always",
+        ]
+      };
+    }
+
+    Adw.ActionRow {
+      title: "Icon Size";
+
+      [suffix]
+      Scale icon_size {
+        width-request: 200;
+        valign: center;
+        draw-value: false;
+
+        adjustment: Adjustment {
+          lower: 16;
+          upper: 128;
+          step-increment: 1;
+          page-increment: 8;
+        };
+      }
+    }
+
+    Adw.SwitchRow magnification {
+      title: "Magnification";
+      subtitle: "Icons grow as the pointer passes over them";
+    }
+
+    Adw.ActionRow magnification_size {
+      title: "Magnification Size";
+
+      [suffix]
+      Scale magnification_scale {
+        width-request: 200;
+        valign: center;
+        draw-value: false;
+
+        adjustment: Adjustment {
+          lower: 1.25;
+          upper: 2.5;
+          step-increment: 0.05;
+          page-increment: 0.25;
+        };
+      }
+    }
+
+    Adw.SwitchRow all_displays {
+      title: "Show on All Displays";
+    }
+  }
+
+  Adw.PreferencesGroup applets_group {
+    title: "Applets";
+    description: "Show Apps leads the dock, the others follow the apps and minimized windows";
+
+    Adw.SwitchRow show_launcher {
+      title: "Show Apps";
+      subtitle: "Every app, searched and started from the keyboard";
+    }
+
+    Adw.ActionRow launcher_icon_row {
+      title: "Show Apps Icon";
+
+      [suffix]
+      Adw.ToggleGroup launcher_icon {
+        valign: center;
+
+        Adw.Toggle {
+          name: "view-app-grid-symbolic";
+          icon-name: "view-app-grid-symbolic";
+          tooltip: "Grid";
+        }
+
+        Adw.Toggle {
+          name: "view-grid-symbolic";
+          icon-name: "view-grid-symbolic";
+          tooltip: "Squares";
+        }
+
+        Adw.Toggle {
+          name: "open-menu-symbolic";
+          icon-name: "open-menu-symbolic";
+          tooltip: "Menu";
+        }
+      }
+
+      [suffix]
+      Button launcher_image {
+        valign: center;
+        tooltip-text: "Choose Image…";
+
+        styles [
+          "flat",
+        ]
+
+        Image launcher_image_icon {
+          pixel-size: 16;
+        }
+      }
+    }
+
+    Adw.SwitchRow show_downloads {
+      title: "Downloads";
+    }
+
+    Adw.SwitchRow show_trash {
+      title: "Trash";
+    }
+  }
+
+  Adw.PreferencesGroup folders_group {
+    title: "Folders";
+    description: "Folders dropped on the dock are listed here too";
+
+    ListBox folders {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+
+      Adw.ButtonRow add_folder {
+        title: "Add Folder…";
+        start-icon-name: "list-add-symbolic";
+      }
+    }
+  }
+}

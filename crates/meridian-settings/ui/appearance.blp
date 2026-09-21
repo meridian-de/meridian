@@ -1,0 +1,293 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup style_group {
+    title: "Style";
+
+    Adw.SwitchRow dark_style {
+      title: "Dark Style";
+    }
+
+    Adw.PreferencesRow accent_row {
+      title: "Accent Color";
+      activatable: false;
+
+      child: Box {
+        orientation: vertical;
+        spacing: 12;
+        margin-top: 12;
+        margin-bottom: 12;
+        margin-start: 12;
+        margin-end: 12;
+
+        Label {
+          label: "Accent Color";
+          xalign: 0;
+        }
+
+        Box accents {
+          spacing: 6;
+
+          ToggleButton blue {
+            tooltip-text: "Blue";
+            icon-name: "object-select-symbolic";
+
+            styles [
+              "accent-swatch",
+              "blue",
+            ]
+          }
+
+          ToggleButton teal {
+            tooltip-text: "Teal";
+            icon-name: "object-select-symbolic";
+            group: blue;
+
+            styles [
+              "accent-swatch",
+              "teal",
+            ]
+          }
+
+          ToggleButton green {
+            tooltip-text: "Green";
+            icon-name: "object-select-symbolic";
+            group: blue;
+
+            styles [
+              "accent-swatch",
+              "green",
+            ]
+          }
+
+          ToggleButton yellow {
+            tooltip-text: "Yellow";
+            icon-name: "object-select-symbolic";
+            group: blue;
+
+            styles [
+              "accent-swatch",
+              "yellow",
+            ]
+          }
+
+          ToggleButton orange {
+            tooltip-text: "Orange";
+            icon-name: "object-select-symbolic";
+            group: blue;
+
+            styles [
+              "accent-swatch",
+              "orange",
+            ]
+          }
+
+          ToggleButton red {
+            tooltip-text: "Red";
+            icon-name: "object-select-symbolic";
+            group: blue;
+
+            styles [
+              "accent-swatch",
+              "red",
+            ]
+          }
+
+          ToggleButton pink {
+            tooltip-text: "Pink";
+            icon-name: "object-select-symbolic";
+            group: blue;
+
+            styles [
+              "accent-swatch",
+              "pink",
+            ]
+          }
+
+          ToggleButton purple {
+            tooltip-text: "Purple";
+            icon-name: "object-select-symbolic";
+            group: blue;
+
+            styles [
+              "accent-swatch",
+              "purple",
+            ]
+          }
+
+          ToggleButton slate {
+            tooltip-text: "Slate";
+            icon-name: "object-select-symbolic";
+            group: blue;
+
+            styles [
+              "accent-swatch",
+              "slate",
+            ]
+          }
+        }
+      };
+    }
+  }
+
+  Adw.PreferencesGroup background_group {
+    title: "Background";
+
+    Adw.ActionRow picture_row {
+      title: "Picture";
+      use-markup: false;
+      activatable-widget: choose_picture;
+
+      // A picture is as large as it is unless held smaller.
+      [prefix]
+      Adw.Clamp {
+        orientation: vertical;
+        maximum-size: 40;
+        tightening-threshold: 40;
+        valign: center;
+
+        Adw.Clamp {
+          maximum-size: 64;
+          tightening-threshold: 64;
+
+          Picture picture {
+            content-fit: cover;
+            width-request: 64;
+            height-request: 40;
+            overflow: hidden;
+
+            styles [
+              "wallpaper-thumbnail",
+            ]
+          }
+        }
+      }
+
+      [suffix]
+      Button remove_picture {
+        icon-name: "user-trash-symbolic";
+        tooltip-text: "Remove Picture";
+        valign: center;
+
+        styles [
+          "flat",
+        ]
+      }
+
+      [suffix]
+      Button choose_picture {
+        label: "Choose…";
+        valign: center;
+      }
+    }
+
+    Adw.ComboRow picture_position {
+      title: "Picture Position";
+
+      model: StringList {
+        strings [
+          "Zoom",
+          "Centered",
+          "Scaled",
+          "Stretched",
+          "Tiled",
+          "Spanned",
+        ]
+      };
+    }
+
+    Adw.ActionRow {
+      title: "Color";
+      activatable-widget: background_color;
+
+      [suffix]
+      ColorDialogButton background_color {
+        valign: center;
+
+        dialog: ColorDialog {
+          with-alpha: false;
+        };
+      }
+    }
+  }
+
+  Adw.PreferencesGroup windows_group {
+    title: "Windows";
+
+    Adw.ComboRow button_set {
+      title: "Titlebar Buttons";
+
+      model: StringList {
+        strings [
+          "Close Only",
+          "Minimize and Close",
+          "Minimize, Maximize and Close",
+        ]
+      };
+    }
+
+    Adw.ComboRow button_side {
+      title: "Button Placement";
+
+      model: StringList {
+        strings [
+          "Right",
+          "Left",
+        ]
+      };
+    }
+
+    Adw.ActionRow {
+      title: "Titlebar Font";
+      activatable-widget: title_font;
+
+      [suffix]
+      FontDialogButton title_font {
+        valign: center;
+
+        dialog: FontDialog {};
+      }
+    }
+  }
+
+  Adw.PreferencesGroup motion_group {
+    Adw.SwitchRow animations {
+      title: "Animations";
+      subtitle: "Windows open, close and change size with short animations";
+    }
+
+    Adw.ComboRow animation_speed {
+      title: "Animation Speed";
+
+      model: StringList {
+        strings [
+          "Slow",
+          "Normal",
+          "Fast",
+          "Very Fast",
+        ]
+      };
+    }
+
+    Adw.ComboRow minimize_effect {
+      title: "Minimize Effect";
+
+      model: StringList {
+        strings [
+          "Scale",
+          "Magic Lamp",
+        ]
+      };
+    }
+  }
+
+  Adw.PreferencesGroup shell_group {
+    title: "Shell";
+
+    Adw.SwitchRow glass {
+      title: "Glass";
+      subtitle: "What is behind the dock, the menus and the top bar's islands shows through them";
+    }
+  }
+}

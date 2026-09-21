@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.meridian.dock" path="/org/meridian/dock/">
+    <key name="favorite-apps" type="as">
+      <default>['org.meridian.Settings.desktop']</default>
+      <summary>Apps pinned to the dock</summary>
+      <description>Desktop file ids, in the order the dock shows them.</description>
+    </key>
+    <key name="visibility" type="s">
+      <choices>
+        <choice value="always"/>
+        <choice value="dodge"/>
+        <choice value="autohide"/>
+      </choices>
+      <default>'always'</default>
+      <summary>When the dock is shown</summary>
+      <description>"always" keeps it shown and windows clear of it; "autohide" hides it until the pointer reaches the bottom edge; "dodge" does so only while the window in use covers it.</description>
+    </key>
+    <key name="icon-size" type="i">
+      <range min="16" max="128"/>
+      <default>48</default>
+      <summary>Size of the dock's icons, in pixels</summary>
+    </key>
+    <key name="all-displays" type="b">
+      <default>false</default>
+      <summary>Whether every display has a dock</summary>
+      <description>Otherwise the dock is on the display chosen for panels.</description>
+    </key>
+    <key name="show-launcher" type="b">
+      <default>true</default>
+      <summary>Whether Show Apps is among the dock's applets</summary>
+    </key>
+    <key name="launcher-icon" type="s">
+      <default>'view-app-grid-symbolic'</default>
+      <summary>How Show Apps looks in the dock</summary>
+      <description>The name of an icon from the icon theme, or the URI of an image.</description>
+    </key>
+    <key name="launcher-recent" type="as">
+      <default>[]</default>
+      <summary>The apps started last from Show Apps</summary>
+      <description>Desktop file ids, the last one first.</description>
+    </key>
+    <key name="show-downloads" type="b">
+      <default>true</default>
+      <summary>Whether the Downloads folder is among the dock's applets</summary>
+    </key>
+    <key name="folders" type="as">
+      <default>[]</default>
+      <summary>Folders among the dock's applets</summary>
+      <description>URIs, in the order the dock shows them, each opening to what is newest in it.</description>
+    </key>
+    <key name="show-trash" type="b">
+      <default>true</default>
+      <summary>Whether the Trash is at the end of the dock</summary>
+    </key>
+    <key name="magnification" type="b">
+      <default>true</default>
+      <summary>Whether icons grow under the pointer</summary>
+    </key>
+    <key name="magnification-scale" type="d">
+      <range min="1.25" max="2.5"/>
+      <default>1.75</default>
+      <summary>How much an icon under the pointer grows</summary>
+      <description>As a multiple of its size at rest; icons are never drawn larger than 128 pixels.</description>
+    </key>
+  </schema>
+</schemalist>

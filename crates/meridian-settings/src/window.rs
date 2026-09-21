@@ -1,0 +1,101 @@
+//! A sidebar of pages beside the one that is open; on a narrow window the
+//! sidebar and the page take turns.
+
+use adw::prelude::*;
+
+use crate::{
+    appearance, displays, dock, keyboard, mouse, multitasking, rows::builder, rows::object,
+    screen_lock, shortcuts, sound, topbar,
+};
+
+struct Page {
+    name: &'static str,
+    title: &'static str,
+    icon: &'static str,
+    build: fn() -> gtk::Widget,
+}
+
+const fn page(
+    name: &'static str,
+    title: &'static str,
+    icon: &'static str,
+    build: fn() -> gtk::Widget,
+) -> Page {
+    Page {
+        name,
+        title,
+        icon,
+        build,
+    }
+}
+
+const PAGES: [Page; 10] = [
+    page(
+        "appearance",
+        "Appearance",
+        "preferences-desktop-appearance-symbolic",
+        appearance::page,
+    ),
+    page(
+        "displays",
+        "Displays",
+        "video-display-symbolic",
+        displays::page,
+    ),
+    page("sound", "Sound", "audio-speakers-symbolic", sound::page),
+    page("panel", "Panel", "go-top-symbolic", topbar::page),
+    page("dock", "Dock", "user-bookmarks-symbolic", dock::page),
+    page(
+        "keyboard",
+        "Keyboard",
+        "input-keyboard-symbolic",
+        keyboard::page,
+    ),
+    page(
+        "shortcuts",
+        "Keyboard Shortcuts",
+        "preferences-desktop-keyboard-shortcuts-symbolic",
+        shortcuts::page,
+    ),
+    page(
+        "mouse",
+        "Mouse & Touchpad",
+        "input-mouse-symbolic",
+        mouse::page,
+    ),
+    page(
+        "multitasking",
+        "Multitasking",
+        "preferences-desktop-multitasking-symbolic",
+        multitasking::page,
+    ),
+    page(
+        "screen-lock",
+        "Screen Lock",
+        "system-lock-screen-symbolic",
+        screen_lock::page,
+    ),
+];
+
+pub fn new(application: &adw::Application) -> adw::ApplicationWindow {
+    let builder = builder("window");
+    let window: adw::ApplicationWindow = object(&builder, "window");
+    let split_view: adw::NavigationSplitView = object(&builder, "split_view");
+    let content: adw::NavigationPage = object(&builder, "content_page");
+    let pages: adw::ViewStack = object(&builder, "pages");
+    window.set_application(Some(application));
+
+    for page in PAGES {
+        pages.add_titled_with_icon(&(page.build)(), Some(page.name), page.title, page.icon);
+    }
+    let show_title = move |pages: &adw::ViewStack| {
+        if let Some(child) = pages.visible_child() {
+            content.set_title(&pages.page(&child).title().unwrap_or_default());
+        }
+    };
+    show_title(&pages);
+    pages.connect_visible_child_notify(show_title);
+    object::<adw::ViewSwitcherSidebar>(&builder, "sidebar")
+        .connect_activated(move |_| split_view.set_show_content(true));
+    window
+}

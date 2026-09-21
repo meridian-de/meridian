@@ -1,0 +1,42 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup bar_group {
+    title: "Panel";
+
+    Adw.ComboRow style {
+      title: "Style";
+
+      model: StringList {
+        strings [
+          "Black",
+          "Follow Light or Dark Style",
+          "Floating",
+        ]
+      };
+    }
+
+    Adw.SwitchRow workspaces {
+      title: "Show Workspaces";
+      subtitle: "A dot for each workspace, which switches to it";
+    }
+
+    Adw.SwitchRow window_icon {
+      title: "Show the Focused Window's Icon";
+    }
+
+    Adw.ComboRow window_label {
+      title: "Name the Focused Window By";
+
+      model: StringList {
+        strings [
+          "Its Title",
+          "Its App",
+          "Nothing",
+        ]
+      };
+    }
+  }
+
+}
