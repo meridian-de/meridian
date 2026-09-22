@@ -1,0 +1,346 @@
+//! Settings, questions and screenshots.
+
+mod support;
+
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
+
+use gio::{DBusSignalFlags, prelude::*};
+use glib::{Variant, variant::ObjectPath};
+use meridian_testing::{PATIENCE, Session, Window, wait_until};
+use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
+
+const APPEARANCE: &str = "org.freedesktop.appearance";
+
+mod settings {
+    use super::*;
+
+    #[test]
+    fn the_appearance_namespace_has_every_key() {
+        let portal = Portal::start();
+        let namespaces = portal.read_all(&[APPEARANCE]);
+        let appearance = &namespaces[APPEARANCE];
+        for key in ["color-scheme", "contrast", "reduced-motion"] {
+            assert_eq!(appearance[key].get::<u32>(), Some(0), "{key}");
+        }
+        let (red, green, blue) = appearance["accent-color"]
+            .get::<(f64, f64, f64)>()
+            .expect("a colour");
+        assert!(
+            blue > red && blue > green,
+            "blue by default, not {red} {green} {blue}"
+        );
+        assert_eq!(namespaces.len(), 1);
+    }
+
+    #[test]
+    fn a_preference_follows_the_settings() {
+        let portal = Portal::start();
+        portal.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+        wait_until("the scheme read as dark", || {
+            portal
+                .read_one(APPEARANCE, "color-scheme")
+                .is_ok_and(|value| value.get::<u32>() == Some(1))
+        });
+        portal.set("org.gnome.desktop.interface", "accent-color", "red");
+        wait_until("the accent read as red", || {
+            portal
+                .read_one(APPEARANCE, "accent-color")
+                .ok()
+                .and_then(|value| value.get::<(f64, f64, f64)>())
+                .is_some_and(|(red, green, blue)| red > green && red > blue)
+        });
+    }
+
+    #[test]
+    fn an_unknown_key_is_an_error() {
+        let portal = Portal::start();
+        assert!(portal.read_one(APPEARANCE, "nonsense").is_err());
+        assert!(portal.read_one("org.example.nothing", "nonsense").is_err());
+    }
+
+    #[test]
+    fn schemas_are_read_under_their_own_names() {
+        let portal = Portal::start();
+        let theme = portal
+            .read_one("org.gnome.desktop.interface", "cursor-blink")
+            .expect("a key of the schema");
+        assert_eq!(theme.get::<bool>(), Some(false));
+    }
+
+    #[test]
+    fn the_window_buttons_are_read_as_set() {
+        let portal = Portal::start();
+        let layout = "appmenu:minimize,maximize,close";
+        portal.set("org.gnome.desktop.wm.preferences", "button-layout", layout);
+        wait_until("the buttons read as set", || {
+            portal
+                .read_one("org.gnome.desktop.wm.preferences", "button-layout")
+                .is_ok_and(|value| value.str() == Some(layout))
+        });
+    }
+
+    #[test]
+    fn a_trailing_star_reads_a_whole_subtree() {
+        let portal = Portal::start();
+        let namespaces = portal.read_all(&["org.gnome.desktop.*"]);
+        assert!(namespaces["org.gnome.desktop.interface"].contains_key("gtk-theme"));
+        assert!(!namespaces.contains_key(APPEARANCE));
+        let everything = portal.read_all(&[]);
+        assert!(everything.contains_key(APPEARANCE));
+        assert!(everything.contains_key("org.gnome.desktop.interface"));
+    }
+
+    #[test]
+    fn a_change_is_signalled_under_both_names() {
+        let portal = Portal::start();
+        let context = glib::MainContext::new();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let hearing = Rc::clone(&heard);
+        let _subscription = context
+            .with_thread_default(|| {
+                portal.connection.subscribe_to_signal(
+                    Some(BACKEND),
+                    Some("org.freedesktop.impl.portal.Settings"),
+                    Some("SettingChanged"),
+                    Some(OBJECT),
+                    None,
+                    DBusSignalFlags::NONE,
+                    move |signal| {
+                        if let Some(change) = signal.parameters.get::<(String, String, Variant)>() {
+                            hearing.borrow_mut().push(change);
+                        }
+                    },
+                )
+            })
+            .expect("the context taken");
+        // The match rule reaches the bus before the change does.
+        portal.version("Settings");
+        portal.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+        let heard_as = |namespace: &str, key: &str, value: &Variant| {
+            heard
+                .borrow()
+                .iter()
+                .any(|(n, k, v)| n == namespace && k == key && v == value)
+        };
+        wait_until("the change under both names", || {
+            while context.iteration(false) {}
+            heard_as(APPEARANCE, "color-scheme", &1u32.to_variant())
+                && heard_as(
+                    "org.gnome.desktop.interface",
+                    "color-scheme",
+                    &"prefer-dark".to_variant(),
+                )
+        });
+    }
+
+    #[test]
+    fn it_says_which_version_it_implements() {
+        assert_eq!(Portal::start().version("Settings"), 1);
+    }
+
+    #[test]
+    fn settings_are_read_without_a_display() {
+        let portal = Portal::launch(Session::start(), |session, mut command| {
+            // Unset, it would be wayland-0, which the session's is.
+            command.env("WAYLAND_DISPLAY", "nowhere");
+            session.program(command)
+        });
+        assert!(portal.read_one(APPEARANCE, "color-scheme").is_ok());
+        let asked = portal.call(
+            "Access",
+            "AccessDialog",
+            dialog(1, "Camera", &HashMap::new()),
+        );
+        let refusal = asked
+            .recv_timeout(PATIENCE)
+            .expect("an answer")
+            .expect_err("nothing asked");
+        assert!(refusal.to_string().contains("no display"), "{refusal}");
+    }
+}
+
+mod access {
+    use super::*;
+
+    #[test]
+    fn escape_denies() {
+        let portal = Portal::start();
+        let asked = portal.call(
+            "Access",
+            "AccessDialog",
+            dialog(1, "Microphone", &HashMap::new()),
+        );
+        portal.answer("Microphone", &["Escape"]);
+        assert_eq!(response(&asked).0, 1);
+        wait_until("the dialog gone", || portal.dialogs("Microphone") == 0);
+    }
+
+    #[test]
+    fn granting_hands_back_the_choices() {
+        let portal = Portal::start();
+        let choices = vec![(
+            "quality",
+            "Quality",
+            vec![("low", "Low"), ("high", "High")],
+            "high",
+        )];
+        let options = HashMap::from([
+            ("grant_label", "Allow".to_variant()),
+            ("choices", choices.to_variant()),
+        ]);
+        let asked = portal.call("Access", "AccessDialog", dialog(2, "Camera", &options));
+        portal.answer("Camera", &["Tab", "space"]);
+        let (code, results) = response(&asked);
+        assert_eq!(code, 0);
+        assert_eq!(
+            results["choices"].get::<Vec<(String, String)>>(),
+            Some(vec![("quality".to_owned(), "high".to_owned())])
+        );
+    }
+
+    #[test]
+    fn the_frontend_can_take_the_question_back() {
+        let portal = Portal::start();
+        let asked = portal.call(
+            "Access",
+            "AccessDialog",
+            dialog(3, "Location", &HashMap::new()),
+        );
+        portal.session.compositor().wait_window("Location");
+        portal
+            .call_at(
+                &format!("{OBJECT}/request/test/3"),
+                "Request",
+                "Close",
+                None,
+            )
+            .recv_timeout(PATIENCE)
+            .expect("an answer")
+            .expect("the request closed");
+        assert_eq!(response(&asked).0, 2);
+        wait_until("the dialog gone", || portal.dialogs("Location") == 0);
+    }
+}
+
+mod screenshot {
+    use super::*;
+
+    const BACKDROP: u32 = 0xd0d0d0;
+    const WINDOW: u32 = 0x3070b0;
+
+    fn screenshot(
+        portal: &Portal,
+        number: u32,
+        options: &HashMap<&str, Variant>,
+    ) -> mpsc::Receiver<Result<Variant, glib::Error>> {
+        portal.call(
+            "Screenshot",
+            "Screenshot",
+            Variant::tuple_from_iter([
+                ObjectPath::try_from(format!("{OBJECT}/request/test/{number}"))
+                    .unwrap()
+                    .to_variant(),
+                "org.example.App".to_variant(),
+                "".to_variant(),
+                options.to_variant(),
+            ]),
+        )
+    }
+
+    #[test]
+    fn asking_first_then_taking_the_picture() {
+        let portal = Portal::start();
+        let asked = screenshot(&portal, 1, &HashMap::from([("modal", true.to_variant())]));
+        portal.answer("Screenshot", &["Tab", "space"]);
+        let (code, results) = response(&asked);
+        assert_eq!(code, 0);
+        let uri: String = results["uri"].get().expect("a uri");
+        assert!(uri.starts_with("file://"), "{uri}");
+        let picture = Png::read(&uri);
+        assert_eq!((picture.width, picture.height), (960, 640));
+        assert!(
+            close_to(picture.pixel(5, 5), BACKDROP),
+            "{:?}",
+            picture.pixel(5, 5)
+        );
+        // The question is not in the picture.
+        assert!(
+            close_to(picture.pixel(480, 320), BACKDROP),
+            "{:?}",
+            picture.pixel(480, 320)
+        );
+    }
+
+    #[test]
+    fn declining_takes_nothing() {
+        let portal = Portal::start();
+        let asked = screenshot(&portal, 2, &HashMap::new());
+        portal.answer("Screenshot", &["Escape"]);
+        let (code, results) = response(&asked);
+        assert_eq!(code, 1);
+        assert!(!results.contains_key("uri"));
+    }
+
+    #[test]
+    fn a_settled_permission_skips_the_question_and_shows_the_windows() {
+        let portal = Portal::start();
+        let _window = Window::open(portal.session.compositor(), "blue");
+        let window = portal.session.compositor().wait_window("blue");
+        portal.session.compositor().settle();
+        let asked = screenshot(
+            &portal,
+            3,
+            &HashMap::from([("permission_store_checked", true.to_variant())]),
+        );
+        let (code, results) = response(&asked);
+        assert_eq!(code, 0);
+        let picture = Png::read(&results["uri"].get::<String>().expect("a uri"));
+        let center = (
+            u32::try_from(window.x + window.width / 2).unwrap(),
+            u32::try_from(window.y + window.height / 2).unwrap(),
+        );
+        assert!(
+            close_to(picture.pixel(center.0, center.1), WINDOW),
+            "{:?}",
+            picture.pixel(center.0, center.1)
+        );
+    }
+
+    #[test]
+    fn a_colour_is_picked_from_the_screen() {
+        let portal = Portal::start();
+        let _window = Window::open(portal.session.compositor(), "blue");
+        let window = portal.session.compositor().wait_window("blue");
+        portal.session.compositor().settle();
+        let asked = portal.call(
+            "Screenshot",
+            "PickColor",
+            Variant::tuple_from_iter([
+                ObjectPath::try_from(format!("{OBJECT}/request/test/4"))
+                    .unwrap()
+                    .to_variant(),
+                "org.example.App".to_variant(),
+                "".to_variant(),
+                HashMap::<&str, Variant>::new().to_variant(),
+            ]),
+        );
+        let compositor = portal.session.compositor();
+        compositor.wait_window("Pick a Colour");
+        compositor.settle();
+        compositor.click(window.x + window.width / 2, window.y + window.height / 2);
+        let (code, results) = response(&asked);
+        assert_eq!(code, 0);
+        let (red, green, blue) = results["color"].get::<(f64, f64, f64)>().expect("a colour");
+        let channel = |value: f64| (value * 255.0).round() as u8;
+        assert!(
+            close_to([channel(red), channel(green), channel(blue)], WINDOW),
+            "{red} {green} {blue}"
+        );
+        wait_until("the picker gone", || portal.dialogs("Pick a Colour") == 0);
+    }
+
+    #[test]
+    fn it_says_which_version_it_implements() {
+        assert_eq!(Portal::start().version("Screenshot"), 2);
+    }
+}

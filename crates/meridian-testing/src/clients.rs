@@ -51,6 +51,8 @@ use crate::{Compositor, wait_until};
 /// A window's size, where the compositor leaves it to the window.
 const WINDOW_SIZE: (i32, i32) = (320, 240);
 
+type Area = (i32, i32, i32, i32);
+
 struct Running {
     connection: Connection,
     stream: UnixStream,
@@ -97,20 +99,36 @@ where
     (connection, stream, globals, queue)
 }
 
-fn solid<D>(
+fn solid<D>(shm: &WlShm, size: (i32, i32), color: u32, handle: &QueueHandle<D>) -> WlBuffer
+where
+    D: Dispatch<WlShmPool, ()> + Dispatch<WlBuffer, ()> + 'static,
+{
+    painted(shm, size, color, None, handle)
+}
+
+fn painted<D>(
     shm: &WlShm,
     (width, height): (i32, i32),
     color: u32,
+    patch: Option<(Area, u32)>,
     handle: &QueueHandle<D>,
 ) -> WlBuffer
 where
     D: Dispatch<WlShmPool, ()> + Dispatch<WlBuffer, ()> + 'static,
 {
     let stride = width * 4;
-    let pixel = (0xFF00_0000 | color).to_le_bytes();
+    let pixel = |color: u32| (0xFF00_0000 | color).to_le_bytes();
+    let mut pixels = pixel(color).repeat((width * height).unsigned_abs() as usize);
+    if let Some(((x, y, patch_width, patch_height), color)) = patch {
+        for row in y.max(0)..(y + patch_height).min(height) {
+            for column in x.max(0)..(x + patch_width).min(width) {
+                let start = (row * stride + column * 4).unsigned_abs() as usize;
+                pixels[start..start + 4].copy_from_slice(&pixel(color));
+            }
+        }
+    }
     let mut file = tempfile::tempfile().expect("a file for shared memory");
-    file.write_all(&pixel.repeat((width * height).unsigned_abs() as usize))
-        .expect("the pixels written");
+    file.write_all(&pixels).expect("the pixels written");
     let pool = shm.create_pool(file.as_fd(), stride * height, handle, ());
     let buffer = pool.create_buffer(
         0,
@@ -129,6 +147,8 @@ where
 /// keyboard, and keeps the session from going idle when asked.
 pub struct Window {
     keys: Arc<Mutex<Vec<u32>>>,
+    canvas: Arc<Mutex<Canvas>>,
+    shm: WlShm,
     surface: WlSurface,
     inhibit: ZwpIdleInhibitManagerV1,
     inhibitor: Mutex<Option<ZwpIdleInhibitorV1>>,
@@ -174,10 +194,14 @@ impl Window {
             .bind(&handle, 1..=1, ())
             .expect("zwp_idle_inhibit_manager_v1");
         let keys = Arc::default();
+        let canvas = Arc::new(Mutex::new(Canvas {
+            size: WINDOW_SIZE,
+            color: 0x3070B0,
+        }));
         let client = WindowClient {
             surface: surface.clone(),
-            shm,
-            size: WINDOW_SIZE,
+            shm: shm.clone(),
+            canvas: Arc::clone(&canvas),
             keys: Arc::clone(&keys),
             _wm_base: wm_base,
             _xdg_surface: xdg_surface,
@@ -189,6 +213,8 @@ impl Window {
         compositor.wait_window(title);
         Self {
             keys,
+            canvas,
+            shm,
             surface,
             inhibit,
             inhibitor: Mutex::default(),
@@ -210,6 +236,38 @@ impl Window {
         });
     }
 
+    /// Paints it all in `color`, 0xRRGGBB.
+    pub fn paint(&self, color: u32) {
+        let mut canvas = self.canvas.lock().expect("the canvas");
+        canvas.color = color;
+        let (width, height) = canvas.size;
+        self.show(
+            &solid(&self.shm, canvas.size, color, &self.handle),
+            (0, 0, width, height),
+        );
+    }
+
+    /// Paints `area` of it, x, y, width and height, in `color`, saying that
+    /// nothing else changed. The rest keeps the color it was painted in.
+    pub fn paint_area(&self, area: Area, color: u32) {
+        let canvas = self.canvas.lock().expect("the canvas");
+        let buffer = painted(
+            &self.shm,
+            canvas.size,
+            canvas.color,
+            Some((area, color)),
+            &self.handle,
+        );
+        self.show(&buffer, area);
+    }
+
+    fn show(&self, buffer: &WlBuffer, (x, y, width, height): Area) {
+        self.surface.attach(Some(buffer), 0, 0);
+        self.surface.damage_buffer(x, y, width, height);
+        self.surface.commit();
+        self.running.flush();
+    }
+
     /// Whether it keeps the session from going idle while it is shown.
     pub fn inhibit_idle(&self, inhibit: bool) {
         let mut inhibitor = self.inhibitor.lock().expect("the inhibitor");
@@ -226,10 +284,15 @@ impl Window {
     }
 }
 
+struct Canvas {
+    size: (i32, i32),
+    color: u32,
+}
+
 struct WindowClient {
     surface: WlSurface,
     shm: WlShm,
-    size: (i32, i32),
+    canvas: Arc<Mutex<Canvas>>,
     keys: Arc<Mutex<Vec<u32>>>,
     _wm_base: XdgWmBase,
     _xdg_surface: XdgSurface,
@@ -263,11 +326,12 @@ impl Dispatch<XdgSurface, ()> for WindowClient {
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
             xdg_surface.ack_configure(serial);
-            let buffer = solid(&client.shm, client.size, 0x3070B0, handle);
+            let canvas = client.canvas.lock().expect("the canvas");
+            let buffer = solid(&client.shm, canvas.size, canvas.color, handle);
             client.surface.attach(Some(&buffer), 0, 0);
             client
                 .surface
-                .damage_buffer(0, 0, client.size.0, client.size.1);
+                .damage_buffer(0, 0, canvas.size.0, canvas.size.1);
             client.surface.commit();
         }
     }
@@ -283,7 +347,7 @@ impl Dispatch<XdgToplevel, ()> for WindowClient {
         _: &QueueHandle<Self>,
     ) {
         if let xdg_toplevel::Event::Configure { width, height, .. } = event {
-            client.size = if width > 0 && height > 0 {
+            client.canvas.lock().expect("the canvas").size = if width > 0 && height > 0 {
                 (width, height)
             } else {
                 WINDOW_SIZE

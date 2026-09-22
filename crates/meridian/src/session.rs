@@ -15,6 +15,8 @@ const EXPORTED: [&str; 5] = [
     "MERIDIAN_SOCKET",
 ];
 
+const TARGET: &str = "meridian-session.target";
+
 /// The session's names, as the environment of everything it runs and of
 /// what D-Bus and systemd start.
 #[derive(Debug)]
@@ -57,8 +59,8 @@ impl DesktopSession {
         session
     }
 
-    /// Takes the session's names back from systemd, whose services outlive
-    /// it.
+    /// Ends the graphical session for systemd, and takes the session's names
+    /// back from it, whose services outlive the session.
     pub fn end(&self) {
         let Some(bus) = session_bus() else {
             return;
@@ -68,6 +70,7 @@ impl DesktopSession {
             .iter()
             .map(|(name, _)| name.as_str())
             .collect();
+        call(&bus, SYSTEMD, "StopUnit", &(TARGET, "replace").to_variant());
         call(&bus, SYSTEMD, "UnsetEnvironment", &(names,).to_variant());
     }
 }
@@ -241,6 +244,14 @@ fn export(exported: &[(String, String)]) {
         SYSTEMD,
         "SetEnvironment",
         &(assignments,).to_variant(),
+    );
+    // Only once systemd has the names, for the services it starts with the
+    // session to find it.
+    call(
+        &bus,
+        SYSTEMD,
+        "StartUnit",
+        &(TARGET, "replace").to_variant(),
     );
 }
 

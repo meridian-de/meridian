@@ -269,6 +269,10 @@ fn what_the_bus_starts_finds_the_session() {
 const SYSTEMD: &str = r#"<node><interface name="org.freedesktop.systemd1.Manager">
 <method name="SetEnvironment"><arg type="as" direction="in"/></method>
 <method name="UnsetEnvironment"><arg type="as" direction="in"/></method>
+<method name="StartUnit"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="o" direction="out"/></method>
+<method name="StopUnit"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="o" direction="out"/></method>
 </interface></node>"#;
 
 fn fake_systemd(address: &str) -> mpsc::Receiver<String> {
@@ -293,6 +297,15 @@ fn fake_systemd(address: &str) -> mpsc::Receiver<String> {
                 let calls = told.clone();
                 bus.register_object("/org/freedesktop/systemd1", &interface)
                     .method_call(move |_, _, _, _, method, arguments, invocation| {
+                        if let Some((unit, mode)) = arguments.get::<(String, String)>() {
+                            let _ = calls.send(format!("{method} {unit} {mode}"));
+                            let job = glib::variant::ObjectPath::try_from(
+                                "/org/freedesktop/systemd1/job/1",
+                            )
+                            .unwrap();
+                            invocation.return_value(Some(&(job,).to_variant()));
+                            return;
+                        }
                         let (names,): (Vec<String>,) = arguments.get().unwrap_or_default();
                         let _ = calls.send(format!("{method} {}", names.join(" ")));
                         invocation.return_value(None);
@@ -321,7 +334,7 @@ fn fake_systemd(address: &str) -> mpsc::Receiver<String> {
 }
 
 #[test]
-fn systemd_is_told_of_the_session_and_forgets_it_after() {
+fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
     let (tx, rx) = mpsc::channel();
     let mut desktop = Desktop::start(&[], |_, bus| {
         tx.send(fake_systemd(&bus.address)).unwrap();
@@ -336,7 +349,15 @@ fn systemd_is_told_of_the_session_and_forgets_it_after() {
         )),
         "{set}"
     );
+    assert_eq!(
+        heard.recv_timeout(WAIT).expect("StartUnit"),
+        "StartUnit meridian-session.target replace"
+    );
     desktop.quit();
+    assert_eq!(
+        heard.recv_timeout(WAIT).expect("StopUnit"),
+        "StopUnit meridian-session.target replace"
+    );
     assert_eq!(
         heard.recv_timeout(WAIT).expect("UnsetEnvironment"),
         "UnsetEnvironment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \

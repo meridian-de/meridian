@@ -1,0 +1,223 @@
+//! org.freedesktop.impl.portal.Session: the screen casts and remote
+//! desktops that outlive the call that started them, each at a path the
+//! frontend chose.
+
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::{Rc, Weak},
+};
+
+use gio::DBusConnection;
+use glib::prelude::*;
+
+use crate::{
+    LOG_DOMAIN,
+    portal::{self, Registration},
+    stream::Stream,
+};
+
+const NAME: &str = "org.freedesktop.impl.portal.Session";
+const INTERFACE: &str = r#"<node>
+  <interface name="org.freedesktop.impl.portal.Session">
+    <method name="Close"/>
+    <signal name="Closed"/>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>"#;
+
+pub const SOURCE_MONITOR: u32 = 1;
+pub const SOURCE_WINDOW: u32 = 2;
+pub const CURSOR_HIDDEN: u32 = 1;
+pub const CURSOR_EMBEDDED: u32 = 2;
+pub const CURSOR_METADATA: u32 = 4;
+pub const PERSIST_NONE: u32 = 0;
+pub const PERSIST_UNTIL_REVOKED: u32 = 2;
+
+/// Something that can be recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub kind: u32,
+    /// A connector for a monitor, an identifier for a window.
+    pub key: String,
+    pub title: String,
+    /// A monitor's connector, or the app a window belongs to.
+    pub subtitle: String,
+    /// Where a monitor sits in the layout: x, y, width and height.
+    pub area: Option<(i32, i32, i32, i32)>,
+}
+
+/// A source being recorded for the session.
+pub struct Shared {
+    pub target: Target,
+    pub stream: Stream,
+    /// Pairs the stream with its region of a remote desktop session's
+    /// input.
+    pub mapping_id: String,
+}
+
+/// What the app asked of the session before starting it.
+pub struct Selection {
+    pub types: u32,
+    pub multiple: bool,
+    pub cursor_mode: u32,
+    pub sources_selected: bool,
+    /// How long the app asked to keep the choice for, and what it was, if
+    /// it has been made before.
+    pub persist_mode: u32,
+    pub restore: Vec<Target>,
+}
+
+impl Default for Selection {
+    fn default() -> Self {
+        Self {
+            types: SOURCE_MONITOR,
+            multiple: false,
+            cursor_mode: CURSOR_HIDDEN,
+            sources_selected: false,
+            persist_mode: PERSIST_NONE,
+            restore: Vec::new(),
+        }
+    }
+}
+
+pub struct Started {
+    pub shared: Vec<Shared>,
+    watch: Option<glib::JoinHandle<()>>,
+}
+
+impl Started {
+    pub fn new(shared: Vec<Shared>) -> Self {
+        Self {
+            shared,
+            watch: None,
+        }
+    }
+}
+
+pub struct Session {
+    pub path: String,
+    /// Controls input as well, and only casts if sources were selected.
+    pub remote: bool,
+    pub selection: RefCell<Selection>,
+    /// A Start is being answered.
+    pub starting: std::cell::Cell<bool>,
+    pub started: RefCell<Option<Started>>,
+    _registration: Registration,
+}
+
+impl Session {
+    /// Waiting for what to record or control, neither started nor
+    /// starting.
+    pub fn waiting(&self) -> bool {
+        !self.starting.get() && self.started.borrow().is_none()
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(watch) = self
+            .started
+            .get_mut()
+            .as_mut()
+            .and_then(|started| started.watch.take())
+        {
+            watch.abort();
+        }
+    }
+}
+
+/// Every session there is, by path.
+pub struct Sessions {
+    connection: DBusConnection,
+    held: RefCell<HashMap<String, Rc<Session>>>,
+    weak: Weak<Sessions>,
+}
+
+impl Sessions {
+    pub fn new(connection: &DBusConnection) -> Rc<Self> {
+        Rc::new_cyclic(|weak| Self {
+            connection: connection.clone(),
+            held: RefCell::default(),
+            weak: weak.clone(),
+        })
+    }
+
+    pub fn find(&self, path: &str) -> Option<Rc<Session>> {
+        self.held.borrow().get(path).cloned()
+    }
+
+    /// Puts a session up at `path`.
+    pub fn create(&self, path: &str, remote: bool) -> Result<(), glib::Error> {
+        if self.held.borrow().contains_key(path) {
+            return Err(glib::Error::new(
+                gio::DBusError::InvalidArgs,
+                &format!("there is already a session at {path}"),
+            ));
+        }
+        let weak = self.weak.clone();
+        let id = self
+            .connection
+            .register_object(path, &portal::interface(INTERFACE, NAME))
+            .method_call(move |_, _, path, _, method, _, invocation| {
+                if method != "Close" {
+                    invocation.return_gerror(portal::unknown_method(method));
+                    return;
+                }
+                invocation.return_value(None);
+                if let Some(sessions) = weak.upgrade() {
+                    sessions.close(path, false);
+                }
+            })
+            .property(|_, _, _, _, _| 1u32.to_variant())
+            .build()?;
+        self.held.borrow_mut().insert(
+            path.to_owned(),
+            Rc::new(Session {
+                path: path.to_owned(),
+                remote,
+                selection: RefCell::default(),
+                starting: std::cell::Cell::new(false),
+                started: RefCell::default(),
+                _registration: Registration::new(&self.connection, id),
+            }),
+        );
+        Ok(())
+    }
+
+    /// Ends the session; pass `announce = true` when initiated by this
+    /// backend so the frontend is notified.
+    pub fn close(&self, path: &str, announce: bool) {
+        let Some(session) = self.held.borrow_mut().remove(path) else {
+            return;
+        };
+        if announce
+            && let Err(error) = self
+                .connection
+                .emit_signal(None, path, NAME, "Closed", None)
+        {
+            glib::g_warning!(LOG_DOMAIN, "cannot say {path} is closed: {error}");
+        }
+        drop(session);
+    }
+
+    /// Keeps what the session was started with, and closes it once any of
+    /// its streams ends.
+    pub fn start(&self, session: &Session, mut started: Started) {
+        let ends: Vec<_> = started
+            .shared
+            .iter()
+            .map(|shared| Box::pin(shared.stream.ended_signal()))
+            .collect();
+        if !ends.is_empty() {
+            let (weak, path) = (self.weak.clone(), session.path.clone());
+            started.watch = Some(glib::spawn_future_local(async move {
+                futures_util::future::select_all(ends).await;
+                if let Some(sessions) = weak.upgrade() {
+                    sessions.close(&path, true);
+                }
+            }));
+        }
+        session.started.replace(Some(started));
+    }
+}

@@ -6,6 +6,7 @@ members = [
     "crates/meridian-displays",
     "crates/meridian-lock",
     "crates/meridian-polkit-agent",
+    "crates/meridian-portal",
     "crates/meridian-settings",
     "crates/meridian-testing",
 ]

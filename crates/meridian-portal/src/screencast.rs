@@ -1,0 +1,683 @@
+//! org.freedesktop.impl.portal.ScreenCast: outputs and windows as PipeWire
+//! streams, for an app the user has picked them for.
+
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use adw::prelude::*;
+use gio::DBusConnection;
+use glib::{Variant, VariantDict, variant::ObjectPath};
+
+use crate::{
+    LOG_DOMAIN, options,
+    pipewire::PipeWire,
+    portal::{self, OBJECT_PATH, Registration, Response},
+    question::{self, Question, Text},
+    request::Request,
+    session::{
+        CURSOR_EMBEDDED, CURSOR_HIDDEN, CURSOR_METADATA, PERSIST_NONE, PERSIST_UNTIL_REVOKED,
+        SOURCE_MONITOR, SOURCE_WINDOW, Selection, Session, Sessions, Shared, Started, Target,
+    },
+    stream::{CursorMode, Stream},
+    wayland::Wayland,
+};
+
+const NAME: &str = "org.freedesktop.impl.portal.ScreenCast";
+const INTERFACE: &str = r#"<node>
+  <interface name="org.freedesktop.impl.portal.ScreenCast">
+    <method name="CreateSession">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="SelectSources">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="Start">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <property name="AvailableSourceTypes" type="u" access="read"/>
+    <property name="AvailableCursorModes" type="u" access="read"/>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>"#;
+const VERSION: u32 = 6;
+
+const RESTORE_VENDOR: &str = "meridian";
+const RESTORE_VERSION: u32 = 1;
+type RestoreEntry = (u32, String, String, String);
+
+pub struct ScreenCast {
+    _registration: Registration,
+}
+
+/// What recording needs, shared with remote desktop sessions, which record
+/// the same way.
+pub struct Recorder {
+    pub sessions: Rc<Sessions>,
+    wayland: Option<Rc<Wayland>>,
+    pipewire: RefCell<Option<Rc<PipeWire>>>,
+}
+
+enum Call {
+    CreateSession {
+        session: ObjectPath,
+    },
+    SelectSources {
+        session: ObjectPath,
+        options: VariantDict,
+    },
+    Start(Start),
+}
+
+pub struct Start {
+    pub handle: ObjectPath,
+    pub session: ObjectPath,
+    pub app_id: String,
+    pub parent_window: String,
+}
+
+impl DBusMethodCall for Call {
+    fn parse_call(
+        _: &str,
+        _: Option<&str>,
+        method: &str,
+        parameters: Variant,
+    ) -> Result<Self, glib::Error> {
+        match method {
+            "CreateSession" => {
+                let (_, session, _, _): (ObjectPath, ObjectPath, String, VariantDict) =
+                    portal::arguments(method, &parameters)?;
+                Ok(Self::CreateSession { session })
+            }
+            "SelectSources" => {
+                let (_, session, _, options): (ObjectPath, ObjectPath, String, VariantDict) =
+                    portal::arguments(method, &parameters)?;
+                Ok(Self::SelectSources { session, options })
+            }
+            "Start" => {
+                let (handle, session, app_id, parent_window, _): (
+                    ObjectPath,
+                    ObjectPath,
+                    String,
+                    String,
+                    VariantDict,
+                ) = portal::arguments(method, &parameters)?;
+                Ok(Self::Start(Start {
+                    handle,
+                    session,
+                    app_id,
+                    parent_window,
+                }))
+            }
+            _ => Err(portal::unknown_method(method)),
+        }
+    }
+}
+
+pub fn succeeded() -> Variant {
+    portal::response(Response::Success, &VariantDict::new(None))
+}
+
+pub fn not_waiting(path: &str, what: &str) -> glib::Error {
+    glib::Error::new(
+        gio::DBusError::AccessDenied,
+        &format!("no session at {path} waiting {what}"),
+    )
+}
+
+impl ScreenCast {
+    pub fn export(
+        connection: &DBusConnection,
+        recorder: &Rc<Recorder>,
+    ) -> Result<Self, glib::Error> {
+        let recorder = Rc::clone(recorder);
+        let id = connection
+            .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
+            .typed_method_call::<Call>()
+            .invoke_and_return_future_local(move |connection, _, call| {
+                let recorder = Rc::clone(&recorder);
+                async move {
+                    match call {
+                        Call::CreateSession { session } => {
+                            recorder.sessions.create(&session, false)?;
+                            Ok(Some(succeeded()))
+                        }
+                        Call::SelectSources { session, options } => {
+                            recorder.select_sources(&session, &options)?;
+                            Ok(Some(succeeded()))
+                        }
+                        Call::Start(start) => recorder.start(&connection, start).await,
+                    }
+                }
+            })
+            .property(|_, _, _, _, property| match property {
+                "AvailableSourceTypes" => (SOURCE_MONITOR | SOURCE_WINDOW).to_variant(),
+                "AvailableCursorModes" => {
+                    (CURSOR_HIDDEN | CURSOR_EMBEDDED | CURSOR_METADATA).to_variant()
+                }
+                _ => VERSION.to_variant(),
+            })
+            .build()?;
+        Ok(Self {
+            _registration: Registration::new(connection, id),
+        })
+    }
+}
+
+/// The data inside `restore_data`, if this portal wrote it as a `T`.
+pub fn restore_data<T: glib::variant::FromVariant>(options: &VariantDict) -> Option<T> {
+    let (vendor, version, data) =
+        options::option::<(String, u32, Variant)>(options, "restore_data")?;
+    // Anything else was written by some other portal, or an older one.
+    (vendor == RESTORE_VENDOR && version == RESTORE_VERSION)
+        .then(|| data.get())
+        .flatten()
+}
+
+pub fn restore_targets(entries: Vec<RestoreEntry>) -> Vec<Target> {
+    entries
+        .into_iter()
+        .map(|(kind, key, app_id, title)| Target {
+            kind,
+            key,
+            title,
+            subtitle: app_id,
+            area: None,
+        })
+        .collect()
+}
+
+/// A persist mode as the app asked for it, when it is one there is.
+pub fn persist_mode(options: &VariantDict) -> u32 {
+    options::option::<u32>(options, "persist_mode")
+        .filter(|&mode| mode <= PERSIST_UNTIL_REVOKED)
+        .unwrap_or(PERSIST_NONE)
+}
+
+impl Recorder {
+    pub fn new(sessions: Rc<Sessions>, wayland: Option<Rc<Wayland>>) -> Rc<Self> {
+        Rc::new(Self {
+            sessions,
+            wayland,
+            pipewire: RefCell::default(),
+        })
+    }
+
+    fn select_sources(&self, path: &str, options: &VariantDict) -> Result<(), glib::Error> {
+        let session = self
+            .sessions
+            .find(path)
+            .filter(|session| session.waiting())
+            .ok_or_else(|| not_waiting(path, "for sources"))?;
+        let mut selection = session.selection.borrow_mut();
+        if let Some(types) = options::option::<u32>(options, "types") {
+            selection.types = types & (SOURCE_MONITOR | SOURCE_WINDOW);
+        }
+        if selection.types == 0 {
+            selection.types = SOURCE_MONITOR;
+        }
+        selection.multiple = options::flag(options, "multiple", false);
+        if let Some(mode) = options::option::<u32>(options, "cursor_mode") {
+            selection.cursor_mode = mode;
+        }
+        selection.sources_selected = true;
+        // A remote desktop session persists through its devices instead.
+        if !session.remote {
+            selection.persist_mode = persist_mode(options);
+            if let Some(entries) = restore_data::<Vec<RestoreEntry>>(options) {
+                selection.restore = restore_targets(entries);
+            }
+        }
+        Ok(())
+    }
+
+    /// Answers a Start: asks which sources to record unless the app was
+    /// given them before, and hands their streams over once they are on
+    /// the graph.
+    pub async fn start(
+        &self,
+        connection: &DBusConnection,
+        start: Start,
+    ) -> Result<Option<Variant>, glib::Error> {
+        let session = self
+            .sessions
+            .find(&start.session)
+            .filter(|session| session.waiting())
+            .ok_or_else(|| not_waiting(&start.session, "to start"))?;
+        let wayland = self
+            .wayland
+            .clone()
+            .filter(|_| question::can_ask())
+            .ok_or_else(|| {
+                glib::Error::new(gio::DBusError::Failed, "there is no display to record")
+            })?;
+        let mut request = Request::export(connection, &start.handle)?;
+        session.starting.set(true);
+        let answer = request
+            .unless_closed(self.answer_start(&wayland, &session, &start))
+            .await;
+        session.starting.set(false);
+        let (response, results) = match answer {
+            Some(Ok((started, results))) => {
+                self.sessions.start(&session, started);
+                (Response::Success, results)
+            }
+            Some(Err(response)) => (response, VariantDict::new(None)),
+            None => (Response::Other, VariantDict::new(None)),
+        };
+        Ok(Some(portal::response(response, &results)))
+    }
+
+    async fn answer_start(
+        &self,
+        wayland: &Rc<Wayland>,
+        session: &Session,
+        start: &Start,
+    ) -> Result<(Started, VariantDict), Response> {
+        let offered = offered(wayland, &session.selection.borrow());
+        if offered.is_empty() {
+            glib::g_warning!(
+                LOG_DOMAIN,
+                "there is nothing of the kind asked for to record"
+            );
+            return Err(Response::Other);
+        }
+        let (persist, restored) = {
+            let selection = session.selection.borrow();
+            (
+                selection.persist_mode,
+                restorable(&selection.restore, &offered, selection.multiple),
+            )
+        };
+        let (chosen, persisted) = if restored.is_empty() {
+            self.pick(session, &offered, &start.app_id, &start.parent_window)
+                .await?
+        } else {
+            (restored, persist)
+        };
+        let shared = self.share(wayland, session, &chosen).await?;
+        let results = VariantDict::new(None);
+        results.insert_value("streams", &streams(&shared, session.remote));
+        if persist != PERSIST_NONE {
+            // Said even when it is none, since saying nothing keeps what
+            // the app asked for.
+            results.insert_value("persist_mode", &persisted.to_variant());
+        }
+        if persisted != PERSIST_NONE {
+            results.insert_value(
+                "restore_data",
+                &restore(&restore_entries(&shared).to_variant()),
+            );
+        }
+        Ok((Started::new(shared), results))
+    }
+
+    async fn pick(
+        &self,
+        session: &Session,
+        offered: &[Target],
+        app_id: &str,
+        parent_window: &str,
+    ) -> Result<(Vec<Target>, u32), Response> {
+        let (types, multiple, persist) = {
+            let selection = session.selection.borrow();
+            (selection.types, selection.multiple, selection.persist_mode)
+        };
+        let who = if app_id.is_empty() {
+            "An application"
+        } else {
+            app_id
+        };
+        let what = match types {
+            SOURCE_WINDOW => "wants to record a window.",
+            SOURCE_MONITOR => "wants to record the screen.",
+            _ => "wants to record the screen or a window.",
+        };
+        let text = Text {
+            title: "Screen Sharing".to_owned(),
+            subtitle: "Share your screen?".to_owned(),
+            body: format!("{who} {what}"),
+            deny_label: "Cancel".to_owned(),
+            grant_label: "Share".to_owned(),
+            icon: "video-display-symbolic".to_owned(),
+            modal: true,
+        };
+        let picker = Picker::new(offered, multiple, persist);
+        let mut question = Question::new(&text, Vec::new(), Some(&picker.widget), parent_window);
+        picker.follow(question.grant());
+        let granted = question.answer().await.granted;
+        let chosen = picker.chosen(offered);
+        drop(question);
+        if !granted || chosen.is_empty() {
+            return Err(Response::Cancelled);
+        }
+        Ok((
+            chosen,
+            if picker.remembered() {
+                persist
+            } else {
+                PERSIST_NONE
+            },
+        ))
+    }
+
+    fn pipewire(&self) -> Option<Rc<PipeWire>> {
+        let mut pipewire = self.pipewire.borrow_mut();
+        if pipewire
+            .as_ref()
+            .is_none_or(|pipewire| !pipewire.connected())
+        {
+            *pipewire = PipeWire::connect()
+                .inspect_err(|error| {
+                    glib::g_warning!(LOG_DOMAIN, "cannot connect to PipeWire: {error}");
+                })
+                .ok()
+                .map(Rc::new);
+        }
+        pipewire.clone()
+    }
+
+    async fn share(
+        &self,
+        wayland: &Rc<Wayland>,
+        session: &Session,
+        chosen: &[Target],
+    ) -> Result<Vec<Shared>, Response> {
+        let pipewire = self.pipewire().ok_or(Response::Other)?;
+        let cursor = match session.selection.borrow().cursor_mode {
+            CURSOR_EMBEDDED => CursorMode::Embedded,
+            CURSOR_METADATA => CursorMode::Metadata,
+            _ => CursorMode::Hidden,
+        };
+        let mut shared = Vec::new();
+        for target in chosen {
+            let source = if target.kind == SOURCE_MONITOR {
+                wayland.output_source(&target.key)
+            } else {
+                wayland.window_source(&target.key)
+            };
+            let Some(source) = source else {
+                glib::g_warning!(
+                    LOG_DOMAIN,
+                    "{} went away before it could be shared",
+                    target.key
+                );
+                return Err(Response::Other);
+            };
+            let stream = Stream::new(wayland, &pipewire, &source, cursor);
+            // The sessions hold on to what they record; the source was
+            // only a way to name it.
+            source.destroy();
+            shared.push(Shared {
+                target: target.clone(),
+                stream,
+                mapping_id: glib::uuid_string_random().into(),
+            });
+        }
+        for each in &shared {
+            if !each.stream.ready().await {
+                return Err(Response::Other);
+            }
+        }
+        Ok(shared)
+    }
+}
+
+fn offered(wayland: &Wayland, selection: &Selection) -> Vec<Target> {
+    let mut offered = Vec::new();
+    if selection.types & SOURCE_MONITOR != 0 {
+        offered.extend(wayland.outputs().into_iter().map(|output| Target {
+            kind: SOURCE_MONITOR,
+            title: if output.description.is_empty() {
+                output.name.clone()
+            } else {
+                output.description.clone()
+            },
+            subtitle: output.name.clone(),
+            key: output.name,
+            area: Some((
+                output.area.x,
+                output.area.y,
+                output.area.width,
+                output.area.height,
+            )),
+        }));
+    }
+    if selection.types & SOURCE_WINDOW != 0 {
+        offered.extend(wayland.windows().into_iter().map(|window| Target {
+            kind: SOURCE_WINDOW,
+            title: if window.title.is_empty() {
+                window.app_id.clone()
+            } else {
+                window.title
+            },
+            subtitle: window.app_id,
+            key: window.identifier,
+            area: None,
+        }));
+    }
+    offered
+}
+
+/// Every source of an earlier choice, as it is now, or nothing if any of
+/// them cannot be found.
+pub fn restorable(wanted: &[Target], offered: &[Target], multiple: bool) -> Vec<Target> {
+    if wanted.is_empty() || (!multiple && wanted.len() > 1) {
+        return Vec::new();
+    }
+    let mut found: Vec<Target> = Vec::new();
+    for wanted in wanted {
+        let candidates: Vec<&Target> = offered
+            .iter()
+            .filter(|offered| {
+                offered.kind == wanted.kind && !found.iter().any(|held| held.key == offered.key)
+            })
+            .collect();
+        let only = |matches: &dyn Fn(&Target) -> bool| -> Option<&Target> {
+            let mut matching = candidates.iter().filter(|candidate| matches(candidate));
+            let first = matching.next()?;
+            matching.next().is_none().then_some(*first)
+        };
+        let matched = if wanted.kind == SOURCE_MONITOR {
+            only(&|candidate| candidate.key == wanted.key)
+        } else {
+            // Window identifiers start over with the compositor, so one
+            // only counts for the same app. After that: the same app with
+            // the same title, or the app's only window.
+            only(&|candidate| candidate.key == wanted.key && candidate.subtitle == wanted.subtitle)
+                .or_else(|| {
+                    only(&|candidate| {
+                        candidate.subtitle == wanted.subtitle && candidate.title == wanted.title
+                    })
+                })
+                .or_else(|| only(&|candidate| candidate.subtitle == wanted.subtitle))
+        };
+        let Some(matched) = matched else {
+            return Vec::new();
+        };
+        found.push(matched.clone());
+    }
+    found
+}
+
+fn streams(shared: &[Shared], remote: bool) -> Variant {
+    let streams: Vec<(u32, HashMap<&str, Variant>)> = shared
+        .iter()
+        .map(|shared| {
+            let mut properties = HashMap::from([("source_type", shared.target.kind.to_variant())]);
+            if let Some((x, y, width, height)) = shared.target.area {
+                properties.insert("position", (x, y).to_variant());
+                properties.insert("size", (width, height).to_variant());
+            } else {
+                properties.insert("size", shared.stream.size().to_variant());
+            }
+            if let Some(serial) = shared.stream.serial() {
+                properties.insert("pipewire-serial", serial.to_variant());
+            }
+            if remote {
+                properties.insert("mapping_id", shared.mapping_id.to_variant());
+            }
+            (shared.stream.node().unwrap_or(u32::MAX), properties)
+        })
+        .collect();
+    streams.to_variant()
+}
+
+pub fn restore_entries(shared: &[Shared]) -> Vec<RestoreEntry> {
+    shared
+        .iter()
+        .map(|shared| {
+            let target = &shared.target;
+            (
+                target.kind,
+                target.key.clone(),
+                target.subtitle.clone(),
+                target.title.clone(),
+            )
+        })
+        .collect()
+}
+
+/// `data` as restore data of this portal's.
+pub fn restore(data: &Variant) -> Variant {
+    (RESTORE_VENDOR, RESTORE_VERSION, data.clone()).to_variant()
+}
+
+/// The sources on offer, a check button each, and whether to remember the
+/// choice when the app asked to keep it.
+pub struct Picker {
+    pub widget: gtk::Widget,
+    checks: Rc<Vec<gtk::CheckButton>>,
+    remember: Option<adw::SwitchRow>,
+}
+
+impl Picker {
+    pub fn new(offered: &[Target], multiple: bool, persist: u32) -> Self {
+        let list = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            // Room for the edge of the last row, which the scroller would
+            // clip.
+            .margin_bottom(2)
+            .build();
+        let mut groups: Vec<(u32, adw::PreferencesGroup)> = Vec::new();
+        let mut checks: Vec<gtk::CheckButton> = Vec::new();
+        for target in offered {
+            let group =
+                if let Some((_, group)) = groups.iter().find(|(kind, _)| *kind == target.kind) {
+                    group.clone()
+                } else {
+                    let group = adw::PreferencesGroup::builder()
+                        .title(if target.kind == SOURCE_MONITOR {
+                            "Screens"
+                        } else {
+                            "Windows"
+                        })
+                        .build();
+                    list.append(&group);
+                    groups.push((target.kind, group.clone()));
+                    group
+                };
+            let check = gtk::CheckButton::new();
+            if let Some(first) = checks.first() {
+                if !multiple {
+                    // One group makes them radio buttons.
+                    check.set_group(Some(first));
+                }
+            } else {
+                check.set_active(true);
+            }
+            // Window titles are whatever the app says, not markup.
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(&target.title)
+                .subtitle(&target.subtitle)
+                .activatable_widget(&check)
+                .build();
+            row.add_prefix(&check);
+            group.add(&row);
+            checks.push(check);
+        }
+        let scrolled = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(360)
+            .child(&list)
+            .build();
+        let remember = remember_row(persist);
+        let widget: gtk::Widget = match &remember {
+            None => scrolled.upcast(),
+            Some(row) => {
+                let both = gtk::Box::builder()
+                    .orientation(gtk::Orientation::Vertical)
+                    .spacing(12)
+                    .build();
+                both.append(&scrolled);
+                let group = adw::PreferencesGroup::new();
+                group.add(row);
+                both.append(&group);
+                both.upcast()
+            }
+        };
+        Self {
+            widget,
+            checks: Rc::new(checks),
+            remember,
+        }
+    }
+
+    /// Lets `grant` be pressed only while something is picked.
+    pub fn follow(&self, grant: &gtk::Button) {
+        for check in self.checks.iter() {
+            let (checks, grant) = (Rc::downgrade(&self.checks), grant.downgrade());
+            check.connect_toggled(move |_| {
+                if let (Some(checks), Some(grant)) = (checks.upgrade(), grant.upgrade()) {
+                    grant.set_sensitive(checks.iter().any(gtk::CheckButton::is_active));
+                }
+            });
+        }
+    }
+
+    pub fn chosen(&self, offered: &[Target]) -> Vec<Target> {
+        self.checks
+            .iter()
+            .zip(offered)
+            .filter(|(check, _)| check.is_active())
+            .map(|(_, target)| target.clone())
+            .collect()
+    }
+
+    pub fn remembered(&self) -> bool {
+        self.remember
+            .as_ref()
+            .is_some_and(adw::SwitchRow::is_active)
+    }
+}
+
+/// Only when the app asked to keep the choice.
+pub fn remember_row(persist: u32) -> Option<adw::SwitchRow> {
+    (persist != PERSIST_NONE).then(|| {
+        adw::SwitchRow::builder()
+            .title("Remember this selection")
+            .subtitle(if persist == PERSIST_UNTIL_REVOKED {
+                "Share it again next time without asking"
+            } else {
+                "Share it again without asking until the app quits"
+            })
+            .build()
+    })
+}

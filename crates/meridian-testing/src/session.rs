@@ -3,7 +3,7 @@ use std::{
     fmt::Write as _,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     sync::Arc,
 };
 
@@ -13,7 +13,7 @@ use meridian::{
 };
 use tempfile::TempDir;
 
-use crate::{Bus, Client, Compositor, socket::WaylandSocket};
+use crate::{Bus, Client, Compositor, Killed, socket::WaylandSocket, wait_until};
 
 const SCHEMAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
 
@@ -37,6 +37,7 @@ const WAYLAND_DISPLAY: &str = "wayland-0";
 /// it runs. Programs are found in its `bin` directory ahead of `PATH`.
 pub struct Session {
     // Dropped in this order: what runs in the session before the session.
+    services: Vec<Killed>,
     _wayland_socket: WaylandSocket,
     compositor: Arc<Compositor>,
     session_bus: Bus,
@@ -48,6 +49,7 @@ pub struct SessionBuilder {
     size: (i32, i32),
     outputs: usize,
     system_bus: bool,
+    pipewire: bool,
     settings: Vec<(String, String, String)>,
 }
 
@@ -68,6 +70,13 @@ impl SessionBuilder {
     #[must_use]
     pub fn system_bus(mut self) -> Self {
         self.system_bus = true;
+        self
+    }
+
+    /// PipeWire and WirePlumber of its own, with no devices.
+    #[must_use]
+    pub fn pipewire(mut self) -> Self {
+        self.pipewire = true;
         self
     }
 
@@ -114,7 +123,8 @@ impl SessionBuilder {
             environment,
             ..Config::default()
         }));
-        Session {
+        let mut session = Session {
+            services: Vec::new(),
             _wayland_socket: WaylandSocket::listen(
                 &root.join("runtime").join(WAYLAND_DISPLAY),
                 Arc::clone(&compositor),
@@ -123,7 +133,11 @@ impl SessionBuilder {
             session_bus,
             system_bus,
             directory,
+        };
+        if self.pipewire {
+            session.start_pipewire();
         }
+        session
     }
 }
 
@@ -133,6 +147,7 @@ impl Session {
             size: (960, 640),
             outputs: 1,
             system_bus: false,
+            pipewire: false,
             settings: Vec::new(),
         }
     }
@@ -198,6 +213,39 @@ impl Session {
     /// Runs `command` with no display.
     pub fn program(&self, command: Command) -> Client {
         Client::start(command, None)
+    }
+
+    /// Where the session's PipeWire listens.
+    pub fn pipewire_socket(&self) -> PathBuf {
+        self.runtime().join("pipewire-0")
+    }
+
+    fn spawn_service(&mut self, program: &str) {
+        let mut command = self.command(program);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child = command
+            .spawn()
+            .unwrap_or_else(|error| panic!("{program} does not run: {error}"));
+        self.services.push(Killed(child));
+    }
+
+    fn start_pipewire(&mut self) {
+        self.spawn_service("pipewire");
+        let socket = self.pipewire_socket();
+        wait_until("PipeWire's socket", || socket.exists());
+        self.spawn_service("wireplumber");
+        // Its settings are among the last of what it puts on the graph.
+        wait_until("WirePlumber", || {
+            self.command("pw-dump")
+                .stderr(Stdio::null())
+                .output()
+                .is_ok_and(|output| {
+                    String::from_utf8_lossy(&output.stdout).contains("\"sm-settings\"")
+                })
+        });
     }
 }
 
