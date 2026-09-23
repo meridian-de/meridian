@@ -1,6 +1,6 @@
 //! Wayland clients a test runs in its own process, each on a thread and a
-//! connection of its own: a window that keeps the keys that reach it, and a
-//! screen locker.
+//! connection of its own: a window that keeps the input that reaches it,
+//! and a screen locker.
 
 use std::{
     io::Write,
@@ -18,11 +18,13 @@ use wayland_client::{
         wl_compositor::WlCompositor,
         wl_keyboard::{self, WlKeyboard},
         wl_output::WlOutput,
+        wl_pointer::{self, WlPointer},
         wl_registry::WlRegistry,
         wl_seat::{self, WlSeat},
         wl_shm::{self, WlShm},
         wl_shm_pool::WlShmPool,
         wl_surface::WlSurface,
+        wl_touch::{self, WlTouch},
     },
 };
 use wayland_protocols::{
@@ -143,10 +145,48 @@ where
     buffer
 }
 
-/// A window of one color that keeps the keys pressed while it has the
-/// keyboard, and keeps the session from going idle when asked.
+/// What reached a window, with positions on its surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Input {
+    Key {
+        code: u32,
+        pressed: bool,
+    },
+    Motion {
+        x: f64,
+        y: f64,
+    },
+    Button {
+        code: u32,
+        pressed: bool,
+    },
+    Axis {
+        vertical: bool,
+        value: f64,
+    },
+    AxisStop {
+        vertical: bool,
+    },
+    /// In 120ths of a detent.
+    AxisDiscrete {
+        vertical: bool,
+        value: i32,
+    },
+    TouchDown {
+        x: f64,
+        y: f64,
+    },
+    TouchMotion {
+        x: f64,
+        y: f64,
+    },
+    TouchUp,
+}
+
+/// A window of one color that keeps the input that reaches it, and keeps
+/// the session from going idle when asked.
 pub struct Window {
-    keys: Arc<Mutex<Vec<u32>>>,
+    input: Arc<Mutex<Vec<Input>>>,
     canvas: Arc<Mutex<Canvas>>,
     shm: WlShm,
     surface: WlSurface,
@@ -193,7 +233,7 @@ impl Window {
         let inhibit = globals
             .bind(&handle, 1..=1, ())
             .expect("zwp_idle_inhibit_manager_v1");
-        let keys = Arc::default();
+        let input = Arc::default();
         let canvas = Arc::new(Mutex::new(Canvas {
             size: WINDOW_SIZE,
             color: 0x3070B0,
@@ -202,7 +242,10 @@ impl Window {
             surface: surface.clone(),
             shm: shm.clone(),
             canvas: Arc::clone(&canvas),
-            keys: Arc::clone(&keys),
+            input: Arc::clone(&input),
+            keyboard: None,
+            pointer: None,
+            touch: None,
             _wm_base: wm_base,
             _xdg_surface: xdg_surface,
             _toplevel: toplevel,
@@ -212,7 +255,7 @@ impl Window {
         running.flush();
         compositor.wait_window(title);
         Self {
-            keys,
+            input,
             canvas,
             shm,
             surface,
@@ -223,9 +266,23 @@ impl Window {
         }
     }
 
+    /// Everything that reached it so far.
+    pub fn input(&self) -> Vec<Input> {
+        self.input.lock().expect("the input heard").clone()
+    }
+
     /// The evdev codes of the keys pressed on it so far.
     pub fn keys(&self) -> Vec<u32> {
-        self.keys.lock().expect("the keys heard").clone()
+        self.input()
+            .into_iter()
+            .filter_map(|input| match input {
+                Input::Key {
+                    code,
+                    pressed: true,
+                } => Some(code),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Waits until the key with evdev code `code` was pressed on it.
@@ -293,7 +350,10 @@ struct WindowClient {
     surface: WlSurface,
     shm: WlShm,
     canvas: Arc<Mutex<Canvas>>,
-    keys: Arc<Mutex<Vec<u32>>>,
+    input: Arc<Mutex<Vec<Input>>>,
+    keyboard: Option<WlKeyboard>,
+    pointer: Option<WlPointer>,
+    touch: Option<WlTouch>,
     _wm_base: XdgWmBase,
     _xdg_surface: XdgSurface,
     _toplevel: XdgToplevel,
@@ -382,7 +442,7 @@ impl Dispatch<ZxdgToplevelDecorationV1, ()> for WindowClient {
 
 impl Dispatch<WlSeat, ()> for WindowClient {
     fn event(
-        _: &mut Self,
+        client: &mut Self,
         seat: &WlSeat,
         event: wl_seat::Event,
         (): &(),
@@ -392,9 +452,88 @@ impl Dispatch<WlSeat, ()> for WindowClient {
         if let wl_seat::Event::Capabilities {
             capabilities: WEnum::Value(capabilities),
         } = event
-            && capabilities.contains(wl_seat::Capability::Keyboard)
         {
-            seat.get_keyboard(handle, ());
+            if capabilities.contains(wl_seat::Capability::Keyboard) && client.keyboard.is_none() {
+                client.keyboard = Some(seat.get_keyboard(handle, ()));
+            }
+            if capabilities.contains(wl_seat::Capability::Pointer) && client.pointer.is_none() {
+                client.pointer = Some(seat.get_pointer(handle, ()));
+            }
+            if capabilities.contains(wl_seat::Capability::Touch) && client.touch.is_none() {
+                client.touch = Some(seat.get_touch(handle, ()));
+            }
+        }
+    }
+}
+
+impl WindowClient {
+    fn heard(&self, input: Input) {
+        self.input.lock().expect("the input heard").push(input);
+    }
+}
+
+impl Dispatch<WlTouch, ()> for WindowClient {
+    fn event(
+        client: &mut Self,
+        _: &WlTouch,
+        event: wl_touch::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_touch::Event::Down { x, y, .. } => client.heard(Input::TouchDown { x, y }),
+            wl_touch::Event::Motion { x, y, .. } => client.heard(Input::TouchMotion { x, y }),
+            wl_touch::Event::Up { .. } => client.heard(Input::TouchUp),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlPointer, ()> for WindowClient {
+    fn event(
+        client: &mut Self,
+        _: &WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let vertical = |axis: &WEnum<wl_pointer::Axis>| {
+            *axis == WEnum::Value(wl_pointer::Axis::VerticalScroll)
+        };
+        match event {
+            wl_pointer::Event::Enter {
+                surface_x,
+                surface_y,
+                ..
+            }
+            | wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => client.heard(Input::Motion {
+                x: surface_x,
+                y: surface_y,
+            }),
+            wl_pointer::Event::Button { button, state, .. } => client.heard(Input::Button {
+                code: button,
+                pressed: state == WEnum::Value(wl_pointer::ButtonState::Pressed),
+            }),
+            wl_pointer::Event::Axis { axis, value, .. } => client.heard(Input::Axis {
+                vertical: vertical(&axis),
+                value,
+            }),
+            wl_pointer::Event::AxisStop { axis, .. } => client.heard(Input::AxisStop {
+                vertical: vertical(&axis),
+            }),
+            wl_pointer::Event::AxisValue120 { axis, value120 } => {
+                client.heard(Input::AxisDiscrete {
+                    vertical: vertical(&axis),
+                    value: value120,
+                });
+            }
+            _ => {}
         }
     }
 }
@@ -410,11 +549,14 @@ impl Dispatch<WlKeyboard, ()> for WindowClient {
     ) {
         if let wl_keyboard::Event::Key {
             key,
-            state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+            state: WEnum::Value(state),
             ..
         } = event
         {
-            client.keys.lock().expect("the keys heard").push(key);
+            client.heard(Input::Key {
+                code: key,
+                pressed: state == wl_keyboard::KeyState::Pressed,
+            });
         }
     }
 }

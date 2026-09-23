@@ -13,7 +13,9 @@ use glib::prelude::*;
 
 use crate::{
     LOG_DOMAIN,
+    clipboard::SharedClipboard,
     portal::{self, Registration},
+    remote_input::RemoteInput,
     stream::Stream,
 };
 
@@ -31,6 +33,10 @@ pub const SOURCE_WINDOW: u32 = 2;
 pub const CURSOR_HIDDEN: u32 = 1;
 pub const CURSOR_EMBEDDED: u32 = 2;
 pub const CURSOR_METADATA: u32 = 4;
+pub const DEVICE_KEYBOARD: u32 = 1;
+pub const DEVICE_POINTER: u32 = 2;
+pub const DEVICE_TOUCHSCREEN: u32 = 4;
+pub const DEVICES_ALL: u32 = DEVICE_KEYBOARD | DEVICE_POINTER | DEVICE_TOUCHSCREEN;
 pub const PERSIST_NONE: u32 = 0;
 pub const PERSIST_UNTIL_REVOKED: u32 = 2;
 
@@ -62,10 +68,16 @@ pub struct Selection {
     pub multiple: bool,
     pub cursor_mode: u32,
     pub sources_selected: bool,
+    pub devices: u32,
+    pub clipboard_requested: bool,
     /// How long the app asked to keep the choice for, and what it was, if
     /// it has been made before.
     pub persist_mode: u32,
     pub restore: Vec<Target>,
+    /// The devices of an earlier remote desktop choice, and whether it
+    /// gave the clipboard.
+    pub restore_devices: Option<u32>,
+    pub restore_clipboard: bool,
 }
 
 impl Default for Selection {
@@ -75,14 +87,25 @@ impl Default for Selection {
             multiple: false,
             cursor_mode: CURSOR_HIDDEN,
             sources_selected: false,
+            devices: DEVICES_ALL,
+            clipboard_requested: false,
             persist_mode: PERSIST_NONE,
             restore: Vec::new(),
+            restore_devices: None,
+            restore_clipboard: false,
         }
     }
 }
 
 pub struct Started {
     pub shared: Vec<Shared>,
+    /// What a remote desktop session was granted besides.
+    pub input: Option<RemoteInput>,
+    pub devices: u32,
+    pub clipboard: Option<SharedClipboard>,
+    /// The app took connections to emulate input with, and so sends no
+    /// more through the portal.
+    pub eis: bool,
     watch: Option<glib::JoinHandle<()>>,
 }
 
@@ -90,8 +113,21 @@ impl Started {
     pub fn new(shared: Vec<Shared>) -> Self {
         Self {
             shared,
+            input: None,
+            devices: 0,
+            clipboard: None,
+            eis: false,
             watch: None,
         }
+    }
+
+    /// The mapping of the stream on node `node`.
+    pub fn mapping(&self, node: u32) -> String {
+        self.shared
+            .iter()
+            .find(|shared| shared.stream.node() == Some(node))
+            .map(|shared| shared.mapping_id.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -145,6 +181,25 @@ impl Sessions {
 
     pub fn find(&self, path: &str) -> Option<Rc<Session>> {
         self.held.borrow().get(path).cloned()
+    }
+
+    /// A remote desktop session waiting to start, which may then be given
+    /// the clipboard.
+    pub fn waiting_remote(&self, path: &str, what: &str) -> Result<Rc<Session>, glib::Error> {
+        self.find(path)
+            .filter(|session| session.remote && session.waiting())
+            .ok_or_else(|| {
+                glib::Error::new(
+                    gio::DBusError::AccessDenied,
+                    &format!("no remote desktop session at {path} waiting {what}"),
+                )
+            })
+    }
+
+    pub fn request_clipboard(&self, path: &str) -> Result<(), glib::Error> {
+        let session = self.waiting_remote(path, "to start")?;
+        session.selection.borrow_mut().clipboard_requested = true;
+        Ok(())
     }
 
     /// Puts a session up at `path`.

@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod consumer;
+pub mod emulator;
 
 use std::{collections::HashMap, sync::mpsc, thread};
 
@@ -94,6 +95,38 @@ impl Portal {
             ));
         });
         answered
+    }
+
+    /// Calls `method` of the portal's `interface`, which answers with a
+    /// file descriptor, and hands that over.
+    pub fn call_for_fd(
+        &self,
+        interface: &str,
+        method: &str,
+        parameters: Variant,
+    ) -> Result<std::os::fd::OwnedFd, glib::Error> {
+        let (connection, method) = (self.connection.clone(), method.to_owned());
+        let interface = format!("org.freedesktop.impl.portal.{interface}");
+        let (answer, answered) = mpsc::channel();
+        thread::spawn(move || {
+            let reply = connection.call_with_unix_fd_list_sync(
+                Some(BACKEND),
+                OBJECT,
+                &interface,
+                &method,
+                Some(&parameters),
+                None,
+                DBusCallFlags::NONE,
+                i32::MAX,
+                None::<&gio::UnixFDList>,
+                gio::Cancellable::NONE,
+            );
+            let _ = answer.send(reply.and_then(|(_, fds)| {
+                fds.ok_or_else(|| glib::Error::new(gio::IOErrorEnum::Failed, "no descriptor"))?
+                    .get(0)
+            }));
+        });
+        answered.recv_timeout(PATIENCE).expect("an answer")
     }
 
     pub fn read(&self, method: &str, parameters: Variant) -> Result<Variant, glib::Error> {

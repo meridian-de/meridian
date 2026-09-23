@@ -3,6 +3,7 @@
 
 mod access;
 mod capture;
+mod clipboard;
 mod compose;
 mod gpu;
 mod options;
@@ -10,7 +11,10 @@ mod params;
 mod pipewire;
 mod pointer;
 mod portal;
+mod protocols;
 mod question;
+mod remote_input;
+mod remotedesktop;
 mod request;
 mod screencast;
 mod screenshot;

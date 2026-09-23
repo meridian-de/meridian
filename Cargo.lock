@@ -1357,6 +1357,7 @@ dependencies = [
 name = "meridian-portal"
 version = "0.1.0"
 dependencies = [
+ "bitflags",
  "drm",
  "futures-channel",
  "futures-util",
@@ -1371,9 +1372,11 @@ dependencies = [
  "meridian-testing",
  "pipewire",
  "png",
+ "reis",
  "rustix 1.1.5",
  "wayland-client",
  "wayland-protocols",
+ "wayland-scanner",
 ]
 
 [[package]]

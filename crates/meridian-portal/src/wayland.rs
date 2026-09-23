@@ -1,9 +1,11 @@
 //! The portal's own connection to the compositor, for what GTK's does not
-//! do: knowing the outputs and windows and copying pictures of them. Its
-//! events are read on the main loop as they come.
+//! do: knowing the outputs and windows, copying pictures of them, emulating
+//! input and sharing the clipboard. Its events are read on the main loop as
+//! they come.
 
 use std::{
     cell::RefCell,
+    collections::HashMap,
     io,
     os::fd::{AsFd, AsRawFd},
     rc::Rc,
@@ -16,6 +18,7 @@ use wayland_client::{
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
+        wl_callback::{self, WlCallback},
         wl_output::{self, WlOutput},
         wl_pointer::WlPointer,
         wl_registry::{self, WlRegistry},
@@ -26,6 +29,12 @@ use wayland_client::{
 };
 use wayland_protocols::{
     ext::{
+        data_control::v1::client::{
+            ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
+            ext_data_control_manager_v1::ExtDataControlManagerV1,
+            ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
+            ext_data_control_source_v1::{self, ExtDataControlSourceV1},
+        },
         foreign_toplevel_list::v1::client::{
             ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
             ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
@@ -51,7 +60,13 @@ use wayland_protocols::{
     },
 };
 
-use crate::LOG_DOMAIN;
+use crate::{
+    LOG_DOMAIN,
+    protocols::eis::{
+        meridian_eis_session_v1::{self, MeridianEisSessionV1},
+        meridian_eis_v1::MeridianEisV1,
+    },
+};
 
 /// Where an output sits in the layout, in logical pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -91,6 +106,7 @@ pub struct State {
     outputs: Vec<Output>,
     toplevels: Vec<Toplevel>,
     pointing: bool,
+    offers: HashMap<ExtDataControlOfferV1, Vec<String>>,
 }
 
 /// What the portal binds of the compositor's globals.
@@ -100,7 +116,9 @@ pub struct Globals {
     pub copy: ExtImageCopyCaptureManagerV1,
     pub output_sources: ExtOutputImageCaptureSourceManagerV1,
     window_sources: Option<ExtForeignToplevelImageCaptureSourceManagerV1>,
-    seat: Option<WlSeat>,
+    pub seat: Option<WlSeat>,
+    pub eis: Option<MeridianEisV1>,
+    pub data_control: Option<ExtDataControlManagerV1>,
 }
 
 pub struct Wayland {
@@ -143,6 +161,7 @@ impl Wayland {
             outputs: Vec::new(),
             toplevels: Vec::new(),
             pointing: false,
+            offers: HashMap::new(),
         };
         // Its windows come in on their own once it is bound.
         let _: Option<ExtForeignToplevelListV1> = list.bind(&handle, 1..=1, ()).ok();
@@ -248,6 +267,22 @@ impl Wayland {
         )
     }
 
+    /// Hands `sink` the answer once the compositor has seen through what
+    /// was asked before.
+    pub fn sync(&self, sink: Sink<wl_callback::Event>) {
+        self.connection.display().sync(&self.handle(), sink);
+        self.flush();
+    }
+
+    /// The types `offer` was announced with, once.
+    pub fn offer_types(&self, offer: &ExtDataControlOfferV1) -> Vec<String> {
+        self.state
+            .borrow_mut()
+            .offers
+            .remove(offer)
+            .unwrap_or_default()
+    }
+
     fn dispatch(&self) -> Result<(), Error> {
         self.connection.flush().map_err(|_| Error::Lost)?;
         let mut queue = self.queue.borrow_mut();
@@ -290,6 +325,8 @@ impl Globals {
                 .map_err(|_| Error::Missing("ext_output_image_capture_source_manager_v1"))?,
             window_sources: list.bind(handle, 1..=1, ()).ok(),
             seat: list.bind(handle, 1..=9, ()).ok(),
+            eis: list.bind(handle, 1..=1, ()).ok(),
+            data_control: list.bind(handle, 1..=1, ()).ok(),
         })
     }
 }
@@ -441,7 +478,47 @@ sink_events!(
     ExtImageCopyCaptureSessionV1 => ext_image_copy_capture_session_v1::Event,
     ExtImageCopyCaptureFrameV1 => ext_image_copy_capture_frame_v1::Event,
     ExtImageCopyCaptureCursorSessionV1 => ext_image_copy_capture_cursor_session_v1::Event,
+    MeridianEisSessionV1 => meridian_eis_session_v1::Event,
+    WlCallback => wl_callback::Event,
+    ExtDataControlSourceV1 => ext_data_control_source_v1::Event,
 );
+
+impl Dispatch<ExtDataControlDeviceV1, Sink<ext_data_control_device_v1::Event>> for State {
+    fn event(
+        state: &mut Self,
+        _: &ExtDataControlDeviceV1,
+        event: ext_data_control_device_v1::Event,
+        sink: &Sink<ext_data_control_device_v1::Event>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let ext_data_control_device_v1::Event::DataOffer { id } = &event {
+            state.offers.insert(id.clone(), Vec::new());
+        }
+        (sink.0)(event);
+    }
+
+    wayland_client::event_created_child!(State, ExtDataControlDeviceV1, [
+        ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
+    ]);
+}
+
+impl Dispatch<ExtDataControlOfferV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        offer: &ExtDataControlOfferV1,
+        event: ext_data_control_offer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let ext_data_control_offer_v1::Event::Offer { mime_type } = event
+            && let Some(types) = state.offers.get_mut(offer)
+        {
+            types.push(mime_type);
+        }
+    }
+}
 
 impl Dispatch<ExtForeignToplevelListV1, ()> for State {
     fn event(
@@ -533,3 +610,5 @@ wayland_client::delegate_noop!(State: ExtImageCopyCaptureManagerV1);
 wayland_client::delegate_noop!(State: ExtOutputImageCaptureSourceManagerV1);
 wayland_client::delegate_noop!(State: ExtImageCaptureSourceV1);
 wayland_client::delegate_noop!(State: ZxdgOutputManagerV1);
+wayland_client::delegate_noop!(State: MeridianEisV1);
+wayland_client::delegate_noop!(State: ExtDataControlManagerV1);

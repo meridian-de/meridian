@@ -8,6 +8,8 @@ use std::rc::Rc;
 
 use crate::{
     access::Access,
+    clipboard::Clipboard,
+    remotedesktop::RemoteDesktop,
     screencast::{Recorder, ScreenCast},
     screenshot::Screenshot,
     session::Sessions,
@@ -52,6 +54,16 @@ pub fn arguments<T: FromVariant>(method: &str, parameters: &Variant) -> Result<T
     })
 }
 
+/// The object path a call starts with, which is the session it is about
+/// for those that take one.
+pub fn first_path(parameters: &Variant) -> String {
+    parameters
+        .try_child_value(0)
+        .and_then(|path| path.get::<glib::variant::ObjectPath>())
+        .map(|path| path.as_str().to_owned())
+        .unwrap_or_default()
+}
+
 pub fn unknown_method(method: &str) -> glib::Error {
     glib::Error::new(
         gio::DBusError::UnknownMethod,
@@ -66,6 +78,8 @@ pub struct Portal {
     _access: Access,
     _screenshot: Screenshot,
     _screen_cast: ScreenCast,
+    _remote_desktop: RemoteDesktop,
+    _clipboard: Clipboard,
 }
 
 impl Portal {
@@ -75,14 +89,15 @@ impl Portal {
         connection: &DBusConnection,
         wayland: Option<&Rc<Wayland>>,
     ) -> Result<Self, glib::Error> {
+        let sessions = Sessions::new(connection);
+        let recorder = Recorder::new(Rc::clone(&sessions), wayland.cloned());
         Ok(Self {
             _settings: Settings::export(connection)?,
             _access: Access::export(connection)?,
             _screenshot: Screenshot::export(connection, wayland)?,
-            _screen_cast: ScreenCast::export(
-                connection,
-                &Recorder::new(Sessions::new(connection), wayland.cloned()),
-            )?,
+            _screen_cast: ScreenCast::export(connection, &recorder)?,
+            _remote_desktop: RemoteDesktop::export(connection, &recorder)?,
+            _clipboard: Clipboard::export(connection, &sessions)?,
         })
     }
 }

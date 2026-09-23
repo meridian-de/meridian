@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 adw = { package = "libadwaita", version = "0.9.2", features = ["v1_9"] }
+bitflags = "2.13.2"
 drm = "0.14.1"
 futures-channel = "0.3.34"
 futures-util = "0.3.34"
@@ -23,9 +24,11 @@ glib-unix = "0.22.8"
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_22"] }
 libc = "0.2.186"
 pipewire = { version = "0.10.1", features = ["v1_2_0"] }
+reis = "0.7.1"
 rustix = { version = "1.1.5", features = ["event", "fs"] }
 wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
+wayland-scanner = "0.31.11"
 
 [dev-dependencies]
 png = "0.18.1"

@@ -8,14 +8,18 @@ use gio::DBusConnection;
 use glib::{Variant, VariantDict, variant::ObjectPath};
 
 use crate::{
-    LOG_DOMAIN, options,
+    LOG_DOMAIN,
+    clipboard::SharedClipboard,
+    options,
     pipewire::PipeWire,
     portal::{self, OBJECT_PATH, Registration, Response},
     question::{self, Question, Text},
+    remote_input::{self, RemoteInput},
     request::Request,
     session::{
-        CURSOR_EMBEDDED, CURSOR_HIDDEN, CURSOR_METADATA, PERSIST_NONE, PERSIST_UNTIL_REVOKED,
-        SOURCE_MONITOR, SOURCE_WINDOW, Selection, Session, Sessions, Shared, Started, Target,
+        CURSOR_EMBEDDED, CURSOR_HIDDEN, CURSOR_METADATA, DEVICE_KEYBOARD, DEVICE_POINTER,
+        DEVICE_TOUCHSCREEN, DEVICES_ALL, PERSIST_NONE, PERSIST_UNTIL_REVOKED, SOURCE_MONITOR,
+        SOURCE_WINDOW, Selection, Session, Sessions, Shared, Started, Target,
     },
     stream::{CursorMode, Stream},
     wayland::Wayland,
@@ -178,6 +182,29 @@ impl ScreenCast {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Grant {
+    devices: u32,
+    clipboard: bool,
+}
+
+fn device_names(devices: u32) -> String {
+    let names: Vec<&str> = [
+        (DEVICE_KEYBOARD, "keyboard"),
+        (DEVICE_POINTER, "pointer"),
+        (DEVICE_TOUCHSCREEN, "touchscreen"),
+    ]
+    .into_iter()
+    .filter(|(device, _)| devices & device != 0)
+    .map(|(_, name)| name)
+    .collect();
+    match names.as_slice() {
+        [] => "nothing".to_owned(),
+        [only] => format!("your {only}"),
+        [first @ .., last] => format!("your {} and {last}", first.join(", ")),
+    }
+}
+
 /// The data inside `restore_data`, if this portal wrote it as a `T`.
 pub fn restore_data<T: glib::variant::FromVariant>(options: &VariantDict) -> Option<T> {
     let (vendor, version, data) =
@@ -245,6 +272,25 @@ impl Recorder {
         Ok(())
     }
 
+    /// Keeps the devices a remote desktop session asks for, and how long
+    /// to keep the choice for.
+    pub fn select_devices(&self, path: &str, options: &VariantDict) -> Result<(), glib::Error> {
+        let session = self.sessions.waiting_remote(path, "for devices")?;
+        let mut selection = session.selection.borrow_mut();
+        if let Some(types) = options::option::<u32>(options, "types") {
+            selection.devices = types & DEVICES_ALL;
+        }
+        selection.persist_mode = persist_mode(options);
+        if let Some((devices, clipboard, entries)) =
+            restore_data::<(u32, bool, Vec<RestoreEntry>)>(options)
+        {
+            selection.restore_devices = Some(devices);
+            selection.restore_clipboard = clipboard;
+            selection.restore = restore_targets(entries);
+        }
+        Ok(())
+    }
+
     /// Answers a Start: asks which sources to record unless the app was
     /// given them before, and hands their streams over once they are on
     /// the graph.
@@ -268,7 +314,7 @@ impl Recorder {
         let mut request = Request::export(connection, &start.handle)?;
         session.starting.set(true);
         let answer = request
-            .unless_closed(self.answer_start(&wayland, &session, &start))
+            .unless_closed(self.answer_start(connection, &wayland, &session, &start))
             .await;
         session.starting.set(false);
         let (response, results) = match answer {
@@ -284,85 +330,174 @@ impl Recorder {
 
     async fn answer_start(
         &self,
+        connection: &DBusConnection,
         wayland: &Rc<Wayland>,
         session: &Session,
         start: &Start,
     ) -> Result<(Started, VariantDict), Response> {
-        let offered = offered(wayland, &session.selection.borrow());
-        if offered.is_empty() {
+        // A remote desktop session only records if sources were selected.
+        let casting = !session.remote || session.selection.borrow().sources_selected;
+        let offered = if casting {
+            offered(wayland, &session.selection.borrow())
+        } else {
+            Vec::new()
+        };
+        if casting && offered.is_empty() {
             glib::g_warning!(
                 LOG_DOMAIN,
                 "there is nothing of the kind asked for to record"
             );
             return Err(Response::Other);
         }
-        let (persist, restored) = {
+        if session.remote && wayland.globals.eis.is_none() {
+            glib::g_warning!(
+                LOG_DOMAIN,
+                "the compositor offers no meridian_eis_v1 to emulate input with"
+            );
+            return Err(Response::Other);
+        }
+        let (persist, devices, clipboard, restored) = {
             let selection = session.selection.borrow();
+            let clipboard = session.remote
+                && selection.clipboard_requested
+                && wayland.globals.data_control.is_some();
+            // An earlier remote desktop choice only stands for no more than
+            // it granted.
+            let granted = !session.remote
+                || (selection
+                    .restore_devices
+                    .is_some_and(|devices| selection.devices & !devices == 0)
+                    && (!clipboard || selection.restore_clipboard));
+            let restored = granted
+                .then(|| {
+                    if casting {
+                        Some(restorable(&selection.restore, &offered, selection.multiple))
+                            .filter(|restored| !restored.is_empty())
+                    } else {
+                        Some(Vec::new())
+                    }
+                })
+                .flatten();
             (
                 selection.persist_mode,
-                restorable(&selection.restore, &offered, selection.multiple),
+                selection.devices,
+                clipboard,
+                restored,
             )
         };
-        let (chosen, persisted) = if restored.is_empty() {
-            self.pick(session, &offered, &start.app_id, &start.parent_window)
-                .await?
-        } else {
-            (restored, persist)
+        let (chosen, persisted) = match restored {
+            Some(restored) => (restored, persist),
+            None => {
+                self.pick(session, &offered, start, Grant { devices, clipboard })
+                    .await?
+            }
         };
         let shared = self.share(wayland, session, &chosen).await?;
         let results = VariantDict::new(None);
         results.insert_value("streams", &streams(&shared, session.remote));
+        let mut entries = restore_entries(&shared).to_variant();
+        let mut started = Started::new(shared);
+        if session.remote {
+            let targets: Vec<_> = started
+                .shared
+                .iter()
+                .map(|shared| remote_input::Target {
+                    window: shared.target.kind == SOURCE_WINDOW,
+                    key: shared.target.key.clone(),
+                    mapping_id: shared.mapping_id.clone(),
+                })
+                .collect();
+            started.input =
+                Some(RemoteInput::new(wayland, devices, &targets).ok_or(Response::Other)?);
+            started.devices = devices;
+            started.clipboard = clipboard
+                .then(|| SharedClipboard::new(wayland, connection, &session.path))
+                .flatten();
+            let clipboard = started.clipboard.is_some();
+            results.insert_value("devices", &devices.to_variant());
+            results.insert_value("clipboard_enabled", &clipboard.to_variant());
+            entries =
+                Variant::tuple_from_iter([devices.to_variant(), clipboard.to_variant(), entries]);
+        }
         if persist != PERSIST_NONE {
             // Said even when it is none, since saying nothing keeps what
             // the app asked for.
             results.insert_value("persist_mode", &persisted.to_variant());
         }
         if persisted != PERSIST_NONE {
-            results.insert_value(
-                "restore_data",
-                &restore(&restore_entries(&shared).to_variant()),
-            );
+            results.insert_value("restore_data", &restore(&entries));
         }
-        Ok((Started::new(shared), results))
+        Ok((started, results))
     }
 
     async fn pick(
         &self,
         session: &Session,
         offered: &[Target],
-        app_id: &str,
-        parent_window: &str,
+        start: &Start,
+        grant: Grant,
     ) -> Result<(Vec<Target>, u32), Response> {
         let (types, multiple, persist) = {
             let selection = session.selection.borrow();
             (selection.types, selection.multiple, selection.persist_mode)
         };
-        let who = if app_id.is_empty() {
+        let who = if start.app_id.is_empty() {
             "An application"
         } else {
-            app_id
+            &start.app_id
         };
-        let what = match types {
-            SOURCE_WINDOW => "wants to record a window.",
-            SOURCE_MONITOR => "wants to record the screen.",
-            _ => "wants to record the screen or a window.",
-        };
-        let text = Text {
-            title: "Screen Sharing".to_owned(),
-            subtitle: "Share your screen?".to_owned(),
-            body: format!("{who} {what}"),
-            deny_label: "Cancel".to_owned(),
-            grant_label: "Share".to_owned(),
-            icon: "video-display-symbolic".to_owned(),
-            modal: true,
+        let text = if session.remote {
+            let seeing = match (offered.is_empty(), types) {
+                (true, _) => ".",
+                (false, SOURCE_WINDOW) => ", and to see a window.",
+                (false, SOURCE_MONITOR) => ", and to see the screen.",
+                (false, _) => ", and to see the screen or a window.",
+            };
+            let clipboard = if grant.clipboard {
+                " It will also be able to read and change the clipboard."
+            } else {
+                ""
+            };
+            Text {
+                title: "Remote Desktop".to_owned(),
+                subtitle: "Allow remote control?".to_owned(),
+                body: format!(
+                    "{who} wants to control {}{seeing}{clipboard}",
+                    device_names(grant.devices)
+                ),
+                deny_label: "Cancel".to_owned(),
+                grant_label: "Allow".to_owned(),
+                icon: "preferences-desktop-remote-desktop-symbolic".to_owned(),
+                modal: true,
+            }
+        } else {
+            let what = match types {
+                SOURCE_WINDOW => "wants to record a window.",
+                SOURCE_MONITOR => "wants to record the screen.",
+                _ => "wants to record the screen or a window.",
+            };
+            Text {
+                title: "Screen Sharing".to_owned(),
+                subtitle: "Share your screen?".to_owned(),
+                body: format!("{who} {what}"),
+                deny_label: "Cancel".to_owned(),
+                grant_label: "Share".to_owned(),
+                icon: "video-display-symbolic".to_owned(),
+                modal: true,
+            }
         };
         let picker = Picker::new(offered, multiple, persist);
-        let mut question = Question::new(&text, Vec::new(), Some(&picker.widget), parent_window);
+        let mut question = Question::new(
+            &text,
+            Vec::new(),
+            picker.widget.as_ref(),
+            &start.parent_window,
+        );
         picker.follow(question.grant());
         let granted = question.answer().await.granted;
         let chosen = picker.chosen(offered);
         drop(question);
-        if !granted || chosen.is_empty() {
+        if !granted || (!offered.is_empty() && chosen.is_empty()) {
             return Err(Response::Cancelled);
         }
         Ok((
@@ -397,6 +532,9 @@ impl Recorder {
         session: &Session,
         chosen: &[Target],
     ) -> Result<Vec<Shared>, Response> {
+        if chosen.is_empty() {
+            return Ok(Vec::new());
+        }
         let pipewire = self.pipewire().ok_or(Response::Other)?;
         let cursor = match session.selection.borrow().cursor_mode {
             CURSOR_EMBEDDED => CursorMode::Embedded,
@@ -560,7 +698,8 @@ pub fn restore(data: &Variant) -> Variant {
 /// The sources on offer, a check button each, and whether to remember the
 /// choice when the app asked to keep it.
 pub struct Picker {
-    pub widget: gtk::Widget,
+    /// None with nothing on offer and nothing to remember.
+    pub widget: Option<gtk::Widget>,
     checks: Rc<Vec<gtk::CheckButton>>,
     remember: Option<adw::SwitchRow>,
 }
@@ -612,25 +751,29 @@ impl Picker {
             group.add(&row);
             checks.push(check);
         }
-        let scrolled = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(360)
-            .child(&list)
-            .build();
+        let scrolled = (!offered.is_empty()).then(|| {
+            gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .propagate_natural_height(true)
+                .max_content_height(360)
+                .child(&list)
+                .build()
+        });
         let remember = remember_row(persist);
-        let widget: gtk::Widget = match &remember {
-            None => scrolled.upcast(),
-            Some(row) => {
+        let widget: Option<gtk::Widget> = match (scrolled, &remember) {
+            (scrolled, None) => scrolled.map(Cast::upcast),
+            (scrolled, Some(row)) => {
                 let both = gtk::Box::builder()
                     .orientation(gtk::Orientation::Vertical)
                     .spacing(12)
                     .build();
-                both.append(&scrolled);
+                if let Some(scrolled) = scrolled {
+                    both.append(&scrolled);
+                }
                 let group = adw::PreferencesGroup::new();
                 group.add(row);
                 both.append(&group);
-                both.upcast()
+                Some(both.upcast())
             }
         };
         Self {
