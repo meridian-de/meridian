@@ -1,0 +1,127 @@
+//! The installed application a window belongs to, found by its app id,
+//! which apps set to their desktop file's name or something close to it.
+
+use gtk::gdk;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
+
+use gtk::prelude::*;
+
+type Listener = (u64, Rc<dyn Fn()>);
+
+pub struct Apps {
+    monitor: gio::AppInfoMonitor,
+    found: RefCell<HashMap<String, Option<gio_unix::DesktopAppInfo>>>,
+    listeners: RefCell<Vec<Listener>>,
+    next_listener: Cell<u64>,
+}
+
+impl Apps {
+    pub fn new() -> Rc<Self> {
+        let apps = Rc::new(Self {
+            monitor: gio::AppInfoMonitor::get(),
+            found: RefCell::default(),
+            listeners: RefCell::default(),
+            next_listener: Cell::new(0),
+        });
+        // The monitor stays quiet until the list has been read once.
+        let _ = gio::AppInfo::all();
+        let weak = Rc::downgrade(&apps);
+        apps.monitor.connect_changed(move |_| {
+            if let Some(apps) = weak.upgrade() {
+                apps.found.borrow_mut().clear();
+                let listeners: Vec<_> = apps
+                    .listeners
+                    .borrow()
+                    .iter()
+                    .map(|(_, listener)| Rc::clone(listener))
+                    .collect();
+                for listener in listeners {
+                    listener();
+                }
+            }
+        });
+        apps
+    }
+
+    /// Runs `listener` when apps are installed or removed.
+    pub fn connect_changed(&self, listener: impl Fn() + 'static) -> u64 {
+        let id = self.next_listener.get();
+        self.next_listener.set(id + 1);
+        self.listeners.borrow_mut().push((id, Rc::new(listener)));
+        id
+    }
+
+    pub fn disconnect(&self, id: u64) {
+        self.listeners.borrow_mut().retain(|(kept, _)| *kept != id);
+    }
+
+    pub fn for_app_id(&self, app_id: &str) -> Option<gio_unix::DesktopAppInfo> {
+        if let Some(found) = self.found.borrow().get(app_id) {
+            return found.clone();
+        }
+        let found = search(app_id);
+        self.found
+            .borrow_mut()
+            .insert(app_id.to_owned(), found.clone());
+        found
+    }
+}
+
+fn search(app_id: &str) -> Option<gio_unix::DesktopAppInfo> {
+    if app_id.is_empty() {
+        return None;
+    }
+    let lower = app_id.to_lowercase();
+    if let Some(app) = [app_id, lower.as_str()]
+        .into_iter()
+        .find_map(|name| gio_unix::DesktopAppInfo::new(&format!("{name}.desktop")))
+    {
+        return Some(app);
+    }
+    let all: Vec<gio_unix::DesktopAppInfo> = gio::AppInfo::all()
+        .into_iter()
+        .filter_map(|app| app.downcast().ok())
+        .collect();
+    all.iter()
+        .find(|app| {
+            app.startup_wm_class()
+                .is_some_and(|class| class.eq_ignore_ascii_case(app_id))
+        })
+        .or_else(|| all.iter().find(|app| named_like(app, app_id)))
+        .cloned()
+}
+
+fn named_like(app: &gio_unix::DesktopAppInfo, app_id: &str) -> bool {
+    let Some(id) = app.id() else {
+        return false;
+    };
+    let id = id.strip_suffix(".desktop").unwrap_or(&id);
+    let last = id.rsplit('.').next().unwrap_or(id);
+    id.eq_ignore_ascii_case(app_id) || last.eq_ignore_ascii_case(app_id)
+}
+
+/// Whether the app's desktop file has a New Window action.
+pub fn offers_new_window(app: &gio_unix::DesktopAppInfo) -> bool {
+    app.list_actions()
+        .iter()
+        .any(|action| action == "new-window")
+}
+
+/// Starts `app`, or asks it for a new window when `new_window` is set and
+/// it offers one, the way `display` launches apps.
+pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool, display: &gdk::Display) {
+    let context = display.app_launch_context();
+    if new_window && offers_new_window(app) {
+        app.launch_action("new-window", Some(&context));
+    } else if let Err(error) = app.launch(&[], Some(&context)) {
+        glib::g_warning!(
+            crate::LOG_DOMAIN,
+            "could not start {}: {error}",
+            app.id().unwrap_or_default()
+        );
+    }
+}

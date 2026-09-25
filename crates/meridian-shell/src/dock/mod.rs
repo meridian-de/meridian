@@ -1,0 +1,1628 @@
+//! The bar of apps at the bottom of a display: Show Apps, the apps pinned
+//! to it and the others that have windows open, then the windows
+//! minimized, then the applets, the folders and the Trash. Clicking an app
+//! starts it or brings its windows forward.
+
+mod actions;
+mod items;
+mod preview;
+mod row;
+mod stack;
+mod trash;
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    fmt::Write,
+    rc::Rc,
+};
+
+use adw::prelude::*;
+use gdk_wayland::prelude::*;
+use gtk::{gdk, graphene, gsk};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+use self::{
+    items::{Item, Kind},
+    row::DockRow,
+};
+use crate::{
+    Shell,
+    apps::{self, Apps},
+    glass::Corners,
+    launcher::Launcher,
+    motion,
+    slide::Slide,
+    wayland::{Change, ListenerId, Rect, Window},
+};
+
+const WINDOW_KEY: &str = "window:";
+const MINIMIZED_KEY: &str = "minimized:";
+const STACK_KEY: &str = "stack:";
+const LAUNCHER_KEY: &str = "launcher:";
+const TRASH_KEY: &str = "trash:";
+const HIDE_DELAY_MSEC: u64 = 400;
+const SHOW_MSEC: u32 = 250;
+const HIDE_MSEC: u32 = 300;
+const GROW_MSEC: u32 = 250;
+/// How long a restored window's picture fades as the window comes out of
+/// it, before its place closes.
+const EMPTY_MSEC: u32 = 200;
+const SPACING: f64 = 2.0;
+const PLATE_PADDING: i32 = 4;
+const REACH: f64 = 2.5;
+const ZOOM_MSEC: u32 = 150;
+const BOUNCE_HEIGHT: f64 = 0.4;
+const BOUNCE_MSEC: u32 = 700;
+const RISE: f64 = 8.0;
+const RISE_MSEC: u32 = 200;
+const LAUNCH_USEC: i64 = 10_000_000;
+/// A symbolic icon for Show Apps, in a square as large as an icon.
+const GLYPH_SIZE: f64 = 0.8;
+
+const STYLE: &str = include_str!("dock.css");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Always,
+    Autohide,
+    Dodge,
+}
+
+struct Slot {
+    widget: gtk::Widget,
+    separator: bool,
+    width: i32,
+    height: i32,
+    scale: f64,
+    x: f64,
+    lift: f64,
+}
+
+struct Layout {
+    slots: Vec<Slot>,
+    rest_width: f64,
+    rest_height: i32,
+    headroom: i32,
+    widest: f64,
+}
+
+struct Arrival {
+    shown: Rc<Cell<f64>>,
+    coming: bool,
+    animation: adw::TimedAnimation,
+}
+
+struct Wanted {
+    key: String,
+    app: Option<gio_unix::DesktopAppInfo>,
+    pinned: bool,
+    windows: Vec<u32>,
+}
+
+pub struct Dock {
+    shell: Rc<Shell>,
+    settings: Option<gio::Settings>,
+    monitor: Option<gdk::Monitor>,
+    launcher: Rc<Launcher>,
+    window: gtk::Window,
+    row: DockRow,
+    plate: gtk::Box,
+    separator: gtk::Separator,
+    applet_separator: gtk::Separator,
+    show_apps: RefCell<Option<Rc<Item>>>,
+    trash: RefCell<Option<Rc<Item>>>,
+    trash_monitor: RefCell<Option<gio::FileMonitor>>,
+    sizes: gtk::CssProvider,
+    sizes_factor: Cell<f64>,
+    items: RefCell<Vec<Rc<Item>>>,
+    minimized: RefCell<Vec<Rc<Item>>>,
+    stacks: RefCell<Vec<Rc<Item>>>,
+    minimized_order: RefCell<Vec<u32>>,
+    sent: RefCell<HashMap<u32, Rect>>,
+    visibility: Cell<Visibility>,
+    revealed: Cell<bool>,
+    pointer_inside: Cell<bool>,
+    menu_open: Cell<bool>,
+    hide_timeout: RefCell<Option<glib::SourceId>>,
+    sunk: Cell<f64>,
+    slide: RefCell<Option<adw::TimedAnimation>>,
+    arrivals: RefCell<HashMap<gtk::Widget, Arrival>>,
+    pointer_x: Cell<f64>,
+    zoom: Cell<f64>,
+    zoom_in: Cell<bool>,
+    zoom_animation: RefCell<Option<adw::TimedAnimation>>,
+    bouncing: RefCell<Option<gtk::TickCallbackId>>,
+    dropped_here: Cell<bool>,
+    exclusive: Cell<Option<i32>>,
+    input_area: Cell<Option<(i32, i32, i32, i32)>>,
+    launcher_icon: RefCell<String>,
+    listeners: RefCell<Listeners>,
+}
+
+#[derive(Default)]
+struct Listeners {
+    wayland: Option<ListenerId>,
+    apps: Option<u64>,
+    settings: Option<glib::SignalHandlerId>,
+    clock: Option<(gdk::FrameClock, glib::SignalHandlerId)>,
+}
+
+impl Dock {
+    /// A dock on `monitor`, or where the compositor puts panels. `settings`
+    /// is `org.meridian.dock`, when it is installed; `launcher` is what Show
+    /// Apps opens.
+    pub fn new(
+        shell: &Rc<Shell>,
+        application: &adw::Application,
+        settings: Option<&gio::Settings>,
+        monitor: Option<&gdk::Monitor>,
+        launcher: &Rc<Launcher>,
+    ) -> Rc<Self> {
+        let window = gtk::Window::builder()
+            .application(application)
+            .title("Dock")
+            .css_classes(["dock"])
+            .build();
+        window.init_layer_shell();
+        window.set_namespace(Some("dock"));
+        window.set_monitor(monitor);
+        window.set_layer(Layer::Top);
+        // Along all of the bottom edge, so that the window keeps its size as
+        // icons come and go; the plate is laid out in its middle.
+        for edge in [Edge::Bottom, Edge::Left, Edge::Right] {
+            window.set_anchor(edge, true);
+        }
+        // Taking the keyboard would take the focus from the window whose
+        // icon is clicked, so the click could not tell that it had it.
+        window.set_keyboard_mode(KeyboardMode::None);
+
+        let sizes = gtk::CssProvider::new();
+        if let Some(display) = gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &sizes,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+        }
+        let row = DockRow::new();
+        let plate = gtk::Box::builder().css_classes(["dock-plate"]).build();
+        let separator = gtk::Separator::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["dock-separator"])
+            .build();
+        let applet_separator = gtk::Separator::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["dock-separator"])
+            .build();
+        row.place(&plate, None);
+        row.place(&separator, Some(plate.upcast_ref()));
+        row.place(&applet_separator, Some(separator.upcast_ref()));
+        window.set_child(Some(&row));
+
+        let dock = Rc::new(Self {
+            shell: Rc::clone(shell),
+            settings: settings.cloned(),
+            monitor: monitor.cloned(),
+            launcher: Rc::clone(launcher),
+            window,
+            row,
+            plate,
+            separator,
+            applet_separator,
+            show_apps: RefCell::default(),
+            trash: RefCell::default(),
+            trash_monitor: RefCell::default(),
+            sizes,
+            sizes_factor: Cell::new(0.0),
+            items: RefCell::default(),
+            minimized: RefCell::default(),
+            stacks: RefCell::default(),
+            minimized_order: RefCell::default(),
+            sent: RefCell::default(),
+            visibility: Cell::new(Visibility::Always),
+            revealed: Cell::new(true),
+            pointer_inside: Cell::new(false),
+            menu_open: Cell::new(false),
+            hide_timeout: RefCell::default(),
+            sunk: Cell::new(0.0),
+            slide: RefCell::default(),
+            arrivals: RefCell::default(),
+            pointer_x: Cell::new(0.0),
+            zoom: Cell::new(0.0),
+            zoom_in: Cell::new(false),
+            zoom_animation: RefCell::default(),
+            bouncing: RefCell::default(),
+            dropped_here: Cell::new(false),
+            exclusive: Cell::new(None),
+            input_area: Cell::new(None),
+            launcher_icon: RefCell::default(),
+            listeners: RefCell::default(),
+        });
+        dock.row.set_dock(Rc::downgrade(&dock));
+        dock.build();
+        dock
+    }
+
+    fn build(self: &Rc<Self>) {
+        if !self.shell.wayland.manages_windows() {
+            glib::g_warning!(
+                crate::LOG_DOMAIN,
+                "the compositor does not let the dock manage windows, so it only starts apps"
+            );
+        }
+        let show_apps = self.make_item(LAUNCHER_KEY.to_owned(), Kind::Launcher);
+        show_apps.image.add_css_class("dock-show-apps");
+        show_apps.set_name("Show Apps");
+        self.show_apps.replace(Some(show_apps));
+        let trash = self.make_item(TRASH_KEY.to_owned(), Kind::Trash);
+        trash.set_name("Trash");
+        self.trash.replace(Some(Rc::clone(&trash)));
+        self.watch_trash(&trash);
+        self.shell.glass.make(&self.plate, Corners::Radius(24), 3);
+        self.accept_drops();
+        self.add_actions();
+        self.follow_pointer();
+
+        let weak = Rc::downgrade(self);
+        self.window.connect_realize(move |window| {
+            let (Some(dock), Some(clock)) = (weak.upgrade(), window.frame_clock()) else {
+                return;
+            };
+            let weak = Rc::downgrade(&dock);
+            let handler = clock.connect_after_paint(move |_| {
+                if let Some(dock) = weak.upgrade() {
+                    dock.settle();
+                    dock.send_rectangles();
+                }
+            });
+            dock.listeners.borrow_mut().clock = Some((clock, handler));
+        });
+
+        let mut listeners = self.listeners.borrow_mut();
+        let weak = Rc::downgrade(self);
+        listeners.wayland = Some(self.shell.wayland.connect_changed(move |change| {
+            let Some(dock) = weak.upgrade() else {
+                return;
+            };
+            if change == Change::Windows {
+                dock.refresh();
+            }
+            if change != Change::Workspaces {
+                dock.keep_clear();
+            }
+            if change == Change::Moved {
+                dock.send_rectangles();
+            }
+        }));
+        let weak = Rc::downgrade(self);
+        listeners.apps = Some(self.shell.apps.connect_changed(move || {
+            if let Some(dock) = weak.upgrade() {
+                dock.refresh();
+            }
+        }));
+        if let Some(settings) = &self.settings {
+            let weak = Rc::downgrade(self);
+            listeners.settings = Some(settings.connect_changed(None, move |_, _| {
+                if let Some(dock) = weak.upgrade() {
+                    dock.refresh();
+                    dock.apply_visibility();
+                }
+            }));
+        }
+        drop(listeners);
+        self.refresh();
+        self.apply_visibility();
+        self.window.present();
+    }
+
+    fn apps(&self) -> &Apps {
+        &self.shell.apps
+    }
+
+    fn setting_flag(&self, key: &str, fallback: bool) -> bool {
+        self.settings
+            .as_ref()
+            .filter(|settings| motion::has_key(settings, key))
+            .map_or(fallback, |settings| settings.boolean(key))
+    }
+
+    fn pinned(&self) -> Vec<String> {
+        self.settings.as_ref().map_or_else(Vec::new, |settings| {
+            settings
+                .strv("favorite-apps")
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        })
+    }
+
+    fn set_pinned(&self, ids: &[String]) {
+        if let Some(settings) = &self.settings {
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            if let Err(error) = settings.set_strv("favorite-apps", ids) {
+                glib::g_warning!(crate::LOG_DOMAIN, "cannot pin: {error}");
+            }
+        }
+    }
+
+    fn unpin(&self, key: &str) {
+        let mut ids = self.pinned();
+        ids.retain(|id| id != key);
+        self.set_pinned(&ids);
+    }
+
+    fn icon_size(&self) -> i32 {
+        self.settings
+            .as_ref()
+            .map_or(48, |settings| settings.int("icon-size"))
+    }
+
+    fn bounce_height(&self) -> i32 {
+        (f64::from(self.icon_size()) * BOUNCE_HEIGHT).ceil() as i32
+    }
+
+    /// Icons are drawn this large and scaled down at rest, so that
+    /// magnified ones stay sharp.
+    fn image_size(&self) -> i32 {
+        let icon = self.icon_size();
+        match &self.settings {
+            Some(settings) if settings.boolean("magnification") => {
+                let scale = settings.double("magnification-scale");
+                icon.max(128.min((f64::from(icon) * scale).round() as i32))
+            }
+            _ => icon,
+        }
+    }
+
+    fn rest_scale(&self) -> f64 {
+        f64::from(self.icon_size()) / f64::from(self.image_size())
+    }
+
+    fn all_items(&self) -> Vec<Rc<Item>> {
+        [&self.items, &self.minimized, &self.stacks]
+            .into_iter()
+            .flat_map(|items| items.borrow().clone())
+            .chain(self.show_apps.borrow().clone())
+            .chain(self.trash.borrow().clone())
+            .collect()
+    }
+
+    fn item_of(&self, widget: &gtk::Widget) -> Option<Rc<Item>> {
+        self.all_items()
+            .into_iter()
+            .find(|item| item.button.upcast_ref::<gtk::Widget>() == widget)
+    }
+
+    fn lay_out(&self, width: i32) -> Layout {
+        let rest = self.rest_scale();
+        let mut layout = Layout {
+            slots: Vec::new(),
+            rest_width: 0.0,
+            rest_height: 0,
+            headroom: 0,
+            widest: 0.0,
+        };
+        let mut tallest = 0;
+        for child in self.row.children() {
+            if child == *self.plate.upcast_ref::<gtk::Widget>() || !child.should_layout() {
+                continue;
+            }
+            let separator = child.is::<gtk::Separator>();
+            let (_, width, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+            let (_, height, _, _) = child.measure(gtk::Orientation::Vertical, -1);
+            let presence = self.presence(&child);
+            let scale = if separator { presence } else { rest * presence };
+            if !separator {
+                tallest = tallest.max(height);
+                layout.widest = layout.widest.max(f64::from(width));
+            }
+            if !layout.slots.is_empty() {
+                layout.rest_width += SPACING * presence;
+            }
+            let x = layout.rest_width;
+            layout.rest_width += f64::from(width) * scale;
+            layout.slots.push(Slot {
+                widget: child,
+                separator,
+                width,
+                height,
+                scale,
+                x,
+                lift: 0.0,
+            });
+        }
+        layout.rest_height = (f64::from(tallest) * rest).ceil() as i32;
+        // Room for a bouncing icon too, when icons do not grow.
+        layout.headroom = (tallest - layout.rest_height).max(self.bounce_height());
+        // With nothing pinned or open the plate stays, an icon's size, for
+        // apps to be dropped on.
+        if layout.slots.is_empty() {
+            layout.rest_width = f64::from(self.icon_size());
+            layout.rest_height = self.icon_size();
+        }
+        if self.zoom.get() > 0.0 && rest < 1.0 {
+            self.magnify(&mut layout, rest);
+        }
+        let left = (f64::from(width) - layout.rest_width) / 2.0;
+        let now = glib::monotonic_time();
+        let leap = f64::from(motion::at_speed(BOUNCE_MSEC)) * 1000.0;
+        for slot in &mut layout.slots {
+            slot.x += left;
+            if let Some(launched) = self
+                .item_of(&slot.widget)
+                .and_then(|item| item.launched_at.get())
+            {
+                let along = (now - launched) as f64 / leap;
+                let bounce = along - along.floor();
+                // Up and down as a thrown thing goes.
+                slot.lift = f64::from(self.bounce_height()) * 4.0 * bounce * (1.0 - bounce);
+            }
+        }
+        layout
+    }
+
+    fn magnify(&self, layout: &mut Layout, rest: f64) {
+        let pointer =
+            (self.pointer_x.get() + layout.rest_width / 2.0).clamp(0.0, layout.rest_width);
+        let mut x = 0.0;
+        let mut offset = None;
+        for slot in &mut layout.slots {
+            let rest_width = f64::from(slot.width) * slot.scale;
+            if !slot.separator {
+                let reach = REACH * rest_width;
+                let distance = (pointer - (slot.x + rest_width / 2.0)).abs();
+                if distance < reach {
+                    slot.scale += (1.0 - rest)
+                        * self.zoom.get()
+                        * ((std::f64::consts::PI * distance / reach).cos() + 1.0)
+                        / 2.0;
+                }
+            }
+            let shown = f64::from(slot.width) * slot.scale;
+            if offset.is_none() && pointer <= slot.x + rest_width {
+                let along = ((pointer - slot.x) / rest_width).clamp(0.0, 1.0);
+                offset = Some(pointer - (x + along * shown));
+            }
+            slot.x = x;
+            x += shown + SPACING;
+        }
+        let offset = offset.unwrap_or(pointer - (x - SPACING));
+        for slot in &mut layout.slots {
+            slot.x += offset;
+        }
+    }
+
+    fn measure(&self, orientation: gtk::Orientation) -> i32 {
+        let layout = self.lay_out(0);
+        if orientation == gtk::Orientation::Horizontal {
+            // As wide as the plate gets at most, whichever end the pointer
+            // is at, so that magnifying never resizes the window.
+            let spread = (REACH + 1.0) * (1.0 - self.rest_scale()) * layout.widest;
+            (layout.rest_width + 2.0 * spread).ceil() as i32 + 2 * PLATE_PADDING
+        } else {
+            layout.headroom + layout.rest_height + 2 * PLATE_PADDING
+        }
+    }
+
+    fn allocate(&self, width: i32, height: i32) {
+        let layout = self.lay_out(width);
+        let bottom = height - PLATE_PADDING;
+        let top = bottom - layout.rest_height;
+        let sunk = self.sunk.get();
+        let at = |x: f64, y: f64| {
+            Some(
+                gsk::Transform::new().translate(&graphene::Point::new(x as f32, (y + sunk) as f32)),
+            )
+        };
+        let (left, right) =
+            if let (Some(first), Some(last)) = (layout.slots.first(), layout.slots.last()) {
+                (
+                    first.x.floor() as i32 - PLATE_PADDING,
+                    (last.x + f64::from(last.width) * last.scale).ceil() as i32 + PLATE_PADDING,
+                )
+            } else {
+                let left = ((f64::from(width) - layout.rest_width) / 2.0) as i32 - PLATE_PADDING;
+                (left, left + layout.rest_width as i32 + 2 * PLATE_PADDING)
+            };
+        self.plate.allocate(
+            right - left,
+            layout.rest_height + 2 * PLATE_PADDING,
+            -1,
+            at(f64::from(left), f64::from(top - PLATE_PADDING)),
+        );
+        for slot in &layout.slots {
+            if slot.separator {
+                slot.widget.allocate(
+                    slot.width,
+                    layout.rest_height,
+                    -1,
+                    at(slot.x.round(), f64::from(top)),
+                );
+                continue;
+            }
+            let transform = at(
+                slot.x,
+                f64::from(bottom) - f64::from(slot.height) * slot.scale - slot.lift,
+            )
+            .map(|moved| moved.scale(slot.scale as f32, slot.scale as f32));
+            slot.widget.allocate(slot.width, slot.height, -1, transform);
+            // Buttons do not move their popovers along with them.
+            for child in std::iter::successors(slot.widget.first_child(), gtk::Widget::next_sibling)
+            {
+                if let Some(popover) = child.downcast_ref::<gtk::Popover>()
+                    && popover.is_visible()
+                {
+                    popover.present();
+                }
+            }
+        }
+    }
+
+    fn zoom_to(self: &Rc<Self>, magnified: bool) {
+        if magnified == self.zoom_in.get() {
+            return;
+        }
+        self.zoom_in.set(magnified);
+        if let Some(animation) = self.zoom_animation.take() {
+            animation.pause();
+        }
+        let weak = Rc::downgrade(self);
+        let animation = adw::TimedAnimation::new(
+            &self.window,
+            self.zoom.get(),
+            if magnified { 1.0 } else { 0.0 },
+            motion::at_speed(ZOOM_MSEC),
+            adw::CallbackAnimationTarget::new(move |zoom| {
+                if let Some(dock) = weak.upgrade() {
+                    dock.zoom.set(zoom);
+                    dock.row.queue_allocate();
+                }
+            }),
+        );
+        animation.set_easing(adw::Easing::EaseOutCubic);
+        animation.play();
+        self.zoom_animation.replace(Some(animation));
+    }
+
+    fn settle(&self) {
+        let Some(surface) = self.window.surface() else {
+            return;
+        };
+        let (width, height) = (self.window.width(), self.window.height());
+        let exclusive = if self.visibility.get() == Visibility::Always {
+            height - self.lay_out(self.row.width()).headroom
+        } else {
+            0
+        };
+        if self.exclusive.replace(Some(exclusive)) != Some(exclusive) {
+            self.window.set_exclusive_zone(exclusive);
+        }
+        let mut area = (0, 0, width, height);
+        if self.pointer_inside.get() {
+            // As wide as the plate gets while icons grow under the pointer.
+            let span = self.measure(gtk::Orientation::Horizontal).min(width);
+            area = ((width - span) / 2, 0, span, height);
+        } else if let Some(plate) = self.plate.compute_bounds(&self.window) {
+            // A hidden dock leaves the bottom row of the display for the
+            // pointer to find.
+            let top = (plate.y().floor() as i32).clamp(0, (height - 1).max(0));
+            area = (
+                plate.x().floor() as i32,
+                top,
+                plate.width().ceil() as i32,
+                height - top,
+            );
+        }
+        if self.input_area.replace(Some(area)) != Some(area) {
+            let region = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(
+                area.0, area.1, area.2, area.3,
+            ));
+            surface.set_input_region(Some(&region));
+            // The region goes out with the next frame drawn, and sliding
+            // draws none.
+            self.window.queue_draw();
+        }
+    }
+
+    /// The apps to show, pinned ones first, then the ones with windows in
+    /// the order they came; and the minimized windows, in the order they
+    /// were minimized.
+    fn wanted(&self, windows: &[Window]) -> (Vec<Wanted>, Vec<u32>) {
+        let mut wanted: Vec<Wanted> = Vec::new();
+        for id in self.pinned() {
+            if wanted.iter().any(|entry| entry.key == id) {
+                continue;
+            }
+            if let Some(app) = gio_unix::DesktopAppInfo::new(&id) {
+                wanted.push(Wanted {
+                    key: id,
+                    app: Some(app),
+                    pinned: true,
+                    windows: Vec::new(),
+                });
+            }
+        }
+        let mut minimized: Vec<u32> = self
+            .minimized_order
+            .borrow()
+            .iter()
+            .copied()
+            .filter(|id| {
+                windows
+                    .iter()
+                    .any(|window| window.id == *id && window.minimized)
+            })
+            .collect();
+        for window in windows {
+            let app = self.apps().for_app_id(&window.app_id);
+            let mut key = app
+                .as_ref()
+                .and_then(gio::prelude::AppInfoExt::id)
+                .map_or_else(
+                    || format!("{WINDOW_KEY}{}", window.app_id),
+                    |id| id.to_string(),
+                );
+            if app.is_none() && window.app_id.is_empty() {
+                let _ = write!(key, "#{}", window.id);
+            }
+            let index = if let Some(index) = wanted.iter().position(|entry| entry.key == key) {
+                index
+            } else {
+                wanted.push(Wanted {
+                    key,
+                    app,
+                    pinned: false,
+                    windows: Vec::new(),
+                });
+                wanted.len() - 1
+            };
+            wanted[index].windows.push(window.id);
+            if window.minimized && !minimized.contains(&window.id) {
+                minimized.push(window.id);
+            }
+        }
+        (wanted, minimized)
+    }
+
+    fn refresh(self: &Rc<Self>) {
+        let windows = self.shell.wayland.windows();
+        let (wanted, minimized) = self.wanted(&windows);
+        self.minimized_order.replace(minimized.clone());
+
+        let factor = f64::from(self.image_size()) / f64::from(self.icon_size());
+        if (factor - self.sizes_factor.replace(factor)).abs() > f64::EPSILON {
+            self.sizes.load_from_string(&sized_style(factor));
+        }
+
+        let mut arrived = Vec::new();
+        let mut shown_items = self.items.take();
+        let mut items = Vec::new();
+        for entry in wanted {
+            let item = self.reuse(&mut shown_items, entry.key, Kind::App, &mut arrived);
+            item.app.replace(entry.app);
+            item.pinned.set(entry.pinned);
+            item.windows.replace(entry.windows);
+            if item.launched_at.get().is_some()
+                && item.windows.borrow().len() > item.windows_at_launch.get()
+            {
+                item.land();
+            }
+            self.update_item(&item);
+            items.push(item);
+        }
+        let mut shown_minimized = self.minimized.take();
+        let mut pictures = Vec::new();
+        for id in minimized {
+            let item = self.reuse(
+                &mut shown_minimized,
+                format!("{MINIMIZED_KEY}{id}"),
+                Kind::Minimized,
+                &mut arrived,
+            );
+            let app_id = windows
+                .iter()
+                .find(|window| window.id == id)
+                .map(|window| window.app_id.clone())
+                .unwrap_or_default();
+            item.app.replace(self.apps().for_app_id(&app_id));
+            item.windows.replace(vec![id]);
+            self.update_item(&item);
+            pictures.push(item);
+        }
+        let mut shown_stacks = self.stacks.take();
+        let mut stacks = Vec::new();
+        for uri in self.stack_uris() {
+            let item = self.reuse(
+                &mut shown_stacks,
+                format!("{STACK_KEY}{uri}"),
+                Kind::Stack,
+                &mut arrived,
+            );
+            self.update_item(&item);
+            stacks.push(item);
+        }
+        // A window coming back out of its picture leaves it in place a
+        // moment, and the line before it; a closed one takes it along.
+        let mut line_wait = 0;
+        for gone in shown_items
+            .into_iter()
+            .chain(shown_minimized)
+            .chain(shown_stacks)
+        {
+            let restored = gone.kind == Kind::Minimized
+                && gone
+                    .windows
+                    .borrow()
+                    .iter()
+                    .any(|id| windows.iter().any(|window| window.id == *id));
+            let wait = if restored { EMPTY_MSEC } else { 0 };
+            line_wait = line_wait.max(wait);
+            let button = gone.button.clone().upcast();
+            self.move_in_or_out(&button, false, wait, move || gone.remove());
+        }
+        self.items.replace(items);
+        self.minimized.replace(pictures);
+        self.stacks.replace(stacks);
+        self.order_row();
+        for item in arrived {
+            self.arrive(item.button.upcast_ref());
+        }
+
+        let trash = self.setting_flag("show-trash", true);
+        let show_apps = self.setting_flag("show-launcher", true);
+        // A line only between two groups there are; Show Apps leads the
+        // apps.
+        let apps = show_apps || !self.items.borrow().is_empty();
+        let minimized = !self.minimized.borrow().is_empty();
+        self.show_line(&self.separator, apps && minimized, line_wait);
+        self.show_line(
+            &self.applet_separator,
+            (trash || !self.stacks.borrow().is_empty()) && (apps || minimized),
+            line_wait,
+        );
+        if let Some(item) = self.show_apps.borrow().as_ref() {
+            item.button.set_visible(show_apps);
+        }
+        self.show_launcher_icon();
+        if let Some(item) = self.trash.borrow().as_ref() {
+            item.button.set_visible(trash);
+        }
+        self.show_trash();
+        // Windows can join an icon without anything on it changing.
+        self.window.queue_draw();
+        self.row.queue_resize();
+    }
+
+    fn reuse(
+        self: &Rc<Self>,
+        shown: &mut Vec<Rc<Item>>,
+        key: String,
+        kind: Kind,
+        arrived: &mut Vec<Rc<Item>>,
+    ) -> Rc<Item> {
+        if let Some(index) = shown.iter().position(|item| item.key == key) {
+            return shown.remove(index);
+        }
+        let item = self.make_item(key, kind);
+        arrived.push(Rc::clone(&item));
+        item
+    }
+
+    fn order_row(&self) {
+        // Going ones stay where they are, among the others, as they shrink.
+        let going: Vec<(gtk::Widget, Option<gtk::Widget>)> = self
+            .arrivals
+            .borrow()
+            .keys()
+            .filter(|widget| self.item_of(widget).is_none() && !widget.is::<gtk::Separator>())
+            .map(|widget| (widget.clone(), widget.prev_sibling()))
+            .collect();
+        let mut previous: gtk::Widget = self.plate.clone().upcast();
+        let mut place = |widget: &gtk::Widget| {
+            self.row.place(widget, Some(&previous));
+            previous = widget.clone();
+        };
+        if let Some(item) = self.show_apps.borrow().as_ref() {
+            place(item.button.upcast_ref());
+        }
+        for item in self.items.borrow().iter() {
+            place(item.button.upcast_ref());
+        }
+        place(self.separator.upcast_ref());
+        for item in self.minimized.borrow().iter() {
+            place(item.button.upcast_ref());
+        }
+        place(self.applet_separator.upcast_ref());
+        for item in self.stacks.borrow().iter() {
+            place(item.button.upcast_ref());
+        }
+        if let Some(item) = self.trash.borrow().as_ref() {
+            place(item.button.upcast_ref());
+        }
+        for (widget, previous) in going {
+            let previous = previous.filter(|previous| {
+                previous.parent().as_ref() == Some(self.row.upcast_ref::<gtk::Widget>())
+            });
+            self.row.place(&widget, previous.as_ref());
+        }
+    }
+
+    fn presence(&self, widget: &gtk::Widget) -> f64 {
+        self.arrivals
+            .borrow()
+            .get(widget)
+            .map_or(1.0, |arrival| arrival.shown.get())
+    }
+
+    fn arrive(self: &Rc<Self>, widget: &gtk::Widget) {
+        self.move_in_or_out(widget, true, 0, || {});
+    }
+
+    fn show_line(self: &Rc<Self>, line: &gtk::Separator, shown: bool, wait: u32) {
+        let widget: &gtk::Widget = line.upcast_ref();
+        let going = self
+            .arrivals
+            .borrow()
+            .get(widget)
+            .is_some_and(|arrival| !arrival.coming);
+        if shown && (!line.is_visible() || going) {
+            line.set_visible(true);
+            self.arrive(widget);
+        } else if !shown && line.is_visible() && !going {
+            let line = line.clone();
+            self.move_in_or_out(widget, false, wait, move || line.set_visible(false));
+        }
+    }
+
+    fn move_in_or_out(
+        self: &Rc<Self>,
+        widget: &gtk::Widget,
+        coming: bool,
+        wait: u32,
+        gone: impl FnOnce() + 'static,
+    ) {
+        let (from, to) = if coming { (0.0, 1.0) } else { (1.0, 0.0) };
+        let from = self
+            .arrivals
+            .borrow_mut()
+            .remove(widget)
+            .map_or(from, |arrival| {
+                arrival.animation.pause();
+                arrival.shown.get()
+            });
+        let shown = Rc::new(Cell::new(from));
+        let weak = Rc::downgrade(self);
+        let (value, faded) = (Rc::clone(&shown), widget.clone());
+        let (wait, grow) = (motion::at_speed(wait), motion::at_speed(GROW_MSEC));
+        let length = wait + grow;
+        let animation = adw::TimedAnimation::new(
+            widget,
+            0.0,
+            1.0,
+            length,
+            adw::CallbackAnimationTarget::new(move |time| {
+                let time = time * f64::from(length);
+                let moved = adw::Easing::EaseOutCubic
+                    .ease(((time - f64::from(wait)) / f64::from(grow.max(1))).clamp(0.0, 1.0));
+                let along = from + (to - from) * moved;
+                let emptied = if wait == 0 {
+                    0.0
+                } else {
+                    (time / f64::from(wait)).min(1.0)
+                };
+                value.set(along);
+                faded.set_opacity(along * (1.0 - emptied));
+                if let Some(dock) = weak.upgrade() {
+                    dock.row.queue_allocate();
+                }
+            }),
+        );
+        animation.set_easing(adw::Easing::Linear);
+        let weak = Rc::downgrade(self);
+        let (key, gone) = (widget.clone(), RefCell::new(Some(gone)));
+        animation.connect_done(move |_| {
+            if let Some(dock) = weak.upgrade() {
+                dock.arrivals.borrow_mut().remove(&key);
+                dock.row.queue_allocate();
+            }
+            if let Some(gone) = gone.take() {
+                gone();
+            }
+        });
+        self.arrivals.borrow_mut().insert(
+            widget.clone(),
+            Arrival {
+                shown,
+                coming,
+                animation: animation.clone(),
+            },
+        );
+        animation.play();
+    }
+
+    fn stack_uris(&self) -> Vec<String> {
+        let Some(settings) = &self.settings else {
+            return Vec::new();
+        };
+        let mut uris: Vec<String> = Vec::new();
+        for uri in settings.strv("folders") {
+            if !uris.iter().any(|kept| kept == uri.as_str()) {
+                uris.push(uri.to_string());
+            }
+        }
+        if settings.boolean("show-downloads")
+            && let Some(downloads) = glib::user_special_dir(glib::UserDirectory::Downloads)
+            && let Ok(uri) = glib::filename_to_uri(&downloads, None)
+            && !uris.iter().any(|kept| kept == uri.as_str())
+        {
+            uris.push(uri.to_string());
+        }
+        uris
+    }
+
+    fn windows_of(&self, item: &Item) -> Vec<crate::wayland::Window> {
+        let mut windows: Vec<_> = item
+            .windows
+            .borrow()
+            .iter()
+            .filter_map(|id| self.shell.wayland.window(*id))
+            .collect();
+        // Most recently focused first; never focused ones newest first.
+        windows.sort_by(|a, b| {
+            b.last_active
+                .cmp(&a.last_active)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        windows
+    }
+
+    fn update_item(self: &Rc<Self>, item: &Rc<Item>) {
+        if item.kind == Kind::Stack {
+            self.show_stack(item);
+            return;
+        }
+        let windows = self.windows_of(item);
+        let size = self.image_size();
+        item.show_icon(item.app.borrow().as_ref(), &windows, size);
+        let app_name = item
+            .app
+            .borrow()
+            .as_ref()
+            .map(|app| gio::prelude::AppInfoExt::name(app).to_string());
+        let name = if item.kind == Kind::Minimized {
+            let window = windows.first();
+            item.show_preview(window.and_then(|window| window.preview.as_ref()), size);
+            window
+                .map(|window| window.title.clone())
+                .filter(|title| !title.is_empty())
+                .or(app_name)
+                .or_else(|| window.map(|window| window.app_id.clone()))
+                .unwrap_or_default()
+        } else {
+            app_name
+                .or_else(|| {
+                    windows.first().map(|window| {
+                        if window.title.is_empty() {
+                            window.app_id.clone()
+                        } else {
+                            window.title.clone()
+                        }
+                    })
+                })
+                .unwrap_or_default()
+        };
+        item.set_name(&name);
+        let running = !windows.is_empty() && item.kind != Kind::Minimized;
+        set_class(&item.dot, "running", running);
+        set_class(
+            &item.dot,
+            "focused",
+            windows.iter().any(|window| window.activated),
+        );
+    }
+
+    fn on_clicked(self: &Rc<Self>, item: &Rc<Item>) {
+        match item.kind {
+            Kind::Trash => {
+                self.hop(item);
+                open_uri(&self.window, "trash:///");
+                return;
+            }
+            Kind::Stack => {
+                self.open_stack(item);
+                return;
+            }
+            Kind::Launcher => {
+                item.name.popdown();
+                let monitor = self.monitor.clone().or_else(|| {
+                    self.window.surface().and_then(|surface| {
+                        WidgetExt::display(&self.window).monitor_at_surface(&surface)
+                    })
+                });
+                let spared = monitor
+                    .as_ref()
+                    .map(|monitor| self.spared_area(monitor))
+                    .unwrap_or_default();
+                self.launcher.toggle(monitor.as_ref(), spared);
+                return;
+            }
+            Kind::App | Kind::Minimized => {}
+        }
+        if self.launcher.shown() {
+            self.launcher.close();
+        }
+        let windows = self.windows_of(item);
+        let wayland = &self.shell.wayland;
+        if item.kind == Kind::Minimized {
+            if let Some(window) = windows.first() {
+                wayland.activate(window.id);
+            }
+            return;
+        }
+        if windows.is_empty() {
+            self.launch(item, false);
+            return;
+        }
+        // The app's windows come forward together, the one used last on
+        // top; if all are minimized only that one comes back. A click never
+        // puts an app away, nor starts another copy of it: New Window is in
+        // its menu.
+        let shown: Vec<_> = windows.iter().filter(|window| !window.minimized).collect();
+        if shown.is_empty() {
+            wayland.activate(windows[0].id);
+            return;
+        }
+        for window in shown.iter().rev() {
+            wayland.activate(window.id);
+        }
+    }
+
+    fn show_launcher_icon(&self) {
+        let Some(item) = self.show_apps.borrow().clone() else {
+            return;
+        };
+        let icon = self.settings.as_ref().map_or_else(
+            || "view-app-grid-symbolic".to_owned(),
+            |settings| settings.string("launcher-icon").to_string(),
+        );
+        if *self.launcher_icon.borrow() != icon {
+            // An image of the user's, else a name from the icon theme.
+            if glib::Uri::is_valid(&icon, glib::UriFlags::NONE).is_ok() {
+                let file = gio::File::for_uri(&icon);
+                item.image.set_from_gicon(&gio::FileIcon::new(&file));
+            } else {
+                item.image.set_icon_name(Some(&icon));
+            }
+            self.launcher_icon.replace(icon.clone());
+        }
+        let size = self.image_size();
+        item.image.set_size_request(size, size);
+        item.image.set_pixel_size(if icon.ends_with("-symbolic") {
+            (f64::from(size) * GLYPH_SIZE).round() as i32
+        } else {
+            size
+        });
+    }
+
+    fn spared_area(&self, monitor: &gdk::Monitor) -> Rect {
+        let Some(plate) = self.plate.compute_bounds(&self.window) else {
+            return Rect::default();
+        };
+        let area = monitor.geometry();
+        let (width, height) = (self.window.width(), self.window.height());
+        let left = (area.width() - width) / 2;
+        let top = area.height() - height;
+        // Up to the top of the window, where icons grow to.
+        Rect {
+            x: left + plate.x().floor() as i32,
+            y: top,
+            width: plate.width().ceil() as i32,
+            height,
+        }
+    }
+
+    fn launch(self: &Rc<Self>, item: &Rc<Item>, new_window: bool) {
+        let Some(app) = item.app.borrow().clone() else {
+            return;
+        };
+        if self.window.settings().is_gtk_enable_animations() {
+            item.launched_at.set(Some(glib::monotonic_time()));
+            item.lands_at.set(None);
+            item.windows_at_launch.set(item.windows.borrow().len());
+            self.bounce();
+        }
+        apps::launch(&app, new_window, &WidgetExt::display(&self.window));
+    }
+
+    fn hop(self: &Rc<Self>, item: &Item) {
+        if self.window.settings().is_gtk_enable_animations() {
+            let now = glib::monotonic_time();
+            item.launched_at.set(Some(now));
+            item.lands_at
+                .set(Some(now + i64::from(motion::at_speed(BOUNCE_MSEC)) * 1000));
+            self.bounce();
+        }
+    }
+
+    fn bounce(self: &Rc<Self>) {
+        if self.bouncing.borrow().is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let tick = self.row.add_tick_callback(move |_, _| {
+            let Some(dock) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let now = glib::monotonic_time();
+            let mut waiting = false;
+            for item in dock.all_items() {
+                if item
+                    .launched_at
+                    .get()
+                    .is_some_and(|launched| now - launched > LAUNCH_USEC)
+                {
+                    item.land();
+                }
+                if item.lands_at.get().is_some_and(|lands| now >= lands) {
+                    item.launched_at.set(None);
+                    item.lands_at.set(None);
+                }
+                waiting |= item.launched_at.get().is_some();
+            }
+            dock.row.queue_allocate();
+            if waiting {
+                glib::ControlFlow::Continue
+            } else {
+                dock.bouncing.replace(None);
+                glib::ControlFlow::Break
+            }
+        });
+        self.bouncing.replace(Some(tick));
+    }
+
+    fn show_menu(self: &Rc<Self>, item: &Rc<Item>) {
+        let menu = gio::Menu::new();
+        let windows = self.windows_of(item);
+        match item.kind {
+            Kind::Launcher => return,
+            Kind::Trash => {
+                menu.append(Some("Open"), Some("dock.open-trash"));
+                menu.append(Some("Empty Trash…"), Some("dock.empty-trash"));
+            }
+            Kind::Stack => {
+                menu.append_item(&menu_item(
+                    "Open",
+                    "dock.open-stack",
+                    &item.key.to_variant(),
+                ));
+                menu.append_item(&menu_item(
+                    "Remove from Dock",
+                    "dock.remove-stack",
+                    &item.key.to_variant(),
+                ));
+            }
+            Kind::Minimized => {
+                let Some(window) = windows.first() else {
+                    return;
+                };
+                menu.append_item(&menu_item("Restore", "dock.focus", &window.id.to_variant()));
+                menu.append_item(&menu_item(
+                    "Close",
+                    "dock.close-window",
+                    &window.id.to_variant(),
+                ));
+            }
+            Kind::App => self.append_app_items(&menu, item, &windows),
+        }
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        self.show_popover(item, popover.upcast_ref());
+    }
+
+    fn append_app_items(&self, menu: &gio::Menu, item: &Item, windows: &[crate::wayland::Window]) {
+        if !windows.is_empty() {
+            let section = gio::Menu::new();
+            for window in windows {
+                let title = if window.title.is_empty() {
+                    &window.app_id
+                } else {
+                    &window.title
+                };
+                section.append_item(&menu_item(title, "dock.focus", &window.id.to_variant()));
+            }
+            menu.append_section(None, &section);
+        }
+        let section = gio::Menu::new();
+        let key = item.key.to_variant();
+        if item.app.borrow().is_some() {
+            section.append_item(&menu_item("New Window", "dock.new-window", &key));
+            if item.pinned.get() {
+                section.append_item(&menu_item("Unpin from Dock", "dock.unpin", &key));
+            } else if self.settings.is_some() {
+                section.append_item(&menu_item("Pin to Dock", "dock.pin", &key));
+            }
+        }
+        if !windows.is_empty() {
+            let label = if windows.len() == 1 {
+                "Quit"
+            } else {
+                "Quit All Windows"
+            };
+            section.append_item(&menu_item(label, "dock.quit", &key));
+        }
+        menu.append_section(None, &section);
+    }
+
+    fn show_popover(self: &Rc<Self>, item: &Item, popover: &gtk::Popover) {
+        popover.add_css_class("dock-menu");
+        popover.set_has_arrow(false);
+        popover.set_parent(&item.button);
+        popover.set_position(gtk::PositionType::Top);
+        let weak = Rc::downgrade(self);
+        // Unparented once closed, after the item it chose has run, unless
+        // its icon went away first.
+        popover.connect_closed(move |popover| {
+            if let Some(dock) = weak.upgrade() {
+                dock.menu_open.set(false);
+                dock.zoom_to(dock.pointer_inside.get());
+                dock.hide_soon();
+            }
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        });
+        self.menu_open.set(true);
+        item.name.popdown();
+        // Rising a little out of the dock as it fades in.
+        if let Some(child) = popover.child() {
+            popover.set_child(None::<&gtk::Widget>);
+            let slide = Slide::new(&child);
+            popover.set_child(Some(&slide));
+            let target = adw::CallbackAnimationTarget::new(glib::clone!(
+                #[weak]
+                slide,
+                move |shown| {
+                    slide.set_offset(0.0, RISE * (1.0 - shown));
+                    slide.set_opacity(shown);
+                }
+            ));
+            let rise =
+                adw::TimedAnimation::new(&slide, 0.0, 1.0, motion::at_speed(RISE_MSEC), target);
+            rise.set_easing(adw::Easing::EaseOutCubic);
+            popover.connect_map(move |_| rise.play());
+        }
+        popover.popup();
+    }
+
+    fn apply_visibility(self: &Rc<Self>) {
+        let wanted = match self
+            .settings
+            .as_ref()
+            .map(|settings| settings.string("visibility"))
+            .as_deref()
+        {
+            Some("autohide") => Visibility::Autohide,
+            Some("dodge") => Visibility::Dodge,
+            _ => Visibility::Always,
+        };
+        if self.visibility.replace(wanted) == wanted {
+            return;
+        }
+        self.window.queue_draw();
+        if wanted == Visibility::Always {
+            self.reveal(true);
+        } else {
+            self.keep_clear();
+        }
+    }
+
+    fn keep_clear(self: &Rc<Self>) {
+        match self.visibility.get() {
+            Visibility::Dodge if !self.covered() => self.reveal(true),
+            Visibility::Always => {}
+            _ => self.hide_soon(),
+        }
+    }
+
+    fn covered(&self) -> bool {
+        let Some(monitor) = self
+            .window
+            .surface()
+            .and_then(|surface| WidgetExt::display(&self.window).monitor_at_surface(&surface))
+        else {
+            return false;
+        };
+        let Some(plate) = self.plate.compute_bounds(&self.window) else {
+            return false;
+        };
+        let area = monitor.geometry();
+        // Where the plate is when the dock is out, whether or not it is now:
+        // a dock hidden has it sunk out of the display.
+        let resting = Rect {
+            x: area.x() + (area.width() - self.window.width()) / 2 + plate.x() as i32,
+            y: area.y() + area.height() - self.window.height()
+                + (f64::from(plate.y()) - self.sunk.get()) as i32,
+            width: plate.width() as i32,
+            height: plate.height() as i32,
+        };
+        // Only the window in use: one beside it, under the dock, is not
+        // what the user is looking at.
+        self.shell.wayland.windows().iter().any(|window| {
+            window.activated
+                && !window.minimized
+                && window.frame.is_some_and(|frame| frame.intersects(&resting))
+        })
+    }
+
+    fn hide_soon(self: &Rc<Self>) {
+        // Windows moving over the dock ask again every frame.
+        if self.hide_timeout.borrow().is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let timeout = glib::timeout_add_local_once(
+            std::time::Duration::from_millis(HIDE_DELAY_MSEC),
+            move || {
+                let Some(dock) = weak.upgrade() else {
+                    return;
+                };
+                dock.hide_timeout.replace(None);
+                let hide = match dock.visibility.get() {
+                    Visibility::Autohide => true,
+                    Visibility::Dodge => dock.covered(),
+                    Visibility::Always => false,
+                };
+                if hide && !dock.pointer_inside.get() && !dock.menu_open.get() {
+                    dock.reveal(false);
+                }
+            },
+        );
+        self.hide_timeout.replace(Some(timeout));
+    }
+
+    fn reveal(self: &Rc<Self>, shown: bool) {
+        if let Some(timeout) = self.hide_timeout.take() {
+            timeout.remove();
+        }
+        if self.revealed.replace(shown) == shown {
+            return;
+        }
+        self.settle();
+        if let Some(animation) = self.slide.take() {
+            animation.pause();
+        }
+        // Down within its window, out of the display, rather than moving
+        // the window, which the compositor would have to place anew each
+        // frame.
+        let target = if shown {
+            0.0
+        } else {
+            f64::from(self.window.height())
+        };
+        let weak = Rc::downgrade(self);
+        let animation = adw::TimedAnimation::new(
+            &self.window,
+            self.sunk.get(),
+            target,
+            motion::at_speed(if shown { SHOW_MSEC } else { HIDE_MSEC }),
+            adw::CallbackAnimationTarget::new(move |sunk| {
+                if let Some(dock) = weak.upgrade() {
+                    dock.sunk.set(sunk);
+                    dock.row.queue_allocate();
+                }
+            }),
+        );
+        // Out quickly and settling, away gently at both ends.
+        animation.set_easing(if shown {
+            adw::Easing::EaseOutCubic
+        } else {
+            adw::Easing::EaseInOutCubic
+        });
+        let weak = Rc::downgrade(self);
+        animation.connect_done(move |_| {
+            if let Some(dock) = weak.upgrade() {
+                dock.settle();
+            }
+        });
+        animation.play();
+        self.slide.replace(Some(animation));
+    }
+
+    /// Pins the app at the place among the pinned ones that `x`, across the
+    /// row, falls on; past them, unpins it.
+    fn drop_app(&self, id: &str, x: f64) {
+        let mut ids = self.pinned();
+        ids.retain(|kept| kept != id);
+        let mut before = 0;
+        let mut past_pinned = false;
+        for slot in self.lay_out(self.row.width()).slots {
+            let centre = slot.x + f64::from(slot.width) * slot.scale / 2.0;
+            // Past the apps, whichever group comes next.
+            if slot.separator {
+                past_pinned |= x > centre;
+                continue;
+            }
+            if let Some(item) = self.item_of(&slot.widget)
+                && item.pinned.get()
+                && item.key != id
+                && x > centre
+            {
+                before += 1;
+            }
+        }
+        if !past_pinned {
+            ids.insert(before.min(ids.len()), id.to_owned());
+        }
+        self.set_pinned(&ids);
+    }
+
+    fn add_folder(&self, folder: &gio::File) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        let uri = folder.uri();
+        let mut folders: Vec<String> = settings
+            .strv("folders")
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        if !folders.iter().any(|kept| *kept == uri) {
+            folders.push(uri.to_string());
+            let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
+            let _ = settings.set_strv("folders", folders);
+        }
+    }
+
+    fn send_rectangles(&self) {
+        let Some(surface) = self
+            .window
+            .surface()
+            .and_downcast::<gdk_wayland::WaylandSurface>()
+            .and_then(|surface| surface.wl_surface())
+        else {
+            return;
+        };
+        let area = self.monitor.as_ref().map(gdk::Monitor::geometry);
+        // With a dock on every display, a window goes to the one on its own,
+        // once it is known which that is.
+        let elsewhere = |window: &crate::wayland::Window| {
+            let Some(area) = &area else {
+                return false;
+            };
+            let Some(frame) = window.frame else {
+                return true;
+            };
+            let (x, y) = (frame.x + frame.width / 2, frame.y + frame.height / 2);
+            !Rect {
+                x: area.x(),
+                y: area.y(),
+                width: area.width(),
+                height: area.height(),
+            }
+            .contains(x, y)
+        };
+        let own_places: Vec<u32> = self
+            .minimized
+            .borrow()
+            .iter()
+            .filter_map(|item| item.windows.borrow().first().copied())
+            .collect();
+        let mut shown = Vec::new();
+        let mut sent = self.sent.borrow_mut();
+        let items: Vec<Rc<Item>> = self
+            .items
+            .borrow()
+            .iter()
+            .chain(self.minimized.borrow().iter())
+            .cloned()
+            .collect();
+        for item in items {
+            let Some(bounds) = item.window_place(&self.window) else {
+                continue;
+            };
+            let rect = Rect {
+                x: bounds.x().round() as i32,
+                y: bounds.y().round() as i32,
+                width: bounds.width().round() as i32,
+                height: bounds.height().round() as i32,
+            };
+            for window in self.windows_of(&item) {
+                // A minimized window goes to its own place, not to its app's.
+                if elsewhere(&window) || (item.kind == Kind::App && own_places.contains(&window.id))
+                {
+                    continue;
+                }
+                shown.push(window.id);
+                if sent.get(&window.id) != Some(&rect) {
+                    self.shell.wayland.set_rectangle(window.id, &surface, rect);
+                    sent.insert(window.id, rect);
+                }
+            }
+        }
+        sent.retain(|id, _| shown.contains(id));
+    }
+}
+
+impl Drop for Dock {
+    fn drop(&mut self) {
+        let listeners = self.listeners.take();
+        if let Some(id) = listeners.wayland {
+            self.shell.wayland.disconnect(id);
+        }
+        if let Some(id) = listeners.apps {
+            self.shell.apps.disconnect(id);
+        }
+        if let (Some(settings), Some(handler)) = (&self.settings, listeners.settings) {
+            settings.disconnect(handler);
+        }
+        if let Some((clock, handler)) = listeners.clock {
+            clock.disconnect(handler);
+        }
+        if let Some(timeout) = self.hide_timeout.take() {
+            timeout.remove();
+        }
+        if let Some(tick) = self.bouncing.take() {
+            tick.remove();
+        }
+        for item in self
+            .items
+            .take()
+            .into_iter()
+            .chain(self.minimized.take())
+            .chain(self.stacks.take())
+        {
+            item.forget();
+        }
+        if let Some(display) = gdk::Display::default() {
+            gtk::style_context_remove_provider_for_display(&display, &self.sizes);
+        }
+        self.window.destroy();
+    }
+}
+
+/// What is around an icon, drawn as large as the icon is and scaled down
+/// with it at rest, so that it looks the same whether or not icons grow.
+fn sized_style(factor: f64) -> String {
+    let px = |size: f64| format!("{}px", size * factor);
+    format!(
+        "button.dock-item {{ padding: {} {} {} {}; }}\n\
+         .dock-dot {{ margin-top: {}; min-width: {}; min-height: {}; }}\n\
+         .dock-dot.running.focused {{ min-width: {}; }}\n",
+        px(4.0),
+        px(4.0),
+        px(2.0),
+        px(4.0),
+        px(2.0),
+        px(4.0),
+        px(4.0),
+        px(12.0)
+    )
+}
+
+fn open_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
+    let context = widget.display().app_launch_context();
+    if let Err(error) = gio::AppInfo::launch_default_for_uri(uri, Some(&context)) {
+        glib::g_warning!(crate::LOG_DOMAIN, "nothing opens {uri}: {error}");
+    }
+}
+
+fn menu_item(label: &str, action: &str, target: &glib::Variant) -> gio::MenuItem {
+    let item = gio::MenuItem::new(Some(label), None);
+    item.set_action_and_target_value(Some(action), Some(target));
+    item
+}
+
+fn set_class(widget: &impl IsA<gtk::Widget>, name: &str, set: bool) {
+    if set {
+        widget.add_css_class(name);
+    } else {
+        widget.remove_css_class(name);
+    }
+}
+
+pub fn load_style() {
+    motion::add_timed_style(STYLE);
+}

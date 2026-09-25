@@ -1,0 +1,29 @@
+[package]
+name = "meridian-shell"
+description = "The dock and the top bar of the Meridian session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9.2", features = ["v1_9"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+gdk-wayland = { package = "gdk4-wayland", version = "0.11.5", features = ["wayland_crate"] }
+gio = "0.22.10"
+gio-unix = "0.22.8"
+glib = "0.22.10"
+glib-unix = "0.22.8"
+gtk = { package = "gtk4", version = "0.11.5", features = ["v4_22"] }
+gtk4-layer-shell = "0.8.1"
+rustix = { version = "1.1.5", features = ["event"] }
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+wayland-scanner = "0.31.11"
+
+[dev-dependencies]
+meridian-testing = { path = "../meridian-testing" }
+
+[lints]
+workspace = true

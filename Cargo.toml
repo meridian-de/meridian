@@ -8,6 +8,7 @@ members = [
     "crates/meridian-polkit-agent",
     "crates/meridian-portal",
     "crates/meridian-settings",
+    "crates/meridian-shell",
     "crates/meridian-testing",
 ]
 

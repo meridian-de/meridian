@@ -46,6 +46,10 @@ use wayland_protocols::{
         xdg_toplevel::{self, XdgToplevel},
         xdg_wm_base::{self, XdgWmBase},
     },
+    xdg::toplevel_icon::v1::client::{
+        xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
+        xdg_toplevel_icon_v1::XdgToplevelIconV1,
+    },
 };
 
 use crate::{Compositor, wait_until};
@@ -192,6 +196,8 @@ pub struct Window {
     surface: WlSurface,
     inhibit: ZwpIdleInhibitManagerV1,
     inhibitor: Mutex<Option<ZwpIdleInhibitorV1>>,
+    icons: XdgToplevelIconManagerV1,
+    toplevel: XdgToplevel,
     handle: QueueHandle<WindowClient>,
     running: Running,
 }
@@ -233,6 +239,9 @@ impl Window {
         let inhibit = globals
             .bind(&handle, 1..=1, ())
             .expect("zwp_idle_inhibit_manager_v1");
+        let icons = globals
+            .bind(&handle, 1..=1, ())
+            .expect("xdg_toplevel_icon_manager_v1");
         let input = Arc::default();
         let canvas = Arc::new(Mutex::new(Canvas {
             size: WINDOW_SIZE,
@@ -248,7 +257,7 @@ impl Window {
             touch: None,
             _wm_base: wm_base,
             _xdg_surface: xdg_surface,
-            _toplevel: toplevel,
+            _toplevel: toplevel.clone(),
             _decoration: decoration,
         };
         let running = Running::spawn(connection, stream, queue, client);
@@ -261,6 +270,8 @@ impl Window {
             surface,
             inhibit,
             inhibitor: Mutex::default(),
+            icons,
+            toplevel,
             handle,
             running,
         }
@@ -321,6 +332,16 @@ impl Window {
     fn show(&self, buffer: &WlBuffer, (x, y, width, height): Area) {
         self.surface.attach(Some(buffer), 0, 0);
         self.surface.damage_buffer(x, y, width, height);
+        self.surface.commit();
+        self.running.flush();
+    }
+
+    /// Gives it an icon of its own: a square of `color`, 0xRRGGBB.
+    pub fn set_icon(&self, color: u32) {
+        let icon = self.icons.create_icon(&self.handle, ());
+        icon.add_buffer(&solid(&self.shm, (16, 16), color, &self.handle), 1);
+        self.icons.set_icon(&self.toplevel, Some(&icon));
+        icon.destroy();
         self.surface.commit();
         self.running.flush();
     }
@@ -700,7 +721,7 @@ macro_rules! ignore_events {
     };
 }
 
-ignore_events!(WindowClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwpIdleInhibitManagerV1, ZwpIdleInhibitorV1);
+ignore_events!(WindowClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwpIdleInhibitManagerV1, ZwpIdleInhibitorV1, XdgToplevelIconManagerV1, XdgToplevelIconV1);
 ignore_events!(LockerClient: WlCompositor, WlSurface, WlShm, WlShmPool, WlOutput, ExtSessionLockManagerV1);
 
 impl Dispatch<WlBuffer, ()> for WindowClient {

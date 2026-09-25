@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Meridian Shell
+Exec=@bindir@/meridian-shell
+OnlyShowIn=meridian;
+NoDisplay=true

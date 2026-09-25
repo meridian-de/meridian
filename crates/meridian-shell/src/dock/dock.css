@@ -1,0 +1,114 @@
+window.dock {
+    background: none;
+}
+.dock-row {
+    margin: 4px 8px 8px 8px;
+}
+/* What is dropped on the dock shows where it goes by the icons moving
+   apart, not by an outline. */
+.dock-row:drop(active),
+.dock-row :drop(active) {
+    box-shadow: none;
+    outline: none;
+}
+.dock-plate {
+    border-radius: 24px;
+    background-color: #36363a;
+    border: 1px solid #424247;
+    box-shadow: 0 2px 6px alpha(black, 0.25);
+}
+.dock-plate.glass {
+    background-color: var(--glass-background);
+    color: var(--glass-foreground);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shine), 0 4px 16px alpha(black, 0.2);
+}
+button.dock-item,
+button.dock-item:hover,
+button.dock-item:active,
+button.dock-item:checked {
+    min-width: 0;
+    min-height: 0;
+    background: none;
+    box-shadow: none;
+}
+.dock-dot {
+    border-radius: 99px;
+    background-color: white;
+    opacity: 0;
+    transition: opacity 200ms ease, min-width 200ms ease;
+}
+.dock-dot.running {
+    opacity: 0.45;
+}
+.dock-dot.running.focused {
+    opacity: 1;
+}
+popover.dock-name > contents,
+popover.dock-menu > contents {
+    background-color: #36363a;
+    color: white;
+    border: 1px solid #424247;
+    box-shadow: 0 2px 6px alpha(black, 0.25);
+}
+popover.dock-name > contents {
+    padding: 4px 10px;
+    border-radius: 12px;
+}
+popover.dock-menu > contents {
+    padding: 6px;
+    border-radius: 18px;
+}
+popover.dock-menu modelbutton {
+    padding: 6px 12px;
+    border-radius: 10px;
+}
+popover.dock-menu modelbutton:hover,
+popover.dock-menu modelbutton:selected {
+    background-color: alpha(white, 0.1);
+}
+popover.dock-menu separator {
+    margin: 4px 6px;
+    background-color: alpha(white, 0.12);
+}
+popover.dock-stack > contents {
+    padding: 12px;
+}
+.dock-stack-title {
+    font-weight: bold;
+    margin: 0 4px 8px 4px;
+}
+button.dock-stack-file {
+    padding: 6px;
+    border-radius: 10px;
+    background: none;
+    box-shadow: none;
+    color: white;
+}
+button.dock-stack-file:hover {
+    background-color: alpha(white, 0.1);
+}
+button.dock-stack-open {
+    margin-top: 8px;
+    color: white;
+    background-color: alpha(white, 0.08);
+}
+button.dock-stack-open:hover {
+    background-color: alpha(white, 0.14);
+}
+.dock-show-apps {
+    color: white;
+}
+window.glass-light .dock-show-apps {
+    color: #1c1c20;
+}
+window.glass-light .dock-dot {
+    background-color: #1c1c20;
+}
+window.glass-light separator.dock-separator {
+    background-color: alpha(black, 0.15);
+}
+separator.dock-separator {
+    margin: 10px 5px;
+    background-color: alpha(white, 0.2);
+}

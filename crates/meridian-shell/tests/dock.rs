@@ -1,0 +1,1058 @@
+//! The dock in a session of its own, with two installed apps of which the
+//! first is pinned, driven with the pointer as a person would. The apps
+//! leave a line in a file of their own each time they start; their windows
+//! are the test's.
+
+use std::{
+    fs,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+
+use meridian_testing::{
+    Client, Image, KeyAction, OutputInfo, Rect, Session, SessionBuilder, Window, WindowId,
+    WindowInfo, wait_until,
+};
+
+const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
+const ALPHA: &str = "org.example.Alpha";
+const BETA: &str = "org.example.Beta";
+const CARD: u32 = 0x36_36_3a;
+
+fn centre(rect: Rect) -> (i32, i32) {
+    (rect.x + rect.width / 2, rect.y + rect.height / 2)
+}
+
+fn close_to(pixel: [u8; 3], color: u32, tolerance: u8) -> bool {
+    let [_, red, green, blue] = color.to_be_bytes();
+    pixel
+        .iter()
+        .zip([red, green, blue])
+        .all(|(&have, want)| have.abs_diff(want) <= tolerance)
+}
+
+fn color_of(pixel: [u8; 3]) -> u32 {
+    let [red, green, blue] = pixel;
+    u32::from_be_bytes([0, red, green, blue])
+}
+
+fn pause(msec: u64) {
+    thread::sleep(Duration::from_millis(msec));
+}
+
+struct Dock {
+    session: Session,
+    _shell: Client,
+    width: i32,
+    height: i32,
+}
+
+impl Dock {
+    /// Icons at rest where they are measured, and the pinned app in the
+    /// middle; tests turn the rest on.
+    fn builder() -> SessionBuilder {
+        Session::builder()
+            .size(1280, 800)
+            .setting(
+                "org/meridian/dock",
+                "favorite-apps",
+                &format!("['{ALPHA}.desktop']"),
+            )
+            .setting("org/meridian/dock", "magnification", "false")
+            .setting("org/meridian/dock", "show-launcher", "false")
+            .setting("org/meridian/dock", "show-downloads", "false")
+            .setting("org/meridian/dock", "show-trash", "false")
+    }
+
+    fn start() -> Self {
+        Self::start_with(Self::builder())
+    }
+
+    fn start_with(builder: SessionBuilder) -> Self {
+        let session = builder.start();
+        fs::create_dir_all(session.directory().join("data/applications"))
+            .expect("the applications directory");
+        for app in [ALPHA, BETA] {
+            install(&session, app, &mark(&session, app), "");
+        }
+        let shell = session.client(session.command(SHELL));
+        let output = session.compositor().outputs()[0].clone();
+        let dock = Self {
+            session,
+            _shell: shell,
+            width: output.width,
+            height: output.height,
+        };
+        wait_until("the dock to take room", || {
+            dock.usable_bottom() < dock.height
+        });
+        dock.settle();
+        dock
+    }
+
+    fn settle(&self) {
+        self.session.compositor().settle();
+    }
+
+    fn usable(&self) -> Rect {
+        self.session.compositor().outputs()[0].usable
+    }
+
+    fn usable_bottom(&self) -> i32 {
+        let usable = self.usable();
+        usable.y + usable.height
+    }
+
+    fn dock_centre(&self) -> (i32, i32) {
+        let top = self.usable_bottom();
+        (self.width / 2, top + (self.height - top) / 2)
+    }
+
+    fn open(&self, app_id: &str) -> (Window, WindowInfo) {
+        let window = Window::open(self.session.compositor(), app_id);
+        let info = self.session.compositor().wait_window(app_id);
+        (window, info)
+    }
+
+    fn info(&self, window: WindowId) -> WindowInfo {
+        self.session.compositor().window(window)
+    }
+
+    fn focused(&self, window: WindowId) -> bool {
+        self.info(window).focused
+    }
+
+    #[track_caller]
+    fn icon_of(&self, window: WindowId) -> Rect {
+        let mut icon = None;
+        wait_until("the dock to place the window", || {
+            icon = self.info(window).icon;
+            icon.is_some()
+        });
+        icon.expect("an icon")
+    }
+
+    #[track_caller]
+    fn resting_icon(&self, window: WindowId) -> Rect {
+        let mut seen = vec![self.icon_of(window)];
+        wait_until("the icon to come to rest", || {
+            pause(200);
+            seen.push(self.icon_of(window));
+            seen[seen.len() - 1] == seen[seen.len() - 2]
+        });
+        seen[seen.len() - 1]
+    }
+
+    #[track_caller]
+    fn moved_icon(&self, window: WindowId, icon: Rect) -> Rect {
+        wait_until("the window's place in the dock to move", || {
+            self.icon_of(window) != icon
+        });
+        self.settle();
+        self.icon_of(window)
+    }
+
+    fn screenshot(&self) -> Image {
+        self.session.compositor().screenshot()
+    }
+
+    fn move_pointer(&self, x: i32, y: i32) {
+        self.session.compositor().move_pointer(x, y);
+    }
+
+    fn click(&self, (x, y): (i32, i32)) {
+        self.session.compositor().click(x, y);
+    }
+
+    fn gsettings(&self, schema: &str, key: &str, value: &str) {
+        let mut command = self.session.command("gsettings");
+        command.args(["set", schema, key, value]);
+        assert!(
+            command.status().expect("gsettings runs").success(),
+            "{schema} {key} was not set to {value}"
+        );
+    }
+
+    fn setting(&self, schema: &str, key: &str) -> String {
+        let mut command = self.session.command("gsettings");
+        command.args(["get", schema, key]);
+        let output = command.output().expect("gsettings runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn launches(&self, app: &str) -> usize {
+        fs::read_to_string(launched(&self.session, app)).map_or(0, |text| text.lines().count())
+    }
+
+    #[track_caller]
+    fn wait_launched(&self, app: &str) {
+        wait_until(&format!("{app} to start"), || self.launches(app) > 0);
+    }
+
+    fn plate_ends(&self) -> (i32, i32) {
+        let image = self.screenshot();
+        let y = self.dock_centre().1;
+        let on_plate: Vec<i32> = (0..self.width)
+            .filter(|&x| close_to(image.pixel(x, y), CARD, 8))
+            .collect();
+        (
+            *on_plate.first().expect("a plate"),
+            *on_plate.last().expect("a plate"),
+        )
+    }
+}
+
+fn launched(session: &Session, app: &str) -> PathBuf {
+    session.directory().join(format!("{app}.launched"))
+}
+
+fn mark(session: &Session, app: &str) -> String {
+    format!("echo >> {}", launched(session, app).display())
+}
+
+fn install(session: &Session, app: &str, command: &str, more: &str) {
+    fs::write(
+        session
+            .directory()
+            .join(format!("data/applications/{app}.desktop")),
+        format!(
+            "[Desktop Entry]\nType=Application\nName={app}\nExec=sh -c \"{command}\" {app} %u\n\
+             Icon=application-x-executable\n{more}"
+        ),
+    )
+    .expect("the app installed");
+}
+
+fn handle(session: &Session, kind: &str, app: &str) {
+    fs::write(
+        session.directory().join("config/mimeapps.list"),
+        format!("[Default Applications]\n{kind}={app}.desktop\n"),
+    )
+    .expect("the default app set");
+}
+
+#[test]
+fn the_dock_keeps_the_bottom_of_the_display_to_itself() {
+    let dock = Dock::start();
+    let area = dock.usable();
+    assert_eq!((area.x, area.width), (0, dock.width));
+    assert!(dock.usable_bottom() > dock.height - 150, "{area:?}");
+
+    let (_big, window) = dock.open("big");
+    dock.session.compositor().maximize(window.id, true);
+    dock.settle();
+    assert_eq!(dock.info(window.id).height, area.height);
+}
+
+#[test]
+fn a_pinned_app_starts_and_its_minimized_window_comes_back_from_its_place() {
+    let dock = Dock::start();
+    dock.click(dock.dock_centre());
+    dock.wait_launched(ALPHA);
+    let (_alpha, window) = dock.open(ALPHA);
+    wait_until("the new window to have the focus", || {
+        dock.focused(window.id)
+    });
+
+    let icon = dock.resting_icon(window.id);
+    assert!(icon.y >= dock.usable_bottom(), "{icon:?}");
+    assert!(
+        (centre(icon).0 - dock.width / 2).abs() < icon.width,
+        "{icon:?}"
+    );
+
+    // Clicked while the app has the focus, the icon neither puts it away
+    // nor starts it again.
+    dock.click(centre(icon));
+    pause(500);
+    assert!(!dock.info(window.id).minimized);
+    assert_eq!(dock.launches(ALPHA), 1);
+
+    // Minimized, the window has a place of its own after the apps.
+    dock.session.compositor().minimize(window.id, true);
+    let place = dock.moved_icon(window.id, icon);
+    assert!(place.x > icon.x, "{place:?} is not after {icon:?}");
+    dock.click(centre(place));
+    wait_until("its place to bring the window back", || {
+        let info = dock.info(window.id);
+        info.focused && !info.minimized
+    });
+    wait_until("the window's place to go", || {
+        dock.icon_of(window.id) == icon
+    });
+}
+
+#[test]
+fn an_icon_brings_its_apps_windows_forward() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_older, older) = dock.open(ALPHA);
+    let _newer = Window::open(compositor, ALPHA);
+    let mut windows = Vec::new();
+    wait_until("both of the app's windows", || {
+        windows = compositor
+            .windows()
+            .into_iter()
+            .filter(|window| window.app_id == ALPHA)
+            .map(|window| window.id)
+            .collect();
+        windows.len() == 2
+    });
+    let newer = *windows
+        .iter()
+        .find(|&&id| id != older.id)
+        .expect("the newer window");
+    dock.settle();
+    let icon = dock.icon_of(older.id);
+    assert_eq!(dock.icon_of(newer), icon);
+
+    let (_other, other) = dock.open("other");
+    // The dock makes room for the other app's icon.
+    let icon = dock.moved_icon(older.id, icon);
+    dock.click(centre(icon));
+    wait_until("the app to come forward", || dock.focused(newer));
+    assert!(!dock.focused(other.id));
+
+    for window in [older.id, newer] {
+        compositor.minimize(window, true);
+    }
+    wait_until("the app's windows to be minimized", || {
+        dock.info(older.id).minimized && dock.info(newer).minimized
+    });
+
+    // Only the window used last comes back from minimized. The app's icon
+    // is next to the other app's, which the minimized windows pushed.
+    dock.settle();
+    let beside = dock.icon_of(other.id);
+    dock.click((beside.x - 2 - beside.width / 2, centre(beside).1));
+    wait_until("the last window to come back", || dock.focused(newer));
+    assert!(dock.info(older.id).minimized);
+}
+
+#[test]
+fn minimized_windows_show_as_pictures_after_the_apps() {
+    let dock = Dock::start();
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (green_window, green) = dock.open("green");
+    green_window.paint(0x30_c0_60);
+    dock.settle();
+    let icon = dock.resting_icon(green.id);
+    dock.session.compositor().minimize(green.id, true);
+    let place = dock.moved_icon(green.id, icon);
+    // After the two apps and the line.
+    assert!(
+        place.x > dock.icon_of(alpha.id).x + 2 * icon.width,
+        "{place:?}"
+    );
+    // The window's picture, not an icon: its color in the middle, and
+    // the place is the picture's own, the window's shape to its corner.
+    let (x, y) = centre(place);
+    let image = dock.screenshot();
+    assert!(
+        close_to(image.pixel(x, y), 0x30_c0_60, 12),
+        "the place does not show the window"
+    );
+    assert!(
+        close_to(image.pixel(place.x + 4, place.y + 4), 0x30_c0_60, 12),
+        "the place is larger than the picture: {place:?}"
+    );
+    let shape = |width: i32, height: i32| f64::from(width) / f64::from(height);
+    assert!(
+        (shape(place.width, place.height) - shape(green.width, green.height)).abs() < 0.1,
+        "the place is not the window's shape: {place:?}"
+    );
+
+    dock.session.compositor().minimize(green.id, false);
+    wait_until("the dock to drop the window's place", || {
+        dock.icon_of(green.id) == icon
+    });
+}
+
+#[test]
+fn a_window_comes_back_out_of_its_picture_before_its_place_closes() {
+    let dock = animated();
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    pause(1000);
+    let (green_window, green) = dock.open("green");
+    green_window.paint(0x30_c0_60);
+    dock.settle();
+    let icon = dock.resting_icon(green.id);
+    let compositor = dock.session.compositor();
+    compositor.minimize(green.id, true);
+    dock.moved_icon(green.id, icon);
+    dock.resting_icon(green.id);
+    let ends = dock.plate_ends();
+
+    compositor.minimize(green.id, false);
+    pause(300);
+    assert_eq!(
+        dock.plate_ends(),
+        ends,
+        "the place closed as the window came out of it"
+    );
+    wait_until("the place to close", || dock.plate_ends() != ends);
+}
+
+#[test]
+fn apps_that_are_not_pinned_join_the_dock_while_they_have_windows() {
+    let dock = Dock::start();
+    let (_alpha, alpha) = dock.open(ALPHA);
+    dock.settle();
+    let pinned = dock.icon_of(alpha.id);
+
+    let (stray_window, stray) = dock.open("stray");
+    wait_until("the unpinned app after the pinned one", || {
+        dock.icon_of(stray.id).x > dock.icon_of(alpha.id).x
+    });
+    // The dock grows around its center.
+    assert!(dock.icon_of(alpha.id).x < pinned.x);
+
+    drop(stray_window);
+    wait_until("the dock to shrink back once it closed", || {
+        dock.icon_of(alpha.id) == pinned
+    });
+}
+
+#[test]
+fn a_hidden_dock_gives_its_room_back_and_comes_out_at_the_edge() {
+    let dock = Dock::start();
+    let (_alpha, window) = dock.open(ALPHA);
+    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    wait_until("the dock to give its room back", || {
+        dock.usable_bottom() == dock.height
+    });
+
+    dock.move_pointer(dock.width / 2, dock.height / 2);
+    wait_until("the dock to hide", || {
+        dock.icon_of(window.id).y >= dock.height
+    });
+
+    dock.move_pointer(dock.width / 2, dock.height - 1);
+    wait_until("the dock to come out at the edge", || {
+        let icon = dock.icon_of(window.id);
+        icon.y + icon.height <= dock.height
+    });
+
+    dock.move_pointer(dock.width / 2, dock.height / 2);
+    wait_until("the dock to hide again", || {
+        dock.icon_of(window.id).y >= dock.height
+    });
+}
+
+#[test]
+fn a_dodging_dock_hides_only_while_a_window_covers_it() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, window) = dock.open(ALPHA);
+    compositor.move_window(window.id, 0, 0);
+    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    wait_until("the dock to give its room back", || {
+        dock.usable_bottom() == dock.height
+    });
+    let shown = || {
+        let icon = dock.icon_of(window.id);
+        icon.y + icon.height <= dock.height
+    };
+    let hidden = || dock.icon_of(window.id).y >= dock.height;
+
+    dock.move_pointer(dock.width - 1, 0);
+    pause(1000);
+    assert!(shown(), "the dock hid with nothing over it");
+
+    compositor.move_window(
+        window.id,
+        (dock.width - window.width) / 2,
+        dock.height - window.height,
+    );
+    wait_until("the dock to get out of the window's way", hidden);
+
+    dock.move_pointer(dock.width / 2, dock.height - 1);
+    wait_until("the dock to come out at the edge", shown);
+    dock.move_pointer(dock.width - 1, 0);
+    wait_until("the dock to hide under the window again", hidden);
+
+    compositor.minimize(window.id, true);
+    wait_until("the dock to come back once the window went", shown);
+}
+
+#[test]
+fn a_dodging_dock_hides_only_for_the_window_in_use() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, over) = dock.open(ALPHA);
+    let (_beta, beside) = dock.open(BETA);
+    compositor.move_window(
+        over.id,
+        (dock.width - over.width) / 2,
+        dock.height - over.height,
+    );
+    compositor.move_window(beside.id, 0, 40);
+    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    dock.move_pointer(dock.width - 1, 0);
+    let hidden = || dock.icon_of(over.id).y >= dock.height;
+    for _ in 0..2 {
+        compositor.focus(over.id);
+        wait_until("the dock to get out of the window's way", hidden);
+        compositor.focus(beside.id);
+        wait_until("the dock to come back for the window beside it", || {
+            !hidden()
+        });
+    }
+}
+
+#[test]
+fn icons_grow_under_the_pointer_over_the_windows_not_into_their_room() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, window) = dock.open(ALPHA);
+    dock.gsettings("org.meridian.dock", "magnification", "true");
+    dock.gsettings("org.meridian.dock", "magnification-scale", "2.5");
+    dock.move_pointer(dock.width - 1, 0);
+    dock.settle();
+    let rest = dock.resting_icon(window.id);
+    let usable = dock.usable().height;
+
+    let (x, y) = centre(rest);
+    dock.move_pointer(x, y);
+    wait_until("the icon to grow as far as set", || {
+        f64::from(dock.icon_of(window.id).height) > f64::from(rest.height) * 2.2
+    });
+    assert_eq!(dock.usable().height, usable);
+    dock.move_pointer(dock.width - 1, 0);
+    wait_until("the icon to shrink back", || {
+        dock.icon_of(window.id) == rest
+    });
+
+    // The room the icons grow into still belongs to the window below.
+    compositor.maximize(window.id, true);
+    let (_other, other) = dock.open("other");
+    compositor.move_window(other.id, 0, 0);
+    dock.settle();
+    dock.click((dock.width / 2, usable - 5));
+    wait_until("the window below to take the click", || {
+        dock.focused(window.id)
+    });
+}
+
+#[test]
+fn icons_are_as_large_at_rest_whether_or_not_they_grow() {
+    let dock = Dock::start();
+    let (_alpha, window) = dock.open(ALPHA);
+    dock.move_pointer(dock.width - 1, 0);
+    let still = dock.resting_icon(window.id);
+
+    dock.gsettings("org.meridian.dock", "magnification-scale", "2.5");
+    dock.gsettings("org.meridian.dock", "magnification", "true");
+    pause(500);
+    let growing = dock.resting_icon(window.id);
+    for (side, have, want) in [
+        ("x", growing.x, still.x),
+        ("y", growing.y, still.y),
+        ("width", growing.width, still.width),
+        ("height", growing.height, still.height),
+    ] {
+        assert!((have - want).abs() <= 1, "{side}: {have} is not {want}");
+    }
+}
+
+#[test]
+fn icons_are_dragged_into_order_and_off_the_dock() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    dock.gsettings(
+        "org.meridian.dock",
+        "favorite-apps",
+        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_beta, beta) = dock.open(BETA);
+    wait_until("the pinned apps in their order", || {
+        dock.icon_of(beta.id).x > dock.icon_of(alpha.id).x
+    });
+    compositor.move_window(alpha.id, 0, 0);
+    compositor.move_window(beta.id, 0, 0);
+    dock.settle();
+
+    let beta_icon = dock.icon_of(beta.id);
+    compositor.drag(
+        centre(dock.icon_of(alpha.id)),
+        (beta_icon.x + beta_icon.width - 4, centre(beta_icon).1),
+    );
+    let favorites = || dock.setting("org.meridian.dock", "favorite-apps");
+    wait_until("the icons to change order", || {
+        favorites() == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+    });
+    wait_until("the icons to trade places", || {
+        dock.icon_of(beta.id).x < dock.icon_of(alpha.id).x
+    });
+
+    // Off the dock, a pinned app is unpinned and stays while it runs.
+    dock.settle();
+    compositor.drag(
+        centre(dock.icon_of(beta.id)),
+        (dock.width / 2, dock.height / 3),
+    );
+    wait_until("the icon to be unpinned", || {
+        favorites() == format!("['{ALPHA}.desktop']")
+    });
+    wait_until("the running app to stay on the dock", || {
+        dock.icon_of(beta.id).x > dock.icon_of(alpha.id).x
+    });
+}
+
+#[test]
+fn the_trash_shows_something_is_in_it_and_a_click_opens_it() {
+    let dock = Dock::start();
+    install(
+        &dock.session,
+        "org.example.Trash",
+        &mark(&dock.session, "trash"),
+        "MimeType=x-scheme-handler/trash;\n",
+    );
+    handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
+    let trash = dock.session.directory().join("data/Trash/files");
+    fs::create_dir_all(&trash).expect("the Trash");
+    dock.gsettings("org.meridian.dock", "show-trash", "true");
+    pause(1000);
+    dock.settle();
+
+    let empty = dock.screenshot();
+    fs::write(trash.join("junk.txt"), "junk").expect("something in the Trash");
+    wait_until("the Trash to look full", || dock.screenshot() != empty);
+
+    let (_, right) = dock.plate_ends();
+    dock.click((right - 30, dock.dock_centre().1));
+    dock.wait_launched("trash");
+}
+
+struct Stack {
+    dock: Dock,
+    folder: PathBuf,
+}
+
+impl Stack {
+    fn start() -> Self {
+        let dock = Dock::start();
+        install(
+            &dock.session,
+            "org.example.Viewer",
+            &mark(&dock.session, "viewer"),
+            "MimeType=text/plain;\n",
+        );
+        handle(&dock.session, "text/plain", "org.example.Viewer");
+        let folder = dock.session.directory().join("Documents");
+        fs::create_dir_all(&folder).expect("the folder");
+        for (age, name) in [(0, "notes.txt"), (1, "picture.png")] {
+            let path = folder.join(name);
+            fs::write(&path, "x").expect("a file in the folder");
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| {
+                    file.set_modified(
+                        std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1000 - age),
+                    )
+                })
+                .expect("the file dated");
+        }
+        dock.gsettings(
+            "org.meridian.dock",
+            "folders",
+            &format!("['file://{}']", folder.display()),
+        );
+        pause(1000);
+        dock.settle();
+        Self { dock, folder }
+    }
+
+    fn icon(&self) -> (i32, i32) {
+        let (_, right) = self.dock.plate_ends();
+        (right - 30, self.dock.dock_centre().1)
+    }
+}
+
+#[test]
+fn a_folder_shows_what_came_last() {
+    let stack = Stack::start();
+    let before = stack.dock.screenshot();
+    fs::write(stack.folder.join("song.mp3"), "x").expect("a new file");
+    wait_until("the folder's icon to change", || {
+        stack.dock.screenshot() != before
+    });
+}
+
+#[test]
+fn a_click_on_a_folder_shows_the_newest_first_and_opens_it() {
+    let stack = Stack::start();
+    let dock = &stack.dock;
+    let (x, y) = stack.icon();
+    dock.click((x, y));
+    dock.settle();
+    let image = dock.screenshot();
+    // The grid is a card over the icon: its top left, then its first file.
+    let top = (0..dock.height)
+        .find(|&row| close_to(image.pixel(x, row), CARD, 8))
+        .expect("the grid's card");
+    let mut left = x;
+    while close_to(image.pixel(left - 1, top + 8), CARD, 8) {
+        left -= 1;
+    }
+    dock.click((left + 12 + 41, top + 69));
+    dock.wait_launched("viewer");
+}
+
+#[test]
+fn a_folder_leaves_the_dock_with_its_setting() {
+    let stack = Stack::start();
+    let before = stack.icon();
+    stack
+        .dock
+        .gsettings("org.meridian.dock", "folders", "@as []");
+    wait_until("the folder to leave the dock", || stack.icon() != before);
+}
+
+struct ShowApps {
+    dock: Dock,
+    button: (i32, i32),
+}
+
+impl ShowApps {
+    fn open() -> Self {
+        let dock = Dock::start();
+        dock.gsettings("org.meridian.dock", "show-launcher", "true");
+        pause(1000);
+        dock.settle();
+        let (left, _) = dock.plate_ends();
+        let button = (left + 30, dock.dock_centre().1);
+        dock.click(button);
+        dock.settle();
+        let apps = Self { dock, button };
+        wait_until("the apps to show", || apps.card_shown());
+        apps
+    }
+
+    fn card_shown(&self) -> bool {
+        close_to(
+            self.dock
+                .screenshot()
+                .pixel(self.dock.width / 2 - 315, self.dock.height / 2),
+            CARD,
+            8,
+        )
+    }
+
+    #[track_caller]
+    fn wait_closed(&self) {
+        wait_until("the apps to close", || !self.card_shown());
+    }
+}
+
+#[test]
+fn an_app_is_found_by_typing_and_started_with_enter() {
+    let apps = ShowApps::open();
+    let compositor = apps.dock.session.compositor();
+    compositor.type_text("beta");
+    apps.dock.settle();
+    compositor.key("Return", KeyAction::Tap);
+    apps.dock.wait_launched(BETA);
+    apps.wait_closed();
+    assert_eq!(apps.dock.launches(ALPHA), 0);
+    assert_eq!(
+        apps.dock.setting("org.meridian.dock", "launcher-recent"),
+        format!("['{BETA}.desktop']")
+    );
+}
+
+#[test]
+fn a_click_beside_show_apps_closes_it() {
+    let apps = ShowApps::open();
+    apps.dock.click((10, apps.dock.usable().y + 10));
+    apps.wait_closed();
+}
+
+#[test]
+fn show_apps_closes_it_again() {
+    let apps = ShowApps::open();
+    apps.dock.click(apps.button);
+    apps.wait_closed();
+}
+
+#[test]
+fn the_dock_stays_in_reach_under_show_apps() {
+    let apps = ShowApps::open();
+    // The pinned app, after Show Apps.
+    apps.dock.click((apps.button.0 + 60, apps.button.1));
+    apps.dock.wait_launched(ALPHA);
+    apps.wait_closed();
+}
+
+#[test]
+fn escape_closes_show_apps() {
+    let apps = ShowApps::open();
+    apps.dock.session.compositor().key("Escape", KeyAction::Tap);
+    apps.wait_closed();
+}
+
+fn glass() -> Dock {
+    Dock::start_with(Dock::builder().setting("org/meridian/appearance", "glass", "true"))
+}
+
+fn plate_top(dock: &Dock, image: &Image) -> i32 {
+    let backdrop = color_of(image.pixel(dock.width / 2 + 100, dock.height - 40));
+    (dock.usable_bottom() - 20..dock.height)
+        .find(|&y| !close_to(image.pixel(dock.width / 2 + 6, y), backdrop, 12))
+        .expect("the plate's top")
+}
+
+#[test]
+fn the_plate_is_glass() {
+    let dock = glass();
+    let compositor = dock.session.compositor();
+    let x = dock.width / 2;
+    // Red up to the middle of the dock, the gray backdrop past it. The
+    // pinned app's, so that no other icon moves the dock.
+    let (red_window, red) = dock.open(ALPHA);
+    compositor.resize_window(red.id, 400, 400);
+    red_window.paint(0xe0_20_20);
+    compositor.move_window(red.id, x - 400, dock.height - 400);
+    dock.settle();
+    let image = dock.screenshot();
+    let top = plate_top(&dock, &image);
+    let [red_left, green_left, _] = image.pixel(x - 6, top + 4);
+    let [red_right, green_right, _] = image.pixel(x + 6, top + 4);
+    assert!(
+        red_left > green_left.saturating_add(40),
+        "the red does not show through the plate"
+    );
+    assert!(
+        red_right > green_right.saturating_add(10),
+        "the red is not blurred past where it ends"
+    );
+}
+
+#[test]
+fn the_plate_follows_the_dark_style() {
+    let dock = glass();
+    let x = dock.width / 2;
+    let brightness = |image: &Image| {
+        image
+            .pixel(x + 6, plate_top(&dock, image) + 4)
+            .iter()
+            .map(|&channel| u32::from(channel))
+            .sum::<u32>()
+    };
+    let light = brightness(&dock.screenshot());
+    dock.gsettings(
+        "org.gnome.desktop.interface",
+        "color-scheme",
+        "'prefer-dark'",
+    );
+    wait_until("the plate to darken in the dark style", || {
+        brightness(&dock.screenshot()) + 150 < light
+    });
+}
+
+fn animated() -> Dock {
+    Dock::start_with(Dock::builder().setting(
+        "org/gnome/desktop/interface",
+        "enable-animations",
+        "true",
+    ))
+}
+
+fn icon_top(dock: &Dock, x: i32, start: i32) -> i32 {
+    let image = dock.screenshot();
+    let backdrop = color_of(image.pixel(x, start));
+    (start..dock.height)
+        .find(|&y| {
+            let pixel = image.pixel(x, y);
+            !close_to(pixel, backdrop, 20) && !close_to(pixel, CARD, 20)
+        })
+        .unwrap_or(dock.height)
+}
+
+fn highest(dock: &Dock, x: i32, start: i32, msec: u64) -> i32 {
+    let started = Instant::now();
+    let mut highest = dock.height;
+    while started.elapsed() < Duration::from_millis(msec) {
+        highest = highest.min(icon_top(dock, x, start));
+    }
+    highest
+}
+
+#[test]
+fn an_icon_leaps_while_its_app_starts() {
+    let dock = animated();
+    let (x, y) = dock.dock_centre();
+    let rest = icon_top(&dock, x, dock.height / 2);
+    dock.click((x, y));
+    dock.move_pointer(dock.width - 1, 0);
+    let highest = highest(&dock, x, dock.height / 2, 1500);
+    assert!(
+        highest < rest - 12,
+        "the icon did not leap: {highest}, at rest {rest}"
+    );
+}
+
+#[test]
+fn an_icon_finishes_its_leap_when_the_window_comes_at_once() {
+    let dock = animated();
+    let (x, y) = dock.dock_centre();
+    // Below where the window opens.
+    let start = dock.usable_bottom() - 60;
+    let rest = icon_top(&dock, x, start);
+    dock.click((x, y));
+    dock.move_pointer(dock.width - 1, 0);
+    dock.wait_launched(ALPHA);
+    let (_alpha, _) = dock.open(ALPHA);
+    let highest = highest(&dock, x, start, 1000);
+    assert!(
+        highest < rest - 12,
+        "the icon came down as the window showed: {highest}, at rest {rest}"
+    );
+}
+
+#[test]
+fn a_window_goes_into_its_icon_and_out_again() {
+    let dock = animated();
+    let compositor = dock.session.compositor();
+    let (_alpha, window) = dock.open(ALPHA);
+    let icon = dock.resting_icon(window.id);
+    wait_until("the window to have the focus", || dock.focused(window.id));
+    for effect in ["scale", "magic-lamp"] {
+        dock.gsettings("org.meridian.appearance", "minimize-effect", effect);
+        compositor.minimize(window.id, true);
+        wait_until(&format!("the window to minimize ({effect})"), || {
+            dock.info(window.id).minimized
+        });
+        dock.click(centre(dock.moved_icon(window.id, icon)));
+        wait_until(&format!("the icon to bring it back ({effect})"), || {
+            dock.focused(window.id)
+        });
+        dock.settle();
+        assert!(
+            close_to(
+                dock.screenshot().pixel(window.x + 20, window.y + 60),
+                0x30_70_b0,
+                12
+            ),
+            "the window is not drawn where it came back to ({effect})"
+        );
+        wait_until("the window's place to go", || {
+            dock.icon_of(window.id) == icon
+        });
+    }
+}
+
+fn lamp(dock: &Dock) {
+    dock.gsettings("org.meridian.appearance", "minimize-effect", "magic-lamp");
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    // The keyfile backend passes changes on at most so often.
+    pause(1000);
+}
+
+#[test]
+fn a_window_coming_back_bends_out_above_the_window_in_front() {
+    let dock = animated();
+    let compositor = dock.session.compositor();
+    let (behind_window, behind) = dock.open("behind");
+    behind_window.paint(0xc0_30_30);
+    compositor.resize_window(behind.id, 500, 360);
+    let (front_window, front) = dock.open("front");
+    front_window.paint(0x30_c0_60);
+    dock.settle();
+    let front = dock.info(front.id);
+    dock.icon_of(front.id);
+    lamp(&dock);
+    compositor.minimize(front.id, true);
+    wait_until("the window behind to have the focus", || {
+        dock.focused(behind.id)
+    });
+    pause(2000);
+    compositor.minimize(front.id, false);
+    // Past half way its top has come back where it was, over the other.
+    pause(1300);
+    let x = front.x + front.width / 2;
+    assert!(
+        close_to(dock.screenshot().pixel(x, front.y + 60), 0x30_c0_60, 12),
+        "the window came back behind the one in front"
+    );
+}
+
+#[test]
+fn a_bending_window_has_smooth_sides() {
+    let dock = animated();
+    let compositor = dock.session.compositor();
+    let (bent_window, window) = dock.open("bent");
+    bent_window.paint(0xc0_30_30);
+    compositor.resize_window(window.id, 500, 360);
+    dock.settle();
+    let window = dock.info(window.id);
+    dock.icon_of(window.id);
+    lamp(&dock);
+    compositor.minimize(window.id, true);
+    pause(600);
+    let image = dock.screenshot();
+    let backdrop = color_of(image.pixel(2, window.y + 100));
+    let rows = window.y + 80..window.y + 200;
+    let count = rows.len();
+    let smooth = rows
+        .filter(|&y| {
+            (window.x - 20..window.x + window.width / 2)
+                .map(|x| image.pixel(x, y))
+                .find(|&pixel| !close_to(pixel, backdrop, 12))
+                .is_some_and(|edge| !close_to(edge, 0xc0_30_30, 12))
+        })
+        .count();
+    assert!(smooth > count / 2, "the sides of the bend are jagged");
+}
+
+#[test]
+fn a_window_minimizes_to_the_dock_on_its_own_display() {
+    let session = Session::builder()
+        .outputs(2)
+        .setting("org/meridian/dock", "favorite-apps", "@as []")
+        .setting("org/meridian/dock", "all-displays", "true")
+        .setting("org/meridian/dock", "show-trash", "false")
+        .start();
+    let compositor = session.compositor();
+    let _shell = session.client(session.command(SHELL));
+    wait_until("a dock on every display", || {
+        compositor
+            .outputs()
+            .iter()
+            .all(|output| output.usable.height < output.height)
+    });
+    let outputs = compositor.outputs();
+
+    let _alpha = Window::open(compositor, ALPHA);
+    let window = compositor.wait_window(ALPHA);
+    let icon_within = |output: &OutputInfo| {
+        compositor
+            .window(window.id)
+            .icon
+            .is_some_and(|icon| output.x <= icon.x && icon.x < output.x + output.width)
+    };
+    let placed = compositor.window(window.id);
+    let (home, away) = if outputs[0].x <= placed.x && placed.x < outputs[0].x + outputs[0].width {
+        (&outputs[0], &outputs[1])
+    } else {
+        (&outputs[1], &outputs[0])
+    };
+    wait_until("the icon on its display's dock", || icon_within(home));
+    compositor.move_window(window.id, away.x + 20, away.y + 20);
+    wait_until("the icon to follow the window", || icon_within(away));
+}
+
+#[test]
+fn a_window_of_no_installed_app_shows_the_icon_it_set() {
+    let dock = Dock::start();
+    let (stray_window, stray) = dock.open("stray");
+    stray_window.set_icon(0x30_c0_60);
+    dock.move_pointer(dock.width - 1, 0);
+    let (x, y) = centre(dock.icon_of(stray.id));
+    wait_until("the dock to show the window's own icon", || {
+        close_to(dock.screenshot().pixel(x, y - 4), 0x30_c0_60, 8)
+    });
+}

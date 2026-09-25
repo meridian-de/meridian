@@ -24,7 +24,7 @@ datadir := destdir + prefix + "/share"
 userunitdir := destdir + prefix + "/lib/systemd/user"
 sysconfdir := destdir + "/etc"
 release := "target/release"
-programs := "meridian meridianctl mdctl meridian-lock meridian-settings"
+programs := "meridian meridianctl mdctl meridian-lock meridian-settings meridian-shell"
 helpers := "meridian-daemon meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
@@ -69,7 +69,7 @@ install:
     {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
     {{paths}} data/org.freedesktop.impl.portal.desktop.meridian.service.in > {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     # Nothing D-Bus activates the shell, the locker or the agent; the session starts them.
-    for entry in meridian-lock meridian-polkit-agent; do {{paths}} data/$entry.desktop.in > {{sysconfdir}}/xdg/autostart/$entry.desktop; done
+    for entry in meridian-shell meridian-lock meridian-polkit-agent; do {{paths}} data/$entry.desktop.in > {{sysconfdir}}/xdg/autostart/$entry.desktop; done
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
@@ -84,6 +84,6 @@ uninstall:
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop
     rm -f {{userunitdir}}/meridian-session.target
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
-    rm -f {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
+    rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
     glib-compile-schemas {{datadir}}/glib-2.0/schemas || true
     update-desktop-database -q {{datadir}}/applications || true

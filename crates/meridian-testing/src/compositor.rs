@@ -2,12 +2,15 @@ use std::{os::unix::net::UnixStream, time::Duration};
 
 use meridian::{
     Config, Instance, WindowId,
-    control::{Image, KeyAction, OutputInfo, PointerAction, Request, Response, Shot, WindowInfo},
+    control::{
+        Image, KeyAction, OutputInfo, PointerAction, Request, Response, Shot, Switch, WindowInfo,
+    },
 };
 
 use crate::PATIENCE;
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_MIDDLE: u32 = 0x112;
 
 /// Meridian running in the test's process.
 pub struct Compositor {
@@ -103,6 +106,19 @@ impl Compositor {
         self.request(Request::Focus(window));
     }
 
+    pub fn minimize(&self, window: WindowId, minimized: bool) {
+        self.request(Request::Minimize(window, switch(minimized)));
+    }
+
+    pub fn maximize(&self, window: WindowId, maximized: bool) {
+        self.request(Request::Maximize(window, switch(maximized)));
+    }
+
+    /// Asks the window to close, as its close button would.
+    pub fn close(&self, window: WindowId) {
+        self.request(Request::Close(window));
+    }
+
     /// How many workspaces there are.
     pub fn workspaces(&self) -> usize {
         match self.request(Request::Workspaces(None)) {
@@ -151,9 +167,17 @@ impl Compositor {
     }
 
     pub fn click(&self, x: i32, y: i32) {
+        self.click_with(BTN_LEFT, x, y);
+    }
+
+    pub fn middle_click(&self, x: i32, y: i32) {
+        self.click_with(BTN_MIDDLE, x, y);
+    }
+
+    fn click_with(&self, button: u32, x: i32, y: i32) {
         self.move_pointer(x, y);
-        self.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
-        self.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+        self.request(Request::Pointer(PointerAction::Press(button)));
+        self.request(Request::Pointer(PointerAction::Release(button)));
     }
 
     /// Drags with the left button held, in steps a gesture follows.
@@ -186,4 +210,8 @@ impl Compositor {
             _ => None,
         }
     }
+}
+
+fn switch(on: bool) -> Switch {
+    if on { Switch::On } else { Switch::Off }
 }
