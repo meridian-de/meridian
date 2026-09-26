@@ -37,12 +37,16 @@ pub struct Behaviour {
     /// Super and the right button resize a window; otherwise the middle
     /// button does.
     pub resize_with_right_button: bool,
+    /// A window dropped against an output's side covers half of it, a
+    /// quarter at its corners, all of it at its top.
+    pub edge_tiling: bool,
 }
 
 impl Default for Behaviour {
     fn default() -> Self {
         Self {
             resize_with_right_button: true,
+            edge_tiling: true,
         }
     }
 }
@@ -67,6 +71,8 @@ pub struct Look {
     pub title_font: String,
     /// Where the titlebar buttons' icons come from.
     pub icon_theme: String,
+    /// What the desktop picks things out in, as 0..1 RGBA.
+    pub accent: [f32; 4],
 }
 
 impl Default for Look {
@@ -77,6 +83,7 @@ impl Default for Look {
             buttons: ButtonLayout::default(),
             title_font: "Adwaita Sans Bold 11".to_owned(),
             icon_theme: "Adwaita".to_owned(),
+            accent: accent_color("blue"),
         }
     }
 }
@@ -248,6 +255,23 @@ impl ButtonLayout {
             right: side(right).into_iter().rev().collect(),
         }
     }
+}
+
+/// An accent color by the name the session stores it by, as libadwaita
+/// shows it; blue for a name it does not know.
+pub fn accent_color(name: &str) -> [f32; 4] {
+    let hex = match name {
+        "teal" => "#2190a4",
+        "green" => "#3a944a",
+        "yellow" => "#c88800",
+        "orange" => "#ed5b00",
+        "red" => "#e62d42",
+        "pink" => "#d56199",
+        "purple" => "#9141ac",
+        "slate" => "#6f8396",
+        _ => "#3584e4",
+    };
+    parse_color(hex).unwrap_or([0.0, 0.0, 0.0, 1.0])
 }
 
 /// A color as the session stores it, `#rrggbb`, as 0..1 RGBA.

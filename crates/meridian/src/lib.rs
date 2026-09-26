@@ -32,6 +32,7 @@ pub mod settings;
 mod shell;
 mod state;
 mod tearing;
+mod tiling;
 mod titlebar;
 mod toplevels;
 mod touch;

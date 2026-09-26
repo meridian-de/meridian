@@ -28,6 +28,7 @@ use crate::{
     render::lamp::Lamp,
     settings::{MinimizeEffect, WindowButton},
     state::{Closing, State},
+    tiling::{TILED, Tile},
     titlebar::Titlebar,
     window::{CORNER_RADIUS, Window, WindowId, center},
 };
@@ -555,6 +556,34 @@ impl State {
         }
     }
 
+    pub(crate) fn maximize_on(&mut self, id: WindowId, output: &Output) {
+        self.reshape(id);
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        window
+            .toplevel()
+            .with_pending_state(|state| state.states.set(XdgState::Maximized));
+        self.fill(id, output);
+    }
+
+    pub(crate) fn tile(&mut self, id: WindowId, output: &Output, tile: Tile) {
+        self.reshape(id);
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
+        };
+        window.tile = Some(tile);
+        window.toplevel().with_pending_state(|state| {
+            for tiled in TILED {
+                state.states.unset(tiled);
+            }
+            for &tiled in tile.states() {
+                state.states.set(tiled);
+            }
+        });
+        self.fill(id, output);
+    }
+
     pub fn set_fullscreen(&mut self, id: WindowId, fullscreen: bool) {
         self.reshape(id);
         let Some(window) = self.shell.window(id) else {
@@ -586,10 +615,10 @@ impl State {
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
-        let area = if window.fullscreen() {
-            output_area(output)
-        } else {
-            usable_area(output)
+        let area = match window.tile {
+            _ if window.fullscreen() => output_area(output),
+            Some(tile) if !window.maximized() => tile.area(usable_area(output)),
+            _ => usable_area(output),
         };
         let frame = window.frame();
         window.restore.get_or_insert(frame);
@@ -615,6 +644,13 @@ impl State {
             return;
         };
         window.filling = None;
+        if window.tile.take().is_some() {
+            window.toplevel().with_pending_state(|state| {
+                for tiled in TILED {
+                    state.states.unset(tiled);
+                }
+            });
+        }
         if let Some(restore) = window.restore.take() {
             window.location = restore.loc;
             let size: Size<i32, Logical> =

@@ -53,11 +53,13 @@ use crate::{
     settings::Look,
     shell::output_area,
     state::{Closing, DragIcon, Shell},
+    tiling::Snapping,
     wallpaper::Picture,
     window::{CORNER_RADIUS, Window, WindowId},
 };
 
 const DIM: f32 = 0.3;
+const SNAP_PREVIEW: f32 = 0.35;
 
 /// A surface moved and stretched along with the window it belongs to.
 pub type Posed<E> = RelocateRenderElement<RescaleRenderElement<E>>;
@@ -165,6 +167,7 @@ pub fn output_elements(
         .reduce(Rectangle::merge)
         .unwrap_or_default();
     let (gone, windows, workspaces) = (&shell.closing, &mut shell.windows, &shell.workspaces);
+    let snapping = shell.snapping.as_ref();
     let overview = shell.overview.as_ref();
     let selected = overview.and_then(|overview| {
         let id = overview.selected()?;
@@ -206,6 +209,9 @@ pub fn output_elements(
             let mut pose = window.pose(now);
             pose.frame.loc.x += offset;
             painter.window(window, pose, blocked);
+        }
+        if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
+            painter.snap_preview(snapping);
         }
         closings_under(&mut painter, Some(window.id));
     }
@@ -405,6 +411,20 @@ impl Painter<'_> {
             [0.0, 0.0, 0.0, DIM],
             Radii::all(if rounded { framing.radius() } else { 0.0 }),
             framing.pose.alpha,
+        )));
+    }
+
+    fn snap_preview(&mut self, snapping: &Snapping) {
+        let area = snapping.preview(self.now);
+        let [r, g, b, _] = self.look.accent;
+        let alpha = SNAP_PREVIEW;
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            snapping.id.clone(),
+            &self.assets.shaders,
+            Rectangle::new(area.loc - self.place.origin.to_f64(), area.size),
+            [r * alpha, g * alpha, b * alpha, alpha],
+            Radii::all(f64::from(CORNER_RADIUS)),
+            snapping.opacity(self.now) as f32,
         )));
     }
 
@@ -727,7 +747,7 @@ impl Painter<'_> {
             title: window.title(),
             active: window.activated,
             maximized: window.maximized(),
-            rounded: !window.fills(),
+            rounded: !window.fitted(),
         };
         let frame = framing.pose.frame;
         let area = Rectangle::new(frame.loc, (frame.size.w, framing.titlebar).into());

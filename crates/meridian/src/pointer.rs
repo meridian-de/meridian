@@ -7,6 +7,7 @@ use smithay::{
     backend::input::{ButtonState, InputTime},
     desktop::{PopupGrab, PopupUngrabStrategy},
     input::pointer::{AxisFrame, ButtonEvent, Focus, GrabStartData, MotionEvent},
+    output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
         wayland_server::Resource,
@@ -18,7 +19,9 @@ use crate::{
     grabs::{Edges, MoveGrab, ResizeGrab},
     keyboard::SuperTap,
     render::SurfaceHit,
+    shell::output_area,
     state::State,
+    tiling::{self, Snap, Snapping, TILED},
     window::{Window, WindowId},
 };
 
@@ -312,7 +315,7 @@ impl State {
             start: self.grab_start(button),
             window: id,
             origin: window.location,
-            unfill: window.fills(),
+            unfill: window.fitted(),
         };
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         pointer.set_grab(self, grab, serial, Focus::Clear);
@@ -324,6 +327,16 @@ impl State {
         };
         if window.fills() {
             return;
+        }
+        // Resized, a tiled window is left where it is, as it is.
+        if window.tile.take().is_some() {
+            window.filling = None;
+            window.restore = None;
+            window.toplevel().with_pending_state(|state| {
+                for tiled in TILED {
+                    state.states.unset(tiled);
+                }
+            });
         }
         let grabbed = window.frame();
         window.resize_anchor = Some((edges, grabbed));
@@ -393,5 +406,67 @@ impl State {
             motion.shift((to - window.location).to_f64());
         }
         self.move_to(grab.window, to);
+        self.hold_against_edges(grab.window, location);
+    }
+
+    fn hold_against_edges(&mut self, id: WindowId, point: Point<f64, Logical>) {
+        let snap = self
+            .shell
+            .desktop
+            .behaviour
+            .edge_tiling
+            .then(|| self.snap_at(point))
+            .flatten();
+        let Some((output, snap)) = snap else {
+            self.shell.snapping = None;
+            return;
+        };
+        let now = Instant::now();
+        match &mut self.shell.snapping {
+            Some(snapping) if snapping.window == id => {
+                if snapping.snap != snap || snapping.output != output {
+                    snapping.retarget(output, snap, now);
+                }
+            }
+            _ => {
+                let Some(frame) = self.shell.window(id).map(Window::frame) else {
+                    return;
+                };
+                let animations = self.shell.desktop.animations;
+                let speed = if animations.enabled {
+                    animations.speed
+                } else {
+                    f64::INFINITY
+                };
+                self.shell.snapping = Some(Snapping::new(id, output, snap, frame, now, speed));
+            }
+        }
+    }
+
+    fn snap_at(&self, point: Point<f64, Logical>) -> Option<(Output, Snap)> {
+        let on = |point: Point<f64, Logical>| {
+            self.shell
+                .outputs
+                .iter()
+                .find(|output| output_area(output).to_f64().contains(point))
+        };
+        let output = on(point)?;
+        let snap = tiling::snap_at(point, output_area(output), |beyond| on(beyond).is_some())?;
+        Some((output.clone(), snap))
+    }
+
+    pub(crate) fn drop_window(&mut self, id: WindowId) {
+        let Some(snapping) = self
+            .shell
+            .snapping
+            .take()
+            .filter(|snapping| snapping.window == id)
+        else {
+            return;
+        };
+        match snapping.snap {
+            Snap::Maximize => self.maximize_on(id, &snapping.output),
+            Snap::Tile(tile) => self.tile(id, &snapping.output, tile),
+        }
     }
 }

@@ -839,17 +839,30 @@ fn a_fixed_number_of_workspaces() {
     });
 }
 
-#[test]
-fn resizing_with_the_middle_button() {
-    const RIGHT_BUTTON_SWITCH: (i32, i32) = (840, 137);
-    let settings = Settings::standard();
-    settings.open(Page::Behaviour);
-    settings.click(RIGHT_BUTTON_SWITCH.0, RIGHT_BUTTON_SWITCH.1);
-    settings.wait_value(
-        "org.meridian.behaviour",
-        "resize-with-right-button",
-        "false",
-    );
+mod behaviour {
+    use super::*;
+
+    const BEHAVIOUR: &str = "org.meridian.behaviour";
+
+    fn settings() -> Settings {
+        let settings = Settings::standard();
+        settings.open(Page::Behaviour);
+        settings
+    }
+
+    #[test]
+    fn resizing_with_the_middle_button() {
+        let settings = settings();
+        settings.click(SWITCH_X, 137);
+        settings.wait_value(BEHAVIOUR, "resize-with-right-button", "false");
+    }
+
+    #[test]
+    fn no_tiling_at_the_edges() {
+        let settings = settings();
+        settings.click(SWITCH_X, 207);
+        settings.wait_value(BEHAVIOUR, "edge-tiling", "false");
+    }
 }
 
 #[test]

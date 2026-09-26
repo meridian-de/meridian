@@ -346,11 +346,11 @@ impl Slide {
     }
 }
 
-fn mix(from: f64, to: f64, along: f64) -> f64 {
+pub(crate) fn mix(from: f64, to: f64, along: f64) -> f64 {
     from + (to - from) * along
 }
 
-fn ease_out(progress: f64) -> f64 {
+pub(crate) fn ease_out(progress: f64) -> f64 {
     1.0 - (1.0 - progress).powi(3)
 }
 

@@ -81,6 +81,7 @@ use crate::{
     security::unsandboxed,
     session::ShellActions,
     settings::{Desktop, Input, Watcher, WindowButton},
+    tiling::Snapping,
     toplevels::{Dock, Toplevels},
     touch::Finger,
     wallpaper::{self, Picture},
@@ -196,6 +197,8 @@ pub struct Shell {
     /// Surfaces with glass, whether or not any of them is glass now.
     pub glazed: Vec<WlSurface>,
     pub cursor: Cursor,
+    /// A window held against an output's edge, and where it goes dropped.
+    pub snapping: Option<Snapping>,
     next_window: u32,
 }
 
@@ -253,6 +256,10 @@ impl Shell {
                 .windows
                 .iter()
                 .any(|window| window.motion.is_some() || window.refocus.is_some())
+            || self
+                .snapping
+                .as_ref()
+                .is_some_and(|snapping| !snapping.settled(Instant::now()))
     }
 
     /// Lets go of what has played to its end.

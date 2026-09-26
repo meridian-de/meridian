@@ -90,6 +90,20 @@ fn a_maximized_frame_is_square() {
 }
 
 #[test]
+fn a_tiled_frame_is_square() {
+    let session = Session::start();
+    let (_client, window) = open(&session, Decorations::Server);
+    session.drag((window.x + window.width / 2, window.y + 20), (0, 300));
+    session.settle();
+    let (width, height) = session.size;
+    let image = session.screenshot();
+    assert!(light(image.pixel(0, 0)));
+    assert!(light(image.pixel(width / 2 - 1, 0)));
+    assert_color(&image, (0, height - 1), RED);
+    assert_color(&image, (width / 2 - 1, height - 1), RED);
+}
+
+#[test]
 fn a_client_side_window_is_drawn_as_it_is() {
     let session = Session::start();
     let (_client, window) = open(&session, Decorations::Client);

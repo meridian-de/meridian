@@ -25,6 +25,7 @@ use crate::{
     control::Image,
     grabs::Edges,
     render::{lamp::Lamp, shadow::SliceIds},
+    tiling::Tile,
     titlebar::{self, Titlebar},
     workspaces::WorkspaceId,
 };
@@ -66,8 +67,10 @@ pub struct Window {
     pub placed: bool,
     /// Where the frame goes back to once it stops filling an output.
     pub restore: Option<Rectangle<i32, Logical>>,
-    /// The output a maximized or fullscreen window fills.
+    /// The output a maximized, fullscreen or tiled window fills.
     pub filling: Option<Output>,
+    /// The part of that output it was dropped on.
+    pub tile: Option<Tile>,
     pub titlebar: Titlebar,
     pub ids: ElementIds,
     pub motion: Option<Motion>,
@@ -127,6 +130,7 @@ impl Window {
             placed: false,
             restore: None,
             filling: None,
+            tile: None,
             titlebar: Titlebar::default(),
             ids: ElementIds::default(),
             motion: None,
@@ -161,13 +165,13 @@ impl Window {
 
     /// The window as it is, at rest.
     pub fn rest_pose(&self) -> Pose {
-        Pose::at(self.frame(), !self.fills())
+        Pose::at(self.frame(), !self.fitted())
     }
 
     /// Where the window shows at `now`.
     pub fn pose(&self, now: std::time::Instant) -> Pose {
         match &self.motion {
-            Some(motion) => motion.pose(now, Pose::at(self.target_frame(), !self.fills())),
+            Some(motion) => motion.pose(now, Pose::at(self.target_frame(), !self.fitted())),
             None => self.rest_pose(),
         }
     }
@@ -209,6 +213,12 @@ impl Window {
     /// Filling an output, so its edges are not the user's to drag.
     pub fn fills(&self) -> bool {
         self.maximized() || self.fullscreen()
+    }
+
+    /// Filling an output or tiled on it: square against its edges, and
+    /// dragged away, back to its own size.
+    pub fn fitted(&self) -> bool {
+        self.fills() || self.tile.is_some()
     }
 
     fn has_state(&self, state: XdgState) -> bool {

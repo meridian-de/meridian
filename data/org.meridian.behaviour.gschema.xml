@@ -6,5 +6,10 @@
       <summary>Resize windows with Super and the right button</summary>
       <description>Otherwise Super and the middle button resize a window. Super and the left button always move it.</description>
     </key>
+    <key name="edge-tiling" type="b">
+      <default>true</default>
+      <summary>Tile windows dropped at the screen's edges</summary>
+      <description>A window dragged against the left or right edge of a display covers that half of it, against a corner that quarter, and against the top all of it.</description>
+    </key>
   </schema>
 </schemalist>

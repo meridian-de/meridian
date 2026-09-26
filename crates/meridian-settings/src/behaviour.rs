@@ -8,13 +8,14 @@ pub fn page() -> gtk::Widget {
     let builder = builder("behaviour");
     match installed_settings("org.meridian.behaviour") {
         Some(behaviour) => {
-            behaviour
-                .bind(
-                    "resize-with-right-button",
-                    &object::<adw::SwitchRow>(&builder, "resize_with_right_button"),
-                    "active",
-                )
-                .build();
+            for (key, row) in [
+                ("resize-with-right-button", "resize_with_right_button"),
+                ("edge-tiling", "edge_tiling"),
+            ] {
+                behaviour
+                    .bind(key, &object::<adw::SwitchRow>(&builder, row), "active")
+                    .build();
+            }
         }
         None => object::<gtk::Widget>(&builder, "windows_group").set_visible(false),
     }

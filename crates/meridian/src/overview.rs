@@ -413,7 +413,7 @@ impl State {
 fn placed_pose(window: &Window, frame: Rectangle<f64, Logical>) -> Pose {
     Pose {
         frame,
-        ..Pose::at(window.frame(), !window.fills())
+        ..Pose::at(window.frame(), !window.fitted())
     }
 }
 

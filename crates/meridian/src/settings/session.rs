@@ -16,7 +16,7 @@ use tracing::warn;
 
 use super::{
     AccelProfile, ButtonLayout, ClickMethod, Desktop, Input, KeyRepeat, KeyboardLayout,
-    MinimizeEffect, Placement, SendEvents, Shading, WorkspaceCount,
+    MinimizeEffect, Placement, SendEvents, Shading, WorkspaceCount, accent_color,
     displays::{self, Layout},
     parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
@@ -195,7 +195,7 @@ impl Store {
             workspaces: open(WORKSPACES, &["dynamic"]),
             workspace_count: open(WM, &["num-workspaces"]),
             dock: open(DOCK, &["live-previews"]),
-            behaviour: open(BEHAVIOUR, &["resize-with-right-button"]),
+            behaviour: open(BEHAVIOUR, &["resize-with-right-button", "edge-tiling"]),
         }
     }
 
@@ -235,6 +235,13 @@ impl Store {
         if let Some(interface) = &self.interface {
             look.dark = interface.string("color-scheme") == "prefer-dark";
             look.icon_theme = interface.string("icon-theme").into();
+            // Older sessions have no accent color to pick.
+            if interface
+                .settings_schema()
+                .is_some_and(|schema| schema.has_key("accent-color"))
+            {
+                look.accent = accent_color(&interface.string("accent-color"));
+            }
             desktop.animations.enabled = interface.boolean("enable-animations");
         }
         if let Some(background) = &self.background {
@@ -287,6 +294,7 @@ impl Store {
         if let Some(behaviour) = &self.behaviour {
             desktop.behaviour.resize_with_right_button =
                 behaviour.boolean("resize-with-right-button");
+            desktop.behaviour.edge_tiling = behaviour.boolean("edge-tiling");
         }
         if let Some(workspaces) = &self.workspaces
             && !workspaces.boolean("dynamic")
