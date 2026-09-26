@@ -2,6 +2,8 @@
 //! pictures of windows and the pixels of client buffers.
 
 use std::{
+    fs::OpenOptions,
+    os::fd::OwnedFd,
     sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
@@ -9,8 +11,13 @@ use std::{
 use anyhow::{Context, anyhow};
 use smithay::{
     backend::{
-        allocator::{Fourcc, dmabuf::Dmabuf, format::FormatSet},
-        drm::DrmNode,
+        allocator::{
+            Allocator, Fourcc, Modifier,
+            dmabuf::{AsDmabuf, Dmabuf},
+            format::FormatSet,
+            gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
+        },
+        drm::{DrmDeviceFd, DrmNode},
         egl::{EGLContext, EGLDevice, EGLDisplay},
         renderer::{
             Bind, Color32F, ExportMem, ImportDma, ImportMemWl, Offscreen, RendererSuper, Texture,
@@ -26,7 +33,7 @@ use smithay::{
     },
     output::Output,
     reexports::wayland_server::protocol::wl_buffer::WlBuffer,
-    utils::{Logical, Physical, Point, Rectangle, Size},
+    utils::{DeviceFd, Logical, Physical, Point, Rectangle, Size},
     wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, get_dmabuf},
 };
 
@@ -45,6 +52,7 @@ use crate::{
 pub struct Gpu {
     pub renderer: GlesRenderer,
     node: DrmNode,
+    allocator: Option<GbmAllocator<DrmDeviceFd>>,
     pub assets: Assets,
 }
 
@@ -103,10 +111,14 @@ impl Gpu {
         // used from this thread.
         let mut renderer =
             unsafe { GlesRenderer::new(context) }.context("starting the GLES renderer")?;
+        let allocator = allocator_on(node)
+            .inspect_err(|error| tracing::warn!("cannot allocate buffers for clients: {error:#}"))
+            .ok();
         Ok(Self {
             assets: Assets::new(&mut renderer)?,
             renderer,
             node,
+            allocator,
         })
     }
 
@@ -180,24 +192,59 @@ impl Gpu {
         id: WindowId,
         size: Size<i32, Logical>,
     ) -> Option<Image> {
-        let blocked = shell.modal_child(id).is_some();
-        let window = shell.windows.iter_mut().find(|window| window.id == id)?;
-        let mut texture = snapshot::picture(
-            &mut self.renderer,
-            &self.assets,
-            &shell.desktop.look,
-            window,
-            blocked,
-            size,
-        )
-        .inspect_err(|error| tracing::warn!("could not draw a picture of a window: {error}"))
-        .ok()?;
+        let mut texture: GlesTexture = self
+            .renderer
+            .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
+            .ok()?;
+        self.draw_picture(shell, id, size, &mut texture)?;
         let target = self.renderer.bind(&mut texture).ok()?;
         read(
             &mut self.renderer,
             &target,
             Rectangle::from_size((size.w, size.h).into()),
         )
+    }
+
+    /// A buffer `size` large for pictures of windows a client shows: one
+    /// plane of argb8888, in rows as they come, which any GPU can read.
+    pub fn picture_buffer(&mut self, size: Size<i32, Logical>) -> Option<Dmabuf> {
+        let width = u32::try_from(size.w).ok()?;
+        let height = u32::try_from(size.h).ok()?;
+        self.allocator
+            .as_mut()?
+            .create_buffer(width, height, Fourcc::Argb8888, &[Modifier::Linear])
+            .map_err(anyhow::Error::from)
+            .and_then(|buffer| Ok(buffer.export()?))
+            .inspect_err(|error| tracing::warn!("no buffer for a picture of a window: {error}"))
+            .ok()
+    }
+
+    /// Draws a window as it is, titlebar and all, `size` large into
+    /// `target`. The GPU may still be drawing when this returns; a client
+    /// reading the buffer waits for it.
+    pub fn draw_picture<T>(
+        &mut self,
+        shell: &mut Shell,
+        id: WindowId,
+        size: Size<i32, Logical>,
+        target: &mut T,
+    ) -> Option<()>
+    where
+        GlesRenderer: Bind<T>,
+    {
+        let blocked = shell.modal_child(id).is_some();
+        let window = shell.windows.iter_mut().find(|window| window.id == id)?;
+        snapshot::picture(
+            &mut self.renderer,
+            &self.assets,
+            &shell.desktop.look,
+            window,
+            blocked,
+            size,
+            target,
+        )
+        .inspect_err(|error| tracing::warn!("could not draw a picture of a window: {error}"))
+        .ok()
     }
 
     /// The pixels of a client's shared memory buffer.
@@ -372,6 +419,20 @@ impl Gpu {
             }
         }
     }
+}
+
+fn allocator_on(node: DrmNode) -> anyhow::Result<GbmAllocator<DrmDeviceFd>> {
+    let path = node
+        .dev_path()
+        .ok_or_else(|| anyhow!("the render node has no path"))?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    let device = GbmDevice::new(DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(file))))
+        .with_context(|| format!("allocating on {}", path.display()))?;
+    Ok(GbmAllocator::new(device, GbmBufferFlags::RENDERING))
 }
 
 /// The pixels of `region` of what `framebuffer` holds, top row first.

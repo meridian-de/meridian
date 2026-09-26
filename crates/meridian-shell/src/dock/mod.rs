@@ -285,14 +285,17 @@ impl Dock {
             let Some(dock) = weak.upgrade() else {
                 return;
             };
-            if change == Change::Windows {
-                dock.refresh();
-            }
-            if change != Change::Workspaces {
-                dock.keep_clear();
-            }
-            if change == Change::Moved {
-                dock.send_rectangles();
+            match change {
+                Change::Windows => {
+                    dock.refresh();
+                    dock.keep_clear();
+                }
+                Change::Moved => {
+                    dock.keep_clear();
+                    dock.send_rectangles();
+                }
+                Change::Pictures => dock.show_pictures(),
+                Change::Workspaces => {}
             }
         }));
         let weak = Rc::downgrade(self);
@@ -975,6 +978,14 @@ impl Dock {
                 .then_with(|| b.id.cmp(&a.id))
         });
         windows
+    }
+
+    fn show_pictures(&self) {
+        let size = self.image_size();
+        for item in self.minimized.borrow().iter() {
+            let window = self.windows_of(item).into_iter().next();
+            item.show_preview(window.and_then(|window| window.preview).as_ref(), size);
+        }
     }
 
     fn update_item(self: &Rc<Self>, item: &Rc<Item>) {

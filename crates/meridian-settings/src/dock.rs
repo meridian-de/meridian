@@ -125,6 +125,7 @@ fn bind_rows(builder: &gtk::Builder, settings: &gio::Settings) {
         .build();
     for (key, id) in [
         ("all-displays", "all_displays"),
+        ("live-previews", "live_previews"),
         ("show-trash", "show_trash"),
         ("show-launcher", "show_launcher"),
         ("show-downloads", "show_downloads"),

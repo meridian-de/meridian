@@ -113,6 +113,8 @@ pub enum Heard {
     Presented {
         refresh: u32,
     },
+    /// It was told to draw its next frame.
+    Framed,
 }
 
 /// Touch on its windows, positions in the surface the finger came down on.

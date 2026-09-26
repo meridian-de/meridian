@@ -38,10 +38,14 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use meridian::control::{Switch, WindowInfo};
+use smithay::reexports::gbm::{
+    BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat,
+};
 
 use super::{
     Session, Solid, close_to,
     heard::{Listener, Running},
+    solid::render_node,
     wait_until,
 };
 
@@ -225,6 +229,11 @@ pub enum Told {
         app_id: String,
         frame: (i32, i32, i32, i32),
     },
+    /// How round a window's corners are.
+    Corners {
+        app_id: String,
+        radius: i32,
+    },
     Icon {
         app_id: String,
         name: Option<String>,
@@ -234,6 +243,13 @@ pub enum Told {
     Preview {
         app_id: String,
         picture: Picture,
+    },
+    /// A minimized window drawn anew into a buffer on the GPU, which goes
+    /// by that index.
+    Live {
+        app_id: String,
+        picture: Picture,
+        buffer: u32,
     },
 }
 
@@ -250,12 +266,29 @@ pub struct Picture {
 impl Picture {
     fn read(fd: std::os::fd::OwnedFd, width: u32, height: u32, stride: u32) -> Self {
         let file = File::from(fd);
-        let pixel = |x: u32, y: u32| {
+        Self::of(width, height, |x, y| {
             let mut pixel = [0; 4];
             file.read_exact_at(&mut pixel, u64::from(y * stride + x * 4))
                 .expect("the picture read");
             u32::from_le_bytes(pixel)
-        };
+        })
+    }
+
+    fn map(object: &BufferObject<()>) -> Self {
+        let (width, height) = (object.width(), object.height());
+        object
+            .map(0, 0, width, height, |mapped| {
+                let stride = mapped.stride();
+                let bytes = mapped.buffer();
+                Self::of(width, height, |x, y| {
+                    let at = (y * stride + x * 4) as usize;
+                    u32::from_le_bytes(bytes[at..at + 4].try_into().expect("a pixel"))
+                })
+            })
+            .expect("the buffer mapped")
+    }
+
+    fn of(width: u32, height: u32, pixel: impl Fn(u32, u32) -> u32) -> Self {
         Self {
             width,
             height,
@@ -308,8 +341,8 @@ impl Dock {
                 .bind(handle, 1..=3, ())
                 .expect("zwlr_foreign_toplevel_manager_v1");
             seat = Some(globals.bind(handle, 1..=9, ()).expect("wl_seat"));
-            boxes = globals.bind(handle, 1..=1, ()).ok();
-            icons = globals.bind(handle, 1..=2, ()).ok();
+            boxes = globals.bind(handle, 1..=2, ()).ok();
+            icons = globals.bind(handle, 1..=3, ()).ok();
             if bar {
                 let compositor: WlCompositor =
                     globals.bind(handle, 4..=6, ()).expect("wl_compositor");
@@ -355,6 +388,8 @@ impl Dock {
                 boxes,
                 icons,
                 pending_icons: HashMap::new(),
+                gpu: None,
+                picture_buffers: HashMap::new(),
                 bar: bar_drawn,
             };
             while queue.blocking_dispatch(&mut docked).is_ok() {}
@@ -414,6 +449,8 @@ struct Docked {
     boxes: Option<MeridianWindowBoxesV1>,
     icons: Option<MeridianWindowIconsV1>,
     pending_icons: HashMap<ObjectId, (Option<String>, Option<Picture>)>,
+    gpu: Option<GbmDevice<File>>,
+    picture_buffers: HashMap<u32, BufferObject<()>>,
     bar: Option<(WlSurface, wl_shm::WlShm)>,
 }
 
@@ -569,17 +606,20 @@ impl Dispatch<MeridianWindowBoxV1, ObjectId> for Docked {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_window_box_v1::Event::Box {
-            x,
-            y,
-            width,
-            height,
-        } = event;
         let app_id = docked.app_id(handle);
-        let _ = docked.heard.send(Told::Box {
-            app_id,
-            frame: (x, y, width, height),
-        });
+        let told = match event {
+            meridian_window_box_v1::Event::Box {
+                x,
+                y,
+                width,
+                height,
+            } => Told::Box {
+                app_id,
+                frame: (x, y, width, height),
+            },
+            meridian_window_box_v1::Event::Corners { radius } => Told::Corners { app_id, radius },
+        };
+        let _ = docked.heard.send(told);
     }
 }
 
@@ -598,7 +638,7 @@ impl Dispatch<MeridianWindowIconsV1, ()> for Docked {
 impl Dispatch<MeridianWindowIconV1, ObjectId> for Docked {
     fn event(
         docked: &mut Self,
-        _: &MeridianWindowIconV1,
+        icon: &MeridianWindowIconV1,
         event: meridian_window_icon_v1::Event,
         handle: &ObjectId,
         _: &Connection,
@@ -633,6 +673,43 @@ impl Dispatch<MeridianWindowIconV1, ObjectId> for Docked {
                 let _ = docked.heard.send(Told::Preview {
                     app_id,
                     picture: Picture::read(fd, width, height, stride),
+                });
+            }
+            Event::PictureBuffer {
+                index,
+                fd,
+                width,
+                height,
+                format,
+                modifier_hi,
+                modifier_lo,
+                stride,
+                offset,
+            } => {
+                assert_eq!(format, GbmFormat::Argb8888 as u32);
+                assert_eq!((modifier_hi, modifier_lo, offset), (0, 0, 0), "not linear");
+                let object = docked
+                    .gpu
+                    .get_or_insert_with(render_node)
+                    .import_buffer_object_from_dma_buf(
+                        fd.as_fd(),
+                        width,
+                        height,
+                        stride,
+                        GbmFormat::Argb8888,
+                        BufferObjectFlags::RENDERING,
+                    )
+                    .expect("the buffer imported");
+                docked.picture_buffers.insert(index, object);
+            }
+            Event::Picture { index } => {
+                let picture = Picture::map(&docked.picture_buffers[&index]);
+                icon.release(index);
+                let app_id = docked.app_id(handle);
+                let _ = docked.heard.send(Told::Live {
+                    app_id,
+                    picture,
+                    buffer: index,
                 });
             }
         }

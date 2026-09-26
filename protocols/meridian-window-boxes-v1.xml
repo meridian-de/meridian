@@ -22,10 +22,11 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_window_boxes_v1" version="1">
+  <interface name="meridian_window_boxes_v1" version="2">
     <description summary="where windows are">
-      For a dock that gets out of the way of windows: the box of each window
-      listed by wlr-foreign-toplevel-management, which has no word for it.
+      For a dock that gets out of the way of windows, or a screenshot tool
+      outlining them: the box of each window listed by
+      wlr-foreign-toplevel-management, which has no word for it.
     </description>
 
     <request name="destroy" type="destructor">
@@ -40,7 +41,7 @@
     </request>
   </interface>
 
-  <interface name="meridian_window_box_v1" version="1">
+  <interface name="meridian_window_box_v1" version="2">
     <description summary="where one window is">
       Sends box at once and whenever the window moves or changes size,
       minimized or not. The box of a window on a workspace that is not shown
@@ -56,6 +57,14 @@
       <arg name="y" type="int"/>
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
+    </event>
+    <event name="corners" since="2">
+      <description summary="how round the window's corners are">
+        Sent before the first box, and whenever it changes: the radius of
+        the window's corners in the layout, 0 while they are square, as when
+        the window fills its output or is tiled.
+      </description>
+      <arg name="radius" type="int"/>
     </event>
   </interface>
 </protocol>

@@ -370,6 +370,28 @@ fn minimized_windows_show_as_pictures_after_the_apps() {
 }
 
 #[test]
+fn a_minimized_window_is_pictured_live_when_set() {
+    let dock =
+        Dock::start_with(Dock::builder().setting("org/meridian/dock", "live-previews", "true"));
+    let (green_window, green) = dock.open("green");
+    green_window.paint(0x30_c0_60);
+    dock.settle();
+    let icon = dock.resting_icon(green.id);
+    dock.session.compositor().minimize(green.id, true);
+    dock.moved_icon(green.id, icon);
+    let (x, y) = centre(dock.resting_icon(green.id));
+    assert!(close_to(dock.screenshot().pixel(x, y), 0x30_c0_60, 12));
+
+    // More times than there are buffers to show pictures in.
+    for color in [0xc0_30_30, 0x30_30_c0, 0xc0_c0_30, 0x30_c0_c0, 0xc0_30_c0] {
+        green_window.paint(color);
+        wait_until("the picture to follow the window", || {
+            close_to(dock.screenshot().pixel(x, y), color, 12)
+        });
+    }
+}
+
+#[test]
 fn a_window_comes_back_out_of_its_picture_before_its_place_closes() {
     let dock = animated();
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");

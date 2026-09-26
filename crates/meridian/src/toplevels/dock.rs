@@ -1,6 +1,7 @@
 //! What a dock is told of the windows wlr-foreign-toplevel-management lists
 //! beyond what that protocol has words for: where each window is, the icon
-//! it set, and a picture of it as it was minimized.
+//! it set, and a picture of it as it was minimized, then, when docks show
+//! minimized windows live, drawn anew into buffers on the GPU as it changes.
 
 use std::{
     fs::File,
@@ -9,11 +10,15 @@ use std::{
 };
 
 use smithay::{
-    backend::renderer::buffer_dimensions,
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, New, backend::ClientId, protocol::wl_buffer::WlBuffer,
+    backend::{
+        allocator::{Buffer, dmabuf::Dmabuf},
+        renderer::buffer_dimensions,
     },
-    utils::{Logical, Rectangle},
+    reexports::wayland_server::{
+        Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+        protocol::wl_buffer::WlBuffer,
+    },
+    utils::{Logical, Rectangle, Size},
     wayland::{
         Dispatch2, GlobalDispatch2, compositor::with_states,
         xdg_toplevel_icon::ToplevelIconCachedState,
@@ -35,16 +40,18 @@ use crate::{
     },
     security::unsandboxed,
     state::State,
-    window::{Window, WindowId},
+    window::{CORNER_RADIUS, Window, WindowId},
 };
 
-const BOXES_VERSION: u32 = 1;
-const ICONS_VERSION: u32 = 2;
+const BOXES_VERSION: u32 = 2;
+const ICONS_VERSION: u32 = 3;
+const LIVE_BUFFERS: usize = 3;
 
 #[derive(Debug, Default)]
 pub struct Dock {
     boxes: Vec<WindowBox>,
     icons: Vec<WindowIcon>,
+    next_buffer: u32,
 }
 
 #[derive(Debug)]
@@ -52,6 +59,7 @@ struct WindowBox {
     resource: MeridianWindowBoxV1,
     window: WindowId,
     told: Option<Rectangle<i32, Logical>>,
+    told_corners: Option<i32>,
 }
 
 #[derive(Debug)]
@@ -60,6 +68,15 @@ struct WindowIcon {
     window: WindowId,
     told: Option<Icon>,
     previewed: u64,
+    live: Vec<LiveBuffer>,
+    drawn: u64,
+}
+
+#[derive(Debug)]
+struct LiveBuffer {
+    index: u32,
+    dmabuf: Dmabuf,
+    held: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -84,6 +101,11 @@ impl State {
                 return false;
             };
             let frame = self.box_of(window);
+            let corners = if window.fitted() { 0 } else { CORNER_RADIUS };
+            if window_box.resource.version() >= 2 && window_box.told_corners != Some(corners) {
+                window_box.told_corners = Some(corners);
+                window_box.resource.corners(corners);
+            }
             if window_box.told != Some(frame) {
                 window_box.told = Some(frame);
                 window_box
@@ -149,27 +171,127 @@ impl State {
         resource.done();
     }
 
+    /// Draws each minimized window that changed since it was last drawn
+    /// into a buffer of each dock showing it live. True while there are
+    /// such windows: then they may draw again.
+    pub(crate) fn draw_live_pictures(&mut self) -> bool {
+        if !self.shell.desktop.live_previews {
+            return false;
+        }
+        let mut live = false;
+        let mut icons = std::mem::take(&mut self.dock.icons);
+        for window_icon in &mut icons {
+            let Some(window) = self.shell.window(window_icon.window) else {
+                continue;
+            };
+            // The picture as it was minimized goes first.
+            if window_icon.resource.version() < 3
+                || !window.mapped
+                || !window.minimized
+                || window.motion.is_some()
+                || window.minimizations != window_icon.previewed
+            {
+                continue;
+            }
+            live = true;
+            if window.commits != window_icon.drawn {
+                window_icon.drawn = window.commits;
+                let size = picture_size(window);
+                self.draw_live_picture(window_icon, size);
+            }
+        }
+        self.dock.icons = icons;
+        live
+    }
+
+    fn draw_live_picture(&mut self, window_icon: &mut WindowIcon, size: Size<i32, Logical>) {
+        let fits =
+            |dmabuf: &Dmabuf| (dmabuf.width(), dmabuf.height()) == (size.w as u32, size.h as u32);
+        window_icon.live.retain(|buffer| fits(&buffer.dmabuf));
+        let free = match window_icon.live.iter().position(|buffer| !buffer.held) {
+            Some(free) => free,
+            None if window_icon.live.len() < LIVE_BUFFERS => {
+                let Some(dmabuf) = self.backend.gpu_mut().picture_buffer(size) else {
+                    return;
+                };
+                let index = self.dock.next_buffer;
+                self.dock.next_buffer += 1;
+                give_buffer(&window_icon.resource, index, &dmabuf);
+                window_icon.live.push(LiveBuffer {
+                    index,
+                    dmabuf,
+                    held: false,
+                });
+                window_icon.live.len() - 1
+            }
+            None => return,
+        };
+        let buffer = &mut window_icon.live[free];
+        if self
+            .backend
+            .gpu_mut()
+            .draw_picture(
+                &mut self.shell,
+                window_icon.window,
+                size,
+                &mut buffer.dmabuf,
+            )
+            .is_some()
+        {
+            buffer.held = true;
+            window_icon.resource.picture(buffer.index);
+        }
+    }
+
     pub(crate) fn take_preview(&mut self, id: WindowId) {
-        const LARGEST: f64 = 256.0;
-        let Some(frame) = self.shell.window(id).map(Window::frame) else {
+        let Some(size) = self.shell.window(id).map(picture_size) else {
             return;
         };
-        let longest = f64::from(frame.size.w.max(frame.size.h).max(1));
-        let scale = (LARGEST / longest).min(1.0);
-        let size = (
-            ((f64::from(frame.size.w) * scale).round() as i32).max(1),
-            ((f64::from(frame.size.h) * scale).round() as i32).max(1),
-        );
         let preview = self
             .backend
             .gpu_mut()
-            .picture(&mut self.shell, id, size.into())
+            .picture(&mut self.shell, id, size)
             .map(std::sync::Arc::new);
         if let Some(window) = self.shell.window_mut(id) {
             window.minimizations += 1;
             window.preview = preview;
         }
     }
+}
+
+fn picture_size(window: &Window) -> Size<i32, Logical> {
+    const LARGEST: f64 = 256.0;
+    let frame = window.frame();
+    let longest = f64::from(frame.size.w.max(frame.size.h).max(1));
+    let scale = (LARGEST / longest).min(1.0);
+    (
+        ((f64::from(frame.size.w) * scale).round() as i32).max(1),
+        ((f64::from(frame.size.h) * scale).round() as i32).max(1),
+    )
+        .into()
+}
+
+fn give_buffer(resource: &MeridianWindowIconV1, index: u32, dmabuf: &Dmabuf) {
+    let (Some(fd), Some(stride), Some(offset)) = (
+        dmabuf.handles().next(),
+        dmabuf.strides().next(),
+        dmabuf.offsets().next(),
+    ) else {
+        return;
+    };
+    let format = dmabuf.format();
+    let modifier = u64::from(format.modifier);
+    resource.picture_buffer(
+        index,
+        fd,
+        dmabuf.width(),
+        dmabuf.height(),
+        format.code as u32,
+        (modifier >> 32) as u32,
+        modifier as u32,
+        stride,
+        offset,
+    );
 }
 
 fn icon_of(window: &Window) -> Icon {
@@ -243,6 +365,7 @@ impl Dispatch2<MeridianWindowBoxesV1, State> for Boxes {
                     resource,
                     window,
                     told: None,
+                    told_corners: None,
                 });
             }
         }
@@ -313,6 +436,8 @@ impl Dispatch2<MeridianWindowIconsV1, State> for Icons {
                     window,
                     told: None,
                     previewed: 0,
+                    live: Vec::new(),
+                    drawn: 0,
                 });
             }
         }
@@ -325,13 +450,26 @@ struct IconData;
 impl Dispatch2<MeridianWindowIconV1, State> for IconData {
     fn request(
         &self,
-        _state: &mut State,
+        state: &mut State,
         _client: &Client,
-        _resource: &MeridianWindowIconV1,
-        _request: meridian_window_icon_v1::Request,
+        resource: &MeridianWindowIconV1,
+        request: meridian_window_icon_v1::Request,
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, State>,
     ) {
+        let meridian_window_icon_v1::Request::Release { index } = request else {
+            return;
+        };
+        if let Some(buffer) = state
+            .dock
+            .icons
+            .iter_mut()
+            .filter(|window_icon| window_icon.resource == *resource)
+            .flat_map(|window_icon| &mut window_icon.live)
+            .find(|buffer| buffer.index == index)
+        {
+            buffer.held = false;
+        }
     }
 
     fn destroyed(&self, state: &mut State, _client: ClientId, resource: &MeridianWindowIconV1) {

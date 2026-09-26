@@ -20,8 +20,8 @@ use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
-        wl_shm_pool, wl_surface, wl_touch,
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry,
+        wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch,
     },
 };
 use wayland_protocols::wp::color_management::v1::client::{
@@ -126,6 +126,12 @@ pub struct Solid {
     pub single_pixel: bool,
     /// Tells the test when what it drew is shown.
     pub presentation: bool,
+    /// Asks, each time it draws, to be told when to draw next, and tells
+    /// the test when it is.
+    pub frames: bool,
+    /// Draws again each time it is told to, in its color and the inverse
+    /// of it by turns, the way a video plays.
+    pub playing: bool,
     /// What the pointer looks like over its windows.
     pub cursor: Option<PointerImage>,
     /// The color space its window says it is drawn in.
@@ -212,6 +218,8 @@ impl Solid {
             dmabuf: false,
             single_pixel: false,
             presentation: false,
+            frames: false,
+            playing: false,
             cursor: None,
             color_space: None,
         }
@@ -231,6 +239,18 @@ impl Solid {
     pub fn hearing_presentation(mut self) -> Self {
         self.input = true;
         self.presentation = true;
+        self
+    }
+
+    pub fn hearing_frames(mut self) -> Self {
+        self.input = true;
+        self.frames = true;
+        self
+    }
+
+    pub fn playing(mut self) -> Self {
+        self.frames = true;
+        self.playing = true;
         self
     }
 
@@ -932,6 +952,9 @@ impl Client {
         if let Some(presentation) = &self.presentation {
             presentation.feedback(&window.surface, handle, ());
         }
+        if self.options.frames {
+            window.surface.frame(handle, ());
+        }
         window.surface.commit();
         let first = !window.drawn;
         let popup = matches!(window.role, Role::Popup { .. });
@@ -944,7 +967,7 @@ impl Client {
     }
 }
 
-fn render_node() -> GbmDevice<File> {
+pub(super) fn render_node() -> GbmDevice<File> {
     let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
         .expect("/dev/dri")
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -1425,6 +1448,25 @@ ignore_events!(
     wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 );
+
+impl Dispatch<wl_callback::WlCallback, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        (): &(),
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            client.hear(Heard::Framed);
+            if client.options.playing && client.windows.first().is_some_and(|window| window.drawn) {
+                client.windows[0].color ^= 0xFF_FFFF;
+                client.draw(0, handle);
+            }
+        }
+    }
+}
 
 impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Client {
     fn event(

@@ -532,7 +532,8 @@ impl State {
         self.lock_drawn();
         self.tell_idle();
         self.shell.finish_animations(now);
-        self.tell_drawn();
+        let live = self.draw_live_pictures();
+        self.tell_drawn(live);
         self.popups.cleanup();
         // Before the toplevels, so a dock has the picture of a window
         // minimized before its handle says so.
@@ -543,10 +544,23 @@ impl State {
         self.resolve_waits();
     }
 
-    fn tell_drawn(&self) {
+    fn tell_drawn(&self, live: bool) {
         let time = self.started.elapsed();
         let shown = Clock::<Monotonic>::new().now();
         let sequence = u64::try_from(time.as_nanos() / FRAME.as_nanos()).unwrap_or(u64::MAX);
+        if live && let Some(output) = self.shell.outputs.first() {
+            let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
+            for window in self
+                .shell
+                .windows
+                .iter()
+                .filter(|window| window.mapped && window.minimized)
+            {
+                window
+                    .surface
+                    .send_frame(output, time, Some(Duration::ZERO), on_output);
+            }
+        }
         for output in &self.shell.outputs {
             let mut feedback = OutputPresentationFeedback::new(output);
             let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());

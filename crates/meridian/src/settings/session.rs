@@ -35,6 +35,7 @@ const APPEARANCE: &str = "org.meridian.appearance";
 const DISPLAYS: &str = "org.meridian.displays";
 const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
 const WORKSPACES: &str = "org.meridian.workspaces";
+const DOCK: &str = "org.meridian.dock";
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
 /// Reads the session's settings until dropped.
@@ -106,6 +107,7 @@ struct Store {
     displays: Option<gio::Settings>,
     workspaces: Option<gio::Settings>,
     workspace_count: Option<gio::Settings>,
+    dock: Option<gio::Settings>,
 }
 
 impl Store {
@@ -187,6 +189,7 @@ impl Store {
             displays: open(DISPLAYS, &["layouts", "variable-refresh-rate"]),
             workspaces: open(WORKSPACES, &["dynamic"]),
             workspace_count: open(WM, &["num-workspaces"]),
+            dock: open(DOCK, &["live-previews"]),
         }
     }
 
@@ -205,6 +208,7 @@ impl Store {
             &self.displays,
             &self.workspaces,
             &self.workspace_count,
+            &self.dock,
         ]
         .into_iter()
         .flatten()
@@ -262,6 +266,29 @@ impl Store {
             );
         }
         self.read_pointers(input);
+        self.read_shortcuts(input);
+        if let Some(displays) = &self.displays {
+            desktop.layouts = read_layouts(&displays.value("layouts"));
+            desktop.variable_refresh_rate_always =
+                displays.string("variable-refresh-rate") == "always";
+        }
+        desktop.live_previews = self
+            .dock
+            .as_ref()
+            .is_some_and(|dock| dock.boolean("live-previews"));
+        if let Some(workspaces) = &self.workspaces
+            && !workspaces.boolean("dynamic")
+        {
+            let count = self
+                .workspace_count
+                .as_ref()
+                .map_or(4, |wm| wm.int("num-workspaces"));
+            desktop.workspaces = WorkspaceCount::Fixed(usize::try_from(count.max(1)).unwrap_or(1));
+        }
+        desktop
+    }
+
+    fn read_shortcuts(&self, input: &mut Input) {
         let accelerators = |settings: &Option<gio::Settings>, bindings: Vec<Binding>| {
             bindings
                 .into_iter()
@@ -299,21 +326,6 @@ impl Store {
                     .map(|(_, command, accelerator)| (command, accelerator)),
             ));
         }
-        if let Some(displays) = &self.displays {
-            desktop.layouts = read_layouts(&displays.value("layouts"));
-            desktop.variable_refresh_rate_always =
-                displays.string("variable-refresh-rate") == "always";
-        }
-        if let Some(workspaces) = &self.workspaces
-            && !workspaces.boolean("dynamic")
-        {
-            let count = self
-                .workspace_count
-                .as_ref()
-                .map_or(4, |wm| wm.int("num-workspaces"));
-            desktop.workspaces = WorkspaceCount::Fixed(usize::try_from(count.max(1)).unwrap_or(1));
-        }
-        desktop
     }
 
     fn read_pointers(&self, input: &mut Input) {

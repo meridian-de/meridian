@@ -7,10 +7,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use meridian::{config::SettingsSource, control::KeyAction};
+use meridian::{
+    config::SettingsSource,
+    control::{KeyAction, Request, Switch},
+};
 use tempfile::TempDir;
 
-use support::{Heard, Session, Solid, compiled_schemas, toplevels::Iconic, wait_until};
+use support::{
+    Heard, Session, Solid, compiled_schemas,
+    toplevels::{Dock, Iconic, Told},
+    wait_until,
+};
 
 const TITLEBAR: i32 = 46;
 const KEY_Y: u32 = 21;
@@ -265,4 +272,27 @@ fn windows_minimize_the_way_set() {
     let iconic = Iconic::new(&session, 0x3060C0);
     session.settle();
     assert!(iconic.seen_bent(&session, true, [0x30, 0x60, 0xC0]));
+}
+
+#[test]
+fn minimized_windows_draw_on_for_docks_when_set() {
+    let keyfile = Keyfile::new(&[("org/meridian/dock", &[("live-previews", "true")])]);
+    let session = keyfile.session();
+    let dock = Dock::new(session.connect());
+    let (client, window) = session.open_window(Solid::new("live", 0x3060C0).hearing_frames());
+    session.minimize(window.id, Switch::On);
+    dock.heard()
+        .wait_for("a preview", |told| matches!(told, Told::Preview { .. }));
+    session.settle();
+    let mark = client.heard().mark();
+    session.request(Request::Resize {
+        window: window.id,
+        width: 600,
+        height: 300,
+    });
+    client
+        .heard()
+        .wait_since(mark, "asked to draw while minimized", |heard| {
+            matches!(heard, Heard::Framed)
+        });
 }

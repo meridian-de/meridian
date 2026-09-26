@@ -25,6 +25,9 @@ pub struct Desktop {
     /// Displays that have a variable refresh rate turned on use it all the
     /// time, not only while a window fills them.
     pub variable_refresh_rate_always: bool,
+    /// Minimized windows keep drawing, and docks are given their pictures
+    /// again as they change.
+    pub live_previews: bool,
 }
 
 /// How many workspaces there are.

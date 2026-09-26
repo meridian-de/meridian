@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_window_icons_v1" version="2">
+  <interface name="meridian_window_icons_v1" version="3">
     <description summary="the icons windows set for themselves">
       For a dock: the icon each window listed by wlr-foreign-toplevel-management
       set with xdg-toplevel-icon, which that protocol has no word for.
@@ -40,7 +40,7 @@
     </request>
   </interface>
 
-  <interface name="meridian_window_icon_v1" version="2">
+  <interface name="meridian_window_icon_v1" version="3">
     <description summary="the icon of one window">
       Describes the window's icon at once and whenever it changes: name and
       image for as much of it as there is, then done. A done alone means the
@@ -84,5 +84,43 @@
       <arg name="height" type="uint"/>
       <arg name="stride" type="uint"/>
     </event>
+
+    <event name="picture_buffer" since="3">
+      <description summary="a buffer live pictures of the window are drawn into">
+        Sent while the compositor keeps minimized windows drawing, before
+        any picture drawn into it: a buffer this window is drawn into,
+        titlebar and all, no larger than 256 pixels a side. A dmabuf of one
+        plane: format is a DRM fourcc, the modifier comes in two halves, and
+        the plane is stride bytes a row from offset. The index names the
+        buffer from then on and is never given to another. The client owns
+        the descriptor.
+      </description>
+      <arg name="index" type="uint"/>
+      <arg name="fd" type="fd"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="format" type="uint"/>
+      <arg name="modifier_hi" type="uint"/>
+      <arg name="modifier_lo" type="uint"/>
+      <arg name="stride" type="uint"/>
+      <arg name="offset" type="uint"/>
+    </event>
+
+    <event name="picture" since="3">
+      <description summary="the minimized window drawn anew">
+        The window as it is now, drawn into the buffer with this index,
+        which it shows in place of any picture before. The compositor draws
+        into that buffer again only once the client releases it.
+      </description>
+      <arg name="index" type="uint"/>
+    </event>
+
+    <request name="release" since="3">
+      <description summary="done with a picture">
+        The client no longer shows the picture in the buffer with this
+        index, which the compositor may draw into again.
+      </description>
+      <arg name="index" type="uint"/>
+    </request>
   </interface>
 </protocol>

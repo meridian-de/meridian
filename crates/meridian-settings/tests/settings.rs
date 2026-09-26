@@ -720,11 +720,12 @@ mod dock {
     const VISIBILITY: i32 = 137;
     const ICON_SIZE_END: (i32, i32) = (849, 207);
     const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 317);
+    const LIVE_PREVIEWS: (i32, i32) = (840, 428);
     // In a window 1150 high.
-    const SHOW_APPS: (i32, i32) = (840, 507);
-    const SHOW_APPS_SQUARES: (i32, i32) = (729, 561);
-    const SHOW_DOWNLOADS: (i32, i32) = (840, 616);
-    const REMOVE_FOLDER: (i32, i32) = (845, 806);
+    const SHOW_APPS: (i32, i32) = (840, 562);
+    const SHOW_APPS_SQUARES: (i32, i32) = (729, 616);
+    const SHOW_DOWNLOADS: (i32, i32) = (840, 671);
+    const REMOVE_FOLDER: (i32, i32) = (845, 861);
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -784,6 +785,13 @@ mod dock {
                 .parse::<i32>()
                 .is_ok_and(|size| size > 110)
         });
+    }
+
+    #[test]
+    fn minimized_windows_drawing_live() {
+        let settings = settings();
+        settings.click(LIVE_PREVIEWS.0, LIVE_PREVIEWS.1);
+        settings.wait_value(DOCK, "live-previews", "true");
     }
 
     #[test]

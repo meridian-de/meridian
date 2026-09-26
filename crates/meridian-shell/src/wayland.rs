@@ -12,8 +12,12 @@
 use gtk::gdk;
 use std::{
     cell::RefCell,
-    os::{fd::OwnedFd, unix::fs::FileExt},
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::fs::FileExt,
+    },
     rc::{Rc, Weak},
+    sync::Arc,
     task::Poll,
     thread,
 };
@@ -95,11 +99,14 @@ pub struct Window {
     pub last_active: u64,
     /// Its frame in layout coordinates, once the compositor has said.
     pub frame: Option<Rect>,
+    /// How round its corners are in the layout, 0 while they are square.
+    pub corners: i32,
     /// The icon it set for itself: a name from the icon theme, an image,
     /// both or neither.
     pub icon_name: Option<String>,
     pub icon_image: Option<gdk::Texture>,
-    /// How it looked when it was last minimized.
+    /// How it looked when it was last minimized, or how it looks now when
+    /// the compositor keeps minimized windows drawing.
     pub preview: Option<gdk::Texture>,
 }
 
@@ -110,7 +117,18 @@ struct Toplevel {
     icon_watch: Option<MeridianWindowIconV1>,
     pending_icon_name: Option<String>,
     pending_icon_image: Option<gdk::Texture>,
+    picture_buffers: Vec<(u32, Arc<PictureBuffer>)>,
     complete: bool,
+}
+
+struct PictureBuffer {
+    fd: OwnedFd,
+    width: i32,
+    height: i32,
+    fourcc: u32,
+    modifier: u64,
+    stride: u32,
+    offset: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -135,6 +153,9 @@ pub enum Change {
     Windows,
     /// Windows moved, which changes nothing else about them.
     Moved,
+    /// Minimized windows were pictured again, which changes nothing else
+    /// about them.
+    Pictures,
     Workspaces,
 }
 
@@ -142,6 +163,7 @@ pub enum Change {
 struct Changes {
     windows: bool,
     moved: bool,
+    pictures: bool,
     workspaces: bool,
 }
 
@@ -190,8 +212,8 @@ impl Wayland {
         let handle = queue.handle();
         let state = State {
             handle: handle.clone(),
-            boxes: globals.bind(&handle, 1..=1, ()).ok(),
-            icons: globals.bind(&handle, 1..=2, ()).ok(),
+            boxes: globals.bind(&handle, 1..=2, ()).ok(),
+            icons: globals.bind(&handle, 1..=3, ()).ok(),
             toplevels: Vec::new(),
             workspaces: Vec::new(),
             next_id: 1,
@@ -352,6 +374,7 @@ impl Wayland {
         for (changed, change) in [
             (changes.windows, Change::Windows),
             (changes.moved, Change::Moved),
+            (changes.pictures, Change::Pictures),
             (changes.workspaces, Change::Workspaces),
         ] {
             if changed {
@@ -420,6 +443,37 @@ fn dispatch_as_events_come(wayland: &Rc<Wayland>) {
     }));
 }
 
+fn live_texture(
+    buffer: Arc<PictureBuffer>,
+    release: impl FnOnce() + Send + 'static,
+) -> Option<gdk::Texture> {
+    let display = gdk::Display::default()?;
+    let builder = gdk::DmabufTextureBuilder::new()
+        .set_display(&display)
+        .set_width(u32::try_from(buffer.width).ok()?)
+        .set_height(u32::try_from(buffer.height).ok()?)
+        .set_fourcc(buffer.fourcc)
+        .set_modifier(buffer.modifier)
+        .set_n_planes(1)
+        .set_offset(0, buffer.offset)
+        .set_stride(0, buffer.stride);
+    // SAFETY: the descriptor stays open until GDK is done with the texture,
+    // which the release function below holds it for.
+    let builder = unsafe { builder.set_fd(0, buffer.fd.as_raw_fd()) };
+    // SAFETY: GDK calls this once it no longer reads the descriptor, which
+    // is closed only then.
+    unsafe {
+        builder.build_with_release_func(move || {
+            release();
+            drop(buffer);
+        })
+    }
+    .inspect_err(|error| {
+        glib::g_warning!(LOG_DOMAIN, "cannot show a live picture: {error}");
+    })
+    .ok()
+}
+
 fn read_texture(fd: OwnedFd, width: u32, height: u32, stride: u32) -> Option<gdk::Texture> {
     let file = std::fs::File::from(fd);
     let mut pixels = vec![0; stride as usize * height as usize];
@@ -461,6 +515,7 @@ impl State {
                 minimized: false,
                 last_active: 0,
                 frame: None,
+                corners: 0,
                 icon_name: None,
                 icon_image: None,
                 preview: None,
@@ -470,6 +525,7 @@ impl State {
             icon_watch,
             pending_icon_name: None,
             pending_icon_image: None,
+            picture_buffers: Vec::new(),
             complete: false,
         });
     }
@@ -600,37 +656,43 @@ impl Dispatch<MeridianWindowBoxV1, u32> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_window_box_v1::Event::Box {
-            x,
-            y,
-            width,
-            height,
-        } = event;
-        if let Some(toplevel) = state.by_id(*id) {
-            toplevel.window.frame = Some(Rect {
+        let Some(toplevel) = state.by_id(*id) else {
+            return;
+        };
+        match event {
+            meridian_window_box_v1::Event::Box {
                 x,
                 y,
                 width,
                 height,
-            });
-            let complete = toplevel.complete;
-            state.changes.moved |= complete;
+            } => {
+                toplevel.window.frame = Some(Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                });
+            }
+            meridian_window_box_v1::Event::Corners { radius } => toplevel.window.corners = radius,
         }
+        let complete = toplevel.complete;
+        state.changes.moved |= complete;
     }
 }
 
 impl Dispatch<MeridianWindowIconV1, u32> for State {
     fn event(
         state: &mut Self,
-        _: &MeridianWindowIconV1,
+        watch: &MeridianWindowIconV1,
         event: meridian_window_icon_v1::Event,
         id: &u32,
-        _: &Connection,
+        connection: &Connection,
         _: &QueueHandle<Self>,
     ) {
         let Some(toplevel) = state.by_id(*id) else {
             return;
         };
+        let complete = toplevel.complete;
         let changed = match event {
             meridian_window_icon_v1::Event::Name { name } => {
                 toplevel.pending_icon_name = Some(name);
@@ -652,7 +714,58 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
                 stride,
             } => {
                 toplevel.window.preview = read_texture(fd, width, height, stride);
-                toplevel.complete
+                state.changes.pictures |= complete;
+                false
+            }
+            meridian_window_icon_v1::Event::PictureBuffer {
+                index,
+                fd,
+                width,
+                height,
+                format,
+                modifier_hi,
+                modifier_lo,
+                stride,
+                offset,
+            } => {
+                let (Ok(width), Ok(height)) = (i32::try_from(width), i32::try_from(height)) else {
+                    return;
+                };
+                // Buffers of another size are not drawn into again.
+                toplevel
+                    .picture_buffers
+                    .retain(|(_, buffer)| (buffer.width, buffer.height) == (width, height));
+                let buffer = PictureBuffer {
+                    fd,
+                    width,
+                    height,
+                    fourcc: format,
+                    modifier: u64::from(modifier_hi) << 32 | u64::from(modifier_lo),
+                    stride,
+                    offset,
+                };
+                toplevel.picture_buffers.push((index, Arc::new(buffer)));
+                false
+            }
+            meridian_window_icon_v1::Event::Picture { index } => {
+                let Some((_, buffer)) = toplevel
+                    .picture_buffers
+                    .iter()
+                    .find(|(given, _)| *given == index)
+                else {
+                    return;
+                };
+                let watch = watch.clone();
+                let connection = connection.clone();
+                let release = move || {
+                    watch.release(index);
+                    let _ = connection.flush();
+                };
+                if let Some(texture) = live_texture(Arc::clone(buffer), release) {
+                    toplevel.window.preview = Some(texture);
+                    state.changes.pictures |= complete;
+                }
+                false
             }
             meridian_window_icon_v1::Event::Done => {
                 toplevel.window.icon_name = toplevel.pending_icon_name.take();

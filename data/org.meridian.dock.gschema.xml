@@ -53,6 +53,11 @@
       <default>true</default>
       <summary>Whether the Trash is at the end of the dock</summary>
     </key>
+    <key name="live-previews" type="b">
+      <default>false</default>
+      <summary>Whether minimized windows keep drawing in the dock</summary>
+      <description>Otherwise the dock shows each as it was minimized. Windows drawing while minimized use more power.</description>
+    </key>
     <key name="magnification" type="b">
       <default>true</default>
       <summary>Whether icons grow under the pointer</summary>

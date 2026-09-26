@@ -1,6 +1,9 @@
 mod support;
 
-use std::time::{Duration, Instant};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use meridian::{
     control::{Rect, Request, Switch, WindowInfo},
@@ -9,6 +12,7 @@ use meridian::{
 
 use support::{
     Session, Solid, close_to,
+    heard::Heard,
     solid::Running,
     toplevels::{Ask, BAR, Dock, Iconic, Listed, Picture, States, Told, list},
     wait_until,
@@ -280,6 +284,98 @@ fn the_dock_is_given_a_picture_of_a_window_as_it_is_minimized() {
     );
 }
 
+fn drawn_while_minimized(live_previews: bool) -> (Session, Dock, Running, WindowInfo, bool) {
+    let session = Session::configured(|config| config.desktop.live_previews = live_previews);
+    let dock = Dock::new(session.connect());
+    let (client, window) = session.open_window(Solid::new("live", 0x3060C0).hearing_frames());
+    dock.heard().wait_for("live", told("live", ACTIVATED, 1));
+    session.minimize(window.id, Switch::On);
+    dock.heard().wait_for("a preview", preview_of("live"));
+    session.settle();
+    let mark = client.heard().mark();
+    session.request(Request::Resize {
+        window: window.id,
+        width: 600,
+        height: 300,
+    });
+    wait_until(
+        || session.window(window.id).width == 600,
+        "the window drawn in its new size",
+    );
+    thread::sleep(Duration::from_millis(300));
+    let framed = client.heard().heard()[mark..]
+        .iter()
+        .any(|heard| matches!(heard, Heard::Framed));
+    (session, dock, client, window, framed)
+}
+
+#[test]
+fn a_minimized_window_keeps_drawing_while_docks_show_it_live() {
+    let (session, dock, _client, window, framed) = drawn_while_minimized(true);
+    assert!(framed, "not asked to draw while minimized");
+    let wide = |told: &Told| {
+        matches!(told, Told::Live { app_id, picture, .. }
+            if app_id == "live" && picture.width == 256 && picture.height < 160)
+    };
+    let Told::Live { picture, .. } = dock.heard().wait_for("a picture as it is now", wide) else {
+        unreachable!()
+    };
+    assert_eq!(picture.middle, 0xFF30_60C0);
+    // The right way up, its titlebar on top.
+    assert_eq!(picture.top_left >> 24, 0xFF, "no titlebar");
+    assert_ne!(picture.top_left, 0xFF30_60C0, "no titlebar");
+    assert!(session.window(window.id).minimized);
+}
+
+#[test]
+fn a_window_playing_while_minimized_plays_on_in_the_dock() {
+    let session = Session::configured(|config| config.desktop.live_previews = true);
+    let dock = Dock::new(session.connect());
+    // Never settled: it keeps drawing.
+    let _client = session.open(Solid::new("video", 0x3060C0).playing());
+    let window = session.wait_window("video");
+    dock.heard().wait_for("video", told("video", ACTIVATED, 1));
+    session.minimize(window.id, Switch::On);
+    dock.heard().wait_for("a preview", preview_of("video"));
+    let mark = dock.heard().mark();
+    thread::sleep(Duration::from_millis(500));
+    let live: Vec<(u32, u32)> = dock.heard().heard()[mark..]
+        .iter()
+        .filter_map(|told| match told {
+            Told::Live {
+                app_id,
+                picture,
+                buffer,
+            } if app_id == "video" => Some((picture.middle, *buffer)),
+            _ => None,
+        })
+        .collect();
+    assert!(live.len() >= 10, "{} pictures in half a second", live.len());
+    for color in [0xFF30_60C0, 0xFFCF_9F3F] {
+        assert!(
+            live.iter().any(|&(middle, _)| middle == color),
+            "never {color:08X}"
+        );
+    }
+    let mut buffers: Vec<u32> = live.iter().map(|&(_, buffer)| buffer).collect();
+    buffers.sort_unstable();
+    buffers.dedup();
+    assert!(buffers.len() <= 3, "drawn into {} buffers", buffers.len());
+}
+
+#[test]
+fn a_minimized_window_rests_otherwise() {
+    let (session, _dock, client, window, framed) = drawn_while_minimized(false);
+    assert!(!framed, "asked to draw while minimized");
+    let mark = client.heard().mark();
+    session.minimize(window.id, Switch::Off);
+    client
+        .heard()
+        .wait_since(mark, "asked to draw once back", |heard| {
+            matches!(heard, Heard::Framed)
+        });
+}
+
 fn told_state(app_id: &str, states: States) -> impl Fn(&Told) -> bool {
     move |told| matches!(told, Told::Toplevel(toplevel) if toplevel.app_id == app_id && toplevel.states == states)
 }
@@ -304,6 +400,28 @@ fn a_dock_started_later_is_given_a_picture_of_what_is_minimized() {
     assert_eq!(picture.middle, 0xFF30_60C0);
     session.settle();
     assert!(!later.heard().heard().iter().any(preview_of("right")));
+}
+
+#[test]
+fn the_dock_is_told_how_round_windows_are() {
+    let Docked {
+        session,
+        left,
+        dock,
+        _clients,
+        ..
+    } = docked();
+    let heard = dock.heard();
+    let corners = |radius: i32| move |told: &Told| matches!(told, Told::Corners { app_id, radius: told } if app_id == "left" && *told == radius);
+    heard.wait_for("left round", corners(15));
+    let mark = heard.mark();
+    session.maximize(left.id, Switch::On);
+    session.settle();
+    heard.wait_since(mark, "left square maximized", corners(0));
+    let mark = heard.mark();
+    session.maximize(left.id, Switch::Off);
+    session.settle();
+    heard.wait_since(mark, "left round again", corners(15));
 }
 
 #[test]
