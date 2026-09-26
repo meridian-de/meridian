@@ -37,6 +37,7 @@ const CORNER_PRESSURE: f64 = 60.0;
 const CORNER_TIME: Duration = Duration::from_secs(1);
 /// How far the pointer goes from the corner before pushing counts again.
 const CORNER_REARM: f64 = 16.0;
+const WORKSPACE_SCROLL: f64 = 60.0;
 
 /// The top left corner of the outputs, pushed into.
 #[derive(Debug)]
@@ -230,9 +231,45 @@ impl State {
         if self.overview_active() {
             return;
         }
+        if self.super_held() && !self.locked() {
+            self.super_tap = SuperTap::Up;
+            self.scroll_workspaces(&frame);
+            return;
+        }
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         pointer.axis(self, frame);
         pointer.frame(self);
+    }
+
+    fn scroll_workspaces(&mut self, frame: &AxisFrame) {
+        let (across, down) = frame.axis;
+        let amount = match frame.v120 {
+            Some((across, down)) => f64::from(if down == 0 { across } else { down }) / 120.0,
+            None => (if down == 0.0 { across } else { down }) / WORKSPACE_SCROLL,
+        };
+        self.workspace_scroll += amount;
+        let steps = self.workspace_scroll.trunc();
+        self.workspace_scroll -= steps;
+        if frame.stop.0 || frame.stop.1 {
+            self.workspace_scroll = 0.0;
+        }
+        let workspaces = &self.shell.workspaces;
+        let (active, last) = (
+            workspaces.active_index(),
+            workspaces.count().saturating_sub(1),
+        );
+        let index = match steps {
+            0.0 => return,
+            ..0.0 => active.saturating_sub(1),
+            _ => (active + 1).min(last),
+        };
+        self.switch_workspace(index);
+    }
+
+    fn super_held(&self) -> bool {
+        self.seat
+            .get_keyboard()
+            .is_some_and(|keyboard| keyboard.modifier_state().logo)
     }
 
     fn surface_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
@@ -278,10 +315,7 @@ impl State {
         if self.shell.modal_child(id).is_some() {
             return true;
         }
-        let super_held = self
-            .seat
-            .get_keyboard()
-            .is_some_and(|keyboard| keyboard.modifier_state().logo);
+        let super_held = self.super_held();
         let resize_button = if self.shell.desktop.behaviour.resize_with_right_button {
             BTN_RIGHT
         } else {

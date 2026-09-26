@@ -107,6 +107,9 @@ pub struct State {
     /// The titlebar last clicked, and when, for telling a double click.
     pub last_titlebar_click: Option<(WindowId, Instant)>,
     pub hot_corner: HotCorner,
+    /// Scrolled with Super held towards the next workspace, or back, in
+    /// workspaces, short of one.
+    pub workspace_scroll: f64,
     pub socket_name: Option<OsString>,
     /// Set for everything Meridian runs.
     pub environment: Vec<(OsString, OsString)>,
@@ -417,6 +420,7 @@ impl State {
             pressed_button: None,
             last_titlebar_click: None,
             hot_corner: HotCorner::default(),
+            workspace_scroll: 0.0,
             socket_name,
             environment: config.environment.clone(),
             taken_keys: HashSet::new(),

@@ -1,7 +1,7 @@
 mod support;
 
 use meridian::{
-    control::{KeyAction, Request, Response, WindowInfo},
+    control::{KeyAction, PointerAction, Request, Response, WindowInfo},
     settings::WorkspaceCount,
 };
 
@@ -120,6 +120,33 @@ fn the_shortcuts_switch_and_move_windows() {
     assert_eq!(workspaces(&session, None), (3, 2));
     assert!(session.window(second.id).focused);
     assert_eq!(session.window(first.id).workspace, 1);
+}
+
+fn scroll(session: &Session, dy: f64) {
+    session.request(Request::Pointer(PointerAction::Scroll { dx: 0.0, dy }));
+    session.settle();
+}
+
+#[test]
+fn scrolling_with_super_held_switches() {
+    let session = Session::start();
+    let (_first, _) = open(&session, "first", RED);
+    scroll(&session, 1.0);
+    assert_eq!(workspaces(&session, None), (2, 1));
+    session.key("Super_L", KeyAction::Press);
+    scroll(&session, 1.0);
+    assert_eq!(workspaces(&session, None), (2, 2));
+    scroll(&session, 1.0);
+    assert_eq!(workspaces(&session, None), (2, 2));
+    scroll(&session, -1.0);
+    assert_eq!(workspaces(&session, None), (2, 1));
+    session.key("Super_L", KeyAction::Release);
+    session.settle();
+    // Super held to scroll is no tap for the overview.
+    assert!(matches!(
+        session.request(Request::Overview(None)),
+        Response::Overview { active: false, .. }
+    ));
 }
 
 #[test]
