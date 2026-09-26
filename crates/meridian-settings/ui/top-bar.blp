@@ -39,4 +39,30 @@ Adw.PreferencesPage page {
     }
   }
 
+  Adw.PreferencesGroup clock_group {
+    title: "Clock";
+
+    Adw.ComboRow clock_format {
+      title: "Time Format";
+
+      model: StringList {
+        strings [
+          "24-Hour",
+          "AM/PM",
+        ]
+      };
+    }
+
+    Adw.SwitchRow clock_date {
+      title: "Show the Date";
+    }
+
+    Adw.SwitchRow clock_weekday {
+      title: "Show the Weekday";
+    }
+
+    Adw.SwitchRow clock_seconds {
+      title: "Show Seconds";
+    }
+  }
 }

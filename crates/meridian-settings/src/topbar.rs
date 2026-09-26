@@ -1,4 +1,4 @@
-//! How the panel looks, which meridian-shell reads.
+//! How the panel looks and tells the time, which meridian-shell reads.
 
 use adw::prelude::*;
 
@@ -42,6 +42,27 @@ pub fn page() -> gtk::Widget {
             );
         }
         None => object::<gtk::Widget>(&builder, "bar_group").set_visible(false),
+    }
+    match installed_settings("org.gnome.desktop.interface") {
+        Some(interface) => {
+            bind_choices(
+                &object(&builder, "clock_format"),
+                &interface,
+                "clock-format",
+                ["24h", "12h"].map(ToVariant::to_variant).into(),
+                None,
+            );
+            for (key, row) in [
+                ("clock-show-date", "clock_date"),
+                ("clock-show-weekday", "clock_weekday"),
+                ("clock-show-seconds", "clock_seconds"),
+            ] {
+                interface
+                    .bind(key, &object::<adw::SwitchRow>(&builder, row), "active")
+                    .build();
+            }
+        }
+        None => object::<gtk::Widget>(&builder, "clock_group").set_visible(false),
     }
     object(&builder, "page")
 }

@@ -890,6 +890,41 @@ fn the_panel_style() {
     settings.wait_value("org.meridian.panel", "style", "'floating'");
 }
 
+mod clock {
+    use super::*;
+
+    const INTERFACE: &str = "org.gnome.desktop.interface";
+
+    fn settings() -> Settings {
+        let settings = Settings::standard().tall(860);
+        settings.open(Page::Panel);
+        settings
+    }
+
+    #[test]
+    fn am_pm() {
+        let settings = settings();
+        settings.pick(419, &["End"]);
+        settings.wait_value(INTERFACE, "clock-format", "'12h'");
+    }
+
+    #[test]
+    fn no_date() {
+        let settings = settings();
+        settings.click(SWITCH_X, 474);
+        settings.wait_value(INTERFACE, "clock-show-date", "false");
+    }
+
+    #[test]
+    fn the_weekday_and_seconds() {
+        let settings = settings();
+        settings.click(SWITCH_X, 529);
+        settings.wait_value(INTERFACE, "clock-show-weekday", "true");
+        settings.click(SWITCH_X, 584);
+        settings.wait_value(INTERFACE, "clock-show-seconds", "true");
+    }
+}
+
 mod screen_lock {
     use super::*;
 
