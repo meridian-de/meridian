@@ -25,6 +25,33 @@ Adw.ToastOverlay page {
       }
     }
 
+    Adw.PreferencesGroup brightness {
+      title: "Brightness";
+      visible: false;
+
+      Adw.SwitchRow external_brightness {
+        title: "Displays Plugged In by Cable";
+        subtitle: "Set their brightness too, for those that take it";
+      }
+
+      Adw.SwitchRow same_brightness {
+        title: "Same Brightness Everywhere";
+        subtitle: "Setting one display sets every other";
+      }
+
+      Adw.SpinRow lowest_brightness {
+        title: "Lowest Brightness";
+        subtitle: "In percent; sliders and keys stop there";
+
+        adjustment: Adjustment {
+          lower: 0;
+          upper: 50;
+          step-increment: 5;
+          page-increment: 10;
+        };
+      }
+    }
+
     Adw.PreferencesGroup unavailable {
       visible: false;
       description: "This session does not let applications set up displays.";

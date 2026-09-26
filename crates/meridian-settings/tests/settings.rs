@@ -429,6 +429,32 @@ mod displays {
     }
 
     #[test]
+    fn brightness_of_each_display_and_of_all() {
+        // One display, its group, then the brightness of all.
+        const BRIGHTNESS_CONTROL: i32 = 357;
+        const EXTERNAL: i32 = 475;
+        const SAME: i32 = 530;
+        const LOWEST_UP: (i32, i32) = (845, 585);
+        let settings = Settings::start(Session::builder().size(1600, 900)).tall(TALL_HEIGHT);
+        settings.open(Page::Displays);
+        settings.click(SWITCH_X, BRIGHTNESS_CONTROL);
+        settings.wait_value("org.meridian.displays", "brightness-off", "['HEADLESS-1']");
+        settings.click(SWITCH_X, BRIGHTNESS_CONTROL);
+        settings.wait_value("org.meridian.displays", "brightness-off", "@as []");
+        settings.click(SWITCH_X, EXTERNAL);
+        settings.wait_value("org.meridian.displays", "external-brightness", "false");
+        settings.click(SWITCH_X, SAME);
+        settings.wait_value("org.meridian.displays", "same-brightness", "true");
+        // Shown in percent, kept from 0 to 1.
+        settings.click(LOWEST_UP.0, LOWEST_UP.1);
+        settings.wait_value(
+            "org.meridian.displays",
+            "lowest-brightness",
+            "0.050000000000000003",
+        );
+    }
+
+    #[test]
     fn turning_a_display_off_and_on() {
         let settings = settings();
         settings.click(SWITCH_X, FIRST_DISPLAY);

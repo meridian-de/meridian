@@ -42,6 +42,7 @@ const ORIENTATIONS: [(u32, &str); 4] = [
 ];
 const VARIABLE_REFRESH_RATE: &str = "variable-refresh-rate";
 const SDR_BRIGHTNESS: &str = "sdr-brightness";
+const BRIGHTNESS_OFF: &str = "brightness-off";
 
 type Edit = fn(&mut [Setup], usize, bool);
 
@@ -61,6 +62,7 @@ struct Rows {
     sdr_brightness: adw::SpinRow,
     scale: adw::ComboRow,
     orientation: adw::ComboRow,
+    brightness: adw::SwitchRow,
     can_vary_refresh: Cell<Option<bool>>,
     sizes: RefCell<Vec<(i32, i32)>>,
     refreshes: RefCell<Vec<i32>>,
@@ -73,6 +75,7 @@ struct Displays {
     heads: adw::PreferencesPage,
     arrangement_group: adw::PreferencesGroup,
     layout_group: adw::PreferencesGroup,
+    brightness_group: adw::PreferencesGroup,
     mirror: adw::SwitchRow,
     primary: adw::ComboRow,
     arrangement: Arrangement,
@@ -103,6 +106,7 @@ pub fn page() -> gtk::Widget {
             heads: object(&builder, "heads"),
             arrangement_group: object(&builder, "arrangement"),
             layout_group: object(&builder, "layout"),
+            brightness_group: object(&builder, "brightness"),
             mirror: object(&builder, "mirror"),
             primary: object(&builder, "primary"),
             arrangement: Arrangement::new(move |setups| {
@@ -120,6 +124,10 @@ pub fn page() -> gtk::Widget {
         }
     });
     displays.arrangement_group.add(&displays.arrangement);
+    bind_brightness(&builder, displays.settings.as_ref());
+    displays
+        .brightness_group
+        .set_visible(displays.settings.is_some());
 
     let weak = Rc::downgrade(&displays);
     displays.mirror.connect_active_notify(move |row| {
@@ -175,6 +183,30 @@ pub fn page() -> gtk::Widget {
     });
     displays.show_heads();
     page.upcast()
+}
+
+fn bind_brightness(builder: &gtk::Builder, settings: Option<&gio::Settings>) {
+    let Some(settings) = settings else {
+        return;
+    };
+    for (key, row) in [
+        ("external-brightness", "external_brightness"),
+        ("same-brightness", "same_brightness"),
+    ] {
+        settings
+            .bind(key, &object::<adw::SwitchRow>(builder, row), "active")
+            .build();
+    }
+    // Kept from 0 to 1, shown in percent.
+    settings
+        .bind(
+            "lowest-brightness",
+            &object::<adw::SpinRow>(builder, "lowest_brightness"),
+            "value",
+        )
+        .mapping(|variant, _| Some((variant.get::<f64>()? * 100.0).to_value()))
+        .set_mapping(|value, _| Some((value.get::<f64>().ok()? / 100.0).to_variant()))
+        .build();
 }
 
 fn combo_row(title: &str) -> adw::ComboRow {
@@ -285,6 +317,10 @@ impl Displays {
                 .build(),
             scale: combo_row("Scale"),
             orientation: combo_row("Orientation"),
+            brightness: adw::SwitchRow::builder()
+                .title("Brightness Control")
+                .subtitle("Sliders and keys set its brightness")
+                .build(),
             can_vary_refresh: Cell::default(),
             sizes: RefCell::default(),
             refreshes: RefCell::default(),
@@ -308,7 +344,7 @@ impl Displays {
                 .bind(SDR_BRIGHTNESS, &rows.sdr_brightness, "value")
                 .build();
         }
-        let widgets: [&gtk::Widget; 9] = [
+        let widgets: [&gtk::Widget; 10] = [
             rows.enabled.upcast_ref(),
             rows.resolution.upcast_ref(),
             rows.refresh.upcast_ref(),
@@ -318,11 +354,14 @@ impl Displays {
             rows.sdr_brightness.upcast_ref(),
             rows.scale.upcast_ref(),
             rows.orientation.upcast_ref(),
+            rows.brightness.upcast_ref(),
         ];
         for widget in widgets {
             rows.group.add(widget);
         }
         self.heads.add(&rows.group);
+        self.heads.remove(&self.brightness_group);
+        self.heads.add(&self.brightness_group);
         self.connect_rows(&rows);
         self.rows.borrow_mut().push(Rc::clone(&rows));
         rows
@@ -354,6 +393,14 @@ impl Displays {
                 }
             });
         }
+        let (weak, owner) = (Rc::downgrade(self), Rc::downgrade(rows));
+        rows.brightness.connect_active_notify(move |switch| {
+            if let (Some(displays), Some(rows)) = (weak.upgrade(), owner.upgrade())
+                && !displays.showing.get()
+            {
+                displays.set_brightness_off(&rows.head.borrow(), !switch.is_active());
+            }
+        });
         for combo in [
             &rows.resolution,
             &rows.refresh,
@@ -406,6 +453,9 @@ impl Displays {
             .set_visible(head.enabled && (head.hdr_capable || head.hdr));
         rows.sdr_brightness
             .set_visible(head.enabled && head.hdr && self.settings.is_some());
+        rows.brightness
+            .set_visible(head.enabled && self.settings.is_some());
+        rows.brightness.set_active(!self.brightness_off(&head.name));
         let Some(current) = head.current.filter(|_| head.enabled) else {
             return;
         };
@@ -500,6 +550,34 @@ impl Displays {
             Box::new(move |setup| setup.transform = transform)
         };
         self.change(&head, |setups, index| edit(&mut setups[index]));
+    }
+
+    fn brightness_off(&self, head: &str) -> bool {
+        self.settings.as_ref().is_some_and(|settings| {
+            settings
+                .strv(BRIGHTNESS_OFF)
+                .iter()
+                .any(|off| off.as_str() == head)
+        })
+    }
+
+    fn set_brightness_off(&self, head: &str, off: bool) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        let mut heads: Vec<String> = settings
+            .strv(BRIGHTNESS_OFF)
+            .iter()
+            .map(ToString::to_string)
+            .filter(|kept| kept != head)
+            .collect();
+        if off {
+            heads.push(head.to_owned());
+        }
+        let heads: Vec<&str> = heads.iter().map(String::as_str).collect();
+        if let Err(error) = settings.set_strv(BRIGHTNESS_OFF, heads.as_slice()) {
+            glib::g_warning!(LOG_DOMAIN, "cannot keep {head}'s brightness off: {error}");
+        }
     }
 
     fn change(self: &Rc<Self>, head: &str, edit: impl FnOnce(&mut [Setup], usize)) {
