@@ -10,7 +10,7 @@ use std::{
 use anyhow::Context;
 use smithay::{
     desktop::{
-        LayerSurface, PopupManager, layer_map_for_output,
+        LayerSurface, PopupGrab, PopupManager, layer_map_for_output,
         utils::{
             OutputPresentationFeedback, send_frames_surface_tree,
             take_presentation_feedback_surface_tree,
@@ -159,6 +159,9 @@ pub struct State {
     pub _toplevel_icons: XdgToplevelIconManager,
     pub workspace_list: WorkspaceList,
     pub popups: PopupManager,
+    /// The menus holding the pointer, and the keyboard when their window
+    /// takes it, until they close.
+    pub popup_grab: Option<PopupGrab<State>>,
 }
 
 /// The windows and outputs, apart from the rest so that rendering can borrow
@@ -326,6 +329,7 @@ impl ClientData for ClientState {
 }
 
 impl State {
+    #[allow(clippy::too_many_lines)]
     pub fn new(
         config: &Config,
         event_loop: &mut EventLoop<'static, State>,
@@ -393,6 +397,7 @@ impl State {
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
             _virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
+            popup_grab: None,
             seat_state,
             seat,
             display: dh,

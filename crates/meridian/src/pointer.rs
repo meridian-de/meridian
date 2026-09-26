@@ -5,8 +5,12 @@ use std::time::{Duration, Instant};
 
 use smithay::{
     backend::input::{ButtonState, InputTime},
+    desktop::{PopupGrab, PopupUngrabStrategy},
     input::pointer::{AxisFrame, ButtonEvent, Focus, GrabStartData, MotionEvent},
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
+        wayland_server::Resource,
+    },
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
 };
 
@@ -51,6 +55,7 @@ impl State {
     }
 
     pub(crate) fn repoint(&mut self, time: InputTime) {
+        self.release_closed_menus(time);
         let location = self.shell.pointer;
         let focus = self.surface_under(location);
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
@@ -74,6 +79,7 @@ impl State {
         self.seat_used();
         if state == ButtonState::Pressed {
             self.super_tap = SuperTap::Up;
+            self.close_menus_elsewhere(time);
         }
         if self.overview_active() {
             self.overview_button(state == ButtonState::Pressed);
@@ -111,6 +117,40 @@ impl State {
         }
         pointer.button(self, &event);
         pointer.frame(self);
+    }
+
+    fn close_menus_elsewhere(&mut self, time: InputTime) {
+        let Some(grab) = &self.popup_grab else {
+            return;
+        };
+        let menu = grab.current_grab();
+        let inside = menu
+            .zip(self.surface_under(self.shell.pointer))
+            .is_some_and(|(menu, (surface, _))| {
+                menu.client()
+                    .is_some_and(|client| surface.client() == Some(client))
+            });
+        if !inside {
+            self.release_menus(time);
+        }
+    }
+
+    fn release_closed_menus(&mut self, time: InputTime) {
+        if self.popup_grab.as_ref().is_some_and(PopupGrab::has_ended) {
+            self.release_menus(time);
+        }
+    }
+
+    fn release_menus(&mut self, time: InputTime) {
+        let Some(mut grab) = self.popup_grab.take() else {
+            return;
+        };
+        grab.ungrab(PopupUngrabStrategy::All);
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        if pointer.has_grab(grab.serial()) {
+            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+        }
+        self.update_keyboard_focus();
     }
 
     pub(crate) fn pointer_scrolled(&mut self, frame: AxisFrame) {
