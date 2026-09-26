@@ -37,8 +37,12 @@ const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
 const BRIGHTNESS_PATH: &str = "/org/meridian/Brightness";
 const BRIGHTNESS_XML: &str = r#"<node><interface name="org.meridian.Brightness">
   <method name="SetBrightness"><arg type="d" direction="in"/></method>
+  <method name="SetDisplayBrightness">
+    <arg type="s" direction="in"/><arg type="d" direction="in"/>
+  </method>
   <property name="Available" type="b" access="read"/>
   <property name="Brightness" type="d" access="read"/>
+  <property name="Displays" type="a(sdb)" access="read"/>
 </interface></node>"#;
 
 const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
@@ -193,9 +197,12 @@ fn daemon(session: &Session) -> Service {
             &[
                 ("Available", true.to_variant()),
                 ("Brightness", 0.5.to_variant()),
+                ("Displays", vec![("eDP-1", 0.5, false)].to_variant()),
             ],
             |call, properties| {
-                properties.set("Brightness", call.parameters.child_value(0));
+                if call.method == "SetBrightness" {
+                    properties.set("Brightness", call.parameters.child_value(0));
+                }
                 Ok(None)
             },
         )
@@ -1166,6 +1173,70 @@ fn a_turn_of_the_wheel_over_the_brightness_is_a_step() {
     compositor.scroll(0.0, 1.0);
     let set = wait_called(&center.daemon, "SetBrightness");
     assert_eq!(set.parameters.get::<(f64,)>(), Some((0.45,)));
+}
+
+#[test]
+fn each_display_has_a_slider_while_they_are_not_the_same() {
+    // Each display's slider under its name.
+    const SECOND_DISPLAY_Y: i32 = 437;
+    let center = Center::start();
+    center.daemon.properties(BRIGHTNESS_PATH).set(
+        "Displays",
+        vec![("eDP-1", 0.5, false), ("DP-1", 0.8, true)].to_variant(),
+    );
+    center.open_menu();
+    center.click((
+        SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4,
+        SECOND_DISPLAY_Y,
+    ));
+    let set = wait_called(&center.daemon, "SetDisplayBrightness");
+    let (display, level) = set.parameters.get::<(String, f64)>().expect("a display");
+    assert_eq!(display, "DP-1");
+    assert!((level - 0.25).abs() < 0.06, "the brightness set to {level}");
+    assert!(center.daemon.calls_to("SetBrightness").is_empty());
+}
+
+#[test]
+fn displays_at_the_same_brightness_share_a_slider() {
+    let center = Center::start_with(&[("org/meridian/displays", "same-brightness", "true")]);
+    center.daemon.properties(BRIGHTNESS_PATH).set(
+        "Displays",
+        vec![("eDP-1", 0.5, false), ("DP-1", 0.8, true)].to_variant(),
+    );
+    center.open_menu();
+    center.click((SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4, BRIGHTNESS_Y));
+    wait_called(&center.daemon, "SetBrightness");
+    assert!(center.daemon.calls_to("SetDisplayBrightness").is_empty());
+}
+
+#[test]
+fn a_brightness_set_elsewhere_shows_on_the_osd() {
+    let center = Center::start();
+    assert!(!center.shows(OSD, MENU_COLOR));
+    center
+        .session
+        .session_bus()
+        .connect()
+        .call_sync(
+            Some("org.meridian.Shell"),
+            "/org/meridian/Shell",
+            "org.gtk.Actions",
+            "Activate",
+            Some(
+                &(
+                    "brightness-osd",
+                    vec![0.3.to_variant()],
+                    std::collections::HashMap::<String, Variant>::new(),
+                )
+                    .to_variant(),
+            ),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the action run");
+    wait_until("the level to show", || center.shows(OSD, MENU_COLOR));
 }
 
 #[test]

@@ -1,7 +1,8 @@
 //! The status icons at the end of the top bar and the card they open: the
 //! battery and the power menu, tiles for the connections, what is playing,
 //! small tiles for the dark style, keeping the screen on and the power
-//! mode, the display's brightness, the volume and the notifications. The
+//! mode, the displays' brightness, one slider for all or one each, the
+//! volume and the notifications. The
 //! brightness and the volume come from meridian-daemon, the power mode from
 //! power-profiles-daemon and the battery from `UPower`, all over D-Bus; each
 //! part is left out while its service is missing. A tile or a button can
@@ -49,6 +50,7 @@ const KEY_ACTIONS: &[&str] = &[
     "next-track",
     "previous-track",
 ];
+const BRIGHTNESS_OSD: &str = "brightness-osd";
 const KEY_HOLD_USEC: i64 = 1_000_000;
 const OPEN_MSEC: u32 = 200;
 const CLOSE_MSEC: u32 = 150;
@@ -132,6 +134,9 @@ pub struct ControlCenter {
     do_not_disturb: gtk::ToggleButton,
     display: gtk::Box,
     brightness: gtk::Scale,
+    brightness_row: gtk::Box,
+    each_display: gtk::Box,
+    display_sliders: RefCell<Vec<(String, gtk::Scale)>>,
     sound: gtk::Box,
     mute: gtk::Button,
     volume: gtk::Scale,
@@ -144,6 +149,7 @@ pub struct ControlCenter {
     interface: Option<gio::Settings>,
     notification_settings: Option<gio::Settings>,
     sound_settings: Option<gio::Settings>,
+    display_settings: Option<gio::Settings>,
     inhibitor: RefCell<Option<ZwpIdleInhibitorV1>>,
     /// Set while a slider is moved to follow what it sets, so that it does
     /// not set it again.
@@ -224,6 +230,13 @@ impl ControlCenter {
                 .build(),
             display,
             brightness: slider("Brightness"),
+            brightness_row: brightness_row.clone(),
+            each_display: gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(2)
+                .visible(false)
+                .build(),
+            display_sliders: RefCell::default(),
             sound,
             mute: slider_button("audio-volume-high-symbolic", "Mute"),
             volume: slider("Volume"),
@@ -242,6 +255,7 @@ impl ControlCenter {
             interface: motion::settings_if_installed("org.gnome.desktop.interface"),
             notification_settings: motion::settings_if_installed("org.gnome.desktop.notifications"),
             sound_settings: motion::settings_if_installed("org.meridian.sound"),
+            display_settings: motion::settings_if_installed("org.meridian.displays"),
             inhibitor: RefCell::default(),
             following: Cell::new(false),
             key_volume: Cell::default(),
@@ -486,6 +500,85 @@ impl ControlCenter {
                 .css_classes(["slider-icon"])
                 .build(),
         );
+        self.display.append(&self.each_display);
+        if let Some(settings) = &self.display_settings {
+            let weak = Rc::downgrade(self);
+            settings.connect_changed(Some("same-brightness"), move |_, _| {
+                if let Some(center) = weak.upgrade() {
+                    center.show_brightness();
+                }
+            });
+        }
+    }
+
+    fn same_brightness(&self) -> bool {
+        self.display_settings.as_ref().is_some_and(|settings| {
+            motion::has_key(settings, "same-brightness") && settings.boolean("same-brightness")
+        })
+    }
+
+    fn show_display_sliders(self: &Rc<Self>, displays: &[(String, f64, bool)]) {
+        let same = {
+            let sliders = self.display_sliders.borrow();
+            sliders.len() == displays.len()
+                && sliders
+                    .iter()
+                    .zip(displays)
+                    .all(|((kept, _), (name, _, _))| kept == name)
+        };
+        if !same {
+            while let Some(child) = self.each_display.first_child() {
+                self.each_display.remove(&child);
+            }
+            let mut sliders = Vec::new();
+            for (name, _, _) in displays {
+                let scale = slider("Brightness");
+                let weak = Rc::downgrade(self);
+                let display = name.clone();
+                scale.connect_value_changed(move |scale| {
+                    if let Some(center) = weak.upgrade()
+                        && !center.following.get()
+                        && let Some(backlight) = center.services.borrow().backlight.as_ref()
+                    {
+                        bus::call(
+                            backlight,
+                            "SetDisplayBrightness",
+                            Some((display.as_str(), scale.value()).to_variant()),
+                        );
+                    }
+                });
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                row.append(
+                    &gtk::Image::builder()
+                        .icon_name("display-brightness-symbolic")
+                        .css_classes(["slider-icon", "dim-icon"])
+                        .build(),
+                );
+                row.append(&scale);
+                row.append(
+                    &gtk::Image::builder()
+                        .icon_name("display-brightness-symbolic")
+                        .css_classes(["slider-icon"])
+                        .build(),
+                );
+                self.each_display.append(
+                    &gtk::Label::builder()
+                        .label(display_title(name))
+                        .css_classes(["caption", "dim-label"])
+                        .xalign(0.0)
+                        .ellipsize(gtk::pango::EllipsizeMode::End)
+                        .build(),
+                );
+                self.each_display.append(&row);
+                sliders.push((name.clone(), scale));
+            }
+            self.display_sliders.replace(sliders);
+        }
+        self.following.set(true);
+        for ((_, scale), (_, level, _)) in self.display_sliders.borrow().iter().zip(displays) {
+            scale.set_value(*level);
+        }
+        self.following.set(false);
     }
 
     fn build_sound(self: &Rc<Self>, row: &gtk::Box) {
@@ -739,7 +832,7 @@ impl ControlCenter {
     }
 
     fn connect_services(self: &Rc<Self>) {
-        type Show = fn(&ControlCenter);
+        type Show = fn(&Rc<ControlCenter>);
         type Keep = fn(&mut Services) -> &mut Option<gio::DBusProxy>;
         let wanted: [(gio::BusType, &str, &str, &str, bool, Keep, Show); 4] = [
             (
@@ -749,7 +842,7 @@ impl ControlCenter {
                 "org.meridian.Audio",
                 true,
                 |services| &mut services.audio,
-                Self::show_audio,
+                |center| center.show_audio(),
             ),
             (
                 gio::BusType::Session,
@@ -767,7 +860,7 @@ impl ControlCenter {
                 "org.freedesktop.UPower.Device",
                 false,
                 |services| &mut services.power,
-                Self::show_battery,
+                |center| center.show_battery(),
             ),
             (
                 gio::BusType::System,
@@ -776,7 +869,7 @@ impl ControlCenter {
                 "org.freedesktop.UPower.PowerProfiles",
                 true,
                 |services| &mut services.profiles,
-                Self::show_power_mode,
+                |center| center.show_power_mode(),
             ),
         ];
         let tasks = wanted
@@ -827,13 +920,24 @@ impl ControlCenter {
         self.battery_pill.set_visible(shown);
     }
 
-    fn show_brightness(&self) {
-        let services = self.services.borrow();
-        let backlight = services.backlight.as_ref();
-        let level: Option<f64> = bus::cached(backlight, "Brightness");
-        let shown = bus::owned(backlight) && bus::flag(backlight, "Available") && level.is_some();
+    fn show_brightness(self: &Rc<Self>) {
+        let (shown, level, displays) = {
+            let services = self.services.borrow();
+            let backlight = services.backlight.as_ref();
+            let level: Option<f64> = bus::cached(backlight, "Brightness");
+            let displays: Vec<(String, f64, bool)> =
+                bus::cached(backlight, "Displays").unwrap_or_default();
+            let shown =
+                bus::owned(backlight) && bus::flag(backlight, "Available") && level.is_some();
+            (shown, level, displays)
+        };
         self.display.set_visible(shown);
-        if let (true, Some(level)) = (shown, level) {
+        let apart = shown && displays.len() > 1 && !self.same_brightness();
+        self.brightness_row.set_visible(!apart);
+        self.each_display.set_visible(apart);
+        if apart {
+            self.show_display_sliders(&displays);
+        } else if let (true, Some(level)) = (shown, level) {
             self.following.set(true);
             self.brightness.set_value(level);
             self.following.set(false);
@@ -1033,6 +1137,16 @@ impl ControlCenter {
             });
             self.application.add_action(&action);
         }
+        let action = gio::SimpleAction::new(BRIGHTNESS_OSD, Some(glib::VariantTy::DOUBLE));
+        let weak = Rc::downgrade(self);
+        action.connect_activate(move |_, level| {
+            if let (Some(center), Some(level)) =
+                (weak.upgrade(), level.and_then(glib::Variant::get::<f64>))
+            {
+                center.show_osd("display-brightness-symbolic", Some(level.clamp(0.0, 1.0)));
+            }
+        });
+        self.application.add_action(&action);
     }
 
     fn show_osd(&self, icon: &str, level: Option<f64>) {
@@ -1155,9 +1269,19 @@ impl ControlCenter {
     }
 }
 
+fn display_title(connector: &str) -> String {
+    let monitors = gtk::gdk::Display::default().map(|display| display.monitors());
+    monitors
+        .iter()
+        .flat_map(|monitors| monitors.iter::<gtk::gdk::Monitor>().flatten())
+        .find(|monitor| monitor.connector().as_deref() == Some(connector))
+        .and_then(|monitor| monitor.description().or_else(|| monitor.model()))
+        .map_or_else(|| connector.to_owned(), |name| name.to_string())
+}
+
 impl Drop for ControlCenter {
     fn drop(&mut self) {
-        for name in KEY_ACTIONS {
+        for name in KEY_ACTIONS.iter().chain([&BRIGHTNESS_OSD]) {
             self.application.remove_action(name);
         }
         for task in self.starting.take() {
