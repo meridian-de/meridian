@@ -32,7 +32,7 @@ use smithay::{
         },
     },
     output::Output,
-    reexports::wayland_server::protocol::wl_buffer::WlBuffer,
+    reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     utils::{DeviceFd, Logical, Physical, Point, Rectangle, Size},
     wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, get_dmabuf},
 };
@@ -183,6 +183,24 @@ impl Gpu {
         )
         .inspect_err(|error| tracing::warn!("could not take a snapshot of a window: {error}"))
         .ok()
+    }
+
+    /// A picture of a surface and what is on it, the surface at `origin` in
+    /// the layout.
+    pub fn surface_snapshot(
+        &mut self,
+        shell: &Shell,
+        surface: &WlSurface,
+        origin: Point<i32, Logical>,
+    ) -> Option<Snapshot> {
+        let scale = shell
+            .outputs
+            .iter()
+            .map(|output| output.current_scale().fractional_scale())
+            .fold(1.0, f64::max);
+        Snapshot::of_surface(&mut self.renderer, surface, origin, scale)
+            .inspect_err(|error| tracing::warn!("could not take a snapshot of a menu: {error}"))
+            .ok()
     }
 
     /// A picture of a window as it is, titlebar and all, this size.

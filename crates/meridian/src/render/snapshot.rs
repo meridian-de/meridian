@@ -1,5 +1,5 @@
-//! A window as it last showed, drawn into a texture, for what plays once the
-//! window itself is gone.
+//! A window or a menu as it last showed, drawn into a texture, for what
+//! plays once it is gone.
 
 use std::time::Instant;
 
@@ -8,11 +8,17 @@ use smithay::{
         allocator::Fourcc,
         renderer::{
             Bind, Color32F, Frame, Offscreen, Renderer,
-            element::{Id, Kind, texture::TextureRenderElement},
+            element::{
+                Id, Kind, RenderElement,
+                surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+                texture::TextureRenderElement,
+            },
             gles::{GlesError, GlesRenderer, GlesTexture},
             utils::draw_render_elements,
         },
     },
+    desktop::utils::bbox_from_surface_tree,
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
@@ -58,22 +64,41 @@ impl Snapshot {
         };
         painter.window(window, pose, blocked);
         let elements = painter.elements;
-
-        let mut texture = renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
-        {
-            let mut target = renderer.bind(&mut texture)?;
-            let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
-            let whole = [Rectangle::from_size(size)];
-            frame.clear(Color32F::TRANSPARENT, &whole)?;
-            draw_render_elements::<GlesRenderer, _, _>(&mut frame, scale, &elements, &whole)?;
-            // Only ever drawn from on this same context, which keeps the order.
-            let _ = frame.finish()?;
-        }
         Ok(Self {
             id: Id::new(),
-            texture,
+            texture: draw(renderer, size, scale, &elements)?,
             pose,
             area: Rectangle::new(area.loc - frame.loc, area.size),
+        })
+    }
+
+    /// Draws a surface with what is on it, the surface at `origin` in the
+    /// layout, at the output scale given.
+    ///
+    /// # Errors
+    /// When the renderer cannot make or draw into the texture.
+    pub fn of_surface(
+        renderer: &mut GlesRenderer,
+        surface: &WlSurface,
+        origin: Point<i32, Logical>,
+        scale: f64,
+    ) -> Result<Self, GlesError> {
+        let area = bbox_from_surface_tree(surface, origin);
+        let size: Size<i32, Physical> = area.size.to_f64().to_physical(scale).to_i32_ceil();
+        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            render_elements_from_surface_tree(
+                renderer,
+                surface,
+                (origin - area.loc).to_physical_precise_round(scale),
+                scale,
+                1.0,
+                Kind::Unspecified,
+            );
+        Ok(Self {
+            id: Id::new(),
+            texture: draw(renderer, size, scale, &elements)?,
+            pose: Pose::at(area, false),
+            area: Rectangle::from_size(area.size),
         })
     }
 
@@ -116,6 +141,25 @@ impl Snapshot {
             Kind::Unspecified,
         )
     }
+}
+
+fn draw<E: RenderElement<GlesRenderer>>(
+    renderer: &mut GlesRenderer,
+    size: Size<i32, Physical>,
+    scale: f64,
+    elements: &[E],
+) -> Result<GlesTexture, GlesError> {
+    let mut texture = renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
+    {
+        let mut target = renderer.bind(&mut texture)?;
+        let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
+        let whole = [Rectangle::from_size(size)];
+        frame.clear(Color32F::TRANSPARENT, &whole)?;
+        draw_render_elements::<GlesRenderer, _, _>(&mut frame, scale, elements, &whole)?;
+        // Only ever drawn from on this same context, which keeps the order.
+        let _ = frame.finish()?;
+    }
+    Ok(texture)
 }
 
 /// The window drawn whole, titlebar and all, scaled to fill `size`, with

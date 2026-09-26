@@ -159,6 +159,13 @@ pub fn output_elements(
     if let Some(icon) = &shell.drag_icon {
         painter.drag_icon(icon, shell.pointer);
     }
+    for closing in shell.closing_menus.iter().rev() {
+        let pose = closing.motion.pose(now, closing.snapshot.pose());
+        let element = closing
+            .snapshot
+            .element(painter.renderer, painter.place, pose);
+        painter.elements.push(OutputElement::Texture(element));
+    }
     painter.layers(output, shell.layers_above(output));
     let bounds = shell
         .outputs

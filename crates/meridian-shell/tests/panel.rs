@@ -31,10 +31,20 @@ struct Panel {
 
 impl Panel {
     fn start() -> Self {
-        let session = Session::builder()
-            .system_bus()
-            // The clock as wide whatever the day, so the rest stays put.
-            .setting("org/gnome/desktop/interface", "clock-show-date", "false")
+        Self::start_with(&[])
+    }
+
+    fn start_with(settings: &[(&str, &str, &str)]) -> Self {
+        let session = settings
+            .iter()
+            .fold(
+                Session::builder()
+                    .system_bus()
+                    // The clock as wide whatever the day, so the rest stays
+                    // put.
+                    .setting("org/gnome/desktop/interface", "clock-show-date", "false"),
+                |builder, &(path, key, value)| builder.setting(path, key, value),
+            )
             .start();
         let applications = session.directory().join("data/applications");
         fs::create_dir_all(&applications).expect("the applications directory");
@@ -353,4 +363,34 @@ fn the_calendar_hangs_under_the_clock_as_far_down_as_the_control_center() {
         (left + right - width).abs() <= 2,
         "the calendar runs from {left} to {right}"
     );
+}
+
+#[test]
+fn the_calendar_fades_out_as_it_closes() {
+    let panel = Panel::start_with(&[("org/gnome/desktop/interface", "enable-animations", "true")]);
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let clock = (width / 2, 16);
+    let backdrop = panel.screenshot().pixel(clock.0, 500);
+    compositor.click(clock.0, clock.1);
+    wait_until("the calendar to open", || panel.card_top(clock.0).is_some());
+    // Past the way in.
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    compositor.settle();
+    let inside = (clock.0, panel.card_top(clock.0).expect("a card") + 8);
+    let card = panel.screenshot().pixel(inside.0, inside.1);
+    compositor.click(100, 500);
+    let far = |pixel: [u8; 3], from: [u8; 3]| {
+        pixel
+            .iter()
+            .zip(from)
+            .any(|(&channel, from)| channel.abs_diff(from) > 16)
+    };
+    let mut between = false;
+    wait_until("the calendar to go", || {
+        let pixel = panel.screenshot().pixel(inside.0, inside.1);
+        between |= far(pixel, card) && far(pixel, backdrop);
+        !far(pixel, backdrop)
+    });
+    assert!(between, "the calendar went at once");
 }

@@ -178,6 +178,7 @@ pub struct Shell {
     pub windows: Vec<Window>,
     /// Windows gone, still playing their way out, bottom to top.
     pub closing: Vec<Closing>,
+    pub closing_menus: Vec<ClosingMenu>,
     /// Mapped windows, most recently focused first; minimized ones at the
     /// back.
     pub focus_order: Vec<WindowId>,
@@ -213,6 +214,13 @@ pub struct DragIcon {
     /// From the pointer to the surface, moved as the client attaches its
     /// buffers with an offset.
     pub offset: Point<i32, Logical>,
+}
+
+/// A menu of the desktop's own that is gone, as it showed last.
+#[derive(Debug)]
+pub struct ClosingMenu {
+    pub snapshot: Snapshot,
+    pub motion: Motion,
 }
 
 /// A window that is gone, as it showed last.
@@ -252,6 +260,7 @@ impl Shell {
     /// Whether anything is still on its way.
     pub fn animating(&self) -> bool {
         !self.closing.is_empty()
+            || !self.closing_menus.is_empty()
             || self.workspaces.leaving.is_some()
             || self
                 .overview
@@ -270,6 +279,8 @@ impl Shell {
     /// Lets go of what has played to its end.
     pub fn finish_animations(&mut self, now: Instant) {
         self.closing.retain(|closing| !closing.motion.done(now));
+        self.closing_menus
+            .retain(|closing| !closing.motion.done(now));
         self.overview.take_if(|overview| overview.over(now));
         for window in &mut self.windows {
             window.motion.take_if(|motion| motion.done(now));

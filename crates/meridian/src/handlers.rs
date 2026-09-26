@@ -258,6 +258,10 @@ impl XdgShellHandler for State {
         let _ = self.popups.track_popup(PopupKind::Xdg(surface));
     }
 
+    fn popup_destroyed(&mut self, surface: PopupSurface) {
+        self.play_menu_closing(&surface);
+    }
+
     fn reposition_request(
         &mut self,
         surface: PopupSurface,

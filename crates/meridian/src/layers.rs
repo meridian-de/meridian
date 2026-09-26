@@ -4,7 +4,10 @@
 
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
-    desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
+    desktop::{
+        LayerSurface, PopupKind, WindowSurfaceType, find_popup_root_surface,
+        get_popup_toplevel_coords, layer_map_for_output,
+    },
     output::Output,
     reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface},
     utils::{Logical, Point, Rectangle},
@@ -22,9 +25,10 @@ use smithay::{
 use tracing::warn;
 
 use crate::{
+    animation::{Kind, Pose},
     render::SurfaceHit,
     shell::output_area,
-    state::{Shell, State},
+    state::{ClosingMenu, Shell, State},
     window::Window,
 };
 
@@ -32,6 +36,7 @@ use crate::{
 pub const ABOVE: [Layer; 2] = [Layer::Overlay, Layer::Top];
 /// The layers drawn under the windows, topmost first.
 pub const BELOW: [Layer; 2] = [Layer::Bottom, Layer::Background];
+const MENU_SHIFT: f64 = 8.0;
 
 /// What of an output windows may cover: all of it but the zones layer
 /// surfaces keep for themselves.
@@ -113,6 +118,51 @@ impl WlrLayerShellHandler for State {
 }
 
 impl State {
+    pub(crate) fn play_menu_closing(&mut self, popup: &PopupSurface) {
+        if !self.shell.desktop.animations.enabled || self.locked() {
+            return;
+        }
+        let kind = PopupKind::Xdg(popup.clone());
+        let Some((output, layer)) = find_popup_root_surface(&kind)
+            .ok()
+            .and_then(|root| self.layer_of(&root))
+        else {
+            return;
+        };
+        let Some(geometry) = layer_map_for_output(&output).layer_geometry(&layer) else {
+            return;
+        };
+        let offset = get_popup_toplevel_coords(&kind)
+            + popup.with_committed_state(|state| {
+                state.map(|state| state.geometry.loc).unwrap_or_default()
+            });
+        let origin = output_area(&output).loc + geometry.loc - layer.geometry().loc + offset
+            - kind.geometry().loc;
+        let Some(snapshot) =
+            self.backend
+                .gpu_mut()
+                .surface_snapshot(&self.shell, popup.wl_surface(), origin)
+        else {
+            return;
+        };
+        let from = snapshot.pose();
+        let back = if offset.y < 0 {
+            MENU_SHIFT
+        } else {
+            -MENU_SHIFT
+        };
+        let to = Pose {
+            frame: Rectangle::new(from.frame.loc + Point::from((0.0, back)), from.frame.size),
+            alpha: 0.0,
+            ..from
+        };
+        if let Some(motion) = self.shell.motion(Kind::Close, from, Some(to)) {
+            self.shell
+                .closing_menus
+                .push(ClosingMenu { snapshot, motion });
+        }
+    }
+
     pub(crate) fn icon_box(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
         let (surface, local) = window.icon.as_ref()?;
         let origin = match self.layer_of(surface) {
