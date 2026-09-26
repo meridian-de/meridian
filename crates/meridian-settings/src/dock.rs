@@ -125,6 +125,8 @@ fn bind_rows(builder: &gtk::Builder, settings: &gio::Settings) {
         .build();
     for (key, id) in [
         ("all-displays", "all_displays"),
+        ("current-workspace-only", "current_workspace_only"),
+        ("hide-minimized-apps", "hide_minimized_apps"),
         ("live-previews", "live_previews"),
         ("show-trash", "show_trash"),
         ("show-launcher", "show_launcher"),

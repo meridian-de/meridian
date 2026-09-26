@@ -721,12 +721,14 @@ mod dock {
     const VISIBILITY: i32 = 137;
     const ICON_SIZE_END: (i32, i32) = (849, 207);
     const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 317);
-    const LIVE_PREVIEWS: (i32, i32) = (840, 428);
+    const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 428);
+    const HIDE_MINIMIZED_APPS: (i32, i32) = (840, 483);
+    const LIVE_PREVIEWS: (i32, i32) = (840, 538);
     // In a window 1150 high.
-    const SHOW_APPS: (i32, i32) = (840, 562);
-    const SHOW_APPS_SQUARES: (i32, i32) = (729, 616);
-    const SHOW_DOWNLOADS: (i32, i32) = (840, 671);
-    const REMOVE_FOLDER: (i32, i32) = (845, 861);
+    const SHOW_APPS: (i32, i32) = (840, 672);
+    const SHOW_APPS_SQUARES: (i32, i32) = (729, 726);
+    const SHOW_DOWNLOADS: (i32, i32) = (840, 781);
+    const REMOVE_FOLDER: (i32, i32) = (845, 971);
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -786,6 +788,20 @@ mod dock {
                 .parse::<i32>()
                 .is_ok_and(|size| size > 110)
         });
+    }
+
+    #[test]
+    fn only_apps_on_the_workspace_shown() {
+        let settings = settings();
+        settings.click(CURRENT_WORKSPACE_ONLY.0, CURRENT_WORKSPACE_ONLY.1);
+        settings.wait_value(DOCK, "current-workspace-only", "true");
+    }
+
+    #[test]
+    fn minimized_apps_kept() {
+        let settings = settings();
+        settings.click(HIDE_MINIMIZED_APPS.0, HIDE_MINIMIZED_APPS.1);
+        settings.wait_value(DOCK, "hide-minimized-apps", "false");
     }
 
     #[test]

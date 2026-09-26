@@ -345,7 +345,11 @@ fn an_icon_brings_its_apps_windows_forward() {
 
 #[test]
 fn minimized_windows_show_as_pictures_after_the_apps() {
-    let dock = Dock::start();
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/meridian/dock",
+        "hide-minimized-apps",
+        "false",
+    ));
     let (_alpha, alpha) = dock.open(ALPHA);
     let (green_window, green) = dock.open("green");
     green_window.paint(0x30_c0_60);
@@ -383,6 +387,128 @@ fn minimized_windows_show_as_pictures_after_the_apps() {
 }
 
 #[test]
+fn an_app_that_is_not_pinned_goes_while_its_windows_are_minimized() {
+    let dock = Dock::start();
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_green_window, green) = dock.open("green");
+    dock.settle();
+    let icon = dock.resting_icon(green.id);
+    dock.session.compositor().minimize(green.id, true);
+    let place = dock.moved_icon(green.id, icon);
+    // Its picture right after the pinned app and the line.
+    assert!(
+        place.x < dock.icon_of(alpha.id).x + 2 * icon.width,
+        "{place:?}"
+    );
+    dock.session.compositor().minimize(green.id, false);
+    wait_until("the app to come back", || dock.icon_of(green.id) == icon);
+}
+
+#[test]
+fn a_minimized_app_goes_even_pinned_unless_it_can_have_another_window() {
+    let dock = Dock::start();
+    install(
+        &dock.session,
+        BETA,
+        &mark(&dock.session, BETA),
+        "SingleMainWindow=true\n",
+    );
+    dock.gsettings(
+        "org.meridian.dock",
+        "favorite-apps",
+        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_beta, beta) = dock.open(BETA);
+    let (_green, green) = dock.open("green");
+    dock.settle();
+    let icon = dock.resting_icon(green.id);
+    // How far into the dock the app after the pinned ones is.
+    let into = || dock.icon_of(green.id).x - dock.plate_ends().0;
+    let pinned_both = into();
+    let compositor = dock.session.compositor();
+
+    let alpha_icon = dock.resting_icon(alpha.id);
+    compositor.minimize(alpha.id, true);
+    dock.moved_icon(alpha.id, alpha_icon);
+    dock.resting_icon(green.id);
+    assert!(
+        (into() - pinned_both).abs() <= 2,
+        "Alpha, which can have another window, went"
+    );
+
+    let beta_icon = dock.resting_icon(beta.id);
+    compositor.minimize(beta.id, true);
+    dock.moved_icon(beta.id, beta_icon);
+    wait_until("Beta, which keeps to one window, to go", || {
+        into() <= pinned_both - icon.width / 2
+    });
+}
+
+#[test]
+fn pictures_leaving_with_their_workspace_stay_before_the_trash() {
+    let dock = Dock::start_with(
+        Dock::builder()
+            .setting("org/gnome/desktop/interface", "enable-animations", "true")
+            .setting("org/meridian/dock", "current-workspace-only", "true")
+            .setting("org/meridian/dock", "show-trash", "true"),
+    );
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    pause(1000);
+    let colors = [0xc0_30_30, 0x30_c0_60, 0x30_30_c0];
+    let compositor = dock.session.compositor();
+    let mut windows = Vec::new();
+    let mut icon_width = 0;
+    for (index, &color) in colors.iter().enumerate() {
+        let (window, info) = dock.open(&format!("picture{index}"));
+        window.paint(color);
+        dock.settle();
+        let icon = dock.resting_icon(info.id);
+        icon_width = icon.width;
+        compositor.minimize(info.id, true);
+        dock.moved_icon(info.id, icon);
+        windows.push((window, info));
+    }
+    for (_, info) in &windows {
+        dock.resting_icon(info.id);
+    }
+    let (_, right) = dock.plate_ends();
+    let trash = right - icon_width;
+    let y = dock.dock_centre().1;
+
+    compositor.show_workspace(2);
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < deadline {
+        let image = dock.screenshot();
+        let past = (trash..dock.width).find(|&x| {
+            colors
+                .iter()
+                .any(|&color| close_to(image.pixel(x, y), color, 12))
+        });
+        assert_eq!(past, None, "a picture went past the Trash");
+    }
+}
+
+#[test]
+fn only_apps_on_the_workspace_shown_when_set() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/meridian/dock",
+        "current-workspace-only",
+        "true",
+    ));
+    let (_green_window, green) = dock.open("green");
+    dock.settle();
+    dock.resting_icon(green.id);
+    let compositor = dock.session.compositor();
+    compositor.show_workspace(2);
+    wait_until("the app to go", || dock.info(green.id).icon.is_none());
+    compositor.show_workspace(1);
+    wait_until("the app to come back", || {
+        dock.info(green.id).icon.is_some()
+    });
+}
+
+#[test]
 fn a_minimized_window_is_pictured_live_when_set() {
     let dock =
         Dock::start_with(Dock::builder().setting("org/meridian/dock", "live-previews", "true"));
@@ -408,6 +534,8 @@ fn a_minimized_window_is_pictured_live_when_set() {
 fn a_window_comes_back_out_of_its_picture_before_its_place_closes() {
     let dock = animated();
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    // The app's icon, coming back, would widen the dock at once.
+    dock.gsettings("org.meridian.dock", "hide-minimized-apps", "false");
     pause(1000);
     let (green_window, green) = dock.open("green");
     green_window.paint(0x30_c0_60);

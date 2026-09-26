@@ -119,6 +119,7 @@ pub struct Dock {
     minimized: RefCell<Vec<Rc<Item>>>,
     stacks: RefCell<Vec<Rc<Item>>>,
     minimized_order: RefCell<Vec<u32>>,
+    shown_here: RefCell<Vec<u32>>,
     sent: RefCell<HashMap<u32, Rect>>,
     visibility: Cell<Visibility>,
     revealed: Cell<bool>,
@@ -187,13 +188,16 @@ impl Dock {
         }
         let row = DockRow::new();
         let plate = gtk::Box::builder().css_classes(["dock-plate"]).build();
+        // Hidden until there is something on either side to grow in with.
         let separator = gtk::Separator::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["dock-separator"])
+            .visible(false)
             .build();
         let applet_separator = gtk::Separator::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["dock-separator"])
+            .visible(false)
             .build();
         row.place(&plate, None);
         row.place(&separator, Some(plate.upcast_ref()));
@@ -219,6 +223,7 @@ impl Dock {
             minimized: RefCell::default(),
             stacks: RefCell::default(),
             minimized_order: RefCell::default(),
+            shown_here: RefCell::default(),
             sent: RefCell::default(),
             visibility: Cell::new(Visibility::Always),
             revealed: Cell::new(true),
@@ -293,6 +298,13 @@ impl Dock {
                 Change::Moved => {
                     dock.keep_clear();
                     dock.send_rectangles();
+                    // Windows go to other workspaces, and workspaces are
+                    // switched, as their boxes empty and fill.
+                    if dock.setting_flag("current-workspace-only", false)
+                        && here(&dock.shell.wayland.windows()) != *dock.shown_here.borrow()
+                    {
+                        dock.refresh();
+                    }
                 }
                 Change::Pictures => dock.show_pictures(),
                 Change::Workspaces => {}
@@ -630,8 +642,21 @@ impl Dock {
 
     /// The apps to show, pinned ones first, then the ones with windows in
     /// the order they came; and the minimized windows, in the order they
-    /// were minimized.
+    /// were minimized. As set, only the windows on the workspace shown
+    /// count, and an app that cannot have another window goes while all
+    /// its windows are minimized, pinned or not: their pictures stand for
+    /// it.
     fn wanted(&self, windows: &[Window]) -> (Vec<Wanted>, Vec<u32>) {
+        let shown_here = here(windows);
+        let windows: Vec<&Window> = if self.setting_flag("current-workspace-only", false) {
+            windows
+                .iter()
+                .filter(|window| shown_here.contains(&window.id))
+                .collect()
+        } else {
+            windows.iter().collect()
+        };
+        self.shown_here.replace(shown_here);
         let mut wanted: Vec<Wanted> = Vec::new();
         for id in self.pinned() {
             if wanted.iter().any(|entry| entry.key == id) {
@@ -657,7 +682,7 @@ impl Dock {
                     .any(|window| window.id == *id && window.minimized)
             })
             .collect();
-        for window in windows {
+        for window in &windows {
             let app = self.apps().for_app_id(&window.app_id);
             let mut key = app
                 .as_ref()
@@ -684,6 +709,16 @@ impl Dock {
             if window.minimized && !minimized.contains(&window.id) {
                 minimized.push(window.id);
             }
+        }
+        if self.setting_flag("hide-minimized-apps", true) {
+            wanted.retain(|entry| {
+                entry.windows.is_empty()
+                    || !entry.windows.iter().all(|id| minimized.contains(id))
+                    || entry
+                        .app
+                        .as_ref()
+                        .is_some_and(crate::apps::opens_more_windows)
+            });
         }
         (wanted, minimized)
     }
@@ -813,14 +848,20 @@ impl Dock {
     }
 
     fn order_row(&self) {
-        // Going ones stay where they are, among the others, as they shrink.
-        let going: Vec<(gtk::Widget, Option<gtk::Widget>)> = self
-            .arrivals
-            .borrow()
-            .keys()
-            .filter(|widget| self.item_of(widget).is_none() && !widget.is::<gtk::Separator>())
-            .map(|widget| (widget.clone(), widget.prev_sibling()))
-            .collect();
+        // Going ones stay where they are, among the others, as they shrink:
+        // each after the one it followed, put back first when that went too.
+        let going: Vec<(gtk::Widget, Option<gtk::Widget>)> =
+            std::iter::successors(self.row.first_child(), gtk::Widget::next_sibling)
+                .filter(|widget| {
+                    self.arrivals.borrow().contains_key(widget)
+                        && self.item_of(widget).is_none()
+                        && !widget.is::<gtk::Separator>()
+                })
+                .map(|widget| {
+                    let previous = widget.prev_sibling();
+                    (widget, previous)
+                })
+                .collect();
         let mut previous: gtk::Widget = self.plate.clone().upcast();
         let mut place = |widget: &gtk::Widget| {
             self.row.place(widget, Some(&previous));
@@ -1540,7 +1581,16 @@ impl Dock {
                 }
             }
         }
-        sent.retain(|id, _| shown.contains(id));
+        // Those it no longer shows go nowhere of its own.
+        sent.retain(|&id, _| {
+            let kept = shown.contains(&id);
+            if !kept {
+                self.shell
+                    .wayland
+                    .set_rectangle(id, &surface, Rect::default());
+            }
+            kept
+        });
     }
 }
 
@@ -1611,6 +1661,18 @@ fn menu_item(label: &str, action: &str, target: &glib::Variant) -> gio::MenuItem
     let item = gio::MenuItem::new(Some(label), None);
     item.set_action_and_target_value(Some(action), Some(target));
     item
+}
+
+fn here(windows: &[Window]) -> Vec<u32> {
+    windows
+        .iter()
+        .filter(|window| {
+            window
+                .frame
+                .is_none_or(|frame| frame.width > 0 && frame.height > 0)
+        })
+        .map(|window| window.id)
+        .collect()
 }
 
 fn cut_short(widget: &gtk::Widget) {

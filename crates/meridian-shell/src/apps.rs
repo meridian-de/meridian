@@ -111,6 +111,19 @@ pub fn offers_new_window(app: &gio_unix::DesktopAppInfo) -> bool {
         .any(|action| action == "new-window")
 }
 
+/// Whether the app can have another window: as its entry says it has one
+/// main window or not, else as a New Window action says it can; an app
+/// started over D-Bus is taken to keep to its one, any other gets another by
+/// starting again.
+pub fn opens_more_windows(app: &gio_unix::DesktopAppInfo) -> bool {
+    for key in ["SingleMainWindow", "X-GNOME-SingleWindow"] {
+        if app.has_key(key) {
+            return !app.boolean(key);
+        }
+    }
+    offers_new_window(app) || !app.boolean("DBusActivatable")
+}
+
 /// Starts `app`, or asks it for a new window when `new_window` is set and
 /// it offers one, the way `display` launches apps.
 pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool, display: &gdk::Display) {
