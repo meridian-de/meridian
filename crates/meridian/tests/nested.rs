@@ -17,7 +17,7 @@ use std::{
 use rustix::io::{FdFlags, fcntl_setfd};
 use support::{RED, Session, Solid, assert_color, close_to, wait_until};
 
-const TITLEBAR: i32 = 46;
+const TITLEBAR: i32 = 40;
 
 /// Held while a connection is handed down, so no other child started
 /// meanwhile inherits it.

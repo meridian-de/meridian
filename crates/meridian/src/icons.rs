@@ -1,0 +1,305 @@
+//! Icons from the session's icon theme, found as the freedesktop icon theme
+//! specification says: in the theme, then in those it inherits from, then in
+//! hicolor.
+
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+const EXTENSIONS: [&str; 3] = ["png", "svg", "xpm"];
+const FALLBACK: &str = "hicolor";
+
+/// A theme and all it inherits from, in the order icons are looked for.
+#[derive(Debug, Default)]
+pub struct IconTheme {
+    themes: Vec<Theme>,
+}
+
+#[derive(Debug)]
+struct Theme {
+    roots: Vec<PathBuf>,
+    directories: Vec<Directory>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Directory {
+    path: String,
+    size: u32,
+    scale: u32,
+    kind: Kind,
+    min: u32,
+    max: u32,
+    threshold: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Fixed,
+    Scalable,
+    Threshold,
+}
+
+impl IconTheme {
+    /// The theme called `name`, read from where the session keeps themes.
+    pub fn load(name: &str) -> Self {
+        let bases = base_directories();
+        let mut themes = Vec::new();
+        let mut seen = HashSet::new();
+        let mut pending = vec![name.to_owned()];
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let Some((theme, inherits)) = Theme::read(&bases, &name) else {
+                continue;
+            };
+            themes.push(theme);
+            // Parents in their order, each before the next one's parents.
+            pending.extend(inherits.into_iter().rev());
+        }
+        if !seen.contains(FALLBACK)
+            && let Some((theme, _)) = Theme::read(&bases, FALLBACK)
+        {
+            themes.push(theme);
+        }
+        Self { themes }
+    }
+
+    /// The file of an icon meant to be `size` pixels at `scale`.
+    pub fn find(&self, icon: &str, size: u32, scale: u32) -> Option<PathBuf> {
+        self.themes
+            .iter()
+            .find_map(|theme| theme.find(icon, size, scale))
+    }
+}
+
+impl Theme {
+    fn read(bases: &[PathBuf], name: &str) -> Option<(Self, Vec<String>)> {
+        let roots: Vec<PathBuf> = bases
+            .iter()
+            .map(|base| base.join(name))
+            .filter(|root| root.is_dir())
+            .collect();
+        let index = roots
+            .iter()
+            .find_map(|root| std::fs::read_to_string(root.join("index.theme")).ok())?;
+        let (directories, inherits) = parse_index(&index);
+        Some((Self { roots, directories }, inherits))
+    }
+
+    fn find(&self, icon: &str, size: u32, scale: u32) -> Option<PathBuf> {
+        let exact = self
+            .directories
+            .iter()
+            .filter(|directory| directory.matches(size, scale))
+            .find_map(|directory| self.file(directory, icon));
+        exact.or_else(|| {
+            self.directories
+                .iter()
+                .filter_map(|directory| {
+                    let file = self.file(directory, icon)?;
+                    Some((directory.distance(size, scale), file))
+                })
+                .min_by_key(|(distance, _)| *distance)
+                .map(|(_, file)| file)
+        })
+    }
+
+    fn file(&self, directory: &Directory, icon: &str) -> Option<PathBuf> {
+        self.roots.iter().find_map(|root| {
+            EXTENSIONS
+                .iter()
+                .map(|extension| {
+                    root.join(&directory.path)
+                        .join(format!("{icon}.{extension}"))
+                })
+                .find(|file| file.is_file())
+        })
+    }
+}
+
+impl Directory {
+    fn matches(&self, size: u32, scale: u32) -> bool {
+        if self.scale != scale {
+            return false;
+        }
+        match self.kind {
+            Kind::Fixed => self.size == size,
+            Kind::Scalable => (self.min..=self.max).contains(&size),
+            Kind::Threshold => (self.size.saturating_sub(self.threshold)
+                ..=self.size + self.threshold)
+                .contains(&size),
+        }
+    }
+
+    fn distance(&self, size: u32, scale: u32) -> u32 {
+        let wanted = size * scale;
+        let (low, high) = match self.kind {
+            Kind::Fixed => (self.size, self.size),
+            Kind::Scalable => (self.min, self.max),
+            Kind::Threshold => (
+                self.size.saturating_sub(self.threshold),
+                self.size + self.threshold,
+            ),
+        };
+        if wanted < low * self.scale {
+            low * self.scale - wanted
+        } else {
+            wanted.saturating_sub(high * self.scale)
+        }
+    }
+}
+
+fn parse_index(text: &str) -> (Vec<Directory>, Vec<String>) {
+    let mut sections: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|line| line.strip_suffix(']'))
+        {
+            sections.push((name, Vec::new()));
+        } else if let Some((key, value)) = line.split_once('=')
+            && let Some((_, entries)) = sections.last_mut()
+        {
+            entries.push((key.trim(), value.trim()));
+        }
+    }
+    let entry = |section: &str, key: &str| {
+        sections
+            .iter()
+            .find(|(name, _)| *name == section)
+            .and_then(|(_, entries)| entries.iter().find(|(name, _)| *name == key))
+            .map(|&(_, value)| value)
+    };
+    let list = |key: &str| {
+        entry("Icon Theme", key)
+            .into_iter()
+            .flat_map(|value| value.split(','))
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+    };
+    let directories = list("Directories")
+        .chain(list("ScaledDirectories"))
+        .filter_map(|path| {
+            let number = |key: &str| entry(path, key).and_then(|value| value.parse().ok());
+            let size = number("Size")?;
+            Some(Directory {
+                path: path.to_owned(),
+                size,
+                scale: number("Scale").unwrap_or(1),
+                kind: match entry(path, "Type") {
+                    Some("Fixed") => Kind::Fixed,
+                    Some("Scalable") => Kind::Scalable,
+                    _ => Kind::Threshold,
+                },
+                min: number("MinSize").unwrap_or(size),
+                max: number("MaxSize").unwrap_or(size),
+                threshold: number("Threshold").unwrap_or(2),
+            })
+        })
+        .collect();
+    let inherits = list("Inherits").map(ToOwned::to_owned).collect();
+    (directories, inherits)
+}
+
+fn base_directories() -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| home.as_ref().map(|home| home.join(".local/share")));
+    let data_dirs = std::env::var("XDG_DATA_DIRS")
+        .ok()
+        .filter(|dirs| !dirs.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
+    home.map(|home| home.join(".icons"))
+        .into_iter()
+        .chain(data_home.map(|data| data.join("icons")))
+        .chain(
+            data_dirs
+                .split(':')
+                .map(Path::new)
+                .filter(|path| path.is_absolute())
+                .map(|path| path.join("icons")),
+        )
+        .chain(std::iter::once(PathBuf::from("/usr/share/pixmaps")))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INDEX: &str = "[Icon Theme]\n\
+        Name=Test\n\
+        Inherits=Parent, Other\n\
+        Directories=16x16/actions,scalable/actions,symbolic/ui\n\
+        \n\
+        [16x16/actions]\nSize=16\nType=Fixed\n\
+        [scalable/actions]\nSize=48\nType=Scalable\nMinSize=8\nMaxSize=512\n\
+        [symbolic/ui]\nSize=16\nScale=2\n";
+
+    #[test]
+    fn an_index_lists_its_directories_and_parents() {
+        let (directories, inherits) = parse_index(INDEX);
+        assert_eq!(inherits, ["Parent", "Other"]);
+        assert_eq!(directories.len(), 3);
+        assert_eq!(directories[0].kind, Kind::Fixed);
+        assert_eq!((directories[1].min, directories[1].max), (8, 512));
+        assert_eq!(
+            (
+                directories[2].kind,
+                directories[2].scale,
+                directories[2].threshold
+            ),
+            (Kind::Threshold, 2, 2)
+        );
+    }
+
+    #[test]
+    fn sizes_match_by_the_kind_of_directory() {
+        let (directories, _) = parse_index(INDEX);
+        assert!(directories[0].matches(16, 1) && !directories[0].matches(17, 1));
+        assert!(directories[1].matches(256, 1) && !directories[1].matches(16, 2));
+        assert!(directories[2].matches(18, 2) && !directories[2].matches(19, 2));
+        assert_eq!(directories[0].distance(24, 1), 8);
+        assert_eq!(directories[1].distance(4, 1), 4);
+    }
+
+    #[test]
+    fn an_icon_is_found_in_the_theme_before_its_parents() {
+        let base = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = base.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "Child/index.theme",
+            "[Icon Theme]\nInherits=Parent\nDirectories=a\n[a]\nSize=16\n",
+        );
+        write(
+            "Parent/index.theme",
+            "[Icon Theme]\nDirectories=b\n[b]\nSize=16\n",
+        );
+        write("Child/a/one.svg", "");
+        write("Parent/b/one.svg", "");
+        write("Parent/b/two.png", "");
+        let bases = [base.path().to_owned()];
+        let (child, _) = Theme::read(&bases, "Child").unwrap();
+        let (parent, _) = Theme::read(&bases, "Parent").unwrap();
+        let theme = IconTheme {
+            themes: vec![child, parent],
+        };
+        assert_eq!(
+            theme.find("one", 16, 1),
+            Some(base.path().join("Child/a/one.svg"))
+        );
+        assert_eq!(
+            theme.find("two", 16, 1),
+            Some(base.path().join("Parent/b/two.png"))
+        );
+        assert_eq!(theme.find("three", 16, 1), None);
+    }
+}

@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::utils::{Logical, Rectangle};
+use smithay::utils::{Logical, Point, Rectangle};
 
 const SHRINK: f64 = 0.1;
 const DOCKED: f64 = 0.2;
@@ -171,6 +171,15 @@ impl Motion {
     /// Ends somewhere else from now on, as far along as it was.
     pub fn retarget(&mut self, to: Pose) {
         self.to = Some(to);
+    }
+
+    /// Moves along with a window dragged by `by` on its way, which would
+    /// otherwise trail behind the pointer until it got there.
+    pub fn shift(&mut self, by: Point<f64, Logical>) {
+        self.from.frame.loc += by;
+        if let Some(to) = &mut self.to {
+            to.frame.loc += by;
+        }
     }
 
     /// Goes back the way it came from as far as it got, when it bends: a

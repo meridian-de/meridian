@@ -9,7 +9,7 @@ use support::{
     BACKGROUND, Decorations, RED, Session, Solid, assert_color, close_to, solid::Running,
 };
 
-const TITLEBAR: i32 = 46;
+const TITLEBAR: i32 = 40;
 
 fn light(color: [u8; 3]) -> bool {
     color.iter().all(|&channel| channel >= 230)
@@ -123,8 +123,8 @@ fn the_titlebar_shows_its_buttons_and_title() {
     let image = session.screenshot();
     let middle = TITLEBAR / 2;
     let bar = at(&image, &window, window.width / 2, 4);
-    // Slots are 34 wide from 6 in, 3 apart; glyphs sit in a 16 px box.
-    let (close, maximize, minimize) = (-(6 + 17), -(6 + 34 + 3 + 17), 6 + 17);
+    // Slots are 28 wide from 6 in, 4 apart; icons sit in a 16 px box.
+    let (close, maximize, minimize) = (-(6 + 14), -(6 + 28 + 4 + 14), 6 + 14);
     for center in [close, maximize, minimize] {
         let ring = at(&image, &window, center, middle - 10);
         assert!(
@@ -146,4 +146,31 @@ fn the_titlebar_shows_its_buttons_and_title() {
     let title =
         (-30..30).any(|dx| darker(at(&image, &window, window.width / 2 + dx, middle), ring));
     assert!(title, "no title across the middle of the bar");
+}
+
+fn icon_shape(session: &Session, theme: &str) -> Vec<bool> {
+    session.change_settings(|desktop| theme.clone_into(&mut desktop.look.icon_theme));
+    session.settle();
+    let window = session.windows()[0].clone();
+    let image = session.screenshot();
+    let (x, y) = (window.width - 6 - 14, TITLEBAR / 2);
+    let ring = at(&image, &window, x - 10, y);
+    (-8..8)
+        .flat_map(|dy| (-8..8).map(move |dx| (dx, dy)))
+        .map(|(dx, dy)| darker(at(&image, &window, x + dx, y + dy), ring))
+        .collect()
+}
+
+#[test]
+fn titlebar_buttons_take_their_icons_from_the_icon_theme() {
+    let session = Session::start();
+    let (_client, _window) = open(&session, Decorations::Server);
+    let adwaita = icon_shape(&session, "Adwaita");
+    let breeze = icon_shape(&session, "breeze");
+    let none = icon_shape(&session, "no-such-theme");
+    for shape in [&adwaita, &breeze, &none] {
+        assert!(shape.iter().filter(|&&dark| dark).count() > 10, "no icon");
+    }
+    assert_ne!(adwaita, breeze);
+    assert_ne!(adwaita, none, "the theme's icon is its own glyph");
 }

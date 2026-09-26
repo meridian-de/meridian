@@ -21,6 +21,9 @@ uniform float close;
 uniform float maximize;
 uniform float minimize;
 uniform float maximized;
+// For close, maximize and minimize: 1 where the icon theme has no icon for
+// the button, which then gets a glyph drawn here.
+uniform vec3 glyphs;
 
 //_COVERAGE_
 
@@ -64,22 +67,23 @@ float glyph(vec2 q, float kind) {
     return box(q, vec2(4.0, 10.0), vec2(12.0, 11.5));
 }
 
-vec4 button(vec4 under, vec2 p, float center, float kind) {
+vec4 button(vec4 under, vec2 p, float center, float kind, float glyphed) {
     if (center < 0.0)
         return under;
     vec2 middle = vec2(center, bar_size.y * 0.5);
-    vec4 ring = foreground * 0.1 * fill(length(p - middle) - 12.0);
-    vec4 drawn = foreground * fill(glyph(p - middle + 8.0, kind));
-    return over(drawn, over(ring, under));
+    vec4 ring = over(foreground * 0.1 * fill(length(p - middle) - 12.0), under);
+    if (glyphed < 0.5)
+        return ring;
+    return over(foreground * fill(glyph(p - middle + 8.0, kind)), ring);
 }
 
 void main() {
     vec2 p = v_coords * bar_size;
     vec4 color = background
         * coverage(p / pixel, bar_size / pixel, vec4(radius, radius, 0.0, 0.0) / pixel);
-    color = button(color, p, close, 0.0);
-    color = button(color, p, maximize, 1.0);
-    color = button(color, p, minimize, 2.0);
+    color = button(color, p, close, 0.0, glyphs.x);
+    color = button(color, p, maximize, 1.0, glyphs.y);
+    color = button(color, p, minimize, 2.0, glyphs.z);
     color = color * alpha;
 
 #if defined(DEBUG_FLAGS)

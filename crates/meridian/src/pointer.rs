@@ -377,8 +377,21 @@ impl State {
             grab.origin =
                 Point::from((start.x - share * f64::from(floating.size.w), start.y - down))
                     .to_i32_round();
+            // Where it would be with the pointer still at the start, as it
+            // shows filling the output, for its shrinking to follow the
+            // pointer from there.
+            self.move_to(grab.window, grab.origin);
         }
-        let moved = (location - start).to_i32_round();
-        self.move_to(grab.window, grab.origin + moved);
+        let to = grab.origin + (location - start).to_i32_round();
+        // A press that drags the window is no click, nor the first of two.
+        if to != grab.origin {
+            self.last_titlebar_click = None;
+        }
+        if let Some(window) = self.shell.window_mut(grab.window)
+            && let Some(motion) = &mut window.motion
+        {
+            motion.shift((to - window.location).to_f64());
+        }
+        self.move_to(grab.window, to);
     }
 }

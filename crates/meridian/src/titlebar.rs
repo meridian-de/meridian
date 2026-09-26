@@ -11,13 +11,13 @@ use smithay::{
 
 use crate::settings::{Look, WindowButton};
 
-pub const HEIGHT: i32 = 46;
+pub const HEIGHT: i32 = 40;
 
-// libadwaita's header bar: 6 px padding, 24 px round buttons in 34 px slots
-// with 3 px between them.
+// Lower than libadwaita's header bar: its 24 px round buttons, 8 px from the
+// edges and from each other, in 28 px slots 4 px apart.
 const PADDING: f64 = 6.0;
-const SLOT_WIDTH: f64 = 34.0;
-const SLOT_SPACING: f64 = 3.0;
+const SLOT_WIDTH: f64 = 28.0;
+const SLOT_SPACING: f64 = 4.0;
 const TITLE_MARGIN: f64 = 12.0;
 // Backdrop header bars dim what is on them rather than recolor it.
 const BACKDROP_CONTENT_ALPHA: f32 = 0.5;
@@ -100,7 +100,7 @@ struct Written {
 #[derive(Debug, Default)]
 pub struct Titlebar {
     pub commit: CommitCounter,
-    painted: Option<Paint>,
+    painted: Option<(Paint, String)>,
     title: Option<(Written, Title)>,
 }
 
@@ -161,8 +161,12 @@ impl Titlebar {
                 right_edge = right_edge.min(center - SLOT_WIDTH / 2.0);
             }
         }
-        if self.painted != Some(paint) {
-            self.painted = Some(paint);
+        if self
+            .painted
+            .as_ref()
+            .is_none_or(|(painted, theme)| *painted != paint || *theme != look.icon_theme)
+        {
+            self.painted = Some((paint, look.icon_theme.clone()));
             self.commit.increment();
         }
 
@@ -285,13 +289,13 @@ mod tests {
             ..Look::default()
         };
         let width = Titlebar::minimum_width(&look);
-        assert_eq!(width, 6 + 34 + 6 + 34 + 3 + 34 + 24);
+        assert_eq!(width, 6 + 28 + 6 + 28 + 4 + 28 + 24);
         assert_eq!(
-            Titlebar::button_at(&look, width, 6.0 + 17.0, 23.0),
+            Titlebar::button_at(&look, width, 6.0 + 14.0, 20.0),
             Some(WindowButton::Minimize)
         );
         assert_eq!(
-            Titlebar::button_at(&look, width, f64::from(width) - 6.0 - 17.0, 23.0),
+            Titlebar::button_at(&look, width, f64::from(width) - 6.0 - 14.0, 20.0),
             Some(WindowButton::Close)
         );
     }
@@ -299,6 +303,6 @@ mod tests {
     #[test]
     fn the_middle_of_the_bar_is_no_button() {
         let look = Look::default();
-        assert_eq!(Titlebar::button_at(&look, 400, 200.0, 23.0), None);
+        assert_eq!(Titlebar::button_at(&look, 400, 200.0, 20.0), None);
     }
 }

@@ -5,9 +5,9 @@ use meridian::{
     settings::{ButtonLayout, WindowButton},
 };
 
-use support::{BLUE, Session, Solid, assert_color, frame, solid::Running};
+use support::{BACKGROUND, BLUE, Session, Solid, assert_color, close_to, frame, solid::Running};
 
-const TITLEBAR: i32 = 46;
+const TITLEBAR: i32 = 40;
 
 fn open(session: &Session, solid: Solid) -> (Running, WindowInfo) {
     let (client, window) = session.open_window(solid);
@@ -148,6 +148,19 @@ fn a_double_click_on_the_titlebar_maximizes_and_restores() {
 }
 
 #[test]
+fn a_drag_is_not_the_first_click_of_a_double_click() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, width, height) = frame(&window);
+    session.drag((x + 100, y + 20), (x + 150, y + 60));
+    session.click(x + 150, y + 60);
+    session.settle();
+    let dragged = session.window(window.id);
+    assert!(!dragged.maximized);
+    assert_eq!(frame(&dragged), (x + 50, y + 40, width, height));
+}
+
+#[test]
 fn dragging_a_maximized_window_brings_it_back_under_the_pointer() {
     let session = Session::start();
     let (_client, window) = open(&session, red("solid"));
@@ -227,8 +240,29 @@ fn super_and_the_middle_button_resize_when_the_right_one_is_left_to_windows() {
     );
 }
 
+#[test]
+fn a_maximized_window_dragged_off_shrinks_under_the_pointer() {
+    let session = Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.25;
+    });
+    let (_client, window) = open(&session, red("solid"));
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    session.drag((480, 20), (480, 300));
+    // Still shrinking, it hangs from the pointer 20 pixels into its
+    // titlebar, as it will at rest: nothing of it shows well above.
+    let image = session.screenshot();
+    assert!(
+        close_to(image.pixel(480, 230), BACKGROUND),
+        "{:02x?} above the window",
+        image.pixel(480, 230)
+    );
+    assert!(!close_to(image.pixel(480, 290), BACKGROUND));
+}
+
 fn button_slot(window: &WindowInfo, slot: i32) -> (i32, i32) {
-    (window.x + 6 + 17 + slot * 37, window.y + TITLEBAR / 2)
+    (window.x + 6 + 14 + slot * 32, window.y + TITLEBAR / 2)
 }
 
 fn with_buttons_on_the_left() -> (Session, Running, WindowInfo) {

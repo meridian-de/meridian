@@ -98,6 +98,8 @@ pub struct ElementIds {
     pub shadow: [SliceIds; 2],
     pub dim: Id,
     pub titlebar: Id,
+    /// The icons of the close, maximize and minimize buttons.
+    pub buttons: [Id; 3],
 }
 
 impl Default for ElementIds {
@@ -106,6 +108,7 @@ impl Default for ElementIds {
             shadow: std::array::from_fn(|_| std::array::from_fn(|_| Id::new())),
             dim: Id::new(),
             titlebar: Id::new(),
+            buttons: std::array::from_fn(|_| Id::new()),
         }
     }
 }

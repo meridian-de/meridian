@@ -152,7 +152,10 @@ impl Store {
         meridian_keys.push(CUSTOM_SHORTCUTS);
         Self {
             wm: open(WM, &["button-layout", "titlebar-font"]),
-            interface: open(INTERFACE, &["color-scheme", "enable-animations"]),
+            interface: open(
+                INTERFACE,
+                &["color-scheme", "enable-animations", "icon-theme"],
+            ),
             background: open(
                 BACKGROUND,
                 &[
@@ -231,6 +234,7 @@ impl Store {
         }
         if let Some(interface) = &self.interface {
             look.dark = interface.string("color-scheme") == "prefer-dark";
+            look.icon_theme = interface.string("icon-theme").into();
             desktop.animations.enabled = interface.boolean("enable-animations");
         }
         if let Some(background) = &self.background {

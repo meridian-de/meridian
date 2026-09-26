@@ -40,7 +40,7 @@ use self::{
     lamp::{LampElement, LampShader},
     rounded::{Radii, RoundedRect, RoundedSurface, Shaders},
     shadow::Shadows,
-    titlebar::{TitlebarShader, TitlebarShape},
+    titlebar::{ButtonIcon, ICON_SIZE, TitlebarShader, TitlebarShape},
     wallpaper::WallpaperShaders,
 };
 use crate::{
@@ -71,6 +71,7 @@ smithay::backend::renderer::element::render_elements! {
     Texture = TextureRenderElement<GlesTexture>,
     Shape = RoundedRect,
     Titlebar = TitlebarShape,
+    Icon = ButtonIcon,
     Solid = SolidColorRenderElement,
     Glass = GlassElement,
     Lamp = LampElement,
@@ -755,6 +756,48 @@ impl Painter<'_> {
                 self.elements.push(OutputElement::Buffer(element));
             }
         }
+        let maximize = if paint.maximized {
+            "window-restore-symbolic"
+        } else {
+            "window-maximize-symbolic"
+        };
+        let buttons = [
+            (paint.close, "window-close-symbolic"),
+            (paint.maximize, maximize),
+            (paint.minimize, "window-minimize-symbolic"),
+        ];
+        let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
+        let mut glyphs = [false; 3];
+        for (((center, name), id), glyph) in buttons
+            .into_iter()
+            .zip(&window.ids.buttons)
+            .zip(&mut glyphs)
+        {
+            let Some(center) = center else {
+                continue;
+            };
+            let Some(texture) =
+                self.assets
+                    .titlebar
+                    .icon(self.renderer, &self.look.icon_theme, name, pixels)
+            else {
+                *glyph = true;
+                continue;
+            };
+            let middle = Point::<f64, Logical>::from((f64::from(center), bar.h / 2.0));
+            let corner = middle - Point::from((ICON_SIZE / 2.0, ICON_SIZE / 2.0));
+            let at = area.loc - self.place.origin.to_f64()
+                + Point::from((corner.x * stretch.0, corner.y * stretch.1));
+            self.elements.push(OutputElement::Icon(ButtonIcon::new(
+                id.clone(),
+                window.titlebar.commit,
+                &self.assets.titlebar,
+                texture,
+                Rectangle::new(at, (ICON_SIZE * stretch.0, ICON_SIZE * stretch.1).into()),
+                paint.foreground,
+                framing.pose.alpha,
+            )));
+        }
         self.elements
             .push(OutputElement::Titlebar(TitlebarShape::new(
                 window.ids.titlebar.clone(),
@@ -763,6 +806,7 @@ impl Painter<'_> {
                 Rectangle::new(area.loc - self.place.origin.to_f64(), area.size),
                 bar,
                 paint,
+                glyphs,
                 framing.pose.alpha,
             )));
     }

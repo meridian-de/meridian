@@ -816,7 +816,7 @@ impl Iconic {
     /// on the way: the top of what it shows as wide as ever while further
     /// down it has narrowed.
     pub fn seen_bent(&self, session: &Session, minimize: bool, color: [u8; 3]) -> bool {
-        const TITLEBAR: i32 = 46;
+        const TITLEBAR: i32 = 40;
         let window = &self.window;
         let (top, bottom) = (window.y + TITLEBAR + 10, window.y + window.height - 10);
         let switch = if minimize { Switch::On } else { Switch::Off };

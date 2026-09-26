@@ -32,9 +32,9 @@ impl Page {
 
 // Titlebar buttons of meridian's own decorations: their row, and where the
 // first sits from the window's edge, one slot after another.
-const TITLEBAR: i32 = 46;
-const FIRST_SLOT: i32 = 6 + 17;
-const SLOT_STEP: i32 = 34 + 3;
+const TITLEBAR: i32 = 40;
+const FIRST_SLOT: i32 = 6 + 14;
+const SLOT_STEP: i32 = 28 + 4;
 
 struct Settings {
     session: Session,

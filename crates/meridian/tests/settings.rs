@@ -19,7 +19,7 @@ use support::{
     wait_until,
 };
 
-const TITLEBAR: i32 = 46;
+const TITLEBAR: i32 = 40;
 const KEY_Y: u32 = 21;
 
 struct Keyfile {
@@ -100,7 +100,7 @@ fn the_titlebar_buttons_follow_the_setting() {
     let session = keyfile.session();
     let (_client, window) = session.open_window(Solid::new("solid", 0xFF0000).size(300, 200));
     // The second slot from the left: minimize.
-    let slot = (window.x + 6 + 17 + 37, window.y + TITLEBAR / 2);
+    let slot = (window.x + 6 + 14 + 32, window.y + TITLEBAR / 2);
     let before = session.screenshot().pixel(slot.0, slot.1);
 
     keyfile.write(&[(WM, &[("button-layout", "':close'")])]);
@@ -111,7 +111,7 @@ fn the_titlebar_buttons_follow_the_setting() {
     session.click(slot.0, slot.1);
     session.settle();
     assert!(!session.window(window.id).minimized);
-    session.click(window.x + window.width - 6 - 17, slot.1);
+    session.click(window.x + window.width - 6 - 14, slot.1);
     wait_until(|| gone(&session, window.id), "the close button closing");
 }
 

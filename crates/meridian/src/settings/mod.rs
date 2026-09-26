@@ -65,6 +65,8 @@ pub struct Look {
     pub buttons: ButtonLayout,
     /// A Pango font description.
     pub title_font: String,
+    /// Where the titlebar buttons' icons come from.
+    pub icon_theme: String,
 }
 
 impl Default for Look {
@@ -74,6 +76,7 @@ impl Default for Look {
             dark: false,
             buttons: ButtonLayout::default(),
             title_font: "Adwaita Sans Bold 11".to_owned(),
+            icon_theme: "Adwaita".to_owned(),
         }
     }
 }

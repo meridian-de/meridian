@@ -9,7 +9,7 @@ use meridian::{
 
 use support::{BACKGROUND, Decorations, Session, Solid};
 
-const TITLEBAR: i32 = 46;
+const TITLEBAR: i32 = 40;
 /// Short enough that each step starts before the last one's animation ends.
 const OVERLAP: Duration = Duration::from_millis(60);
 

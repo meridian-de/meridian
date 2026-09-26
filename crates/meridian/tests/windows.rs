@@ -10,7 +10,7 @@ fn a_new_window_is_focused_and_drawn() {
     let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
     assert!(window.focused);
     // The frame counts the titlebar above the client's own 200 rows.
-    assert_eq!((window.width, window.height), (300, 246));
+    assert_eq!((window.width, window.height), (300, 240));
     assert_color(&session.screenshot(), window.center(), RED);
 }
 

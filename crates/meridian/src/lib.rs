@@ -13,6 +13,7 @@ mod glass;
 mod grabs;
 mod handlers;
 mod hdr;
+mod icons;
 mod idle;
 mod input;
 mod instance;

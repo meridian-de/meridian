@@ -124,9 +124,9 @@ fn a_resized_window_comes_in_its_new_size() {
     // The resize counts the titlebar; the capture is of the client's part.
     capture
         .heard()
-        .wait_for("the new size", |heard| *heard == Captured::Size(400, 254));
+        .wait_for("the new size", |heard| *heard == Captured::Size(400, 260));
     let shot = capture.take();
-    assert_eq!((shot.width, shot.height), (400, 254));
+    assert_eq!((shot.width, shot.height), (400, 260));
     assert!(close_to(shot.image().pixel(390, 250), RED));
 }
 
