@@ -56,6 +56,8 @@ const BATTERY_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Devic
 const NM: &str = "/org/freedesktop/NetworkManager";
 const WIRED: &str = "/org/freedesktop/NetworkManager/Devices/1";
 const WIFI: &str = "/org/freedesktop/NetworkManager/Devices/2";
+const PORT: &str = "/org/freedesktop/NetworkManager/Devices/3";
+const PHONE: &str = "/org/freedesktop/NetworkManager/Devices/4";
 const HOME: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
 const CAFE: &str = "/org/freedesktop/NetworkManager/AccessPoint/2";
 const FAR: &str = "/org/freedesktop/NetworkManager/AccessPoint/3";
@@ -80,6 +82,10 @@ const DEVICE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManage
   <property name="State" type="u" access="read"/>
   <property name="Managed" type="b" access="read"/>
   <property name="ActiveConnection" type="o" access="read"/>
+  <property name="Udi" type="s" access="read"/>
+</interface></node>"#;
+const NM_BLUETOOTH_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device.Bluetooth">
+  <property name="Name" type="s" access="read"/>
 </interface></node>"#;
 const WIRELESS_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device.Wireless">
   <method name="RequestScan"><arg type="a{sv}" direction="in"/></method>
@@ -212,7 +218,7 @@ fn network_manager(session: &Session) -> Service {
             NM,
             MANAGER_XML,
             &[
-                ("Devices", paths(&[WIRED, WIFI])),
+                ("Devices", paths(&[PORT, WIRED, PHONE, WIFI])),
                 ("WirelessEnabled", true.to_variant()),
                 ("PrimaryConnectionType", "802-3-ethernet".to_variant()),
                 ("State", 70u32.to_variant()),
@@ -233,12 +239,41 @@ fn network_manager(session: &Session) -> Service {
                 ("State", 100u32.to_variant()),
                 ("Managed", true.to_variant()),
                 ("ActiveConnection", path(ACTIVE).to_variant()),
+                (
+                    "Udi",
+                    "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/net/usb0".to_variant(),
+                ),
             ],
             |_, properties| {
                 properties.set("State", 30u32.to_variant());
                 Ok(None)
             },
         )
+        .properties(
+            PORT,
+            DEVICE_XML,
+            &[
+                ("DeviceType", 1u32.to_variant()),
+                ("State", 20u32.to_variant()),
+                ("Managed", true.to_variant()),
+                ("ActiveConnection", path("/").to_variant()),
+                (
+                    "Udi",
+                    "/sys/devices/pci0000:00/0000:00:1f.6/net/enp0s31f6".to_variant(),
+                ),
+            ],
+        )
+        .properties(
+            PHONE,
+            DEVICE_XML,
+            &[
+                ("DeviceType", 5u32.to_variant()),
+                ("State", 30u32.to_variant()),
+                ("Managed", true.to_variant()),
+                ("ActiveConnection", path("/").to_variant()),
+            ],
+        )
+        .properties(PHONE, NM_BLUETOOTH_XML, &[("Name", "Pixel".to_variant())])
         .properties(
             WIFI,
             DEVICE_XML,
@@ -481,8 +516,8 @@ const MENU_COLOR: [u8; 3] = [0x36, 0x36, 0x3A];
 const ACCENT: [u8; 3] = [0x35, 0x84, 0xE4];
 const SCREENSHOT: (i32, i32) = (580, 74);
 const POWER: (i32, i32) = (913, 74);
-const WIFI_TOGGLE: (i32, i32) = (593, 135);
-const WIFI_PAGE: (i32, i32) = (650, 135);
+const NETWORK_TOGGLE: (i32, i32) = (593, 135);
+const NETWORK_PAGE: (i32, i32) = (650, 135);
 const BLUETOOTH_TOGGLE: (i32, i32) = (593, 207);
 const BLUETOOTH_PAGE: (i32, i32) = (650, 207);
 const COVER: (i32, i32) = (783, 133);
@@ -790,7 +825,7 @@ fn a_long_network_name_leaves_the_menu_its_width() {
     let center = Center::start();
     center.open_menu();
     let edges = center.card_edges();
-    center.click_and_settle(WIFI_PAGE);
+    center.click_and_settle(NETWORK_PAGE);
     assert_eq!(center.card_edges(), edges);
 }
 
@@ -816,26 +851,49 @@ fn dark_style_is_switched_on() {
 fn wired_is_disconnected_from_the_wifi_page() {
     let center = Center::start();
     center.open_menu();
-    center.click_and_settle(WIFI_PAGE);
-    center.click(choice(0));
+    center.click_and_settle(NETWORK_PAGE);
+    center.click(choice(1));
     assert_eq!(wait_called(center.network(), "Disconnect").path, WIRED);
 }
 
 #[test]
-fn wifi_is_switched_off() {
+fn the_tile_disconnects_the_wired_connection_in_use() {
     let center = Center::start();
     center.open_menu();
-    center.click(WIFI_TOGGLE);
+    center.click(NETWORK_TOGGLE);
+    assert_eq!(wait_called(center.network(), "Disconnect").path, WIRED);
+}
+
+#[test]
+fn wifi_is_switched_off_from_the_page_while_wired() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(NETWORK_PAGE);
+    center.click(choice(3));
     wait_set(center.network(), "WirelessEnabled", &false.to_variant());
+}
+
+#[test]
+fn a_phone_is_brought_up_over_bluetooth_from_the_page() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(NETWORK_PAGE);
+    center.click(choice(2));
+    let activate = wait_called(center.network(), "ActivateConnection");
+    let (_, device, _) = activate
+        .parameters
+        .get::<(ObjectPath, ObjectPath, ObjectPath)>()
+        .expect("a device to bring up");
+    assert_eq!(device.as_str(), PHONE);
 }
 
 #[test]
 fn the_page_switch_does_what_the_tile_does() {
     let center = Center::start();
     center.open_menu();
-    center.click_and_settle(WIFI_PAGE);
+    center.click_and_settle(NETWORK_PAGE);
     center.click(PAGE_SWITCH);
-    wait_set(center.network(), "WirelessEnabled", &false.to_variant());
+    assert_eq!(wait_called(center.network(), "Disconnect").path, WIRED);
 }
 
 #[test]
@@ -844,17 +902,17 @@ fn back_returns_to_the_card() {
     center.open_menu();
     center.click_and_settle(BLUETOOTH_PAGE);
     center.click_and_settle(BACK);
-    center.click(WIFI_TOGGLE);
-    wait_set(center.network(), "WirelessEnabled", &false.to_variant());
+    center.click(NETWORK_TOGGLE);
+    assert_eq!(wait_called(center.network(), "Disconnect").path, WIRED);
 }
 
 #[test]
 fn an_open_network_is_joined_from_the_list() {
     let center = Center::start();
     center.open_menu();
-    center.click_and_settle(WIFI_PAGE);
+    center.click_and_settle(NETWORK_PAGE);
     wait_called(center.network(), "RequestScan");
-    center.click(choice(2));
+    center.click(choice(5));
     let join = wait_called(center.network(), "AddAndActivateConnection");
     let (settings, _, point) = join
         .parameters
@@ -873,9 +931,9 @@ fn a_secured_network_asks_for_its_password() {
     let center = Center::start();
     let compositor = center.session.compositor();
     center.open_menu();
-    center.click_and_settle(WIFI_PAGE);
+    center.click_and_settle(NETWORK_PAGE);
     let before = compositor.windows().len();
-    center.click(choice(1));
+    center.click(choice(4));
     wait_until("the password to be asked", || {
         compositor.windows().len() > before
     });

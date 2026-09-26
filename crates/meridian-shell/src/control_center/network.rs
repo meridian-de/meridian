@@ -1,9 +1,11 @@
-//! Wired and Wi-Fi in the Control Center and the bar, from `NetworkManager`
-//! over D-Bus: one tile, for Wi-Fi when there is a Wi-Fi device and for the
-//! wired one otherwise, whose page has the wired connection and the
-//! networks in reach to join, and an icon for the connection in use. What
-//! `NetworkManager` says is read in the background, once for any number of
-//! changes close together.
+//! The network in the Control Center and the bar, from `NetworkManager`
+//! over D-Bus: one tile, for a link other than Wi-Fi (a cable, a phone's
+//! over USB or Bluetooth, a mobile modem) while it is the one in use or
+//! there is no Wi-Fi device, and for Wi-Fi otherwise, whose page has every
+//! such link, Wi-Fi switched on and off while the tile is for a link, and
+//! the networks in reach to join; and an icon for the connection in use.
+//! What `NetworkManager` says is read in the background, once for any
+//! number of changes close together.
 
 use std::{
     cell::RefCell,
@@ -22,6 +24,7 @@ const PATH: &str = "/org/freedesktop/NetworkManager";
 const MANAGER: &str = "org.freedesktop.NetworkManager";
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
+const BLUETOOTH: &str = "org.freedesktop.NetworkManager.Device.Bluetooth";
 const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
@@ -29,8 +32,13 @@ const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
 const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 const ETHERNET: u32 = 1;
 const WIFI: u32 = 2;
-const ACTIVATED: u32 = 100;
+const BLUETOOTH_DEVICE: u32 = 5;
+const MODEM: u32 = 8;
+const UNAVAILABLE: u32 = 20;
 const PREPARING: u32 = 40;
+const ACTIVATED: u32 = 100;
+const DEACTIVATING: u32 = 110;
+const WIRED_TYPES: [&str; 5] = ["802-3-ethernet", "bond", "bridge", "vlan", "pppoe"];
 const SETTLE_MSEC: u64 = 100;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -41,12 +49,74 @@ struct AccessPoint {
     secured: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Link {
+    path: String,
+    kind: LinkKind,
+    state: u32,
+    connection: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum LinkKind {
+    Ethernet,
+    UsbEthernet,
+    Bluetooth(String),
+    Mobile,
+}
+
+impl Link {
+    fn on(&self) -> bool {
+        self.state == ACTIVATED
+    }
+
+    fn title(&self) -> &str {
+        match &self.kind {
+            LinkKind::Ethernet => "Wired",
+            LinkKind::UsbEthernet => "USB Ethernet",
+            LinkKind::Bluetooth(name) => name,
+            LinkKind::Mobile => "Mobile Broadband",
+        }
+    }
+
+    fn icon(&self) -> &'static str {
+        match self.kind {
+            LinkKind::Ethernet | LinkKind::UsbEthernet => "network-wired-symbolic",
+            LinkKind::Bluetooth(_) => "bluetooth-active-symbolic",
+            LinkKind::Mobile => "network-cellular-connected-symbolic",
+        }
+    }
+
+    fn status(&self) -> &str {
+        match (self.state, &self.connection) {
+            (ACTIVATED, Some(connection)) => connection,
+            (ACTIVATED, None) => "Connected",
+            (PREPARING..ACTIVATED, _) => "Connecting",
+            (DEACTIVATING, _) => "Disconnecting",
+            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => "Cable Unplugged",
+            (..=UNAVAILABLE, _) => "Unavailable",
+            _ => "Disconnected",
+        }
+    }
+}
+
+fn rank(state: u32) -> u8 {
+    match state {
+        ACTIVATED => 3,
+        PREPARING..ACTIVATED => 2,
+        _ if state > UNAVAILABLE => 1,
+        _ => 0,
+    }
+}
+
+fn chosen(links: &[Link]) -> Option<&Link> {
+    links.iter().rev().max_by_key(|link| rank(link.state))
+}
+
 #[derive(Debug, Default)]
 struct Snapshot {
     running: bool,
-    wired_device: Option<String>,
-    wired_on: bool,
-    wired_state: String,
+    links: Vec<Link>,
     wifi_device: Option<String>,
     wifi_on: bool,
     primary: String,
@@ -86,10 +156,10 @@ impl Network {
         let weak = Rc::downgrade(&network);
         network.tile.connect_switched(move |on| {
             if let Some(network) = weak.upgrade() {
-                if network.snapshot.borrow().wifi_device.is_some() {
-                    network.set_wifi_on(on);
-                } else {
-                    network.set_wired_on(on);
+                let link = link_shown(&network.snapshot.borrow()).cloned();
+                match link {
+                    Some(link) => network.set_link_on(&link, on),
+                    None => network.set_wifi_on(on),
                 }
             }
         });
@@ -218,54 +288,59 @@ impl Network {
 
     fn show(self: &Rc<Self>, snapshot: Snapshot) {
         let wifi = snapshot.wifi_device.is_some();
-        let wired = snapshot.wired_device.is_some();
-        self.tile.widget.set_visible(wifi || wired);
-        self.tile.set_title(if wifi { "Wi-Fi" } else { "Wired" });
-        self.tile.set_active(if wifi {
-            snapshot.wifi_on
-        } else {
-            snapshot.wired_on
-        });
+        let link_shown = link_shown(&snapshot);
+        self.tile
+            .widget
+            .set_visible(wifi || !snapshot.links.is_empty());
+        self.tile.set_title(link_shown.map_or("Wi-Fi", Link::title));
+        self.tile
+            .set_active(link_shown.map_or(snapshot.wifi_on, Link::on));
         let active = snapshot
             .points
             .iter()
             .find(|point| point.path == snapshot.active_point);
-        let subtitle = if !wifi {
-            snapshot.wired_state.as_str()
-        } else if snapshot.primary == "802-3-ethernet" {
-            "Wired"
+        let subtitle = if let Some(link) = link_shown {
+            link.status()
         } else if !snapshot.wifi_on {
             "Off"
         } else {
             active.map_or("Not Connected", |point| point.ssid.as_str())
         };
         self.tile.subtitle.set_text(subtitle);
-        self.tile.icon.set_icon_name(Some(if !wifi {
-            "network-wired-symbolic"
-        } else if snapshot.wifi_on {
-            "network-wireless-symbolic"
-        } else {
-            "network-wireless-disabled-symbolic"
-        }));
+        self.tile
+            .icon
+            .set_icon_name(Some(if let Some(link) = link_shown {
+                link.icon()
+            } else if snapshot.wifi_on {
+                "network-wireless-symbolic"
+            } else {
+                "network-wireless-disabled-symbolic"
+            }));
 
         let page = &self.tile.page;
         page.clear_choices();
-        // The wired connection first, which a click connects or
-        // disconnects.
-        if wired {
-            let choice = page.add_choice(
-                Some("network-wired-symbolic"),
-                if snapshot.wired_on {
-                    &snapshot.wired_state
-                } else {
-                    "Wired"
-                },
-                snapshot.wired_on,
-            );
-            let (weak, on) = (Rc::downgrade(self), snapshot.wired_on);
+        // The links first, which a click connects or disconnects.
+        for link in &snapshot.links {
+            let label = if link.on() {
+                link.status()
+            } else {
+                link.title()
+            };
+            let choice = page.add_choice(Some(link.icon()), label, link.on());
+            let (weak, link) = (Rc::downgrade(self), link.clone());
             choice.connect_clicked(move |_| {
                 if let Some(network) = weak.upgrade() {
-                    network.set_wired_on(!on);
+                    network.set_link_on(&link, !link.on());
+                }
+            });
+        }
+        if link_shown.is_some() && wifi {
+            let choice =
+                page.add_choice(Some("network-wireless-symbolic"), "Wi-Fi", snapshot.wifi_on);
+            let (weak, on) = (Rc::downgrade(self), snapshot.wifi_on);
+            choice.connect_clicked(move |_| {
+                if let Some(network) = weak.upgrade() {
+                    network.set_wifi_on(!on);
                 }
             });
         }
@@ -285,17 +360,17 @@ impl Network {
             }
         }
 
-        let icon = if snapshot.primary == "802-3-ethernet" {
-            Some("network-wired-symbolic")
-        } else if let (true, Some(active)) = (snapshot.primary == "802-11-wireless", active) {
-            Some(signal_icon(active.strength))
-        } else if snapshot.wifi_on && wifi {
-            Some("network-wireless-offline-symbolic")
-        } else if wired {
-            Some("network-wired-disconnected-symbolic")
-        } else {
-            None
-        };
+        let icon = primary_icon(&snapshot.primary).or_else(|| {
+            if let (true, Some(active)) = (snapshot.primary == "802-11-wireless", active) {
+                Some(signal_icon(active.strength))
+            } else if snapshot.wifi_on && wifi {
+                Some("network-wireless-offline-symbolic")
+            } else if !snapshot.links.is_empty() {
+                Some("network-wired-disconnected-symbolic")
+            } else {
+                None
+            }
+        });
         if let Some(icon) = icon {
             self.indicator.set_icon_name(Some(icon));
         }
@@ -327,19 +402,16 @@ impl Network {
         });
     }
 
-    fn set_wired_on(&self, on: bool) {
-        let Some(device) = self.snapshot.borrow().wired_device.clone() else {
-            return;
-        };
+    fn set_link_on(&self, link: &Link, on: bool) {
         if on {
             self.call(
                 PATH,
                 MANAGER,
                 "ActivateConnection",
-                Some((object_path("/"), object_path(&device), object_path("/")).to_variant()),
+                Some((object_path("/"), object_path(&link.path), object_path("/")).to_variant()),
             );
         } else {
-            self.call(&device, DEVICE, "Disconnect", None);
+            self.call(&link.path, DEVICE, "Disconnect", None);
         }
     }
 
@@ -468,6 +540,22 @@ fn object_path(path: &str) -> ObjectPath {
     })
 }
 
+fn link_shown(snapshot: &Snapshot) -> Option<&Link> {
+    let link = chosen(&snapshot.links)?;
+    let in_use = link.on() && snapshot.primary != "802-11-wireless";
+    (in_use || snapshot.wifi_device.is_none()).then_some(link)
+}
+
+fn primary_icon(primary: &str) -> Option<&'static str> {
+    match primary {
+        wired if WIRED_TYPES.contains(&wired) => Some("network-wired-symbolic"),
+        "bluetooth" => Some("bluetooth-active-symbolic"),
+        "gsm" | "cdma" => Some("network-cellular-connected-symbolic"),
+        "vpn" | "wireguard" => Some("network-vpn-symbolic"),
+        _ => None,
+    }
+}
+
 fn signal_icon(strength: u8) -> &'static str {
     match strength {
         81.. => "network-wireless-signal-excellent-symbolic",
@@ -517,49 +605,75 @@ fn paths_of(properties: &Properties, key: &str) -> Vec<String> {
 async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
     let manager = properties(connection, PATH, MANAGER).await;
     let mut snapshot = Snapshot {
-        wired_state: "Disconnected".to_owned(),
         wifi_on: get(&manager, "WirelessEnabled").unwrap_or(false),
         primary: get(&manager, "PrimaryConnectionType").unwrap_or_default(),
         ..Snapshot::default()
     };
-    let mut points = Vec::new();
+    // Of more than one Wi-Fi device, the one in use, else one that can be.
+    let mut wifi: Option<(String, u32)> = None;
     for path in paths_of(&manager, "Devices") {
         let device = properties(connection, &path, DEVICE).await;
-        let kind: u32 = get(&device, "DeviceType").unwrap_or(0);
-        let state: u32 = get(&device, "State").unwrap_or(0);
-        if kind == ETHERNET
-            && snapshot.wired_device.is_none()
-            && get(&device, "Managed").unwrap_or(false)
-        {
-            snapshot.wired_on = state == ACTIVATED;
-            if state == ACTIVATED {
-                let active =
-                    properties(connection, &path_of(&device, "ActiveConnection"), ACTIVE).await;
-                snapshot.wired_state = get(&active, "Id").unwrap_or_default();
-            } else if state >= PREPARING {
-                "Connecting".clone_into(&mut snapshot.wired_state);
-            }
-            snapshot.wired_device = Some(path);
-        } else if kind == WIFI && snapshot.wifi_device.is_none() {
-            let wireless = properties(connection, &path, WIRELESS).await;
-            snapshot.active_point = path_of(&wireless, "ActiveAccessPoint");
-            for point_path in paths_of(&wireless, "AccessPoints") {
-                let point = properties(connection, &point_path, ACCESS_POINT).await;
-                let Some(ssid) = get::<Vec<u8>>(&point, "Ssid") else {
-                    continue;
-                };
-                let flag = |key: &str| get::<u32>(&point, key).unwrap_or(0);
-                points.push(AccessPoint {
-                    path: point_path,
-                    ssid: String::from_utf8_lossy(&ssid).into_owned(),
-                    strength: get(&point, "Strength").unwrap_or(0),
-                    secured: flag("Flags") & 1 != 0
-                        || flag("WpaFlags") != 0
-                        || flag("RsnFlags") != 0,
-                });
-            }
-            snapshot.wifi_device = Some(path);
+        if !get(&device, "Managed").unwrap_or(false) {
+            continue;
         }
+        let state: u32 = get(&device, "State").unwrap_or(0);
+        let kind = match get::<u32>(&device, "DeviceType").unwrap_or(0) {
+            WIFI => {
+                if wifi
+                    .as_ref()
+                    .is_none_or(|&(_, best)| rank(state) > rank(best))
+                {
+                    wifi = Some((path, state));
+                }
+                continue;
+            }
+            ETHERNET if get::<String>(&device, "Udi").is_some_and(|udi| udi.contains("/usb")) => {
+                LinkKind::UsbEthernet
+            }
+            ETHERNET => LinkKind::Ethernet,
+            BLUETOOTH_DEVICE => {
+                let bluetooth = properties(connection, &path, BLUETOOTH).await;
+                LinkKind::Bluetooth(
+                    get::<String>(&bluetooth, "Name")
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| "Bluetooth Tethering".to_owned()),
+                )
+            }
+            MODEM => LinkKind::Mobile,
+            _ => continue,
+        };
+        let connection = if state == ACTIVATED {
+            let active =
+                properties(connection, &path_of(&device, "ActiveConnection"), ACTIVE).await;
+            get(&active, "Id")
+        } else {
+            None
+        };
+        snapshot.links.push(Link {
+            path,
+            kind,
+            state,
+            connection,
+        });
+    }
+    let mut points = Vec::new();
+    if let Some((path, _)) = wifi {
+        let wireless = properties(connection, &path, WIRELESS).await;
+        snapshot.active_point = path_of(&wireless, "ActiveAccessPoint");
+        for point_path in paths_of(&wireless, "AccessPoints") {
+            let point = properties(connection, &point_path, ACCESS_POINT).await;
+            let Some(ssid) = get::<Vec<u8>>(&point, "Ssid") else {
+                continue;
+            };
+            let flag = |key: &str| get::<u32>(&point, key).unwrap_or(0);
+            points.push(AccessPoint {
+                path: point_path,
+                ssid: String::from_utf8_lossy(&ssid).into_owned(),
+                strength: get(&point, "Strength").unwrap_or(0),
+                secured: flag("Flags") & 1 != 0 || flag("WpaFlags") != 0 || flag("RsnFlags") != 0,
+            });
+        }
+        snapshot.wifi_device = Some(path);
     }
     points.sort_by(|a, b| {
         let active = |point: &AccessPoint| point.path == snapshot.active_point;
@@ -612,4 +726,103 @@ async fn saved_connection(connection: &gio::DBusConnection, ssid: &str) -> Optio
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(path: &str, kind: LinkKind, state: u32) -> Link {
+        Link {
+            path: path.to_owned(),
+            kind,
+            state,
+            connection: (state == ACTIVATED).then(|| format!("{path} connection")),
+        }
+    }
+
+    #[test]
+    fn a_phone_on_usb_is_shown_past_a_port_with_no_cable() {
+        let links = [
+            link("port", LinkKind::Ethernet, UNAVAILABLE),
+            link("phone", LinkKind::UsbEthernet, ACTIVATED),
+        ];
+        assert_eq!(chosen(&links).map(|link| link.path.as_str()), Some("phone"));
+        let snapshot = Snapshot {
+            links: links.into(),
+            wifi_device: Some("wifi".to_owned()),
+            primary: "802-3-ethernet".to_owned(),
+            ..Snapshot::default()
+        };
+        let shown = link_shown(&snapshot).expect("a link for the tile");
+        assert_eq!(
+            (shown.title(), shown.status()),
+            ("USB Ethernet", "phone connection")
+        );
+    }
+
+    #[test]
+    fn a_link_coming_up_goes_before_one_that_only_could() {
+        let links = [
+            link("first", LinkKind::Ethernet, 30),
+            link("second", LinkKind::Mobile, 70),
+        ];
+        assert_eq!(
+            chosen(&links).map(|link| link.path.as_str()),
+            Some("second")
+        );
+        let links = [
+            link("first", LinkKind::Ethernet, 30),
+            link("second", LinkKind::Ethernet, 30),
+        ];
+        assert_eq!(chosen(&links).map(|link| link.path.as_str()), Some("first"));
+    }
+
+    #[test]
+    fn wifi_keeps_the_tile_while_it_is_what_is_used() {
+        let snapshot = Snapshot {
+            links: vec![link(
+                "phone",
+                LinkKind::Bluetooth("Phone".to_owned()),
+                ACTIVATED,
+            )],
+            wifi_device: Some("wifi".to_owned()),
+            primary: "802-11-wireless".to_owned(),
+            ..Snapshot::default()
+        };
+        assert!(link_shown(&snapshot).is_none());
+        let snapshot = Snapshot {
+            primary: "bluetooth".to_owned(),
+            ..snapshot
+        };
+        assert_eq!(link_shown(&snapshot).map(Link::title), Some("Phone"));
+    }
+
+    #[test]
+    fn the_icon_follows_what_the_connection_in_use_goes_over() {
+        assert_eq!(primary_icon("bridge"), Some("network-wired-symbolic"));
+        assert_eq!(primary_icon("bluetooth"), Some("bluetooth-active-symbolic"));
+        assert_eq!(
+            primary_icon("gsm"),
+            Some("network-cellular-connected-symbolic")
+        );
+        assert_eq!(primary_icon("wireguard"), Some("network-vpn-symbolic"));
+        assert_eq!(primary_icon("802-11-wireless"), None);
+    }
+
+    #[test]
+    fn a_port_with_no_cable_says_so() {
+        assert_eq!(
+            link("port", LinkKind::Ethernet, UNAVAILABLE).status(),
+            "Cable Unplugged"
+        );
+        assert_eq!(
+            link("modem", LinkKind::Mobile, UNAVAILABLE).status(),
+            "Unavailable"
+        );
+        assert_eq!(
+            link("port", LinkKind::Ethernet, 30).status(),
+            "Disconnected"
+        );
+    }
 }
