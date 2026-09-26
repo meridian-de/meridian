@@ -71,6 +71,9 @@ pub enum Decorations {
     Server,
     /// Draws no frame and asks for none.
     Client,
+    /// Draws its own frame and negotiates client-side decorations through
+    /// xdg-decoration, such as a browser placing tabs in its titlebar.
+    ClientAsked,
     /// Draws no frame, and leaves its corners clear the way a toolkit
     /// rounding them does.
     Rounded,
@@ -579,15 +582,16 @@ impl Client {
             dialog.set_modal();
             dialog
         });
-        let decoration = self
-            .decorations
-            .as_ref()
-            .filter(|_| self.options.decorations == Decorations::Server)
-            .map(|manager| {
-                let decoration = manager.get_toplevel_decoration(&toplevel, handle, ());
-                decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
-                decoration
-            });
+        let decoration = self.decorations.as_ref().and_then(|manager| {
+            let mode = match self.options.decorations {
+                Decorations::Server => zxdg_toplevel_decoration_v1::Mode::ServerSide,
+                Decorations::ClientAsked => zxdg_toplevel_decoration_v1::Mode::ClientSide,
+                Decorations::Client | Decorations::Rounded => return None,
+            };
+            let decoration = manager.get_toplevel_decoration(&toplevel, handle, ());
+            decoration.set_mode(mode);
+            Some(decoration)
+        });
         if let (Some(space), Some(colors)) = (self.options.color_space, &self.colors)
             && !child
         {

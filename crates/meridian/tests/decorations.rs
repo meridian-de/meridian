@@ -115,6 +115,14 @@ fn a_client_side_window_is_drawn_as_it_is() {
 }
 
 #[test]
+fn a_client_asking_for_its_own_frame_gets_no_titlebar() {
+    let session = Session::start();
+    let (_client, window) = open(&session, Decorations::ClientAsked);
+    assert_eq!((window.width, window.height), (300, 200));
+    assert!(close_to(at(&session.screenshot(), &window, 150, 4), RED));
+}
+
+#[test]
 fn a_rounded_client_side_window_keeps_its_clear_corners() {
     let session = Session::start();
     let (_client, window) = open(&session, Decorations::Rounded);

@@ -395,31 +395,36 @@ impl XdgShellHandler for State {
     fn parent_changed(&mut self, _surface: ToplevelSurface) {}
 }
 
+// Meridian draws the frame of a client that asks about it unless the
+// client asks to draw its own, as one with its tabs in the titlebar does.
 impl XdgDecorationHandler for State {
-    // Meridian draws every frame it is asked about: a client asking for its
-    // own is answered with server-side all the same.
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        self.decorate(&toplevel, DecorationMode::ServerSide);
+    }
+
+    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
+        self.decorate(&toplevel, mode);
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        self.decorate(&toplevel, DecorationMode::ServerSide);
+    }
+}
+
+impl State {
+    fn decorate(&mut self, toplevel: &ToplevelSurface, mode: DecorationMode) {
         if let Some(window) = self
             .shell
             .windows
             .iter_mut()
-            .find(|window| window.toplevel() == &toplevel)
+            .find(|window| window.toplevel() == toplevel)
         {
-            window.decorated = true;
+            window.decorated = mode == DecorationMode::ServerSide;
         }
-        toplevel
-            .with_pending_state(|state| state.decoration_mode = Some(DecorationMode::ServerSide));
+        toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
         if toplevel.is_initial_configure_sent() {
             toplevel.send_pending_configure();
         }
-    }
-
-    fn request_mode(&mut self, toplevel: ToplevelSurface, _mode: DecorationMode) {
-        self.new_decoration(toplevel);
-    }
-
-    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
-        self.new_decoration(toplevel);
     }
 }
 
