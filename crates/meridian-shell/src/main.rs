@@ -6,7 +6,9 @@ mod docks;
 mod glass;
 mod launcher;
 mod motion;
+mod panel;
 mod protocols;
+mod session;
 mod slide;
 mod wayland;
 
@@ -15,7 +17,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use crate::{apps::Apps, docks::Docks, glass::Glass, wayland::Wayland};
+use crate::{apps::Apps, docks::Docks, glass::Glass, panel::Panel, wayland::Wayland};
 
 const LOG_DOMAIN: &str = "meridian-shell";
 
@@ -46,11 +48,16 @@ fn follow_style() -> Option<gio::Settings> {
     Some(interface)
 }
 
+struct Started {
+    _docks: Rc<Docks>,
+    _panel: Rc<Panel>,
+}
+
 fn main() -> glib::ExitCode {
     let application = adw::Application::builder()
         .application_id("org.meridian.Shell")
         .build();
-    let started: Rc<std::cell::RefCell<Option<Rc<Docks>>>> = Rc::default();
+    let started: Rc<std::cell::RefCell<Option<Started>>> = Rc::default();
     application.connect_activate(move |application| {
         if started.borrow().is_some() {
             return;
@@ -74,7 +81,10 @@ fn main() -> glib::ExitCode {
             apps: Apps::new(),
             _style: style,
         });
-        started.replace(Some(Docks::new(&shell, application)));
+        started.replace(Some(Started {
+            _docks: Docks::new(&shell, application),
+            _panel: Panel::new(&shell, application),
+        }));
     });
     application.run()
 }

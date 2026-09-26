@@ -31,6 +31,7 @@ const SETTINGS: &[(&str, &str, &str)] = &[
 ];
 
 const WAYLAND_DISPLAY: &str = "wayland-0";
+const CONTROL_SOCKET: &str = "meridian.sock";
 
 /// A session of a test's own: meridian, a session bus and, when asked for,
 /// a system bus, with directories and settings of its own for the programs
@@ -120,6 +121,7 @@ impl SessionBuilder {
                 file: root.join("config/glib-2.0/settings/keyfile"),
                 schemas: root.join("schemas"),
             },
+            control_socket: Some(root.join("runtime").join(CONTROL_SOCKET)),
             environment,
             ..Config::default()
         }));
@@ -262,6 +264,13 @@ fn environment(
         ("LANG", "C.UTF-8".to_owned()),
         ("XDG_RUNTIME_DIR", path("runtime")),
         ("WAYLAND_DISPLAY", WAYLAND_DISPLAY.to_owned()),
+        (
+            "MERIDIAN_SOCKET",
+            root.join("runtime")
+                .join(CONTROL_SOCKET)
+                .display()
+                .to_string(),
+        ),
         ("XDG_CONFIG_HOME", path("config")),
         ("XDG_CACHE_HOME", path("cache")),
         ("XDG_STATE_HOME", path("state")),

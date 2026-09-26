@@ -187,8 +187,8 @@ pub enum Input {
     TouchUp,
 }
 
-/// A window of one color that keeps the input that reaches it, and keeps
-/// the session from going idle when asked.
+/// A window of one color that keeps the input that reaches it, keeps the
+/// session from going idle when asked, and closes when asked to.
 pub struct Window {
     input: Arc<Mutex<Vec<Input>>>,
     canvas: Arc<Mutex<Canvas>>,
@@ -256,8 +256,8 @@ impl Window {
             pointer: None,
             touch: None,
             _wm_base: wm_base,
-            _xdg_surface: xdg_surface,
-            _toplevel: toplevel.clone(),
+            xdg_surface,
+            toplevel: toplevel.clone(),
             _decoration: decoration,
         };
         let running = Running::spawn(connection, stream, queue, client);
@@ -376,8 +376,8 @@ struct WindowClient {
     pointer: Option<WlPointer>,
     touch: Option<WlTouch>,
     _wm_base: XdgWmBase,
-    _xdg_surface: XdgSurface,
-    _toplevel: XdgToplevel,
+    xdg_surface: XdgSurface,
+    toplevel: XdgToplevel,
     _decoration: Option<ZxdgToplevelDecorationV1>,
 }
 
@@ -427,12 +427,22 @@ impl Dispatch<XdgToplevel, ()> for WindowClient {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let xdg_toplevel::Event::Configure { width, height, .. } = event {
-            client.canvas.lock().expect("the canvas").size = if width > 0 && height > 0 {
-                (width, height)
-            } else {
-                WINDOW_SIZE
-            };
+        match event {
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                client.canvas.lock().expect("the canvas").size = if width > 0 && height > 0 {
+                    (width, height)
+                } else {
+                    WINDOW_SIZE
+                };
+            }
+            // Asked to close, it does, as an app with nothing to save would.
+            xdg_toplevel::Event::Close => {
+                client.toplevel.destroy();
+                client.xdg_surface.destroy();
+                client.surface.attach(None, 0, 0);
+                client.surface.commit();
+            }
+            _ => {}
         }
     }
 }

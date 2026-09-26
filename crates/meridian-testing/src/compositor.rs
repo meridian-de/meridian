@@ -45,6 +45,11 @@ impl Compositor {
         }
     }
 
+    /// Whether it stopped, as it does when told to quit.
+    pub fn stopped(&self) -> bool {
+        matches!(self.instance.request(Request::Windows), Response::Error(_))
+    }
+
     pub fn windows(&self) -> Vec<WindowInfo> {
         match self.request(Request::Windows) {
             Response::Windows(windows) => windows,
@@ -124,6 +129,19 @@ impl Compositor {
         match self.request(Request::Workspaces(None)) {
             Response::Workspaces { count, .. } => count,
             other => panic!("workspaces: {other:?}"),
+        }
+    }
+
+    /// Shows the workspace of `number`, counted from 1.
+    pub fn show_workspace(&self, number: usize) {
+        self.request(Request::Workspaces(Some(number)));
+    }
+
+    /// Whether the overview is open.
+    pub fn overview_shown(&self) -> bool {
+        match self.request(Request::Overview(None)) {
+            Response::Overview { active, .. } => active,
+            other => panic!("overview: {other:?}"),
         }
     }
 

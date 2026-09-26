@@ -13,7 +13,7 @@ use smithay::reexports::calloop::{
 
 use crate::{
     Config,
-    control::{self, Reply, Request, Response, Subscriber},
+    control::{self, ControlSocket, Reply, Request, Response, Subscriber},
     settings::Desktop,
     state::State,
 };
@@ -26,7 +26,8 @@ enum Message {
 }
 
 /// Meridian running on a thread of its own, with no Wayland socket: clients
-/// connect through [`Instance::connect`]. Stops when dropped.
+/// connect through [`Instance::connect`]. It listens for commands on its
+/// control socket when the config names one. Stops when dropped.
 pub struct Instance {
     sender: channel::Sender<Message>,
     thread: Option<JoinHandle<anyhow::Result<()>>>,
@@ -42,7 +43,13 @@ impl Instance {
             .spawn(move || {
                 let setup = || -> anyhow::Result<_> {
                     let mut event_loop = EventLoop::try_new().context("creating the event loop")?;
-                    let state = State::new(&config, &mut event_loop, false)?;
+                    let mut state = State::new(&config, &mut event_loop, false)?;
+                    if let Some(path) = &config.control_socket {
+                        state.control = Some(
+                            ControlSocket::listen(path, &event_loop.handle())
+                                .with_context(|| format!("listening on {}", path.display()))?,
+                        );
+                    }
                     let (sender, receiver) = channel::channel();
                     event_loop
                         .handle()

@@ -22,14 +22,15 @@ impl ControlSocket {
         let _ = std::fs::remove_file(path);
         let listener = UnixListener::bind(path)?;
         listener.set_nonblocking(true)?;
-        let connections = handle.clone();
         handle
             .insert_source(
                 Generic::new(listener, Interest::READ, Mode::Level),
-                move |_, listener, _| {
+                // Uses the state's loop handle instead of owning one: a handle
+                // held by a source of its loop would keep the loop alive.
+                |_, listener, state: &mut State| {
                     loop {
                         match listener.accept() {
-                            Ok((stream, _)) => accept(stream, &connections),
+                            Ok((stream, _)) => accept(stream, &state.loop_handle),
                             Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                             Err(error) => return Err(error),
                         }

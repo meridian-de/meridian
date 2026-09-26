@@ -1,0 +1,103 @@
+window.panel {
+    background-color: black;
+    color: white;
+}
+window.panel.scheme {
+    background-color: alpha(var(--window-bg-color), 0.88);
+    color: var(--window-fg-color);
+    box-shadow: inset 0 -1px alpha(var(--window-fg-color), 0.08);
+}
+window.panel.floating {
+    background-color: transparent;
+    color: var(--window-fg-color);
+}
+.panel-bar {
+    min-height: 32px;
+    padding: 0 4px;
+}
+window.panel.floating .panel-bar {
+    padding: 4px 6px;
+}
+window.panel.floating .panel-island {
+    padding: 0 3px;
+    background-color: alpha(var(--window-bg-color), 0.92);
+    border-radius: 99px;
+    box-shadow: 0 1px 3px alpha(black, 0.25), inset 0 0 0 1px alpha(var(--window-fg-color), 0.06);
+}
+window.panel.scheme.glass,
+window.panel.floating .panel-island.glass {
+    background-color: alpha(var(--window-bg-color), 0.4);
+}
+window.panel.floating .panel-island.glass {
+    box-shadow: 0 2px 8px alpha(black, 0.2), inset 0 1px alpha(white, 0.25),
+        inset 0 0 0 1px alpha(var(--window-fg-color), 0.08);
+}
+.panel-bar {
+    font-weight: bold;
+    font-feature-settings: "tnum";
+}
+.panel-bar menubutton > button,
+.panel-bar .workspaces {
+    min-height: 0;
+    min-width: 0;
+    padding: 2px 12px;
+    margin: 4px 1px;
+    border-radius: 99px;
+    color: inherit;
+    background: none;
+    box-shadow: none;
+    transition: background-color 150ms ease;
+}
+.panel-bar menubutton > button:hover,
+.panel-bar .workspaces:hover {
+    background-color: alpha(currentColor, 0.17);
+}
+.panel-bar menubutton > button:active,
+.panel-bar menubutton > button:checked {
+    background-color: alpha(currentColor, 0.28);
+}
+.panel-bar menubutton > button:checked:hover {
+    background-color: alpha(currentColor, 0.32);
+}
+.panel-app > button image {
+    -gtk-icon-size: 16px;
+}
+.workspaces > button.workspace {
+    min-height: 0;
+    min-width: 0;
+    padding: 0 2px;
+    background: none;
+    box-shadow: none;
+    transition: padding 250ms cubic-bezier(0.2, 0, 0, 1);
+}
+.workspace-dot {
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 99px;
+    background-color: alpha(currentColor, 0.5);
+    transition: min-width 250ms cubic-bezier(0.2, 0, 0, 1), min-height 250ms cubic-bezier(0.2, 0, 0, 1),
+        background-color 250ms ease;
+}
+button.workspace:hover .workspace-dot {
+    background-color: alpha(currentColor, 0.7);
+}
+button.workspace.active .workspace-dot {
+    min-width: 26px;
+    min-height: 8px;
+    background-color: currentColor;
+}
+.workspaces.few button.workspace.active .workspace-dot {
+    min-width: 29px;
+}
+.workspaces.many button.workspace.active .workspace-dot {
+    min-width: 22px;
+}
+button.workspace.entering,
+button.workspace.leaving {
+    padding: 0;
+}
+button.workspace.entering .workspace-dot,
+button.workspace.leaving .workspace-dot {
+    min-width: 0;
+    min-height: 0;
+}

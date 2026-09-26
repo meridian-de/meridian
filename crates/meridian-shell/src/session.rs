@@ -1,0 +1,101 @@
+//! What the session is asked of: logind to lock, suspend, restart or power
+//! off, and meridian, over its control socket, to open the overview or end
+//! the session. All of it away from the shell's main loop.
+
+use std::{io::Write, os::unix::net::UnixStream};
+
+const LOGIND: &str = "org.freedesktop.login1";
+const LOGIND_PATH: &str = "/org/freedesktop/login1";
+const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+
+/// A command on meridian's control socket, without waiting for the reply.
+pub fn tell_meridian(command: &str) {
+    let Some(socket) = std::env::var_os("MERIDIAN_SOCKET") else {
+        glib::g_warning!(
+            crate::LOG_DOMAIN,
+            "MERIDIAN_SOCKET is not set, so meridian cannot be told to {command}"
+        );
+        return;
+    };
+    let command = command.to_owned();
+    glib::spawn_future_local(async move {
+        let line = format!("{command}\n");
+        let sent = gio::spawn_blocking(move || {
+            UnixStream::connect(&socket).and_then(|mut stream| stream.write_all(line.as_bytes()))
+        })
+        .await;
+        if let Ok(Err(error)) = sent {
+            glib::g_warning!(
+                crate::LOG_DOMAIN,
+                "could not tell meridian to {command}: {error}"
+            );
+        }
+    });
+}
+
+/// Asks logind, which checks with polkit, to suspend, reboot or power off.
+pub fn call_logind(method: &'static str) {
+    glib::spawn_future_local(async move {
+        if let Err(error) = logind(method).await {
+            glib::g_warning!(crate::LOG_DOMAIN, "{method} failed: {error}");
+        }
+    });
+}
+
+async fn logind(method: &str) -> Result<(), glib::Error> {
+    let bus = gio::bus_get_future(gio::BusType::System).await?;
+    bus.call_future(
+        Some(LOGIND),
+        LOGIND_PATH,
+        LOGIND_MANAGER,
+        method,
+        Some(&(true,).into()),
+        None,
+        gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+        -1,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Asks logind to lock the session the shell is in, which meridian-lock
+/// waits to be told.
+pub fn lock() {
+    glib::spawn_future_local(async {
+        if let Err(error) = lock_session().await {
+            glib::g_warning!(crate::LOG_DOMAIN, "the session was not locked: {error}");
+        }
+    });
+}
+
+async fn lock_session() -> Result<(), glib::Error> {
+    let bus = gio::bus_get_future(gio::BusType::System).await?;
+    // "auto" is the caller's own session.
+    let reply = bus
+        .call_future(
+            Some(LOGIND),
+            LOGIND_PATH,
+            LOGIND_MANAGER,
+            "GetSession",
+            Some(&("auto",).into()),
+            Some(glib::VariantTy::new("(o)").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+        )
+        .await?;
+    let (session,) = reply
+        .get::<(glib::variant::ObjectPath,)>()
+        .expect("an object path, as asked");
+    bus.call_future(
+        Some(LOGIND),
+        session.as_str(),
+        "org.freedesktop.login1.Session",
+        "Lock",
+        None,
+        None,
+        gio::DBusCallFlags::NONE,
+        -1,
+    )
+    .await?;
+    Ok(())
+}
