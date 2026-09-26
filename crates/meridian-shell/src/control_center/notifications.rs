@@ -2,12 +2,15 @@
 //! notification shows as a banner at the top right, under the bar, for a
 //! few seconds, or until it is clicked when it is critical, and stays in
 //! the list at the bottom of the Control Center until it is dismissed
-//! there. Do Not Disturb, org.gnome.desktop.notifications show-banners off,
-//! keeps all but critical ones out of the banners.
+//! there, kept for when the shell starts again. Do Not Disturb,
+//! org.gnome.desktop.notifications show-banners off, keeps all but critical
+//! ones out of the banners.
 
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    fs,
+    path::PathBuf,
     rc::Rc,
     time::Duration,
 };
@@ -80,6 +83,14 @@ impl Notification {
     fn offers(&self, action: &str) -> bool {
         self.actions.iter().any(|(key, _)| key == action)
     }
+}
+
+type Kept = (u32, String, String, String, String, Vec<u8>, i64);
+
+fn kept_path() -> PathBuf {
+    glib::user_state_dir()
+        .join("meridian")
+        .join("notifications")
 }
 
 struct Shown {
@@ -196,6 +207,7 @@ impl Notifications {
                 }
             }
         });
+        notifications.restore();
         notifications.serve();
         notifications
     }
@@ -374,6 +386,7 @@ impl Notifications {
             self.last_id.set(notification.id);
             self.notifications.borrow_mut().push(notification.clone());
         }
+        self.keep();
         let quiet = self
             .settings
             .as_ref()
@@ -383,6 +396,85 @@ impl Notifications {
         }
         self.show_list();
         Some(notification.id)
+    }
+
+    fn keep(&self) {
+        let kept: Vec<Kept> = self
+            .notifications
+            .borrow()
+            .iter()
+            .filter(|notification| !notification.transient)
+            .map(|notification| {
+                (
+                    notification.id,
+                    notification.app.clone(),
+                    notification.summary.clone(),
+                    notification.body.clone(),
+                    notification.icon.clone(),
+                    notification
+                        .image
+                        .as_ref()
+                        .map(|image| image.save_to_png_bytes().to_vec())
+                        .unwrap_or_default(),
+                    notification.time,
+                )
+            })
+            .collect();
+        let path = kept_path();
+        let written = path
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .map_err(|error| error.to_string())
+            .and_then(|()| {
+                glib::file_set_contents(&path, &kept.to_variant().data_as_bytes())
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = written {
+            glib::g_warning!(
+                crate::LOG_DOMAIN,
+                "the notifications were not kept in {}: {error}",
+                path.display()
+            );
+        }
+    }
+
+    fn restore(self: &Rc<Self>) {
+        let Ok(data) = fs::read(kept_path()) else {
+            return;
+        };
+        let Some(kept) = glib::Variant::from_bytes::<Vec<Kept>>(&glib::Bytes::from_owned(data))
+            .get::<Vec<Kept>>()
+        else {
+            return;
+        };
+        let restored: Vec<Notification> = kept
+            .into_iter()
+            .map(|(id, app, summary, body, icon, image, time)| Notification {
+                id,
+                app,
+                summary,
+                body,
+                icon,
+                image: (!image.is_empty())
+                    .then(|| gdk::Texture::from_bytes(&glib::Bytes::from_owned(image)).ok())
+                    .flatten(),
+                actions: Vec::new(),
+                critical: false,
+                transient: false,
+                resident: false,
+                timeout: 0,
+                time,
+            })
+            .collect();
+        self.last_id.set(
+            restored
+                .iter()
+                .map(|notification| notification.id)
+                .max()
+                .unwrap_or(0),
+        );
+        self.notifications.replace(restored);
+        self.show_list();
     }
 
     fn find(&self, id: u32) -> Option<Notification> {
@@ -404,6 +496,7 @@ impl Notifications {
             return;
         }
         self.drop_banner(id);
+        self.keep();
         self.show_list();
         self.emit("NotificationClosed", &(id, reason as u32).to_variant());
     }

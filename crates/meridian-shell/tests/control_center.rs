@@ -1321,6 +1321,41 @@ fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
 }
 
 #[test]
+fn notifications_are_listed_again_once_the_shell_starts_again() {
+    let session = Session::builder().system_bus().size(960, 1000).start();
+    let compositor = session.compositor();
+    let bus = session.session_bus();
+    let connection = bus.connect();
+    let served = || bus.has_owner(&connection, "org.freedesktop.Notifications");
+    let card_bottom = || {
+        let image = compositor.screenshot();
+        (0..1000)
+            .rev()
+            .find(|&y| close_to(image.pixel(760, y), MENU_COLOR, 8))
+    };
+    let open_card = || {
+        wait_until("the bar", || compositor.outputs()[0].usable.y > 0);
+        compositor.click(930, 16);
+        wait_until("the card", || card_bottom().is_some());
+        compositor.settle();
+        card_bottom().expect("a card")
+    };
+    let shell = session.client(session.command(SHELL));
+    wait_until("the notifications served", served);
+    let empty = open_card();
+    drop(Notifier::send(&session, false));
+    drop(shell);
+    wait_until("the shell gone", || !served());
+    let _shell = session.client(session.command(SHELL));
+    wait_until("the notifications served again", served);
+    let listed = open_card();
+    assert!(
+        listed > empty + 100,
+        "the card ends at {listed}, as at {empty}"
+    );
+}
+
+#[test]
 fn the_card_ends_right_under_the_notifications() {
     // The card's padding.
     listed(1, |_, bottom, list_bottom| {

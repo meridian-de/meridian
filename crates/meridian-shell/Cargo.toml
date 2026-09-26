@@ -12,7 +12,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 gdk-wayland = { package = "gdk4-wayland", version = "0.11.5", features = ["wayland_crate"] }
 gio = "0.22.10"
 gio-unix = "0.22.8"
-glib = "0.22.10"
+glib = { version = "0.22.10", features = ["v2_72"] }
 glib-unix = "0.22.8"
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_22"] }
 gtk4-layer-shell = "0.8.1"
