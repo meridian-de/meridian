@@ -19,6 +19,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use crate::{
     glass::{Corners, Glass},
     motion::{self, settings_if_installed},
+    slide::Slide,
 };
 
 const PATH: &str = "/org/freedesktop/Notifications";
@@ -45,6 +46,9 @@ const STYLE: &str = include_str!("notifications.css");
 
 const BANNER_MSEC: u32 = 5000;
 const MOST_BANNERS: usize = 3;
+const BANNER_SHIFT: f64 = 8.0;
+const BANNER_IN_MSEC: u32 = 200;
+const BANNER_OUT_MSEC: u32 = 150;
 const ICON_SIZE: i32 = 32;
 const LIST_HEIGHT: i32 = 320;
 
@@ -558,8 +562,10 @@ impl Notifications {
 
     fn show_banner(self: &Rc<Self>, notification: &Notification) {
         let shown = self.card(notification, true);
-        self.banners.prepend(&shown.card);
+        let slide = Slide::new(&shown.card);
+        self.banners.prepend(&slide);
         self.glass.make(&shown.card, Corners::Radius(24), 4);
+        move_banner(&slide, true, || {});
         self.shown_banners.borrow_mut().insert(0, shown);
         // The oldest give way.
         loop {
@@ -598,7 +604,7 @@ impl Notifications {
         self.timeouts.borrow_mut().insert(notification.id, timeout);
     }
 
-    fn drop_banner(&self, id: u32) {
+    fn drop_banner(self: &Rc<Self>, id: u32) {
         if let Some(timeout) = self.timeouts.borrow_mut().remove(&id) {
             timeout.remove();
         }
@@ -609,10 +615,18 @@ impl Notifications {
             dropped
         };
         for shown in dropped {
-            self.glass.unmake(&shown.card);
-            self.banners.remove(&shown.card);
+            let Some(slide) = shown.card.parent().and_downcast::<Slide>() else {
+                continue;
+            };
+            let (weak, card) = (Rc::downgrade(self), shown.card);
+            move_banner(&slide.clone(), false, move || {
+                if let Some(notifications) = weak.upgrade() {
+                    notifications.glass.unmake(&card);
+                    notifications.banners.remove(&slide);
+                    notifications.show_banner_window();
+                }
+            });
         }
-        self.show_banner_window();
     }
 
     /// Keeps the banners out of sight while the list is, which they would
@@ -623,12 +637,33 @@ impl Notifications {
     }
 
     fn show_banner_window(&self) {
-        if !self.banners_hidden.get() && !self.shown_banners.borrow().is_empty() {
+        if !self.banners_hidden.get() && self.banners.first_child().is_some() {
             self.window.present();
         } else {
             self.window.set_visible(false);
         }
     }
+}
+
+fn move_banner(slide: &Slide, showing: bool, done: impl Fn() + 'static) {
+    let target = adw::CallbackAnimationTarget::new(glib::clone!(
+        #[weak]
+        slide,
+        move |shown| {
+            slide.set_offset(0.0, BANNER_SHIFT * (shown - 1.0));
+            slide.set_opacity(shown);
+        }
+    ));
+    let (to, msec, easing) = if showing {
+        (1.0, BANNER_IN_MSEC, adw::Easing::EaseOutCubic)
+    } else {
+        (0.0, BANNER_OUT_MSEC, adw::Easing::EaseInCubic)
+    };
+    let from = if showing { 0.0 } else { slide.opacity() };
+    let animation = adw::TimedAnimation::new(slide, from, to, motion::at_speed(msec), target);
+    animation.set_easing(easing);
+    animation.connect_done(move |_| done());
+    animation.play();
 }
 
 impl Drop for Notifications {

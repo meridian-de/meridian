@@ -1232,6 +1232,32 @@ fn a_click_on_the_banner_does_what_it_offers() {
 }
 
 #[test]
+fn a_banner_fades_out_as_it_goes() {
+    let center =
+        Center::start_with(&[("org/gnome/desktop/interface", "enable-animations", "true")]);
+    let notifier = Notifier::send(&center.session, false);
+    wait_until("a banner", || center.banner_shown());
+    // Past its way in.
+    thread::sleep(Duration::from_millis(400));
+    let backdrop = center.screenshot().pixel(BANNER.0, 500);
+    center.click(BANNER_CLICK);
+    let far = |pixel: [u8; 3], from: [u8; 3]| {
+        pixel
+            .iter()
+            .zip(from)
+            .any(|(&channel, from)| channel.abs_diff(from) > 16)
+    };
+    let mut between = false;
+    wait_until("the banner to go", || {
+        let pixel = center.screenshot().pixel(BANNER.0, BANNER.1);
+        between |= far(pixel, [0x36, 0x36, 0x3A]) && far(pixel, backdrop);
+        !far(pixel, backdrop)
+    });
+    assert!(between, "the banner went at once");
+    notifier.wait_heard(DISMISSED);
+}
+
+#[test]
 fn an_action_button() {
     let center = Center::start();
     let notifier = Notifier::send(&center.session, false);
