@@ -109,10 +109,22 @@ pub enum KeyAction {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PointerAction {
-    MoveTo { x: f64, y: f64 },
+    MoveTo {
+        x: f64,
+        y: f64,
+    },
+    /// As a mouse moves it: kept within the outputs, pushing on where it
+    /// cannot go.
+    MoveBy {
+        dx: f64,
+        dy: f64,
+    },
     Press(u32),
     Release(u32),
-    Scroll { dx: f64, dy: f64 },
+    Scroll {
+        dx: f64,
+        dy: f64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

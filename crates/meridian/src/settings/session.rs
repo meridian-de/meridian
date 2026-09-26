@@ -195,7 +195,10 @@ impl Store {
             workspaces: open(WORKSPACES, &["dynamic"]),
             workspace_count: open(WM, &["num-workspaces"]),
             dock: open(DOCK, &["live-previews"]),
-            behaviour: open(BEHAVIOUR, &["resize-with-right-button", "edge-tiling"]),
+            behaviour: open(
+                BEHAVIOUR,
+                &["resize-with-right-button", "edge-tiling", "hot-corner"],
+            ),
         }
     }
 
@@ -295,6 +298,7 @@ impl Store {
             desktop.behaviour.resize_with_right_button =
                 behaviour.boolean("resize-with-right-button");
             desktop.behaviour.edge_tiling = behaviour.boolean("edge-tiling");
+            desktop.behaviour.hot_corner = behaviour.boolean("hot-corner");
         }
         if let Some(workspaces) = &self.workspaces
             && !workspaces.boolean("dynamic")

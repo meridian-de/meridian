@@ -11,13 +11,18 @@ pub fn page() -> gtk::Widget {
             for (key, row) in [
                 ("resize-with-right-button", "resize_with_right_button"),
                 ("edge-tiling", "edge_tiling"),
+                ("hot-corner", "hot_corner"),
             ] {
                 behaviour
                     .bind(key, &object::<adw::SwitchRow>(&builder, row), "active")
                     .build();
             }
         }
-        None => object::<gtk::Widget>(&builder, "windows_group").set_visible(false),
+        None => {
+            for group in ["windows_group", "overview_group"] {
+                object::<gtk::Widget>(&builder, group).set_visible(false);
+            }
+        }
     }
     object(&builder, "page")
 }

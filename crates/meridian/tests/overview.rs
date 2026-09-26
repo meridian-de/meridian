@@ -2,7 +2,7 @@ mod support;
 
 use meridian::{
     WindowId,
-    control::{KeyAction, Place, Request, Response, Switch, WindowInfo},
+    control::{KeyAction, Place, PointerAction, Request, Response, Switch, WindowInfo},
 };
 
 use support::{Session, Solid, close_to, solid::Running, wait_until};
@@ -348,4 +348,49 @@ fn windows_are_drawn_where_they_were_once_it_closes() {
     overview.shown(Some(Switch::Off));
     overview.session.settle();
     assert_eq!(before, overview.session.screenshot());
+}
+
+fn push(session: &Session, dx: f64, dy: f64) {
+    session.request(Request::Pointer(PointerAction::MoveBy { dx, dy }));
+}
+
+#[test]
+fn pushing_into_the_top_left_corner_opens_it_and_closes_it() {
+    let overview = Overview::start(false);
+    let session = &overview.session;
+    session.request(Request::Pointer(PointerAction::MoveTo { x: 5.0, y: 5.0 }));
+    push(session, -10.0, -10.0);
+    push(session, -20.0, -20.0);
+    assert!(!overview.active(), "open before pushing far enough");
+    push(session, -10.0, -10.0);
+    assert!(overview.active());
+    // Pushed on, it stays open until the pointer leaves and comes back.
+    push(session, -40.0, -40.0);
+    assert!(overview.active());
+    push(session, 40.0, 40.0);
+    push(session, -40.0, -40.0);
+    push(session, -40.0, -40.0);
+    assert!(!overview.active());
+}
+
+#[test]
+fn pushing_slowly_into_the_corner_does_nothing() {
+    let overview = Overview::start(false);
+    let session = &overview.session;
+    session.request(Request::Pointer(PointerAction::MoveTo { x: 0.0, y: 0.0 }));
+    push(session, -20.0, -20.0);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    push(session, -20.0, -20.0);
+    assert!(!overview.active());
+}
+
+#[test]
+fn the_corner_is_left_to_a_fullscreen_window() {
+    let overview = Overview::start(false);
+    let session = &overview.session;
+    session.fullscreen(overview.window("blue").id, Switch::On);
+    session.settle();
+    session.request(Request::Pointer(PointerAction::MoveTo { x: 0.0, y: 0.0 }));
+    push(session, -50.0, -50.0);
+    assert!(!overview.active());
 }

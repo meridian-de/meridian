@@ -40,6 +40,9 @@ pub struct Behaviour {
     /// A window dropped against an output's side covers half of it, a
     /// quarter at its corners, all of it at its top.
     pub edge_tiling: bool,
+    /// Pushing the pointer into an output's top left corner opens the
+    /// overview, and closes it.
+    pub hot_corner: bool,
 }
 
 impl Default for Behaviour {
@@ -47,6 +50,7 @@ impl Default for Behaviour {
         Self {
             resize_with_right_button: true,
             edge_tiling: true,
+            hot_corner: true,
         }
     }
 }

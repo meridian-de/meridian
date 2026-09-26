@@ -432,6 +432,7 @@ impl State {
         let time = InputTime::now();
         match action {
             PointerAction::MoveTo { x, y } => self.pointer_moved((x, y).into(), time),
+            PointerAction::MoveBy { dx, dy } => self.pointer_moved_by((dx, dy).into(), time),
             PointerAction::Press(button) => self.pointer_button(button, ButtonState::Pressed, time),
             PointerAction::Release(button) => {
                 self.pointer_button(button, ButtonState::Released, time);

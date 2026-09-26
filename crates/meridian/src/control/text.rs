@@ -202,6 +202,12 @@ fn pointer(arguments: &[&str]) -> Result<Line, String> {
             };
             vec![PointerAction::MoveTo { x, y }]
         }
+        ["move-by", dx, dy] => {
+            let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
+                return Err("pointer move-by needs dx and dy".to_owned());
+            };
+            vec![PointerAction::MoveBy { dx, dy }]
+        }
         ["scroll", dx, dy] => {
             let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
                 return Err("pointer scroll needs dx and dy".to_owned());
@@ -228,7 +234,7 @@ fn pointer(arguments: &[&str]) -> Result<Line, String> {
         }
         ["button"] => return Err("pointer button needs a button name".to_owned()),
         [other, ..] => return Err(format!("unknown pointer request {other}")),
-        [] => return Err("pointer needs move, button or scroll".to_owned()),
+        [] => return Err("pointer needs move, move-by, button or scroll".to_owned()),
     };
     Ok(Line {
         requests: requests.into_iter().map(Request::Pointer).collect(),
@@ -359,6 +365,21 @@ mod tests {
         assert_eq!(
             parse(&split("move-to-workspace 4")).unwrap_err(),
             "move-to-workspace needs a workspace number"
+        );
+    }
+
+    #[test]
+    fn the_pointer_moves_to_a_point_or_by_an_amount() {
+        assert_eq!(
+            requests("pointer move-by -3 4.5"),
+            [Request::Pointer(PointerAction::MoveBy {
+                dx: -3.0,
+                dy: 4.5
+            })]
+        );
+        assert_eq!(
+            requests("pointer move 3 4"),
+            [Request::Pointer(PointerAction::MoveTo { x: 3.0, y: 4.0 })]
         );
     }
 

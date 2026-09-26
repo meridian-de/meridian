@@ -863,6 +863,13 @@ mod behaviour {
         settings.click(SWITCH_X, 207);
         settings.wait_value(BEHAVIOUR, "edge-tiling", "false");
     }
+
+    #[test]
+    fn no_hot_corner() {
+        let settings = settings();
+        settings.click(SWITCH_X, 334);
+        settings.wait_value(BEHAVIOUR, "hot-corner", "false");
+    }
 }
 
 #[test]

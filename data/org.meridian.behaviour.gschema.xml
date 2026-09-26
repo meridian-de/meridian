@@ -11,5 +11,10 @@
       <summary>Tile windows dropped at the screen's edges</summary>
       <description>A window dragged against the left or right edge of a display covers that half of it, against a corner that quarter, and against the top all of it.</description>
     </key>
+    <key name="hot-corner" type="b">
+      <default>true</default>
+      <summary>Open the overview from the top left corner</summary>
+      <description>Pushing the pointer on into the top left corner of a display opens the overview, and closes it; not while a window is fullscreen there.</description>
+    </key>
   </schema>
 </schemalist>

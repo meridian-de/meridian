@@ -33,6 +33,29 @@ const CORNER: i32 = 24;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// How far a window filling its output is dragged before it lets go.
 const UNFILL_DISTANCE: f64 = 8.0;
+const CORNER_PRESSURE: f64 = 60.0;
+const CORNER_TIME: Duration = Duration::from_secs(1);
+/// How far the pointer goes from the corner before pushing counts again.
+const CORNER_REARM: f64 = 16.0;
+
+/// The top left corner of the outputs, pushed into.
+#[derive(Debug)]
+pub struct HotCorner {
+    pressure: f64,
+    since: Option<Instant>,
+    /// Not yet pushed through since the pointer came.
+    armed: bool,
+}
+
+impl Default for HotCorner {
+    fn default() -> Self {
+        Self {
+            pressure: 0.0,
+            since: None,
+            armed: true,
+        }
+    }
+}
 
 impl State {
     pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
@@ -55,7 +78,52 @@ impl State {
                 .y
                 .clamp(bounds.loc.y, bounds.loc.y + bounds.size.h - 1.0),
         ));
+        self.push_corner(kept, moved - kept);
         self.pointer_moved(kept, time);
+    }
+
+    fn push_corner(&mut self, at: Point<f64, Logical>, past: Point<f64, Logical>) {
+        let Some(output) = self
+            .shell
+            .outputs
+            .iter()
+            .find(|output| output_area(output).to_f64().contains(at))
+            .cloned()
+        else {
+            return;
+        };
+        let corner = output_area(&output).loc.to_f64();
+        let hot = &mut self.hot_corner;
+        if (at.x - corner.x).max(at.y - corner.y) > CORNER_REARM {
+            *hot = HotCorner::default();
+            return;
+        }
+        let pushed = (-past.x).max(0.0) + (-past.y).max(0.0);
+        let cornered = at.x < corner.x + 1.0 && at.y < corner.y + 1.0;
+        if !hot.armed || !cornered || pushed == 0.0 || !self.shell.desktop.behaviour.hot_corner {
+            return;
+        }
+        let now = Instant::now();
+        if hot
+            .since
+            .is_none_or(|since| now.duration_since(since) > CORNER_TIME)
+        {
+            hot.since = Some(now);
+            hot.pressure = 0.0;
+        }
+        hot.pressure += pushed;
+        if hot.pressure < CORNER_PRESSURE {
+            return;
+        }
+        hot.armed = false;
+        let filled = self.shell.windows.iter().any(|window| {
+            window.fullscreen()
+                && window.filling.as_ref() == Some(&output)
+                && self.shell.shows(window)
+        });
+        if !self.locked() && !filled {
+            self.toggle_overview();
+        }
     }
 
     pub(crate) fn repoint(&mut self, time: InputTime) {

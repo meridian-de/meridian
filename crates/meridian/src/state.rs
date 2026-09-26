@@ -77,6 +77,7 @@ use crate::{
     lock::Locked,
     outputs::{Head, management::OutputManagement, power::PowerManagement},
     overview::Overview,
+    pointer::HotCorner,
     render::snapshot::Snapshot,
     security::unsandboxed,
     session::ShellActions,
@@ -105,6 +106,7 @@ pub struct State {
     pub pressed_button: Option<(WindowId, WindowButton)>,
     /// The titlebar last clicked, and when, for telling a double click.
     pub last_titlebar_click: Option<(WindowId, Instant)>,
+    pub hot_corner: HotCorner,
     pub socket_name: Option<OsString>,
     /// Set for everything Meridian runs.
     pub environment: Vec<(OsString, OsString)>,
@@ -414,6 +416,7 @@ impl State {
             shell: Shell::new(config.desktop.clone()),
             pressed_button: None,
             last_titlebar_click: None,
+            hot_corner: HotCorner::default(),
             socket_name,
             environment: config.environment.clone(),
             taken_keys: HashSet::new(),
