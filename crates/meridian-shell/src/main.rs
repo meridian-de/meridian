@@ -6,6 +6,7 @@ mod dock;
 mod docks;
 mod glass;
 mod launcher;
+mod menu;
 mod motion;
 mod panel;
 mod protocols;
@@ -76,6 +77,7 @@ fn main() -> glib::ExitCode {
         };
         std::mem::forget(application.hold());
         let style = follow_style();
+        menu::load_style();
         let shell = Rc::new(Shell {
             glass: Glass::new(&wayland),
             wayland,

@@ -201,6 +201,19 @@ impl Dock {
             *on_plate.last().expect("a plate"),
         )
     }
+
+    fn card_width(&self) -> i32 {
+        let image = self.screenshot();
+        let on_card: Vec<i32> = (self.usable().y..self.usable_bottom() - 10)
+            .flat_map(|y| (0..self.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| close_to(image.pixel(x, y), CARD, 8))
+            .map(|(x, _)| x)
+            .collect();
+        on_card
+            .iter()
+            .max()
+            .map_or(0, |right| right - on_card.iter().min().unwrap_or(right))
+    }
 }
 
 fn launched(session: &Session, app: &str) -> PathBuf {
@@ -434,6 +447,19 @@ fn apps_that_are_not_pinned_join_the_dock_while_they_have_windows() {
     wait_until("the dock to shrink back once it closed", || {
         dock.icon_of(alpha.id) == pinned
     });
+}
+
+#[test]
+fn a_long_window_title_is_cut_short_in_the_menu() {
+    let dock = Dock::start();
+    let (_window, window) =
+        dock.open("A window whose title goes on and on, much further than a menu is wide");
+    let (x, y) = centre(dock.resting_icon(window.id));
+    dock.session.compositor().right_click(x, y);
+    wait_until("the menu to open", || dock.card_width() > 0);
+    dock.settle();
+    let width = dock.card_width();
+    assert!(width < 360, "the menu is {width} wide");
 }
 
 #[test]
@@ -711,15 +737,26 @@ fn a_click_on_a_folder_shows_the_newest_first_and_opens_it() {
     let (x, y) = stack.icon();
     dock.click((x, y));
     dock.settle();
-    let image = dock.screenshot();
     // The grid is a card over the icon: its top left, then its first file.
-    let top = (0..dock.height)
-        .find(|&row| close_to(image.pixel(x, row), CARD, 8))
-        .expect("the grid's card");
-    let mut left = x;
-    while close_to(image.pixel(left - 1, top + 8), CARD, 8) {
-        left -= 1;
-    }
+    let corner = || {
+        let image = dock.screenshot();
+        let top = (0..dock.height).find(|&row| close_to(image.pixel(x, row), CARD, 8))?;
+        let mut left = x;
+        // Below the card's rounded corner.
+        while close_to(image.pixel(left - 1, top + 36), CARD, 8) {
+            left -= 1;
+        }
+        Some((left, top))
+    };
+    // The icons grow under the pointer, and the card moves along with its
+    // icon until they are done.
+    let mut seen = vec![corner()];
+    wait_until("the card to come to rest", || {
+        pause(200);
+        seen.push(corner());
+        seen[seen.len() - 1].is_some() && seen[seen.len() - 1] == seen[seen.len() - 2]
+    });
+    let (left, top) = seen[seen.len() - 1].expect("the grid's card");
     dock.click((left + 12 + 41, top + 69));
     dock.wait_launched("viewer");
 }

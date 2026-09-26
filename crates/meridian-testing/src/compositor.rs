@@ -10,6 +10,7 @@ use meridian::{
 use crate::PATIENCE;
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
 
 /// Meridian running in the test's process.
@@ -186,6 +187,10 @@ impl Compositor {
 
     pub fn click(&self, x: i32, y: i32) {
         self.click_with(BTN_LEFT, x, y);
+    }
+
+    pub fn right_click(&self, x: i32, y: i32) {
+        self.click_with(BTN_RIGHT, x, y);
     }
 
     pub fn middle_click(&self, x: i32, y: i32) {

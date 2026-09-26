@@ -31,8 +31,7 @@ use crate::{
     apps::{self, Apps},
     glass::Corners,
     launcher::Launcher,
-    motion,
-    slide::Slide,
+    menu, motion,
     wayland::{Change, ListenerId, Rect, Window},
 };
 
@@ -54,11 +53,12 @@ const REACH: f64 = 2.5;
 const ZOOM_MSEC: u32 = 150;
 const BOUNCE_HEIGHT: f64 = 0.4;
 const BOUNCE_MSEC: u32 = 700;
-const RISE: f64 = 8.0;
-const RISE_MSEC: u32 = 200;
 const LAUNCH_USEC: i64 = 10_000_000;
 /// A symbolic icon for Show Apps, in a square as large as an icon.
 const GLYPH_SIZE: f64 = 0.8;
+/// How many characters of a menu's item show, of a long window title say,
+/// before the rest is cut off.
+const MENU_CHARS: i32 = 36;
 
 const STYLE: &str = include_str!("dock.css");
 
@@ -1232,6 +1232,7 @@ impl Dock {
             Kind::App => self.append_app_items(&menu, item, &windows),
         }
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        cut_short(popover.upcast_ref());
         self.show_popover(item, popover.upcast_ref());
     }
 
@@ -1270,8 +1271,6 @@ impl Dock {
     }
 
     fn show_popover(self: &Rc<Self>, item: &Item, popover: &gtk::Popover) {
-        popover.add_css_class("dock-menu");
-        popover.set_has_arrow(false);
         popover.set_parent(&item.button);
         popover.set_position(gtk::PositionType::Top);
         let weak = Rc::downgrade(self);
@@ -1292,24 +1291,7 @@ impl Dock {
         });
         self.menu_open.set(true);
         item.name.popdown();
-        // Rising a little out of the dock as it fades in.
-        if let Some(child) = popover.child() {
-            popover.set_child(None::<&gtk::Widget>);
-            let slide = Slide::new(&child);
-            popover.set_child(Some(&slide));
-            let target = adw::CallbackAnimationTarget::new(glib::clone!(
-                #[weak]
-                slide,
-                move |shown| {
-                    slide.set_offset(0.0, RISE * (1.0 - shown));
-                    slide.set_opacity(shown);
-                }
-            ));
-            let rise =
-                adw::TimedAnimation::new(&slide, 0.0, 1.0, motion::at_speed(RISE_MSEC), target);
-            rise.set_easing(adw::Easing::EaseOutCubic);
-            popover.connect_map(move |_| rise.play());
-        }
+        menu::dress(&self.shell, popover, menu::Opens::Upward);
         popover.popup();
     }
 
@@ -1629,6 +1611,18 @@ fn menu_item(label: &str, action: &str, target: &glib::Variant) -> gio::MenuItem
     let item = gio::MenuItem::new(Some(label), None);
     item.set_action_and_target_value(Some(action), Some(target));
     item
+}
+
+fn cut_short(widget: &gtk::Widget) {
+    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+        label.set_max_width_chars(MENU_CHARS);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    }
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        cut_short(&widget);
+        child = widget.next_sibling();
+    }
 }
 
 fn set_class(widget: &impl IsA<gtk::Widget>, name: &str, set: bool) {

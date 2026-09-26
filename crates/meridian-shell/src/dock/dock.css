@@ -44,34 +44,15 @@ button.dock-item:checked {
 .dock-dot.running.focused {
     opacity: 1;
 }
-popover.dock-name > contents,
-popover.dock-menu > contents {
+popover.dock-name > contents {
+    padding: 4px 10px;
+    border-radius: 12px;
     background-color: #36363a;
     color: white;
     border: 1px solid #424247;
     box-shadow: 0 2px 6px alpha(black, 0.25);
 }
-popover.dock-name > contents {
-    padding: 4px 10px;
-    border-radius: 12px;
-}
-popover.dock-menu > contents {
-    padding: 6px;
-    border-radius: 18px;
-}
-popover.dock-menu modelbutton {
-    padding: 6px 12px;
-    border-radius: 10px;
-}
-popover.dock-menu modelbutton:hover,
-popover.dock-menu modelbutton:selected {
-    background-color: alpha(white, 0.1);
-}
-popover.dock-menu separator {
-    margin: 4px 6px;
-    background-color: alpha(white, 0.12);
-}
-popover.dock-stack > contents {
+popover.dock-stack .shell-menu-card {
     padding: 12px;
 }
 .dock-stack-title {
@@ -83,18 +64,19 @@ button.dock-stack-file {
     border-radius: 10px;
     background: none;
     box-shadow: none;
-    color: white;
+    color: inherit;
 }
 button.dock-stack-file:hover {
-    background-color: alpha(white, 0.1);
+    background-color: alpha(currentColor, 0.1);
 }
 button.dock-stack-open {
     margin-top: 8px;
-    color: white;
-    background-color: alpha(white, 0.08);
+    border-radius: 99px;
+    color: inherit;
+    background-color: alpha(currentColor, 0.08);
 }
 button.dock-stack-open:hover {
-    background-color: alpha(white, 0.14);
+    background-color: alpha(currentColor, 0.14);
 }
 .dock-show-apps {
     color: white;

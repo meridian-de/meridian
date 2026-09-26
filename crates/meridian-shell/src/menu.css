@@ -1,0 +1,36 @@
+popover.card-menu > contents {
+    margin: 16px 12px 8px;
+    padding: 0;
+    background: none;
+    border: none;
+    border-radius: 36px;
+    box-shadow: 0 2px 6px alpha(black, 0.25);
+}
+popover.card-menu.downward > contents {
+    margin: 8px 12px 16px;
+}
+.shell-menu-card {
+    padding: 12px;
+    border-radius: 36px;
+    background-color: #36363a;
+    color: white;
+    border: 1px solid #424247;
+}
+.shell-menu-card.glass {
+    background-color: var(--glass-background);
+    color: var(--glass-foreground);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shine);
+}
+.shell-menu-card modelbutton {
+    padding: 6px 12px;
+    border-radius: 99px;
+}
+.shell-menu-card modelbutton:hover,
+.shell-menu-card modelbutton:selected {
+    background-color: alpha(currentColor, 0.1);
+}
+.shell-menu-card separator {
+    margin: 4px 6px;
+    background-color: alpha(currentColor, 0.12);
+}

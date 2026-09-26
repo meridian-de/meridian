@@ -13,6 +13,7 @@ use crate::{
     Shell, apps,
     control_center::ControlCenter,
     glass::Corners,
+    menu::{self, Opens},
     motion::{self, has_key, settings_if_installed},
     session,
     wayland::{Change, ListenerId, Window},
@@ -259,6 +260,9 @@ impl Panel {
         }
         menu.append(Some(&format!("Quit {name}")), Some("app.quit-app"));
         self.app.set_menu_model(Some(&menu));
+        if let Some(popover) = self.app.popover() {
+            menu::dress(&self.shell, &popover, Opens::Downward);
+        }
         self.app.set_visible(true);
         self.focused.replace(focused);
     }
