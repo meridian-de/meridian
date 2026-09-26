@@ -1,0 +1,76 @@
+window.banners {
+    background: none;
+}
+.banners {
+    margin: 8px 12px;
+}
+.notification {
+    padding: 12px 10px 12px 14px;
+    border-radius: 24px;
+    background-color: alpha(white, 0.1);
+    color: white;
+}
+scrolledwindow.notification-list {
+    border-radius: 24px;
+}
+.control-center .notification {
+    background-color: alpha(currentColor, 0.1);
+    color: inherit;
+}
+.banners .notification {
+    min-width: 336px;
+    background-color: #36363a;
+    border: 1px solid #424247;
+    box-shadow: 0 2px 6px alpha(black, 0.25);
+}
+.banners .notification.glass {
+    background-color: var(--glass-background);
+    color: var(--glass-foreground);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shine), 0 4px 16px alpha(black, 0.25);
+}
+.notification .app,
+.notification .when {
+    font-size: 11px;
+    opacity: 0.7;
+}
+.notification .summary {
+    font-weight: bold;
+}
+.notification button {
+    color: inherit;
+    border: none;
+    box-shadow: none;
+}
+.notification button.dismiss {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    border-radius: 99px;
+    background: none;
+}
+.notification button.dismiss:hover {
+    background-color: alpha(currentColor, 0.12);
+}
+.notification button.action {
+    padding: 4px 12px;
+    border-radius: 99px;
+    background-color: alpha(currentColor, 0.12);
+}
+.notification button.action:hover {
+    background-color: alpha(currentColor, 0.2);
+}
+.notifications-heading {
+    font-weight: bold;
+}
+button.clear-all {
+    padding: 2px 10px;
+    border-radius: 99px;
+    color: inherit;
+    border: none;
+    box-shadow: none;
+    background-color: alpha(white, 0.1);
+}
+button.clear-all:hover {
+    background-color: alpha(white, 0.16);
+}

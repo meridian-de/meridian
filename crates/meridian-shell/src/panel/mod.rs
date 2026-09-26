@@ -11,6 +11,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use self::workspaces::Dots;
 use crate::{
     Shell, apps,
+    control_center::ControlCenter,
     glass::Corners,
     motion::{self, has_key, settings_if_installed},
     session,
@@ -47,6 +48,7 @@ pub struct Panel {
     focused: RefCell<Option<Window>>,
     listener: RefCell<Option<ListenerId>>,
     apps_listener: RefCell<Option<u64>>,
+    _control_center: Rc<ControlCenter>,
 }
 
 impl Panel {
@@ -101,7 +103,9 @@ impl Panel {
             .child(&time)
             .popover(&calendar_popover)
             .build();
+        let control_center = ControlCenter::new(shell, application, &window);
         let end = gtk::Box::builder().css_classes(["panel-island"]).build();
+        end.append(&control_center.button);
         end.append(&clock);
 
         let bar = gtk::CenterBox::builder()
@@ -128,6 +132,7 @@ impl Panel {
             focused: RefCell::default(),
             listener: RefCell::default(),
             apps_listener: RefCell::default(),
+            _control_center: control_center,
         });
         panel.add_actions();
         panel.follow();

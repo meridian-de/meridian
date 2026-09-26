@@ -198,6 +198,11 @@ impl Compositor {
         self.request(Request::Pointer(PointerAction::Release(button)));
     }
 
+    /// Turns the wheel where the pointer is, by `dx` and `dy` notches.
+    pub fn scroll(&self, dx: f64, dy: f64) {
+        self.request(Request::Pointer(PointerAction::Scroll { dx, dy }));
+    }
+
     /// Drags with the left button held, in steps a gesture follows.
     pub fn drag(&self, from: (i32, i32), to: (i32, i32)) {
         const STEPS: i32 = 10;

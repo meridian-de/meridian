@@ -1,0 +1,167 @@
+//! Bluetooth in the Control Center and the bar, from `BlueZ` over D-Bus: a
+//! toggle for the adapter, the paired devices to connect and disconnect,
+//! and an icon while one is connected. Pairing new devices is left to other
+//! tools.
+
+use std::{cell::RefCell, rc::Rc};
+
+use adw::prelude::*;
+
+use super::{ControlCenter, bus, parts::Tile};
+
+const SERVICE: &str = "org.bluez";
+const ADAPTER: &str = "org.bluez.Adapter1";
+const DEVICE: &str = "org.bluez.Device1";
+
+struct Device {
+    proxy: gio::DBusProxy,
+    name: String,
+    icon: String,
+    connected: bool,
+}
+
+pub struct Bluetooth {
+    tile: Tile,
+    indicator: gtk::Image,
+    objects: RefCell<Option<gio::DBusObjectManagerClient>>,
+    adapter: RefCell<Option<gio::DBusProxy>>,
+    starting: RefCell<Option<glib::JoinHandle<()>>>,
+}
+
+fn interface(object: &gio::DBusObject, name: &str) -> Option<gio::DBusProxy> {
+    DBusObjectExt::interface(object, name).and_downcast()
+}
+
+impl Bluetooth {
+    pub fn new(center: &Rc<ControlCenter>) -> Rc<Self> {
+        let bluetooth = Rc::new(Self {
+            tile: center.add_tile("bluetooth-active-symbolic", "Bluetooth"),
+            indicator: center.add_indicator(),
+            objects: RefCell::default(),
+            adapter: RefCell::default(),
+            starting: RefCell::default(),
+        });
+        let weak = Rc::downgrade(&bluetooth);
+        bluetooth.tile.connect_switched(move |on| {
+            if let Some(bluetooth) = weak.upgrade()
+                && let Some(adapter) = bluetooth.adapter.borrow().as_ref()
+            {
+                bus::set_property(adapter, "Powered", on.to_variant());
+            }
+        });
+        let weak = Rc::downgrade(&bluetooth);
+        let starting = glib::spawn_future_local(async move {
+            let objects = match gio::DBusObjectManagerClient::new_for_bus_future(
+                gio::BusType::System,
+                gio::DBusObjectManagerClientFlags::DO_NOT_AUTO_START,
+                SERVICE,
+                "/",
+            )
+            .await
+            {
+                Ok(objects) => objects,
+                Err(error) => {
+                    glib::g_warning!(crate::LOG_DOMAIN, "cannot watch {SERVICE}: {error}");
+                    return;
+                }
+            };
+            let Some(bluetooth) = weak.upgrade() else {
+                return;
+            };
+            for signal in [
+                "object-added",
+                "object-removed",
+                "interface-added",
+                "interface-removed",
+                "interface-proxy-properties-changed",
+                "notify::name-owner",
+            ] {
+                let weak = Rc::downgrade(&bluetooth);
+                objects.connect_local(signal, false, move |_| {
+                    if let Some(bluetooth) = weak.upgrade() {
+                        bluetooth.show();
+                    }
+                    None
+                });
+            }
+            bluetooth.objects.replace(Some(objects));
+            bluetooth.show();
+        });
+        bluetooth.starting.replace(Some(starting));
+        bluetooth
+    }
+
+    fn show(self: &Rc<Self>) {
+        let objects = self
+            .objects
+            .borrow()
+            .as_ref()
+            .map(DBusObjectManagerExt::objects)
+            .unwrap_or_default();
+        let adapter = objects.iter().find_map(|object| interface(object, ADAPTER));
+        let powered = bus::flag(adapter.as_ref(), "Powered");
+        let mut devices: Vec<Device> = objects
+            .iter()
+            .filter_map(|object| interface(object, DEVICE))
+            .filter(|device| bus::flag(Some(device), "Paired"))
+            .map(|device| {
+                let icon: Option<String> = bus::cached(Some(&device), "Icon");
+                Device {
+                    name: bus::cached(Some(&device), "Alias").unwrap_or_default(),
+                    icon: icon.filter(|icon| !icon.is_empty()).map_or_else(
+                        || "bluetooth-active-symbolic".to_owned(),
+                        |icon| format!("{icon}-symbolic"),
+                    ),
+                    connected: bus::flag(Some(&device), "Connected"),
+                    proxy: device,
+                }
+            })
+            .collect();
+        devices.sort_by(|a, b| a.name.cmp(&b.name));
+
+        self.tile.widget.set_visible(adapter.is_some());
+        self.tile.set_active(powered);
+        let connected: Vec<&Device> = devices.iter().filter(|device| device.connected).collect();
+        let subtitle = match (powered, connected.as_slice()) {
+            (false, _) => "Off".to_owned(),
+            (true, [one]) => one.name.clone(),
+            (true, []) => "On".to_owned(),
+            (true, many) => format!("{} Connected", many.len()),
+        };
+        self.tile.subtitle.set_text(&subtitle);
+        self.tile.icon.set_icon_name(Some(if powered {
+            "bluetooth-active-symbolic"
+        } else {
+            "bluetooth-disabled-symbolic"
+        }));
+        let page = &self.tile.page;
+        page.clear_choices();
+        if powered {
+            for device in &devices {
+                let choice = page.add_choice(Some(&device.icon), &device.name, device.connected);
+                let (proxy, connected) = (device.proxy.clone(), device.connected);
+                // Connecting can take a while; the list follows once BlueZ
+                // says.
+                choice.connect_clicked(move |_| {
+                    bus::call(
+                        &proxy,
+                        if connected { "Disconnect" } else { "Connect" },
+                        None,
+                    );
+                });
+            }
+        }
+        self.indicator
+            .set_icon_name(Some("bluetooth-active-symbolic"));
+        self.indicator.set_visible(powered && !connected.is_empty());
+        self.adapter.replace(adapter);
+    }
+}
+
+impl Drop for Bluetooth {
+    fn drop(&mut self) {
+        if let Some(starting) = self.starting.take() {
+            starting.abort();
+        }
+    }
+}

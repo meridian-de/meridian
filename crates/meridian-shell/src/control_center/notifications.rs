@@ -1,0 +1,722 @@
+//! The desktop's notification server, org.freedesktop.Notifications: each
+//! notification shows as a banner at the top right, under the bar, for a
+//! few seconds, or until it is clicked when it is critical, and stays in
+//! the list at the bottom of the Control Center until it is dismissed
+//! there. Do Not Disturb, org.gnome.desktop.notifications show-banners off,
+//! keeps all but critical ones out of the banners.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    time::Duration,
+};
+
+use adw::prelude::*;
+use gtk::gdk;
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+use crate::{
+    glass::{Corners, Glass},
+    motion::{self, settings_if_installed},
+};
+
+const PATH: &str = "/org/freedesktop/Notifications";
+const INTERFACE: &str = "org.freedesktop.Notifications";
+const INTROSPECTION: &str = r#"<node>
+  <interface name="org.freedesktop.Notifications">
+    <method name="GetCapabilities"><arg type="as" direction="out"/></method>
+    <method name="Notify">
+      <arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/>
+      <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/>
+      <arg type="a{sv}" direction="in"/><arg type="i" direction="in"/>
+      <arg type="u" direction="out"/>
+    </method>
+    <method name="CloseNotification"><arg type="u" direction="in"/></method>
+    <method name="GetServerInformation">
+      <arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/>
+      <arg type="s" direction="out"/>
+    </method>
+    <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+    <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+  </interface>
+</node>"#;
+const STYLE: &str = include_str!("notifications.css");
+
+const BANNER_MSEC: u32 = 5000;
+const MOST_BANNERS: usize = 3;
+const ICON_SIZE: i32 = 32;
+const LIST_HEIGHT: i32 = 320;
+
+#[derive(Clone, Copy)]
+enum Reason {
+    Expired = 1,
+    Dismissed = 2,
+    Closed = 3,
+}
+
+#[derive(Clone)]
+struct Notification {
+    id: u32,
+    app: String,
+    summary: String,
+    body: String,
+    icon: String,
+    image: Option<gdk::Texture>,
+    actions: Vec<(String, String)>,
+    critical: bool,
+    transient: bool,
+    resident: bool,
+    timeout: i32,
+    /// When it came, in microseconds since the epoch.
+    time: i64,
+}
+
+impl Notification {
+    fn offers(&self, action: &str) -> bool {
+        self.actions.iter().any(|(key, _)| key == action)
+    }
+}
+
+struct Shown {
+    id: u32,
+    card: gtk::Box,
+    when: gtk::Label,
+}
+
+pub struct Notifications {
+    glass: Rc<Glass>,
+    activated: Box<dyn Fn()>,
+    section: gtk::Box,
+    list: gtk::Box,
+    window: gtk::Window,
+    banners: gtk::Box,
+    settings: Option<gio::Settings>,
+    connection: RefCell<Option<gio::DBusConnection>>,
+    owner: RefCell<Option<gio::OwnerId>>,
+    registration: RefCell<Option<gio::RegistrationId>>,
+    last_id: Cell<u32>,
+    banners_hidden: Cell<bool>,
+    notifications: RefCell<Vec<Notification>>,
+    listed: RefCell<Vec<Shown>>,
+    shown_banners: RefCell<Vec<Shown>>,
+    timeouts: RefCell<HashMap<u32, glib::SourceId>>,
+}
+
+impl Notifications {
+    /// Fills `section`, the list's place in the Control Center; `activated`
+    /// runs once a click has done what the notification offers.
+    pub fn new(
+        application: &adw::Application,
+        glass: &Rc<Glass>,
+        section: &gtk::Box,
+        activated: impl Fn() + 'static,
+    ) -> Rc<Self> {
+        motion::add_timed_style(STYLE);
+        let heading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        heading.append(
+            &gtk::Label::builder()
+                .label("Notifications")
+                .css_classes(["notifications-heading"])
+                .xalign(0.0)
+                .hexpand(true)
+                .build(),
+        );
+        let clear = gtk::Button::builder()
+            .label("Clear All")
+            .css_classes(["clear-all"])
+            .build();
+        heading.append(&clear);
+        section.append(&heading);
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        section.append(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .propagate_natural_height(true)
+                .max_content_height(LIST_HEIGHT)
+                // A notification cut off at the end is as round as the rest.
+                .css_classes(["notification-list"])
+                .overflow(gtk::Overflow::Hidden)
+                .child(&list)
+                .build(),
+        );
+        section.set_visible(false);
+
+        let window = gtk::Window::builder()
+            .application(application)
+            .title("Notifications")
+            .css_classes(["banners"])
+            .build();
+        window.init_layer_shell();
+        window.set_namespace(Some("notifications"));
+        window.set_layer(Layer::Top);
+        window.set_anchor(Edge::Top, true);
+        window.set_anchor(Edge::Right, true);
+        window.set_keyboard_mode(KeyboardMode::None);
+        let banners = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .css_classes(["banners"])
+            .build();
+        window.set_child(Some(&banners));
+
+        let notifications = Rc::new(Self {
+            glass: Rc::clone(glass),
+            activated: Box::new(activated),
+            section: section.clone(),
+            list,
+            window,
+            banners,
+            settings: settings_if_installed("org.gnome.desktop.notifications"),
+            connection: RefCell::default(),
+            owner: RefCell::default(),
+            registration: RefCell::default(),
+            last_id: Cell::new(0),
+            banners_hidden: Cell::new(false),
+            notifications: RefCell::default(),
+            listed: RefCell::default(),
+            shown_banners: RefCell::default(),
+            timeouts: RefCell::default(),
+        });
+        let weak = Rc::downgrade(&notifications);
+        clear.connect_clicked(move |_| {
+            if let Some(notifications) = weak.upgrade() {
+                let ids: Vec<u32> = notifications
+                    .notifications
+                    .borrow()
+                    .iter()
+                    .map(|notification| notification.id)
+                    .collect();
+                for id in ids.into_iter().rev() {
+                    notifications.close(id, Reason::Dismissed);
+                }
+            }
+        });
+        notifications.serve();
+        notifications
+    }
+
+    fn serve(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let owner = gio::bus_own_name(
+            gio::BusType::Session,
+            INTERFACE,
+            gio::BusNameOwnerFlags::NONE,
+            move |connection, _| {
+                if let Some(notifications) = weak.upgrade() {
+                    notifications.register(&connection);
+                }
+            },
+            |_, _| {},
+            |_, name| {
+                glib::g_warning!(
+                    crate::LOG_DOMAIN,
+                    "another notification server has {name}; none are shown"
+                );
+            },
+        );
+        self.owner.replace(Some(owner));
+    }
+
+    fn register(self: &Rc<Self>, connection: &gio::DBusConnection) {
+        let interface = gio::DBusNodeInfo::for_xml(INTROSPECTION)
+            .ok()
+            .and_then(|node| node.lookup_interface(INTERFACE))
+            .expect("the notification interface");
+        let weak = Rc::downgrade(self);
+        let registration = connection
+            .register_object(PATH, &interface)
+            .method_call(move |_, _, _, _, method, parameters, invocation| {
+                let Some(notifications) = weak.upgrade() else {
+                    invocation.return_dbus_error(
+                        "org.freedesktop.DBus.Error.Failed",
+                        "the shell is going",
+                    );
+                    return;
+                };
+                match method {
+                    "GetCapabilities" => invocation.return_value(Some(
+                        &(vec![
+                            "actions",
+                            "body",
+                            "body-markup",
+                            "icon-static",
+                            "persistence",
+                        ],)
+                            .to_variant(),
+                    )),
+                    "Notify" => match notifications.notify(&parameters) {
+                        Some(id) => invocation.return_value(Some(&(id,).to_variant())),
+                        None => invocation.return_dbus_error(
+                            "org.freedesktop.DBus.Error.InvalidArgs",
+                            "not a notification",
+                        ),
+                    },
+                    "CloseNotification" => {
+                        if let Some((id,)) = parameters.get::<(u32,)>() {
+                            notifications.close(id, Reason::Closed);
+                        }
+                        invocation.return_value(None);
+                    }
+                    "GetServerInformation" => invocation.return_value(Some(
+                        &("Meridian", "Meridian", env!("CARGO_PKG_VERSION"), "1.2").to_variant(),
+                    )),
+                    _ => invocation
+                        .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
+                }
+            })
+            .build();
+        match registration {
+            Ok(registration) => {
+                self.registration.replace(Some(registration));
+                self.connection.replace(Some(connection.clone()));
+            }
+            Err(error) => {
+                glib::g_warning!(crate::LOG_DOMAIN, "notifications cannot be served: {error}");
+            }
+        }
+    }
+
+    fn emit(&self, signal: &str, parameters: &glib::Variant) {
+        if let Some(connection) = self.connection.borrow().as_ref()
+            && let Err(error) =
+                connection.emit_signal(None, PATH, INTERFACE, signal, Some(parameters))
+        {
+            glib::g_warning!(crate::LOG_DOMAIN, "{signal} was not sent: {error}");
+        }
+    }
+
+    fn notify(self: &Rc<Self>, parameters: &glib::Variant) -> Option<u32> {
+        #[allow(clippy::type_complexity)]
+        let (app, replaces, icon, summary, body, actions, hints, timeout): (
+            String,
+            u32,
+            String,
+            String,
+            String,
+            Vec<String>,
+            glib::VariantDict,
+            i32,
+        ) = parameters.get()?;
+        let text = |name: &str, alternative: &str| {
+            hints
+                .lookup::<String>(name)
+                .ok()
+                .flatten()
+                .or_else(|| hints.lookup::<String>(alternative).ok().flatten())
+                .unwrap_or_default()
+        };
+        let flag = |name: &str| hints.lookup::<bool>(name).ok().flatten().unwrap_or(false);
+        let mut notification = Notification {
+            id: 0,
+            app,
+            summary,
+            body,
+            icon: text("image-path", "image_path"),
+            image: hints
+                .lookup_value("image-data", None)
+                .or_else(|| hints.lookup_value("image_data", None))
+                .and_then(|image| texture_of(&image)),
+            actions: actions
+                .chunks_exact(2)
+                .map(|pair| (pair[0].clone(), pair[1].clone()))
+                .collect(),
+            critical: hints.lookup::<u8>("urgency").ok().flatten() == Some(2),
+            transient: flag("transient"),
+            resident: flag("resident"),
+            timeout,
+            time: glib::real_time(),
+        };
+        if notification.icon.is_empty() {
+            notification.icon = icon;
+        }
+        let entry = text("desktop-entry", "desktop_entry");
+        if let Some(info) = (!entry.is_empty())
+            .then(|| gio_unix::DesktopAppInfo::new(&format!("{entry}.desktop")))
+            .flatten()
+        {
+            if notification.app.is_empty() {
+                notification.app = gio::prelude::AppInfoExt::name(&info).into();
+            }
+            if notification.icon.is_empty()
+                && let Some(themed) =
+                    gio::prelude::AppInfoExt::icon(&info).and_downcast::<gio::ThemedIcon>()
+                && let Some(name) = themed.names().first()
+            {
+                notification.icon = name.to_string();
+            }
+        }
+
+        // One that replaces another takes its place, and its id.
+        let replacing = replaces != 0
+            && self
+                .notifications
+                .borrow()
+                .iter()
+                .any(|kept| kept.id == replaces);
+        if replacing {
+            notification.id = replaces;
+            self.drop_banner(replaces);
+            if let Some(kept) = self
+                .notifications
+                .borrow_mut()
+                .iter_mut()
+                .find(|kept| kept.id == replaces)
+            {
+                *kept = notification.clone();
+            }
+        } else {
+            notification.id = self.last_id.get() + 1;
+            self.last_id.set(notification.id);
+            self.notifications.borrow_mut().push(notification.clone());
+        }
+        let quiet = self
+            .settings
+            .as_ref()
+            .is_some_and(|settings| !settings.boolean("show-banners"));
+        if !quiet || notification.critical {
+            self.show_banner(&notification);
+        }
+        self.show_list();
+        Some(notification.id)
+    }
+
+    fn find(&self, id: u32) -> Option<Notification> {
+        self.notifications
+            .borrow()
+            .iter()
+            .find(|notification| notification.id == id)
+            .cloned()
+    }
+
+    fn close(self: &Rc<Self>, id: u32, reason: Reason) {
+        let removed = {
+            let mut notifications = self.notifications.borrow_mut();
+            let before = notifications.len();
+            notifications.retain(|notification| notification.id != id);
+            notifications.len() != before
+        };
+        if !removed {
+            return;
+        }
+        self.drop_banner(id);
+        self.show_list();
+        self.emit("NotificationClosed", &(id, reason as u32).to_variant());
+    }
+
+    fn invoke(self: &Rc<Self>, id: u32, action: &str) {
+        let Some(notification) = self.find(id) else {
+            return;
+        };
+        self.emit("ActionInvoked", &(id, action).to_variant());
+        if notification.resident {
+            self.drop_banner(id);
+        } else {
+            self.close(id, Reason::Dismissed);
+        }
+    }
+
+    fn card(self: &Rc<Self>, notification: &Notification, banner: bool) -> Shown {
+        let card = gtk::Box::builder()
+            .spacing(12)
+            .css_classes(["notification"])
+            .build();
+        card.append(&icon_of(&notification.icon, notification.image.as_ref()));
+
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .hexpand(true)
+            .build();
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let app = gtk::Label::builder()
+            .label(&notification.app)
+            .css_classes(["app"])
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        super::parts::shorten(&app);
+        top.append(&app);
+        let when = gtk::Label::builder()
+            .label(ago(notification.time))
+            .css_classes(["when"])
+            .build();
+        top.append(&when);
+        text.append(&top);
+        let summary = gtk::Label::builder()
+            .label(&notification.summary)
+            .css_classes(["summary"])
+            .lines(2)
+            .build();
+        let body = gtk::Label::builder()
+            .lines(3)
+            .visible(!notification.body.is_empty())
+            .build();
+        body.set_markup(&markup_of(&notification.body));
+        for label in [&summary, &body] {
+            label.set_xalign(0.0);
+            label.set_wrap(true);
+            label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            super::parts::shorten(label);
+            text.append(label);
+        }
+
+        let buttons = gtk::Box::builder().spacing(6).margin_top(6).build();
+        for (key, label) in &notification.actions {
+            if key == "default" {
+                continue;
+            }
+            let action = gtk::Button::builder()
+                .label(label)
+                .css_classes(["action"])
+                .build();
+            let (weak, id, key) = (Rc::downgrade(self), notification.id, key.clone());
+            action.connect_clicked(move |_| {
+                if let Some(notifications) = weak.upgrade() {
+                    notifications.invoke(id, &key);
+                    (notifications.activated)();
+                }
+            });
+            buttons.append(&action);
+        }
+        buttons.set_visible(buttons.first_child().is_some());
+        text.append(&buttons);
+        card.append(&text);
+
+        // A banner that goes leaves the notification in the list; one
+        // dismissed from the list is gone.
+        let dismiss = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .css_classes(["dismiss"])
+            .valign(gtk::Align::Start)
+            .tooltip_text("Dismiss")
+            .build();
+        let (weak, id) = (Rc::downgrade(self), notification.id);
+        dismiss.connect_clicked(move |_| {
+            if let Some(notifications) = weak.upgrade() {
+                if banner {
+                    notifications.drop_banner(id);
+                } else {
+                    notifications.close(id, Reason::Dismissed);
+                }
+            }
+        });
+        card.append(&dismiss);
+
+        // A click on it does what it offers by default.
+        let click = gtk::GestureClick::new();
+        let weak = Rc::downgrade(self);
+        click.connect_released(move |_, _, _, _| {
+            let Some(notifications) = weak.upgrade() else {
+                return;
+            };
+            match notifications.find(id) {
+                Some(notification) if notification.offers("default") => {
+                    notifications.invoke(id, "default");
+                    (notifications.activated)();
+                }
+                Some(_) => notifications.drop_banner(id),
+                None => {}
+            }
+        });
+        card.add_controller(click);
+        Shown { id, card, when }
+    }
+
+    fn show_list(self: &Rc<Self>) {
+        for shown in self.listed.take() {
+            self.list.remove(&shown.card);
+        }
+        let notifications = self.notifications.borrow().clone();
+        // The newest first.
+        let listed: Vec<Shown> = notifications
+            .iter()
+            .rev()
+            .filter(|notification| !notification.transient)
+            .map(|notification| {
+                let shown = self.card(notification, false);
+                self.list.append(&shown.card);
+                shown
+            })
+            .collect();
+        self.section.set_visible(!listed.is_empty());
+        self.listed.replace(listed);
+    }
+
+    /// Shows how long ago each came again.
+    pub fn refresh_times(&self) {
+        let notifications = self.notifications.borrow();
+        for shown in self.listed.borrow().iter() {
+            if let Some(notification) = notifications
+                .iter()
+                .find(|notification| notification.id == shown.id)
+            {
+                shown.when.set_text(&ago(notification.time));
+            }
+        }
+    }
+
+    fn show_banner(self: &Rc<Self>, notification: &Notification) {
+        let shown = self.card(notification, true);
+        self.banners.prepend(&shown.card);
+        self.glass.make(&shown.card, Corners::Radius(24), 4);
+        self.shown_banners.borrow_mut().insert(0, shown);
+        // The oldest give way.
+        loop {
+            let oldest = {
+                let banners = self.shown_banners.borrow();
+                (banners.len() > MOST_BANNERS).then(|| banners[banners.len() - 1].id)
+            };
+            let Some(oldest) = oldest else {
+                break;
+            };
+            self.drop_banner(oldest);
+        }
+        self.show_banner_window();
+        if notification.critical {
+            return;
+        }
+        let msec = u32::try_from(notification.timeout)
+            .ok()
+            .filter(|&msec| msec > 0)
+            .unwrap_or_else(|| motion::at_speed(BANNER_MSEC));
+        let (weak, id) = (Rc::downgrade(self), notification.id);
+        let timeout = glib::timeout_add_local_once(Duration::from_millis(msec.into()), move || {
+            let Some(notifications) = weak.upgrade() else {
+                return;
+            };
+            notifications.timeouts.borrow_mut().remove(&id);
+            if notifications
+                .find(id)
+                .is_some_and(|notification| notification.transient)
+            {
+                notifications.close(id, Reason::Expired);
+            } else {
+                notifications.drop_banner(id);
+            }
+        });
+        self.timeouts.borrow_mut().insert(notification.id, timeout);
+    }
+
+    fn drop_banner(&self, id: u32) {
+        if let Some(timeout) = self.timeouts.borrow_mut().remove(&id) {
+            timeout.remove();
+        }
+        let dropped: Vec<Shown> = {
+            let mut banners = self.shown_banners.borrow_mut();
+            let (dropped, kept) = banners.drain(..).partition(|shown| shown.id == id);
+            *banners = kept;
+            dropped
+        };
+        for shown in dropped {
+            self.glass.unmake(&shown.card);
+            self.banners.remove(&shown.card);
+        }
+        self.show_banner_window();
+    }
+
+    /// Keeps the banners out of sight while the list is, which they would
+    /// cover.
+    pub fn hide_banners(&self, hidden: bool) {
+        self.banners_hidden.set(hidden);
+        self.show_banner_window();
+    }
+
+    fn show_banner_window(&self) {
+        if !self.banners_hidden.get() && !self.shown_banners.borrow().is_empty() {
+            self.window.present();
+        } else {
+            self.window.set_visible(false);
+        }
+    }
+}
+
+impl Drop for Notifications {
+    fn drop(&mut self) {
+        for (_, timeout) in self.timeouts.take() {
+            timeout.remove();
+        }
+        if let (Some(connection), Some(registration)) =
+            (self.connection.take(), self.registration.take())
+        {
+            let _ = connection.unregister_object(registration);
+        }
+        if let Some(owner) = self.owner.take() {
+            gio::bus_unown_name(owner);
+        }
+        self.window.destroy();
+    }
+}
+
+fn markup_of(text: &str) -> String {
+    if gtk::pango::parse_markup(text, '\0').is_ok() {
+        text.to_owned()
+    } else {
+        glib::markup_escape_text(text).into()
+    }
+}
+
+fn texture_of(image: &glib::Variant) -> Option<gdk::Texture> {
+    let (width, height, stride, alpha, bits, channels, pixels): (
+        i32,
+        i32,
+        i32,
+        bool,
+        i32,
+        i32,
+        Vec<u8>,
+    ) = image.get()?;
+    let rows = usize::try_from(stride).ok()? * usize::try_from(height).ok()?;
+    if bits != 8 || channels != if alpha { 4 } else { 3 } || width <= 0 || pixels.len() < rows {
+        return None;
+    }
+    Some(
+        gdk::MemoryTexture::new(
+            width,
+            height,
+            if alpha {
+                gdk::MemoryFormat::R8g8b8a8
+            } else {
+                gdk::MemoryFormat::R8g8b8
+            },
+            &glib::Bytes::from_owned(pixels),
+            usize::try_from(stride).ok()?,
+        )
+        .upcast(),
+    )
+}
+
+fn ago(time: i64) -> String {
+    let minutes = (glib::real_time() - time) / 60_000_000;
+    match minutes {
+        ..1 => "now".to_owned(),
+        1..60 => format!("{minutes} min"),
+        60..1440 => format!("{} h", minutes / 60),
+        _ => glib::DateTime::from_unix_local(time / 1_000_000)
+            .and_then(|then| then.format("%b %-d"))
+            .map(String::from)
+            .unwrap_or_default(),
+    }
+}
+
+fn icon_of(icon: &str, image: Option<&gdk::Texture>) -> gtk::Image {
+    let widget = if let Some(image) = image {
+        gtk::Image::from_paintable(Some(image))
+    } else if icon.starts_with("file://") || icon.starts_with('/') {
+        let file = if icon.starts_with('/') {
+            gio::File::for_path(icon)
+        } else {
+            gio::File::for_uri(icon)
+        };
+        gtk::Image::from_gicon(&gio::FileIcon::new(&file))
+    } else {
+        gtk::Image::from_icon_name(if icon.is_empty() {
+            "dialog-information-symbolic"
+        } else {
+            icon
+        })
+    };
+    widget.set_pixel_size(ICON_SIZE);
+    widget.set_valign(gtk::Align::Start);
+    widget
+}

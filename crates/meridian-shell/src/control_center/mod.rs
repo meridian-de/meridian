@@ -1,0 +1,1196 @@
+//! The status icons at the end of the top bar and the card they open: the
+//! battery and the power menu, tiles for the connections, what is playing,
+//! small tiles for the dark style, keeping the screen on and the power
+//! mode, the display's brightness, the volume and the notifications. The
+//! brightness and the volume come from meridian-daemon, the power mode from
+//! power-profiles-daemon and the battery from `UPower`, all over D-Bus; each
+//! part is left out while its service is missing. A tile or a button can
+//! open a page of its own, which slides in over the card.
+
+mod bluetooth;
+mod bus;
+mod media;
+mod network;
+mod notifications;
+mod osd;
+mod parts;
+
+use std::{
+    cell::{Cell, RefCell},
+    fmt::Write,
+    rc::Rc,
+};
+
+use adw::prelude::*;
+use gdk_wayland::prelude::*;
+use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
+
+use self::{
+    bluetooth::Bluetooth,
+    media::Media,
+    network::Network,
+    notifications::Notifications,
+    osd::Osd,
+    parts::{
+        Page, STEP, Tile, circle_button, set_class, slider, slider_button, slider_card, titled,
+    },
+};
+use crate::{Shell, glass::Corners, motion, session::tell_meridian, slide::Slide};
+
+const STYLE: &str = include_str!("control_center.css");
+const KEY_ACTIONS: &[&str] = &[
+    "volume-up",
+    "volume-down",
+    "volume-mute",
+    "mic-mute",
+    "brightness-up",
+    "brightness-down",
+    "play-pause",
+    "next-track",
+    "previous-track",
+];
+const KEY_HOLD_USEC: i64 = 1_000_000;
+const OPEN_MSEC: u32 = 200;
+const CLOSE_MSEC: u32 = 150;
+const PAGE_MSEC: u32 = 250;
+const PAGE_SHIFT: f64 = 24.0;
+const SLIDE: f64 = 8.0;
+
+const PROFILES: &[(&str, &str, &str)] = &[
+    (
+        "power-saver",
+        "Power Saver",
+        "power-profile-power-saver-symbolic",
+    ),
+    ("balanced", "Balanced", "power-profile-balanced-symbolic"),
+    (
+        "performance",
+        "Performance",
+        "power-profile-performance-symbolic",
+    ),
+];
+
+fn small_tile(icon: &str, tooltip: &str) -> gtk::ToggleButton {
+    gtk::ToggleButton::builder()
+        .icon_name(icon)
+        .css_classes(["small-tile"])
+        .tooltip_text(tooltip)
+        .halign(gtk::Align::Center)
+        .build()
+}
+
+fn volume_icon(level: f64, silent: bool) -> &'static str {
+    if silent {
+        "audio-volume-muted-symbolic"
+    } else if level < 0.34 {
+        "audio-volume-low-symbolic"
+    } else if level < 0.67 {
+        "audio-volume-medium-symbolic"
+    } else if level <= 1.0 {
+        "audio-volume-high-symbolic"
+    } else {
+        "audio-volume-overamplified-symbolic"
+    }
+}
+
+#[derive(Default)]
+struct Services {
+    audio: Option<gio::DBusProxy>,
+    backlight: Option<gio::DBusProxy>,
+    power: Option<gio::DBusProxy>,
+    profiles: Option<gio::DBusProxy>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct KeyStep {
+    level: f64,
+    at: i64,
+}
+
+pub struct ControlCenter {
+    shell: Rc<Shell>,
+    application: adw::Application,
+    bar: gtk::Window,
+    pub button: gtk::MenuButton,
+    popover: gtk::Popover,
+    frame: gtk::Box,
+    slide: Slide,
+    card: gtk::Box,
+    pages: gtk::Stack,
+    indicators: gtk::Box,
+    last_indicator: RefCell<Option<gtk::Widget>>,
+    battery_indicator: gtk::Box,
+    battery_icon: gtk::Image,
+    battery_level: gtk::Label,
+    battery_pill: gtk::Label,
+    volume_indicator: gtk::Image,
+    tiles: gtk::Box,
+    small_tiles: gtk::Box,
+    dark_style: gtk::ToggleButton,
+    keep_awake: gtk::ToggleButton,
+    power_mode: gtk::Button,
+    do_not_disturb: gtk::ToggleButton,
+    display: gtk::Box,
+    brightness: gtk::Scale,
+    sound: gtk::Box,
+    mute: gtk::Button,
+    volume: gtk::Scale,
+    outputs_button: gtk::Button,
+    power_page: Page,
+    outputs: Page,
+    notification_section: gtk::Box,
+    media_tile: gtk::Box,
+    services: RefCell<Services>,
+    interface: Option<gio::Settings>,
+    notification_settings: Option<gio::Settings>,
+    sound_settings: Option<gio::Settings>,
+    inhibitor: RefCell<Option<ZwpIdleInhibitorV1>>,
+    /// Set while a slider is moved to follow what it sets, so that it does
+    /// not set it again.
+    following: Cell<bool>,
+    key_volume: Cell<KeyStep>,
+    key_brightness: Cell<KeyStep>,
+    animation: RefCell<Option<adw::TimedAnimation>>,
+    page_shift: RefCell<Option<adw::TimedAnimation>>,
+    after_close: RefCell<Option<Box<dyn FnOnce()>>>,
+    starting: RefCell<Vec<glib::JoinHandle<()>>>,
+    media: RefCell<Option<Rc<Media>>>,
+    osd: RefCell<Option<Rc<Osd>>>,
+    notifications: RefCell<Option<Rc<Notifications>>>,
+    network: RefCell<Option<Rc<Network>>>,
+    bluetooth: RefCell<Option<Rc<Bluetooth>>>,
+}
+
+impl ControlCenter {
+    /// The card for the bar in `bar`. The app actions app.settings,
+    /// app.lock, app.suspend, app.restart, app.power-off and app.log-out
+    /// run what its buttons say.
+    pub fn new(shell: &Rc<Shell>, application: &adw::Application, bar: &gtk::Window) -> Rc<Self> {
+        motion::add_timed_style(STYLE);
+        let (display, brightness_row) = slider_card("Display");
+        let (sound, sound_row) = slider_card("Sound");
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["control-center"])
+            .build();
+        let center = Rc::new(Self {
+            shell: Rc::clone(shell),
+            application: application.clone(),
+            bar: bar.clone(),
+            button: gtk::MenuButton::builder()
+                .has_frame(false)
+                .tooltip_text("Control Center")
+                .build(),
+            popover: gtk::Popover::builder()
+                .css_classes(["shell-menu"])
+                .has_arrow(false)
+                .build(),
+            frame: gtk::Box::new(gtk::Orientation::Vertical, 0),
+            slide: Slide::new(&card),
+            card,
+            pages: gtk::Stack::builder()
+                .hhomogeneous(true)
+                .vhomogeneous(false)
+                .interpolate_size(true)
+                .build(),
+            indicators: gtk::Box::new(gtk::Orientation::Horizontal, 8),
+            last_indicator: RefCell::default(),
+            battery_indicator: gtk::Box::builder().spacing(4).visible(false).build(),
+            battery_icon: gtk::Image::new(),
+            battery_level: gtk::Label::new(None),
+            battery_pill: gtk::Label::builder()
+                .css_classes(["battery"])
+                .valign(gtk::Align::Center)
+                .visible(false)
+                .build(),
+            volume_indicator: gtk::Image::builder().visible(false).build(),
+            tiles: gtk::Box::new(gtk::Orientation::Vertical, 12),
+            small_tiles: gtk::Box::new(gtk::Orientation::Horizontal, 12),
+            dark_style: small_tile("weather-clear-night-symbolic", "Dark Style"),
+            keep_awake: small_tile(
+                "preferences-desktop-screensaver-symbolic",
+                "Keep the Screen On",
+            ),
+            power_mode: gtk::Button::builder()
+                .icon_name("power-profile-balanced-symbolic")
+                .css_classes(["small-tile"])
+                .tooltip_text("Power Mode")
+                .halign(gtk::Align::Center)
+                .visible(false)
+                .build(),
+            do_not_disturb: gtk::ToggleButton::builder()
+                .css_classes(["wide-tile"])
+                .hexpand(true)
+                .build(),
+            display,
+            brightness: slider("Brightness"),
+            sound,
+            mute: slider_button("audio-volume-high-symbolic", "Mute"),
+            volume: slider("Volume"),
+            outputs_button: slider_button("audio-speakers-symbolic", "Sound Output"),
+            power_page: Page::new("Power", false),
+            outputs: Page::new("Sound Output", false),
+            notification_section: gtk::Box::new(gtk::Orientation::Vertical, 8),
+            media_tile: gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .css_classes(["media"])
+                // As tall as the tiles beside it, whatever its content
+                // would like.
+                .vexpand(false)
+                .build(),
+            services: RefCell::default(),
+            interface: motion::settings_if_installed("org.gnome.desktop.interface"),
+            notification_settings: motion::settings_if_installed("org.gnome.desktop.notifications"),
+            sound_settings: motion::settings_if_installed("org.meridian.sound"),
+            inhibitor: RefCell::default(),
+            following: Cell::new(false),
+            key_volume: Cell::default(),
+            key_brightness: Cell::default(),
+            animation: RefCell::default(),
+            page_shift: RefCell::default(),
+            after_close: RefCell::default(),
+            starting: RefCell::default(),
+            media: RefCell::default(),
+            osd: RefCell::default(),
+            notifications: RefCell::default(),
+            network: RefCell::default(),
+            bluetooth: RefCell::default(),
+        });
+        center.build(&brightness_row, &sound_row);
+        center.start();
+        center
+    }
+
+    fn start(self: &Rc<Self>) {
+        self.follow_popover();
+        self.follow_settings();
+        self.add_key_actions();
+        self.media
+            .replace(Some(Media::new(&self.media_tile, self.closer())));
+        self.osd
+            .replace(Some(Osd::new(&self.application, &self.shell.glass)));
+        self.notifications.replace(Some(Notifications::new(
+            &self.application,
+            &self.shell.glass,
+            &self.notification_section,
+            self.closer(),
+        )));
+        self.network.replace(Some(Network::new(self)));
+        self.bluetooth.replace(Some(Bluetooth::new(self)));
+        self.connect_services();
+    }
+
+    fn build(self: &Rc<Self>, brightness_row: &gtk::Box, sound_row: &gtk::Box) {
+        self.build_menu();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        self.pages.add_named(&Slide::new(&content), Some("card"));
+        content.append(&self.build_top());
+        // The connections down the left, the media on the right.
+        let grid = gtk::Box::builder().spacing(12).homogeneous(true).build();
+        grid.append(&self.tiles);
+        grid.append(&self.media_tile);
+        content.append(&grid);
+        self.build_small_tiles();
+        content.append(&self.small_tiles);
+        self.arrange_tiles();
+        self.build_brightness(brightness_row);
+        content.append(&self.display);
+        self.build_sound(sound_row);
+        content.append(&self.sound);
+        content.append(&self.notification_section);
+        self.shell.glass.make(&self.card, Corners::Radius(36), 4);
+    }
+
+    fn closer(self: &Rc<Self>) -> impl Fn() + 'static {
+        let weak = Rc::downgrade(self);
+        move || {
+            if let Some(center) = weak.upgrade() {
+                center.close();
+            }
+        }
+    }
+
+    fn build_menu(self: &Rc<Self>) {
+        self.battery_indicator.append(&self.battery_icon);
+        self.battery_indicator.append(&self.battery_level);
+        self.indicators.append(&self.volume_indicator);
+        self.indicators.append(&self.battery_indicator);
+        self.indicators
+            .append(&gtk::Image::from_icon_name("system-shutdown-symbolic"));
+        self.button.set_child(Some(&self.indicators));
+        self.card.append(&self.pages);
+        self.frame.append(&self.slide);
+        // The menu reaches down to the bottom of the display, so a page in
+        // it changes its height inside it rather than growing it a frame at
+        // a time. A click under the card closes it, as a click anywhere
+        // else does.
+        let below = gtk::Box::builder().vexpand(true).build();
+        let click = gtk::GestureClick::new();
+        let close = self.closer();
+        click.connect_released(move |_, _, _, _| close());
+        below.add_controller(click);
+        self.frame.append(&below);
+        self.popover.set_child(Some(&self.frame));
+        self.button.set_popover(Some(&self.popover));
+    }
+
+    fn build_top(self: &Rc<Self>) -> gtk::Box {
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let screenshot = circle_button("camera-photo-symbolic", "Take a Screenshot");
+        let weak = Rc::downgrade(self);
+        screenshot.connect_clicked(move |_| {
+            if let Some(center) = weak.upgrade() {
+                center.take_screenshot();
+            }
+        });
+        top.append(&screenshot);
+        top.append(&self.battery_pill);
+        top.append(&gtk::Box::builder().hexpand(true).build());
+        for (icon, tooltip, action) in [
+            ("emblem-system-symbolic", "Settings", "app.settings"),
+            ("system-lock-screen-symbolic", "Lock Screen", "app.lock"),
+        ] {
+            let button = circle_button(icon, tooltip);
+            button.set_action_name(Some(action));
+            self.close_on_click(&button);
+            top.append(&button);
+        }
+        let power = circle_button("system-shutdown-symbolic", "Power Off or Log Out");
+        let weak = Rc::downgrade(self);
+        power.connect_clicked(move |_| {
+            if let Some(center) = weak.upgrade() {
+                center.open_page(&center.power_page);
+            }
+        });
+        top.append(&power);
+
+        self.add_page(&self.power_page);
+        for (label, action) in [
+            ("Suspend", "app.suspend"),
+            ("Restart…", "app.restart"),
+            ("Power Off…", "app.power-off"),
+            ("Log Out…", "app.log-out"),
+        ] {
+            let choice = self.power_page.add_choice(None, label, false);
+            choice.set_action_name(Some(action));
+            self.close_on_click(&choice);
+        }
+        top
+    }
+
+    fn build_small_tiles(self: &Rc<Self>) {
+        let row = &self.small_tiles;
+        let weak = Rc::downgrade(self);
+        self.dark_style.connect_toggled(move |toggle| {
+            if let Some(center) = weak.upgrade()
+                && let Some(interface) = &center.interface
+            {
+                let scheme = if toggle.is_active() {
+                    "prefer-dark"
+                } else {
+                    "default"
+                };
+                if interface.string("color-scheme") != scheme {
+                    let _ = interface.set_string("color-scheme", scheme);
+                }
+            }
+        });
+        row.append(&self.dark_style);
+        let weak = Rc::downgrade(self);
+        self.keep_awake.connect_toggled(move |toggle| {
+            if let Some(center) = weak.upgrade() {
+                center.set_keep_awake(toggle.is_active());
+            }
+        });
+        self.keep_awake
+            .set_visible(self.shell.wayland.can_inhibit_idle());
+        row.append(&self.keep_awake);
+        let weak = Rc::downgrade(self);
+        self.power_mode.connect_clicked(move |_| {
+            if let Some(center) = weak.upgrade() {
+                center.next_power_mode();
+            }
+        });
+        row.append(&self.power_mode);
+        let inside = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        inside.append(
+            &gtk::Image::builder()
+                .icon_name("notifications-disabled-symbolic")
+                .css_classes(["tile-icon"])
+                .valign(gtk::Align::Center)
+                .build(),
+        );
+        let (labels, title, _) = titled("Do Not Disturb");
+        // Two lines rather than cut short, beside three small tiles.
+        title.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        title.set_wrap(true);
+        inside.append(&labels);
+        self.do_not_disturb.set_child(Some(&inside));
+        let weak = Rc::downgrade(self);
+        self.do_not_disturb.connect_toggled(move |toggle| {
+            if let Some(center) = weak.upgrade()
+                && let Some(settings) = &center.notification_settings
+                && settings.boolean("show-banners") == toggle.is_active()
+            {
+                let _ = settings.set_boolean("show-banners", !toggle.is_active());
+            }
+        });
+        row.append(&self.do_not_disturb);
+    }
+
+    fn arrange_tiles(&self) {
+        let connections =
+            std::iter::successors(self.tiles.first_child(), gtk::Widget::next_sibling)
+                .filter(|tile| {
+                    tile.get_visible() && tile != self.do_not_disturb.upcast_ref::<gtk::Widget>()
+                })
+                .count();
+        let (among_tiles, row): (&gtk::Box, &gtk::Box) = if connections == 1 {
+            (&self.tiles, &self.small_tiles)
+        } else {
+            (&self.small_tiles, &self.tiles)
+        };
+        if self.do_not_disturb.parent().as_ref() == Some(row.upcast_ref()) {
+            row.remove(&self.do_not_disturb);
+            among_tiles.append(&self.do_not_disturb);
+        }
+        self.tiles.set_visible(connections > 0);
+        // Alone in their row, the small tiles spread across it.
+        self.small_tiles.set_homogeneous(connections == 1);
+    }
+
+    fn build_brightness(self: &Rc<Self>, row: &gtk::Box) {
+        row.append(
+            &gtk::Image::builder()
+                .icon_name("display-brightness-symbolic")
+                .css_classes(["slider-icon", "dim-icon"])
+                .build(),
+        );
+        let weak = Rc::downgrade(self);
+        self.brightness.connect_value_changed(move |scale| {
+            if let Some(center) = weak.upgrade()
+                && !center.following.get()
+                && let Some(backlight) = center.services.borrow().backlight.as_ref()
+            {
+                bus::call(
+                    backlight,
+                    "SetBrightness",
+                    Some((scale.value(),).to_variant()),
+                );
+            }
+        });
+        row.append(&self.brightness);
+        row.append(
+            &gtk::Image::builder()
+                .icon_name("display-brightness-symbolic")
+                .css_classes(["slider-icon"])
+                .build(),
+        );
+    }
+
+    fn build_sound(self: &Rc<Self>, row: &gtk::Box) {
+        let weak = Rc::downgrade(self);
+        self.mute.connect_clicked(move |_| {
+            if let Some(center) = weak.upgrade()
+                && let Some(audio) = center.services.borrow().audio.as_ref()
+            {
+                let muted = bus::flag(Some(audio), "Muted");
+                bus::call(audio, "SetMuted", Some((!muted,).to_variant()));
+            }
+        });
+        row.append(&self.mute);
+        let weak = Rc::downgrade(self);
+        self.volume.connect_value_changed(move |scale| {
+            if let Some(center) = weak.upgrade()
+                && !center.following.get()
+                && let Some(audio) = center.services.borrow().audio.as_ref()
+            {
+                bus::call(audio, "SetVolume", Some((scale.value(),).to_variant()));
+            }
+        });
+        row.append(&self.volume);
+        let weak = Rc::downgrade(self);
+        self.outputs_button.connect_clicked(move |_| {
+            if let Some(center) = weak.upgrade() {
+                center.open_page(&center.outputs);
+            }
+        });
+        row.append(&self.outputs_button);
+        self.add_page(&self.outputs);
+    }
+
+    fn close_on_click(self: &Rc<Self>, button: &gtk::Button) {
+        let close = self.closer();
+        button.connect_clicked(move |_| close());
+    }
+
+    fn add_page(self: &Rc<Self>, page: &Page) {
+        self.pages.add_child(&Slide::new(&page.widget));
+        let weak = Rc::downgrade(self);
+        page.back.connect_clicked(move |_| {
+            if let Some(center) = weak.upgrade() {
+                center.show_card(true);
+            }
+        });
+    }
+
+    /// A tile in the column on the left, after the ones added before it.
+    pub fn add_tile(self: &Rc<Self>, icon: &str, name: &str) -> Tile {
+        let tile = Tile::new(icon, name);
+        // Before Do Not Disturb when it is among the tiles.
+        let after = if self.do_not_disturb.parent().as_ref() == Some(self.tiles.upcast_ref()) {
+            self.do_not_disturb.prev_sibling()
+        } else {
+            self.tiles.last_child()
+        };
+        self.tiles.insert_child_after(&tile.widget, after.as_ref());
+        let weak = Rc::downgrade(self);
+        tile.widget.connect_visible_notify(move |_| {
+            if let Some(center) = weak.upgrade() {
+                center.arrange_tiles();
+            }
+        });
+        self.add_page(&tile.page);
+        let (weak, page) = (Rc::downgrade(self), tile.page.clone());
+        tile.opener.connect_clicked(move |_| {
+            if let Some(center) = weak.upgrade() {
+                center.open_page(&page);
+            }
+        });
+        tile
+    }
+
+    /// An icon in the bar, after the ones added before it and before the
+    /// volume.
+    pub fn add_indicator(&self) -> gtk::Image {
+        let image = gtk::Image::builder().visible(false).build();
+        self.indicators
+            .insert_child_after(&image, self.last_indicator.borrow().as_ref());
+        self.last_indicator.replace(Some(image.clone().upcast()));
+        image
+    }
+
+    fn open_page(&self, page: &Page) {
+        if let Some(slide) = page.widget.parent().and_downcast::<Slide>() {
+            self.switch_page(&slide, PAGE_SHIFT);
+        }
+    }
+
+    fn show_card(&self, slide: bool) {
+        if let Some(card) = self.pages.child_by_name("card").and_downcast::<Slide>() {
+            self.switch_page(&card, if slide { -PAGE_SHIFT } else { 0.0 });
+        }
+    }
+
+    fn switch_page(&self, page: &Slide, from: f64) {
+        if let Some(shift) = self.page_shift.take() {
+            shift.skip();
+        }
+        let moving = from != 0.0;
+        let msec = motion::at_speed(PAGE_MSEC);
+        self.pages.set_transition_type(if moving {
+            gtk::StackTransitionType::Crossfade
+        } else {
+            gtk::StackTransitionType::None
+        });
+        self.pages.set_transition_duration(msec);
+        self.pages.set_visible_child(page);
+        if !moving {
+            page.set_offset(0.0, 0.0);
+            page.set_opacity(1.0);
+            return;
+        }
+        let slide = page.clone();
+        let shift = adw::TimedAnimation::new(
+            &self.pages,
+            from,
+            0.0,
+            msec,
+            adw::CallbackAnimationTarget::new(move |x| {
+                slide.set_offset(x, 0.0);
+                // Coming in once the other is mostly gone, rather than the
+                // two showing through each other.
+                let along = 1.0 - x / from;
+                slide.set_opacity(((along - 0.3) / 0.7).clamp(0.0, 1.0));
+            }),
+        );
+        shift.set_easing(adw::Easing::EaseOutCubic);
+        shift.play();
+        self.page_shift.replace(Some(shift));
+    }
+
+    /// Fades the card out.
+    pub fn close(self: &Rc<Self>) {
+        if self.popover.is_visible() {
+            self.animate(false);
+        }
+    }
+
+    /// Fades the card out, then runs `then` once it is gone.
+    pub fn close_then(self: &Rc<Self>, then: impl FnOnce() + 'static) {
+        if self.popover.is_visible() {
+            self.after_close.replace(Some(Box::new(then)));
+            self.animate(false);
+        } else {
+            then();
+        }
+    }
+
+    fn follow_popover(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.popover.connect_show(move |_| {
+            let Some(center) = weak.upgrade() else {
+                return;
+            };
+            if let Some(monitor) = center
+                .bar
+                .surface()
+                .and_then(|surface| WidgetExt::display(&center.bar).monitor_at_surface(&surface))
+            {
+                center
+                    .frame
+                    .set_size_request(-1, monitor.geometry().height() - center.bar.height());
+            }
+            if let Some(notifications) = center.notifications.borrow().as_ref() {
+                notifications.refresh_times();
+                notifications.hide_banners(true);
+            }
+            center.card.set_opacity(0.0);
+            center.animate(true);
+        });
+        // Opened again, it starts on the card.
+        let weak = Rc::downgrade(self);
+        self.popover.connect_closed(move |_| {
+            let Some(center) = weak.upgrade() else {
+                return;
+            };
+            if let Some(animation) = center.animation.take() {
+                animation.pause();
+            }
+            center.show_card(false);
+            if let Some(notifications) = center.notifications.borrow().as_ref() {
+                notifications.hide_banners(false);
+            }
+            let then = center.after_close.take();
+            if let Some(then) = then {
+                then();
+            }
+        });
+    }
+
+    fn animate(self: &Rc<Self>, opening: bool) {
+        if let Some(animation) = self.animation.take() {
+            animation.pause();
+        }
+        let (slide, card) = (self.slide.clone(), self.card.clone());
+        let target = adw::CallbackAnimationTarget::new(move |shown| {
+            card.set_opacity(shown);
+            slide.set_offset(0.0, SLIDE * (shown - 1.0));
+        });
+        let animation = adw::TimedAnimation::builder()
+            .widget(&self.card)
+            .value_from(self.card.opacity())
+            .value_to(if opening { 1.0 } else { 0.0 })
+            .duration(motion::at_speed(if opening {
+                OPEN_MSEC
+            } else {
+                CLOSE_MSEC
+            }))
+            .easing(if opening {
+                adw::Easing::EaseOutCubic
+            } else {
+                adw::Easing::EaseInCubic
+            })
+            .target(&target)
+            .build();
+        if !opening {
+            let popover = self.popover.clone();
+            animation.connect_done(move |_| popover.popdown());
+        }
+        animation.play();
+        self.animation.replace(Some(animation));
+    }
+
+    fn follow_settings(self: &Rc<Self>) {
+        if let Some(interface) = &self.interface {
+            let weak = Rc::downgrade(self);
+            interface.connect_changed(Some("color-scheme"), move |_, _| {
+                if let Some(center) = weak.upgrade() {
+                    center.show_dark_style();
+                }
+            });
+            let weak = Rc::downgrade(self);
+            interface.connect_changed(Some("show-battery-percentage"), move |_, _| {
+                if let Some(center) = weak.upgrade() {
+                    center.show_battery();
+                }
+            });
+        }
+        if let Some(settings) = &self.notification_settings {
+            let weak = Rc::downgrade(self);
+            settings.connect_changed(Some("show-banners"), move |_, _| {
+                if let Some(center) = weak.upgrade() {
+                    center.show_do_not_disturb();
+                }
+            });
+        }
+        self.show_dark_style();
+        self.show_do_not_disturb();
+    }
+
+    fn connect_services(self: &Rc<Self>) {
+        type Show = fn(&ControlCenter);
+        type Keep = fn(&mut Services) -> &mut Option<gio::DBusProxy>;
+        let wanted: [(gio::BusType, &str, &str, &str, bool, Keep, Show); 4] = [
+            (
+                gio::BusType::Session,
+                "org.meridian.Daemon",
+                "/org/meridian/Audio",
+                "org.meridian.Audio",
+                true,
+                |services| &mut services.audio,
+                Self::show_audio,
+            ),
+            (
+                gio::BusType::Session,
+                "org.meridian.Daemon",
+                "/org/meridian/Brightness",
+                "org.meridian.Brightness",
+                true,
+                |services| &mut services.backlight,
+                Self::show_brightness,
+            ),
+            (
+                gio::BusType::System,
+                "org.freedesktop.UPower",
+                "/org/freedesktop/UPower/devices/DisplayDevice",
+                "org.freedesktop.UPower.Device",
+                false,
+                |services| &mut services.power,
+                Self::show_battery,
+            ),
+            (
+                gio::BusType::System,
+                "org.freedesktop.UPower.PowerProfiles",
+                "/org/freedesktop/UPower/PowerProfiles",
+                "org.freedesktop.UPower.PowerProfiles",
+                true,
+                |services| &mut services.profiles,
+                Self::show_power_mode,
+            ),
+        ];
+        let tasks = wanted
+            .into_iter()
+            .map(|(bus_type, name, path, interface, start, keep, show)| {
+                let weak = Rc::downgrade(self);
+                glib::spawn_future_local(async move {
+                    let Some(proxy) = bus::proxy(bus_type, name, path, interface, start).await
+                    else {
+                        return;
+                    };
+                    let Some(center) = weak.upgrade() else {
+                        return;
+                    };
+                    let changed = Rc::downgrade(&center);
+                    bus::follow(&proxy, move || {
+                        if let Some(center) = changed.upgrade() {
+                            show(&center);
+                        }
+                    });
+                    *keep(&mut center.services.borrow_mut()) = Some(proxy);
+                    show(&center);
+                })
+            })
+            .collect();
+        self.starting.replace(tasks);
+    }
+
+    fn show_battery(&self) {
+        let services = self.services.borrow();
+        let power = services.power.as_ref();
+        let percentage: Option<f64> = bus::cached(power, "Percentage");
+        let shown = bus::flag(power, "IsPresent") && percentage.is_some();
+        if let (true, Some(percentage)) = (shown, percentage) {
+            let level = format!("{} %", percentage.round());
+            self.battery_level.set_text(&level);
+            self.battery_pill.set_text(&level);
+            let icon: Option<String> = bus::cached(power, "IconName");
+            self.battery_icon
+                .set_icon_name(Some(icon.as_deref().unwrap_or("battery-symbolic")));
+        }
+        self.battery_level.set_visible(
+            self.interface
+                .as_ref()
+                .is_none_or(|interface| interface.boolean("show-battery-percentage")),
+        );
+        self.battery_indicator.set_visible(shown);
+        self.battery_pill.set_visible(shown);
+    }
+
+    fn show_brightness(&self) {
+        let services = self.services.borrow();
+        let backlight = services.backlight.as_ref();
+        let level: Option<f64> = bus::cached(backlight, "Brightness");
+        let shown = bus::owned(backlight) && bus::flag(backlight, "Available") && level.is_some();
+        self.display.set_visible(shown);
+        if let (true, Some(level)) = (shown, level) {
+            self.following.set(true);
+            self.brightness.set_value(level);
+            self.following.set(false);
+        }
+    }
+
+    fn show_audio(&self) {
+        let services = self.services.borrow();
+        let audio = services.audio.as_ref();
+        let volume: Option<f64> = bus::cached(audio, "Volume");
+        let muted: Option<bool> = bus::cached(audio, "Muted");
+        let shown = bus::owned(audio) && bus::flag(audio, "Available");
+        let level = match (shown, volume, muted) {
+            (true, Some(volume), Some(muted)) => Some((volume, muted || volume <= 0.0)),
+            _ => None,
+        };
+        self.sound.set_visible(level.is_some());
+        self.volume_indicator.set_visible(level.is_some());
+        if let Some((volume, silent)) = level {
+            let icon = volume_icon(volume, silent);
+            self.volume_indicator.set_icon_name(Some(icon));
+            self.mute.set_icon_name(icon);
+            self.mute
+                .set_tooltip_text(Some(if silent { "Unmute" } else { "Mute" }));
+            self.following.set(true);
+            self.volume.set_value(if silent { 0.0 } else { volume });
+            self.following.set(false);
+        }
+        drop(services);
+        self.show_outputs();
+    }
+
+    fn show_outputs(&self) {
+        self.outputs.clear_choices();
+        let services = self.services.borrow();
+        let audio = services.audio.as_ref();
+        let outputs: Vec<(String, String)> = bus::cached(audio, "Outputs").unwrap_or_default();
+        let chosen: String = bus::cached(audio, "DefaultOutput").unwrap_or_default();
+        for (name, description) in &outputs {
+            let choice = self.outputs.add_choice(
+                Some("audio-speakers-symbolic"),
+                description,
+                *name == chosen,
+            );
+            if let Some(audio) = audio {
+                let (audio, name) = (audio.clone(), name.clone());
+                choice.connect_clicked(move |_| {
+                    bus::call(
+                        &audio,
+                        "SetDefaultOutput",
+                        Some((name.as_str(),).to_variant()),
+                    );
+                });
+            }
+        }
+        self.outputs_button.set_visible(outputs.len() > 1);
+    }
+
+    fn power_modes(&self) -> (Vec<&'static str>, String) {
+        let services = self.services.borrow();
+        let profiles = services.profiles.as_ref();
+        let offered: Vec<String> = bus::cached::<Vec<glib::VariantDict>>(profiles, "Profiles")
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|profile| profile.lookup::<String>("Profile").ok().flatten())
+            .collect();
+        let modes = PROFILES
+            .iter()
+            .map(|&(name, _, _)| name)
+            .filter(|name| offered.iter().any(|offered| offered == name))
+            .collect();
+        let active =
+            bus::cached(profiles, "ActiveProfile").unwrap_or_else(|| "balanced".to_owned());
+        (modes, active)
+    }
+
+    fn show_power_mode(&self) {
+        let shown = bus::owned(self.services.borrow().profiles.as_ref());
+        self.power_mode.set_visible(shown);
+        if !shown {
+            return;
+        }
+        let (_, active) = self.power_modes();
+        if let Some((_, label, icon)) = PROFILES.iter().find(|(name, _, _)| *name == active) {
+            self.power_mode.set_icon_name(icon);
+            self.power_mode
+                .set_tooltip_text(Some(&format!("Power Mode: {label}")));
+        }
+        // Lit while it is not the balanced mode, as other desktops do.
+        set_class(&self.power_mode, "on", active != "balanced");
+    }
+
+    fn next_power_mode(&self) {
+        let (modes, active) = self.power_modes();
+        let Some(current) = modes.iter().position(|mode| *mode == active) else {
+            return;
+        };
+        let next = modes[(current + 1) % modes.len()];
+        if let Some(profiles) = self.services.borrow().profiles.as_ref() {
+            bus::set_property(profiles, "ActiveProfile", next.to_variant());
+        }
+    }
+
+    fn show_dark_style(&self) {
+        let dark = self
+            .interface
+            .as_ref()
+            .is_some_and(|interface| interface.string("color-scheme") == "prefer-dark");
+        if self.dark_style.is_active() != dark {
+            self.dark_style.set_active(dark);
+        }
+        self.dark_style.set_visible(self.interface.is_some());
+    }
+
+    fn show_do_not_disturb(&self) {
+        let quiet = self
+            .notification_settings
+            .as_ref()
+            .is_some_and(|settings| !settings.boolean("show-banners"));
+        if self.do_not_disturb.is_active() != quiet {
+            self.do_not_disturb.set_active(quiet);
+        }
+        set_class(&self.do_not_disturb, "on", quiet);
+        self.do_not_disturb
+            .set_visible(self.notification_settings.is_some());
+    }
+
+    fn set_keep_awake(&self, awake: bool) {
+        if awake == self.inhibitor.borrow().is_some() {
+            return;
+        }
+        if !awake {
+            if let Some(inhibitor) = self.inhibitor.take() {
+                inhibitor.destroy();
+                self.shell.wayland.flush();
+            }
+            return;
+        }
+        let surface = self
+            .bar
+            .surface()
+            .and_downcast::<gdk_wayland::WaylandSurface>()
+            .and_then(|surface| surface.wl_surface());
+        if let Some(surface) = surface {
+            self.inhibitor
+                .replace(self.shell.wayland.inhibit_idle(&surface));
+        }
+    }
+
+    fn take_screenshot(self: &Rc<Self>) {
+        // Taken once the card is gone, of the display the bar is on.
+        let weak = Rc::downgrade(self);
+        self.close_then(move || {
+            let Some(center) = weak.upgrade() else {
+                return;
+            };
+            let connector = center
+                .bar
+                .surface()
+                .and_then(|surface| WidgetExt::display(&center.bar).monitor_at_surface(&surface))
+                .and_then(|monitor| monitor.connector());
+            let folder = glib::user_special_dir(glib::UserDirectory::Pictures)
+                .unwrap_or_else(glib::home_dir)
+                .join("Screenshots");
+            if let Err(error) = std::fs::create_dir_all(&folder) {
+                glib::g_warning!(
+                    crate::LOG_DOMAIN,
+                    "no folder for screenshots at {}: {error}",
+                    folder.display()
+                );
+                return;
+            }
+            let Some(name) = glib::DateTime::now_local()
+                .and_then(|now| now.format("Screenshot From %Y-%m-%d %H-%M-%S.png"))
+                .ok()
+            else {
+                return;
+            };
+            // Arguments apart by the unit separator, as the path has spaces.
+            let mut command = "screenshot".to_owned();
+            if let Some(connector) = connector {
+                let _ = write!(command, "\x1f--output\x1f{connector}");
+            }
+            let _ = write!(command, "\x1f{}", folder.join(name.as_str()).display());
+            tell_meridian(&command);
+        });
+    }
+
+    fn add_key_actions(self: &Rc<Self>) {
+        for &name in KEY_ACTIONS {
+            let action = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |action, _| {
+                if let Some(center) = weak.upgrade() {
+                    center.run_key(&action.name());
+                }
+            });
+            self.application.add_action(&action);
+        }
+    }
+
+    fn show_osd(&self, icon: &str, level: Option<f64>) {
+        if let Some(osd) = self.osd.borrow().as_ref() {
+            osd.show(icon, level);
+        }
+    }
+
+    fn run_key(&self, action: &str) {
+        let media = self.media.borrow().clone();
+        match action {
+            "volume-up" => self.step_volume(self.key_volume_step()),
+            "volume-down" => self.step_volume(-self.key_volume_step()),
+            "volume-mute" => self.toggle_mute(),
+            "mic-mute" => self.toggle_input_mute(),
+            "brightness-up" => self.step_brightness(STEP),
+            "brightness-down" => self.step_brightness(-STEP),
+            "play-pause" => media.iter().for_each(|media| media.play_pause()),
+            "next-track" => media.iter().for_each(|media| media.next()),
+            "previous-track" => media.iter().for_each(|media| media.previous()),
+            _ => {}
+        }
+    }
+
+    fn toggle_mute(&self) {
+        let services = self.services.borrow();
+        let Some(audio) = services
+            .audio
+            .as_ref()
+            .filter(|audio| bus::owned(Some(audio)))
+        else {
+            return;
+        };
+        let muted = !bus::flag(Some(audio), "Muted");
+        bus::call(audio, "SetMuted", Some((muted,).to_variant()));
+        let level = bus::level(Some(audio), "Volume");
+        self.show_osd(
+            volume_icon(level, muted || level <= 0.0),
+            Some(if muted { 0.0 } else { level }),
+        );
+    }
+
+    fn toggle_input_mute(&self) {
+        let services = self.services.borrow();
+        let Some(audio) = services
+            .audio
+            .as_ref()
+            .filter(|audio| bus::owned(Some(audio)) && bus::flag(Some(audio), "HasInput"))
+        else {
+            return;
+        };
+        let muted = !bus::flag(Some(audio), "InputMuted");
+        bus::call(audio, "SetInputMuted", Some((muted,).to_variant()));
+        self.show_osd(
+            if muted {
+                "microphone-disabled-symbolic"
+            } else {
+                "audio-input-microphone-symbolic"
+            },
+            None,
+        );
+    }
+
+    fn key_volume_step(&self) -> f64 {
+        self.sound_settings.as_ref().map_or(STEP, |settings| {
+            f64::from(settings.int("volume-step")) / 100.0
+        })
+    }
+
+    fn stepped(last: &Cell<KeyStep>, now: i64, current: f64, step: f64, most: f64) -> f64 {
+        let from = if now - last.get().at < KEY_HOLD_USEC {
+            last.get().level
+        } else {
+            current
+        };
+        let level = (from + step).clamp(0.0, most.max(from));
+        last.set(KeyStep { level, at: now });
+        level
+    }
+
+    fn step_volume(&self, step: f64) {
+        let services = self.services.borrow();
+        let Some(audio) = services
+            .audio
+            .as_ref()
+            .filter(|audio| bus::owned(Some(audio)) && bus::flag(Some(audio), "Available"))
+        else {
+            return;
+        };
+        // Keys go no louder than normal, though the slider in other tools
+        // can.
+        let level = Self::stepped(
+            &self.key_volume,
+            glib::monotonic_time(),
+            bus::level(Some(audio), "Volume"),
+            step,
+            1.0,
+        );
+        bus::call(audio, "SetVolume", Some((level,).to_variant()));
+        self.show_osd(volume_icon(level, level <= 0.0), Some(level));
+    }
+
+    fn step_brightness(&self, step: f64) {
+        let services = self.services.borrow();
+        let Some(backlight) = services.backlight.as_ref().filter(|backlight| {
+            bus::owned(Some(backlight)) && bus::flag(Some(backlight), "Available")
+        }) else {
+            return;
+        };
+        let level = Self::stepped(
+            &self.key_brightness,
+            glib::monotonic_time(),
+            bus::level(Some(backlight), "Brightness"),
+            step,
+            1.0,
+        )
+        .min(1.0);
+        bus::call(backlight, "SetBrightness", Some((level,).to_variant()));
+        self.show_osd("display-brightness-symbolic", Some(level));
+    }
+}
+
+impl Drop for ControlCenter {
+    fn drop(&mut self) {
+        for name in KEY_ACTIONS {
+            self.application.remove_action(name);
+        }
+        for task in self.starting.take() {
+            task.abort();
+        }
+        if let Some(inhibitor) = self.inhibitor.take() {
+            inhibitor.destroy();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::{ControlCenter, KeyStep};
+
+    #[test]
+    fn a_held_key_steps_on_from_what_it_set() {
+        let last = Cell::new(KeyStep::default());
+        assert!((ControlCenter::stepped(&last, 10_000_000, 0.5, 0.05, 1.0) - 0.55).abs() < 1e-9);
+        // The service has not caught up yet.
+        assert!((ControlCenter::stepped(&last, 10_100_000, 0.5, 0.05, 1.0) - 0.6).abs() < 1e-9);
+        // Let go for long, it starts from what the service says.
+        assert!((ControlCenter::stepped(&last, 20_000_000, 0.3, 0.05, 1.0) - 0.35).abs() < 1e-9);
+    }
+
+    #[test]
+    fn keys_go_no_louder_than_normal_unless_it_already_is() {
+        let last = Cell::new(KeyStep::default());
+        assert!((ControlCenter::stepped(&last, 10_000_000, 0.98, 0.05, 1.0) - 1.0).abs() < 1e-9);
+        let last = Cell::new(KeyStep::default());
+        assert!((ControlCenter::stepped(&last, 10_000_000, 1.2, 0.05, 1.0) - 1.2).abs() < 1e-9);
+        assert!((ControlCenter::stepped(&last, 30_000_000, 0.02, -0.05, 1.0)).abs() < 1e-9);
+    }
+}

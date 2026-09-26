@@ -25,7 +25,7 @@ pub use self::{
     client::Client,
     clients::{Input, Locker, Locking, Window},
     compositor::Compositor,
-    service::{Answer, Call, FdAnswer, Reply, Service, ServiceBuilder},
+    service::{Answer, Call, FdAnswer, Properties, Reply, Service, ServiceBuilder},
     session::{Session, SessionBuilder},
 };
 pub use meridian::{

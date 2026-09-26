@@ -1,0 +1,1270 @@
+//! The Control Center and what it shows, in a session of its own with
+//! stand-ins on its buses for everything it follows: meridian-daemon's sound
+//! and brightness, power-profiles-daemon, `UPower`, `NetworkManager`, `BlueZ`, a
+//! media player and logind.
+
+use std::{
+    collections::HashMap,
+    fs,
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::Duration,
+};
+
+use glib::{
+    Variant,
+    variant::{ObjectPath, ToVariant},
+};
+use meridian_testing::{Call, Client, Image, KeyAction, Service, Session, wait_until};
+
+const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
+
+const DAEMON: &str = "org.meridian.Daemon";
+const AUDIO_PATH: &str = "/org/meridian/Audio";
+const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
+  <method name="SetVolume"><arg type="d" direction="in"/></method>
+  <method name="SetMuted"><arg type="b" direction="in"/></method>
+  <method name="SetDefaultOutput"><arg type="s" direction="in"/></method>
+  <method name="SetInputMuted"><arg type="b" direction="in"/></method>
+  <property name="Available" type="b" access="read"/>
+  <property name="Volume" type="d" access="read"/>
+  <property name="Muted" type="b" access="read"/>
+  <property name="Outputs" type="a(ss)" access="read"/>
+  <property name="DefaultOutput" type="s" access="read"/>
+  <property name="HasInput" type="b" access="read"/>
+  <property name="InputMuted" type="b" access="read"/>
+</interface></node>"#;
+const BRIGHTNESS_PATH: &str = "/org/meridian/Brightness";
+const BRIGHTNESS_XML: &str = r#"<node><interface name="org.meridian.Brightness">
+  <method name="SetBrightness"><arg type="d" direction="in"/></method>
+  <property name="Available" type="b" access="read"/>
+  <property name="Brightness" type="d" access="read"/>
+</interface></node>"#;
+
+const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
+const PROFILES_XML: &str = r#"<node><interface name="org.freedesktop.UPower.PowerProfiles">
+  <property name="ActiveProfile" type="s" access="readwrite"/>
+  <property name="Profiles" type="aa{sv}" access="read"/>
+</interface></node>"#;
+const BATTERY_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
+const BATTERY_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Device">
+  <property name="IsPresent" type="b" access="read"/>
+  <property name="Percentage" type="d" access="read"/>
+  <property name="IconName" type="s" access="read"/>
+</interface></node>"#;
+
+const NM: &str = "/org/freedesktop/NetworkManager";
+const WIRED: &str = "/org/freedesktop/NetworkManager/Devices/1";
+const WIFI: &str = "/org/freedesktop/NetworkManager/Devices/2";
+const HOME: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
+const CAFE: &str = "/org/freedesktop/NetworkManager/AccessPoint/2";
+const FAR: &str = "/org/freedesktop/NetworkManager/AccessPoint/3";
+const ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/1";
+const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager">
+  <method name="ActivateConnection">
+    <arg type="o" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
+    <arg type="o" direction="out"/>
+  </method>
+  <method name="AddAndActivateConnection">
+    <arg type="a{sa{sv}}" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
+    <arg type="o" direction="out"/><arg type="o" direction="out"/>
+  </method>
+  <property name="Devices" type="ao" access="read"/>
+  <property name="WirelessEnabled" type="b" access="readwrite"/>
+  <property name="PrimaryConnectionType" type="s" access="read"/>
+  <property name="State" type="u" access="read"/>
+</interface></node>"#;
+const DEVICE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device">
+  <method name="Disconnect"/>
+  <property name="DeviceType" type="u" access="read"/>
+  <property name="State" type="u" access="read"/>
+  <property name="Managed" type="b" access="read"/>
+  <property name="ActiveConnection" type="o" access="read"/>
+</interface></node>"#;
+const WIRELESS_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device.Wireless">
+  <method name="RequestScan"><arg type="a{sv}" direction="in"/></method>
+  <property name="AccessPoints" type="ao" access="read"/>
+  <property name="ActiveAccessPoint" type="o" access="read"/>
+</interface></node>"#;
+const ACCESS_POINT_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.AccessPoint">
+  <property name="Ssid" type="ay" access="read"/>
+  <property name="Strength" type="y" access="read"/>
+  <property name="Flags" type="u" access="read"/>
+  <property name="WpaFlags" type="u" access="read"/>
+  <property name="RsnFlags" type="u" access="read"/>
+</interface></node>"#;
+const ACTIVE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Connection.Active">
+  <property name="Id" type="s" access="read"/>
+</interface></node>"#;
+const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings">
+  <method name="ListConnections"><arg type="ao" direction="out"/></method>
+</interface></node>"#;
+
+const ADAPTER: &str = "/org/bluez/hci0";
+const HEADPHONES: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
+const OBJECT_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.DBus.ObjectManager">
+  <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
+  <signal name="InterfacesAdded"><arg type="o"/><arg type="a{sa{sv}}"/></signal>
+  <signal name="InterfacesRemoved"><arg type="o"/><arg type="as"/></signal>
+</interface></node>"#;
+const ADAPTER_XML: &str = r#"<node><interface name="org.bluez.Adapter1">
+  <property name="Powered" type="b" access="readwrite"/>
+</interface></node>"#;
+const BLUETOOTH_DEVICE_XML: &str = r#"<node><interface name="org.bluez.Device1">
+  <method name="Connect"/>
+  <method name="Disconnect"/>
+  <property name="Alias" type="s" access="read"/>
+  <property name="Paired" type="b" access="read"/>
+  <property name="Connected" type="b" access="read"/>
+  <property name="Icon" type="s" access="read"/>
+</interface></node>"#;
+
+const PLAYER_NAME: &str = "org.mpris.MediaPlayer2.tester";
+const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
+const APPLICATION_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2">
+  <method name="Raise"/>
+  <property name="Identity" type="s" access="read"/>
+  <property name="CanRaise" type="b" access="read"/>
+</interface></node>"#;
+const PLAYER_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2.Player">
+  <method name="PlayPause"/>
+  <method name="Next"/>
+  <method name="Previous"/>
+  <property name="PlaybackStatus" type="s" access="read"/>
+  <property name="Metadata" type="a{sv}" access="read"/>
+  <property name="CanPlay" type="b" access="read"/>
+  <property name="CanPause" type="b" access="read"/>
+  <property name="CanGoNext" type="b" access="read"/>
+  <property name="CanGoPrevious" type="b" access="read"/>
+</interface></node>"#;
+
+const LOGIND_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
+  <method name="Suspend"><arg type="b" direction="in"/></method>
+</interface></node>"#;
+
+fn path(path: &str) -> ObjectPath {
+    ObjectPath::try_from(path).expect("an object path")
+}
+
+fn paths(list: &[&str]) -> Variant {
+    list.iter()
+        .map(|each| path(each))
+        .collect::<Vec<_>>()
+        .to_variant()
+}
+
+fn daemon(session: &Session) -> Service {
+    Service::builder(DAEMON)
+        .object_with_properties(
+            AUDIO_PATH,
+            AUDIO_XML,
+            &[
+                ("Available", true.to_variant()),
+                ("Volume", 0.5.to_variant()),
+                ("Muted", false.to_variant()),
+                (
+                    "Outputs",
+                    vec![("one", "Speakers One"), ("two", "Speakers Two")].to_variant(),
+                ),
+                ("DefaultOutput", "one".to_variant()),
+                ("HasInput", true.to_variant()),
+                ("InputMuted", false.to_variant()),
+            ],
+            |call, properties| {
+                let name = match call.method.as_str() {
+                    "SetVolume" => "Volume",
+                    "SetMuted" => "Muted",
+                    "SetDefaultOutput" => "DefaultOutput",
+                    _ => "InputMuted",
+                };
+                properties.set(name, call.parameters.child_value(0));
+                Ok(None)
+            },
+        )
+        .object_with_properties(
+            BRIGHTNESS_PATH,
+            BRIGHTNESS_XML,
+            &[
+                ("Available", true.to_variant()),
+                ("Brightness", 0.5.to_variant()),
+            ],
+            |call, properties| {
+                properties.set("Brightness", call.parameters.child_value(0));
+                Ok(None)
+            },
+        )
+        .start(session.session_bus().address())
+}
+
+fn access_point(ssid: &str, strength: u8, secured: bool) -> [(&'static str, Variant); 5] {
+    [
+        ("Ssid", ssid.as_bytes().to_variant()),
+        ("Strength", strength.to_variant()),
+        ("Flags", u32::from(secured).to_variant()),
+        ("WpaFlags", 0u32.to_variant()),
+        ("RsnFlags", if secured { 0x188u32 } else { 0 }.to_variant()),
+    ]
+}
+
+fn network_manager(session: &Session) -> Service {
+    Service::builder("org.freedesktop.NetworkManager")
+        .object_with_properties(
+            NM,
+            MANAGER_XML,
+            &[
+                ("Devices", paths(&[WIRED, WIFI])),
+                ("WirelessEnabled", true.to_variant()),
+                ("PrimaryConnectionType", "802-3-ethernet".to_variant()),
+                ("State", 70u32.to_variant()),
+            ],
+            |call, _| {
+                Ok(Some(if call.method == "ActivateConnection" {
+                    (path(ACTIVE),).to_variant()
+                } else {
+                    (path(&format!("{NM}/Settings/1")), path(ACTIVE)).to_variant()
+                }))
+            },
+        )
+        .object_with_properties(
+            WIRED,
+            DEVICE_XML,
+            &[
+                ("DeviceType", 1u32.to_variant()),
+                ("State", 100u32.to_variant()),
+                ("Managed", true.to_variant()),
+                ("ActiveConnection", path(ACTIVE).to_variant()),
+            ],
+            |_, properties| {
+                properties.set("State", 30u32.to_variant());
+                Ok(None)
+            },
+        )
+        .properties(
+            WIFI,
+            DEVICE_XML,
+            &[
+                ("DeviceType", 2u32.to_variant()),
+                ("State", 30u32.to_variant()),
+                ("Managed", true.to_variant()),
+                ("ActiveConnection", path("/").to_variant()),
+            ],
+        )
+        .object_with_properties(
+            WIFI,
+            WIRELESS_XML,
+            &[
+                ("AccessPoints", paths(&[HOME, CAFE, FAR])),
+                ("ActiveAccessPoint", path("/").to_variant()),
+            ],
+            |_, _| Ok(None),
+        )
+        .properties(HOME, ACCESS_POINT_XML, &access_point("Home", 80, true))
+        .properties(CAFE, ACCESS_POINT_XML, &access_point("Cafe", 40, false))
+        .properties(
+            FAR,
+            ACCESS_POINT_XML,
+            &access_point("The Network Upstairs Behind The Kitchen Door", 10, false),
+        )
+        .properties(
+            ACTIVE,
+            ACTIVE_XML,
+            &[("Id", "Wired connection 1".to_variant())],
+        )
+        .object(&format!("{NM}/Settings"), SETTINGS_XML, |_| {
+            Ok(Some((Vec::<ObjectPath>::new(),).to_variant()))
+        })
+        .start(session.system_bus().address())
+}
+
+fn bluez(session: &Session) -> Service {
+    let adapter = [("Powered", true.to_variant())];
+    let headphones = [
+        ("Alias", "Headphones".to_variant()),
+        ("Paired", true.to_variant()),
+        ("Connected", false.to_variant()),
+        ("Icon", "audio-headphones".to_variant()),
+    ];
+    let managed = |interface: &str, properties: &[(&str, Variant)]| {
+        HashMap::from([(
+            interface.to_owned(),
+            properties
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                .collect::<HashMap<String, Variant>>(),
+        )])
+    };
+    let objects = HashMap::from([
+        (path(ADAPTER), managed("org.bluez.Adapter1", &adapter)),
+        (path(HEADPHONES), managed("org.bluez.Device1", &headphones)),
+    ]);
+    let objects = (objects,).to_variant();
+    Service::builder("org.bluez")
+        .object("/", OBJECT_MANAGER_XML, move |_| Ok(Some(objects.clone())))
+        .properties(ADAPTER, ADAPTER_XML, &adapter)
+        .object_with_properties(
+            HEADPHONES,
+            BLUETOOTH_DEVICE_XML,
+            &headphones,
+            |call, properties| {
+                properties.set("Connected", (call.method == "Connect").to_variant());
+                Ok(None)
+            },
+        )
+        .start(session.system_bus().address())
+}
+
+fn player(session: &Session, cover: &std::path::Path) -> Service {
+    let metadata = HashMap::from([
+        ("xesam:title", "A Song".to_variant()),
+        ("xesam:artist", vec!["Someone"].to_variant()),
+        (
+            "mpris:artUrl",
+            glib::filename_to_uri(cover, None)
+                .expect("the cover's address")
+                .to_variant(),
+        ),
+    ]);
+    Service::builder(PLAYER_NAME)
+        .object_with_properties(
+            PLAYER_PATH,
+            APPLICATION_XML,
+            &[
+                ("Identity", "Tester".to_variant()),
+                ("CanRaise", true.to_variant()),
+            ],
+            |_, _| Ok(None),
+        )
+        .object_with_properties(
+            PLAYER_PATH,
+            PLAYER_XML,
+            &[
+                ("PlaybackStatus", "Playing".to_variant()),
+                ("Metadata", metadata.to_variant()),
+                ("CanPlay", true.to_variant()),
+                ("CanPause", true.to_variant()),
+                ("CanGoNext", true.to_variant()),
+                ("CanGoPrevious", true.to_variant()),
+            ],
+            |_, _| Ok(None),
+        )
+        .start(session.session_bus().address())
+}
+
+struct Notifier {
+    heard: Arc<Mutex<Vec<String>>>,
+    main_loop: glib::MainLoop,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Notifier {
+    fn send(session: &Session, critical: bool) -> Self {
+        const NAME: &str = "org.freedesktop.Notifications";
+        const PATH: &str = "/org/freedesktop/Notifications";
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let address = session.session_bus().address().to_owned();
+        let (sent, sending) = mpsc::channel();
+        let hearing = Arc::clone(&heard);
+        let thread = thread::spawn(move || {
+            let context = glib::MainContext::new();
+            let _default = context.acquire().expect("the notifier's own context");
+            context
+                .with_thread_default(|| {
+                    let main_loop = glib::MainLoop::new(Some(&context), false);
+                    let connection = gio::DBusConnection::for_address_sync(
+                        &address,
+                        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+                        None,
+                        gio::Cancellable::NONE,
+                    )
+                    .expect("the notifier connects");
+                    let hints = HashMap::from([("urgency", (u8::from(critical) + 1).to_variant())]);
+                    let (id,): (u32,) = connection
+                        .call_sync(
+                            Some(NAME),
+                            PATH,
+                            NAME,
+                            "Notify",
+                            Some(
+                                &(
+                                    "Tester",
+                                    0u32,
+                                    "mail-unread-symbolic",
+                                    "Hello",
+                                    "Something happened",
+                                    vec!["default", "Open", "reply", "Reply"],
+                                    hints,
+                                    -1i32,
+                                )
+                                    .to_variant(),
+                            ),
+                            Some(glib::VariantTy::new("(u)").expect("a type")),
+                            gio::DBusCallFlags::NONE,
+                            -1,
+                            gio::Cancellable::NONE,
+                        )
+                        .expect("the notification sent")
+                        .get()
+                        .expect("its id");
+                    let _subscriptions: Vec<_> = ["ActionInvoked", "NotificationClosed"]
+                        .into_iter()
+                        .map(|member| {
+                            let hearing = Arc::clone(&hearing);
+                            connection.subscribe_to_signal(
+                                Some(NAME),
+                                Some(NAME),
+                                Some(member),
+                                Some(PATH),
+                                None,
+                                gio::DBusSignalFlags::NONE,
+                                move |signal| {
+                                    let line = if signal.signal_name == "ActionInvoked" {
+                                        signal
+                                            .parameters
+                                            .get::<(u32, String)>()
+                                            .filter(|(of, _)| *of == id)
+                                            .map(|(_, action)| format!("Invoked {action}"))
+                                    } else {
+                                        signal
+                                            .parameters
+                                            .get::<(u32, u32)>()
+                                            .filter(|(of, _)| *of == id)
+                                            .map(|(_, reason)| format!("Closed {reason}"))
+                                    };
+                                    if let Some(line) = line {
+                                        hearing.lock().expect("what it heard").push(line);
+                                    }
+                                },
+                            )
+                        })
+                        .collect();
+                    let _ = sent.send(main_loop.clone());
+                    main_loop.run();
+                })
+                .expect("the notifier's context made the default");
+        });
+        let main_loop = sending.recv().expect("the notification sent");
+        Self {
+            heard,
+            main_loop,
+            thread: Some(thread),
+        }
+    }
+
+    #[track_caller]
+    fn wait_heard(&self, line: &str) {
+        wait_until(&format!("{line:?} about the notification"), || {
+            self.heard
+                .lock()
+                .expect("what it heard")
+                .iter()
+                .any(|heard| heard == line)
+        });
+    }
+}
+
+impl Drop for Notifier {
+    fn drop(&mut self) {
+        self.main_loop.quit();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+// Places on the display the default session's size: the button that opens
+// the Control Center, then places in the card with every service there, and
+// on the page a tile or a button opens in its place.
+const STATUS: (i32, i32) = (850, 16);
+const MENU: (i32, i32) = (560, 154);
+const MENU_COLOR: [u8; 3] = [0x36, 0x36, 0x3A];
+const ACCENT: [u8; 3] = [0x35, 0x84, 0xE4];
+const SCREENSHOT: (i32, i32) = (580, 74);
+const POWER: (i32, i32) = (913, 74);
+const WIFI_TOGGLE: (i32, i32) = (593, 135);
+const WIFI_PAGE: (i32, i32) = (650, 135);
+const BLUETOOTH_TOGGLE: (i32, i32) = (593, 207);
+const BLUETOOTH_PAGE: (i32, i32) = (650, 207);
+const COVER: (i32, i32) = (783, 133);
+const COVER_ACROSS: (i32, i32) = (592, 135);
+const SONG: (i32, i32) = (800, 166);
+const PREVIOUS: (i32, i32) = (791, 216);
+const PLAY_PAUSE: (i32, i32) = (841, 216);
+const NEXT: (i32, i32) = (892, 216);
+const DARK_STYLE: (i32, i32) = (593, 279);
+const POWER_MODE: (i32, i32) = (737, 279);
+const DO_NOT_DISTURB: (i32, i32) = (850, 279);
+const SLIDER_LEFT: i32 = 620;
+const SLIDER_RIGHT: i32 = 875;
+const BRIGHTNESS_Y: i32 = 367;
+const VOLUME_Y: i32 = 450;
+const OUTPUTS: (i32, i32) = (900, 450);
+const BACK: (i32, i32) = (581, 74);
+const PAGE_SWITCH: (i32, i32) = (908, 74);
+const OSD: (i32, i32) = (900, 48);
+
+fn choice(row: i32) -> (i32, i32) {
+    (640, 120 + 40 * row)
+}
+
+fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
+    pixel
+        .iter()
+        .zip(color)
+        .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
+}
+
+struct Center {
+    session: Session,
+    daemon: Service,
+    profiles: Service,
+    _battery: Service,
+    network: Option<Service>,
+    bluez: Option<Service>,
+    player: Option<Service>,
+    logind: Service,
+    _shell: Client,
+}
+
+impl Center {
+    fn start() -> Self {
+        Self::start_with(&[])
+    }
+
+    fn start_with(settings: &[(&str, &str, &str)]) -> Self {
+        Self::started(settings, &[])
+    }
+
+    fn start_without(missing: &[&str]) -> Self {
+        Self::started(&[], missing)
+    }
+
+    fn started(settings: &[(&str, &str, &str)], missing: &[&str]) -> Self {
+        let wanted = |name: &str| !missing.contains(&name);
+        let session = settings
+            .iter()
+            .fold(
+                Session::builder()
+                    .system_bus()
+                    // The clock as wide whatever the day, so the rest stays
+                    // put.
+                    .setting("org/gnome/desktop/interface", "clock-show-date", "false"),
+                |builder, &(path, key, value)| builder.setting(path, key, value),
+            )
+            .start();
+        fs::write(
+            session.directory().join("config/user-dirs.dirs"),
+            format!(
+                "XDG_PICTURES_DIR=\"{}\"\n",
+                session.directory().join("pictures").display()
+            ),
+        )
+        .expect("the user's folders");
+        let cover = session.directory().join("cover.png");
+        Image {
+            width: 8,
+            height: 8,
+            pixels: [255, 0, 0, 255].repeat(64),
+        }
+        .write_png(&cover)
+        .expect("the cover written");
+        let profiles = Service::builder("org.freedesktop.UPower.PowerProfiles")
+            .properties(
+                PROFILES_PATH,
+                PROFILES_XML,
+                &[
+                    ("ActiveProfile", "balanced".to_variant()),
+                    (
+                        "Profiles",
+                        ["power-saver", "balanced", "performance"]
+                            .iter()
+                            .map(|profile| HashMap::from([("Profile", profile.to_variant())]))
+                            .collect::<Vec<_>>()
+                            .to_variant(),
+                    ),
+                ],
+            )
+            .start(session.system_bus().address());
+        let battery = Service::builder("org.freedesktop.UPower")
+            .properties(
+                BATTERY_PATH,
+                BATTERY_XML,
+                &[
+                    ("IsPresent", true.to_variant()),
+                    ("Percentage", 83.0.to_variant()),
+                    ("IconName", "battery-good-symbolic".to_variant()),
+                ],
+            )
+            .start(session.system_bus().address());
+        let logind = Service::builder("org.freedesktop.login1")
+            .object("/org/freedesktop/login1", LOGIND_MANAGER_XML, |_| Ok(None))
+            .start(session.system_bus().address());
+        let center = Self {
+            daemon: daemon(&session),
+            profiles,
+            _battery: battery,
+            network: wanted("org.freedesktop.NetworkManager").then(|| network_manager(&session)),
+            bluez: wanted("org.bluez").then(|| bluez(&session)),
+            player: wanted(PLAYER_NAME).then(|| player(&session, &cover)),
+            logind,
+            _shell: session.client(session.command(SHELL)),
+            session,
+        };
+        wait_until("the bar to take room", || {
+            center.session.compositor().outputs()[0].usable.y > 0
+        });
+        let bus = center.session.session_bus();
+        let connection = bus.connect();
+        wait_until("the shell on the bus", || {
+            bus.has_owner(&connection, "org.meridian.Shell")
+        });
+        center.session.compositor().settle();
+        center
+    }
+
+    fn network(&self) -> &Service {
+        self.network.as_ref().expect("NetworkManager")
+    }
+
+    fn bluez(&self) -> &Service {
+        self.bluez.as_ref().expect("BlueZ")
+    }
+
+    fn player(&self) -> &Service {
+        self.player.as_ref().expect("a player")
+    }
+
+    fn screenshot(&self) -> Image {
+        self.session.compositor().screenshot()
+    }
+
+    fn shows(&self, (x, y): (i32, i32), color: [u8; 3]) -> bool {
+        close_to(self.screenshot().pixel(x, y), color, 8)
+    }
+
+    fn menu_shown(&self) -> bool {
+        self.shows(MENU, MENU_COLOR)
+    }
+
+    fn click(&self, (x, y): (i32, i32)) {
+        self.session.compositor().click(x, y);
+    }
+
+    fn click_and_settle(&self, place: (i32, i32)) {
+        self.click(place);
+        // A page slides in over this long, at most.
+        thread::sleep(Duration::from_millis(300));
+        self.session.compositor().settle();
+    }
+
+    fn open_menu(&self) {
+        self.click(STATUS);
+        wait_until("the menu to open", || self.menu_shown());
+        self.session.compositor().settle();
+    }
+
+    fn key(&self, keysym: &str) {
+        self.session.compositor().key(keysym, KeyAction::Tap);
+    }
+
+    fn setting(&self, schema: &str, key: &str) -> String {
+        let mut command = self.session.command("gsettings");
+        command.args(["get", schema, key]);
+        let output = command.output().expect("gsettings runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn audio(&self, name: &str) -> Variant {
+        self.daemon
+            .properties(AUDIO_PATH)
+            .get(name)
+            .unwrap_or_else(|| panic!("no {name}"))
+    }
+
+    fn volume(&self) -> f64 {
+        self.audio("Volume").get().expect("a volume")
+    }
+
+    #[track_caller]
+    fn wait_volume(&self, level: f64) {
+        wait_until(&format!("the volume at {level}"), || {
+            (self.volume() - level).abs() < 0.02
+        });
+    }
+
+    fn card_bottom(&self) -> i32 {
+        let image = self.screenshot();
+        (MENU.1..i32::try_from(image.height).expect("a height"))
+            .rev()
+            .find(|&y| close_to(image.pixel(MENU.0, y), MENU_COLOR, 8))
+            .expect("a card")
+    }
+
+    fn card_edges(&self) -> (i32, i32) {
+        let image = self.screenshot();
+        let inside: Vec<i32> = (0..i32::try_from(image.width).expect("a width"))
+            .filter(|&x| close_to(image.pixel(x, MENU.1), MENU_COLOR, 8))
+            .collect();
+        (inside[0], inside[inside.len() - 1])
+    }
+}
+
+#[track_caller]
+fn wait_called(service: &Service, method: &str) -> Call {
+    wait_until(&format!("a call to {method}"), || {
+        !service.calls_to(method).is_empty()
+    });
+    service.calls_to(method).pop().expect("the call")
+}
+
+#[track_caller]
+fn wait_set(service: &Service, name: &str, value: &Variant) {
+    wait_until(&format!("{name} to be set to {value}"), || {
+        service.calls_to("Set").iter().any(|call| {
+            call.parameters
+                .get::<(String, Variant)>()
+                .is_some_and(|(set, to)| set == name && &to == value)
+        })
+    });
+}
+
+#[test]
+fn the_slider_sets_the_volume() {
+    let center = Center::start();
+    center.open_menu();
+    center.click((SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4, VOLUME_Y));
+    wait_until("the volume at a quarter", || {
+        (center.volume() - 0.25).abs() < 0.06
+    });
+}
+
+#[test]
+fn the_slider_follows_the_volume() {
+    let center = Center::start();
+    center.open_menu();
+    center
+        .daemon
+        .properties(AUDIO_PATH)
+        .set("Volume", 0.25.to_variant());
+    let filled = |fraction: f64| {
+        let x = SLIDER_LEFT + (f64::from(SLIDER_RIGHT - SLIDER_LEFT) * fraction) as i32;
+        close_to(center.screenshot().pixel(x, VOLUME_Y), ACCENT, 30)
+    };
+    wait_until("the slider a quarter of the way", || {
+        filled(0.15) && !filled(0.4)
+    });
+}
+
+#[test]
+fn the_output_is_chosen_from_its_list() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(OUTPUTS);
+    center.click(choice(1));
+    wait_until("the second output to be the default", || {
+        center.audio("DefaultOutput").get::<String>().as_deref() == Some("two")
+    });
+}
+
+#[test]
+fn the_power_mode_tile_goes_to_the_next_mode() {
+    let center = Center::start();
+    center.open_menu();
+    center.click(POWER_MODE);
+    wait_set(
+        &center.profiles,
+        "ActiveProfile",
+        &"performance".to_variant(),
+    );
+    center.session.compositor().settle();
+    center.click(POWER_MODE);
+    wait_set(
+        &center.profiles,
+        "ActiveProfile",
+        &"power-saver".to_variant(),
+    );
+}
+
+#[test]
+fn a_long_network_name_leaves_the_menu_its_width() {
+    let center = Center::start();
+    center.open_menu();
+    let edges = center.card_edges();
+    center.click_and_settle(WIFI_PAGE);
+    assert_eq!(center.card_edges(), edges);
+}
+
+#[test]
+fn a_click_under_the_menu_closes_it() {
+    let center = Center::start();
+    center.open_menu();
+    center.click((MENU.0, 560));
+    wait_until("the menu to close", || !center.menu_shown());
+}
+
+#[test]
+fn dark_style_is_switched_on() {
+    let center = Center::start();
+    center.open_menu();
+    center.click(DARK_STYLE);
+    wait_until("the dark style", || {
+        center.setting("org.gnome.desktop.interface", "color-scheme") == "'prefer-dark'"
+    });
+}
+
+#[test]
+fn wired_is_disconnected_from_the_wifi_page() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(WIFI_PAGE);
+    center.click(choice(0));
+    assert_eq!(wait_called(center.network(), "Disconnect").path, WIRED);
+}
+
+#[test]
+fn wifi_is_switched_off() {
+    let center = Center::start();
+    center.open_menu();
+    center.click(WIFI_TOGGLE);
+    wait_set(center.network(), "WirelessEnabled", &false.to_variant());
+}
+
+#[test]
+fn the_page_switch_does_what_the_tile_does() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(WIFI_PAGE);
+    center.click(PAGE_SWITCH);
+    wait_set(center.network(), "WirelessEnabled", &false.to_variant());
+}
+
+#[test]
+fn back_returns_to_the_card() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(BLUETOOTH_PAGE);
+    center.click_and_settle(BACK);
+    center.click(WIFI_TOGGLE);
+    wait_set(center.network(), "WirelessEnabled", &false.to_variant());
+}
+
+#[test]
+fn an_open_network_is_joined_from_the_list() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(WIFI_PAGE);
+    wait_called(center.network(), "RequestScan");
+    center.click(choice(2));
+    let join = wait_called(center.network(), "AddAndActivateConnection");
+    let (settings, _, point) = join
+        .parameters
+        .get::<(
+            HashMap<String, HashMap<String, Variant>>,
+            ObjectPath,
+            ObjectPath,
+        )>()
+        .expect("a connection to add");
+    assert_eq!(point.as_str(), CAFE);
+    assert!(!settings.contains_key("802-11-wireless-security"));
+}
+
+#[test]
+fn a_secured_network_asks_for_its_password() {
+    let center = Center::start();
+    let compositor = center.session.compositor();
+    center.open_menu();
+    center.click_and_settle(WIFI_PAGE);
+    let before = compositor.windows().len();
+    center.click(choice(1));
+    wait_until("the password to be asked", || {
+        compositor.windows().len() > before
+    });
+    compositor.settle();
+    compositor.type_text("hunter22");
+    compositor.tap("Return");
+    let join = wait_called(center.network(), "AddAndActivateConnection");
+    let (settings, _, point) = join
+        .parameters
+        .get::<(
+            HashMap<String, HashMap<String, Variant>>,
+            ObjectPath,
+            ObjectPath,
+        )>()
+        .expect("a connection to add");
+    assert_eq!(point.as_str(), HOME);
+    let password = settings["802-11-wireless-security"]["psk"].get::<String>();
+    assert_eq!(password.as_deref(), Some("hunter22"));
+}
+
+#[test]
+fn a_bluetooth_device_is_connected_from_the_list() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(BLUETOOTH_PAGE);
+    center.click(choice(0));
+    assert_eq!(wait_called(center.bluez(), "Connect").path, HEADPHONES);
+}
+
+#[test]
+fn bluetooth_is_switched_off() {
+    let center = Center::start();
+    center.open_menu();
+    center.click(BLUETOOTH_TOGGLE);
+    wait_set(center.bluez(), "Powered", &false.to_variant());
+}
+
+#[test]
+fn the_power_menu_suspends() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(POWER);
+    center.click(choice(0));
+    let suspend = wait_called(&center.logind, "Suspend");
+    assert_eq!(suspend.parameters.get::<(bool,)>(), Some((true,)));
+}
+
+#[test]
+fn without_bluetooth_do_not_disturb_takes_its_place() {
+    let center = Center::start_without(&["org.bluez"]);
+    center.open_menu();
+    center.click(BLUETOOTH_TOGGLE);
+    wait_until("banners to be hidden", || {
+        center.setting("org.gnome.desktop.notifications", "show-banners") == "false"
+    });
+}
+
+#[test]
+fn without_connections_the_media_goes_across() {
+    let center = Center::start_without(&["org.bluez", "org.freedesktop.NetworkManager"]);
+    center.open_menu();
+    assert!(
+        center.shows(COVER_ACROSS, [255, 0, 0]),
+        "the cover is not on the left"
+    );
+}
+
+#[test]
+fn the_media_keeps_its_size_with_nothing_playing() {
+    let bottom = |missing: &[&str]| {
+        let center = Center::start_without(missing);
+        center.open_menu();
+        center.card_bottom()
+    };
+    let across = ["org.bluez", "org.freedesktop.NetworkManager"];
+    assert_eq!(
+        bottom(&across),
+        bottom(&[across[0], across[1], PLAYER_NAME]),
+        "the card changed its height"
+    );
+}
+
+#[test]
+fn do_not_disturb_hides_banners() {
+    let center = Center::start();
+    center.open_menu();
+    center.click(DO_NOT_DISTURB);
+    wait_until("banners to be hidden", || {
+        center.setting("org.gnome.desktop.notifications", "show-banners") == "false"
+    });
+}
+
+#[test]
+fn what_is_playing_shows_its_cover() {
+    let center = Center::start();
+    center.open_menu();
+    wait_until("the cover", || center.shows(COVER, [255, 0, 0]));
+}
+
+#[test]
+fn the_media_buttons_go_to_the_player() {
+    let center = Center::start();
+    center.open_menu();
+    for (place, method) in [
+        (PLAY_PAUSE, "PlayPause"),
+        (NEXT, "Next"),
+        (PREVIOUS, "Previous"),
+    ] {
+        center.click(place);
+        wait_called(center.player(), method);
+    }
+}
+
+#[test]
+fn a_click_on_the_song_brings_its_player_up() {
+    let center = Center::start();
+    center.open_menu();
+    center.click(SONG);
+    wait_called(center.player(), "Raise");
+    wait_until("the menu to close", || !center.menu_shown());
+}
+
+#[test]
+fn the_volume_keys_step_the_volume() {
+    let center = Center::start();
+    center.key("XF86AudioRaiseVolume");
+    center.wait_volume(0.55);
+    center.key("XF86AudioLowerVolume");
+    center.key("XF86AudioLowerVolume");
+    center.wait_volume(0.45);
+}
+
+#[test]
+fn the_volume_keys_go_by_the_step_set() {
+    let center = Center::start_with(&[("org/meridian/sound", "volume-step", "10")]);
+    center.key("XF86AudioRaiseVolume");
+    center.wait_volume(0.6);
+}
+
+#[test]
+fn a_turn_of_the_wheel_over_the_volume_is_a_step() {
+    let center = Center::start();
+    center.open_menu();
+    let compositor = center.session.compositor();
+    compositor.move_pointer(SLIDER_LEFT.midpoint(SLIDER_RIGHT), VOLUME_Y);
+    compositor.scroll(0.0, -1.0);
+    center.wait_volume(0.55);
+}
+
+#[test]
+fn a_held_volume_key_goes_on_turning_it_up() {
+    let center = Center::start();
+    center
+        .daemon
+        .properties(AUDIO_PATH)
+        .set("Volume", 0.2.to_variant());
+    let compositor = center.session.compositor();
+    compositor.key("XF86AudioRaiseVolume", KeyAction::Press);
+    thread::sleep(Duration::from_millis(1500));
+    compositor.key("XF86AudioRaiseVolume", KeyAction::Release);
+    wait_until("the volume to go on up", || center.volume() > 0.35);
+}
+
+#[test]
+fn the_mute_keys_mute_the_sound_and_the_microphone() {
+    let center = Center::start();
+    center.key("XF86AudioMute");
+    wait_until("the sound muted", || {
+        center.audio("Muted").get() == Some(true)
+    });
+    center.key("XF86AudioMicMute");
+    wait_until("the microphone muted", || {
+        center.audio("InputMuted").get() == Some(true)
+    });
+}
+
+#[test]
+fn a_volume_key_shows_the_level() {
+    let center = Center::start();
+    assert!(!center.shows(OSD, MENU_COLOR));
+    center.key("XF86AudioLowerVolume");
+    wait_until("the level to show", || center.shows(OSD, MENU_COLOR));
+    wait_until("the level to go", || !center.shows(OSD, MENU_COLOR));
+}
+
+#[test]
+fn the_media_keys_go_to_the_player() {
+    let center = Center::start();
+    for (key, method) in [
+        ("XF86AudioPlay", "PlayPause"),
+        ("XF86AudioNext", "Next"),
+        ("XF86AudioPrev", "Previous"),
+    ] {
+        center.key(key);
+        wait_called(center.player(), method);
+    }
+}
+
+#[test]
+fn a_screenshot_is_saved_to_the_pictures() {
+    let center = Center::start();
+    center.open_menu();
+    center.click(SCREENSHOT);
+    let folder = center.session.directory().join("pictures/Screenshots");
+    wait_until("a screenshot in the pictures", || {
+        fs::read_dir(&folder).is_ok_and(|mut entries| {
+            entries.any(|entry| {
+                entry.is_ok_and(|entry| entry.path().extension().is_some_and(|end| end == "png"))
+            })
+        })
+    });
+}
+
+#[test]
+fn the_brightness_slider_sets_it() {
+    let center = Center::start();
+    center.open_menu();
+    center.click((SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4, BRIGHTNESS_Y));
+    let set = wait_called(&center.daemon, "SetBrightness");
+    let (level,) = set.parameters.get::<(f64,)>().expect("a level");
+    assert!((level - 0.25).abs() < 0.06, "the brightness set to {level}");
+}
+
+#[test]
+fn a_turn_of_the_wheel_over_the_brightness_is_a_step() {
+    let center = Center::start();
+    center.open_menu();
+    let compositor = center.session.compositor();
+    compositor.move_pointer(SLIDER_LEFT.midpoint(SLIDER_RIGHT), BRIGHTNESS_Y);
+    compositor.scroll(0.0, 1.0);
+    let set = wait_called(&center.daemon, "SetBrightness");
+    assert_eq!(set.parameters.get::<(f64,)>(), Some((0.45,)));
+}
+
+#[test]
+fn the_brightness_keys_step_it() {
+    let center = Center::start();
+    let brightness = || {
+        center
+            .daemon
+            .properties(BRIGHTNESS_PATH)
+            .get("Brightness")
+            .and_then(|level| level.get::<f64>())
+            .expect("a brightness")
+    };
+    center.key("XF86MonBrightnessUp");
+    wait_until("the brightness up a step", || {
+        (brightness() - 0.55).abs() < 1e-6
+    });
+    center.key("XF86MonBrightnessDown");
+    wait_until("the brightness down a step", || {
+        (brightness() - 0.5).abs() < 1e-6
+    });
+}
+
+// A banner under the bar, and the notification listed in the Control
+// Center.
+const BANNER: (i32, i32) = (850, 150);
+const BANNER_CLICK: (i32, i32) = (850, 120);
+const BANNER_REPLY: (i32, i32) = (663, 141);
+const CLEAR_ALL: (i32, i32) = (892, 500);
+const LISTED_DISMISS: (i32, i32) = (908, 547);
+const DISMISSED: &str = "Closed 2";
+
+impl Center {
+    fn banner_shown(&self) -> bool {
+        self.shows(BANNER, MENU_COLOR)
+    }
+}
+
+#[test]
+fn a_banner_shows_it_for_a_while() {
+    let center = Center::start();
+    let _notifier = Notifier::send(&center.session, false);
+    wait_until("a banner", || center.banner_shown());
+    wait_until("the banner to go", || !center.banner_shown());
+}
+
+#[test]
+fn a_critical_one_stays() {
+    let center = Center::start();
+    let _notifier = Notifier::send(&center.session, true);
+    wait_until("a banner", || center.banner_shown());
+    thread::sleep(Duration::from_secs(7));
+    assert!(center.banner_shown(), "the banner went");
+}
+
+#[test]
+fn a_click_on_the_banner_does_what_it_offers() {
+    let center = Center::start();
+    let notifier = Notifier::send(&center.session, false);
+    wait_until("a banner", || center.banner_shown());
+    center.click(BANNER_CLICK);
+    notifier.wait_heard("Invoked default");
+    notifier.wait_heard(DISMISSED);
+}
+
+#[test]
+fn an_action_button() {
+    let center = Center::start();
+    let notifier = Notifier::send(&center.session, false);
+    wait_until("a banner", || center.banner_shown());
+    center.click(BANNER_REPLY);
+    notifier.wait_heard("Invoked reply");
+}
+
+#[test]
+fn do_not_disturb_keeps_it_to_the_list() {
+    let center =
+        Center::start_with(&[("org/gnome/desktop/notifications", "show-banners", "false")]);
+    let notifier = Notifier::send(&center.session, false);
+    center.session.compositor().settle();
+    assert!(!center.banner_shown(), "a banner showed");
+    center.open_menu();
+    center.click(CLEAR_ALL);
+    notifier.wait_heard(DISMISSED);
+}
+
+#[test]
+fn one_is_dismissed_from_the_list() {
+    let center = Center::start();
+    let notifier = Notifier::send(&center.session, true);
+    wait_until("a banner", || center.banner_shown());
+    center.open_menu();
+    center.click(LISTED_DISMISS);
+    notifier.wait_heard(DISMISSED);
+}
+
+fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
+    let session = Session::builder().system_bus().size(960, 1000).start();
+    let _shell = session.client(session.command(SHELL));
+    let bus = session.session_bus();
+    let connection = bus.connect();
+    wait_until("the notifications served", || {
+        bus.has_owner(&connection, "org.freedesktop.Notifications")
+    });
+    let _notifiers: Vec<Notifier> = (0..count)
+        .map(|_| Notifier::send(&session, false))
+        .collect();
+    let compositor = session.compositor();
+    // Wherever the banners went, the notifications are listed.
+    compositor.click(930, 16);
+    let x = 760;
+    let card_bottom = || {
+        let image = compositor.screenshot();
+        (0..1000)
+            .rev()
+            .find(|&y| close_to(image.pixel(x, y), MENU_COLOR, 8))
+    };
+    wait_until("the card", || card_bottom().is_some());
+    compositor.settle();
+    let bottom = card_bottom().expect("a card");
+    let image = compositor.screenshot();
+    let list_bottom = (0..bottom)
+        .rev()
+        .find(|&y| !close_to(image.pixel(x, y), MENU_COLOR, 8))
+        .expect("the notifications");
+    check(&image, bottom, list_bottom);
+}
+
+#[test]
+fn the_card_ends_right_under_the_notifications() {
+    // The card's padding.
+    listed(1, |_, bottom, list_bottom| {
+        assert_eq!(bottom - list_bottom, 16);
+    });
+}
+
+#[test]
+fn a_notification_cut_off_by_the_list_s_end_keeps_its_corners() {
+    listed(4, |image, _, list_bottom| {
+        let middle = list_bottom - 30;
+        // From inside the card, past its side.
+        let left = (556..760)
+            .find(|&x| !close_to(image.pixel(x, middle), MENU_COLOR, 8))
+            .expect("the notification's side");
+        let corner = image.pixel(left + 1, list_bottom);
+        assert!(close_to(corner, MENU_COLOR, 8), "{corner:?}");
+    });
+}
+
+#[test]
+fn the_banners_step_aside_for_the_control_center() {
+    let center = Center::start();
+    let _notifier = Notifier::send(&center.session, true);
+    wait_until("a banner", || center.banner_shown());
+    center.open_menu();
+    // The media tile, where the banner would be over it.
+    assert!(!center.banner_shown(), "the banner is over the menu");
+    center.click((300, 300));
+    wait_until("the banner to come back", || center.banner_shown());
+}

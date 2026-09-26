@@ -1,0 +1,133 @@
+//! The pill at the top right, under the bar, that shows what a key just
+//! set: the volume, the brightness or the microphone. It fades out a
+//! moment after the last key, and clicks go through it.
+
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use adw::prelude::*;
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+use crate::{
+    glass::{Corners, Glass},
+    motion::{self, Fade},
+};
+
+const STYLE: &str = include_str!("osd.css");
+/// Shown for this long after the last change, then faded out over the
+/// other.
+const SHOWN_MSEC: u32 = 1500;
+const FADE_MSEC: u32 = 150;
+
+pub struct Osd {
+    window: gtk::Window,
+    icon: gtk::Image,
+    level: gtk::LevelBar,
+    fade: Fade,
+    timeout: RefCell<Option<glib::SourceId>>,
+}
+
+impl Osd {
+    pub fn new(application: &adw::Application, glass: &Rc<Glass>) -> Rc<Self> {
+        motion::add_timed_style(STYLE);
+        let window = gtk::Window::builder()
+            .application(application)
+            .title("OSD")
+            .css_classes(["osd"])
+            .build();
+        window.init_layer_shell();
+        window.set_namespace(Some("osd"));
+        window.set_layer(Layer::Overlay);
+        window.set_anchor(Edge::Top, true);
+        window.set_anchor(Edge::Right, true);
+        window.set_keyboard_mode(KeyboardMode::None);
+        let icon = gtk::Image::new();
+        let level = gtk::LevelBar::builder()
+            .min_value(0.0)
+            .max_value(1.0)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        // One color whatever the level.
+        for offset in [
+            gtk::LEVEL_BAR_OFFSET_LOW,
+            gtk::LEVEL_BAR_OFFSET_HIGH,
+            gtk::LEVEL_BAR_OFFSET_FULL,
+        ] {
+            level.remove_offset_value(Some(offset));
+        }
+        let pill = gtk::Box::builder()
+            .spacing(12)
+            .css_classes(["osd-pill"])
+            .opacity(0.0)
+            .build();
+        pill.append(&icon);
+        pill.append(&level);
+        window.set_child(Some(&pill));
+        glass.make(&pill, Corners::Pill, 3);
+        // Clicks go to whatever is under it.
+        window.connect_realize(|window| {
+            if let Some(surface) = window.surface() {
+                surface.set_input_region(Some(&gtk::cairo::Region::create()));
+            }
+        });
+        Rc::new(Self {
+            fade: Fade::new(&pill),
+            window,
+            icon,
+            level,
+            timeout: RefCell::default(),
+        })
+    }
+
+    /// Shows `icon`, with `level` from 0 to 1 filling a bar when there is
+    /// one.
+    pub fn show(self: &Rc<Self>, icon: &str, level: Option<f64>) {
+        self.icon.set_icon_name(Some(icon));
+        self.level.set_visible(level.is_some());
+        self.level.set_value(level.unwrap_or(0.0).clamp(0.0, 1.0));
+        self.window.present();
+        self.fade.to(true, motion::at_speed(FADE_MSEC));
+        let osd = Rc::downgrade(self);
+        self.wait(SHOWN_MSEC, move || {
+            if let Some(osd) = osd.upgrade() {
+                osd.fade_out();
+            }
+        });
+    }
+
+    fn fade_out(self: &Rc<Self>) {
+        self.fade.to(false, motion::at_speed(FADE_MSEC));
+        let osd = Rc::downgrade(self);
+        self.wait(FADE_MSEC, move || {
+            if let Some(osd) = osd.upgrade() {
+                osd.window.set_visible(false);
+            }
+        });
+    }
+
+    fn wait(self: &Rc<Self>, msec: u32, then: impl FnOnce() + 'static) {
+        if let Some(timeout) = self.timeout.take() {
+            timeout.remove();
+        }
+        let osd = Rc::downgrade(self);
+        let source = glib::timeout_add_local_once(
+            Duration::from_millis(u64::from(motion::at_speed(msec))),
+            move || {
+                if let Some(osd) = osd.upgrade() {
+                    osd.timeout.replace(None);
+                }
+                then();
+            },
+        );
+        self.timeout.replace(Some(source));
+    }
+}
+
+impl Drop for Osd {
+    fn drop(&mut self) {
+        if let Some(timeout) = self.timeout.take() {
+            timeout.remove();
+        }
+        self.window.destroy();
+    }
+}

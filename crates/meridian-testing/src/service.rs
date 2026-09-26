@@ -30,13 +30,59 @@ pub struct Reply {
 /// What a service answers a call with, file descriptors and all.
 pub type FdAnswer = Result<Reply, (String, String)>;
 
-type Handler = Box<dyn Fn(&Call) -> FdAnswer + Send>;
+type Handler = Box<dyn Fn(&Call, &Properties) -> FdAnswer + Send>;
 
 struct Object {
     path: String,
     introspection: String,
     handler: Handler,
-    properties: Vec<(String, Variant)>,
+    values: Vec<(String, Variant)>,
+}
+
+/// The properties of one of a service's objects, as it has them now.
+/// Setting one tells whoever follows it, as a real service would.
+#[derive(Clone)]
+pub struct Properties {
+    connection: DBusConnection,
+    path: String,
+    interface: String,
+    values: Arc<Mutex<Vec<(String, Variant)>>>,
+}
+
+impl Properties {
+    pub fn get(&self, name: &str) -> Option<Variant> {
+        self.values
+            .lock()
+            .expect("the properties")
+            .iter()
+            .find(|(kept, _)| kept == name)
+            .map(|(_, value)| value.clone())
+    }
+
+    pub fn set(&self, name: &str, value: Variant) {
+        let changed = glib::VariantDict::new(None);
+        changed.insert_value(name, &value);
+        {
+            let mut values = self.values.lock().expect("the properties");
+            match values.iter_mut().find(|(kept, _)| kept == name) {
+                Some((_, kept)) => *kept = value,
+                None => values.push((name.to_owned(), value)),
+            }
+        }
+        self.connection
+            .emit_signal(
+                None,
+                &self.path,
+                "org.freedesktop.DBus.Properties",
+                "PropertiesChanged",
+                Some(&Variant::tuple_from_iter([
+                    self.interface.to_variant(),
+                    changed.end(),
+                    Vec::<String>::new().to_variant(),
+                ])),
+            )
+            .expect("the change sent");
+    }
 }
 
 /// A stand-in for a system or session service, answering on its own thread
@@ -44,6 +90,7 @@ struct Object {
 pub struct Service {
     calls: Arc<Mutex<Vec<Call>>>,
     connection: DBusConnection,
+    properties: Vec<Properties>,
     main_loop: glib::MainLoop,
     thread: Option<thread::JoinHandle<()>>,
 }
@@ -67,6 +114,14 @@ impl Service {
             .into_iter()
             .filter(|call| call.method == method)
             .collect()
+    }
+
+    /// The properties of the object at `path`.
+    pub fn properties(&self, path: &str) -> &Properties {
+        self.properties
+            .iter()
+            .find(|properties| properties.path == path)
+            .unwrap_or_else(|| panic!("no object at {path}"))
     }
 
     /// Sends a signal from the object at `path`, and waits until it is out.
@@ -104,12 +159,36 @@ impl ServiceBuilder {
         introspection: &str,
         handler: impl Fn(&Call) -> Answer + Send + 'static,
     ) -> Self {
-        self.object_passing_fds(path, introspection, move |call| {
-            handler(call).map(|value| Reply {
-                value,
-                fds: Vec::new(),
-            })
-        })
+        self.object_with_properties(path, introspection, &[], move |call, _| handler(call))
+    }
+
+    /// An object at `path` with the one interface `introspection` holds,
+    /// its properties starting as `values`, whose calls `handler` answers.
+    /// Setting a writable one is heard as a call to "Set" with its name and
+    /// value.
+    #[must_use]
+    pub fn object_with_properties(
+        mut self,
+        path: &str,
+        introspection: &str,
+        values: &[(&str, Variant)],
+        handler: impl Fn(&Call, &Properties) -> Answer + Send + 'static,
+    ) -> Self {
+        self.objects.push(Object {
+            path: path.to_owned(),
+            introspection: introspection.to_owned(),
+            handler: Box::new(move |call, properties| {
+                handler(call, properties).map(|value| Reply {
+                    value,
+                    fds: Vec::new(),
+                })
+            }),
+            values: values
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                .collect(),
+        });
+        self
     }
 
     /// As [`ServiceBuilder::object`], for methods that answer with file
@@ -124,36 +203,22 @@ impl ServiceBuilder {
         self.objects.push(Object {
             path: path.to_owned(),
             introspection: introspection.to_owned(),
-            handler: Box::new(handler),
-            properties: Vec::new(),
+            handler: Box::new(move |call, _| handler(call)),
+            values: Vec::new(),
         });
         self
     }
 
     /// An object at `path` with the one interface `introspection` holds,
-    /// with no methods and properties that keep the values given.
+    /// with no methods and properties that start as `values`.
     #[must_use]
-    pub fn properties(
-        mut self,
-        path: &str,
-        introspection: &str,
-        values: &[(&str, Variant)],
-    ) -> Self {
-        self.objects.push(Object {
-            path: path.to_owned(),
-            introspection: introspection.to_owned(),
-            handler: Box::new(|call| {
-                Err((
-                    "org.freedesktop.DBus.Error.UnknownMethod".to_owned(),
-                    format!("no method {}", call.method),
-                ))
-            }),
-            properties: values
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), value.clone()))
-                .collect(),
-        });
-        self
+    pub fn properties(self, path: &str, introspection: &str, values: &[(&str, Variant)]) -> Self {
+        self.object_with_properties(path, introspection, values, |call, _| {
+            Err((
+                "org.freedesktop.DBus.Error.UnknownMethod".to_owned(),
+                format!("no method {}", call.method),
+            ))
+        })
     }
 
     /// Puts it on the bus at `address`, returning once it owns its name.
@@ -176,11 +241,11 @@ impl ServiceBuilder {
                         gio::Cancellable::NONE,
                     )
                     .expect("the service connects");
-                    let _registrations: Vec<_> = self
+                    let (_registrations, properties): (Vec<_>, Vec<_>) = self
                         .objects
                         .into_iter()
                         .map(|object| register(&connection, object, Arc::clone(&heard)))
-                        .collect();
+                        .unzip();
                     connection
                         .call_sync(
                             Some("org.freedesktop.DBus"),
@@ -194,15 +259,16 @@ impl ServiceBuilder {
                             gio::Cancellable::NONE,
                         )
                         .expect("the service takes its name");
-                    let _ = started.send((main_loop.clone(), connection.clone()));
+                    let _ = started.send((main_loop.clone(), connection.clone(), properties));
                     main_loop.run();
                 })
                 .expect("the service's context made the default");
         });
-        let (main_loop, connection) = starting.recv().expect("the service started");
+        let (main_loop, connection, properties) = starting.recv().expect("the service started");
         Service {
             calls,
             connection,
+            properties,
             main_loop,
             thread: Some(thread),
         }
@@ -213,32 +279,43 @@ fn register(
     connection: &DBusConnection,
     object: Object,
     heard: Arc<Mutex<Vec<Call>>>,
-) -> gio::RegistrationId {
+) -> (gio::RegistrationId, Properties) {
     let node = DBusNodeInfo::for_xml(&object.introspection).expect("well formed introspection");
     let interface = node
         .interfaces()
         .first()
         .cloned()
         .expect("an interface to serve");
-    let path = object.path.clone();
+    let properties = Properties {
+        connection: connection.clone(),
+        path: object.path.clone(),
+        interface: interface.name().to_string(),
+        values: Arc::new(Mutex::new(object.values)),
+    };
     let handler = object.handler;
-    let properties = object.properties;
-    connection
+    let (read, written, called) = (properties.clone(), properties.clone(), properties.clone());
+    let set_heard = Arc::clone(&heard);
+    let registration = connection
         .register_object(&object.path, &interface)
-        .property(move |_, _, _, _, name| {
-            properties
-                .iter()
-                .find(|(kept, _)| kept == name)
-                .map_or_else(|| false.to_variant(), |(_, value)| value.clone())
+        .property(move |_, _, _, _, name| read.get(name).unwrap_or_else(|| false.to_variant()))
+        .set_property(move |_, sender, path, _, name, value| {
+            written.set(name, value.clone());
+            set_heard.lock().expect("the calls heard").push(Call {
+                sender: sender.map(str::to_owned),
+                path: path.to_owned(),
+                method: "Set".to_owned(),
+                parameters: (name, &value).to_variant(),
+            });
+            true
         })
-        .method_call(move |_, sender, _, _, method, parameters, invocation| {
+        .method_call(move |_, sender, path, _, method, parameters, invocation| {
             let call = Call {
                 sender: sender.map(str::to_owned),
-                path: path.clone(),
+                path: path.to_owned(),
                 method: method.to_owned(),
                 parameters,
             };
-            let answer = handler(&call);
+            let answer = handler(&call, &called);
             heard.lock().expect("the calls heard").push(call);
             match answer {
                 Ok(Reply { value, fds }) if fds.is_empty() => {
@@ -252,5 +329,6 @@ fn register(
             }
         })
         .build()
-        .expect("the object registered")
+        .expect("the object registered");
+    (registration, properties)
 }

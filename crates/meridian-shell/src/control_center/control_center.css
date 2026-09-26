@@ -1,0 +1,189 @@
+popover.shell-menu {
+    padding: 0;
+}
+popover.shell-menu > contents {
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+}
+.control-center {
+    margin: 8px 12px 16px;
+    padding: 16px;
+    min-width: 368px;
+    border-radius: 36px;
+    background-color: #36363a;
+    color: white;
+    border: 1px solid #424247;
+    box-shadow: 0 2px 4px alpha(black, 0.2);
+}
+.control-center.glass {
+    background-color: var(--glass-background);
+    color: var(--glass-foreground);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shine), 0 4px 12px alpha(black, 0.22);
+}
+.control-center button {
+    color: inherit;
+    border: none;
+    box-shadow: none;
+}
+.control-center .circle {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: 99px;
+    background-color: alpha(currentColor, 0.13);
+}
+.control-center .circle:hover {
+    background-color: alpha(currentColor, 0.2);
+}
+.control-center .battery {
+    padding: 4px 12px;
+    border-radius: 99px;
+    background-color: alpha(currentColor, 0.13);
+    font-weight: bold;
+}
+.control-center .tile,
+.control-center .wide-tile {
+    min-height: 60px;
+    border-radius: 99px;
+    background-color: alpha(currentColor, 0.1);
+}
+.control-center .tile > button.opener {
+    min-height: 0;
+    padding: 0 14px 0 8px;
+    border-radius: 0 99px 99px 0;
+    background: none;
+}
+.control-center .tile > button.opener:hover,
+.control-center button.wide-tile:hover {
+    background-color: alpha(currentColor, 0.05);
+}
+.control-center .tile-icon {
+    min-width: 40px;
+    min-height: 40px;
+    margin: 10px 0 10px 10px;
+    padding: 0;
+    border-radius: 99px;
+    background-color: alpha(currentColor, 0.15);
+    transition: background-color 150ms ease;
+}
+.control-center .wide-tile .tile-icon {
+    margin: 0;
+}
+.control-center .tile-icon:hover {
+    background-color: alpha(currentColor, 0.22);
+}
+.control-center .on .tile-icon,
+.control-center .tile-icon:checked {
+    background-color: var(--accent-bg-color);
+    color: var(--accent-fg-color);
+}
+.control-center .title {
+    font-weight: bold;
+}
+.control-center .subtitle {
+    font-size: 11px;
+    opacity: 0.7;
+}
+.control-center button.small-tile {
+    min-width: 60px;
+    min-height: 60px;
+    padding: 0;
+    border-radius: 99px;
+    background-color: alpha(currentColor, 0.1);
+    transition: background-color 150ms ease;
+}
+.control-center button.small-tile:hover {
+    background-color: alpha(currentColor, 0.16);
+}
+.control-center button.small-tile:checked,
+.control-center button.small-tile.on {
+    background-color: var(--accent-bg-color);
+    color: var(--accent-fg-color);
+}
+.control-center button.wide-tile {
+    padding: 0 14px 0 10px;
+}
+.control-center .media {
+    padding: 12px 12px 6px;
+    border-radius: 30px;
+    background-color: alpha(currentColor, 0.1);
+}
+.control-center .cover {
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 10px;
+    background-color: alpha(currentColor, 0.1);
+}
+.control-center button.media-button {
+    min-height: 28px;
+    padding: 0;
+    border-radius: 99px;
+    background: none;
+}
+.control-center button.media-button:hover {
+    background-color: alpha(currentColor, 0.1);
+}
+.control-center button.media-button:disabled {
+    opacity: 0.4;
+}
+.control-center .slider-card {
+    padding: 10px 14px 8px;
+    border-radius: 24px;
+    background-color: alpha(currentColor, 0.1);
+}
+.control-center .slider-icon {
+    min-width: 32px;
+    min-height: 32px;
+}
+.control-center .dim-icon {
+    -gtk-icon-size: 12px;
+}
+.control-center .slider-button {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 4px;
+    border-radius: 99px;
+    background: none;
+}
+.control-center .slider-button:hover {
+    background-color: alpha(currentColor, 0.13);
+}
+.control-center scale {
+    padding: 0;
+    margin: 0 4px;
+}
+.control-center scale trough {
+    min-height: 4px;
+    border-radius: 99px;
+    background-color: alpha(currentColor, 0.1);
+}
+.control-center scale highlight {
+    border-radius: 99px;
+    background-color: var(--accent-bg-color);
+}
+.control-center scale slider {
+    min-width: 15px;
+    min-height: 15px;
+    margin: -7px;
+    border-radius: 99px;
+    background-color: white;
+    box-shadow: none;
+}
+.control-center .page-title {
+    font-weight: bold;
+    font-size: 15px;
+}
+.control-center button.choice {
+    padding: 8px 12px;
+    border-radius: 99px;
+    font-weight: normal;
+    background: none;
+}
+.control-center button.choice:hover {
+    background-color: alpha(currentColor, 0.08);
+}

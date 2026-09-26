@@ -1,0 +1,33 @@
+window.osd {
+    background: none;
+}
+.osd-pill {
+    margin: 8px 12px 12px;
+    padding: 12px 18px;
+    min-width: 200px;
+    border-radius: 99px;
+    background-color: #36363a;
+    color: white;
+    border: 1px solid #424247;
+    box-shadow: 0 2px 4px alpha(black, 0.2);
+}
+.osd-pill.glass {
+    background-color: var(--glass-background);
+    color: var(--glass-foreground);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shine), 0 2px 8px alpha(black, 0.2);
+}
+.osd-pill levelbar trough {
+    min-height: 6px;
+    padding: 0;
+    border: none;
+    border-radius: 99px;
+    background-color: alpha(currentColor, 0.15);
+}
+.osd-pill levelbar block.filled {
+    border-radius: 99px;
+    background-color: currentColor;
+}
+.osd-pill levelbar block.empty {
+    background: none;
+}
