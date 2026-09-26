@@ -352,7 +352,7 @@ impl State {
                 .iter()
                 .find(|place| place.id == id)
                 .map_or(rest, |place| place.motion.pose(now, rest));
-            let to = placed_pose(window, frame.to_f64());
+            let to = placed_pose(frame.to_f64());
             overview.places.push(Place {
                 id,
                 frame,
@@ -390,17 +390,11 @@ impl State {
             let place = &mut overview.places[index];
             let from = place.motion.pose(now, window.pose(now));
             let frame = if lifted {
-                grown(place.frame.to_f64(), LIFT)
+                lift(place.frame.to_f64())
             } else {
                 place.frame.to_f64()
             };
-            place.motion = Motion::new(
-                Kind::Spread,
-                from,
-                Some(placed_pose(window, frame)),
-                now,
-                speed,
-            );
+            place.motion = Motion::new(Kind::Spread, from, Some(placed_pose(frame)), now, speed);
         }
         overview.title = id
             .and_then(|id| self.shell.windows.iter().find(|window| window.id == id))
@@ -410,11 +404,19 @@ impl State {
     }
 }
 
-fn placed_pose(window: &Window, frame: Rectangle<f64, Logical>) -> Pose {
+fn placed_pose(frame: Rectangle<f64, Logical>) -> Pose {
     Pose {
         frame,
-        ..Pose::at(window.frame(), !window.fitted())
+        alpha: 1.0,
+        round: 1.0,
+        whole: true,
     }
+}
+
+fn lift(frame: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
+    let reach = GAP / 2.0 - HIGHLIGHT - 1.0;
+    let longest = frame.size.w.max(frame.size.h).max(1.0);
+    grown(frame, LIFT.min(1.0 + 2.0 * reach / longest))
 }
 
 fn grown(frame: Rectangle<f64, Logical>, scale: f64) -> Rectangle<f64, Logical> {
@@ -558,6 +560,17 @@ fn draw_title(title: &str, font: &str) -> Title {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_window_lifts_no_further_than_small_ones() {
+        let small = Rectangle::new((0.0, 0.0).into(), (200.0, 150.0).into());
+        let large = Rectangle::new((0.0, 0.0).into(), (1800.0, 1000.0).into());
+        for frame in [small, large] {
+            let lifted = lift(frame);
+            let reach = frame.loc.x - lifted.loc.x;
+            assert!(reach > 0.0 && reach + HIGHLIGHT < GAP / 2.0, "{reach}");
+        }
+    }
 
     fn frame(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
         Rectangle::new((x, y).into(), (w, h).into())

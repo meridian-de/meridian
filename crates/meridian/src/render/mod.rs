@@ -704,7 +704,7 @@ impl Painter<'_> {
         let shape = place.physical_rect(framing.content);
         // A client drawing around its window, its shadow, rounds its own
         // corners: cutting them would cut its shadow there.
-        let radii = if window.decorated {
+        let radii = if window.decorated && framing.titlebar > 0.0 {
             Radii::bottom(framing.radius())
         } else if framing.surface_offset != Point::default() {
             Radii::default()
@@ -758,7 +758,7 @@ impl Painter<'_> {
             title: window.title(),
             active: window.activated,
             maximized: window.maximized(),
-            rounded: !window.fitted(),
+            round: framing.pose.round as f32,
         };
         let frame = framing.pose.frame;
         let area = Rectangle::new(frame.loc, (frame.size.w, framing.titlebar).into());

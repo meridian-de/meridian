@@ -61,8 +61,9 @@ pub struct Content {
     pub title: String,
     pub active: bool,
     pub maximized: bool,
-    /// Top corners cut to the window's radius.
-    pub rounded: bool,
+    /// How much the top corners are cut to the window's radius, from none
+    /// to whole.
+    pub round: f32,
 }
 
 /// How the GPU paints the bar, in its logical pixels: colors premultiplied,
@@ -136,11 +137,7 @@ impl Titlebar {
         let mut paint = Paint {
             background: palette.background.premultiplied(1.0),
             foreground: palette.foreground.premultiplied(content_alpha),
-            radius: if content.rounded {
-                crate::window::CORNER_RADIUS as f32
-            } else {
-                0.0
-            },
+            radius: crate::window::CORNER_RADIUS as f32 * content.round,
             close: None,
             maximize: None,
             minimize: None,

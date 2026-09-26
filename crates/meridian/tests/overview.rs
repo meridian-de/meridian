@@ -5,7 +5,7 @@ use meridian::{
     control::{KeyAction, Place, PointerAction, Request, Response, Switch, WindowInfo},
 };
 
-use support::{Session, Solid, close_to, solid::Running, wait_until};
+use support::{Decorations, Session, Solid, close_to, solid::Running, wait_until};
 
 const WINDOWS: [(&str, u32, (i32, i32)); 3] = [
     ("red", 0xC0_3030, (400, 300)),
@@ -112,6 +112,63 @@ impl Overview {
             .map(|window| window.app_id)
             .unwrap_or_default()
     }
+}
+
+#[test]
+fn a_maximized_window_is_round_in_the_overview() {
+    let overview = Overview::start(false);
+    let red = overview.window("red").id;
+    overview.session.maximize(red, Switch::On);
+    overview.session.settle();
+    overview.open();
+    let place = overview.place(red);
+    let shot = overview.session.screenshot();
+    let bottom = place.y + place.height - 1;
+    assert!(!close_to(shot.pixel(place.x, bottom), rgb(WINDOWS[0].1)));
+    assert!(close_to(
+        shot.pixel(place.x + place.width / 2, bottom),
+        rgb(WINDOWS[0].1)
+    ));
+}
+
+fn fitted_titled_window(fit: fn(&Session, WindowId, Switch)) -> ([u8; 3], [u8; 3]) {
+    let overview = Overview::start(false);
+    let (_client, window) = overview.session.open_window(
+        Solid::new("titled", 0xFF0000)
+            .decorations(Decorations::Server)
+            .size(300, 200),
+    );
+    fit(&overview.session, window.id, Switch::On);
+    overview.session.settle();
+    overview.open();
+    // Selected, it would be drawn lifted off its place.
+    overview.key("Up");
+    overview.session.settle();
+    let place = overview.place(window.id);
+    let shot = overview.session.screenshot();
+    (
+        shot.pixel(place.x, place.y),
+        shot.pixel(place.x + place.width / 4, place.y + 1),
+    )
+}
+
+#[test]
+fn a_maximized_titled_window_is_round_at_the_top_in_the_overview() {
+    let (corner, edge) = fitted_titled_window(Session::maximize);
+    assert!(
+        !close_to(corner, edge),
+        "{corner:?} is the titlebar's {edge:?}"
+    );
+}
+
+#[test]
+fn a_fullscreen_titled_window_is_round_at_the_top_in_the_overview() {
+    let (corner, edge) = fitted_titled_window(Session::fullscreen);
+    assert!(close_to(edge, [0xFF, 0, 0]));
+    assert!(
+        !close_to(corner, edge),
+        "{corner:?} is the window's {edge:?}"
+    );
 }
 
 #[test]
