@@ -104,14 +104,28 @@ fn a_tiled_frame_is_square() {
 }
 
 #[test]
-fn a_client_side_window_is_drawn_as_it_is() {
+fn a_client_side_window_is_as_round_as_the_others() {
     let session = Session::start();
     let (_client, window) = open(&session, Decorations::Client);
     assert_eq!((window.width, window.height), (300, 200));
     let image = session.screenshot();
     for (dx, dy) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
+        let corner = at(&image, &window, dx, dy);
+        assert!(
+            close_to(corner, BACKGROUND),
+            "{corner:02x?} at ({dx}, {dy})"
+        );
+    }
+    for (dx, dy) in [(150, 0), (0, 100), (-1, 100), (150, -1)] {
         assert!(close_to(at(&image, &window, dx, dy), RED), "({dx}, {dy})");
     }
+
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    let (width, height) = session.size;
+    let image = session.screenshot();
+    assert_color(&image, (0, 0), RED);
+    assert_color(&image, (width - 1, height - 1), RED);
 }
 
 #[test]

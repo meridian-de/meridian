@@ -40,7 +40,10 @@ void main() {
     color = convert(color);
 #endif
     vec2 p = (to_shape * vec3(v_coords, 1.0)).xy;
-    color = color * alpha * coverage(p, shape_size, radii);
+    // Only the corners are cut: what a client draws around its window, its
+    // shadow, is kept.
+    bool inside = all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, shape_size));
+    color = color * alpha * (inside ? coverage(p, shape_size, radii) : 1.0);
 
 #if defined(DEBUG_FLAGS)
     if (tint == 1.0)

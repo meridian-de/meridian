@@ -128,10 +128,10 @@ fn the_dim_keeps_a_rounded_client_window_round() {
 }
 
 #[test]
-fn the_dim_covers_a_square_client_window_to_its_corners() {
+fn the_dim_keeps_a_square_client_window_as_round_as_the_others() {
     let session = Session::start();
     let (_client, parent, _) = open(&session, Decorations::Client);
     for corner in corners(&session, &parent) {
-        assert!(dimmed(corner, RED), "{corner:02x?}");
+        assert!(undimmed_background(corner), "{corner:02x?}");
     }
 }

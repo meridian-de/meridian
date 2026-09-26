@@ -409,14 +409,13 @@ impl Painter<'_> {
     }
 
     fn dim(&mut self, window: &Window, framing: &Framing) {
-        let rounded = window.decorated || window.client_rounded();
         let frame = framing.pose.frame;
         self.elements.push(OutputElement::Shape(RoundedRect::new(
             window.ids.dim.clone(),
             &self.assets.shaders,
             Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size),
             [0.0, 0.0, 0.0, DIM],
-            Radii::all(if rounded { framing.radius() } else { 0.0 }),
+            Radii::all(framing.radius()),
             framing.pose.alpha,
         )));
     }
@@ -703,11 +702,16 @@ impl Painter<'_> {
         self.titlebar(window, framing);
 
         let shape = place.physical_rect(framing.content);
+        // A client drawing around its window, its shadow, rounds its own
+        // corners: cutting them would cut its shadow there.
         let radii = if window.decorated {
-            Radii::bottom(framing.radius()).scaled(place.scale.x)
-        } else {
+            Radii::bottom(framing.radius())
+        } else if framing.surface_offset != Point::default() {
             Radii::default()
-        };
+        } else {
+            Radii::all(framing.radius())
+        }
+        .scaled(place.scale.x);
         let surfaces = window_surface_elements(
             self.renderer,
             window.wl_surface(),

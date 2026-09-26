@@ -157,6 +157,25 @@ fn a_child_window_stays_above_its_parent() {
 }
 
 #[test]
+fn a_client_rounding_its_own_corners_keeps_its_shadow_in_them() {
+    const SHADOW: u32 = 0x20_20_20;
+    let session = Session::start();
+    let (_client, window) = session.open_window(
+        Solid::new("shadowed", 0xFF0000)
+            .decorations(Decorations::Rounded)
+            .size(300, 200)
+            .margin(24)
+            .shadow(SHADOW),
+    );
+    let image = session.screenshot();
+    let (x, y) = (window.x, window.y);
+    for spot in [(x, y), (x + 2, y + 2), (x - 2, y - 2), (x - 2, y + 100)] {
+        assert_color(&image, spot, [0x20, 0x20, 0x20]);
+    }
+    assert_color(&image, (x + 20, y + 20), RED);
+}
+
+#[test]
 fn a_client_side_frame_is_drawn_where_it_is_reported() {
     let session = Session::start();
     // Clear margins around the content, as toolkits leave for shadows.
@@ -168,9 +187,10 @@ fn a_client_side_frame_is_drawn_where_it_is_reported() {
     );
     assert_eq!((window.width, window.height), (300, 200));
     let image = session.screenshot();
+    // Along its edges, clear of its round corners.
     let (x, y) = (window.x, window.y);
-    assert_color(&image, (x, y), RED);
-    assert_color(&image, (x + 299, y + 199), RED);
-    assert_color(&image, (x - 1, y - 1), BACKGROUND);
-    assert_color(&image, (x + 300, y + 200), BACKGROUND);
+    assert_color(&image, (x + 150, y), RED);
+    assert_color(&image, (x + 299, y + 100), RED);
+    assert_color(&image, (x + 150, y - 1), BACKGROUND);
+    assert_color(&image, (x + 300, y + 100), BACKGROUND);
 }

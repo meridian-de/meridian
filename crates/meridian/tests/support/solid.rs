@@ -99,6 +99,8 @@ pub struct Solid {
     /// Clear space around the window, outside its geometry, the way toolkits
     /// leave room for shadows.
     pub margin: i32,
+    /// Painted in the margins, as a toolkit's shadow.
+    pub shadow: Option<u32>,
     pub child: Option<Child>,
     /// The smallest it lets itself be made.
     pub min_size: Option<(i32, i32)>,
@@ -206,6 +208,7 @@ impl Solid {
             size: (400, 300),
             decorations: Decorations::Server,
             margin: 0,
+            shadow: None,
             child: None,
             min_size: None,
             input: false,
@@ -320,6 +323,11 @@ impl Solid {
 
     pub fn margin(mut self, margin: i32) -> Self {
         self.margin = margin;
+        self
+    }
+
+    pub fn shadow(mut self, color: u32) -> Self {
+        self.shadow = Some(color);
         self
     }
 
@@ -900,6 +908,7 @@ impl Client {
         let margin = self.options.margin;
         let rounded = self.options.decorations == Decorations::Rounded;
         let (tint, pane) = (self.options.tint, self.options.glass);
+        let shadow = self.options.shadow;
         let window = &mut self.windows[index];
         let (width, height) = match window.configured {
             Some((width, height)) if width > 0 && height > 0 => (width, height),
@@ -914,8 +923,13 @@ impl Client {
                     && x < margin + width
                     && y < margin + height
                     && !(rounded && outside_corner(x - margin, y - margin, width, height));
+                let in_margin =
+                    x < margin || y < margin || x >= margin + width || y >= margin + height;
                 let pixel = if inside {
                     tint.unwrap_or(0xFF00_0000 | window.color)
+                } else if in_margin || rounded {
+                    // Toolkits shade the corners they leave clear too.
+                    shadow.map_or(0, |color| 0xFF00_0000 | color)
                 } else {
                     0
                 };

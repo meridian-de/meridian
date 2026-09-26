@@ -13,7 +13,7 @@ use smithay::{
     },
     utils::{Logical, Point, Rectangle, Size},
     wayland::{
-        compositor::{SurfaceAttributes, with_states},
+        compositor::with_states,
         shell::xdg::{
             SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData, dialog::ToplevelDialogHint,
         },
@@ -278,24 +278,6 @@ impl Window {
     /// A dialog its parent cannot be used past.
     pub fn modal(&self) -> bool {
         self.role_attribute(|data| Some(data.dialog_hint)) == Some(ToplevelDialogHint::Modal)
-    }
-
-    /// Whether a client drawing its own frame rounds its corners: they are
-    /// left out of what it says is opaque, while its middle is not.
-    pub fn client_rounded(&self) -> bool {
-        let geometry = self.surface.geometry();
-        with_states(self.wl_surface(), |states| {
-            let mut attributes = states.cached_state.get::<SurfaceAttributes>();
-            let Some(opaque) = &attributes.current().opaque_region else {
-                return false;
-            };
-            let (x, y) = (geometry.loc.x, geometry.loc.y);
-            let (right, bottom) = (x + geometry.size.w - 1, y + geometry.size.h - 1);
-            opaque.contains((x + geometry.size.w / 2, y + geometry.size.h / 2))
-                && ![(x, y), (right, y), (x, bottom), (right, bottom)]
-                    .into_iter()
-                    .any(|corner| opaque.contains(corner))
-        })
     }
 
     /// A size for the client's surface, held within what it asked for and
