@@ -55,3 +55,16 @@ pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<
     popover.connect_map(move |_| show.play());
     Some(card)
 }
+
+/// Keeps the labels in `widget` to `chars`, ending in an ellipsis.
+pub fn cut_short(widget: &gtk::Widget, chars: i32) {
+    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+        label.set_max_width_chars(chars);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    }
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        cut_short(&widget, chars);
+        child = widget.next_sibling();
+    }
+}

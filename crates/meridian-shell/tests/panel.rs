@@ -22,6 +22,33 @@ const CARD: [u8; 3] = [0x36, 0x36, 0x3A];
 const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.login1.Session">
   <method name="Lock"/>
 </interface></node>"#;
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+const TRAY_APP: &str = "org.example.Tray";
+const TRAY_ID: &str = "example-tray";
+const ITEM_PATH: &str = "/StatusNotifierItem";
+const ITEM_XML: &str = r#"<node><interface name="org.kde.StatusNotifierItem">
+  <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+  <property name="Id" type="s" access="read"/>
+  <property name="Status" type="s" access="read"/>
+  <property name="IconPixmap" type="a(iiay)" access="read"/>
+  <property name="Menu" type="o" access="read"/>
+  <property name="ItemIsMenu" type="b" access="read"/>
+</interface></node>"#;
+const MENU_PATH: &str = "/Menu";
+const TRAY_MENU_WIDTH: i32 = 260;
+const MENU_XML: &str = r#"<node><interface name="com.canonical.dbusmenu">
+  <method name="AboutToShow">
+    <arg type="i" direction="in"/><arg type="b" direction="out"/>
+  </method>
+  <method name="GetLayout">
+    <arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="as" direction="in"/>
+    <arg type="u" direction="out"/><arg type="(ia{sv}av)" direction="out"/>
+  </method>
+  <method name="Event">
+    <arg type="i" direction="in"/><arg type="s" direction="in"/>
+    <arg type="v" direction="in"/><arg type="u" direction="in"/>
+  </method>
+</interface></node>"#;
 
 struct Panel {
     session: Session,
@@ -189,6 +216,147 @@ impl Panel {
             .filter(|&x| Self::on_card(&image, x, y))
             .collect();
         (on_card[0], on_card[on_card.len() - 1])
+    }
+}
+
+fn tray_app(panel: &Panel, labels: &[&str]) -> Service {
+    tray_app_calling_it(panel, TRAY_APP, TRAY_ID, labels)
+}
+
+fn tray_app_calling_it(panel: &Panel, name: &str, id: &str, labels: &[&str]) -> Service {
+    let pixels: Vec<u8> = [0xFF, 0xFF, 0, 0].repeat(16 * 16);
+    let entry = |id: i32, label: Option<&str>, children: Vec<glib::Variant>| {
+        let properties = glib::VariantDict::new(None);
+        match label {
+            Some(label) => properties.insert("label", label),
+            None => properties.insert("children-display", "submenu"),
+        }
+        glib::Variant::tuple_from_iter([id.to_variant(), properties.end(), children.to_variant()])
+    };
+    let layout = glib::Variant::tuple_from_iter([
+        1u32.to_variant(),
+        entry(
+            0,
+            None,
+            (1..)
+                .zip(labels)
+                .map(|(id, label)| entry(id, Some(label), Vec::new()))
+                .collect(),
+        ),
+    ]);
+    let app = Service::builder(name)
+        .object_with_properties(
+            ITEM_PATH,
+            ITEM_XML,
+            &[
+                ("Id", id.to_variant()),
+                ("Status", "Active".to_variant()),
+                ("IconPixmap", vec![(16i32, 16i32, pixels)].to_variant()),
+                (
+                    "Menu",
+                    glib::variant::ObjectPath::try_from(MENU_PATH)
+                        .expect("a path")
+                        .to_variant(),
+                ),
+                ("ItemIsMenu", false.to_variant()),
+            ],
+            |_, _| Ok(None),
+        )
+        .object(MENU_PATH, MENU_XML, move |call| {
+            Ok(match call.method.as_str() {
+                "AboutToShow" => Some((false,).to_variant()),
+                "GetLayout" => Some(layout.clone()),
+                _ => None,
+            })
+        })
+        .start(panel.session.session_bus().address());
+    let bus = panel.session.session_bus();
+    let connection = bus.connect();
+    wait_until("the tray on the bus", || {
+        bus.has_owner(&connection, WATCHER)
+    });
+    connection
+        .call_sync(
+            Some(WATCHER),
+            "/StatusNotifierWatcher",
+            WATCHER,
+            "RegisterStatusNotifierItem",
+            Some(&(name,).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the icon registered");
+    app
+}
+
+#[track_caller]
+fn assert_menu_width(left: i32, right: i32) {
+    // Less the edges' blended pixels.
+    let width = right - left + 1;
+    assert!(
+        width.abs_diff(TRAY_MENU_WIDTH) <= 2,
+        "the menu is {width} wide"
+    );
+}
+
+fn red(pixel: [u8; 3]) -> bool {
+    pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60
+}
+
+impl Panel {
+    fn red_icon(&self, rows: std::ops::Range<i32>) -> Option<(i32, i32)> {
+        let image = self.screenshot();
+        let width = i32::try_from(image.width).expect("a width");
+        rows.flat_map(|y| (0..width).map(move |x| (x, y)))
+            .find(|&(x, y)| red(image.pixel(x, y)))
+            // Its top left corner, to the middle.
+            .map(|(x, y)| (x + 8, y + 8))
+    }
+
+    fn card_lines(&self, x: i32) -> Vec<i32> {
+        let image = self.screenshot();
+        let top = self.card_top(x).expect("a card");
+        let height = i32::try_from(image.height).expect("a height");
+        let bottom = (top..height)
+            .rev()
+            .find(|&y| Self::on_card(&image, x, y))
+            .expect("a bottom");
+        // Clear of the rounded corners, where what is behind shows.
+        let (left, right) = self.card_ends(i32::midpoint(top, bottom));
+        let across = left + 36..=right - 36;
+        let mut lines: Vec<(i32, i32)> = Vec::new();
+        for y in top..bottom {
+            if across.clone().any(|x| Self::lit(&image, x, y)) {
+                match lines.last_mut() {
+                    Some(line) if line.1 == y => line.1 = y + 1,
+                    _ => lines.push((y, y + 1)),
+                }
+            }
+        }
+        lines.iter().map(|(start, end)| (start + end) / 2).collect()
+    }
+
+    fn card_middle(&self, y: i32) -> i32 {
+        let (left, right) = self.card_ends(y);
+        i32::midpoint(left, right)
+    }
+
+    fn lit(image: &Image, x: i32, y: i32) -> bool {
+        image
+            .pixel(x, y)
+            .iter()
+            .map(|&channel| u32::from(channel))
+            .sum::<u32>()
+            > 3 * 150
+    }
+
+    fn hidden_tray_items(&self) -> String {
+        let mut command = self.session.command("gsettings");
+        command.args(["get", "org.meridian.panel", "hidden-tray-items"]);
+        let output = command.output().expect("gsettings runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 }
 
@@ -393,4 +561,145 @@ fn the_calendar_fades_out_as_it_closes() {
         !far(pixel, backdrop)
     });
     assert!(between, "the calendar went at once");
+}
+
+#[test]
+fn tray_icons_show_in_the_bar_with_their_menus_on_a_card() {
+    let panel = Panel::start();
+    let app = tray_app(
+        &panel,
+        &[
+            "Open",
+            "An item whose label goes on much further than a menu is wide",
+        ],
+    );
+    let compositor = panel.session.compositor();
+    let bar = 0..panel.usable_top();
+    let mut icon = None;
+    wait_until("the icon in the bar", || {
+        icon = panel.red_icon(bar.clone());
+        icon.is_some()
+    });
+    let (x, y) = icon.expect("the icon");
+    compositor.right_click(x, y);
+    wait_until("the menu to open", || panel.card_top(x).is_some());
+    compositor.settle();
+    let lines = panel.card_lines(x);
+    assert_eq!(lines.len(), 3, "the menu has lines at {lines:?}");
+    let (left, right) = panel.card_ends(lines[1]);
+    assert_menu_width(left, right);
+    // Hide ends the app's own items, with no line before it; clear of the
+    // text, the card is bare between them.
+    let image = panel.screenshot();
+    assert!(
+        (lines[1] + 8..lines[2] - 8).all(|row| Panel::on_card(&image, right - 40, row)),
+        "a line runs above Hide"
+    );
+    compositor.click(panel.card_middle(lines[0]), lines[0]);
+    wait_until("the app to hear Open chosen", || {
+        app.calls_to("Event").iter().any(|call| {
+            call.parameters
+                .get::<(i32, String, glib::Variant, u32)>()
+                .is_some_and(|(id, event, _, _)| id == 1 && event == "clicked")
+        })
+    });
+    wait_until("the menu to close", || panel.card_top(x).is_none());
+}
+
+#[test]
+fn a_tray_icon_goes_behind_the_chevron_and_back() {
+    let panel = Panel::start();
+    let _app = tray_app(&panel, &["Open"]);
+    let compositor = panel.session.compositor();
+    let bar = 0..panel.usable_top();
+    let below = panel.usable_top()..panel.usable_top() + 200;
+    let mut icon = None;
+    wait_until("the icon in the bar", || {
+        icon = panel.red_icon(bar.clone());
+        icon.is_some()
+    });
+    let (x, y) = icon.expect("the icon");
+    compositor.right_click(x, y);
+    wait_until("the menu to open", || panel.card_top(x).is_some());
+    compositor.settle();
+    let hide = *panel.card_lines(x).last().expect("a line");
+    compositor.click(panel.card_middle(hide), hide);
+    wait_until("the icon to leave the bar", || {
+        panel.red_icon(bar.clone()).is_none()
+    });
+    // Owned by this test client independently of the icon name.
+    let kept = panel.hidden_tray_items();
+    assert!(kept.starts_with("['") && !kept.contains(TRAY_ID), "{kept}");
+
+    // The chevron takes about the room the icon had.
+    compositor.click(x, y);
+    let mut behind = None;
+    wait_until("the icon behind the chevron", || {
+        behind = panel.red_icon(below.clone());
+        behind.is_some()
+    });
+    compositor.settle();
+    let (x, y) = behind.expect("the icon");
+    compositor.right_click(x, y);
+    // Its menu is wider than the chevron's card, and clear of it there.
+    let aside = x - 60;
+    wait_until("its menu to open", || panel.card_top(aside).is_some());
+    compositor.settle();
+    let image = panel.screenshot();
+    let top = panel.card_top(aside).expect("a menu");
+    // Under the icon's button, the chevron's card ends and what is behind
+    // shows before the menu.
+    assert!(
+        (y + 12..top).any(|row| image.pixel(x, row).iter().all(|&channel| channel > 0x70)),
+        "the menu at {top} covers the chevron's card"
+    );
+    let lines = panel.card_lines(aside);
+    let (left, right) = panel.card_ends(lines[0]);
+    assert_menu_width(left, right);
+    let show = *lines.last().expect("a line");
+    compositor.click(panel.card_middle(show), show);
+    wait_until("the icon back in the bar", || {
+        panel.red_icon(bar.clone()).is_some()
+    });
+    assert_eq!(panel.hidden_tray_items(), "@as []");
+}
+
+#[test]
+fn an_icon_hidden_stays_hidden_when_its_app_calls_it_another_way_next_time() {
+    let panel = Panel::start();
+    let _first = tray_app_calling_it(&panel, TRAY_APP, "run-1", &["Open"]);
+    let compositor = panel.session.compositor();
+    let bar = 0..panel.usable_top();
+    let mut icon = None;
+    wait_until("the icon in the bar", || {
+        icon = panel.red_icon(bar.clone());
+        icon.is_some()
+    });
+    let (x, y) = icon.expect("the icon");
+    compositor.right_click(x, y);
+    wait_until("the menu to open", || panel.card_top(x).is_some());
+    compositor.settle();
+    let hide = *panel.card_lines(x).last().expect("a line");
+    compositor.click(panel.card_middle(hide), hide);
+    wait_until("the icon to leave the bar", || {
+        panel.red_icon(bar.clone()).is_none()
+    });
+
+    // The same app again, as another run of it would come back.
+    let _again = tray_app_calling_it(&panel, "org.example.Tray.Again", "run-2", &["Open"]);
+    let behind = panel.usable_top()..panel.usable_top() + 200;
+    // Behind the chevron, which takes about the room the icon had.
+    compositor.click(x, y);
+    wait_until("both icons behind the chevron", || {
+        let image = panel.screenshot();
+        let width = i32::try_from(image.width).expect("a width");
+        let red_pixels = behind
+            .clone()
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .filter(|&(x, y)| red(image.pixel(x, y)))
+            .count();
+        // Two icons of 16 by 16.
+        red_pixels >= 2 * 16 * 16
+    });
+    assert!(panel.red_icon(bar).is_none());
 }

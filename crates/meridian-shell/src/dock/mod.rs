@@ -1273,7 +1273,7 @@ impl Dock {
             Kind::App => self.append_app_items(&menu, item, &windows),
         }
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
-        cut_short(popover.upcast_ref());
+        menu::cut_short(popover.upcast_ref(), MENU_CHARS);
         self.show_popover(item, popover.upcast_ref());
     }
 
@@ -1673,18 +1673,6 @@ fn here(windows: &[Window]) -> Vec<u32> {
         })
         .map(|window| window.id)
         .collect()
-}
-
-fn cut_short(widget: &gtk::Widget) {
-    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
-        label.set_max_width_chars(MENU_CHARS);
-        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    }
-    let mut child = widget.first_child();
-    while let Some(widget) = child {
-        cut_short(&widget);
-        child = widget.next_sibling();
-    }
 }
 
 fn set_class(widget: &impl IsA<gtk::Widget>, name: &str, set: bool) {

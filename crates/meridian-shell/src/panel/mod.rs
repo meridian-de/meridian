@@ -1,7 +1,8 @@
 //! The bar across the top of the display: the workspaces and the focused
 //! window, whose app's menu it opens, on the left; the clock in the
-//! middle; the Control Center on the right.
+//! middle; the tray and the Control Center on the right.
 
+mod tray;
 mod workspaces;
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -9,7 +10,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use adw::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use self::workspaces::Dots;
+use self::{tray::Tray, workspaces::Dots};
 use crate::{
     Shell, apps,
     control_center::ControlCenter,
@@ -51,6 +52,7 @@ pub struct Panel {
     focused: RefCell<Option<Window>>,
     listener: RefCell<Option<ListenerId>>,
     apps_listener: RefCell<Option<u64>>,
+    _tray: Rc<Tray>,
     _control_center: Rc<ControlCenter>,
 }
 
@@ -102,7 +104,9 @@ impl Panel {
         let control_center = ControlCenter::new(shell, application, &window);
         let middle = gtk::Box::builder().css_classes(["panel-island"]).build();
         middle.append(&clock);
+        let tray = Tray::new(shell);
         let end = gtk::Box::builder().css_classes(["panel-island"]).build();
+        end.append(&tray.widget);
         end.append(&control_center.button);
 
         let bar = gtk::CenterBox::builder()
@@ -131,6 +135,7 @@ impl Panel {
             focused: RefCell::default(),
             listener: RefCell::default(),
             apps_listener: RefCell::default(),
+            _tray: tray,
             _control_center: control_center,
         });
         if let Some(card) = menu::dress(shell, &calendar_popover, Opens::Downward) {

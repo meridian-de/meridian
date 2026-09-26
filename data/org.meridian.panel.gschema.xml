@@ -30,5 +30,10 @@
       <summary>What names the focused window</summary>
       <description>Its title, the name of its app, or nothing. Clicking it opens the app's menu.</description>
     </key>
+    <key name="hidden-tray-items" type="as">
+      <default>[]</default>
+      <summary>Tray icons kept behind the chevron</summary>
+      <description>The ids the apps give their icons. Icons an app says are passive go there too.</description>
+    </key>
   </schema>
 </schemalist>
