@@ -1,7 +1,7 @@
 mod support;
 
 use meridian::{
-    control::{Switch, WindowInfo},
+    control::{KeyAction, PointerAction, Request, Switch, WindowInfo},
     settings::{ButtonLayout, WindowButton},
 };
 
@@ -163,6 +163,68 @@ fn dragging_a_maximized_window_brings_it_back_under_the_pointer() {
     );
     // Held where it was grabbed: halfway along, 20 pixels down.
     assert_eq!((dragged.x, dragged.y), (480 - window.width / 2, 280));
+}
+
+const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
+
+fn super_drag(session: &Session, button: u32, (x, y): (i32, i32), (to_x, to_y): (i32, i32)) {
+    let to = |x: i32, y: i32| {
+        Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(x),
+            y: f64::from(y),
+        })
+    };
+    session.key("Super_L", KeyAction::Press);
+    session.request(to(x, y));
+    session.request(Request::Pointer(PointerAction::Press(button)));
+    session.request(to(i32::midpoint(x, to_x), i32::midpoint(y, to_y)));
+    session.request(to(to_x, to_y));
+    session.request(Request::Pointer(PointerAction::Release(button)));
+    session.key("Super_L", KeyAction::Release);
+    session.settle();
+}
+
+#[test]
+fn super_and_the_left_button_move_a_window_by_its_content() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, width, height) = frame(&window);
+    super_drag(&session, BTN_LEFT, (x + 150, y + 120), (x + 250, y + 170));
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x + 100, y + 50, width, height)
+    );
+}
+
+#[test]
+fn super_and_the_right_button_resize_from_the_nearest_corner() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, width, height) = frame(&window);
+    super_drag(&session, BTN_MIDDLE, (x + 250, y + 200), (x + 300, y + 230));
+    assert_eq!(frame(&session.window(window.id)), (x, y, width, height));
+    super_drag(&session, BTN_RIGHT, (x + 250, y + 200), (x + 300, y + 230));
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x, y, width + 50, height + 30)
+    );
+}
+
+#[test]
+fn super_and_the_middle_button_resize_when_the_right_one_is_left_to_windows() {
+    let session = Session::start();
+    session.change_settings(|desktop| desktop.behaviour.resize_with_right_button = false);
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, width, height) = frame(&window);
+    super_drag(&session, BTN_RIGHT, (x + 50, y + 60), (x + 10, y + 30));
+    assert_eq!(frame(&session.window(window.id)), (x, y, width, height));
+    super_drag(&session, BTN_MIDDLE, (x + 50, y + 60), (x + 10, y + 30));
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x - 40, y - 30, width + 40, height + 30)
+    );
 }
 
 fn button_slot(window: &WindowInfo, slot: i32) -> (i32, i32) {

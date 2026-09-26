@@ -28,6 +28,23 @@ pub struct Desktop {
     /// Minimized windows keep drawing, and docks are given their pictures
     /// again as they change.
     pub live_previews: bool,
+    pub behaviour: Behaviour,
+}
+
+/// How windows answer the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Behaviour {
+    /// Super and the right button resize a window; otherwise the middle
+    /// button does.
+    pub resize_with_right_button: bool,
+}
+
+impl Default for Behaviour {
+    fn default() -> Self {
+        Self {
+            resize_with_right_button: true,
+        }
+    }
 }
 
 /// How many workspaces there are.

@@ -36,6 +36,7 @@ const DISPLAYS: &str = "org.meridian.displays";
 const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
 const WORKSPACES: &str = "org.meridian.workspaces";
 const DOCK: &str = "org.meridian.dock";
+const BEHAVIOUR: &str = "org.meridian.behaviour";
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
 /// Reads the session's settings until dropped.
@@ -108,6 +109,7 @@ struct Store {
     workspaces: Option<gio::Settings>,
     workspace_count: Option<gio::Settings>,
     dock: Option<gio::Settings>,
+    behaviour: Option<gio::Settings>,
 }
 
 impl Store {
@@ -190,6 +192,7 @@ impl Store {
             workspaces: open(WORKSPACES, &["dynamic"]),
             workspace_count: open(WM, &["num-workspaces"]),
             dock: open(DOCK, &["live-previews"]),
+            behaviour: open(BEHAVIOUR, &["resize-with-right-button"]),
         }
     }
 
@@ -209,6 +212,7 @@ impl Store {
             &self.workspaces,
             &self.workspace_count,
             &self.dock,
+            &self.behaviour,
         ]
         .into_iter()
         .flatten()
@@ -276,6 +280,10 @@ impl Store {
             .dock
             .as_ref()
             .is_some_and(|dock| dock.boolean("live-previews"));
+        if let Some(behaviour) = &self.behaviour {
+            desktop.behaviour.resize_with_right_button =
+                behaviour.boolean("resize-with-right-button");
+        }
         if let Some(workspaces) = &self.workspaces
             && !workspaces.boolean("dynamic")
         {

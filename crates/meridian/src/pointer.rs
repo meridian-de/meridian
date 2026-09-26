@@ -23,6 +23,7 @@ use crate::{
 };
 
 pub const BTN_LEFT: u32 = 0x110;
+pub const BTN_RIGHT: u32 = 0x111;
 pub const BTN_MIDDLE: u32 = 0x112;
 const BORDER: i32 = 10;
 const CORNER: i32 = 24;
@@ -210,7 +211,12 @@ impl State {
             .seat
             .get_keyboard()
             .is_some_and(|keyboard| keyboard.modifier_state().logo);
-        if super_held && (button == BTN_LEFT || button == BTN_MIDDLE) {
+        let resize_button = if self.shell.desktop.behaviour.resize_with_right_button {
+            BTN_RIGHT
+        } else {
+            BTN_MIDDLE
+        };
+        if super_held && (button == BTN_LEFT || button == resize_button) {
             if button == BTN_LEFT {
                 self.start_move(id, button, serial);
             } else if let Some(frame) = self.shell.window(id).map(Window::frame) {

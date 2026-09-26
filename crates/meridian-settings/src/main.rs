@@ -2,6 +2,7 @@
 
 mod appearance;
 mod arrangement;
+mod behaviour;
 mod displays;
 mod dock;
 mod keyboard;

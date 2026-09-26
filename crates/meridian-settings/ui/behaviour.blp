@@ -1,0 +1,13 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup windows_group {
+    title: "Windows";
+
+    Adw.SwitchRow resize_with_right_button {
+      title: "Resize with Right Button";
+      subtitle: "Super and the right button resize a window; otherwise the middle button does";
+    }
+  }
+}

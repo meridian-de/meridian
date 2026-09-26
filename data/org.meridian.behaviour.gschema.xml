@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.meridian.behaviour" path="/org/meridian/behaviour/">
+    <key name="resize-with-right-button" type="b">
+      <default>true</default>
+      <summary>Resize windows with Super and the right button</summary>
+      <description>Otherwise Super and the middle button resize a window. Super and the left button always move it.</description>
+    </key>
+  </schema>
+</schemalist>

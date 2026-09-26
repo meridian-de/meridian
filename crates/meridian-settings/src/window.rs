@@ -4,8 +4,8 @@
 use adw::prelude::*;
 
 use crate::{
-    appearance, displays, dock, keyboard, mouse, multitasking, rows::builder, rows::object,
-    screen_lock, shortcuts, sound, topbar,
+    appearance, behaviour, displays, dock, keyboard, mouse, multitasking, rows::builder,
+    rows::object, screen_lock, shortcuts, sound, topbar,
 };
 
 struct Page {
@@ -29,7 +29,7 @@ const fn page(
     }
 }
 
-const PAGES: [Page; 10] = [
+const PAGES: [Page; 11] = [
     page(
         "appearance",
         "Appearance",
@@ -68,6 +68,12 @@ const PAGES: [Page; 10] = [
         "Multitasking",
         "preferences-desktop-multitasking-symbolic",
         multitasking::page,
+    ),
+    page(
+        "behaviour",
+        "Behaviour",
+        "preferences-system-symbolic",
+        behaviour::page,
     ),
     page(
         "screen-lock",

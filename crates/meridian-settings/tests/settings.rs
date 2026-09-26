@@ -20,6 +20,7 @@ enum Page {
     Shortcuts,
     Mouse,
     Multitasking,
+    Behaviour,
     ScreenLock,
 }
 
@@ -836,6 +837,19 @@ fn a_fixed_number_of_workspaces() {
     wait_until("meridian to have five workspaces", || {
         settings.session.compositor().workspaces() == 5
     });
+}
+
+#[test]
+fn resizing_with_the_middle_button() {
+    const RIGHT_BUTTON_SWITCH: (i32, i32) = (840, 137);
+    let settings = Settings::standard();
+    settings.open(Page::Behaviour);
+    settings.click(RIGHT_BUTTON_SWITCH.0, RIGHT_BUTTON_SWITCH.1);
+    settings.wait_value(
+        "org.meridian.behaviour",
+        "resize-with-right-button",
+        "false",
+    );
 }
 
 #[test]
