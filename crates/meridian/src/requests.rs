@@ -337,6 +337,10 @@ impl State {
 
     fn outputs_info(&self) -> Vec<OutputInfo> {
         let primary = self.primary_output();
+        let under_pointer = self
+            .seat
+            .get_pointer()
+            .and_then(|pointer| self.output_at(pointer.current_location()));
         self.heads
             .iter()
             .map(|head| {
@@ -365,6 +369,7 @@ impl State {
                     adaptive_sync: head.refresh_following,
                     hdr: false,
                     tearing: self.tearing(output),
+                    pointer: under_pointer.as_ref() == Some(output),
                 }
             })
             .collect()

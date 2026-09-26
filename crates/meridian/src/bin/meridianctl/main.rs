@@ -1,14 +1,19 @@
 //! Asks the compositor something over its control socket and prints the
 //! answer, a line of JSON; `subscribe` goes on printing what it hears.
+//! `brightness` is asked of meridian-daemon instead.
+
+mod brightness;
 
 use std::{
     env,
     ffi::OsString,
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
+
+use self::brightness::Failure;
 
 const USAGE: &str = "Usage: meridianctl [-s control-socket] request [argument...]";
 
@@ -33,6 +38,23 @@ fn main() -> ExitCode {
     } else {
         default_socket()
     };
+    if arguments.first().map(String::as_str) == Some("brightness") {
+        let current = socket.as_deref().and_then(pointer_output);
+        return match brightness::run(&arguments[1..], current.as_deref()) {
+            Ok(answer) => {
+                println!("{answer}");
+                ExitCode::SUCCESS
+            }
+            Err(Failure::Usage(usage)) => {
+                eprintln!("{usage}");
+                ExitCode::from(2)
+            }
+            Err(Failure::Failed(error)) => {
+                println!("{}", serde_json::json!({ "ok": false, "error": error }));
+                ExitCode::from(1)
+            }
+        };
+    }
     let (Some(socket), Some(request)) = (socket, arguments.first()) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
@@ -66,4 +88,18 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::from(status.unwrap_or(2))
+}
+
+fn pointer_output(socket: &Path) -> Option<String> {
+    let mut stream = UnixStream::connect(socket).ok()?;
+    writeln!(stream, "outputs").ok()?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).ok()?;
+    let answer: serde_json::Value = serde_json::from_str(&line).ok()?;
+    answer["outputs"]
+        .as_array()?
+        .iter()
+        .find(|output| output["pointer"] == true)
+        .and_then(|output| output["name"].as_str())
+        .map(str::to_owned)
 }

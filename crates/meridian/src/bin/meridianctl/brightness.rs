@@ -1,0 +1,263 @@
+//! `meridianctl brightness`: the displays' brightness, set through
+//! meridian-daemon on the session bus, shown on the shell's OSD.
+//!
+//! ```text
+//! brightness                       every display and its brightness
+//! brightness set [DISPLAY] LEVEL
+//! brightness up [DISPLAY] [STEP]   5% unless told
+//! brightness down [DISPLAY] [STEP]
+//! brightness osd LEVEL             shows LEVEL, setting nothing
+//! ```
+//!
+//! DISPLAY is `current`, the one under the pointer and the default, `all`
+//! or `*`, or a connector such as DP-1. A level or step is 0.65, 65 or 65%.
+
+use std::collections::HashMap;
+
+use gio::{DBusCallFlags, DBusConnection, prelude::*};
+use glib::Variant;
+use serde_json::json;
+
+const DAEMON: &str = "org.meridian.Daemon";
+const PATH: &str = "/org/meridian/Brightness";
+const INTERFACE: &str = "org.meridian.Brightness";
+const STEP: f64 = 0.05;
+
+pub const USAGE: &str = "Usage: meridianctl brightness [set|up|down] [current|all|DISPLAY] \
+                         [LEVEL], or brightness osd LEVEL";
+
+/// Why it stopped: a mistake in how it was run, or something that did not
+/// work.
+pub enum Failure {
+    Usage(String),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Target {
+    Current,
+    All,
+    Named(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Change {
+    Set(f64),
+    By(f64),
+}
+
+fn level(word: &str) -> Option<f64> {
+    let (number, percent) = match word.strip_suffix('%') {
+        Some(number) => (number, true),
+        None => (word, false),
+    };
+    let value: f64 = number
+        .parse()
+        .ok()
+        .filter(|value: &f64| value.is_finite())?;
+    Some(if percent || value > 1.0 {
+        value / 100.0
+    } else {
+        value
+    })
+}
+
+fn target(word: &str) -> Target {
+    match word {
+        "current" => Target::Current,
+        "all" | "*" => Target::All,
+        name => Target::Named(name.to_owned()),
+    }
+}
+
+fn parse(arguments: &[String]) -> Result<Option<(Target, Change)>, Failure> {
+    let usage = || Failure::Usage(USAGE.to_owned());
+    let Some((verb, rest)) = arguments.split_first() else {
+        return Ok(None);
+    };
+    let (target, value) = match rest {
+        [] => (Target::Current, None),
+        [word] => match level(word) {
+            Some(value) => (Target::Current, Some(value)),
+            None => (target(word), None),
+        },
+        [display, word] => (target(display), Some(level(word).ok_or_else(usage)?)),
+        _ => return Err(usage()),
+    };
+    let change = match verb.as_str() {
+        "set" => Change::Set(value.ok_or_else(usage)?),
+        "up" => Change::By(value.unwrap_or(STEP)),
+        "down" => Change::By(-value.unwrap_or(STEP)),
+        _ => return Err(usage()),
+    };
+    Ok(Some((target, change)))
+}
+
+fn session_bus() -> Result<DBusConnection, Failure> {
+    gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+        .map_err(|error| Failure::Failed(format!("no session bus: {error}")))
+}
+
+fn call(bus: &DBusConnection, method: &str, parameters: &Variant) -> Result<Variant, Failure> {
+    bus.call_sync(
+        Some(DAEMON),
+        PATH,
+        INTERFACE,
+        method,
+        Some(parameters),
+        None,
+        DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+    )
+    .map_err(|mut error| {
+        gio::DBusError::strip_remote_error(&mut error);
+        Failure::Failed(error.message().to_owned())
+    })
+}
+
+fn displays(bus: &DBusConnection) -> Result<Vec<(String, f64, bool)>, Failure> {
+    bus.call_sync(
+        Some(DAEMON),
+        PATH,
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&(INTERFACE, "Displays").to_variant()),
+        None,
+        DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+    )
+    .map_err(|error| Failure::Failed(format!("no brightness to set: {error}")))?
+    .child_value(0)
+    .as_variant()
+    .and_then(|displays| displays.get())
+    .ok_or_else(|| Failure::Failed("the displays are not as expected".to_owned()))
+}
+
+fn show(bus: &DBusConnection, level: f64) {
+    let arguments = (
+        "brightness-osd",
+        vec![level.to_variant()],
+        HashMap::<String, Variant>::new(),
+    )
+        .to_variant();
+    let _ = bus.call_sync(
+        Some("org.meridian.Shell"),
+        "/org/meridian/Shell",
+        "org.gtk.Actions",
+        "Activate",
+        Some(&arguments),
+        None,
+        DBusCallFlags::NO_AUTO_START,
+        -1,
+        gio::Cancellable::NONE,
+    );
+}
+
+/// Runs `arguments`, after `brightness`, and prints the displays as they
+/// then are; `current` is the display under the pointer, when known.
+pub fn run(arguments: &[String], current: Option<&str>) -> Result<String, Failure> {
+    let bus = session_bus()?;
+    if arguments.first().map(String::as_str) == Some("osd") {
+        let value = match arguments {
+            [_, word] => level(word),
+            _ => None,
+        }
+        .ok_or_else(|| Failure::Usage(USAGE.to_owned()))?;
+        show(&bus, value.clamp(0.0, 1.0));
+        return Ok(json!({ "ok": true }).to_string());
+    }
+    let Some((target, change)) = parse(arguments)? else {
+        return Ok(listed(&displays(&bus)?));
+    };
+    let known = displays(&bus)?;
+    let chosen: Vec<&(String, f64, bool)> = match &target {
+        Target::All => known.iter().collect(),
+        Target::Named(name) => vec![
+            known
+                .iter()
+                .find(|(known, _, _)| known == name)
+                .ok_or_else(|| Failure::Failed(format!("no display {name}")))?,
+        ],
+        // The one under the pointer when it has a brightness to set, else
+        // the one set when none is named.
+        Target::Current => current
+            .and_then(|current| known.iter().find(|(name, _, _)| name == current))
+            .or_else(|| known.first())
+            .into_iter()
+            .collect(),
+    };
+    let mut shown = None;
+    for (name, now, _) in chosen {
+        let level = match change {
+            Change::Set(level) => level,
+            Change::By(step) => now + step,
+        }
+        .clamp(0.0, 1.0);
+        call(
+            &bus,
+            "SetDisplayBrightness",
+            &(name.as_str(), level).to_variant(),
+        )?;
+        shown.get_or_insert(level);
+    }
+    if let Some(level) = shown {
+        show(&bus, level);
+    }
+    Ok(listed(&displays(&bus)?))
+}
+
+fn listed(displays: &[(String, f64, bool)]) -> String {
+    let displays: Vec<_> = displays
+        .iter()
+        .map(|(name, level, external)| {
+            json!({ "name": name, "brightness": level, "external": external })
+        })
+        .collect();
+    json!({ "ok": true, "displays": displays }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Change, Target, level, parse};
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn levels_are_fractions_or_percentages() {
+        assert_eq!(level("0.65"), Some(0.65));
+        assert_eq!(level("65"), Some(0.65));
+        assert_eq!(level("65%"), Some(0.65));
+        assert_eq!(level("5%"), Some(0.05));
+        assert_eq!(level("1"), Some(1.0));
+        assert_eq!(level("DP-1"), None);
+        assert_eq!(level("NaN"), None);
+    }
+
+    #[test]
+    fn the_display_is_the_current_one_unless_named() {
+        assert_eq!(
+            parse(&words("set 40")).ok().flatten(),
+            Some((Target::Current, Change::Set(0.4)))
+        );
+        assert_eq!(
+            parse(&words("up DP-1 10")).ok().flatten(),
+            Some((Target::Named("DP-1".to_owned()), Change::By(0.1)))
+        );
+        assert_eq!(
+            parse(&words("down *")).ok().flatten(),
+            Some((Target::All, Change::By(-0.05)))
+        );
+        assert_eq!(
+            parse(&words("up")).ok().flatten(),
+            Some((Target::Current, Change::By(0.05)))
+        );
+        assert!(parse(&words("")).is_ok_and(|asked| asked.is_none()));
+        assert!(parse(&words("set")).is_err());
+        assert!(parse(&words("brighter")).is_err());
+        assert!(parse(&words("set DP-1 lots")).is_err());
+    }
+}

@@ -274,6 +274,9 @@ pub struct OutputInfo {
     pub hdr: bool,
     /// Whether it shows frames as soon as they are drawn.
     pub tearing: bool,
+    /// Whether the pointer is on it.
+    #[serde(default)]
+    pub pointer: bool,
 }
 
 /// An 8-bit RGBA picture, top row first.
