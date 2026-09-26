@@ -740,7 +740,8 @@ fn a_click_on_a_folder_shows_the_newest_first_and_opens_it() {
     // The grid is a card over the icon: its top left, then its first file.
     let corner = || {
         let image = dock.screenshot();
-        let top = (0..dock.height).find(|&row| close_to(image.pixel(x, row), CARD, 8))?;
+        let top =
+            (dock.usable().y..dock.height).find(|&row| close_to(image.pixel(x, row), CARD, 8))?;
         let mut left = x;
         // Below the card's rounded corner.
         while close_to(image.pixel(left - 1, top + 36), CARD, 8) {

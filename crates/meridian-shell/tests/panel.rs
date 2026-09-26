@@ -18,6 +18,7 @@ const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manag
   <method name="Reboot"><arg type="b" direction="in"/></method>
   <method name="PowerOff"><arg type="b" direction="in"/></method>
 </interface></node>"#;
+const CARD: [u8; 3] = [0x36, 0x36, 0x3A];
 const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.login1.Session">
   <method name="Lock"/>
 </interface></node>"#;
@@ -156,6 +157,28 @@ impl Panel {
             }
         }
         runs
+    }
+
+    fn on_card(image: &Image, x: i32, y: i32) -> bool {
+        image
+            .pixel(x, y)
+            .iter()
+            .zip(CARD)
+            .all(|(&shown, card)| shown.abs_diff(card) <= 8)
+    }
+
+    fn card_top(&self, x: i32) -> Option<i32> {
+        let image = self.screenshot();
+        (self.usable_top()..i32::try_from(image.height).expect("a height"))
+            .find(|&y| Self::on_card(&image, x, y))
+    }
+
+    fn card_ends(&self, y: i32) -> (i32, i32) {
+        let image = self.screenshot();
+        let on_card: Vec<i32> = (0..i32::try_from(image.width).expect("a width"))
+            .filter(|&x| Self::on_card(&image, x, y))
+            .collect();
+        (on_card[0], on_card[on_card.len() - 1])
     }
 }
 
@@ -300,4 +323,34 @@ fn the_bar_is_black_or_follows_the_style() {
             .sum::<u32>()
             > 3 * 200
     });
+}
+
+#[test]
+fn the_calendar_hangs_under_the_clock_as_far_down_as_the_control_center() {
+    let panel = Panel::start();
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let (clock, control_center) = ((width / 2, 16), (width - 30, 16));
+    // Clear of the Control Center's rounded corners.
+    let under = width - 120;
+    compositor.click(control_center.0, control_center.1);
+    wait_until("the Control Center to open", || {
+        panel.card_top(under).is_some()
+    });
+    compositor.settle();
+    let top = panel.card_top(under);
+    // The first click only closes the Control Center.
+    compositor.click(clock.0, clock.1);
+    wait_until("the Control Center to close", || {
+        panel.card_top(under).is_none()
+    });
+    compositor.click(clock.0, clock.1);
+    wait_until("the calendar to open", || panel.card_top(clock.0).is_some());
+    compositor.settle();
+    assert_eq!(panel.card_top(clock.0), top);
+    let (left, right) = panel.card_ends(top.expect("a top") + 60);
+    assert!(
+        (left + right - width).abs() <= 2,
+        "the calendar runs from {left} to {right}"
+    );
 }

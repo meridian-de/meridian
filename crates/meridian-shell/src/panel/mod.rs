@@ -1,5 +1,6 @@
 //! The bar across the top of the display: the workspaces and the focused
-//! window, whose app's menu it opens, on the left; on the right the clock.
+//! window, whose app's menu it opens, on the left; the clock in the
+//! middle; the Control Center on the right.
 
 mod workspaces;
 
@@ -39,6 +40,7 @@ pub struct Panel {
     interface: Option<gio::Settings>,
     window: gtk::Window,
     start: gtk::Box,
+    middle: gtk::Box,
     end: gtk::Box,
     app: gtk::MenuButton,
     app_icon: gtk::Image,
@@ -91,27 +93,22 @@ impl Panel {
         start.append(&app);
 
         let time = gtk::Label::new(None);
-        let calendar = gtk::Calendar::new();
-        let calendar_popover = gtk::Popover::builder().child(&calendar).build();
-        // It opens on today, whichever day was looked at last time.
-        calendar_popover.connect_show(move |_| {
-            if let Ok(today) = glib::DateTime::now_local() {
-                calendar.set_date(&today);
-            }
-        });
+        let calendar_popover = calendar_popover();
         let clock = gtk::MenuButton::builder()
             .has_frame(false)
             .child(&time)
             .popover(&calendar_popover)
             .build();
         let control_center = ControlCenter::new(shell, application, &window);
+        let middle = gtk::Box::builder().css_classes(["panel-island"]).build();
+        middle.append(&clock);
         let end = gtk::Box::builder().css_classes(["panel-island"]).build();
         end.append(&control_center.button);
-        end.append(&clock);
 
         let bar = gtk::CenterBox::builder()
             .css_classes(["panel-bar"])
             .start_widget(&start)
+            .center_widget(&middle)
             .end_widget(&end)
             .build();
         window.set_child(Some(&bar));
@@ -123,6 +120,7 @@ impl Panel {
             interface: settings_if_installed("org.gnome.desktop.interface"),
             window,
             start,
+            middle,
             end,
             app,
             app_icon,
@@ -135,6 +133,9 @@ impl Panel {
             apps_listener: RefCell::default(),
             _control_center: control_center,
         });
+        if let Some(card) = menu::dress(shell, &calendar_popover, Opens::Downward) {
+            card.add_css_class("panel-calendar-card");
+        }
         panel.add_actions();
         panel.follow();
         panel.tick_clock();
@@ -284,7 +285,7 @@ impl Panel {
             }
         }
         // A black bar stays black.
-        for island in [&self.start, &self.end] {
+        for island in [&self.start, &self.middle, &self.end] {
             if style == "floating" {
                 self.shell.glass.make(island, Corners::Pill, 3);
             } else {
@@ -427,6 +428,38 @@ impl Panel {
         // own.
         dialog.present(None::<&gtk::Widget>);
     }
+}
+
+fn calendar_popover() -> gtk::Popover {
+    let weekday = gtk::Label::builder()
+        .xalign(0.0)
+        .css_classes(["panel-calendar-weekday"])
+        .build();
+    let date = gtk::Label::builder()
+        .xalign(0.0)
+        .css_classes(["panel-calendar-date"])
+        .build();
+    let calendar = gtk::Calendar::builder()
+        .css_classes(["panel-calendar"])
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.append(&weekday);
+    content.append(&date);
+    content.append(&calendar);
+    let popover = gtk::Popover::builder().child(&content).build();
+    popover.connect_show(move |_| {
+        let Ok(today) = glib::DateTime::now_local() else {
+            return;
+        };
+        calendar.set_date(&today);
+        if let Ok(text) = today.format("%A") {
+            weekday.set_text(&text);
+        }
+        if let Ok(text) = today.format("%B %-d %Y") {
+            date.set_text(&text);
+        }
+    });
+    popover
 }
 
 impl Drop for Panel {

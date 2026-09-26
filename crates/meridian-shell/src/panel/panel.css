@@ -101,3 +101,66 @@ button.workspace.leaving .workspace-dot {
     min-width: 0;
     min-height: 0;
 }
+.panel-calendar-card {
+    padding: 16px 16px 12px;
+}
+.panel-calendar-weekday {
+    font-weight: bold;
+    opacity: 0.6;
+    margin: 0 6px;
+}
+.panel-calendar-date {
+    font-size: 150%;
+    font-weight: 800;
+    margin: 0 6px 10px;
+}
+calendar.panel-calendar {
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+}
+calendar.panel-calendar > header {
+    padding: 0 0 6px;
+    border: none;
+    background: none;
+    font-weight: bold;
+}
+calendar.panel-calendar > header > button {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 99px;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+}
+calendar.panel-calendar > header > button:hover {
+    background-color: alpha(currentColor, 0.1);
+}
+calendar.panel-calendar > grid > label.day-name {
+    font-size: 80%;
+    font-weight: bold;
+    opacity: 0.55;
+    padding-bottom: 4px;
+}
+calendar.panel-calendar > grid > label.day-number {
+    min-width: 32px;
+    min-height: 32px;
+    margin: 1px;
+    padding: 0;
+    border-radius: 99px;
+    font-feature-settings: "tnum";
+}
+calendar.panel-calendar > grid > label.day-number.other-month {
+    opacity: 0.35;
+}
+calendar.panel-calendar > grid > label.day-number:selected {
+    background-color: alpha(currentColor, 0.15);
+    color: inherit;
+}
+calendar.panel-calendar > grid > label.day-number.today {
+    background-color: var(--accent-bg-color);
+    color: var(--accent-fg-color);
+    font-weight: bold;
+}

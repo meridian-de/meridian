@@ -475,7 +475,7 @@ impl Drop for Notifier {
 // Places on the display the default session's size: the button that opens
 // the Control Center, then places in the card with every service there, and
 // on the page a tile or a button opens in its place.
-const STATUS: (i32, i32) = (850, 16);
+const STATUS: (i32, i32) = (930, 16);
 const MENU: (i32, i32) = (560, 154);
 const MENU_COLOR: [u8; 3] = [0x36, 0x36, 0x3A];
 const ACCENT: [u8; 3] = [0x35, 0x84, 0xE4];
