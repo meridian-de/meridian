@@ -9,8 +9,8 @@
 #   sudo just prefix=/usr/local install
 #   sudo just uninstall
 #
-# The autostart entries and the PAM file go under /etc whatever the prefix,
-# since that is the only place they are read from.
+# The autostart entries, the PAM file, the udev rule and the module to load
+# go under /etc whatever the prefix, as nothing reads them from /usr/local.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -58,6 +58,9 @@ install:
     install -Dm644 data/meridian.portal {{datadir}}/xdg-desktop-portal/portals/meridian.portal
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     install -Dm644 data/meridian-lock.pam {{sysconfdir}}/pam.d/meridian-lock
+    # Brightness over DDC/CI: the displays' I²C buses, for the session's user.
+    install -Dm644 data/60-meridian-i2c.rules {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules
+    install -Dm644 data/meridian-i2c.conf {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     mkdir -p {{datadir}}/wayland-sessions {{datadir}}/applications {{datadir}}/dbus-1/services {{sysconfdir}}/xdg/autostart
     # Started with the session, binding graphical-session.target.
     install -Dm644 data/meridian-session.target {{userunitdir}}/meridian-session.target
@@ -73,6 +76,7 @@ install:
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
+    [ -n "{{destdir}}" ] || { modprobe i2c-dev && udevadm control --reload && udevadm trigger --subsystem-match=i2c-dev; } || true
     @echo "installed to {{prefix}}"
 
 uninstall:
@@ -81,6 +85,7 @@ uninstall:
     rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml
     rm -f {{datadir}}/xdg-desktop-portal/portals/meridian.portal {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     rm -f {{sysconfdir}}/pam.d/meridian-lock
+    rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop
     rm -f {{userunitdir}}/meridian-session.target
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service

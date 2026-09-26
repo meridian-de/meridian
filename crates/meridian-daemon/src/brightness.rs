@@ -1,21 +1,30 @@
-//! org.meridian.Brightness: the display's backlight, from 0 to 1, for the
-//! top bar and the brightness keys. It is read from sysfs and set through
-//! logind, which lets the session's user set it. What changes, here or by
-//! the firmware's own keys, is announced by `PropertiesChanged`.
+//! org.meridian.Brightness: the brightness of every display, from 0 to 1,
+//! for the top bar, the brightness keys and meridianctl. A built-in
+//! display's backlight is read from sysfs and set through logind, which
+//! lets the session's user set it; displays plugged in by cable are set
+//! over DDC/CI, when `org.meridian.displays` allows. What changes, here or
+//! by the firmware's own keys, is announced by `PropertiesChanged`.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    env,
     fs::{self, File},
-    io::{Read, Seek},
+    io::{self, Read, Seek},
     os::fd::AsRawFd,
     path::{Path, PathBuf},
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use gio::{BusType, DBusCallFlags, DBusConnection, RegistrationId, prelude::*};
 use glib::{ControlFlow, IOCondition, SourceId, Variant, VariantDict};
 
-use crate::{LOG_DOMAIN, bus};
+use crate::{
+    LOG_DOMAIN, bus,
+    ddc::{self, Found},
+    external::External,
+};
 
 const PATH: &str = "/org/meridian/Brightness";
 const INTERFACE: &str = "org.meridian.Brightness";
@@ -23,16 +32,33 @@ const INTROSPECTION: &str = r#"
 <node>
   <interface name="org.meridian.Brightness">
     <method name="SetBrightness"><arg name="brightness" type="d" direction="in"/></method>
+    <method name="SetDisplayBrightness">
+      <arg name="display" type="s" direction="in"/>
+      <arg name="brightness" type="d" direction="in"/>
+    </method>
     <property name="Available" type="b" access="read"/>
     <property name="Brightness" type="d" access="read"/>
+    <property name="Displays" type="a(sdb)" access="read"/>
   </interface>
 </node>
 "#;
-const BACKLIGHTS: &str = "/sys/class/backlight";
+const SETTINGS: &str = "org.meridian.displays";
+const SCAN_INTERVAL: Duration = Duration::from_secs(3);
+const BUILT_IN: &str = "built-in";
+/// How many looks a display plugged in is asked at before it is taken to
+/// have no brightness to set.
+const PROBES: u32 = 3;
+/// How long a display taken to have none is left before it is asked again:
+/// one asleep as the session starts, or whose devices come or are opened to
+/// the user later, answers then.
+const ASK_AGAIN: Duration = Duration::from_mins(1);
 
-struct SetBrightness(f64);
+enum Call {
+    Main(f64),
+    Display(String, f64),
+}
 
-impl DBusMethodCall for SetBrightness {
+impl DBusMethodCall for Call {
     fn parse_call(
         _path: &str,
         _interface: Option<&str>,
@@ -40,22 +66,35 @@ impl DBusMethodCall for SetBrightness {
         parameters: Variant,
     ) -> Result<Self, glib::Error> {
         match method {
-            "SetBrightness" => parameters.get().map(|(level,)| Self(level)),
+            "SetBrightness" => parameters.get().map(|(level,)| Self::Main(level)),
+            "SetDisplayBrightness" => parameters
+                .get()
+                .map(|(display, level)| Self::Display(display, level)),
             _ => None,
         }
         .ok_or_else(|| bus::invalid_call(method, &parameters))
     }
 }
 
+fn sysfs() -> PathBuf {
+    env::var_os("MERIDIAN_SYSFS").map_or_else(|| PathBuf::from("/sys"), PathBuf::from)
+}
+
+fn devices() -> PathBuf {
+    env::var_os("MERIDIAN_DEV").map_or_else(|| PathBuf::from("/dev"), PathBuf::from)
+}
+
 struct Backlight {
     name: String,
     max: u32,
+    connector: String,
 }
 
 impl Backlight {
-    fn find() -> Option<Self> {
+    fn find(sysfs: &Path) -> Option<Self> {
         const TYPES: [&str; 3] = ["firmware", "platform", "raw"];
-        let name = fs::read_dir(BACKLIGHTS)
+        let backlights = sysfs.join("class/backlight");
+        let name = fs::read_dir(&backlights)
             .ok()?
             .filter_map(Result::ok)
             .filter_map(|entry| {
@@ -65,15 +104,35 @@ impl Backlight {
             })
             .min()?
             .1;
-        let max = number(&Path::new(BACKLIGHTS).join(&name).join("max_brightness"))?;
-        (max > 0).then_some(Self { name, max })
+        let max = number(&backlights.join(&name).join("max_brightness"))?;
+        (max > 0).then(|| Self {
+            name,
+            max,
+            connector: built_in_connector(sysfs).unwrap_or_else(|| BUILT_IN.to_owned()),
+        })
     }
 
-    fn actual(&self) -> PathBuf {
-        Path::new(BACKLIGHTS)
+    fn actual(&self, sysfs: &Path) -> PathBuf {
+        sysfs
+            .join("class/backlight")
             .join(&self.name)
             .join("actual_brightness")
     }
+}
+
+fn built_in_connector(sysfs: &Path) -> Option<String> {
+    let mut connectors: Vec<String> = fs::read_dir(sysfs.join("class/drm"))
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| read(&entry.path().join("status")).as_deref() == Some("connected"))
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let (_, connector) = name.split_once('-')?;
+            ddc::is_built_in(connector).then(|| connector.to_owned())
+        })
+        .collect();
+    connectors.sort();
+    connectors.into_iter().next()
 }
 
 fn read(path: &Path) -> Option<String> {
@@ -84,6 +143,35 @@ fn number(path: &Path) -> Option<u32> {
     read(path)?.parse().ok()
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Rules {
+    same: bool,
+    lowest: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target<'a> {
+    Main,
+    All,
+    Named(&'a str),
+}
+
+fn plan<'a>(
+    names: &[&'a str],
+    target: Target<'_>,
+    level: f64,
+    rules: Rules,
+) -> Option<(Vec<&'a str>, f64)> {
+    let level = level.clamp(rules.lowest.clamp(0.0, 1.0), 1.0);
+    let displays = match target {
+        _ if rules.same => names.to_vec(),
+        Target::All => names.to_vec(),
+        Target::Main => names.first().copied().into_iter().collect(),
+        Target::Named(name) => vec![*names.iter().find(|known| **known == name)?],
+    };
+    Some((displays, level))
+}
+
 pub struct Brightness {
     shared: Rc<Shared>,
 }
@@ -91,56 +179,94 @@ pub struct Brightness {
 struct Shared {
     connection: DBusConnection,
     registration: Cell<Option<RegistrationId>>,
+    sysfs: PathBuf,
     backlight: Option<Backlight>,
     value: Cell<u32>,
     watch: Cell<Option<SourceId>>,
+    settings: Option<gio::Settings>,
+    externals: RefCell<Vec<Rc<External>>>,
+    plugged: RefCell<Vec<Found>>,
+    misses: RefCell<HashMap<String, u32>>,
+    given_up: RefCell<HashMap<String, Instant>>,
+    scan: Cell<Option<SourceId>>,
 }
 
 impl Brightness {
     pub fn new(connection: &DBusConnection) -> Result<Self, glib::Error> {
-        let backlight = Backlight::find();
+        let sysfs = sysfs();
+        let backlight = Backlight::find(&sysfs);
         let value = backlight
             .as_ref()
-            .and_then(|backlight| number(&backlight.actual()))
+            .and_then(|backlight| number(&backlight.actual(&sysfs)))
             .unwrap_or(0);
+        let settings = settings_if_installed(SETTINGS);
         let shared = Rc::new(Shared {
             connection: connection.clone(),
             registration: Cell::default(),
+            sysfs,
             backlight,
             value: Cell::new(value),
             watch: Cell::default(),
+            settings,
+            externals: RefCell::default(),
+            plugged: RefCell::default(),
+            misses: RefCell::default(),
+            given_up: RefCell::default(),
+            scan: Cell::default(),
         });
         let interface = bus::interface(INTROSPECTION, INTERFACE)?;
         let called = Rc::downgrade(&shared);
         let asked = Rc::downgrade(&shared);
         let registration = connection
             .register_object(PATH, &interface)
-            .typed_method_call::<SetBrightness>()
-            .invoke_and_return(move |_, _, SetBrightness(level)| {
-                if let Some(shared) = called.upgrade() {
-                    set(&shared, level);
+            .typed_method_call::<Call>()
+            .invoke_and_return(move |_, _, call| {
+                let Some(shared) = called.upgrade() else {
+                    return Ok(None);
+                };
+                let (target, level) = match &call {
+                    Call::Main(level) => (Target::Main, *level),
+                    Call::Display(name, level) if matches!(name.as_str(), "" | "*" | "all") => {
+                        (Target::All, *level)
+                    }
+                    Call::Display(name, level) => (Target::Named(name), *level),
+                };
+                if shared.set(target, level) {
+                    return Ok(None);
                 }
-                Ok(None)
+                let Call::Display(name, _) = &call else {
+                    return Ok(None);
+                };
+                Err(glib::Error::new(
+                    gio::DBusError::InvalidArgs,
+                    &format!("no display {name}"),
+                ))
             })
             .property(move |_, _, _, _, name| {
-                let shared = asked.upgrade();
+                let Some(shared) = asked.upgrade() else {
+                    return false.to_variant();
+                };
                 match name {
-                    "Available" => shared.is_some_and(|shared| shared.backlight.is_some()),
-                    _ => return shared.map_or(0.0, |shared| shared.level()).to_variant(),
+                    "Available" => (!shared.displays().is_empty()).to_variant(),
+                    "Displays" => shared.displays().to_variant(),
+                    _ => shared.main_level().to_variant(),
                 }
-                .to_variant()
             })
             .build()?;
         shared.registration.set(Some(registration));
         shared.watch.set(watch(&shared));
+        shared.follow_settings();
         Ok(Self { shared })
     }
 }
 
 impl Drop for Brightness {
     fn drop(&mut self) {
-        if let Some(watch) = self.shared.watch.take() {
-            watch.remove();
+        for source in [self.shared.watch.take(), self.shared.scan.take()]
+            .into_iter()
+            .flatten()
+        {
+            source.remove();
         }
         if let Some(registration) = self.shared.registration.take() {
             let _ = self.shared.connection.unregister_object(registration);
@@ -148,28 +274,345 @@ impl Drop for Brightness {
     }
 }
 
+fn settings_if_installed(id: &str) -> Option<gio::Settings> {
+    gio::SettingsSchemaSource::default()?.lookup(id, true)?;
+    Some(gio::Settings::new(id))
+}
+
 impl Shared {
-    fn level(&self) -> f64 {
-        self.backlight.as_ref().map_or(0.0, |backlight| {
-            f64::from(self.value.get()) / f64::from(backlight.max)
+    fn flag(&self, key: &str) -> bool {
+        self.settings.as_ref().is_some_and(|settings| {
+            settings
+                .settings_schema()
+                .is_some_and(|schema| schema.has_key(key))
+                && settings.boolean(key)
         })
     }
 
-    fn refresh(&self) {
-        let Some(value) = self.backlight.as_ref().and_then(|b| number(&b.actual())) else {
+    fn rules(&self) -> Rules {
+        let lowest = self
+            .settings
+            .as_ref()
+            .filter(|settings| {
+                settings
+                    .settings_schema()
+                    .is_some_and(|schema| schema.has_key("lowest-brightness"))
+            })
+            .map_or(0.0, |settings| settings.double("lowest-brightness"));
+        Rules {
+            same: self.flag("same-brightness"),
+            lowest,
+        }
+    }
+
+    fn left_alone(&self, connector: &str) -> bool {
+        self.settings.as_ref().is_some_and(|settings| {
+            settings
+                .settings_schema()
+                .is_some_and(|schema| schema.has_key("brightness-off"))
+                && settings
+                    .strv("brightness-off")
+                    .iter()
+                    .any(|off| off.as_str() == connector)
+        })
+    }
+
+    fn backlight(&self) -> Option<&Backlight> {
+        self.backlight
+            .as_ref()
+            .filter(|backlight| !self.left_alone(&backlight.connector))
+    }
+
+    fn backlight_level(&self, backlight: &Backlight) -> f64 {
+        f64::from(self.value.get()) / f64::from(backlight.max)
+    }
+
+    fn displays(&self) -> Vec<(String, f64, bool)> {
+        self.backlight()
+            .map(|backlight| {
+                (
+                    backlight.connector.clone(),
+                    self.backlight_level(backlight),
+                    false,
+                )
+            })
+            .into_iter()
+            .chain(
+                self.externals
+                    .borrow()
+                    .iter()
+                    .map(|external| (external.connector.clone(), external.level(), true)),
+            )
+            .collect()
+    }
+
+    fn main_level(&self) -> f64 {
+        self.displays().first().map_or(0.0, |(_, level, _)| *level)
+    }
+
+    fn set(self: &Rc<Self>, target: Target<'_>, level: f64) -> bool {
+        let displays = self.displays();
+        let names: Vec<&str> = displays.iter().map(|(name, _, _)| name.as_str()).collect();
+        let Some((chosen, level)) = plan(&names, target, level, self.rules()) else {
+            return false;
+        };
+        let externals = self.externals.borrow().clone();
+        for name in chosen {
+            match externals.iter().find(|external| external.connector == name) {
+                Some(external) => external.set(level),
+                None => self.set_backlight(level),
+            }
+        }
+        self.announce();
+        true
+    }
+
+    fn set_backlight(self: &Rc<Self>, level: f64) {
+        let Some(backlight) = self.backlight() else {
+            return;
+        };
+        // Never quite off, which would leave the display black.
+        let value = (level * f64::from(backlight.max))
+            .round()
+            .clamp(1.0, f64::from(backlight.max)) as u32;
+        let parameters = ("backlight", backlight.name.as_str(), value).to_variant();
+        let shared = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let reply = match gio::bus_get_future(BusType::System).await {
+                Ok(system) => {
+                    system
+                        .call_future(
+                            Some("org.freedesktop.login1"),
+                            "/org/freedesktop/login1/session/auto",
+                            "org.freedesktop.login1.Session",
+                            "SetBrightness",
+                            Some(&parameters),
+                            None,
+                            DBusCallFlags::NONE,
+                            -1,
+                        )
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            match reply {
+                Ok(_) => {
+                    if let Some(shared) = shared.upgrade() {
+                        shared.refresh();
+                    }
+                }
+                Err(error) => {
+                    glib::g_warning!(LOG_DOMAIN, "logind did not set the brightness: {error}");
+                }
+            }
+        });
+    }
+
+    fn refresh(self: &Rc<Self>) {
+        let Some(value) = self
+            .backlight
+            .as_ref()
+            .and_then(|backlight| number(&backlight.actual(&self.sysfs)))
+        else {
             return;
         };
         if self.value.replace(value) == value {
             return;
         }
+        if self.rules().same
+            && let Some(backlight) = self.backlight()
+        {
+            // The firmware's own keys move the others along too.
+            let level = self.backlight_level(backlight);
+            for external in self.externals.borrow().iter() {
+                external.set(level);
+            }
+        }
+        self.announce();
+    }
+
+    fn announce(&self) {
         let changed = VariantDict::new(None);
-        changed.insert_value("Brightness", &self.level().to_variant());
+        changed.insert_value("Available", &(!self.displays().is_empty()).to_variant());
+        changed.insert_value("Brightness", &self.main_level().to_variant());
+        changed.insert_value("Displays", &self.displays().to_variant());
         bus::announce(&self.connection, PATH, INTERFACE, changed.end());
+    }
+
+    fn follow_settings(self: &Rc<Self>) {
+        if let Some(settings) = &self.settings {
+            let shared = Rc::downgrade(self);
+            settings.connect_changed(None, move |_, key| {
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                match key {
+                    "external-brightness" | "brightness-off" => {
+                        shared.start_scanning();
+                        shared.announce();
+                    }
+                    "same-brightness" if shared.rules().same => {
+                        shared.set(Target::All, shared.main_level());
+                    }
+                    _ => {}
+                }
+            });
+        }
+        self.start_scanning();
+    }
+
+    fn missed(&self, connector: &str, error: &io::Error) {
+        let misses = {
+            let mut misses = self.misses.borrow_mut();
+            let count = misses.entry(connector.to_owned()).or_default();
+            *count += 1;
+            *count
+        };
+        let lasting = matches!(
+            error.kind(),
+            io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+        );
+        if misses < PROBES && !lasting {
+            self.plugged
+                .borrow_mut()
+                .retain(|found| found.connector != connector);
+            return;
+        }
+        let again = self
+            .given_up
+            .borrow_mut()
+            .insert(connector.to_owned(), Instant::now())
+            .is_some();
+        if again {
+            glib::g_debug!(LOG_DOMAIN, "still no brightness for {connector}: {error}");
+            return;
+        }
+        let hint = if error.kind() == io::ErrorKind::PermissionDenied {
+            "; the session's user needs access to the display's I²C devices"
+        } else {
+            ""
+        };
+        glib::g_warning!(
+            LOG_DOMAIN,
+            "no brightness for {connector} over DDC/CI: {error}{hint}"
+        );
+    }
+
+    /// Looks for displays plugged in by cable now and every little while,
+    /// while their brightness is to be set; forgets them otherwise.
+    fn start_scanning(self: &Rc<Self>) {
+        if let Some(scan) = self.scan.take() {
+            scan.remove();
+        }
+        self.plugged.borrow_mut().clear();
+        self.misses.borrow_mut().clear();
+        self.given_up.borrow_mut().clear();
+        self.externals.take();
+        if !self.flag("external-brightness") {
+            return;
+        }
+        self.scan_once();
+        let shared = Rc::downgrade(self);
+        self.scan.set(Some(glib::timeout_add_local(
+            SCAN_INTERVAL,
+            move || match shared.upgrade() {
+                Some(shared) => {
+                    shared.scan_once();
+                    ControlFlow::Continue
+                }
+                None => ControlFlow::Break,
+            },
+        )));
+    }
+
+    fn scan_once(self: &Rc<Self>) {
+        for connector in due(&self.given_up.borrow(), Instant::now()) {
+            self.misses.borrow_mut().remove(&connector);
+            self.plugged
+                .borrow_mut()
+                .retain(|found| found.connector != connector);
+        }
+        let found: Vec<Found> = ddc::find(&self.sysfs.join("class/drm"), &devices())
+            .into_iter()
+            .filter(|found| !self.left_alone(&found.connector))
+            .collect();
+        if *self.plugged.borrow() == found {
+            return;
+        }
+        self.misses
+            .borrow_mut()
+            .retain(|connector, _| found.iter().any(|found| found.connector == *connector));
+        let new: Vec<Found> = found
+            .iter()
+            .filter(|found| !self.plugged.borrow().contains(found))
+            .cloned()
+            .collect();
+        let before = self.externals.borrow().len();
+        self.externals.borrow_mut().retain(|external| {
+            found
+                .iter()
+                .any(|found| found.connector == external.connector)
+        });
+        if self.externals.borrow().len() != before {
+            self.announce();
+        }
+        self.plugged.replace(found);
+        for found in new {
+            let shared = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                let connector = found.connector.clone();
+                let probed = External::probe(found).await;
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                let external = match probed {
+                    Ok(external) => {
+                        shared.given_up.borrow_mut().remove(&connector);
+                        external
+                    }
+                    Err(error) => {
+                        shared.missed(&connector, &error);
+                        return;
+                    }
+                };
+                let still = shared
+                    .plugged
+                    .borrow()
+                    .iter()
+                    .any(|found| found.connector == connector);
+                let known = shared
+                    .externals
+                    .borrow()
+                    .iter()
+                    .any(|external| external.connector == connector);
+                if !still || known {
+                    return;
+                }
+                let external = Rc::new(external);
+                {
+                    let mut externals = shared.externals.borrow_mut();
+                    externals.push(Rc::clone(&external));
+                    externals.sort_by(|a, b| a.connector.cmp(&b.connector));
+                }
+                if shared.rules().same && shared.backlight().is_some() {
+                    external.set(shared.main_level());
+                }
+                shared.announce();
+            });
+        }
     }
 }
 
+fn due(given_up: &HashMap<String, Instant>, now: Instant) -> Vec<String> {
+    given_up
+        .iter()
+        .filter(|&(_, &at)| now.duration_since(at) >= ASK_AGAIN)
+        .map(|(connector, _)| connector.clone())
+        .collect()
+}
+
 fn watch(shared: &Rc<Shared>) -> Option<SourceId> {
-    let mut file = File::open(shared.backlight.as_ref()?.actual()).ok()?;
+    let mut file = File::open(shared.backlight.as_ref()?.actual(&shared.sysfs)).ok()?;
     // Read once, so that only a change wakes the watch.
     let mut contents = Vec::new();
     file.read_to_end(&mut contents).ok()?;
@@ -188,43 +631,78 @@ fn watch(shared: &Rc<Shared>) -> Option<SourceId> {
     ))
 }
 
-fn set(shared: &Rc<Shared>, level: f64) {
-    let Some(backlight) = &shared.backlight else {
-        return;
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::HashMap,
+        time::{Duration, Instant},
     };
-    // Never quite off, which would leave the display black.
-    let value = (level * f64::from(backlight.max))
-        .round()
-        .clamp(1.0, f64::from(backlight.max)) as u32;
-    let parameters = ("backlight", backlight.name.as_str(), value).to_variant();
-    let shared = Rc::downgrade(shared);
-    glib::spawn_future_local(async move {
-        let reply = match gio::bus_get_future(BusType::System).await {
-            Ok(system) => {
-                system
-                    .call_future(
-                        Some("org.freedesktop.login1"),
-                        "/org/freedesktop/login1/session/auto",
-                        "org.freedesktop.login1.Session",
-                        "SetBrightness",
-                        Some(&parameters),
-                        None,
-                        DBusCallFlags::NONE,
-                        -1,
-                    )
-                    .await
-            }
-            Err(error) => Err(error),
+
+    use super::{ASK_AGAIN, Rules, Target, due, plan};
+
+    #[test]
+    fn a_display_given_up_on_is_asked_again_a_minute_later() {
+        let start = Instant::now();
+        let given_up = HashMap::from([("DP-1".to_owned(), start)]);
+        assert!(due(&given_up, start + Duration::from_secs(3)).is_empty());
+        assert_eq!(due(&given_up, start + ASK_AGAIN), ["DP-1"]);
+    }
+
+    const DISPLAYS: [&str; 3] = ["eDP-1", "DP-1", "HDMI-A-1"];
+
+    #[test]
+    fn a_level_goes_to_the_display_it_is_for() {
+        let rules = Rules::default();
+        assert_eq!(
+            plan(&DISPLAYS, Target::Main, 0.4, rules),
+            Some((vec!["eDP-1"], 0.4))
+        );
+        assert_eq!(
+            plan(&DISPLAYS, Target::Named("DP-1"), 0.4, rules),
+            Some((vec!["DP-1"], 0.4))
+        );
+        assert_eq!(
+            plan(&DISPLAYS, Target::All, 0.4, rules),
+            Some((DISPLAYS.to_vec(), 0.4))
+        );
+        assert_eq!(plan(&DISPLAYS, Target::Named("DP-9"), 0.4, rules), None);
+    }
+
+    #[test]
+    fn with_the_same_brightness_everywhere_every_display_follows() {
+        let rules = Rules {
+            same: true,
+            lowest: 0.0,
         };
-        match reply {
-            Ok(_) => {
-                if let Some(shared) = shared.upgrade() {
-                    shared.refresh();
-                }
-            }
-            Err(error) => {
-                glib::g_warning!(LOG_DOMAIN, "logind did not set the brightness: {error}");
-            }
+        for target in [Target::Main, Target::Named("HDMI-A-1")] {
+            assert_eq!(
+                plan(&DISPLAYS, target, 0.7, rules),
+                Some((DISPLAYS.to_vec(), 0.7))
+            );
         }
-    });
+    }
+
+    #[test]
+    fn no_level_goes_below_the_lowest_or_above_full() {
+        let rules = Rules {
+            same: false,
+            lowest: 0.1,
+        };
+        assert_eq!(
+            plan(&DISPLAYS, Target::Main, 0.02, rules),
+            Some((vec!["eDP-1"], 0.1))
+        );
+        assert_eq!(
+            plan(&DISPLAYS, Target::Main, 1.5, rules),
+            Some((vec!["eDP-1"], 1.0))
+        );
+    }
+
+    #[test]
+    fn without_displays_nothing_is_set_and_nothing_is_wrong() {
+        assert_eq!(
+            plan(&[], Target::Main, 0.5, Rules::default()),
+            Some((Vec::new(), 0.5))
+        );
+    }
 }

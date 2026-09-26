@@ -1,0 +1,199 @@
+//! The daemon's brightness over a sysfs of the test's own: a backlight, a
+//! built-in display and one plugged in by cable, none of them real.
+
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::Path,
+    process::{Child, Command, Stdio},
+};
+
+use gio::{DBusCallFlags, DBusConnection, prelude::*};
+use glib::Variant;
+use meridian_testing::{Bus, wait_until};
+use tempfile::TempDir;
+
+const DAEMON: &str = env!("CARGO_BIN_EXE_meridian-daemon");
+const SCHEMAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
+const NAME: &str = "org.meridian.Daemon";
+const PATH: &str = "/org/meridian/Brightness";
+const INTERFACE: &str = "org.meridian.Brightness";
+
+struct Killed(Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Daemon {
+    directory: TempDir,
+    _bus: Bus,
+    address: String,
+    connection: DBusConnection,
+    _daemon: Killed,
+}
+
+fn write(path: &Path, contents: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+impl Daemon {
+    fn start() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let sysfs = root.join("sys");
+        let backlight = sysfs.join("class/backlight/acpi_video0");
+        write(&backlight.join("type"), "firmware\n");
+        write(&backlight.join("max_brightness"), "100\n");
+        write(&backlight.join("actual_brightness"), "40\n");
+        let drm = sysfs.join("class/drm");
+        write(&drm.join("card0-eDP-1/status"), "connected\n");
+        write(&drm.join("card0-DP-1/status"), "connected\n");
+        symlink("../../i2c/i2c-3", drm.join("card0-DP-1/ddc")).unwrap();
+        // Not an I²C device: the display plugged in by cable never answers.
+        write(&root.join("dev/i2c-3"), "");
+        let schemas = root.join("schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        let compiled = Command::new("glib-compile-schemas")
+            .arg("--targetdir")
+            .arg(&schemas)
+            .arg(SCHEMAS)
+            .status()
+            .expect("glib-compile-schemas runs");
+        assert!(compiled.success());
+        let bus = Bus::start(&root.join("bus"));
+        let address = bus.address().to_owned();
+        let mut daemon = Self::command(root, &address, DAEMON);
+        let daemon = Killed(daemon.spawn().expect("the daemon runs"));
+        let connection = bus.connect();
+        wait_until("the daemon on the bus", || bus.has_owner(&connection, NAME));
+        Self {
+            directory,
+            _bus: bus,
+            address,
+            connection,
+            _daemon: daemon,
+        }
+    }
+
+    fn command(root: &Path, address: &str, program: &str) -> Command {
+        let mut command = Command::new(program);
+        command
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", root)
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("XDG_RUNTIME_DIR", root)
+            .env("DBUS_SESSION_BUS_ADDRESS", address)
+            .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
+            .env("GSETTINGS_BACKEND", "keyfile")
+            .env("GSETTINGS_SCHEMA_DIR", root.join("schemas"))
+            .env("MERIDIAN_SYSFS", root.join("sys"))
+            .env("MERIDIAN_DEV", root.join("dev"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    fn gsettings(&self, key: &str, value: &str) {
+        let status = Self::command(self.directory.path(), &self.address, "gsettings")
+            .args(["set", "org.meridian.displays", key, value])
+            .status()
+            .expect("gsettings runs");
+        assert!(status.success(), "{key} was not set to {value}");
+    }
+
+    fn property(&self, name: &str) -> Variant {
+        self.connection
+            .call_sync(
+                Some(NAME),
+                PATH,
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                Some(&(INTERFACE, name).to_variant()),
+                None,
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("the property read")
+            .child_value(0)
+            .as_variant()
+            .expect("a value")
+    }
+
+    fn displays(&self) -> Vec<(String, f64, bool)> {
+        self.property("Displays").get().expect("displays")
+    }
+
+    fn set_display(&self, display: &str, level: f64) -> Result<Variant, glib::Error> {
+        self.connection.call_sync(
+            Some(NAME),
+            PATH,
+            INTERFACE,
+            "SetDisplayBrightness",
+            Some(&(display, level).to_variant()),
+            None,
+            DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+    }
+}
+
+#[test]
+fn the_built_in_display_is_named_by_its_connector() {
+    let daemon = Daemon::start();
+    assert_eq!(daemon.displays(), [("eDP-1".to_owned(), 0.4, false)]);
+    assert_eq!(daemon.property("Available").get(), Some(true));
+    assert_eq!(daemon.property("Brightness").get(), Some(0.4));
+}
+
+#[test]
+fn a_display_that_is_not_there_cannot_be_set() {
+    let daemon = Daemon::start();
+    let error = daemon.set_display("DP-9", 0.5).unwrap_err();
+    assert!(error.message().contains("no display DP-9"), "{error}");
+}
+
+#[test]
+fn a_display_left_alone_is_not_offered() {
+    let daemon = Daemon::start();
+    // What a client keeps of the properties, which only announcements
+    // change.
+    let context = glib::MainContext::new();
+    let _default = context.acquire().expect("the test's own context");
+    let kept = context
+        .with_thread_default(|| {
+            gio::DBusProxy::new_sync(
+                &daemon.connection,
+                gio::DBusProxyFlags::NONE,
+                None,
+                Some(NAME),
+                PATH,
+                INTERFACE,
+                gio::Cancellable::NONE,
+            )
+        })
+        .expect("the context made the default")
+        .expect("a proxy");
+    let displays = || {
+        while context.iteration(false) {}
+        kept.cached_property("Displays")
+            .and_then(|displays| displays.get::<Vec<(String, f64, bool)>>())
+            .map(|displays| displays.len())
+    };
+    assert_eq!(displays(), Some(1));
+    daemon.gsettings("brightness-off", "['eDP-1']");
+    wait_until("the built-in display to go", || displays() == Some(0));
+    assert_eq!(daemon.property("Available").get(), Some(false));
+    daemon.gsettings("brightness-off", "[]");
+    wait_until("the built-in display back", || displays() == Some(1));
+}

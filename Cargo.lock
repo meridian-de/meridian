@@ -1339,6 +1339,7 @@ dependencies = [
  "gio",
  "glib",
  "glib-unix",
+ "meridian-testing",
  "pipewire",
  "rustix 1.1.5",
  "serde_json",

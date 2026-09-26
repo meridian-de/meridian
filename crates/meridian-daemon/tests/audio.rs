@@ -106,6 +106,9 @@ impl Session {
             .env("XDG_DATA_HOME", root.join("data"))
             .env("DBUS_SESSION_BUS_ADDRESS", &self.address)
             .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
+            // No displays, so none of the machine's is touched.
+            .env("MERIDIAN_SYSFS", root.join("sys"))
+            .env("MERIDIAN_DEV", root.join("dev"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
