@@ -509,9 +509,9 @@ mod shortcuts {
     const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1001);
     // Custom shortcuts, below the rest in a window taller still.
     const TALLER_HEIGHT: i32 = 2800;
-    const ADD_CUSTOM: (i32, i32) = (859, 2441);
-    const FIRST_CUSTOM: i32 = 2501;
-    const SECOND_CUSTOM: i32 = 2556;
+    const ADD_CUSTOM: (i32, i32) = (859, 2496);
+    const FIRST_CUSTOM: i32 = 2556;
+    const SECOND_CUSTOM: i32 = 2611;
     const EDIT_CUSTOM_X: i32 = 805;
     const REMOVE_CUSTOM_X: i32 = 845;
     const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1532);

@@ -55,6 +55,18 @@ impl Docks {
             }
         });
         docks.rebuild();
+        // Meridian's shortcut for Show Apps: on the first dock's display.
+        let show_apps = gio::SimpleAction::new("show-apps", None);
+        let weak = Rc::downgrade(&docks);
+        show_apps.connect_activate(move |_, _| {
+            let first = weak
+                .upgrade()
+                .and_then(|docks| docks.docks.borrow().first().cloned());
+            if let Some(dock) = first {
+                dock.toggle_launcher();
+            }
+        });
+        application.add_action(&show_apps);
         docks
     }
 

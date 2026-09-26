@@ -20,6 +20,11 @@
       <summary>Show the overview</summary>
       <description>Pressing Super alone shows it too.</description>
     </key>
+    <key name="show-apps" type="as">
+      <default><![CDATA[['<Super>a']]]></default>
+      <summary>Show the apps</summary>
+      <description>Opens Show Apps on the dock, and closes it.</description>
+    </key>
     <key name="restore-shortcuts" type="as">
       <default><![CDATA[['<Super>Escape']]]></default>
       <summary>Take the shortcuts back</summary>

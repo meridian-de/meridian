@@ -1046,16 +1046,7 @@ impl Dock {
             }
             Kind::Launcher => {
                 item.name.popdown();
-                let monitor = self.monitor.clone().or_else(|| {
-                    self.window.surface().and_then(|surface| {
-                        WidgetExt::display(&self.window).monitor_at_surface(&surface)
-                    })
-                });
-                let spared = monitor
-                    .as_ref()
-                    .map(|monitor| self.spared_area(monitor))
-                    .unwrap_or_default();
-                self.launcher.toggle(monitor.as_ref(), spared);
+                self.toggle_launcher();
                 return;
             }
             Kind::App | Kind::Minimized => {}
@@ -1114,6 +1105,20 @@ impl Dock {
         } else {
             size
         });
+    }
+
+    /// Opens Show Apps on the dock's display, or closes it.
+    pub fn toggle_launcher(&self) {
+        let monitor = self.monitor.clone().or_else(|| {
+            self.window
+                .surface()
+                .and_then(|surface| WidgetExt::display(&self.window).monitor_at_surface(&surface))
+        });
+        let spared = monitor
+            .as_ref()
+            .map(|monitor| self.spared_area(monitor))
+            .unwrap_or_default();
+        self.launcher.toggle(monitor.as_ref(), spared);
     }
 
     fn spared_area(&self, monitor: &gdk::Monitor) -> Rect {

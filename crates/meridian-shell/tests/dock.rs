@@ -794,6 +794,20 @@ fn a_click_beside_show_apps_closes_it() {
 }
 
 #[test]
+fn super_a_opens_show_apps_and_closes_it() {
+    let dock = Dock::start();
+    dock.settle();
+    let apps = ShowApps {
+        dock,
+        button: (0, 0),
+    };
+    apps.dock.session.compositor().chord(&["Super_L", "a"]);
+    wait_until("the apps to show", || apps.card_shown());
+    apps.dock.session.compositor().chord(&["Super_L", "a"]);
+    apps.wait_closed();
+}
+
+#[test]
 fn show_apps_closes_it_again() {
     let apps = ShowApps::open();
     apps.dock.click(apps.button);

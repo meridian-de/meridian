@@ -56,6 +56,7 @@ pub enum ShellAction {
     PlayPause,
     NextTrack,
     PreviousTrack,
+    ShowApps,
 }
 
 impl ShellAction {
@@ -70,6 +71,7 @@ impl ShellAction {
             Self::PlayPause => "play-pause",
             Self::NextTrack => "next-track",
             Self::PreviousTrack => "previous-track",
+            Self::ShowApps => "show-apps",
         }
     }
 
@@ -282,6 +284,7 @@ pub fn meridian_bindings() -> Vec<Binding> {
         binding("home-folder", Action::HomeFolder, &["<Super>e"]),
         binding("lock-screen", Action::LockScreen, &["<Super>l"]),
         binding("overview", Action::Overview, &["<Super>s"]),
+        shell_binding(ShellAction::ShowApps, &["<Super>a"]),
         binding(
             "restore-shortcuts",
             Action::RestoreShortcuts,

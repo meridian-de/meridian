@@ -35,7 +35,7 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
     }
 }
 
-const ACTIONS: [Action; 37] = [
+const ACTIONS: [Action; 38] = [
     action("close", "Close Window", "windows"),
     action("switch-applications", "Switch Windows", "windows"),
     action(
@@ -134,6 +134,7 @@ const ACTIONS: [Action; 37] = [
         subtitle: Some("From a window that has every key to itself, such as a remote desktop"),
         ..meridian("restore-shortcuts", "Take Back Shortcuts", "system")
     },
+    meridian("show-apps", "Show the Apps", "system"),
     meridian("volume-up", "Volume Up", "media"),
     meridian("volume-down", "Volume Down", "media"),
     meridian("volume-mute", "Mute", "media"),
