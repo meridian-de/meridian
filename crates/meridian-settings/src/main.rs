@@ -3,6 +3,7 @@
 mod appearance;
 mod arrangement;
 mod behaviour;
+mod date_time;
 mod default_apps;
 mod displays;
 mod dock;

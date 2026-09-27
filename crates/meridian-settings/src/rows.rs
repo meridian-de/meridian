@@ -150,6 +150,21 @@ pub fn object<T: IsA<glib::Object>>(builder: &gtk::Builder, id: &str) -> T {
         .unwrap_or_else(|| panic!("no {id} in the interface"))
 }
 
+/// Runs `show` now, and whenever the service's properties change or it
+/// comes or goes.
+pub fn follow(proxy: &gio::DBusProxy, show: impl Fn(&gio::DBusProxy) + 'static) {
+    let show = Rc::new(show);
+    show(proxy);
+    let changed = Rc::clone(&show);
+    proxy.connect_local("g-properties-changed", false, move |values| {
+        if let Ok(proxy) = values[0].get::<gio::DBusProxy>() {
+            changed(&proxy);
+        }
+        None
+    });
+    proxy.connect_notify_local(Some("g-name-owner"), move |proxy, _| show(proxy));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

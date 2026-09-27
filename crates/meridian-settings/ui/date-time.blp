@@ -1,0 +1,38 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup time_group {
+    visible: false;
+
+    Adw.SwitchRow automatic {
+      title: "Set Automatically";
+      subtitle: "From time servers on the network";
+    }
+
+    Adw.ActionRow now_row {
+      title: "Date & Time";
+      use-markup: false;
+      activatable: true;
+
+      [suffix]
+      Image {
+        icon-name: "go-next-symbolic";
+      }
+    }
+
+    Adw.ActionRow zone_row {
+      title: "Time Zone";
+      activatable: true;
+
+      [suffix]
+      Image {
+        icon-name: "go-next-symbolic";
+      }
+    }
+  }
+
+  Adw.PreferencesGroup {
+    description: "How the clock shows the time is on the Panel page.";
+  }
+}

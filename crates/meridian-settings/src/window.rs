@@ -4,7 +4,7 @@
 use adw::prelude::*;
 
 use crate::{
-    appearance, behaviour, default_apps, displays, dock, keyboard, mouse, multitasking,
+    appearance, behaviour, date_time, default_apps, displays, dock, keyboard, mouse, multitasking,
     notifications, power, rows::builder, rows::object, screen_time, shortcuts, sound, topbar,
     window_rules,
 };
@@ -30,7 +30,7 @@ const fn page(
     }
 }
 
-const PAGES: [Page; 15] = [
+const PAGES: [Page; 16] = [
     page(
         "appearance",
         "Appearance",
@@ -105,6 +105,12 @@ const PAGES: [Page; 15] = [
         "Default Apps",
         "application-x-addon-symbolic",
         default_apps::page,
+    ),
+    page(
+        "date-time",
+        "Date & Time",
+        "preferences-system-time-symbolic",
+        date_time::page,
     ),
 ];
 

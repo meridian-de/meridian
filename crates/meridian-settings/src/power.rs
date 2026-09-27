@@ -2,13 +2,13 @@
 //! the top bar while `UPower` tells of a battery, and when the screen blanks
 //! and locks.
 
-use std::{collections::HashMap, rc::Rc};
+use std::collections::HashMap;
 
 use adw::prelude::*;
 
 use crate::{
     LOG_DOMAIN,
-    rows::{bind_choices, builder, describe_seconds, installed_settings, object},
+    rows::{bind_choices, builder, describe_seconds, follow, installed_settings, object},
 };
 
 const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
@@ -169,17 +169,4 @@ fn follow_battery(builder: &gtk::Builder) {
             group.set_visible(proxy.name_owner().is_some() && present);
         });
     });
-}
-
-fn follow(proxy: &gio::DBusProxy, show: impl Fn(&gio::DBusProxy) + 'static) {
-    let show = Rc::new(show);
-    show(proxy);
-    let changed = Rc::clone(&show);
-    proxy.connect_local("g-properties-changed", false, move |values| {
-        if let Ok(proxy) = values[0].get::<gio::DBusProxy>() {
-            changed(&proxy);
-        }
-        None
-    });
-    proxy.connect_notify_local(Some("g-name-owner"), move |proxy, _| show(proxy));
 }
