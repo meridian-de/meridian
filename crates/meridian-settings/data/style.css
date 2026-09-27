@@ -28,3 +28,21 @@
   border-radius: 6px;
   background: alpha(currentColor, 0.1);
 }
+
+.screen-time-week {
+  padding: 12px;
+}
+
+.screen-time-day {
+  padding: 6px 0 4px;
+}
+
+.screen-time-bar {
+  min-width: 20px;
+  border-radius: 6px;
+  background: alpha(var(--accent-bg-color), 0.45);
+}
+
+.screen-time-day.chosen .screen-time-bar {
+  background: var(--accent-bg-color);
+}

@@ -24,6 +24,7 @@ enum Page {
     Behaviour,
     WindowRules,
     Power,
+    ScreenTime,
 }
 
 impl Page {
@@ -1391,6 +1392,92 @@ mod notifications {
             "org.gnome.desktop.notifications.application:/org/gnome/desktop/notifications/application/tester/",
             "enable-sound-alerts",
             "false",
+        );
+    }
+}
+
+mod screen_time {
+    use super::*;
+
+    fn kept(days: &[&[(&str, u64)]]) -> Settings {
+        let settings = Settings::prepared(
+            Session::builder().size(1600, 900).setting(
+                "org/meridian/behaviour",
+                "screen-time",
+                "true",
+            ),
+            |session| {
+                let keyfile = glib::KeyFile::new();
+                let today = glib::DateTime::now_local().unwrap();
+                for (back, apps) in (0..).zip(days) {
+                    let day = today.add_days(-back).unwrap().format("%F").unwrap();
+                    let total: u64 = apps.iter().map(|(_, seconds)| seconds).sum();
+                    keyfile.set_uint64(&day, "total", total);
+                    for (app, seconds) in *apps {
+                        keyfile.set_uint64(&day, app, *seconds);
+                    }
+                }
+                let folder = session.directory().join("state/meridian");
+                std::fs::create_dir_all(&folder).unwrap();
+                keyfile.save_to_file(folder.join("screen-time")).unwrap();
+            },
+        );
+        settings.open(Page::ScreenTime);
+        settings
+    }
+
+    const KEEP: i32 = 104;
+    const TODAY_X: i32 = 829;
+    const YESTERDAY_X: i32 = 753;
+    /// Up the chart, where a bar of two hours reaches and one of one does
+    /// not.
+    const HIGH: i32 = 250;
+    const LOW: i32 = 320;
+    /// The second app's row, the page's background once there is none.
+    const SECOND_APP: (i32, i32) = (400, 540);
+    const EMPTY: (i32, i32) = (400, 640);
+    const CHOSEN: [u8; 3] = [0x35, 0x84, 0xE4];
+
+    fn two_days() -> Settings {
+        kept(&[
+            &[("org.meridian.Settings", 5400), ("beside", 1800)],
+            &[("beside", 3600)],
+        ])
+    }
+
+    #[test]
+    fn keeping_screen_time() {
+        let settings = Settings::standard();
+        settings.open(Page::ScreenTime);
+        settings.click(SWITCH_X, KEEP);
+        settings.wait_value("org.meridian.behaviour", "screen-time", "true");
+    }
+
+    #[test]
+    fn each_day_has_a_bar_as_long_as_its_time() {
+        let settings = two_days();
+        assert_eq!(settings.pixel(TODAY_X, HIGH), CHOSEN);
+        assert_ne!(settings.pixel(YESTERDAY_X, HIGH), CHOSEN);
+        assert_ne!(
+            settings.pixel(YESTERDAY_X, LOW),
+            settings.pixel(EMPTY.0, EMPTY.1)
+        );
+    }
+
+    #[test]
+    fn a_day_chosen_shows_its_apps() {
+        let settings = two_days();
+        assert_ne!(
+            settings.pixel(SECOND_APP.0, SECOND_APP.1),
+            settings.pixel(EMPTY.0, EMPTY.1)
+        );
+        settings.click(YESTERDAY_X, LOW);
+        wait_until("yesterday chosen", || {
+            settings.pixel(YESTERDAY_X, LOW) == CHOSEN
+        });
+        assert_eq!(
+            settings.pixel(SECOND_APP.0, SECOND_APP.1),
+            settings.pixel(EMPTY.0, EMPTY.1)
         );
     }
 }

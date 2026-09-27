@@ -1,0 +1,35 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup keep_group {
+    Adw.SwitchRow keep {
+      title: "Keep Screen Time";
+      subtitle: "How long the screen is on each day and each app is in front, kept on this computer for four weeks, and forgotten when turned off";
+    }
+  }
+
+  Adw.PreferencesGroup week_group {
+    title: "Last Seven Days";
+
+    Box week {
+      homogeneous: true;
+      spacing: 6;
+
+      styles [
+        "card",
+        "screen-time-week",
+      ]
+    }
+  }
+
+  Adw.PreferencesGroup day_group {
+    ListBox apps {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+}

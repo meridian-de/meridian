@@ -1433,6 +1433,7 @@ name = "meridian-settings"
 version = "0.1.0"
 dependencies = [
  "gio",
+ "gio-unix",
  "glib",
  "glib-build-tools",
  "glib-unix",

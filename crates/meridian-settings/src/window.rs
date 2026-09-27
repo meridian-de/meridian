@@ -5,7 +5,7 @@ use adw::prelude::*;
 
 use crate::{
     appearance, behaviour, displays, dock, keyboard, mouse, multitasking, notifications, power,
-    rows::builder, rows::object, shortcuts, sound, topbar, window_rules,
+    rows::builder, rows::object, screen_time, shortcuts, sound, topbar, window_rules,
 };
 
 struct Page {
@@ -29,7 +29,7 @@ const fn page(
     }
 }
 
-const PAGES: [Page; 13] = [
+const PAGES: [Page; 14] = [
     page(
         "appearance",
         "Appearance",
@@ -92,6 +92,12 @@ const PAGES: [Page; 13] = [
         "Power",
         "power-profile-balanced-symbolic",
         power::page,
+    ),
+    page(
+        "screen-time",
+        "Screen Time",
+        "screen-time-symbolic",
+        screen_time::page,
     ),
 ];
 

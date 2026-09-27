@@ -11,6 +11,7 @@ mod multitasking;
 mod notifications;
 mod power;
 mod rows;
+mod screen_time;
 mod shortcuts;
 mod sound;
 mod themes;

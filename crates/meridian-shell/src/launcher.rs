@@ -182,6 +182,12 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
         icon: "power-profile-balanced-symbolic",
         keywords: "energy mode performance balanced saver battery percentage screen lock blank idle password",
     },
+    SettingsPage {
+        name: "screen-time",
+        title: "Screen Time",
+        icon: "preferences-system-time-symbolic",
+        keywords: "usage apps hours week",
+    },
 ];
 
 struct Hit {
