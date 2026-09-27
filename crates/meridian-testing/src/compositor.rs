@@ -3,7 +3,8 @@ use std::{os::unix::net::UnixStream, time::Duration};
 use meridian::{
     Config, Instance, WindowId,
     control::{
-        Image, KeyAction, OutputInfo, PointerAction, Request, Response, Shot, Switch, WindowInfo,
+        Image, KeyAction, LayerInfo, OutputInfo, PointerAction, Request, Response, Shot, Switch,
+        WindowInfo,
     },
 };
 
@@ -55,6 +56,13 @@ impl Compositor {
         match self.request(Request::Windows) {
             Response::Windows(windows) => windows,
             other => panic!("windows: {other:?}"),
+        }
+    }
+
+    pub fn layers(&self) -> Vec<LayerInfo> {
+        match self.request(Request::Layers) {
+            Response::Layers(layers) => layers,
+            other => panic!("layers: {other:?}"),
         }
     }
 

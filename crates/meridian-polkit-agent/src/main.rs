@@ -4,6 +4,7 @@
 
 mod agent;
 mod authentication;
+mod glass;
 mod helper;
 
 use std::{cell::RefCell, rc::Rc};
@@ -18,6 +19,15 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::FAILURE;
     }
     adw::init().expect("libadwaita starts once GTK has");
+    if let Some(display) = gtk::gdk::Display::default() {
+        let provider = gtk::CssProvider::new();
+        provider.load_from_string(include_str!("style.css"));
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
     let main_loop = glib::MainLoop::new(None, false);
     for signal in [nix::libc::SIGTERM, nix::libc::SIGINT] {
         let main_loop = main_loop.clone();

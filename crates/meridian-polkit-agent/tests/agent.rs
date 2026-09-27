@@ -11,9 +11,9 @@ use std::{
 
 use gio::{DBusCallFlags, prelude::*};
 use glib::Variant;
-use meridian_testing::{Call, Client, PATIENCE, Service, Session, WindowId, wait_until};
+use meridian_testing::{Call, Client, PATIENCE, Service, Session, wait_until};
 
-const TITLE: &str = "Authentication Required";
+const NAMESPACE: &str = "authentication";
 const SESSION_PATH: &str = "/org/freedesktop/login1/session/c7";
 const AGENT: &str = "org.freedesktop.PolicyKit1.AuthenticationAgent";
 const CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
@@ -42,7 +42,11 @@ struct Setup {
 
 impl Setup {
     fn start() -> Self {
-        let session = Session::builder().system_bus().start();
+        Self::start_in(Session::builder())
+    }
+
+    fn start_in(builder: meridian_testing::SessionBuilder) -> Self {
+        let session = builder.system_bus().start();
         let address = session.system_bus().address().to_owned();
         let logind = Service::builder("org.freedesktop.login1")
             .object("/org/freedesktop/login1", MANAGER, |_| {
@@ -148,26 +152,23 @@ impl Setup {
     fn dialogs(&self) -> usize {
         self.session
             .compositor()
-            .windows()
+            .layers()
             .iter()
-            .filter(|window| window.title == TITLE)
+            .filter(|layer| layer.namespace == NAMESPACE)
             .count()
     }
 
-    fn wait_dialog(&self, after: Option<WindowId>) -> WindowId {
-        let mut id = None;
+    fn wait_dialog(&self) {
+        let compositor = self.session.compositor();
+        // A dialog just answered is gone by the time the client is quiet.
+        compositor.settle();
         wait_until("a dialog", || {
-            id = self
-                .session
-                .compositor()
-                .windows()
-                .into_iter()
-                .find(|window| window.title == TITLE && Some(window.id) != after)
-                .map(|window| window.id);
-            id.is_some()
+            compositor
+                .layers()
+                .iter()
+                .any(|layer| layer.namespace == NAMESPACE && layer.keyboard == "exclusive")
         });
-        self.session.compositor().settle();
-        id.expect("a dialog")
+        compositor.settle();
     }
 }
 
@@ -197,7 +198,7 @@ fn it_registers_for_its_login_session() {
 fn dismissing_the_dialog_answers_the_request() {
     let setup = Setup::start();
     let answer = setup.begin("one");
-    setup.wait_dialog(None);
+    setup.wait_dialog();
     setup.session.compositor().tap("Escape");
     refused_with(&answer, CANCELLED);
     wait_until("the dialog gone", || setup.dialogs() == 0);
@@ -207,7 +208,7 @@ fn dismissing_the_dialog_answers_the_request() {
 fn the_dialog_goes_with_the_request() {
     let setup = Setup::start();
     let answer = setup.begin("one");
-    setup.wait_dialog(None);
+    setup.wait_dialog();
     setup.withdraw("one");
     refused_with(&answer, CANCELLED);
     wait_until("the dialog gone", || setup.dialogs() == 0);
@@ -217,13 +218,13 @@ fn the_dialog_goes_with_the_request() {
 fn requests_are_asked_one_at_a_time() {
     let setup = Setup::start();
     let first = setup.begin("one");
-    let asked = setup.wait_dialog(None);
+    setup.wait_dialog();
     let second = setup.begin("two");
     thread::sleep(Duration::from_millis(500));
     assert_eq!(setup.dialogs(), 1);
     setup.session.compositor().tap("Escape");
     refused_with(&first, CANCELLED);
-    setup.wait_dialog(Some(asked));
+    setup.wait_dialog();
     assert!(second.try_recv().is_err(), "the second answered early");
     setup.session.compositor().tap("Escape");
     refused_with(&second, CANCELLED);
@@ -234,7 +235,7 @@ fn requests_are_asked_one_at_a_time() {
 fn a_request_withdrawn_while_waiting_is_never_asked() {
     let setup = Setup::start();
     let first = setup.begin("one");
-    setup.wait_dialog(None);
+    setup.wait_dialog();
     let second = setup.begin("two");
     setup.withdraw("two");
     refused_with(&second, CANCELLED);
@@ -260,7 +261,7 @@ fn a_second_agent_for_the_same_session_is_refused() {
 fn an_agent_told_to_stop_answers_what_is_open_and_unregisters() {
     let mut setup = Setup::start();
     let answer = setup.begin("one");
-    setup.wait_dialog(None);
+    setup.wait_dialog();
     assert!(setup.agent.terminate().success());
     refused_with(&answer, CANCELLED);
     assert_eq!(
@@ -269,5 +270,20 @@ fn an_agent_told_to_stop_answers_what_is_open_and_unregisters() {
             .calls_to("UnregisterAuthenticationAgent")
             .len(),
         1
+    );
+}
+
+#[test]
+fn the_card_is_glass_while_glass_is_on() {
+    let setup =
+        Setup::start_in(Session::builder().setting("org/meridian/appearance", "glass", "true"));
+    let _answer = setup.begin("one");
+    setup.wait_dialog();
+    // Left of the heading, inside the card: not the solid white it is
+    // without glass.
+    let [red, green, blue] = setup.session.compositor().screenshot().pixel(310, 170);
+    assert!(
+        red < 0xF0 && green < 0xF0 && blue < 0xF0,
+        "{red:02x}{green:02x}{blue:02x}"
     );
 }

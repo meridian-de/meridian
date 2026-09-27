@@ -10,11 +10,16 @@ use std::{
 use adw::prelude::*;
 use gio::DBusMethodInvocation;
 use gtk::{Justification, Orientation, gdk};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use nix::unistd::{Uid, User};
 
-use crate::helper::{Helper, Said};
+use crate::{
+    glass,
+    helper::{Helper, Said},
+};
 
 const TITLE: &str = "Authentication Required";
+const CARD_RADIUS: i32 = 28;
 const CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
 const FAILED: &str = "org.freedesktop.PolicyKit1.Error.Failed";
 
@@ -61,7 +66,7 @@ pub struct Authentication {
 }
 
 struct Window {
-    window: adw::Window,
+    window: gtk::Window,
     users: Option<adw::ComboRow>,
     password: adw::PasswordEntryRow,
     status: gtk::Label,
@@ -135,10 +140,9 @@ impl Authentication {
         let content = gtk::Box::builder()
             .orientation(Orientation::Vertical)
             .spacing(12)
-            .margin_top(24)
-            .margin_bottom(24)
-            .margin_start(24)
-            .margin_end(24)
+            .css_classes(["authentication-card"])
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
             .build();
         content.append(&label(TITLE, "title-2"));
         content.append(&label(&self.message, "body"));
@@ -173,20 +177,25 @@ impl Authentication {
         buttons.append(&authenticate);
         content.append(&buttons);
 
-        let header = adw::HeaderBar::builder()
-            .show_start_title_buttons(false)
-            .show_end_title_buttons(false)
-            .show_title(false)
-            .build();
-        let view = adw::ToolbarView::builder().content(&content).build();
-        view.add_top_bar(&header);
-        let window = adw::Window::builder()
+        // Over everything, the screen dimmed, rather than a window among
+        // the others.
+        let window = gtk::Window::builder()
             .title(TITLE)
-            .resizable(false)
-            .default_width(380)
-            .content(&view)
+            .css_classes(["authentication"])
+            .child(&content)
             .default_widget(&authenticate)
             .build();
+        window.init_layer_shell();
+        window.set_namespace(Some("authentication"));
+        window.set_layer(Layer::Overlay);
+        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+            window.set_anchor(edge, true);
+        }
+        window.set_exclusive_zone(-1);
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        if let Some(glass) = glass::shared() {
+            glass.glaze(&window, content.upcast_ref(), CARD_RADIUS);
+        }
 
         let weak = Rc::downgrade(self);
         authenticate.connect_clicked(move |_| {

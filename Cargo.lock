@@ -1393,13 +1393,17 @@ dependencies = [
 name = "meridian-polkit-agent"
 version = "0.1.0"
 dependencies = [
+ "gdk4-wayland",
  "gio",
  "glib",
  "glib-unix",
  "gtk4",
+ "gtk4-layer-shell",
  "libadwaita",
  "meridian-testing",
  "nix",
+ "wayland-client",
+ "wayland-scanner",
 ]
 
 [[package]]
