@@ -50,23 +50,30 @@ pub fn settings_name(entry: &str, app: &str) -> String {
         .collect()
 }
 
+fn app_settings(name: &str) -> Option<gio::Settings> {
+    let schema = gio::SettingsSchemaSource::default()?.lookup(APP_SCHEMA, true)?;
+    (!name.is_empty()).then(|| {
+        gio::Settings::new_full(
+            &schema,
+            None::<&gio::SettingsBackend>,
+            Some(&format!("{APP_PATH}/{name}/")),
+        )
+    })
+}
+
+/// Whether the app whose settings go by `name` lets the lock screen show
+/// its notifications.
+pub fn on_lock_screen(name: &str) -> bool {
+    app_settings(name).is_none_or(|settings| settings.boolean("show-in-lock-screen"))
+}
+
 /// What the app sending a notification allows it, the app listed among
 /// those that sent some the first time, so that its settings can be found.
 pub fn allowed(notifications: Option<&gio::Settings>, entry: &str, app: &str) -> Allowed {
     let name = settings_name(entry, app);
-    let (Some(notifications), false) = (notifications, name.is_empty()) else {
+    let (Some(notifications), Some(settings)) = (notifications, app_settings(&name)) else {
         return Allowed::default();
     };
-    let Some(schema) =
-        gio::SettingsSchemaSource::default().and_then(|source| source.lookup(APP_SCHEMA, true))
-    else {
-        return Allowed::default();
-    };
-    let settings = gio::Settings::new_full(
-        &schema,
-        None::<&gio::SettingsBackend>,
-        Some(&format!("{APP_PATH}/{name}/")),
-    );
     let mut children: Vec<String> = notifications
         .strv(CHILDREN)
         .iter()

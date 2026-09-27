@@ -1548,6 +1548,50 @@ fn an_app_that_sent_one_is_listed_for_its_settings() {
 }
 
 #[test]
+fn the_lock_screen_is_told_how_many_wait_from_the_apps_it_may_show() {
+    let center = Center::start_with(&[(
+        "org/gnome/desktop/notifications/application/private",
+        "show-in-lock-screen",
+        "false",
+    )]);
+    let connection = center.session.session_bus().connect();
+    let waiting = || -> Vec<(String, u32)> {
+        let (apps,): (Vec<(String, String, u32)>,) = connection
+            .call_sync(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                "org.meridian.Notifications",
+                "LockScreen",
+                None,
+                Some(glib::VariantTy::new("(a(ssu))").expect("a type")),
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("the lock screen told")
+            .get()
+            .expect("apps and counts");
+        apps.into_iter()
+            .map(|(app, _, count)| (app, count))
+            .collect()
+    };
+    let _notifiers: Vec<Notifier> = ["Tester", "Private", "Tester"]
+        .into_iter()
+        .map(|app| Notifier::send_from(&center.session, app, false))
+        .collect();
+    assert_eq!(waiting(), [("Tester".to_owned(), 2)]);
+    let mut command = center.session.command("gsettings");
+    command.args([
+        "set",
+        "org.gnome.desktop.notifications",
+        "show-in-lock-screen",
+        "false",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("none for the lock screen", || waiting().is_empty());
+}
+
+#[test]
 fn an_app_s_notifications_go_together_until_all_are_asked_for() {
     // Under the newest of three from Tester, below one from Other.
     const MORE: (i32, i32) = (746, 620);

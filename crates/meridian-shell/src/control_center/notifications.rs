@@ -6,7 +6,8 @@
 //! org.gnome.desktop.notifications show-banners off, keeps all but critical
 //! ones out of the banners and quiet, and can be on a schedule. Each app's
 //! own settings can keep its notifications out, or out of the banners, or
-//! quiet.
+//! quiet. The lock screen is told how many wait from each app, of those it
+//! may show, over org.meridian.Notifications.
 
 use std::{
     cell::{Cell, RefCell},
@@ -30,6 +31,7 @@ use crate::{
 
 const PATH: &str = "/org/freedesktop/Notifications";
 const INTERFACE: &str = "org.freedesktop.Notifications";
+const LOCK_SCREEN: &str = "org.meridian.Notifications";
 const INTROSPECTION: &str = r#"<node>
   <interface name="org.freedesktop.Notifications">
     <method name="GetCapabilities"><arg type="as" direction="out"/></method>
@@ -46,6 +48,10 @@ const INTROSPECTION: &str = r#"<node>
     </method>
     <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
     <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+  </interface>
+  <interface name="org.meridian.Notifications">
+    <method name="LockScreen"><arg type="a(ssu)" direction="out"/></method>
+    <signal name="Changed"/>
   </interface>
 </node>"#;
 const STYLE: &str = include_str!("notifications.css");
@@ -69,6 +75,7 @@ enum Reason {
 struct Notification {
     id: u32,
     app: String,
+    settings: String,
     summary: String,
     body: String,
     icon: String,
@@ -107,7 +114,7 @@ impl Notification {
     }
 }
 
-type Kept = (u32, String, String, String, String, Vec<u8>, i64);
+type Kept = (u32, String, String, String, String, String, Vec<u8>, i64);
 
 fn kept_path() -> PathBuf {
     glib::user_state_dir()
@@ -132,7 +139,7 @@ pub struct Notifications {
     _quiet_hours: Option<Rc<QuietHours>>,
     connection: RefCell<Option<gio::DBusConnection>>,
     owner: RefCell<Option<gio::OwnerId>>,
-    registration: RefCell<Option<gio::RegistrationId>>,
+    registrations: RefCell<Vec<gio::RegistrationId>>,
     last_id: Cell<u32>,
     banners_hidden: Cell<bool>,
     notifications: RefCell<Vec<Notification>>,
@@ -211,7 +218,7 @@ impl Notifications {
             settings,
             connection: RefCell::default(),
             owner: RefCell::default(),
-            registration: RefCell::default(),
+            registrations: RefCell::default(),
             last_id: Cell::new(0),
             banners_hidden: Cell::new(false),
             notifications: RefCell::default(),
@@ -234,6 +241,14 @@ impl Notifications {
                 }
             }
         });
+        if let Some(settings) = &notifications.settings {
+            let weak = Rc::downgrade(&notifications);
+            settings.connect_changed(Some("show-in-lock-screen"), move |_, _| {
+                if let Some(notifications) = weak.upgrade() {
+                    notifications.emit(LOCK_SCREEN, "Changed", None);
+                }
+            });
+        }
         notifications.restore();
         notifications.serve();
         notifications
@@ -262,13 +277,15 @@ impl Notifications {
     }
 
     fn register(self: &Rc<Self>, connection: &gio::DBusConnection) {
-        let interface = gio::DBusNodeInfo::for_xml(INTROSPECTION)
-            .ok()
-            .and_then(|node| node.lookup_interface(INTERFACE))
-            .expect("the notification interface");
+        let node = gio::DBusNodeInfo::for_xml(INTROSPECTION).expect("the notification interfaces");
         let weak = Rc::downgrade(self);
-        let registration = connection
-            .register_object(PATH, &interface)
+        let served = connection
+            .register_object(
+                PATH,
+                &node
+                    .lookup_interface(INTERFACE)
+                    .expect("the notification interface"),
+            )
             .method_call(move |_, _, _, _, method, parameters, invocation| {
                 let Some(notifications) = weak.upgrade() else {
                     invocation.return_dbus_error(
@@ -309,9 +326,27 @@ impl Notifications {
                 }
             })
             .build();
-        match registration {
-            Ok(registration) => {
-                self.registration.replace(Some(registration));
+        let weak = Rc::downgrade(self);
+        let told = connection
+            .register_object(
+                PATH,
+                &node
+                    .lookup_interface(LOCK_SCREEN)
+                    .expect("the lock screen's interface"),
+            )
+            .method_call(
+                move |_, _, _, _, method, _, invocation| match weak.upgrade() {
+                    Some(notifications) if method == "LockScreen" => {
+                        invocation.return_value(Some(&(notifications.lock_screen(),).to_variant()));
+                    }
+                    _ => invocation
+                        .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
+                },
+            )
+            .build();
+        match served.and_then(|served| told.map(|told| [served, told])) {
+            Ok(registrations) => {
+                self.registrations.replace(registrations.into());
                 self.connection.replace(Some(connection.clone()));
             }
             Err(error) => {
@@ -320,10 +355,27 @@ impl Notifications {
         }
     }
 
-    fn emit(&self, signal: &str, parameters: &glib::Variant) {
+    fn lock_screen(&self) -> Vec<(String, String, u32)> {
+        if self
+            .settings
+            .as_ref()
+            .is_some_and(|settings| !settings.boolean("show-in-lock-screen"))
+        {
+            return Vec::new();
+        }
+        by_app(&self.notifications.borrow())
+            .into_iter()
+            .filter(|(_, group)| alerts::on_lock_screen(&group[0].settings))
+            .map(|(app, group)| {
+                let count = u32::try_from(group.len()).unwrap_or(u32::MAX);
+                (app, group[0].icon.clone(), count)
+            })
+            .collect()
+    }
+
+    fn emit(&self, interface: &str, signal: &str, parameters: Option<&glib::Variant>) {
         if let Some(connection) = self.connection.borrow().as_ref()
-            && let Err(error) =
-                connection.emit_signal(None, PATH, INTERFACE, signal, Some(parameters))
+            && let Err(error) = connection.emit_signal(None, PATH, interface, signal, parameters)
         {
             glib::g_warning!(crate::LOG_DOMAIN, "{signal} was not sent: {error}");
         }
@@ -350,8 +402,10 @@ impl Notifications {
                 .unwrap_or_default()
         };
         let flag = |name: &str| hints.lookup::<bool>(name).ok().flatten().unwrap_or(false);
+        let entry = text("desktop-entry", "desktop_entry");
         let mut notification = Notification {
             id: 0,
+            settings: alerts::settings_name(&entry, &app),
             app,
             summary,
             body,
@@ -373,7 +427,6 @@ impl Notifications {
         if notification.icon.is_empty() {
             notification.icon = icon;
         }
-        let entry = text("desktop-entry", "desktop_entry");
         let allowed = alerts::allowed(self.settings.as_ref(), &entry, &notification.app);
         if !allowed.shown {
             // Taken, with an id as any, but kept from sight.
@@ -432,6 +485,7 @@ impl Notifications {
                 (
                     notification.id,
                     notification.app.clone(),
+                    notification.settings.clone(),
                     notification.summary.clone(),
                     notification.body.clone(),
                     notification.icon.clone(),
@@ -473,22 +527,25 @@ impl Notifications {
         };
         let restored: Vec<Notification> = kept
             .into_iter()
-            .map(|(id, app, summary, body, icon, image, time)| Notification {
-                id,
-                app,
-                summary,
-                body,
-                icon,
-                image: (!image.is_empty())
-                    .then(|| gdk::Texture::from_bytes(&glib::Bytes::from_owned(image)).ok())
-                    .flatten(),
-                actions: Vec::new(),
-                critical: false,
-                transient: false,
-                resident: false,
-                timeout: 0,
-                time,
-            })
+            .map(
+                |(id, app, settings, summary, body, icon, image, time)| Notification {
+                    id,
+                    app,
+                    settings,
+                    summary,
+                    body,
+                    icon,
+                    image: (!image.is_empty())
+                        .then(|| gdk::Texture::from_bytes(&glib::Bytes::from_owned(image)).ok())
+                        .flatten(),
+                    actions: Vec::new(),
+                    critical: false,
+                    transient: false,
+                    resident: false,
+                    timeout: 0,
+                    time,
+                },
+            )
             .collect();
         self.last_id.set(
             restored
@@ -522,14 +579,18 @@ impl Notifications {
         self.drop_banner(id);
         self.keep();
         self.show_list();
-        self.emit("NotificationClosed", &(id, reason as u32).to_variant());
+        self.emit(
+            INTERFACE,
+            "NotificationClosed",
+            Some(&(id, reason as u32).to_variant()),
+        );
     }
 
     fn invoke(self: &Rc<Self>, id: u32, action: &str) {
         let Some(notification) = self.find(id) else {
             return;
         };
-        self.emit("ActionInvoked", &(id, action).to_variant());
+        self.emit(INTERFACE, "ActionInvoked", Some(&(id, action).to_variant()));
         if notification.resident {
             self.drop_banner(id);
         } else {
@@ -671,6 +732,7 @@ impl Notifications {
         });
         self.section.set_visible(!listed.is_empty());
         self.listed.replace(listed);
+        self.emit(LOCK_SCREEN, "Changed", None);
     }
 
     fn expander(self: &Rc<Self>, app: &str, more: usize, expanded: bool) -> gtk::Button {
@@ -838,10 +900,10 @@ impl Drop for Notifications {
         for (_, timeout) in self.timeouts.take() {
             timeout.remove();
         }
-        if let (Some(connection), Some(registration)) =
-            (self.connection.take(), self.registration.take())
-        {
-            let _ = connection.unregister_object(registration);
+        if let Some(connection) = self.connection.take() {
+            for registration in self.registrations.take() {
+                let _ = connection.unregister_object(registration);
+            }
         }
         if let Some(owner) = self.owner.take() {
             gio::bus_unown_name(owner);
@@ -931,6 +993,7 @@ mod tests {
         Notification {
             id,
             app: app.to_owned(),
+            settings: String::new(),
             summary: String::new(),
             body: String::new(),
             icon: String::new(),
