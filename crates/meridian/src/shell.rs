@@ -202,8 +202,15 @@ impl State {
             .and_then(Window::parent)
             .and_then(|surface| self.shell.window_by_surface(&surface))
             .filter(|parent| parent.mapped)
-            .map(|parent| (parent.frame(), parent.workspace));
-        let parent_frame = parent.map(|(frame, _)| frame);
+            .map(|parent| {
+                (
+                    parent.frame(),
+                    parent.workspace,
+                    parent.above,
+                    parent.sticky,
+                )
+            });
+        let parent_frame = parent.map(|(frame, ..)| frame);
         let active = self.shell.workspaces.active();
         let Some(window) = self.shell.window_mut(id) else {
             return;
@@ -213,7 +220,11 @@ impl State {
         if !window.placed {
             window.placed = true;
             // A dialog goes with its parent, anything else where the user is.
-            window.workspace = parent.map_or(active, |(_, workspace)| workspace);
+            window.workspace = parent.map_or(active, |(_, workspace, ..)| workspace);
+            if let Some((_, _, above, sticky)) = parent {
+                window.above = above;
+                window.sticky = sticky;
+            }
             let size = window.frame().size;
             window.location = match (parent_frame, area) {
                 (Some(parent), _) => Point::from((
@@ -362,6 +373,20 @@ impl State {
         }
     }
 
+    pub(crate) fn family(&self, id: WindowId) -> Vec<WindowId> {
+        let mut family = vec![id];
+        while let Some(child) = self.shell.windows.iter().find(|window| {
+            !family.contains(&window.id)
+                && window
+                    .parent()
+                    .and_then(|parent| self.shell.window_by_surface(&parent))
+                    .is_some_and(|parent| family.contains(&parent.id))
+        }) {
+            family.push(child.id);
+        }
+        family
+    }
+
     fn raise(&mut self, id: WindowId) {
         let Some(index) = self.shell.windows.iter().position(|window| window.id == id) else {
             return;
@@ -379,6 +404,7 @@ impl State {
         for child in children {
             self.raise(child);
         }
+        self.keep_above_on_top();
     }
 
     pub fn close(&self, id: WindowId) {

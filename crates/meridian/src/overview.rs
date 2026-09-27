@@ -629,7 +629,7 @@ fn workspace_stamp(shell: &Shell, thumbnail: &WorkspaceThumbnail) -> u64 {
     for window in shell
         .windows
         .iter()
-        .filter(|window| window.workspace == thumbnail.workspace && window.shown())
+        .filter(|window| window.on_workspace(thumbnail.workspace) && window.shown())
     {
         let at = window.frame();
         (window.id, window.commits, window.activated).hash(&mut hasher);

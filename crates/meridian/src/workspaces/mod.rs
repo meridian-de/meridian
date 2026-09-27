@@ -75,6 +75,16 @@ impl Workspaces {
         }
     }
 
+    /// Where a window is drawn across the layout at `now`: as its
+    /// workspace is, or in place on every one when it is sticky.
+    pub fn window_offset(&self, window: &Window, now: Instant, width: f64) -> Option<f64> {
+        if window.sticky {
+            Some(0.0)
+        } else {
+            self.offset(window.workspace, now, width)
+        }
+    }
+
     /// Lets go of a slide that has played; whether one did.
     pub fn finish_slide(&mut self, now: Instant) -> bool {
         self.leaving.take_if(|(_, slide)| slide.done(now)).is_some()
@@ -152,7 +162,7 @@ impl State {
         let occupied = |id: WorkspaceId| {
             windows
                 .iter()
-                .any(|window| window.mapped && window.workspace == id)
+                .any(|window| window.mapped && !window.sticky && window.workspace == id)
         };
         let removed = self
             .shell
@@ -198,6 +208,7 @@ impl State {
         let index = self
             .shell
             .window(id)
+            .filter(|window| !window.sticky)
             .and_then(|window| self.shell.workspaces.index_of(window.workspace));
         if let Some(index) = index {
             self.show_workspace(index);
@@ -217,17 +228,7 @@ impl State {
     }
 
     pub(crate) fn send_to_workspace(&mut self, id: WindowId, target: WorkspaceId) {
-        let mut moving = vec![id];
-        // Parents come before their dialogs, which come before theirs.
-        while let Some(child) = self.shell.windows.iter().find(|window| {
-            !moving.contains(&window.id)
-                && window
-                    .parent()
-                    .and_then(|parent| self.shell.window_by_surface(&parent))
-                    .is_some_and(|parent| moving.contains(&parent.id))
-        }) {
-            moving.push(child.id);
-        }
+        let moving = self.family(id);
         for window in &mut self.shell.windows {
             if moving.contains(&window.id) {
                 window.workspace = target;

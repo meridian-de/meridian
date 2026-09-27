@@ -59,6 +59,10 @@ pub struct Window {
     pub mapped: bool,
     pub minimized: bool,
     pub workspace: WorkspaceId,
+    /// Kept over the windows that are not.
+    pub above: bool,
+    /// Shown on every workspace.
+    pub sticky: bool,
     pub activated: bool,
     /// The client asked for server-side decorations, which is what it gets
     /// then, whatever mode it asks for later.
@@ -125,6 +129,8 @@ impl Window {
             mapped: false,
             minimized: false,
             workspace,
+            above: false,
+            sticky: false,
             activated: false,
             decorated: false,
             placed: false,
@@ -232,6 +238,10 @@ impl Window {
         } else {
             0
         }
+    }
+
+    pub fn on_workspace(&self, id: WorkspaceId) -> bool {
+        self.sticky || self.workspace == id
     }
 
     /// The window without what the client draws outside its geometry, and the

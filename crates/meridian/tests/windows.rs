@@ -194,3 +194,60 @@ fn a_client_side_frame_is_drawn_where_it_is_reported() {
     assert_color(&image, (x + 150, y - 1), BACKGROUND);
     assert_color(&image, (x + 300, y + 100), BACKGROUND);
 }
+
+#[test]
+fn a_window_kept_above_stays_over_one_focused_later() {
+    let session = Session::start();
+    let (_red_client, red) = session.open_window(Solid::new("red", 0xFF0000));
+    let (_blue_client, blue) = session.open_window(Solid::new("blue", 0x0000FF));
+    session.request(Request::Move {
+        window: blue.id,
+        x: red.x + 40,
+        y: red.y + 40,
+    });
+    session.request(Request::Above(red.id, Switch::On));
+    session.settle();
+    let overlap = (red.x + 60, red.y + 100);
+    assert!(session.window(red.id).above);
+    assert_color(&session.screenshot(), overlap, RED);
+
+    session.focus(blue.id);
+    session.settle();
+    assert!(session.window(blue.id).focused);
+    assert_color(&session.screenshot(), overlap, RED);
+
+    session.request(Request::Above(red.id, Switch::Off));
+    session.focus(blue.id);
+    session.settle();
+    assert_color(&session.screenshot(), overlap, BLUE);
+}
+
+#[test]
+fn a_sticky_window_shows_on_every_workspace() {
+    let session = Session::start();
+    let (_red_client, red) = session.open_window(Solid::new("red", 0xFF0000).size(200, 150));
+    let (_blue_client, blue) = session.open_window(Solid::new("blue", 0x0000FF).size(200, 150));
+    session.request(Request::Move {
+        window: red.id,
+        x: 20,
+        y: 20,
+    });
+    session.request(Request::Move {
+        window: blue.id,
+        x: 400,
+        y: 300,
+    });
+    session.request(Request::Sticky(red.id, Switch::On));
+    session.request(Request::Workspaces(Some(2)));
+    session.settle();
+    let shot = session.screenshot();
+    assert_color(&shot, (120, 100), RED);
+    assert_color(&shot, (500, 380), BACKGROUND);
+    assert!(session.window(red.id).sticky);
+
+    // Where it was last seen, it stays.
+    session.request(Request::Sticky(red.id, Switch::Off));
+    session.settle();
+    assert_eq!(session.window(red.id).workspace, 2);
+    assert_color(&session.screenshot(), (120, 100), RED);
+}

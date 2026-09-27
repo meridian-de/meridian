@@ -81,7 +81,7 @@ impl DesktopSession {
 #[derive(Debug)]
 pub struct ShellActions {
     address: Option<String>,
-    sender: Option<mpsc::Sender<&'static str>>,
+    sender: Option<mpsc::Sender<(&'static str, Option<glib::Variant>)>>,
     /// Tells an action again and again while its key is held.
     pub repeat: Option<RegistrationToken>,
 }
@@ -102,6 +102,11 @@ impl ShellActions {
     }
 
     pub fn activate(&mut self, action: &'static str) {
+        self.activate_with(action, None);
+    }
+
+    /// Tells the shell an action, with its parameter when it takes one.
+    pub fn activate_with(&mut self, action: &'static str, parameter: Option<glib::Variant>) {
         if self.sender.is_none() {
             let (sender, receiver) = mpsc::channel();
             let address = self.address.clone();
@@ -115,8 +120,8 @@ impl ShellActions {
                     let Some(bus) = bus else {
                         return;
                     };
-                    for action in receiver {
-                        activate(&bus, action);
+                    for (action, parameter) in receiver {
+                        activate(&bus, action, parameter);
                     }
                 });
             if let Err(error) = started {
@@ -126,15 +131,15 @@ impl ShellActions {
             self.sender = Some(sender);
         }
         if let Some(sender) = &self.sender {
-            let _ = sender.send(action);
+            let _ = sender.send((action, parameter));
         }
     }
 }
 
-fn activate(bus: &gio::DBusConnection, action: &str) {
+fn activate(bus: &gio::DBusConnection, action: &str, parameter: Option<glib::Variant>) {
     let arguments = (
         action,
-        Vec::<glib::Variant>::new(),
+        parameter.into_iter().collect::<Vec<_>>(),
         HashMap::<String, glib::Variant>::new(),
     )
         .to_variant();

@@ -253,7 +253,7 @@ where
         elements: Vec::new(),
     };
     for (window, blocked) in shell.windows.iter_mut().zip(blocked).rev() {
-        if window.workspace == workspace && window.shown() && window.frame().overlaps(area) {
+        if window.on_workspace(workspace) && window.shown() && window.frame().overlaps(area) {
             let pose = window.rest_pose();
             painter.window(window, pose, blocked);
         }

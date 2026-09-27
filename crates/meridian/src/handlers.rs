@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use smithay::{
-    backend::renderer::utils::on_commit_buffer_handler,
+    backend::{input::InputTime, renderer::utils::on_commit_buffer_handler},
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy,
         find_popup_root_surface, get_popup_toplevel_coords,
@@ -26,7 +26,7 @@ use smithay::{
             },
         },
     },
-    utils::{Logical, Point, Serial},
+    utils::{Logical, Point, SERIAL_COUNTER, Serial},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -312,6 +312,28 @@ impl XdgShellHandler for State {
             pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
         }
         self.popup_grab = Some(grab);
+    }
+
+    fn show_window_menu(
+        &mut self,
+        surface: ToplevelSurface,
+        _seat: WlSeat,
+        serial: Serial,
+        location: Point<i32, Logical>,
+    ) {
+        if let Some((id, origin)) = self
+            .shell
+            .window_by_surface(surface.wl_surface())
+            .map(|window| (window.id, window.content_origin()))
+        {
+            // The press that asked holds the pointer until let go, and the
+            // shell's menu cannot take a held pointer.
+            let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+            if pointer.has_grab(serial) {
+                pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), InputTime::now());
+            }
+            self.show_window_menu(id, (origin + location).to_f64());
+        }
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, serial: Serial) {

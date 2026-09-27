@@ -338,10 +338,22 @@ impl State {
             }
             return true;
         }
+        let menu_button = if resize_button == BTN_RIGHT {
+            BTN_MIDDLE
+        } else {
+            BTN_RIGHT
+        };
+        if super_held && button == menu_button {
+            self.show_window_menu(id, point);
+            return true;
+        }
         if surface.is_some() {
             return false;
         }
         // The titlebar.
+        if button == BTN_RIGHT {
+            self.show_window_menu(id, point);
+        }
         if button != BTN_LEFT {
             return true;
         }

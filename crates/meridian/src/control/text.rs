@@ -60,7 +60,7 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
         },
         "focus" => single(Request::Focus(window()?)),
         "close" => single(Request::Close(window()?)),
-        "maximize" | "minimize" | "fullscreen" => {
+        "maximize" | "minimize" | "fullscreen" | "above" | "sticky" => {
             let id = window()?;
             let switch = match arguments.get(1) {
                 None => Switch::Toggle,
@@ -69,6 +69,8 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
             single(match command {
                 "maximize" => Request::Maximize(id, switch),
                 "minimize" => Request::Minimize(id, switch),
+                "above" => Request::Above(id, switch),
+                "sticky" => Request::Sticky(id, switch),
                 _ => Request::Fullscreen(id, switch),
             })
         }
@@ -302,6 +304,14 @@ mod tests {
         assert_eq!(
             requests("fullscreen 4 off"),
             [Request::Fullscreen(WindowId(4), Switch::Off)]
+        );
+        assert_eq!(
+            requests("above 4 on"),
+            [Request::Above(WindowId(4), Switch::On)]
+        );
+        assert_eq!(
+            requests("sticky 4"),
+            [Request::Sticky(WindowId(4), Switch::Toggle)]
         );
     }
 

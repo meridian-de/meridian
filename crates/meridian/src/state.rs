@@ -310,7 +310,7 @@ impl Shell {
     /// Whether a window is on screen and takes input: shown, on the
     /// workspace shown.
     pub fn shows(&self, window: &Window) -> bool {
-        window.shown() && window.workspace == self.workspaces.active()
+        window.shown() && window.on_workspace(self.workspaces.active())
     }
 
     pub fn window(&self, id: WindowId) -> Option<&Window> {

@@ -157,7 +157,7 @@ impl State {
             .copied()
             .filter(|&id| {
                 self.shell.window(id).is_some_and(|window| {
-                    window.workspace == active
+                    window.on_workspace(active)
                         && app.as_ref().is_none_or(|app| window.app_id() == *app)
                 })
             })

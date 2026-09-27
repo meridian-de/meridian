@@ -20,6 +20,10 @@ pub enum Request {
     Maximize(WindowId, Switch),
     Minimize(WindowId, Switch),
     Fullscreen(WindowId, Switch),
+    /// Keeps a window over those that are not.
+    Above(WindowId, Switch),
+    /// Shows a window on every workspace.
+    Sticky(WindowId, Switch),
     /// Puts the frame's top left corner here.
     Move {
         window: WindowId,
@@ -226,6 +230,8 @@ pub struct WindowInfo {
     pub minimized: bool,
     pub maximized: bool,
     pub fullscreen: bool,
+    pub above: bool,
+    pub sticky: bool,
     pub modal: bool,
     /// 0 for a window with no parent.
     pub parent: u32,

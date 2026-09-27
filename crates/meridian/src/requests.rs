@@ -53,6 +53,8 @@ impl State {
             | Request::Maximize(id, _)
             | Request::Minimize(id, _)
             | Request::Fullscreen(id, _)
+            | Request::Above(id, _)
+            | Request::Sticky(id, _)
             | Request::Move { window: id, .. }
             | Request::Resize { window: id, .. }
             | Request::MoveToWorkspace { window: id, .. }
@@ -69,14 +71,16 @@ impl State {
                 Response::Done
             }
             Request::Maximize(id, switch) => {
-                let current = self.shell.window(id).is_some_and(Window::maximized);
-                self.set_maximized(id, switch.apply(current));
-                Response::Done
+                self.switch_state(id, switch, Window::maximized, Self::set_maximized)
+            }
+            Request::Above(id, switch) => {
+                self.switch_state(id, switch, |window| window.above, Self::set_above)
+            }
+            Request::Sticky(id, switch) => {
+                self.switch_state(id, switch, |window| window.sticky, Self::set_sticky)
             }
             Request::Fullscreen(id, switch) => {
-                let current = self.shell.window(id).is_some_and(Window::fullscreen);
-                self.set_fullscreen(id, switch.apply(current));
-                Response::Done
+                self.switch_state(id, switch, Window::fullscreen, Self::set_fullscreen)
             }
             Request::Minimize(id, switch) => {
                 let current = self.shell.window(id).is_some_and(|window| window.minimized);
@@ -240,6 +244,18 @@ impl State {
         }
     }
 
+    fn switch_state(
+        &mut self,
+        id: WindowId,
+        switch: Switch,
+        current: impl Fn(&Window) -> bool,
+        set: fn(&mut Self, WindowId, bool),
+    ) -> Response {
+        let current = self.shell.window(id).is_some_and(current);
+        set(self, id, switch.apply(current));
+        Response::Done
+    }
+
     fn window_info(&self, window: &Window) -> WindowInfo {
         let frame = window.frame();
         let client = self.display.get_client(window.wl_surface().id()).ok();
@@ -261,6 +277,8 @@ impl State {
             minimized: window.minimized,
             maximized: window.maximized(),
             fullscreen: window.fullscreen(),
+            above: window.above,
+            sticky: window.sticky,
             modal: window.modal(),
             parent,
             workspace: u32::try_from(self.workspace_number(window)).unwrap_or(0),

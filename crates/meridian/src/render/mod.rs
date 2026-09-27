@@ -216,7 +216,7 @@ pub fn output_elements(
     order.sort_by_key(|(window, _)| (Some(window.id) != dragged, !window.minimized));
     for (window, blocked) in order {
         let spread = overview.and_then(|overview| overview.pose(window.id, now, window.pose(now)));
-        let offset = workspaces.offset(window.workspace, now, f64::from(bounds.size.w));
+        let offset = workspaces.window_offset(window, now, f64::from(bounds.size.w));
         if let Some(pose) = spread {
             painter.window(window, pose, blocked);
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {

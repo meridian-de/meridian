@@ -143,7 +143,7 @@ impl State {
 
     fn box_of(&self, window: &Window) -> Rectangle<i32, Logical> {
         let frame = window.frame();
-        if window.workspace == self.shell.workspaces.active() {
+        if window.on_workspace(self.shell.workspaces.active()) {
             frame
         } else {
             Rectangle::new(frame.loc, (0, 0).into())
