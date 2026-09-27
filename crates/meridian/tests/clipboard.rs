@@ -4,7 +4,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use support::{
     Heard, Session, Solid,
-    clipboard::{Controller, Held, window_clipboard},
+    clipboard::{Controller, Held, window_clipboard, wlr_clipboard},
     solid::Running,
 };
 
@@ -25,6 +25,17 @@ fn text_put_on_the_clipboard_without_a_window_reaches_another_client() {
     let reader = Controller::new(session.connect());
     writer.set("copied", false);
     reader.heard().wait_for("the text copied", |held| {
+        *held == Held::Clipboard(Some("copied".to_owned()))
+    });
+}
+
+#[test]
+fn an_older_clipboard_manager_hears_what_is_copied() {
+    let session = Session::start();
+    let writer = Controller::new(session.connect());
+    let manager = wlr_clipboard(session.connect());
+    writer.set("copied", false);
+    manager.heard().wait_for("the text copied", |held| {
         *held == Held::Clipboard(Some("copied".to_owned()))
     });
 }

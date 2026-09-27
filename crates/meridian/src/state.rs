@@ -48,6 +48,7 @@ use smithay::{
         selection::{
             data_device::DataDeviceState, ext_data_control::DataControlState,
             primary_selection::PrimarySelectionState,
+            wlr_data_control::DataControlState as WlrDataControlState,
         },
         session_lock::SessionLockManagerState,
         shell::{
@@ -158,6 +159,8 @@ pub struct State {
     /// Reads and sets the clipboard without a focused surface, as the
     /// portal does.
     pub data_control_state: DataControlState,
+    /// The same, for clipboard managers that predate ext-data-control.
+    pub wlr_data_control_state: WlrDataControlState,
     pub xdg_activation_state: XdgActivationState,
     pub xdg_foreign_state: XdgForeignState,
     pub layer_shell_state: WlrLayerShellState,
@@ -433,6 +436,11 @@ impl State {
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             data_device_state: DataDeviceState::new::<Self>(&dh),
             data_control_state: DataControlState::new::<Self, _>(
+                &dh,
+                Some(&primary_selection_state),
+                unsandboxed,
+            ),
+            wlr_data_control_state: WlrDataControlState::new::<Self, _>(
                 &dh,
                 Some(&primary_selection_state),
                 unsandboxed,

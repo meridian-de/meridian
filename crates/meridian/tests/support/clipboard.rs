@@ -1,5 +1,6 @@
 //! The clipboard as a client with no window reaches it over ext-data-control,
-//! the way the portal does, and as a window sees it once it has the keyboard.
+//! the way the portal does, or over wlr-data-control, as older clipboard
+//! managers do, and as a window sees it once it has the keyboard.
 
 use std::{
     fs::File,
@@ -29,6 +30,11 @@ use wayland_protocols::ext::data_control::v1::client::{
     ext_data_control_manager_v1::ExtDataControlManagerV1,
     ext_data_control_offer_v1::ExtDataControlOfferV1,
     ext_data_control_source_v1::{self, ExtDataControlSourceV1},
+};
+use wayland_protocols_wlr::data_control::v1::client::{
+    zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
+    zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
+    zwlr_data_control_offer_v1::ZwlrDataControlOfferV1,
 };
 
 use super::{
@@ -180,6 +186,62 @@ impl Dispatch<ExtDataControlSourceV1, String> for Controlling {
     }
 }
 
+/// What a clipboard manager on wlr-data-control sees of the clipboard,
+/// heard as it changes.
+pub fn wlr_clipboard(stream: UnixStream) -> Running<Held> {
+    let connection = Connection::from_socket(stream.try_clone().unwrap()).expect("a connection");
+    let (globals, mut queue) = registry_queue_init::<Managing>(&connection).expect("the globals");
+    let handle = queue.handle();
+    let manager: ZwlrDataControlManagerV1 = globals
+        .bind(&handle, 2..=2, ())
+        .expect("zwlr_data_control_manager_v1");
+    let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
+    manager.get_data_device(&seat, &handle, ());
+    Running::spawn(stream, move |_, heard| {
+        let mut managing = Managing { heard, connection };
+        while queue.blocking_dispatch(&mut managing).is_ok() {}
+    })
+}
+
+struct Managing {
+    heard: Sender<Held>,
+    connection: Connection,
+}
+
+impl Dispatch<ZwlrDataControlDeviceV1, ()> for Managing {
+    fn event(
+        managing: &mut Self,
+        _: &ZwlrDataControlDeviceV1,
+        event: zwlr_data_control_device_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let (offer, held): (_, fn(Option<String>) -> Held) = match event {
+            zwlr_data_control_device_v1::Event::Selection { id } => (id, Held::Clipboard),
+            zwlr_data_control_device_v1::Event::PrimarySelection { id } => (id, Held::Primary),
+            _ => return,
+        };
+        let heard = managing.heard.clone();
+        let Some(offer) = offer else {
+            let _ = heard.send(held(None));
+            return;
+        };
+        read_offer(
+            &managing.connection,
+            |fd| offer.receive(TEXT.to_owned(), fd.as_fd()),
+            move |text| {
+                let _ = heard.send(held(Some(text)));
+            },
+        );
+        offer.destroy();
+    }
+
+    event_created_child!(Managing, ZwlrDataControlDeviceV1, [
+        zwlr_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ZwlrDataControlOfferV1, ()),
+    ]);
+}
+
 /// What a window sees of the clipboard, heard as it changes.
 pub fn window_clipboard(surface: &WlSurface) -> Listener<Option<String>> {
     let turns = Turns::of(surface).clone();
@@ -252,6 +314,7 @@ macro_rules! ignore_events {
 
 ignore_events!(Controlling: ExtDataControlManagerV1, ExtDataControlOfferV1, WlSeat);
 ignore_events!(Watching: WlDataDeviceManager, WlDataOffer, WlSeat);
+ignore_events!(Managing: ZwlrDataControlManagerV1, ZwlrDataControlOfferV1, WlSeat);
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Controlling {
     fn event(
@@ -266,6 +329,18 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Controlling {
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Watching {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Managing {
     fn event(
         _: &mut Self,
         _: &wl_registry::WlRegistry,
