@@ -1,0 +1,266 @@
+//! The screenshot tool, opened by the Print key over a window painted in
+//! one color, and the shots it saves to the pictures.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use gtk::{gdk, prelude::*};
+use meridian_testing::{Client, Image, Session, Window, WindowId, wait_until};
+
+const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
+const GREEN: u32 = 0x00ff00;
+const RED: u32 = 0xff0000;
+
+struct Shots {
+    session: Session,
+    window: Window,
+    id: WindowId,
+    _shell: Client,
+}
+
+impl Shots {
+    fn start() -> Self {
+        let session = Session::start();
+        fs::write(
+            session.directory().join("config/user-dirs.dirs"),
+            format!(
+                "XDG_PICTURES_DIR=\"{}\"\n",
+                session.directory().join("pictures").display()
+            ),
+        )
+        .expect("the user's folders");
+        let shell = session.client(session.command(SHELL));
+        let bus = session.session_bus();
+        let connection = bus.connect();
+        wait_until("the shell on the bus", || {
+            bus.has_owner(&connection, "org.meridian.Shell")
+        });
+        let window = Window::open(session.compositor(), "Green");
+        window.paint(GREEN);
+        let id = session.compositor().wait_window("Green").id;
+        session.compositor().settle();
+        Self {
+            session,
+            window,
+            id,
+            _shell: shell,
+        }
+    }
+
+    fn screenshot(&self) -> Image {
+        self.session.compositor().screenshot()
+    }
+
+    fn middle(&self) -> (i32, i32) {
+        let window = self.session.compositor().window(self.id);
+        (window.x + window.width / 2, window.y + window.height / 2)
+    }
+
+    fn open(&self) {
+        let (x, y) = self.middle();
+        self.session.compositor().tap("Print");
+        wait_until("the tool over the display", || {
+            let [red, green, blue] = self.screenshot().pixel(x, y);
+            red < 20 && blue < 20 && (100..200).contains(&green)
+        });
+        self.session.compositor().settle();
+    }
+
+    fn mode_button(&self, index: usize) -> (i32, i32) {
+        let image = self.screenshot();
+        let width = i32::try_from(image.width).expect("a width");
+        let white = |x: i32, y: i32| image.pixel(x, y).iter().all(|&channel| channel > 240);
+        // The labels are white on the dark bar, under the top bar dimmed
+        // with the rest.
+        let rows: Vec<i32> = (0..120)
+            .filter(|&y| (width / 3..width * 2 / 3).any(|x| white(x, y)))
+            .collect();
+        let y = rows[rows.len() / 2];
+        let lit = |x: i32| image.pixel(x, y).iter().map(|&c| u32::from(c)).sum::<u32>() > 450;
+        let mut buttons: Vec<(i32, i32)> = Vec::new();
+        for x in (0..width).filter(|&x| lit(x)) {
+            match buttons.last_mut() {
+                Some((_, end)) if x - *end < 12 => *end = x,
+                _ => buttons.push((x, x)),
+            }
+        }
+        assert!(buttons.len() >= 4, "the bar's buttons at {y}: {buttons:?}");
+        let (start, end) = buttons[index];
+        (i32::midpoint(start, end), y)
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.session.directory().join("pictures/Screenshots")
+    }
+
+    fn saved(&self) -> PathBuf {
+        let folder = self.folder();
+        let mut found = None;
+        wait_until("a screenshot in the pictures", || {
+            found = fs::read_dir(&folder).ok().and_then(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .find(|path| path.extension().is_some_and(|end| end == "png"))
+            });
+            found.is_some()
+        });
+        found.expect("a screenshot")
+    }
+}
+
+fn picture(path: &Path) -> (i32, i32, Vec<u8>) {
+    let texture = gdk::Texture::from_filename(path).expect("a picture");
+    let mut downloader = gdk::TextureDownloader::new(&texture);
+    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (bytes, stride) = downloader.download_bytes();
+    let (width, height) = (texture.width(), texture.height());
+    let pixels = (0..height as usize)
+        .flat_map(|row| bytes[row * stride..row * stride + width as usize * 4].to_vec())
+        .collect();
+    (width, height, pixels)
+}
+
+fn pixels_of(pixels: &[u8], color: u32) -> usize {
+    let [_, red, green, blue] = color.to_be_bytes();
+    pixels
+        .chunks(4)
+        .filter(|pixel| {
+            pixel[0].abs_diff(red) < 40
+                && pixel[1].abs_diff(green) < 40
+                && pixel[2].abs_diff(blue) < 40
+        })
+        .count()
+}
+
+#[test]
+fn the_bar_hangs_under_the_top_bar() {
+    // The top bar's height, and the gap the cards opening from it leave.
+    const TOP_BAR: i32 = 32;
+    const GAP: i32 = 8;
+    let shots = Shots::start();
+    shots.open();
+    let (_, y) = shots.mode_button(0);
+    // Labels in the middle of buttons 32 tall, 6 in from the bar's edge.
+    assert!(
+        (TOP_BAR + GAP + 6..TOP_BAR + GAP + 6 + 32).contains(&y),
+        "the labels at {y}"
+    );
+}
+
+#[test]
+fn the_tool_shows_the_display_as_it_was_when_it_opened() {
+    let shots = Shots::start();
+    shots.open();
+    shots.window.paint(RED);
+    shots.session.compositor().settle();
+    let (x, y) = shots.middle();
+    let [red, green, _] = shots.screenshot().pixel(x, y);
+    assert!(
+        red < 20 && green > 100,
+        "the window shown red under the tool"
+    );
+    shots.session.compositor().tap("Escape");
+    wait_until("the tool to close", || {
+        shots.screenshot().pixel(x, y) == [255, 0, 0]
+    });
+}
+
+#[test]
+fn a_dragged_selection_is_saved() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.middle();
+    shots
+        .session
+        .compositor()
+        .drag((x - 60, y - 40), (x + 60, y + 40));
+    shots.session.compositor().tap("Return");
+    let (width, height, pixels) = picture(&shots.saved());
+    assert_eq!((width, height), (120, 80));
+    assert_eq!(pixels_of(&pixels, GREEN), 120 * 80, "not dimmed, all green");
+    assert_eq!(
+        shots.screenshot().pixel(x, y),
+        [0, 255, 0],
+        "the tool closed"
+    );
+}
+
+#[test]
+fn a_window_is_saved_by_clicking_it() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.mode_button(1);
+    shots.session.compositor().click(x, y);
+    let (x, y) = shots.middle();
+    shots.session.compositor().click(x, y);
+    let window = shots.session.compositor().window(shots.id);
+    let (width, height, pixels) = picture(&shots.saved());
+    assert_eq!((width, height), (window.width, window.height));
+    // All but its rounded corners, where what is behind it shows.
+    assert!(pixels_of(&pixels, GREEN) >= (width * height - 4 * 16 * 16) as usize);
+}
+
+#[test]
+fn the_screen_is_saved_whole() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.mode_button(2);
+    shots.session.compositor().click(x, y);
+    let (x, y) = shots.middle();
+    shots.session.compositor().click(x, y);
+    let screen = shots.session.compositor().outputs()[0].clone();
+    let (width, height, _) = picture(&shots.saved());
+    assert_eq!((width, height), (screen.width, screen.height));
+}
+
+#[test]
+fn what_is_painted_on_a_shot_is_saved_over_it() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.middle();
+    shots
+        .session
+        .compositor()
+        .drag((x - 100, y - 75), (x + 100, y + 75));
+    shots.session.compositor().tap("Return");
+    let saved = shots.saved();
+    let (_, _, before) = picture(&saved);
+    assert_eq!(pixels_of(&before, RED), 0);
+
+    // The thumbnail, green in the corner, opens it to be painted on.
+    let mut corner = None;
+    wait_until("the thumbnail in the corner", || {
+        let image = shots.screenshot();
+        let (width, height) = (
+            i32::try_from(image.width).expect("a width"),
+            i32::try_from(image.height).expect("a height"),
+        );
+        let green = |x: i32, y: i32| image.pixel(x, y) == [0, 255, 0];
+        corner = (width - 300..width - 20)
+            .flat_map(|x| (height - 300..height - 20).map(move |y| (x, y)))
+            .find(|&(x, y)| green(x, y) && green(x + 20, y + 20));
+        corner.is_some()
+    });
+    let corner = corner.expect("the thumbnail");
+    shots
+        .session
+        .compositor()
+        .click(corner.0 + 20, corner.1 + 20);
+    let editor = shots.session.compositor().wait_window("Screenshot");
+    shots.session.compositor().settle();
+
+    // Red is the pen's first color.
+    let middle = editor.y + 47 + (editor.height - 47) / 2;
+    shots.session.compositor().drag(
+        (editor.x + editor.width / 2 - 60, middle),
+        (editor.x + editor.width / 2 + 60, middle),
+    );
+    shots.session.compositor().chord(&["Control_L", "s"]);
+    wait_until("the painted shot saved over it", || {
+        let (_, _, after) = picture(&saved);
+        pixels_of(&after, 0xe62d42) > 100
+    });
+}

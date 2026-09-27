@@ -18,8 +18,8 @@ mod parts;
 
 use std::{
     cell::{Cell, RefCell},
-    fmt::Write,
     rc::Rc,
+    time::Duration,
 };
 
 use adw::prelude::*;
@@ -36,7 +36,7 @@ use self::{
         Page, STEP, Tile, circle_button, set_class, slider, slider_button, slider_card, titled,
     },
 };
-use crate::{Shell, glass::Corners, motion, session::tell_meridian, slide::Slide};
+use crate::{Shell, glass::Corners, motion, slide::Slide};
 
 const STYLE: &str = include_str!("control_center.css");
 const KEY_ACTIONS: &[&str] = &[
@@ -54,6 +54,7 @@ const BRIGHTNESS_OSD: &str = "brightness-osd";
 const KEY_HOLD_USEC: i64 = 1_000_000;
 const OPEN_MSEC: u32 = 200;
 const CLOSE_MSEC: u32 = 150;
+const MENU_FADE_MSEC: u32 = 200;
 const PAGE_MSEC: u32 = 250;
 const PAGE_SHIFT: f64 = 24.0;
 const SLIDE: f64 = 8.0;
@@ -1088,7 +1089,8 @@ impl ControlCenter {
     }
 
     fn take_screenshot(self: &Rc<Self>) {
-        // Taken once the card is gone, of the display the bar is on.
+        // Taken of the display the bar is on once the card is gone, and the
+        // picture of it the compositor fades out after it too.
         let weak = Rc::downgrade(self);
         self.close_then(move || {
             let Some(center) = weak.upgrade() else {
@@ -1098,31 +1100,17 @@ impl ControlCenter {
                 .bar
                 .surface()
                 .and_then(|surface| WidgetExt::display(&center.bar).monitor_at_surface(&surface))
-                .and_then(|monitor| monitor.connector());
-            let folder = glib::user_special_dir(glib::UserDirectory::Pictures)
-                .unwrap_or_else(glib::home_dir)
-                .join("Screenshots");
-            if let Err(error) = std::fs::create_dir_all(&folder) {
-                glib::g_warning!(
-                    crate::LOG_DOMAIN,
-                    "no folder for screenshots at {}: {error}",
-                    folder.display()
-                );
-                return;
-            }
-            let Some(name) = glib::DateTime::now_local()
-                .and_then(|now| now.format("Screenshot From %Y-%m-%d %H-%M-%S.png"))
-                .ok()
-            else {
-                return;
+                .and_then(|monitor| monitor.connector())
+                .map(|connector| connector.to_string());
+            let fade = if center.bar.settings().is_gtk_enable_animations() {
+                motion::at_speed(MENU_FADE_MSEC)
+            } else {
+                0
             };
-            // Arguments apart by the unit separator, as the path has spaces.
-            let mut command = "screenshot".to_owned();
-            if let Some(connector) = connector {
-                let _ = write!(command, "\x1f--output\x1f{connector}");
-            }
-            let _ = write!(command, "\x1f{}", folder.join(name.as_str()).display());
-            tell_meridian(&command);
+            let screenshots = Rc::clone(&center.shell.screenshots);
+            glib::timeout_add_local_once(Duration::from_millis(fade.into()), move || {
+                screenshots.open(connector);
+            });
         });
     }
 

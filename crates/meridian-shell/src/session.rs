@@ -1,8 +1,12 @@
 //! What the session is asked of: logind to lock, suspend, restart or power
-//! off, and meridian, over its control socket, to open the overview or end
-//! the session. All of it away from the shell's main loop.
+//! off, and meridian, over its control socket, to open the overview, end the
+//! session, or say which displays there are and take pictures of them. All
+//! of it away from the shell's main loop.
 
-use std::{io::Write, os::unix::net::UnixStream};
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::net::UnixStream,
+};
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
@@ -40,6 +44,24 @@ pub fn call_logind(method: &'static str) {
             glib::g_warning!(crate::LOG_DOMAIN, "{method} failed: {error}");
         }
     });
+}
+
+/// Asks meridian something on its control socket, its words apart by the
+/// unit separator, and waits for the answer: a line of JSON.
+pub async fn ask_meridian(words: &[&str]) -> Result<String, String> {
+    let socket = std::env::var_os("MERIDIAN_SOCKET")
+        .ok_or_else(|| "MERIDIAN_SOCKET is not set".to_owned())?;
+    let line = format!("{}\n", words.join("\x1f"));
+    gio::spawn_blocking(move || {
+        let mut stream = UnixStream::connect(&socket)?;
+        stream.write_all(line.as_bytes())?;
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer)?;
+        Ok::<_, std::io::Error>(answer)
+    })
+    .await
+    .map_err(|_| "the question was lost".to_owned())?
+    .map_err(|error| format!("meridian did not answer: {error}"))
 }
 
 async fn logind(method: &str) -> Result<(), glib::Error> {

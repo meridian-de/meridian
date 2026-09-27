@@ -8,8 +8,10 @@ mod glass;
 mod launcher;
 mod menu;
 mod motion;
+mod painted;
 mod panel;
 mod protocols;
+mod screenshot;
 mod session;
 mod slide;
 mod wayland;
@@ -19,7 +21,9 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use crate::{apps::Apps, docks::Docks, glass::Glass, panel::Panel, wayland::Wayland};
+use crate::{
+    apps::Apps, docks::Docks, glass::Glass, panel::Panel, screenshot::Screenshots, wayland::Wayland,
+};
 
 const LOG_DOMAIN: &str = "meridian-shell";
 
@@ -28,6 +32,7 @@ pub struct Shell {
     pub wayland: Rc<Wayland>,
     pub glass: Rc<Glass>,
     pub apps: Rc<Apps>,
+    pub screenshots: Rc<Screenshots>,
     _style: Option<gio::Settings>,
 }
 
@@ -78,8 +83,10 @@ fn main() -> glib::ExitCode {
         std::mem::forget(application.hold());
         let style = follow_style();
         menu::load_style();
+        let glass = Glass::new(&wayland);
         let shell = Rc::new(Shell {
-            glass: Glass::new(&wayland),
+            screenshots: Screenshots::new(&wayland, &glass, application),
+            glass,
             wayland,
             apps: Apps::new(),
             _style: style,

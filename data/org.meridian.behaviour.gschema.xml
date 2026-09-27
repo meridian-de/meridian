@@ -16,5 +16,10 @@
       <summary>Open the overview from the top left corner</summary>
       <description>Pushing the pointer on into the top left corner of a display opens the overview, and closes it; not while a window is fullscreen there.</description>
     </key>
+    <key name="screenshot-folder" type="s">
+      <default>''</default>
+      <summary>Where screenshots are saved</summary>
+      <description>A folder's path; empty for Screenshots in the Pictures folder.</description>
+    </key>
   </schema>
 </schemalist>

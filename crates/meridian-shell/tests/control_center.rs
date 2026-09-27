@@ -1140,17 +1140,28 @@ fn the_media_keys_go_to_the_player() {
 }
 
 #[test]
-fn a_screenshot_is_saved_to_the_pictures() {
-    let center = Center::start();
+fn the_screenshot_button_opens_the_screenshot_tool() {
+    // With the card fading out, as it does.
+    let center =
+        Center::start_with(&[("org/gnome/desktop/interface", "enable-animations", "true")]);
+    // The empty desktop, which the tool shows darkened.
+    let desktop = center.screenshot().pixel(480, 400);
     center.open_menu();
     center.click(SCREENSHOT);
-    let folder = center.session.directory().join("pictures/Screenshots");
-    wait_until("a screenshot in the pictures", || {
-        fs::read_dir(&folder).is_ok_and(|mut entries| {
-            entries.any(|entry| {
-                entry.is_ok_and(|entry| entry.path().extension().is_some_and(|end| end == "png"))
-            })
-        })
+    wait_until("the tool over the display", || {
+        let [red, ..] = center.screenshot().pixel(480, 400);
+        u32::from(red) < u32::from(desktop[0]) * 3 / 4
+    });
+    // Frozen once the card was gone, not while it faded.
+    let frozen = center.screenshot();
+    let (beside, under) = (frozen.pixel(480, 400), frozen.pixel(700, 320));
+    assert!(
+        beside.iter().zip(under).all(|(&a, b)| a.abs_diff(b) <= 2),
+        "{under:02x?} where the card was, {beside:02x?} beside it"
+    );
+    center.key("Escape");
+    wait_until("the tool to close", || {
+        center.screenshot().pixel(480, 400) == desktop
     });
 }
 
