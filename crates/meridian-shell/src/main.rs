@@ -39,23 +39,40 @@ pub struct Shell {
     _style: Option<gio::Settings>,
 }
 
+/// The shell is dark while it is kept dark in Settings, and otherwise in
+/// the system's style. Without a settings portal, which libadwaita would
+/// learn that style from, it is read from where the portal would.
 fn follow_style() -> Option<gio::Settings> {
-    if adw::StyleManager::default().system_supports_color_schemes() {
-        return None;
-    }
-    let interface = motion::settings_if_installed("org.gnome.desktop.interface")?;
-    let apply = |interface: &gio::Settings| {
-        adw::StyleManager::default().set_color_scheme(
-            if interface.string("color-scheme") == "prefer-dark" {
-                adw::ColorScheme::ForceDark
-            } else {
-                adw::ColorScheme::ForceLight
-            },
-        );
+    let interface = if adw::StyleManager::default().system_supports_color_schemes() {
+        None
+    } else {
+        motion::settings_if_installed("org.gnome.desktop.interface")
     };
-    apply(&interface);
-    interface.connect_changed(Some("color-scheme"), move |interface, _| apply(interface));
-    Some(interface)
+    let apply = {
+        let interface = interface.clone();
+        move || {
+            let kept_dark = motion::appearance().is_some_and(|appearance| {
+                motion::has_key(&appearance, "shell-dark") && appearance.boolean("shell-dark")
+            });
+            adw::StyleManager::default().set_color_scheme(match &interface {
+                _ if kept_dark => adw::ColorScheme::ForceDark,
+                None => adw::ColorScheme::Default,
+                Some(interface) if interface.string("color-scheme") == "prefer-dark" => {
+                    adw::ColorScheme::ForceDark
+                }
+                Some(_) => adw::ColorScheme::ForceLight,
+            });
+        }
+    };
+    apply();
+    if let Some(appearance) = motion::appearance() {
+        let apply = apply.clone();
+        appearance.connect_changed(Some("shell-dark"), move |_, _| apply());
+    }
+    if let Some(interface) = &interface {
+        interface.connect_changed(Some("color-scheme"), move |_, _| apply());
+    }
+    interface
 }
 
 struct Started {

@@ -21,5 +21,10 @@
       <summary>Whether the shell is made of glass</summary>
       <description>What is behind the dock, the top bar's islands and the shell's cards shows through them blurred; otherwise they are solid.</description>
     </key>
+    <key name="shell-dark" type="b">
+      <default>false</default>
+      <summary>Whether the shell is always dark</summary>
+      <description>The dock, the top bar, its menus and the Control Center stay dark in the light style too.</description>
+    </key>
   </schema>
 </schemalist>

@@ -1127,6 +1127,24 @@ fn the_plate_follows_the_dark_style() {
     });
 }
 
+#[test]
+fn a_shell_kept_dark_stays_dark_in_the_light_style() {
+    let dock = glass();
+    let x = dock.width / 2;
+    let brightness = |image: &Image| {
+        image
+            .pixel(x + 6, plate_top(&dock, image) + 4)
+            .iter()
+            .map(|&channel| u32::from(channel))
+            .sum::<u32>()
+    };
+    let light = brightness(&dock.screenshot());
+    dock.gsettings("org.meridian.appearance", "shell-dark", "true");
+    wait_until("the plate to darken while the shell is kept dark", || {
+        brightness(&dock.screenshot()) + 150 < light
+    });
+}
+
 fn animated() -> Dock {
     Dock::start_with(Dock::builder().setting(
         "org/gnome/desktop/interface",
