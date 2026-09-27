@@ -2,7 +2,7 @@
 //! driven with the pointer and keys as a person would, with a window in a
 //! titlebar of meridian's beside it.
 
-use meridian_testing::{Client, Session, SessionBuilder, Window, WindowId, wait_until};
+use meridian_testing::{Client, Service, Session, SessionBuilder, Window, WindowId, wait_until};
 
 const SETTINGS: &str = env!("CARGO_BIN_EXE_meridian-settings");
 
@@ -23,7 +23,7 @@ enum Page {
     Multitasking,
     Behaviour,
     WindowRules,
-    ScreenLock,
+    Power,
 }
 
 impl Page {
@@ -1202,7 +1202,11 @@ mod clock {
     }
 }
 
-mod screen_lock {
+mod power {
+    use std::collections::HashMap;
+
+    use glib::prelude::*;
+
     use super::*;
 
     const BLANK_DELAY: i32 = 137;
@@ -1214,7 +1218,7 @@ mod screen_lock {
             "idle-delay",
             "uint32 420",
         ));
-        settings.open(Page::ScreenLock);
+        settings.open(Page::Power);
         settings
     }
 
@@ -1235,6 +1239,99 @@ mod screen_lock {
         let settings = settings();
         settings.click(ROW_X, AUTOMATIC_LOCK);
         settings.wait_value("org.gnome.desktop.screensaver", "lock-enabled", "false");
+    }
+
+    const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
+    const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
+    const PROFILES_XML: &str = r#"<node><interface name="org.freedesktop.UPower.PowerProfiles">
+  <property name="ActiveProfile" type="s" access="readwrite"/>
+  <property name="Profiles" type="aa{sv}" access="read"/>
+</interface></node>"#;
+    const BATTERY_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
+    const BATTERY_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Device">
+  <property name="IsPresent" type="b" access="read"/>
+</interface></node>"#;
+
+    fn with_services(services: &mut Vec<Service>) -> Settings {
+        let settings =
+            Settings::prepared(Session::builder().size(1600, 900).system_bus(), |session| {
+                let bus = session.system_bus().address();
+                let profiles = ["power-saver", "balanced", "performance"]
+                    .iter()
+                    .map(|profile| HashMap::from([("Profile", profile.to_variant())]))
+                    .collect::<Vec<_>>();
+                services.push(
+                    Service::builder(PROFILES)
+                        .properties(
+                            PROFILES_PATH,
+                            PROFILES_XML,
+                            &[
+                                ("ActiveProfile", "balanced".to_variant()),
+                                ("Profiles", profiles.to_variant()),
+                            ],
+                        )
+                        .start(bus),
+                );
+                services.push(
+                    Service::builder("org.freedesktop.UPower")
+                        .properties(
+                            BATTERY_PATH,
+                            BATTERY_XML,
+                            &[("IsPresent", true.to_variant())],
+                        )
+                        .start(bus),
+                );
+            });
+        settings.open(Page::Power);
+        settings
+    }
+
+    const PERFORMANCE: i32 = 136;
+    const BALANCED: i32 = 191;
+    const POWER_SAVER: i32 = 246;
+    const BATTERY_PERCENTAGE: i32 = 364;
+    const CHECK_X: i32 = 342;
+    const CHECKED: [u8; 3] = [0x35, 0x84, 0xE4];
+
+    #[track_caller]
+    fn wait_mode(services: &[Service], mode: &str) {
+        wait_until(&format!("the {mode} mode"), || {
+            services[0].properties(PROFILES_PATH).get("ActiveProfile") == Some(mode.to_variant())
+        });
+    }
+
+    #[test]
+    fn the_power_saver_mode() {
+        let mut services = Vec::new();
+        let settings = with_services(&mut services);
+        settings.click(ROW_X, POWER_SAVER);
+        wait_mode(&services, "power-saver");
+    }
+
+    #[test]
+    fn a_mode_set_elsewhere_is_checked() {
+        let mut services = Vec::new();
+        let settings = with_services(&mut services);
+        services[0]
+            .properties(PROFILES_PATH)
+            .set("ActiveProfile", "performance".to_variant());
+        wait_until("performance checked", || {
+            settings.pixel(CHECK_X, PERFORMANCE) == CHECKED
+        });
+        settings.click(ROW_X, BALANCED);
+        wait_mode(&services, "balanced");
+    }
+
+    #[test]
+    fn the_battery_percentage_in_the_top_bar() {
+        let mut services = Vec::new();
+        let settings = with_services(&mut services);
+        settings.click(SWITCH_X, BATTERY_PERCENTAGE);
+        settings.wait_value(
+            "org.gnome.desktop.interface",
+            "show-battery-percentage",
+            "true",
+        );
     }
 }
 

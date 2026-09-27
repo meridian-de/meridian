@@ -2,6 +2,56 @@ using Gtk 4.0;
 using Adw 1;
 
 Adw.PreferencesPage page {
+  Adw.PreferencesGroup mode_group {
+    title: "Power Mode";
+    visible: false;
+
+    Adw.ActionRow performance_row {
+      title: "Performance";
+      subtitle: "Fastest, using the most power";
+      activatable-widget: performance;
+
+      [prefix]
+      CheckButton performance {
+        valign: center;
+      }
+    }
+
+    Adw.ActionRow balanced_row {
+      title: "Balanced";
+      subtitle: "Fast when needed, saving power otherwise";
+      activatable-widget: balanced;
+
+      [prefix]
+      CheckButton balanced {
+        valign: center;
+        group: performance;
+      }
+    }
+
+    Adw.ActionRow power_saver_row {
+      title: "Power Saver";
+      subtitle: "Slower and cooler, for the battery to last";
+      activatable-widget: power_saver;
+
+      [prefix]
+      CheckButton power_saver {
+        valign: center;
+        group: performance;
+      }
+    }
+  }
+
+  Adw.PreferencesGroup battery_group {
+    title: "Battery";
+    visible: false;
+
+    Adw.SwitchRow battery_percentage {
+      title: "Show Battery Percentage";
+      subtitle: "Beside the battery in the top bar";
+    }
+  }
+
   Adw.PreferencesGroup blank_group {
     title: "Screen";
 

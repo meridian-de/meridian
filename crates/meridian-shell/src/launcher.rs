@@ -177,10 +177,10 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
         keywords: "apps windows workspace size position opacity always on top",
     },
     SettingsPage {
-        name: "screen-lock",
-        title: "Screen Lock",
-        icon: "system-lock-screen-symbolic",
-        keywords: "lock blank idle suspend password",
+        name: "power",
+        title: "Power",
+        icon: "power-profile-balanced-symbolic",
+        keywords: "energy mode performance balanced saver battery percentage screen lock blank idle password",
     },
 ];
 
