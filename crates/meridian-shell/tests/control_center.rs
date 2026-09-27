@@ -1469,3 +1469,74 @@ fn the_banners_step_aside_for_the_control_center() {
     center.click((300, 300));
     wait_until("the banner to come back", || center.banner_shown());
 }
+
+impl Center {
+    fn listen_for_sounds(&self) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let heard = self.session.directory().join("played");
+        let fake = self.session.directory().join("bin/pw-play");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", heard.display()),
+        )
+        .expect("a player");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
+            .expect("the player runs");
+        heard
+    }
+}
+
+#[test]
+fn a_notification_plays_the_message_sound() {
+    let center = Center::start();
+    let played = center.listen_for_sounds();
+    let _notifier = Notifier::send(&center.session, false);
+    wait_until("the message sound", || {
+        std::fs::read_to_string(&played).is_ok_and(|played| played.contains("message-new-instant"))
+    });
+}
+
+#[test]
+fn an_app_kept_quiet_shows_a_banner_without_a_sound() {
+    let center = Center::start_with(&[(
+        "org/gnome/desktop/notifications/application/tester",
+        "enable-sound-alerts",
+        "false",
+    )]);
+    let played = center.listen_for_sounds();
+    let _notifier = Notifier::send(&center.session, false);
+    wait_until("a banner", || center.banner_shown());
+    thread::sleep(Duration::from_millis(500));
+    assert!(!played.exists(), "a sound played");
+}
+
+#[test]
+fn an_app_turned_off_shows_nothing() {
+    let center = Center::start_with(&[(
+        "org/gnome/desktop/notifications/application/tester",
+        "enable",
+        "false",
+    )]);
+    let played = center.listen_for_sounds();
+    let _notifier = Notifier::send(&center.session, false);
+    thread::sleep(Duration::from_millis(800));
+    assert!(!center.banner_shown(), "a banner shown");
+    assert!(!played.exists(), "a sound played");
+}
+
+#[test]
+fn an_app_that_sent_one_is_listed_for_its_settings() {
+    let center = Center::start();
+    let _notifier = Notifier::send(&center.session, false);
+    wait_until("the app listed", || {
+        center.setting("org.gnome.desktop.notifications", "application-children") == "['tester']"
+    });
+    let mut command = center.session.command("gsettings");
+    command.args([
+        "get",
+        "org.gnome.desktop.notifications.application:/org/gnome/desktop/notifications/application/tester/",
+        "application-id",
+    ]);
+    let output = command.output().expect("gsettings runs");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "'Tester'");
+}

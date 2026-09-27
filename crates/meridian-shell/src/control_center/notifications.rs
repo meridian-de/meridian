@@ -4,7 +4,8 @@
 //! the list at the bottom of the Control Center until it is dismissed
 //! there, kept for when the shell starts again. Do Not Disturb,
 //! org.gnome.desktop.notifications show-banners off, keeps all but critical
-//! ones out of the banners.
+//! ones out of the banners and quiet. Each app's own settings can keep its
+//! notifications out, or out of the banners, or quiet.
 
 use std::{
     cell::{Cell, RefCell},
@@ -19,6 +20,7 @@ use adw::prelude::*;
 use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
+use super::alerts;
 use crate::{
     glass::{Corners, Glass},
     motion::{self, settings_if_installed},
@@ -82,6 +84,25 @@ struct Notification {
 impl Notification {
     fn offers(&self, action: &str) -> bool {
         self.actions.iter().any(|(key, _)| key == action)
+    }
+
+    fn fill_from_entry(&mut self, entry: &str) {
+        let Some(info) = (!entry.is_empty())
+            .then(|| gio_unix::DesktopAppInfo::new(&format!("{entry}.desktop")))
+            .flatten()
+        else {
+            return;
+        };
+        if self.app.is_empty() {
+            self.app = gio::prelude::AppInfoExt::name(&info).into();
+        }
+        if self.icon.is_empty()
+            && let Some(themed) =
+                gio::prelude::AppInfoExt::icon(&info).and_downcast::<gio::ThemedIcon>()
+            && let Some(name) = themed.names().first()
+        {
+            self.icon = name.to_string();
+        }
     }
 }
 
@@ -347,21 +368,14 @@ impl Notifications {
             notification.icon = icon;
         }
         let entry = text("desktop-entry", "desktop_entry");
-        if let Some(info) = (!entry.is_empty())
-            .then(|| gio_unix::DesktopAppInfo::new(&format!("{entry}.desktop")))
-            .flatten()
-        {
-            if notification.app.is_empty() {
-                notification.app = gio::prelude::AppInfoExt::name(&info).into();
-            }
-            if notification.icon.is_empty()
-                && let Some(themed) =
-                    gio::prelude::AppInfoExt::icon(&info).and_downcast::<gio::ThemedIcon>()
-                && let Some(name) = themed.names().first()
-            {
-                notification.icon = name.to_string();
-            }
+        let allowed = alerts::allowed(self.settings.as_ref(), &entry, &notification.app);
+        if !allowed.shown {
+            // Taken, with an id as any, but kept from sight.
+            let id = self.last_id.get() + 1;
+            self.last_id.set(id);
+            return Some(id);
         }
+        notification.fill_from_entry(&entry);
 
         // One that replaces another takes its place, and its id.
         let replacing = replaces != 0
@@ -390,9 +404,13 @@ impl Notifications {
         let quiet = self
             .settings
             .as_ref()
-            .is_some_and(|settings| !settings.boolean("show-banners"));
-        if !quiet || notification.critical {
+            .is_some_and(|settings| !settings.boolean("show-banners"))
+            && !notification.critical;
+        if !quiet && (allowed.banners || notification.critical) {
             self.show_banner(&notification);
+        }
+        if !quiet && allowed.sound {
+            alerts::play(&hints);
         }
         self.show_list();
         Some(notification.id)
