@@ -1,8 +1,8 @@
 //! The status icons at the end of the top bar and the card they open: the
 //! battery and the power menu, tiles for the connections, what is playing,
 //! small tiles for the dark style, keeping the screen on and the power
-//! mode, the displays' brightness, one slider for all or one each, the
-//! volume and the notifications. The
+//! mode, night light and the displays' brightness, one slider for all or
+//! one each, the volume and the notifications. The
 //! brightness and the volume come from meridian-daemon, the power mode from
 //! power-profiles-daemon and the battery from `UPower`, all over D-Bus; each
 //! part is left out while its service is missing. A tile or a button can
@@ -81,6 +81,18 @@ fn small_tile(icon: &str, tooltip: &str) -> gtk::ToggleButton {
         .css_classes(["small-tile"])
         .tooltip_text(tooltip)
         .halign(gtk::Align::Center)
+        .build()
+}
+
+fn corner_toggle(icon: &str, tooltip: &str) -> gtk::ToggleButton {
+    gtk::ToggleButton::builder()
+        .icon_name(icon)
+        .css_classes(["slider-button"])
+        .tooltip_text(tooltip)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Start)
+        .margin_top(6)
+        .margin_end(10)
         .build()
 }
 
@@ -311,7 +323,13 @@ impl ControlCenter {
         content.append(&self.small_tiles);
         self.arrange_tiles();
         self.build_brightness(brightness_row);
-        content.append(&self.display);
+        let display = gtk::Overlay::builder().child(&self.display).build();
+        if let Some(settings) = &self.display_settings {
+            let night_light = corner_toggle("night-light-symbolic", "Night Light");
+            settings.bind("night-light", &night_light, "active").build();
+            display.add_overlay(&night_light);
+        }
+        content.append(&display);
         self.build_sound(sound_row);
         content.append(&self.sound);
         content.append(&self.notification_section);
@@ -512,6 +530,7 @@ impl ControlCenter {
                 }
             });
         }
+        self.show_brightness();
     }
 
     fn same_brightness(&self) -> bool {
@@ -934,9 +953,11 @@ impl ControlCenter {
                 bus::owned(backlight) && bus::flag(backlight, "Available") && level.is_some();
             (shown, level, displays)
         };
-        self.display.set_visible(shown);
+        // Night light has its toggle there whatever else it shows.
+        self.display
+            .set_visible(shown || self.display_settings.is_some());
         let apart = shown && displays.len() > 1 && !self.same_brightness();
-        self.brightness_row.set_visible(!apart);
+        self.brightness_row.set_visible(shown && !apart);
         self.each_display.set_visible(apart);
         if apart {
             self.show_display_sliders(&displays);

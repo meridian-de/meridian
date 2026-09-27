@@ -153,6 +153,10 @@ popover.shell-menu > contents {
 .control-center .slider-button:hover {
     background-color: alpha(currentColor, 0.13);
 }
+.control-center .slider-button:checked {
+    background-color: var(--accent-bg-color);
+    color: var(--accent-fg-color);
+}
 .control-center scale {
     padding: 0;
     margin: 0 4px;

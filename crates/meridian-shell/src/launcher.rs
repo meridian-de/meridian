@@ -114,7 +114,7 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
         name: "displays",
         title: "Displays",
         icon: "video-display-symbolic",
-        keywords: "monitors screens resolution scale refresh rate brightness arrangement",
+        keywords: "monitors screens resolution scale refresh rate brightness arrangement night light warm",
     },
     SettingsPage {
         name: "sound",

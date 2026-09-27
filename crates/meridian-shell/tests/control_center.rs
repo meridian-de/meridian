@@ -541,6 +541,7 @@ const NEXT: (i32, i32) = (892, 216);
 const DARK_STYLE: (i32, i32) = (593, 279);
 const POWER_MODE: (i32, i32) = (737, 279);
 const DO_NOT_DISTURB: (i32, i32) = (850, 279);
+const NIGHT_LIGHT: (i32, i32) = (904, 341);
 const SLIDER_LEFT: i32 = 620;
 const SLIDER_RIGHT: i32 = 875;
 const BRIGHTNESS_Y: i32 = 367;
@@ -856,6 +857,16 @@ fn dark_style_is_switched_on() {
     center.click(DARK_STYLE);
     wait_until("the dark style", || {
         center.setting("org.gnome.desktop.interface", "color-scheme") == "'prefer-dark'"
+    });
+}
+
+#[test]
+fn night_light_is_switched_on() {
+    let center = Center::start();
+    center.open_menu();
+    center.click(NIGHT_LIGHT);
+    wait_until("night light", || {
+        center.setting("org.meridian.displays", "night-light") == "true"
     });
 }
 
@@ -1593,8 +1604,9 @@ fn the_lock_screen_is_told_how_many_wait_from_the_apps_it_may_show() {
 
 #[test]
 fn an_app_s_notifications_go_together_until_all_are_asked_for() {
-    // Under the newest of three from Tester, below one from Other.
-    const MORE: (i32, i32) = (746, 620);
+    // Under the newest of three from Tester, below one from Other and the
+    // Display card, there for night light alone.
+    const MORE: (i32, i32) = (746, 669);
     let session = Session::builder().system_bus().size(960, 1000).start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
