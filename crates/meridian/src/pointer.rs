@@ -16,12 +16,12 @@ use smithay::{
 };
 
 use crate::{
-    grabs::{Edges, MoveGrab, ResizeGrab},
+    grabs::{Edges, Following, MoveGrab, ResizeGrab},
     keyboard::SuperTap,
     render::SurfaceHit,
     shell::output_area,
     state::State,
-    tiling::{self, Snap, Snapping, TILED},
+    tiling::{self, Snap, Snapping, TILED, along_edges},
     window::{Window, WindowId},
 };
 
@@ -454,7 +454,29 @@ impl State {
     }
 
     pub(crate) fn start_resize(&mut self, id: WindowId, edges: Edges, button: u32, serial: Serial) {
-        let neighbours = self.tiled_neighbours(id, edges);
+        if self.shell.window(id).is_none_or(Window::fills) {
+            return;
+        }
+        let mut edges = edges;
+        let mut neighbours = Vec::new();
+        if let Some(following) = self.tiles_following(id, edges) {
+            let kept = following
+                .iter()
+                .find(|&&(other, ..)| other == id)
+                .map(|&(_, edges, _)| edges);
+            match kept {
+                Some(kept) => {
+                    edges = kept;
+                    neighbours = following
+                        .into_iter()
+                        .filter(|&(other, ..)| other != id)
+                        .collect();
+                }
+                // Resized on its own, a tiled window is left where it is, as
+                // it is.
+                None => self.leave_tile_as_it_is(id),
+            }
+        }
         for &(neighbour, edges, grabbed) in &neighbours {
             if let Some(window) = self.shell.window_mut(neighbour) {
                 window.resize_anchor = Some((edges, grabbed));
@@ -466,20 +488,6 @@ impl State {
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
-        if window.fills() {
-            return;
-        }
-        // Resized on its own, a tiled window is left where it is, as it is;
-        // along with those tiled beside it, it stays tiled with them.
-        if neighbours.is_empty() && window.tile.take().is_some() {
-            window.filling = None;
-            window.restore = None;
-            window.toplevel().with_pending_state(|state| {
-                for tiled in TILED {
-                    state.states.unset(tiled);
-                }
-            });
-        }
         let grabbed = window.frame();
         window.resize_anchor = Some((edges, grabbed));
         window
@@ -497,53 +505,57 @@ impl State {
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
 
-    fn tiled_neighbours(
-        &self,
-        id: WindowId,
-        edges: Edges,
-    ) -> Vec<(WindowId, Edges, Rectangle<i32, Logical>)> {
-        const SLACK: i32 = 4;
-        let Some(window) = self.shell.window(id).filter(|window| window.tile.is_some()) else {
-            return Vec::new();
+    fn leave_tile_as_it_is(&mut self, id: WindowId) {
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
         };
-        let (frame, output) = (window.frame(), window.filling.clone());
-        let gap = self.shell.desktop.behaviour.tile_gaps.inner;
-        let meets = |from: i32, to: i32| (to - from - gap).abs() <= SLACK;
-        let (right, bottom) = (frame.loc.x + frame.size.w, frame.loc.y + frame.size.h);
-        self.shell
-            .windows
-            .iter()
-            .filter(|other| {
-                other.id != id
-                    && other.tile.is_some()
-                    && other.filling == output
-                    && self.shell.shows(other)
-            })
-            .filter_map(|other| {
-                let near = other.frame();
-                let (near_right, near_bottom) =
-                    (near.loc.x + near.size.w, near.loc.y + near.size.h);
-                let beside = near.loc.y < bottom && near_bottom > frame.loc.y;
-                let above_or_below = near.loc.x < right && near_right > frame.loc.x;
-                let follows = Edges {
-                    left: edges.right && beside && meets(right, near.loc.x),
-                    right: edges.left && beside && meets(near_right, frame.loc.x),
-                    top: edges.bottom && above_or_below && meets(bottom, near.loc.y),
-                    bottom: edges.top && above_or_below && meets(near_bottom, frame.loc.y),
-                };
-                (follows != Edges::default()).then_some((other.id, follows, near))
-            })
-            .collect()
+        if window.tile.take().is_some() {
+            window.filling = None;
+            window.restore = None;
+            window.toplevel().with_pending_state(|state| {
+                for tiled in TILED {
+                    state.states.unset(tiled);
+                }
+            });
+        }
     }
 
-    pub(crate) fn end_resize(&mut self, id: WindowId) {
+    fn tiles_following(&self, id: WindowId, edges: Edges) -> Option<Vec<Following>> {
+        let is_tiled = |window: &&Window| window.tile.is_some();
+        let output = self.shell.window(id).filter(is_tiled)?.filling.clone();
+        let tiles: Vec<(WindowId, Rectangle<i32, Logical>)> = self
+            .shell
+            .windows
+            .iter()
+            .filter(|other| is_tiled(other) && other.filling == output && self.shell.shows(other))
+            .map(|other| (other.id, other.frame()))
+            .collect();
+        let gap = self.shell.desktop.behaviour.tile_gaps.inner;
+        Some(
+            along_edges(id, edges, &tiles, gap)
+                .into_iter()
+                .filter_map(|(other, edges)| {
+                    let &(_, frame) = tiles.iter().find(|&&(tile, _)| tile == other)?;
+                    Some((other, edges, frame))
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn end_resize(&mut self, id: WindowId, neighbours: &[WindowId]) {
         self.shell.cursor.hold(None);
-        if let Some(window) = self.shell.window(id) {
-            window
-                .toplevel()
-                .with_pending_state(|state| state.states.unset(XdgState::Resizing));
-            window.toplevel().send_pending_configure();
+        let resized: Vec<WindowId> = std::iter::once(id)
+            .chain(neighbours.iter().copied())
+            .collect();
+        for &id in &resized {
+            if let Some(window) = self.shell.window(id) {
+                window
+                    .toplevel()
+                    .with_pending_state(|state| state.states.unset(XdgState::Resizing));
+                window.toplevel().send_pending_configure();
+            }
         }
+        self.keep_tiles(&resized);
     }
 
     pub(crate) fn drag_window(&mut self, grab: &mut MoveGrab, location: Point<f64, Logical>) {

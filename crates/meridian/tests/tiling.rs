@@ -10,8 +10,12 @@ use meridian::{
     control::{PointerAction, Request, WindowInfo},
     settings::{TileGaps, WindowButton},
 };
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
-use support::{BACKGROUND, Session, Solid, close_to, frame, solid::Running};
+use support::{
+    BACKGROUND, Session, Solid, close_to, frame,
+    solid::{Layered, Running, relayer},
+};
 
 const BTN_LEFT: u32 = 0x110;
 const WIDTH: i32 = support::SIZE.0;
@@ -241,5 +245,120 @@ fn windows_tiled_side_by_side_resize_together() {
     assert_eq!(
         frame(&session.window(right.id)),
         (beside.0 + 60, beside.1, beside.2 - 60, beside.3)
+    );
+}
+
+fn main_and_two_beside(session: &Session) -> Vec<(Running, WindowInfo)> {
+    let (client, main, grip) = open(session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    let mut windows = vec![(client, main)];
+    for (app_id, color, y) in [("above", 0x00FF00, 10), ("below", 0x0000FF, HEIGHT - 10)] {
+        let (client, window) = session.open_window(Solid::new(app_id, color).size(300, 200));
+        session.move_window(window.id, 600, 400);
+        session.settle();
+        session.drag((750, 420), (WIDTH - 1, y));
+        session.settle();
+        windows.push((client, window));
+    }
+    windows
+}
+
+fn resize_main_and_two_beside(session: &Session, [main, above, below]: [&WindowInfo; 3]) {
+    let (x, y, width, height) = tile((0, 3), (0, 6));
+    let (top, bottom) = (tile((3, 6), (0, 3)), tile((3, 6), (3, 6)));
+    assert_eq!(frame(&session.window(above.id)), top);
+    assert_eq!(frame(&session.window(below.id)), bottom);
+
+    let resized = || {
+        assert_eq!(frame(&session.window(main.id)), (x, y, width + 60, height));
+        for (window, (x, y, width, height)) in [(above, top), (below, bottom)] {
+            assert_eq!(
+                frame(&session.window(window.id)),
+                (x + 60, y, width - 60, height)
+            );
+        }
+    };
+    point_at(session, (x + width + 3, HEIGHT / 4));
+    session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    point_at(session, (x + width + 63, HEIGHT / 4));
+    session.settle();
+    // All three follow the pointer before it lets go, and stay.
+    resized();
+    session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    session.settle();
+    resized();
+
+    let middle = top.0 + 60 + (top.2 - 60) / 2;
+    let between = top.1 + top.3 + 3;
+    session.drag((middle, between), (middle, between + 40));
+    session.settle();
+    assert_eq!(frame(&session.window(main.id)), (x, y, width + 60, height));
+    assert_eq!(
+        frame(&session.window(above.id)),
+        (top.0 + 60, top.1, top.2 - 60, top.3 + 40)
+    );
+    assert_eq!(
+        frame(&session.window(below.id)),
+        (bottom.0 + 60, bottom.1 + 40, bottom.2 - 60, bottom.3 - 40)
+    );
+}
+
+fn open_bar(session: &Session) -> Running {
+    let bar = session.open(Solid::new("bar", 0x202020).size(200, 30).layered(Layered {
+        anchor: Anchor::Top,
+        ..Layered::default()
+    }));
+    session.settle();
+    bar
+}
+
+fn resize_while_a_bar_draws(session: &Session, [left, right]: [&WindowInfo; 2]) {
+    let bar = open_bar(session);
+    let ((x, y, width, height), beside) = (tile((0, 3), (0, 6)), tile((3, 6), (0, 6)));
+    point_at(session, (x + width + 3, HEIGHT / 2));
+    session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    point_at(session, (x + width + 63, HEIGHT / 2));
+    session.settle();
+    relayer(&bar, |layer| layer.set_size(210, 30));
+    session.settle();
+    session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    session.settle();
+    relayer(&bar, |layer| layer.set_size(220, 30));
+    session.settle();
+    assert_eq!(frame(&session.window(left.id)), (x, y, width + 60, height));
+    assert_eq!(
+        frame(&session.window(right.id)),
+        (beside.0 + 60, beside.1, beside.2 - 60, beside.3)
+    );
+}
+
+#[test]
+fn tiles_resized_while_a_bar_draws_keep_their_size() {
+    let session = Session::start();
+    let (_left_client, left, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    let (_right_client, right) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(right.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (WIDTH - 1, 300));
+    session.settle();
+    resize_while_a_bar_draws(&session, [&left, &right]);
+}
+
+#[test]
+fn a_window_beside_two_tiled_over_each_other_resizes_with_both() {
+    let session = Session::start();
+    let windows = main_and_two_beside(&session);
+    let [main, above, below] = [0, 1, 2].map(|at| &windows[at].1);
+    resize_main_and_two_beside(&session, [main, above, below]);
+    let resized = [main, above, below].map(|window| frame(&session.window(window.id)));
+
+    // Refitted to what the layers leave them, the same.
+    let _bar = open_bar(&session);
+    assert_eq!(
+        [main, above, below].map(|window| frame(&session.window(window.id))),
+        resized
     );
 }

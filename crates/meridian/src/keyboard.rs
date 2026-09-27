@@ -207,7 +207,7 @@ impl State {
                 if let Some(id) = focused
                     && let Some(output) = self.focused_output(id)
                 {
-                    self.tile(id, &output, Tile::Full);
+                    self.tile(id, &output, Tile::FULL);
                 }
             }
             Action::Unmaximize
@@ -222,24 +222,8 @@ impl State {
                 }
             }
             Action::Tile(side) => {
-                let (tile, other) = match side {
-                    Side::Left => (Tile::Left, Tile::Right),
-                    Side::Right => (Tile::Right, Tile::Left),
-                };
                 if let Some(id) = focused {
-                    if self
-                        .shell
-                        .window(id)
-                        .is_some_and(|window| window.tile == Some(other))
-                    {
-                        self.untile(id);
-                    } else if let Some(output) = self.focused_output(id) {
-                        if self.shell.window(id).is_some_and(Window::fills) {
-                            self.set_maximized(id, false);
-                            self.set_fullscreen(id, false);
-                        }
-                        self.tile(id, &output, tile);
-                    }
+                    self.tile_to(id, side);
                 }
             }
             Action::Maximize | Action::Unmaximize => {
@@ -304,6 +288,26 @@ impl State {
         match token {
             Ok(token) => self.shell_actions.repeat = Some(token),
             Err(error) => warn!("cannot repeat {}: {error}", action.name()),
+        }
+    }
+
+    fn tile_to(&mut self, id: WindowId, side: Side) {
+        let (tile, other) = match side {
+            Side::Left => (Tile::LEFT, Tile::RIGHT),
+            Side::Right => (Tile::RIGHT, Tile::LEFT),
+        };
+        if self
+            .shell
+            .window(id)
+            .is_some_and(|window| window.tile == Some(other))
+        {
+            self.untile(id);
+        } else if let Some(output) = self.focused_output(id) {
+            if self.shell.window(id).is_some_and(Window::fills) {
+                self.set_maximized(id, false);
+                self.set_fullscreen(id, false);
+            }
+            self.tile(id, &output, tile);
         }
     }
 

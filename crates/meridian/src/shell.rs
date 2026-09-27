@@ -186,12 +186,14 @@ impl State {
         };
         window.location = edges.anchored(grabbed, window.frame().size);
         let toplevel = window.toplevel();
-        let resizing = toplevel
-            .with_pending_state(|state| state.states.contains(XdgState::Resizing))
-            || toplevel.with_committed_state(|state| {
-                state.is_some_and(|state| state.states.contains(XdgState::Resizing))
-            });
-        if !resizing {
+        let asked = toplevel
+            .with_pending_state(|state| (state.size, state.states.contains(XdgState::Resizing)));
+        // A commit for a configure sent before the last one, as a client
+        // drawing on while it catches up, is not the size that ends it.
+        let taken = toplevel.with_committed_state(|state| {
+            state.map(|state| (state.size, state.states.contains(XdgState::Resizing)))
+        });
+        if taken == Some(asked) && !asked.1 {
             window.resize_anchor = None;
         }
     }
@@ -430,6 +432,7 @@ impl State {
     pub fn move_to(&mut self, id: WindowId, location: Point<i32, Logical>) {
         if let Some(window) = self.shell.window_mut(id) {
             window.location = location;
+            window.resize_anchor = None;
         }
     }
 
@@ -566,7 +569,7 @@ impl State {
         }
     }
 
-    fn reshape(&mut self, id: WindowId) {
+    pub(crate) fn reshape(&mut self, id: WindowId) {
         let Some(window) = self.shell.window(id).filter(|window| window.drawn()) else {
             return;
         };
@@ -625,7 +628,7 @@ impl State {
                 state.states.unset(tiled);
             }
             if gaps == TileGaps::default() {
-                for &tiled in tile.states() {
+                for tiled in tile.states() {
                     state.states.set(tiled);
                 }
             }
@@ -641,6 +644,19 @@ impl State {
         {
             self.reshape(id);
             self.leave_fill(id);
+        }
+    }
+
+    pub(crate) fn keep_tiles(&mut self, ids: &[WindowId]) {
+        let gaps = self.shell.desktop.behaviour.tile_gaps;
+        for &id in ids {
+            let Some(window) = self.shell.window_mut(id) else {
+                continue;
+            };
+            let (Some(_), Some(output)) = (window.tile, window.filling.clone()) else {
+                continue;
+            };
+            window.tile = Some(Tile::at(window.asked_frame(), usable_area(&output), gaps));
         }
     }
 
@@ -683,7 +699,7 @@ impl State {
         }
     }
 
-    fn fill(&mut self, id: WindowId, output: &Output) {
+    pub(crate) fn fill(&mut self, id: WindowId, output: &Output) {
         let gaps = self.shell.desktop.behaviour.tile_gaps;
         let Some(window) = self.shell.window_mut(id) else {
             return;
@@ -697,6 +713,7 @@ impl State {
         window.restore.get_or_insert(frame);
         window.filling = Some(output.clone());
         window.location = area.loc;
+        window.resize_anchor = None;
         let size: Size<i32, Logical> = (area.size.w, area.size.h - window.titlebar_height()).into();
         window
             .toplevel()
@@ -705,6 +722,9 @@ impl State {
     }
 
     pub(crate) fn refit(&mut self, id: WindowId, output: &Output) {
+        if self.shell.window(id).is_some_and(Window::resizing) {
+            return;
+        }
         let frame = self.shell.window(id).map(Window::frame);
         self.fill(id, output);
         if self.shell.window(id).map(Window::frame) != frame {
@@ -712,7 +732,7 @@ impl State {
         }
     }
 
-    fn leave_fill(&mut self, id: WindowId) {
+    pub(crate) fn leave_fill(&mut self, id: WindowId) {
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
@@ -727,6 +747,7 @@ impl State {
         }
         if let Some(restore) = window.restore.take() {
             window.location = restore.loc;
+            window.resize_anchor = None;
             let size: Size<i32, Logical> =
                 (restore.size.w, restore.size.h - window.titlebar_height()).into();
             window

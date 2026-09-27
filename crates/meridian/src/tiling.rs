@@ -14,6 +14,7 @@ use smithay::{
 
 use crate::{
     animation::{ease_out, mix},
+    grabs::Edges,
     layers::usable_area,
     settings::TileGaps,
     window::WindowId,
@@ -31,60 +32,87 @@ pub const TILED: [XdgState; 4] = [
 ];
 const PREVIEW_INSET: f64 = 8.0;
 
-/// The part of an output a window covers.
+/// Where one of a tile's edges cuts across what the output leaves windows
+/// inside the room kept at its edges: `at` of `of` of the way along.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tile {
-    /// All of it, as a window maximized, the room kept around it.
-    Full,
-    Left,
-    Right,
-    TopLeft,
-    TopRight,
-    BottomLeft,
-    BottomRight,
-    LeftThird,
-    MiddleThird,
-    RightThird,
-    LeftTwoThirds,
-    RightTwoThirds,
+pub struct Cut {
+    at: i32,
+    of: i32,
 }
 
-/// What a window dropped where the pointer is does.
+impl Cut {
+    const START: Self = Self { at: 0, of: 1 };
+    const END: Self = Self { at: 1, of: 1 };
+
+    const fn of(at: i32, of: i32) -> Self {
+        Self { at, of }
+    }
+
+    fn along(self, length: i32) -> i32 {
+        let along = i64::from(length) * i64::from(self.at) / i64::from(self.of.max(1));
+        i32::try_from(along).unwrap_or(length)
+    }
+}
+
+/// The part of an output a window covers, by where its edges cut across.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Snap {
-    Maximize,
-    Tile(Tile),
+pub struct Tile {
+    left: Cut,
+    right: Cut,
+    top: Cut,
+    bottom: Cut,
 }
 
 impl Tile {
-    /// Its part of `area`, split on whole pixels, `gaps` kept around it.
-    pub fn area(self, area: Rectangle<i32, Logical>, gaps: TileGaps) -> Rectangle<i32, Logical> {
+    /// All of it, as a window maximized, the room kept around it.
+    pub const FULL: Self = Self::across(Cut::START, Cut::END);
+    pub const LEFT: Self = Self::across(Cut::START, Cut::of(1, 2));
+    pub const RIGHT: Self = Self::across(Cut::of(1, 2), Cut::END);
+    pub const TOP_LEFT: Self = Self::LEFT.down(Cut::START, Cut::of(1, 2));
+    pub const TOP_RIGHT: Self = Self::RIGHT.down(Cut::START, Cut::of(1, 2));
+    pub const BOTTOM_LEFT: Self = Self::LEFT.down(Cut::of(1, 2), Cut::END);
+    pub const BOTTOM_RIGHT: Self = Self::RIGHT.down(Cut::of(1, 2), Cut::END);
+    pub const LEFT_THIRD: Self = Self::across(Cut::START, Cut::of(1, 3));
+    pub const MIDDLE_THIRD: Self = Self::across(Cut::of(1, 3), Cut::of(2, 3));
+    pub const RIGHT_THIRD: Self = Self::across(Cut::of(2, 3), Cut::END);
+    pub const LEFT_TWO_THIRDS: Self = Self::across(Cut::START, Cut::of(2, 3));
+    pub const RIGHT_TWO_THIRDS: Self = Self::across(Cut::of(1, 3), Cut::END);
+
+    const fn across(left: Cut, right: Cut) -> Self {
+        Self {
+            left,
+            right,
+            top: Cut::START,
+            bottom: Cut::END,
+        }
+    }
+
+    const fn down(self, top: Cut, bottom: Cut) -> Self {
+        Self {
+            top,
+            bottom,
+            ..self
+        }
+    }
+
+    fn inside(area: Rectangle<i32, Logical>, gaps: TileGaps) -> Rectangle<i32, Logical> {
         let outer = gaps
             .outer
             .min((area.size.w - 1) / 2)
             .min((area.size.h - 1) / 2)
             .max(0);
-        let area: Rectangle<i32, Logical> = Rectangle::new(
+        Rectangle::new(
             (area.loc.x + outer, area.loc.y + outer).into(),
             (area.size.w - 2 * outer, area.size.h - 2 * outer).into(),
-        );
+        )
+    }
+
+    /// Its part of `area`, split on whole pixels, `gaps` kept around it.
+    pub fn area(self, area: Rectangle<i32, Logical>, gaps: TileGaps) -> Rectangle<i32, Logical> {
+        let area = Self::inside(area, gaps);
         let (width, height) = (area.size.w, area.size.h);
-        let (half, third, two_thirds) = (width / 2, width / 3, width * 2 / 3);
-        let (left, right) = match self {
-            Self::Full => (0, width),
-            Self::Left | Self::TopLeft | Self::BottomLeft => (0, half),
-            Self::Right | Self::TopRight | Self::BottomRight => (half, width),
-            Self::LeftThird => (0, third),
-            Self::MiddleThird => (third, two_thirds),
-            Self::RightThird => (two_thirds, width),
-            Self::LeftTwoThirds => (0, two_thirds),
-            Self::RightTwoThirds => (third, width),
-        };
-        let (top, bottom) = match self {
-            Self::TopLeft | Self::TopRight => (0, height / 2),
-            Self::BottomLeft | Self::BottomRight => (height / 2, height),
-            _ => (0, height),
-        };
+        let (left, right) = (self.left.along(width), self.right.along(width));
+        let (top, bottom) = (self.top.along(height), self.bottom.along(height));
         // Split between the two sides of an edge shared with another tile.
         let (before, after) = (gaps.inner - gaps.inner / 2, gaps.inner / 2);
         let inset = |start: i32, end: i32, length: i32| {
@@ -102,27 +130,70 @@ impl Tile {
         )
     }
 
-    /// The edges it keeps against others, for the client to square.
-    pub fn states(self) -> &'static [XdgState] {
-        match self {
-            Self::Full => &TILED,
-            Self::Left | Self::LeftThird | Self::LeftTwoThirds => &[
-                XdgState::TiledLeft,
-                XdgState::TiledTop,
-                XdgState::TiledBottom,
-            ],
-            Self::Right | Self::RightThird | Self::RightTwoThirds => &[
-                XdgState::TiledRight,
-                XdgState::TiledTop,
-                XdgState::TiledBottom,
-            ],
-            Self::MiddleThird => &[XdgState::TiledTop, XdgState::TiledBottom],
-            Self::TopLeft => &[XdgState::TiledLeft, XdgState::TiledTop],
-            Self::TopRight => &[XdgState::TiledRight, XdgState::TiledTop],
-            Self::BottomLeft => &[XdgState::TiledLeft, XdgState::TiledBottom],
-            Self::BottomRight => &[XdgState::TiledRight, XdgState::TiledBottom],
+    /// The tile [`Tile::area`] gives `frame` in `area`: where a tile went
+    /// resized along with those beside it.
+    pub fn at(
+        frame: Rectangle<i32, Logical>,
+        area: Rectangle<i32, Logical>,
+        gaps: TileGaps,
+    ) -> Self {
+        let area = Self::inside(area, gaps);
+        let (before, after) = (gaps.inner - gaps.inner / 2, gaps.inner / 2);
+        let cut = |start: i32, end: i32, from: i32, length: i32| {
+            let (start, end) = (start - from, end - from);
+            (
+                if start <= 0 {
+                    Cut::START
+                } else {
+                    Cut::of(start - before, length)
+                },
+                if end >= length {
+                    Cut::END
+                } else {
+                    Cut::of(end + after, length)
+                },
+            )
+        };
+        let (left, right) = cut(
+            frame.loc.x,
+            frame.loc.x + frame.size.w,
+            area.loc.x,
+            area.size.w,
+        );
+        let (top, bottom) = cut(
+            frame.loc.y,
+            frame.loc.y + frame.size.h,
+            area.loc.y,
+            area.size.h,
+        );
+        Self {
+            left,
+            right,
+            top,
+            bottom,
         }
     }
+
+    /// The edges it keeps against the output's, for the client to square.
+    pub fn states(self) -> impl Iterator<Item = XdgState> {
+        let against = [
+            self.left.at == 0,
+            self.right.at == self.right.of,
+            self.top.at == 0,
+            self.bottom.at == self.bottom.of,
+        ];
+        TILED
+            .into_iter()
+            .zip(against)
+            .filter_map(|(state, against)| against.then_some(state))
+    }
+}
+
+/// What a window dropped where the pointer is does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Snap {
+    Maximize,
+    Tile(Tile),
 }
 
 impl Snap {
@@ -130,7 +201,7 @@ impl Snap {
     /// them, one dropped at the top is tiled over all the output instead.
     pub fn kept_apart(self, gaps: TileGaps) -> Self {
         match self {
-            Self::Maximize if gaps != TileGaps::default() => Self::Tile(Tile::Full),
+            Self::Maximize if gaps != TileGaps::default() => Self::Tile(Tile::FULL),
             snap => snap,
         }
     }
@@ -235,6 +306,138 @@ impl Snapping {
     }
 }
 
+const SLACK: i32 = 4;
+
+/// The tiles among `tiles` that follow `edges` of the one `dragged` being
+/// dragged, `gap` apart: those across each edge, and those along it on
+/// either side as far as it runs on between them. Each with its own edges
+/// that follow; `dragged` among them with those of its edges that have
+/// tiles across, the only ones it keeps.
+pub fn along_edges(
+    dragged: WindowId,
+    edges: Edges,
+    tiles: &[(WindowId, Rectangle<i32, Logical>)],
+    gap: i32,
+) -> Vec<(WindowId, Edges)> {
+    let Some(from) = tiles.iter().position(|&(id, _)| id == dragged) else {
+        return Vec::new();
+    };
+    let frame = tiles[from].1;
+    let mut follows = vec![Edges::default(); tiles.len()];
+    let sides = [
+        (edges.left, Axis::Across, false),
+        (edges.right, Axis::Across, true),
+        (edges.top, Axis::Down, false),
+        (edges.bottom, Axis::Down, true),
+    ];
+    for (dragged_side, axis, at_end) in sides {
+        if !dragged_side {
+            continue;
+        }
+        // The ends of the tiles before the edge meet it, the starts of
+        // those after it meet it `gap` further on.
+        let line = if at_end {
+            axis.end(frame)
+        } else {
+            axis.start(frame) - gap
+        };
+        let (ends, starts) = on_line(tiles, from, at_end, line, gap, axis);
+        if ends.is_empty() || starts.is_empty() {
+            continue;
+        }
+        for (indices, at_end) in [(ends, true), (starts, false)] {
+            for index in indices {
+                let edges = &mut follows[index];
+                match (axis, at_end) {
+                    (Axis::Across, true) => edges.right = true,
+                    (Axis::Across, false) => edges.left = true,
+                    (Axis::Down, true) => edges.bottom = true,
+                    (Axis::Down, false) => edges.top = true,
+                }
+            }
+        }
+    }
+    tiles
+        .iter()
+        .zip(follows)
+        .filter(|(_, edges)| *edges != Edges::default())
+        .map(|(&(id, _), edges)| (id, edges))
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Axis {
+    Across,
+    Down,
+}
+
+impl Axis {
+    fn start(self, frame: Rectangle<i32, Logical>) -> i32 {
+        match self {
+            Self::Across => frame.loc.x,
+            Self::Down => frame.loc.y,
+        }
+    }
+
+    fn end(self, frame: Rectangle<i32, Logical>) -> i32 {
+        match self {
+            Self::Across => frame.loc.x + frame.size.w,
+            Self::Down => frame.loc.y + frame.size.h,
+        }
+    }
+
+    fn span(self, frame: Rectangle<i32, Logical>) -> (i32, i32) {
+        match self {
+            Self::Across => (frame.loc.y, frame.loc.y + frame.size.h),
+            Self::Down => (frame.loc.x, frame.loc.x + frame.size.w),
+        }
+    }
+}
+
+fn on_line(
+    tiles: &[(WindowId, Rectangle<i32, Logical>)],
+    from: usize,
+    at_end: bool,
+    line: i32,
+    gap: i32,
+    axis: Axis,
+) -> (Vec<usize>, Vec<usize>) {
+    let (mut ends, mut starts) = if at_end {
+        (vec![from], Vec::new())
+    } else {
+        (Vec::new(), vec![from])
+    };
+    let beside = |index: usize, others: &[usize]| {
+        let (start, end) = axis.span(tiles[index].1);
+        others.iter().any(|&other| {
+            let (other_start, other_end) = axis.span(tiles[other].1);
+            start < other_end && other_start < end
+        })
+    };
+    loop {
+        let mut grown = false;
+        for (index, &(_, frame)) in tiles.iter().enumerate() {
+            if !ends.contains(&index)
+                && (axis.end(frame) - line).abs() <= SLACK
+                && beside(index, &starts)
+            {
+                ends.push(index);
+                grown = true;
+            }
+            if !starts.contains(&index)
+                && (axis.start(frame) - line - gap).abs() <= SLACK
+                && beside(index, &ends)
+            {
+                starts.push(index);
+                grown = true;
+            }
+        }
+        if !grown {
+            return (ends, starts);
+        }
+    }
+}
+
 /// Where a window dragged with the pointer at `point` goes when dropped,
 /// on an output covering `output`: at its edges only where the pointer
 /// cannot go on to another output, which `open` tells.
@@ -259,17 +462,17 @@ pub fn snap_at(
         (side && near_end) || (end && near_side)
     };
     let tile = if corner(at_left, at_top, near_left, near_top) {
-        Tile::TopLeft
+        Tile::TOP_LEFT
     } else if corner(at_right, at_top, near_right, near_top) {
-        Tile::TopRight
+        Tile::TOP_RIGHT
     } else if corner(at_left, at_bottom, near_left, near_bottom) {
-        Tile::BottomLeft
+        Tile::BOTTOM_LEFT
     } else if corner(at_right, at_bottom, near_right, near_bottom) {
-        Tile::BottomRight
+        Tile::BOTTOM_RIGHT
     } else if at_left {
-        Tile::Left
+        Tile::LEFT
     } else if at_right {
-        Tile::Right
+        Tile::RIGHT
     } else if at_top {
         return Some(Snap::Maximize);
     } else {
@@ -292,8 +495,8 @@ mod tests {
 
     #[test]
     fn edges_take_halves_and_the_top_maximizes() {
-        assert_eq!(alone((0.0, 400.0)), Some(Snap::Tile(Tile::Left)));
-        assert_eq!(alone((999.0, 400.0)), Some(Snap::Tile(Tile::Right)));
+        assert_eq!(alone((0.0, 400.0)), Some(Snap::Tile(Tile::LEFT)));
+        assert_eq!(alone((999.0, 400.0)), Some(Snap::Tile(Tile::RIGHT)));
         assert_eq!(alone((500.0, 0.0)), Some(Snap::Maximize));
         assert_eq!(alone((500.0, 799.0)), None);
         assert_eq!(alone((500.0, 400.0)), None);
@@ -301,11 +504,11 @@ mod tests {
 
     #[test]
     fn corners_take_quarters_from_either_edge() {
-        assert_eq!(alone((0.0, 50.0)), Some(Snap::Tile(Tile::TopLeft)));
-        assert_eq!(alone((50.0, 0.0)), Some(Snap::Tile(Tile::TopLeft)));
-        assert_eq!(alone((999.0, 790.0)), Some(Snap::Tile(Tile::BottomRight)));
-        assert_eq!(alone((950.0, 799.0)), Some(Snap::Tile(Tile::BottomRight)));
-        assert_eq!(alone((0.0, 700.0)), Some(Snap::Tile(Tile::BottomLeft)));
+        assert_eq!(alone((0.0, 50.0)), Some(Snap::Tile(Tile::TOP_LEFT)));
+        assert_eq!(alone((50.0, 0.0)), Some(Snap::Tile(Tile::TOP_LEFT)));
+        assert_eq!(alone((999.0, 790.0)), Some(Snap::Tile(Tile::BOTTOM_RIGHT)));
+        assert_eq!(alone((950.0, 799.0)), Some(Snap::Tile(Tile::BOTTOM_RIGHT)));
+        assert_eq!(alone((0.0, 700.0)), Some(Snap::Tile(Tile::BOTTOM_LEFT)));
     }
 
     #[test]
@@ -314,19 +517,19 @@ mod tests {
         assert_eq!(snap_at((999.0, 400.0).into(), output(), right_of), None);
         assert_eq!(
             snap_at((0.0, 400.0).into(), output(), right_of),
-            Some(Snap::Tile(Tile::Left))
+            Some(Snap::Tile(Tile::LEFT))
         );
     }
 
     #[test]
     fn tiles_split_odd_sizes_without_a_gap() {
         let area = Rectangle::new((10, 30).into(), (1001, 701).into());
-        let left = Tile::Left.area(area, TileGaps::default());
-        let right = Tile::Right.area(area, TileGaps::default());
+        let left = Tile::LEFT.area(area, TileGaps::default());
+        let right = Tile::RIGHT.area(area, TileGaps::default());
         assert_eq!(left.loc.x + left.size.w, right.loc.x);
         assert_eq!(right.loc.x + right.size.w, 1011);
-        let top = Tile::TopRight.area(area, TileGaps::default());
-        let bottom = Tile::BottomRight.area(area, TileGaps::default());
+        let top = Tile::TOP_RIGHT.area(area, TileGaps::default());
+        let bottom = Tile::BOTTOM_RIGHT.area(area, TileGaps::default());
         assert_eq!(top.loc.y + top.size.h, bottom.loc.y);
         assert_eq!(bottom.loc.y + bottom.size.h, 731);
     }
@@ -335,36 +538,95 @@ mod tests {
     fn tiles_keep_room_between_them_and_around_them() {
         let area = Rectangle::new((0, 0).into(), (1000, 800).into());
         let gaps = TileGaps { inner: 8, outer: 8 };
-        let left = Tile::Left.area(area, gaps);
-        let right = Tile::Right.area(area, gaps);
+        let left = Tile::LEFT.area(area, gaps);
+        let right = Tile::RIGHT.area(area, gaps);
         assert_eq!((left.loc.x, left.loc.y), (8, 8));
         assert_eq!(right.loc.x - (left.loc.x + left.size.w), 8);
         assert_eq!(right.loc.x + right.size.w, 992);
         assert_eq!(left.size.h, 784);
-        let [first, middle, last] = [Tile::LeftThird, Tile::MiddleThird, Tile::RightThird]
+        let [first, middle, last] = [Tile::LEFT_THIRD, Tile::MIDDLE_THIRD, Tile::RIGHT_THIRD]
             .map(|tile| tile.area(area, gaps));
         assert_eq!(middle.loc.x - (first.loc.x + first.size.w), 8);
         assert_eq!(last.loc.x - (middle.loc.x + middle.size.w), 8);
-        let quarter = Tile::BottomRight.area(area, gaps);
-        let above = Tile::TopRight.area(area, gaps);
+        let quarter = Tile::BOTTOM_RIGHT.area(area, gaps);
+        let above = Tile::TOP_RIGHT.area(area, gaps);
         assert_eq!(quarter.loc.y - (above.loc.y + above.size.h), 8);
         assert_eq!(quarter.loc.y + quarter.size.h, 792);
     }
 
     #[test]
+    fn a_tile_resized_is_laid_where_it_was_resized_to() {
+        let area = Rectangle::new((0, 0).into(), (1000, 800).into());
+        let gaps = TileGaps { inner: 8, outer: 8 };
+        for frame in [
+            Rectangle::new((8, 8).into(), (551, 390).into()),
+            Rectangle::new((567, 406).into(), (425, 386).into()),
+            Tile::TOP_RIGHT.area(area, gaps),
+        ] {
+            assert_eq!(Tile::at(frame, area, gaps).area(area, gaps), frame);
+        }
+        let states: Vec<XdgState> = Tile::at(Tile::LEFT.area(area, gaps), area, gaps)
+            .states()
+            .collect();
+        assert_eq!(states, Tile::LEFT.states().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn edges_dragged_carry_the_tiles_along_them() {
+        let area = Rectangle::new((0, 0).into(), (1000, 800).into());
+        let gaps = TileGaps { inner: 8, outer: 8 };
+        let [main, above, below] = [WindowId(1), WindowId(2), WindowId(3)];
+        let tiles = [
+            (main, Tile::LEFT.area(area, gaps)),
+            (above, Tile::TOP_RIGHT.area(area, gaps)),
+            (below, Tile::BOTTOM_RIGHT.area(area, gaps)),
+        ];
+        let edges = |left, right, top, bottom| Edges {
+            left,
+            right,
+            top,
+            bottom,
+        };
+        let (left, right) = (
+            edges(true, false, false, false),
+            edges(false, true, false, false),
+        );
+        let (top, bottom) = (
+            edges(false, false, true, false),
+            edges(false, false, false, true),
+        );
+        // From beside the upper one, the lower one comes along too.
+        assert_eq!(
+            along_edges(above, left, &tiles, 8),
+            [(main, right), (above, left), (below, left)]
+        );
+        assert_eq!(
+            along_edges(below, top, &tiles, 8),
+            [(above, bottom), (below, top)]
+        );
+        // Against the output's edges, none, and a corner keeps the edge
+        // with tiles across.
+        assert_eq!(along_edges(main, left, &tiles, 8), []);
+        assert_eq!(
+            along_edges(main, edges(false, true, false, true), &tiles, 8),
+            [(main, right), (above, left), (below, left)]
+        );
+    }
+
+    #[test]
     fn thirds_meet_and_two_thirds_end_where_a_third_begins() {
         let area = Rectangle::new((10, 30).into(), (1001, 700).into());
-        let [left, middle, right] = [Tile::LeftThird, Tile::MiddleThird, Tile::RightThird]
+        let [left, middle, right] = [Tile::LEFT_THIRD, Tile::MIDDLE_THIRD, Tile::RIGHT_THIRD]
             .map(|tile| tile.area(area, TileGaps::default()));
         assert_eq!(left.loc.x, 10);
         assert_eq!(left.loc.x + left.size.w, middle.loc.x);
         assert_eq!(middle.loc.x + middle.size.w, right.loc.x);
         assert_eq!(right.loc.x + right.size.w, 1011);
         assert_eq!(middle.size.h, 700);
-        let wide = Tile::LeftTwoThirds.area(area, TileGaps::default());
+        let wide = Tile::LEFT_TWO_THIRDS.area(area, TileGaps::default());
         assert_eq!(wide.loc.x + wide.size.w, right.loc.x);
         assert_eq!(
-            Tile::RightTwoThirds.area(area, TileGaps::default()).loc.x,
+            Tile::RIGHT_TWO_THIRDS.area(area, TileGaps::default()).loc.x,
             middle.loc.x
         );
     }

@@ -188,10 +188,16 @@ impl Window {
         Pose::at(self.frame(), !self.square())
     }
 
+    /// The window as it is once the client has taken the size last asked of
+    /// it.
+    pub fn target_pose(&self) -> Pose {
+        Pose::at(self.target_frame(), !self.square())
+    }
+
     /// Where the window shows at `now`.
     pub fn pose(&self, now: std::time::Instant) -> Pose {
         match &self.motion {
-            Some(motion) => motion.pose(now, Pose::at(self.target_frame(), !self.square())),
+            Some(motion) => motion.pose(now, self.target_pose()),
             None => self.rest_pose(),
         }
     }
@@ -218,6 +224,24 @@ impl Window {
             self.location,
             (size.w, size.h + self.titlebar_height()).into(),
         )
+    }
+
+    /// Where the frame goes resized by hand, once the client takes the size
+    /// last asked of it.
+    pub fn asked_frame(&self) -> Rectangle<i32, Logical> {
+        let asked = self.toplevel().with_pending_state(|state| state.size);
+        match (self.resize_anchor, asked) {
+            (Some((edges, grabbed)), Some(size)) => {
+                let size = Size::from((size.w, size.h + self.titlebar_height()));
+                Rectangle::new(edges.anchored(grabbed, size), size)
+            }
+            _ => self.frame(),
+        }
+    }
+
+    /// Being resized by hand.
+    pub fn resizing(&self) -> bool {
+        self.has_state(XdgState::Resizing)
     }
 
     /// Maximized as last told to the client.

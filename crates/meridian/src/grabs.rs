@@ -262,6 +262,10 @@ impl PointerGrab<State> for MoveGrab {
     forward_the_rest!();
 }
 
+/// A window whose edges follow those of another being dragged, with its
+/// frame when the drag began.
+pub type Following = (WindowId, Edges, Rectangle<i32, Logical>);
+
 /// A window's frame following the pointer at some of its edges.
 pub struct ResizeGrab {
     pub start: GrabStartData<State>,
@@ -271,7 +275,7 @@ pub struct ResizeGrab {
     pub grabbed: Rectangle<i32, Logical>,
     /// Tiled windows beside it, with their edges that follow the dragged
     /// ones and their frames when the grab began.
-    pub neighbours: Vec<(WindowId, Edges, Rectangle<i32, Logical>)>,
+    pub neighbours: Vec<Following>,
 }
 
 impl PointerGrab<State> for ResizeGrab {
@@ -307,10 +311,8 @@ impl PointerGrab<State> for ResizeGrab {
     }
 
     fn unset(&mut self, state: &mut State) {
-        state.end_resize(self.window);
-        for &(neighbour, ..) in &self.neighbours {
-            state.end_resize(neighbour);
-        }
+        let neighbours: Vec<WindowId> = self.neighbours.iter().map(|&(id, ..)| id).collect();
+        state.end_resize(self.window, &neighbours);
     }
 
     forward_the_rest!();

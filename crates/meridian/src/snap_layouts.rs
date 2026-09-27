@@ -22,15 +22,15 @@ use crate::{
 /// How long the pointer rests on the button before the layouts show.
 const SHOW_AFTER: Duration = Duration::from_millis(400);
 const LAYOUTS: [&[Tile]; 5] = [
-    &[Tile::Left, Tile::Right],
-    &[Tile::LeftTwoThirds, Tile::RightThird],
-    &[Tile::LeftThird, Tile::RightTwoThirds],
-    &[Tile::LeftThird, Tile::MiddleThird, Tile::RightThird],
+    &[Tile::LEFT, Tile::RIGHT],
+    &[Tile::LEFT_TWO_THIRDS, Tile::RIGHT_THIRD],
+    &[Tile::LEFT_THIRD, Tile::RIGHT_TWO_THIRDS],
+    &[Tile::LEFT_THIRD, Tile::MIDDLE_THIRD, Tile::RIGHT_THIRD],
     &[
-        Tile::TopLeft,
-        Tile::TopRight,
-        Tile::BottomLeft,
-        Tile::BottomRight,
+        Tile::TOP_LEFT,
+        Tile::TOP_RIGHT,
+        Tile::BOTTOM_LEFT,
+        Tile::BOTTOM_RIGHT,
     ],
 ];
 const LAYOUT_WIDTH: i32 = 72;
