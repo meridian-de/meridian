@@ -941,10 +941,11 @@ impl Painter<'_> {
 
         let shape = place.physical_rect(framing.content);
         // A client drawing around its window, its shadow, rounds its own
-        // corners: cutting them would cut its shadow there.
+        // corners: cutting them would cut its shadow there. Around a frame
+        // of Meridian's, that is not shown anyway.
         let radii = if window.decorated && framing.titlebar > 0.0 {
             Radii::bottom(framing.radius())
-        } else if framing.surface_offset != Point::default() {
+        } else if !window.decorated && framing.surface_offset != Point::default() {
             Radii::default()
         } else {
             Radii::all(framing.radius())

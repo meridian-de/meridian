@@ -1,7 +1,10 @@
 //! Window rules, applied as a window opens: the size it is first asked to
 //! take, then, as it maps, its workspace, place, and how it is kept.
 
-use smithay::utils::{Logical, Point, Size};
+use smithay::{
+    reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+    utils::{Logical, Point, Size},
+};
 
 use crate::{
     layers::usable_area,
@@ -25,6 +28,36 @@ impl State {
             .and_then(|rule| rule.size)
             .map(Size::from)
             .or_else(|| self.last_size(id))
+    }
+
+    /// Frames a window as its client asked, unless a rule says whether it
+    /// has a titlebar: then Meridian frames it either way, and the client is
+    /// told to draw no frame of its own. Also before the first configure,
+    /// the app and title known by then, so a client that never asks about
+    /// its decorations is framed as the rule says too.
+    pub(crate) fn apply_titlebar_rule(&mut self, id: WindowId) {
+        let titlebar = self.rule_of(id).and_then(|rule| rule.titlebar);
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
+        };
+        window.decorated = titlebar.is_some() || window.wants_frame;
+        window.titlebar_off = titlebar == Some(false);
+        let mode = if window.decorated {
+            DecorationMode::ServerSide
+        } else {
+            DecorationMode::ClientSide
+        };
+        let toplevel = window.toplevel().clone();
+        let filling = window.filling.clone();
+        toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
+        match filling {
+            // What the client is asked to fill gains or loses the titlebar.
+            Some(output) => self.refit(id, &output),
+            None if toplevel.is_initial_configure_sent() => {
+                toplevel.send_pending_configure();
+            }
+            None => {}
+        }
     }
 
     pub(crate) fn apply_window_rule(&mut self, id: WindowId) {

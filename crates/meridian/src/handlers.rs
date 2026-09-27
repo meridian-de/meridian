@@ -434,16 +434,20 @@ impl XdgDecorationHandler for State {
 }
 
 impl State {
-    fn decorate(&mut self, toplevel: &ToplevelSurface, mode: DecorationMode) {
-        if let Some(window) = self
+    /// Decorates a window as its client asks, unless a rule says otherwise.
+    fn decorate(&mut self, toplevel: &ToplevelSurface, asked: DecorationMode) {
+        let window = self
             .shell
             .windows
             .iter_mut()
-            .find(|window| window.toplevel() == toplevel)
-        {
-            window.decorated = mode == DecorationMode::ServerSide;
+            .find(|window| window.toplevel() == toplevel);
+        if let Some(window) = window {
+            window.wants_frame = asked == DecorationMode::ServerSide;
+            let id = window.id;
+            self.apply_titlebar_rule(id);
+            return;
         }
-        toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
+        toplevel.with_pending_state(|state| state.decoration_mode = Some(asked));
         if toplevel.is_initial_configure_sent() {
             toplevel.send_pending_configure();
         }

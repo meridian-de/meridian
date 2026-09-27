@@ -97,6 +97,8 @@ pub enum Heard {
     },
     /// One of its surfaces was drawn for the first time.
     Drawn,
+    /// Whether the compositor frames its window, as xdg-decoration tells.
+    Decorated(bool),
     /// A popup it opened is shown.
     PopupShown,
     /// A pointer button went down on one of its windows.

@@ -68,9 +68,12 @@ pub struct Window {
     /// A browser's video, kept in a corner.
     pub picture_in_picture: bool,
     pub activated: bool,
-    /// The client asked for server-side decorations, which is what it gets
-    /// then, whatever mode it asks for later.
+    /// Meridian draws its frame: the client asked for that, or a rule says.
     pub decorated: bool,
+    /// The client asked for server-side decorations.
+    pub wants_frame: bool,
+    /// A rule keeps the titlebar off its frame.
+    pub titlebar_off: bool,
     /// Placed on its first map, and left where the user put it afterwards.
     pub placed: bool,
     /// Where the frame goes back to once it stops filling an output.
@@ -139,6 +142,8 @@ impl Window {
             picture_in_picture: false,
             activated: false,
             decorated: false,
+            wants_frame: false,
+            titlebar_off: false,
             placed: false,
             restore: None,
             filling: None,
@@ -239,7 +244,7 @@ impl Window {
     }
 
     pub fn titlebar_height(&self) -> i32 {
-        if self.decorated && !self.fullscreen() {
+        if self.decorated && !self.titlebar_off && !self.fullscreen() {
             titlebar::HEIGHT
         } else {
             0

@@ -161,6 +161,7 @@ impl State {
         }
         if !toplevel.is_initial_configure_sent() {
             // The client picks its own size to start with, unless a rule does.
+            self.apply_titlebar_rule(id);
             let size = self.opening_size(id);
             toplevel.with_pending_state(|state| state.size = size);
             toplevel.send_configure();

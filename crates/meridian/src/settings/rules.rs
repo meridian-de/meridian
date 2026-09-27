@@ -22,6 +22,8 @@ pub struct WindowRule {
     pub sticky: bool,
     /// Below one.
     pub opacity: Option<f64>,
+    /// Meridian's titlebar on it, or none, whatever the client asks for.
+    pub titlebar: Option<bool>,
 }
 
 /// The least opacity a rule can give, so a window is never lost.
@@ -65,6 +67,7 @@ impl WindowRule {
                 .flatten()
                 .filter(|&opacity| opacity < 1.0)
                 .map(|opacity| opacity.max(LEAST_OPACITY)),
+            titlebar: dict.lookup::<bool>("titlebar").ok().flatten(),
         }
     }
 }
@@ -95,6 +98,7 @@ pub fn window_rule(rules: &[WindowRule], app_id: &str, title: &str) -> Option<Wi
             above: later.above || earlier.above,
             sticky: later.sticky || earlier.sticky,
             opacity: later.opacity.or(earlier.opacity),
+            titlebar: later.titlebar.or(earlier.titlebar),
             ..later
         })
 }
@@ -124,7 +128,10 @@ mod tests {
                     ("above", true.to_variant()),
                     ("opacity", 0.05f64.to_variant()),
                 ]),
-                rule(&[("title", "Picture".to_variant())]),
+                rule(&[
+                    ("title", "Picture".to_variant()),
+                    ("titlebar", false.to_variant()),
+                ]),
             ],
         );
         let read = read_window_rules(&rules);
@@ -139,6 +146,7 @@ mod tests {
             }
         );
         assert_eq!(read[1].title, "Picture");
+        assert_eq!(read[1].titlebar, Some(false));
         assert!(read_window_rules(&"rules".to_variant()).is_empty());
     }
 

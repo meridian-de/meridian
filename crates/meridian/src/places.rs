@@ -126,7 +126,7 @@ impl State {
         };
         let (frame, size) = match window.restore.filter(|_| window.filling.is_some()) {
             Some(restore) => {
-                let titlebar = if window.decorated {
+                let titlebar = if window.decorated && !window.titlebar_off {
                     titlebar::HEIGHT
                 } else {
                     0

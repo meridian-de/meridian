@@ -4,11 +4,14 @@
 mod support;
 
 use meridian::{
-    control::{Request, Response},
+    control::{Request, Response, WindowInfo},
     settings::WindowRule,
 };
 
-use support::{BACKGROUND, RED, Session, Solid, assert_color, close_to, frame};
+use support::{
+    BACKGROUND, Decorations, RED, Session, Solid, assert_color, close_to, frame, heard::Heard,
+    solid::Running,
+};
 
 fn ruled(rule: WindowRule) -> Session {
     let session = Session::start();
@@ -83,4 +86,69 @@ fn a_rule_maximizes_and_lets_what_is_behind_show_through() {
         !close_to(pixel, RED) && !close_to(pixel, BACKGROUND) && pixel[0] > pixel[1],
         "half red over the background: {pixel:02x?}"
     );
+}
+
+#[test]
+fn a_rule_puts_a_titlebar_on_or_leaves_the_frame_without_one() {
+    let session = Session::start();
+    session.change_settings(|desktop| {
+        desktop.window_rules = vec![
+            WindowRule {
+                app_id: "bare".to_owned(),
+                titlebar: Some(true),
+                ..WindowRule::default()
+            },
+            WindowRule {
+                app_id: "framed".to_owned(),
+                titlebar: Some(false),
+                ..WindowRule::default()
+            },
+        ];
+    });
+    let (framed_client, framed) = session.open_window(
+        Solid::new("framed", 0x0000FF)
+            .decorations(Decorations::ClientAsked)
+            .size(200, 150)
+            .margin(10)
+            .with_input(),
+    );
+    assert_eq!(framed.height, 150);
+    assert!(shadowed(&session, &framed));
+    let image = session.screenshot();
+    let blue = [0x00, 0x00, 0xFF];
+    let (right, bottom) = (framed.x + framed.width - 2, framed.y + framed.height - 2);
+    for (x, y) in [(framed.x + 1, framed.y + 1), (right, bottom)] {
+        let corner = image.pixel(x, y);
+        assert!(!close_to(corner, blue), "{corner:02x?} at ({x}, {y})");
+    }
+    assert_color(&image, (framed.x + 15, framed.y + 15), blue);
+    assert_eq!(told_framed(&framed_client), Some(true));
+    let (_bare, bare) = session.open_window(
+        Solid::new("bare", 0xFF0000)
+            .decorations(Decorations::Client)
+            .size(200, 150),
+    );
+    assert_eq!(bare.height, 150 + 40);
+}
+
+fn told_framed(client: &Running) -> Option<bool> {
+    client
+        .heard()
+        .heard()
+        .iter()
+        .rev()
+        .find_map(|heard| match heard {
+            Heard::Decorated(framed) => Some(*framed),
+            _ => None,
+        })
+}
+
+fn shadowed(session: &Session, window: &WindowInfo) -> bool {
+    let below = session
+        .screenshot()
+        .pixel(window.x + window.width / 2, window.y + window.height + 3);
+    below
+        .iter()
+        .zip(BACKGROUND)
+        .all(|(&below, background)| u16::from(background) >= u16::from(below) + 12)
 }

@@ -1268,6 +1268,26 @@ impl Client {
     }
 }
 
+impl Dispatch<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
+        event: zxdg_toplevel_decoration_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zxdg_toplevel_decoration_v1::Event::Configure {
+            mode: WEnum::Value(mode),
+        } = event
+        {
+            client.hear(Heard::Decorated(
+                mode == zxdg_toplevel_decoration_v1::Mode::ServerSide,
+            ));
+        }
+    }
+}
+
 impl Dispatch<wl_seat::WlSeat, ()> for Client {
     fn event(
         client: &mut Self,
@@ -1497,7 +1517,6 @@ ignore_events!(
     zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
     zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
-    zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
     xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
     xdg_toplevel_icon_v1::XdgToplevelIconV1,
     meridian_glass_manager_v1::MeridianGlassManagerV1,
