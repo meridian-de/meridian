@@ -24,7 +24,7 @@ datadir := destdir + prefix + "/share"
 userunitdir := destdir + prefix + "/lib/systemd/user"
 sysconfdir := destdir + "/etc"
 release := "target/release"
-programs := "meridian meridianctl mdctl meridian-lock meridian-settings meridian-shell"
+programs := "meridian meridian-lock meridian-settings meridian-shell"
 helpers := "meridian-daemon meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"

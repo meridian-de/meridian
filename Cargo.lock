@@ -1312,6 +1312,7 @@ dependencies = [
  "glam",
  "glib",
  "meridian-displays",
+ "meridian-testing",
  "pangocairo",
  "png",
  "reis",
@@ -1329,6 +1330,7 @@ dependencies = [
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "wayland-scanner",
+ "wayland-server",
  "xcursor",
 ]
 
@@ -1352,13 +1354,10 @@ version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
- "meridian-testing",
- "rustix 1.1.5",
  "wayland-backend",
  "wayland-client",
  "wayland-protocols-wlr",
  "wayland-scanner",
- "wayland-server",
 ]
 
 [[package]]

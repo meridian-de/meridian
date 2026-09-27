@@ -1,6 +1,12 @@
+//! Meridian: the compositor, or with a command, a word with the compositor
+//! of this session.
+
+mod brightness;
+mod msg;
+
 use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use meridian::{
     Config,
     config::{BackendKind, SettingsSource},
@@ -8,9 +14,37 @@ use meridian::{
 use smithay::utils::{Physical, Size};
 use tracing_subscriber::EnvFilter;
 
+const COMMANDS: &str = "\
+Commands, for the compositor of this session:
+  msg [-s SOCKET] ACTION [ARGUMENT...]
+                        ask for anything; meridian msg --help lists it all
+  windows               every window, as JSON
+  workspaces [NUMBER]   how many there are and which is shown, or go to one
+  outputs               every display
+  layers                every layer surface: panels, docks, wallpapers
+  keyboard-layouts [next|prev|NUMBER]
+                        the layouts and the active one, or switch
+  subscribe [EVENT...]  go on printing what happens, a line each: window
+                        events, or only open, close, focus or title
+  displays ARGUMENT...  show the displays and set them up; meridian displays
+                        --help tells how
+  brightness [ARGUMENT...]
+                        the displays' brightness
+  help, -h, --help      this help
+  -v, -V, --version     the version";
+
+const REQUESTS: [&str; 6] = [
+    "windows",
+    "workspaces",
+    "outputs",
+    "layers",
+    "keyboard-layouts",
+    "subscribe",
+];
+
 /// A Wayland compositor.
 #[derive(Debug, Parser)]
-#[command(version)]
+#[command(version, after_help = COMMANDS)]
 struct Cli {
     /// Run a command once the compositor is up.
     #[arg(short, long, value_name = "COMMAND")]
@@ -45,6 +79,29 @@ fn parse_size(text: &str) -> Result<Size<i32, Physical>, String> {
 }
 
 fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match arguments.first().map(String::as_str) {
+        Some("msg") => return msg::run(&arguments[1..]),
+        Some(request) if REQUESTS.contains(&request) || request == "brightness" => {
+            return msg::run(&arguments);
+        }
+        Some("displays") => {
+            return meridian_displays::command::run("meridian displays", &arguments[1..]);
+        }
+        Some("help") => {
+            let _ = Cli::command().print_help();
+            return ExitCode::SUCCESS;
+        }
+        Some("-v") => {
+            println!("meridian {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
+    compositor()
+}
+
+fn compositor() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),

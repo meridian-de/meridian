@@ -47,12 +47,14 @@ features = [
 ]
 
 [dev-dependencies]
+meridian-testing = { path = "../meridian-testing" }
 rustix = { version = "1.1.5", features = ["event"] }
 tempfile = "3.27.0"
 wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
 wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
-wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client", "server"] }
+wayland-server = "0.31.14"
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-//! `meridianctl brightness` against a headless compositor, with stand-ins
+//! `meridian brightness` against a headless compositor, with stand-ins
 //! for meridian-daemon and the shell on a bus of the test's own.
 
 use std::{
@@ -137,14 +137,14 @@ fn stand_ins(address: &str) -> Heard {
     heard
 }
 
-fn meridianctl(control: &Path, address: &str, words: &[&str]) -> (Option<i32>, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_meridianctl"))
-        .arg("-s")
+fn msg(control: &Path, address: &str, words: &[&str]) -> (Option<i32>, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["msg", "-s"])
         .arg(control)
         .args(words)
         .env("DBUS_SESSION_BUS_ADDRESS", address)
         .output()
-        .expect("meridianctl runs");
+        .expect("meridian runs");
     (
         output.status.code(),
         String::from_utf8(output.stdout).unwrap(),
@@ -179,7 +179,7 @@ fn brightness_goes_to_the_display_under_the_pointer_and_shows() {
             .collect()
     };
 
-    let (status, printed) = meridianctl(&control, &address, &["brightness", "up"]);
+    let (status, printed) = msg(&control, &address, &["brightness", "up"]);
     assert_eq!(status, Some(0), "{printed}");
     let set = calls("SetDisplayBrightness");
     assert_eq!(set.len(), 1);
@@ -199,7 +199,7 @@ fn brightness_goes_to_the_display_under_the_pointer_and_shows() {
     assert_eq!(parameters[0].get::<f64>(), Some(level));
     assert!(printed.contains(r#""name":"DP-1""#), "{printed}");
 
-    let (status, _) = meridianctl(&control, &address, &["brightness", "set", "all", "40%"]);
+    let (status, _) = msg(&control, &address, &["brightness", "set", "all", "40%"]);
     assert_eq!(status, Some(0));
     let set = calls("SetDisplayBrightness");
     assert_eq!(
@@ -210,10 +210,10 @@ fn brightness_goes_to_the_display_under_the_pointer_and_shows() {
         [("DP-1".to_owned(), 0.4), ("HEADLESS-1".to_owned(), 0.4)]
     );
 
-    let (status, printed) = meridianctl(&control, &address, &["brightness", "set", "DP-9", "40"]);
+    let (status, printed) = msg(&control, &address, &["brightness", "set", "DP-9", "40"]);
     assert_eq!(status, Some(1));
     assert!(printed.contains("no display DP-9"), "{printed}");
 
-    let (status, _) = meridianctl(&control, &address, &["brightness", "sideways"]);
+    let (status, _) = msg(&control, &address, &["brightness", "sideways"]);
     assert_eq!(status, Some(2));
 }

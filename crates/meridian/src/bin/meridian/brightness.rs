@@ -1,4 +1,4 @@
-//! `meridianctl brightness`: the displays' brightness, set through
+//! `meridian brightness`: the displays' brightness, set through
 //! meridian-daemon on the session bus, shown on the shell's OSD.
 //!
 //! ```text
@@ -23,7 +23,7 @@ const PATH: &str = "/org/meridian/Brightness";
 const INTERFACE: &str = "org.meridian.Brightness";
 const STEP: f64 = 0.05;
 
-pub const USAGE: &str = "Usage: meridianctl brightness [set|up|down] [current|all|DISPLAY] \
+pub const USAGE: &str = "Usage: meridian brightness [set|up|down] [current|all|DISPLAY] \
                          [LEVEL], or brightness osd LEVEL";
 
 /// Why it stopped: a mistake in how it was run, or something that did not

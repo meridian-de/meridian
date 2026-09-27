@@ -1,9 +1,9 @@
-//! mdctl: shows the displays and sets them up, keeping what it sets for the
-//! next time the same displays are plugged in.
+//! The displays command: shows the displays and sets them up, keeping what
+//! it sets for the next time the same displays are plugged in.
 
 use std::process::ExitCode;
 
-use meridian_displays::{
+use crate::{
     arrangement::{self, Head, Setup},
     client::{Error, Outputs},
 };
@@ -86,12 +86,19 @@ struct Request {
     hdr: Option<bool>,
 }
 
-fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().collect();
-    let program = arguments.first().map_or("mdctl", String::as_str);
-    let result = parse(&arguments[1.min(arguments.len())..])
+/// Runs the command with `arguments`, `program` being how it is called
+/// in its usage.
+pub fn run(program: &str, arguments: &[String]) -> ExitCode {
+    if matches!(
+        arguments.first().map(String::as_str),
+        Some("-h" | "--help" | "help")
+    ) {
+        print!("{}", USAGE.replace("{0}", program));
+        return ExitCode::SUCCESS;
+    }
+    let result = parse(arguments)
         .and_then(|command| command.ok_or(Failure::usage("")))
-        .and_then(run);
+        .and_then(execute);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure::Usage(message)) if message.is_empty() => {
@@ -213,7 +220,7 @@ fn parse_requests(arguments: &[String]) -> Result<(Vec<Request>, bool), Failure>
     Ok((requests, dry_run))
 }
 
-fn run(command: Command) -> Result<(), Failure> {
+fn execute(command: Command) -> Result<(), Failure> {
     let mut outputs = Outputs::connect()?;
     match command {
         Command::Show { modes } => show(&mut outputs, modes),

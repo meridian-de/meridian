@@ -1,8 +1,6 @@
-//! Asks the compositor something over its control socket and prints the
-//! answer, a line of JSON; `subscribe` goes on printing what it hears.
-//! `brightness` is asked of meridian-daemon instead.
-
-mod brightness;
+//! `meridian msg`: asks the compositor something over its control socket and
+//! prints the answer, a line of JSON; `subscribe` goes on printing what it
+//! hears. `brightness` is asked of meridian-daemon instead.
 
 use std::{
     env,
@@ -13,12 +11,12 @@ use std::{
     process::ExitCode,
 };
 
-use self::brightness::Failure;
+use crate::brightness::{self, Failure};
 
-const USAGE: &str = "Usage: meridianctl [-s control-socket] request [argument...]
-meridianctl --help lists the requests.";
-const HELP: &str = "\
-Usage: meridianctl [-s control-socket] request [argument...]
+const USAGE: &str = "Usage: meridian msg [-s SOCKET] ACTION [ARGUMENT...]
+meridian msg --help lists the actions.";
+pub const HELP: &str = "\
+Usage: meridian msg [-s SOCKET] ACTION [ARGUMENT...]
 
 Asks the compositor of this session over its control socket, found from
 MERIDIAN_SOCKET or the Wayland display unless given with -s, and prints the
@@ -37,12 +35,18 @@ Windows, by the id `windows` gives:
 
 The desktop:
   outputs                           every display
+  layers                            every layer surface: panels, docks,
+                                    wallpapers
   workspaces [NUMBER]               how many there are, or go to one
+  keyboard-layouts [next|prev|NUMBER]
+                                    the layouts and the active one, or
+                                    switch to another
   overview [on|off|toggle]          show or leave the overview, or say how it is
   screenshot [--output NAME | --window ID] FILE
                                     write the screen, a display or a window
                                     to a PNG
-  subscribe                         go on printing what happens, a line each
+  subscribe [EVENT...]              go on printing what happens, a line each;
+                                    window, or open, close, focus or title
   brightness [set|up|down] [current|all|DISPLAY] [LEVEL]
                                     the displays' brightness, from 0 to 1 or
                                     in percent, 50%
@@ -77,25 +81,26 @@ fn default_socket() -> Option<PathBuf> {
     Some(PathBuf::from(runtime).join(name))
 }
 
-fn main() -> ExitCode {
-    let mut arguments: Vec<String> = env::args().skip(1).collect();
-    let socket = if arguments.len() > 1 && arguments[0] == "-s" {
-        let socket = PathBuf::from(arguments.remove(1));
-        arguments.remove(0);
+/// Asks for what `words` say, after `meridian msg`.
+pub fn run(words: &[String]) -> ExitCode {
+    let mut words = words.to_vec();
+    let socket = if words.len() > 1 && matches!(words[0].as_str(), "-s" | "--socket") {
+        let socket = PathBuf::from(words.remove(1));
+        words.remove(0);
         Some(socket)
     } else {
         default_socket()
     };
     if matches!(
-        arguments.first().map(String::as_str),
+        words.first().map(String::as_str),
         Some("-h" | "--help" | "help")
     ) {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     }
-    if arguments.first().map(String::as_str) == Some("brightness") {
+    if words.first().map(String::as_str) == Some("brightness") {
         let current = socket.as_deref().and_then(pointer_output);
-        return match brightness::run(&arguments[1..], current.as_deref()) {
+        return match brightness::run(&words[1..], current.as_deref()) {
             Ok(answer) => {
                 println!("{answer}");
                 ExitCode::SUCCESS
@@ -110,11 +115,16 @@ fn main() -> ExitCode {
             }
         };
     }
-    let (Some(socket), Some(request)) = (socket, arguments.first()) else {
+    let (Some(socket), Some(request)) = (socket, words.first()) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let streaming = request == "subscribe";
+    // Which events a subscriber prints; all when none are named.
+    let events = if request == "subscribe" {
+        Some(words.split_off(1))
+    } else {
+        None
+    };
     let mut stream = match UnixStream::connect(&socket) {
         Ok(stream) => stream,
         Err(error) => {
@@ -122,7 +132,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if let Err(error) = writeln!(stream, "{}", arguments.join("\x1f")) {
+    if let Err(error) = writeln!(stream, "{}", words.join("\x1f")) {
         eprintln!("cannot ask meridian: {error}");
         return ExitCode::from(2);
     }
@@ -132,17 +142,36 @@ fn main() -> ExitCode {
         let Ok(line) = line else {
             break;
         };
-        if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+        let answer = status.is_none();
+        if (answer || events.as_deref().is_none_or(|events| wanted(&line, events)))
+            && writeln!(out, "{line}").and_then(|()| out.flush()).is_err()
+        {
             break;
         }
-        if status.is_none() {
-            status = Some(u8::from(!line.starts_with(r#"{"ok":true"#)));
-            if !streaming {
+        if answer {
+            let went = serde_json::from_str::<serde_json::Value>(&line)
+                .is_ok_and(|answer| answer["ok"] == true);
+            status = Some(u8::from(!went));
+            if events.is_none() {
                 break;
             }
         }
     }
     ExitCode::from(status.unwrap_or(2))
+}
+
+fn wanted(line: &str, events: &[String]) -> bool {
+    if events.is_empty() {
+        return true;
+    }
+    let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+        return false;
+    };
+    ["event", "change"].into_iter().any(|field| {
+        event[field]
+            .as_str()
+            .is_some_and(|name| events.iter().any(|wanted| wanted == name))
+    })
 }
 
 fn pointer_output(socket: &Path) -> Option<String> {
@@ -157,4 +186,21 @@ fn pointer_output(socket: &Path) -> Option<String> {
         .find(|output| output["pointer"] == true)
         .and_then(|output| output["name"].as_str())
         .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_are_picked_by_kind_or_change() {
+        let focus = r#"{"event":"window","change":"focus","window":{}}"#;
+        let events = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        assert!(wanted(focus, &events(&[])));
+        assert!(wanted(focus, &events(&["window"])));
+        assert!(wanted(focus, &events(&["open", "focus"])));
+        assert!(!wanted(focus, &events(&["close"])));
+    }
 }

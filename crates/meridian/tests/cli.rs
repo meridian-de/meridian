@@ -133,13 +133,13 @@ fn the_startup_command_runs_inside_the_session_and_quit_ends_it() {
     assert!(!control.exists(), "the control socket was left behind");
 }
 
-fn meridianctl(control: &Path, words: &[&str]) -> (Option<i32>, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_meridianctl"))
-        .arg("-s")
+fn msg(control: &Path, words: &[&str]) -> (Option<i32>, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["msg", "-s"])
         .arg(control)
         .args(words)
         .output()
-        .expect("meridianctl runs");
+        .expect("meridian runs");
     (
         output.status.code(),
         String::from_utf8(output.stdout).unwrap(),
@@ -147,7 +147,7 @@ fn meridianctl(control: &Path, words: &[&str]) -> (Option<i32>, String) {
 }
 
 #[test]
-fn meridianctl_prints_the_answer_and_says_how_it_went() {
+fn msg_prints_the_answer_and_says_how_it_went() {
     let directory = tempfile::tempdir().unwrap();
     let control = directory.path().join("control.sock");
     let _meridian = Running(
@@ -163,19 +163,31 @@ fn meridianctl_prints_the_answer_and_says_how_it_went() {
     );
     wait_for(&control);
 
-    let (status, printed) = meridianctl(&control, &["outputs"]);
+    let (status, printed) = msg(&control, &["outputs"]);
     assert_eq!(status, Some(0));
     let answer: serde_json::Value = serde_json::from_str(printed.trim()).unwrap();
     assert_eq!(answer["outputs"][0]["width"], 640);
 
-    let (status, printed) = meridianctl(&control, &["focus"]);
+    // The shorter way, to the session's compositor.
+    let layers = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .arg("layers")
+        .env("MERIDIAN_SOCKET", &control)
+        .output()
+        .expect("meridian runs");
+    assert!(layers.status.success(), "{layers:?}");
+    assert!(
+        String::from_utf8_lossy(&layers.stdout).contains(r#""layers":[]"#),
+        "{layers:?}"
+    );
+
+    let (status, printed) = msg(&control, &["focus"]);
     assert_eq!(status, Some(1));
     assert!(printed.contains("focus needs a window id"), "{printed}");
 
-    let (status, _) = meridianctl(&directory.path().join("nothing.sock"), &["outputs"]);
+    let (status, _) = msg(&directory.path().join("nothing.sock"), &["outputs"]);
     assert_eq!(status, Some(2));
 
-    let (status, printed) = meridianctl(&control, &["--help"]);
+    let (status, printed) = msg(&control, &["--help"]);
     assert_eq!(status, Some(0));
     for request in [
         "windows",
@@ -191,16 +203,16 @@ fn meridianctl_prints_the_answer_and_says_how_it_went() {
     }
 
     let mut subscribed = Running(
-        Command::new(env!("CARGO_BIN_EXE_meridianctl"))
-            .arg("-s")
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(["msg", "-s"])
             .arg(&control)
             .arg("subscribe")
             .stdout(Stdio::piped())
             .spawn()
-            .expect("meridianctl runs"),
+            .expect("meridian runs"),
     );
     let mut lines = BufReader::new(subscribed.0.stdout.take().unwrap()).lines();
-    assert!(lines.next().unwrap().unwrap().starts_with(r#"{"ok":true"#));
+    assert_eq!(lines.next().unwrap().unwrap(), r#"{"ok":true}"#);
     let socket = std::fs::read_dir(directory.path())
         .unwrap()
         .filter_map(Result::ok)
@@ -251,4 +263,35 @@ fn a_screenshot_being_written_holds_nothing_up() {
         answered < written,
         "the outputs were told only once the screenshot was written"
     );
+}
+
+#[test]
+fn the_commands_are_told_and_the_version_given() {
+    let run = |argument: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .arg(argument)
+            .output()
+            .expect("meridian runs");
+        assert!(output.status.success(), "{argument}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    for asked in ["--help", "-h", "help"] {
+        let told = run(asked);
+        for command in [
+            "--headless",
+            "msg [-s SOCKET]",
+            "keyboard-layouts",
+            "subscribe [EVENT...]",
+            "displays",
+            "brightness",
+        ] {
+            assert!(told.contains(command), "{command} missing from:\n{told}");
+        }
+    }
+    for asked in ["-v", "-V", "--version"] {
+        assert_eq!(
+            run(asked).trim(),
+            format!("meridian {}", env!("CARGO_PKG_VERSION"))
+        );
+    }
 }
