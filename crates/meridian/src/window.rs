@@ -65,6 +65,8 @@ pub struct Window {
     pub sticky: bool,
     /// How much of what is behind shows through, from a window rule.
     pub opacity: f32,
+    /// A browser's video, kept in a corner.
+    pub picture_in_picture: bool,
     pub activated: bool,
     /// The client asked for server-side decorations, which is what it gets
     /// then, whatever mode it asks for later.
@@ -134,6 +136,7 @@ impl Window {
             above: false,
             sticky: false,
             opacity: 1.0,
+            picture_in_picture: false,
             activated: false,
             decorated: false,
             placed: false,

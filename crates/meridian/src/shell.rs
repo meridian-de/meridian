@@ -238,6 +238,7 @@ impl State {
         }
         if opening && parent.is_none() {
             self.apply_window_rule(id);
+            self.keep_picture_in_picture(id);
         }
         if opening && let Some(rest) = self.shell.window(id).map(Window::rest_pose) {
             let motion = self.shell.motion(Kind::Open, rest.shrunk(), None);

@@ -542,13 +542,12 @@ impl State {
     }
 
     fn hold_against_edges(&mut self, id: WindowId, point: Point<f64, Logical>) {
-        let snap = self
-            .shell
-            .desktop
-            .behaviour
-            .edge_tiling
-            .then(|| self.snap_at(point))
-            .flatten();
+        let tiles = self.shell.desktop.behaviour.edge_tiling
+            && self
+                .shell
+                .window(id)
+                .is_some_and(|window| !window.picture_in_picture);
+        let snap = tiles.then(|| self.snap_at(point)).flatten();
         let Some((output, snap)) = snap else {
             self.shell.snapping = None;
             return;
@@ -588,6 +587,9 @@ impl State {
     }
 
     pub(crate) fn drop_window(&mut self, id: WindowId) {
+        if self.corner_picture_in_picture(id) {
+            return;
+        }
         let Some(snapping) = self
             .shell
             .snapping

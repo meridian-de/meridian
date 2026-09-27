@@ -23,6 +23,7 @@ mod lock;
 mod outputs;
 mod overview;
 mod performance;
+mod picture_in_picture;
 mod pointer;
 mod protocols;
 mod render;
