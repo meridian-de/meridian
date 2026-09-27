@@ -184,3 +184,13 @@ button.tray-item:active {
 .panel-bar .tray > menubutton > button {
     padding: 2px 6px;
 }
+.panel-privacy {
+    margin: 5px 4px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    background-color: var(--warning-bg-color);
+    color: var(--warning-fg-color);
+}
+.panel-privacy image {
+    -gtk-icon-size: 14px;
+}

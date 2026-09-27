@@ -830,3 +830,65 @@ fn the_keyboard_layout_follows_a_switch_made_elsewhere() {
         !now.is_empty() && now != english
     });
 }
+
+const PRIVACY_PATH: &str = "/org/meridian/Privacy";
+const PRIVACY_XML: &str = r#"<node><interface name="org.meridian.Privacy">
+  <property name="Recording" type="as" access="read"/>
+  <property name="Filming" type="b" access="read"/>
+  <property name="SharingScreen" type="b" access="read"/>
+</interface></node>"#;
+
+fn privacy(panel: &Panel) -> Service {
+    Service::builder("org.meridian.Daemon")
+        .properties(
+            PRIVACY_PATH,
+            PRIVACY_XML,
+            &[
+                ("Recording", Vec::<String>::new().to_variant()),
+                ("Filming", false.to_variant()),
+                ("SharingScreen", false.to_variant()),
+            ],
+        )
+        .start(panel.session.session_bus().address())
+}
+
+fn warning_columns(panel: &Panel) -> Vec<i32> {
+    let image = panel.screenshot();
+    let middle = i32::try_from(image.width).expect("a width") / 2;
+    (middle..middle + 160)
+        .filter(|&x| {
+            let [r, g, b] = image.pixel(x, 16);
+            r > 0xB0 && g > 0x70 && g < r && b < 0x40
+        })
+        .collect()
+}
+
+#[test]
+fn an_app_recording_sound_shows_beside_the_clock_until_it_stops() {
+    let panel = Panel::start();
+    let daemon = privacy(&panel);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(warning_columns(&panel).is_empty());
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", vec!["Recorder"].to_variant());
+    wait_until("the microphone beside the clock", || {
+        !warning_columns(&panel).is_empty()
+    });
+    let microphone = warning_columns(&panel).len();
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("SharingScreen", true.to_variant());
+    wait_until("the screen shared beside it", || {
+        warning_columns(&panel).len() > microphone
+    });
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", Vec::<String>::new().to_variant());
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("SharingScreen", false.to_variant());
+    wait_until("nothing beside the clock", || {
+        warning_columns(&panel).is_empty()
+    });
+}

@@ -10,7 +10,7 @@
 
 pub(crate) mod alerts;
 mod bluetooth;
-mod bus;
+pub(crate) mod bus;
 mod media;
 mod network;
 mod notifications;
