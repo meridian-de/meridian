@@ -1,5 +1,5 @@
-//! How windows answer the pointer, which meridian reads, and where the
-//! shell saves screenshots.
+//! How windows answer the pointer and what the overview shows, which
+//! meridian reads, and where the shell saves screenshots.
 
 use adw::prelude::*;
 
@@ -15,6 +15,8 @@ pub fn page() -> gtk::Widget {
                 ("resize-with-right-button", "resize_with_right_button"),
                 ("edge-tiling", "edge_tiling"),
                 ("hot-corner", "hot_corner"),
+                ("overview-hides-top-bar", "overview_hides_top_bar"),
+                ("overview-hides-dock", "overview_hides_dock"),
             ] {
                 behaviour
                     .bind(key, &object::<adw::SwitchRow>(&builder, row), "active")

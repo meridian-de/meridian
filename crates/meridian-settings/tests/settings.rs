@@ -914,8 +914,22 @@ mod behaviour {
     }
 
     #[test]
+    fn the_top_bar_hidden_in_the_overview() {
+        let settings = settings();
+        settings.click(SWITCH_X, 365);
+        settings.wait_value(BEHAVIOUR, "overview-hides-top-bar", "true");
+    }
+
+    #[test]
+    fn the_dock_hidden_in_the_overview() {
+        let settings = settings();
+        settings.click(SWITCH_X, 420);
+        settings.wait_value(BEHAVIOUR, "overview-hides-dock", "true");
+    }
+
+    #[test]
     fn screenshots_back_in_the_pictures() {
-        const RESET_FOLDER: (i32, i32) = (846, 428);
+        const RESET_FOLDER: (i32, i32) = (846, 538);
         let settings = settings();
         settings.set(BEHAVIOUR, "screenshot-folder", "'/tmp/shots'");
         settings.session.compositor().settle();
