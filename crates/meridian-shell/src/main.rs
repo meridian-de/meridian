@@ -15,6 +15,7 @@ mod screenshot;
 mod session;
 mod slide;
 mod wayland;
+mod window_menu;
 
 use gtk::gdk;
 use std::rc::Rc;
@@ -22,7 +23,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::{
-    apps::Apps, docks::Docks, glass::Glass, panel::Panel, screenshot::Screenshots, wayland::Wayland,
+    apps::Apps, docks::Docks, glass::Glass, panel::Panel, screenshot::Screenshots,
+    wayland::Wayland, window_menu::WindowMenu,
 };
 
 const LOG_DOMAIN: &str = "meridian-shell";
@@ -58,6 +60,7 @@ fn follow_style() -> Option<gio::Settings> {
 struct Started {
     _docks: Rc<Docks>,
     _panel: Rc<Panel>,
+    _window_menu: Rc<WindowMenu>,
 }
 
 fn main() -> glib::ExitCode {
@@ -94,6 +97,7 @@ fn main() -> glib::ExitCode {
         started.replace(Some(Started {
             _docks: Docks::new(&shell, application),
             _panel: Panel::new(&shell, application),
+            _window_menu: WindowMenu::new(&shell, application),
         }));
     });
     application.run()

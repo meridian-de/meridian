@@ -25,15 +25,22 @@ pub enum Opens {
 
 /// Makes `popover`, with its child in it, one of the shell's menus: its
 /// child on a card. The card is returned, for more style classes.
-pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<Slide> {
+pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<gtk::Widget> {
     popover.add_css_class("card-menu");
     popover.set_has_arrow(false);
     let child = popover.child()?;
-    popover.set_child(None::<&gtk::Widget>);
-    let card = Slide::new(&child);
+    // A menu of a model finds its pages through its own child, which is
+    // then the card, and the whole menu slides.
+    let card = if popover.is::<gtk::PopoverMenu>() {
+        child
+    } else {
+        popover.set_child(None::<&gtk::Widget>);
+        let card = Slide::new(&child);
+        popover.set_child(Some(&card));
+        card.upcast()
+    };
     card.add_css_class("shell-menu-card");
     card.set_overflow(gtk::Overflow::Hidden);
-    popover.set_child(Some(&card));
     shell.glass.make(&card, Corners::Radius(RADIUS), 4);
     let shift = match opens {
         Opens::Upward => SHIFT,
@@ -45,8 +52,14 @@ pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<
     let target = adw::CallbackAnimationTarget::new(glib::clone!(
         #[weak]
         card,
+        #[weak]
+        popover,
         move |shown| {
-            card.set_offset(0.0, shift * (1.0 - shown));
+            let offset = shift * (1.0 - shown);
+            match card.downcast_ref::<Slide>() {
+                Some(slide) => slide.set_offset(0.0, offset),
+                None => popover.set_offset(0, offset.round() as i32),
+            }
             card.set_opacity(shown);
         }
     ));
