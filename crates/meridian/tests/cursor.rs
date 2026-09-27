@@ -140,3 +140,31 @@ fn the_border_of_a_window_shows_it_resizes_there() {
     session.settle();
     assert_eq!(cursor_at(&session, away), arrow);
 }
+
+fn covered(image: &Image, (x, y): (i32, i32), reach: i32) -> usize {
+    (-reach..reach)
+        .flat_map(|dy| (-reach..reach).map(move |dx| (x + dx, y + dy)))
+        .filter(|&(x, y)| !close_to(image.pixel(x, y), BACKGROUND))
+        .count()
+}
+
+#[test]
+fn the_cursor_follows_the_theme_and_size_set() {
+    let session = Session::start();
+    let at = (300, 200);
+    point_at(&session, at);
+    session.settle();
+    let shown = || copy(&session, true);
+    let usual = covered(&shown(), at, 64);
+    session.change_settings(|desktop| desktop.look.cursor_size = 48);
+    wait_until(
+        || covered(&shown(), at, 64) > usual * 3,
+        "a cursor twice as large",
+    );
+    let large = drawn(&shown(), at, BACKGROUND);
+    session.change_settings(|desktop| desktop.look.cursor_theme = "none such".to_owned());
+    wait_until(
+        || drawn(&shown(), at, BACKGROUND) != large,
+        "the arrow of no theme",
+    );
+}

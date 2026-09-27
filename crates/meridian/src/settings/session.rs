@@ -154,7 +154,13 @@ impl Store {
             wm: open(WM, &["button-layout", "titlebar-font"]),
             interface: open(
                 INTERFACE,
-                &["color-scheme", "enable-animations", "icon-theme"],
+                &[
+                    "color-scheme",
+                    "enable-animations",
+                    "icon-theme",
+                    "cursor-theme",
+                    "cursor-size",
+                ],
             ),
             background: open(
                 BACKGROUND,
@@ -244,6 +250,8 @@ impl Store {
         if let Some(interface) = &self.interface {
             look.dark = interface.string("color-scheme") == "prefer-dark";
             look.icon_theme = interface.string("icon-theme").into();
+            look.cursor_theme = interface.string("cursor-theme").into();
+            look.cursor_size = u32::try_from(interface.int("cursor-size")).unwrap_or_default();
             // Older sessions have no accent color to pick.
             if interface
                 .settings_schema()

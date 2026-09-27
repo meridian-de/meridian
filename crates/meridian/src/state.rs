@@ -240,9 +240,12 @@ impl Shell {
     pub fn new(desktop: Desktop) -> Self {
         let mut workspaces = Workspaces::default();
         workspaces.tidy(desktop.workspaces, |_| false);
+        let mut cursor = Cursor::default();
+        cursor.set_theme(&desktop.look.cursor_theme, desktop.look.cursor_size);
         Self {
             desktop,
             workspaces,
+            cursor,
             ..Self::default()
         }
     }
@@ -488,6 +491,10 @@ impl State {
     pub fn apply_desktop(&mut self, desktop: Desktop) {
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);
         self.load_wallpaper();
+        let look = &self.shell.desktop.look;
+        self.shell
+            .cursor
+            .set_theme(&look.cursor_theme, look.cursor_size);
         if previous.layouts != self.shell.desktop.layouts {
             self.restore_layout();
         }

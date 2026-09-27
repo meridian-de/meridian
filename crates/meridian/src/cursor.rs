@@ -21,6 +21,7 @@ pub struct Cursor {
     pub status: CursorImageStatus,
     held: Option<CursorIcon>,
     theme: xcursor::CursorTheme,
+    theme_name: String,
     size: u32,
     scale: i32,
     shapes: HashMap<CursorIcon, Shape>,
@@ -40,19 +41,35 @@ pub struct Frame {
     delay: Duration,
 }
 
+fn theme_name(name: &str) -> String {
+    Some(name)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .or_else(|| std::env::var("XCURSOR_THEME").ok())
+        .unwrap_or_else(|| "default".to_owned())
+}
+
+fn theme_size(size: u32) -> u32 {
+    Some(size)
+        .filter(|&size| size > 0)
+        .or_else(|| {
+            std::env::var("XCURSOR_SIZE")
+                .ok()
+                .and_then(|size| size.parse().ok())
+                .filter(|&size| size > 0)
+        })
+        .unwrap_or(SIZE)
+}
+
 impl Default for Cursor {
     fn default() -> Self {
-        let name = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".to_owned());
-        let size = std::env::var("XCURSOR_SIZE")
-            .ok()
-            .and_then(|size| size.parse().ok())
-            .filter(|&size| size > 0)
-            .unwrap_or(SIZE);
+        let name = theme_name("");
         let mut cursor = Self {
             status: CursorImageStatus::default_named(),
             held: None,
             theme: xcursor::CursorTheme::load(&name),
-            size,
+            theme_name: name,
+            size: theme_size(0),
             scale: 1,
             shapes: HashMap::new(),
             started: Instant::now(),
@@ -91,11 +108,27 @@ impl Cursor {
         let scale = (scale.ceil() as i32).max(1);
         if scale != self.scale {
             self.scale = scale;
-            let icons: Vec<CursorIcon> = self.shapes.keys().copied().collect();
-            self.shapes.clear();
-            for icon in icons {
-                self.load(icon);
-            }
+            self.reload();
+        }
+    }
+
+    /// Takes the shapes from another theme, or at another size; an empty
+    /// name and 0 are the environment's.
+    pub fn set_theme(&mut self, name: &str, size: u32) {
+        let (name, size) = (theme_name(name), theme_size(size));
+        if name != self.theme_name || size != self.size {
+            self.theme = xcursor::CursorTheme::load(&name);
+            self.theme_name = name;
+            self.size = size;
+            self.reload();
+        }
+    }
+
+    fn reload(&mut self) {
+        let icons: Vec<CursorIcon> = self.shapes.keys().copied().collect();
+        self.shapes.clear();
+        for icon in icons {
+            self.load(icon);
         }
     }
 

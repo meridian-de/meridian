@@ -82,6 +82,10 @@ pub struct Look {
     pub icon_theme: String,
     /// What the desktop picks things out in, as 0..1 RGBA.
     pub accent: [f32; 4],
+    /// The pointer's theme, and its size in logical pixels; empty and 0
+    /// for those the environment names.
+    pub cursor_theme: String,
+    pub cursor_size: u32,
 }
 
 impl Default for Look {
@@ -93,6 +97,8 @@ impl Default for Look {
             title_font: "Adwaita Sans Bold 11".to_owned(),
             icon_theme: "Adwaita".to_owned(),
             accent: accent_color("blue"),
+            cursor_theme: String::new(),
+            cursor_size: 0,
         }
     }
 }
