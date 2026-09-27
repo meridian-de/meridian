@@ -61,7 +61,7 @@ use crate::{
     tiling::Snapping,
     wallpaper::Picture,
     window::{CORNER_RADIUS, Window, WindowId},
-    workspaces::WorkspaceId,
+    workspaces::{Row, WorkspaceId},
 };
 
 const DIM: f32 = 0.3;
@@ -218,7 +218,7 @@ pub fn output_elements(
     order.sort_by_key(|(window, _)| (!above(window.id), !window.minimized));
     for (window, blocked) in order {
         let spread = overview.and_then(|overview| overview.pose(window.id, now, window.pose(now)));
-        let offset = workspaces.window_offset(window, now, f64::from(bounds.size.w));
+        let offset = workspaces.window_offset(window, output, now);
         if let Some(pose) = spread {
             painter.window(window, pose, blocked);
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {
@@ -233,7 +233,7 @@ pub fn output_elements(
     }
     if let Some(overview) = overview {
         let ringed = [
-            Some(workspaces.active()),
+            workspaces.row(&output.name()).map(Row::active),
             overview.drop_target(shell.pointer),
         ];
         painter.overview_backdrop(output, overview, selected, &ringed);

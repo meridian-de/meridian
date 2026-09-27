@@ -133,9 +133,19 @@ impl Compositor {
         }
     }
 
-    /// Shows the workspace of `number`, counted from 1.
+    /// Shows the workspace of `number`, counted from 1, on the display the
+    /// pointer is on.
     pub fn show_workspace(&self, number: usize) {
         self.request(Request::Workspaces(Some(number)));
+    }
+
+    /// Takes a window to the workspace of `number` on its display, counted
+    /// from 1.
+    pub fn move_to_workspace(&self, window: WindowId, number: usize) {
+        self.request(Request::MoveToWorkspace {
+            window,
+            workspace: number,
+        });
     }
 
     /// Whether the overview is open.

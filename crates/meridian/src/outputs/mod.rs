@@ -13,7 +13,7 @@ use smithay::{
         calloop::timer::{TimeoutAction, Timer},
         wayland_server::{backend::GlobalId, protocol::wl_output},
     },
-    utils::{Logical, Physical, Point, Size, Transform},
+    utils::{Logical, Physical, Point, Rectangle, Size, Transform},
 };
 use tracing::info;
 
@@ -280,6 +280,7 @@ impl State {
     fn enable(&mut self, output: &Output) {
         if !self.shell.outputs.contains(output) {
             self.shell.outputs.push(output.clone());
+            self.workspaces_attach(output);
         }
         let display = self.display.clone();
         if let Some(head) = self.heads.iter_mut().find(|head| head.output == *output)
@@ -290,7 +291,11 @@ impl State {
     }
 
     fn disable(&mut self, output: &Output) {
+        let was_in = self.enabled(output);
         self.shell.outputs.retain(|other| other != output);
+        if was_in {
+            self.workspaces_detach(output);
+        }
         self.shell.unlit.retain(|other| other != output);
         self.power_gone(output);
         self.unplace_layers(output);
@@ -336,17 +341,10 @@ impl State {
             };
             let area = output_area(&target);
             if let Some(from) = from {
-                let moved = |loc: Point<i32, Logical>, size: Size<i32, Logical>| {
-                    let offset = loc - from.loc;
-                    Point::from((
-                        area.loc.x + offset.x.clamp(0, (area.size.w - size.w).max(0)),
-                        area.loc.y + offset.y.clamp(0, (area.size.h - size.h).max(0)),
-                    ))
-                };
                 if let Some(window) = self.shell.window_mut(*id) {
-                    window.location = moved(frame.loc, frame.size);
+                    window.location = carried(frame.loc, frame.size, from, area);
                     if let Some(restore) = &mut window.restore {
-                        restore.loc = moved(restore.loc, restore.size);
+                        restore.loc = carried(restore.loc, restore.size, from, area);
                     }
                 }
             } else if self.output_at(center(frame)).is_none()
@@ -371,6 +369,19 @@ impl State {
             self.layers_changed(&output);
         }
     }
+}
+
+pub(crate) fn carried(
+    loc: Point<i32, Logical>,
+    size: Size<i32, Logical>,
+    from: Rectangle<i32, Logical>,
+    to: Rectangle<i32, Logical>,
+) -> Point<i32, Logical> {
+    let offset = loc - from.loc;
+    Point::from((
+        to.loc.x + offset.x.clamp(0, (to.size.w - size.w).max(0)),
+        to.loc.y + offset.y.clamp(0, (to.size.h - size.h).max(0)),
+    ))
 }
 
 fn identity(output: &Output) -> Identity {

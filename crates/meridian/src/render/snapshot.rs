@@ -259,7 +259,7 @@ where
         elements: Vec::new(),
     };
     for (window, blocked) in shell.windows.iter_mut().zip(blocked).rev() {
-        if window.on_workspace(workspace)
+        if shell.workspaces.holds(window, workspace)
             && window.shown()
             && window.frame().overlaps(area)
             && !hidden.contains(&window.id)

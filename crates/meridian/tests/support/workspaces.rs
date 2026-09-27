@@ -34,6 +34,7 @@ struct Told {
     workspaces: Vec<(ExtWorkspaceHandleV1, Workspace)>,
     grouped: Vec<ExtWorkspaceHandleV1>,
     outputs: usize,
+    groups: usize,
     done: usize,
 }
 
@@ -70,9 +71,13 @@ impl Pager {
             .collect()
     }
 
-    /// How many outputs the group is on.
+    /// How many outputs the groups are on.
     pub fn outputs(&self) -> usize {
         self.told.outputs
+    }
+
+    pub fn groups(&self) -> usize {
+        self.told.groups
     }
 
     pub fn done(&self) -> usize {
@@ -115,6 +120,7 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for Told {
                     },
                 ));
             }
+            ext_workspace_manager_v1::Event::WorkspaceGroup { .. } => told.groups += 1,
             ext_workspace_manager_v1::Event::Done => told.done += 1,
             _ => {}
         }
@@ -144,6 +150,7 @@ impl Dispatch<ExtWorkspaceGroupHandleV1, ()> for Told {
             }
             ext_workspace_group_handle_v1::Event::OutputEnter { .. } => told.outputs += 1,
             ext_workspace_group_handle_v1::Event::OutputLeave { .. } => told.outputs -= 1,
+            ext_workspace_group_handle_v1::Event::Removed => told.groups -= 1,
             _ => {}
         }
     }

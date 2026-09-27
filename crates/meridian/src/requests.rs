@@ -26,6 +26,7 @@ use crate::{
     shell::output_area,
     state::State,
     window::{Window, WindowId, center},
+    workspaces::Row,
 };
 
 /// How long clients have to stop committing before a wait for idle answers.
@@ -88,6 +89,7 @@ impl State {
             }
             Request::Move { window, x, y } => {
                 self.move_to(window, (x, y).into());
+                self.follow_display(window);
                 Response::Done
             }
             Request::Resize {
@@ -324,14 +326,8 @@ impl State {
         }
     }
 
-    fn workspace_index(&self, number: usize) -> Option<usize> {
-        number
-            .checked_sub(1)
-            .filter(|&index| index < self.shell.workspaces.count())
-    }
-
     fn move_to_workspace_request(&mut self, window: WindowId, number: usize) -> Response {
-        let Some(index) = self.workspace_index(number) else {
+        let Some(index) = workspace_index(self.row_of_window(window), number) else {
             return Response::error(format!("no workspace {number}"));
         };
         self.move_to_workspace(window, index);
@@ -340,14 +336,15 @@ impl State {
 
     fn workspaces_request(&mut self, number: Option<usize>) -> Response {
         if let Some(number) = number {
-            let Some(index) = self.workspace_index(number) else {
+            let Some(index) = workspace_index(self.current_row(), number) else {
                 return Response::error(format!("no workspace {number}"));
             };
             self.switch_workspace(index);
         }
+        let row = self.current_row();
         Response::Workspaces {
-            count: self.shell.workspaces.count(),
-            active: self.shell.workspaces.active_index() + 1,
+            count: row.map_or(1, Row::count),
+            active: row.map_or(0, Row::active_index) + 1,
         }
     }
 
@@ -553,6 +550,13 @@ impl State {
 
 /// A window is only handed to a waiter once it has a size, so a screenshot
 /// taken right after the wait sees it drawn.
+/// The index in `row` of the workspace of a number counted from 1.
+fn workspace_index(row: Option<&Row>, number: usize) -> Option<usize> {
+    number
+        .checked_sub(1)
+        .filter(|&index| index < row.map_or(0, Row::count))
+}
+
 fn ready(window: &Window, pattern: &str) -> bool {
     window.mapped
         && window.frame().size.w > 0

@@ -295,7 +295,7 @@ impl Shell {
     pub fn animating(&self) -> bool {
         !self.closing.is_empty()
             || !self.closing_menus.is_empty()
-            || self.workspaces.leaving.is_some()
+            || self.workspaces.sliding()
             || self
                 .overview
                 .as_ref()
@@ -342,9 +342,9 @@ impl Shell {
     }
 
     /// Whether a window is on screen and takes input: shown, on the
-    /// workspace shown.
+    /// workspace its display shows.
     pub fn shows(&self, window: &Window) -> bool {
-        window.shown() && window.on_workspace(self.workspaces.active())
+        window.shown() && self.workspaces.shows(window)
     }
 
     pub fn window(&self, id: WindowId) -> Option<&Window> {
@@ -681,7 +681,7 @@ impl State {
         self.shell
             .performance
             .drawn(started, Instant::now(), !changed.is_empty());
-        if self.shell.workspaces.finish_slide(now) {
+        if self.shell.workspaces.finish_slides(now) {
             self.tidy_workspaces();
         }
         self.captures_changed();

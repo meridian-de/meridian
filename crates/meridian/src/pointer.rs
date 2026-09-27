@@ -297,11 +297,10 @@ impl State {
         if frame.stop.0 || frame.stop.1 {
             self.workspace_scroll = 0.0;
         }
-        let workspaces = &self.shell.workspaces;
-        let (active, last) = (
-            workspaces.active_index(),
-            workspaces.count().saturating_sub(1),
-        );
+        let Some(row) = self.current_row() else {
+            return;
+        };
+        let (active, last) = (row.active_index(), row.count().saturating_sub(1));
         let index = match steps {
             0.0 => return,
             ..0.0 => active.saturating_sub(1),

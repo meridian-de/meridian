@@ -1,17 +1,21 @@
-//! Workspaces: sets of windows, one shown at a time on every output, and
-//! slid between from left to right.
+//! Workspaces: sets of windows, each display with a row of its own, one of
+//! them shown at a time, slid between from left to right. A window is on
+//! the display its workspace is on, and the rows change apart: showing a
+//! workspace on one display leaves the others as they are.
 
 mod list;
 
 use std::time::Instant;
 
-use smithay::backend::input::InputTime;
+use smithay::{backend::input::InputTime, output::Output};
 
 use crate::{
     animation::Slide,
+    outputs::carried,
     settings::{WorkspaceCount, WorkspaceTarget},
+    shell::output_area,
     state::State,
-    window::{Window, WindowId},
+    window::{Window, WindowId, center},
 };
 
 pub use self::list::WorkspaceList;
@@ -19,28 +23,18 @@ pub use self::list::WorkspaceList;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WorkspaceId(u64);
 
+/// The workspaces of one display.
 #[derive(Debug)]
-pub struct Workspaces {
+pub struct Row {
+    /// The name of the output, or of the one it was on last while no
+    /// display is on.
+    pub output: String,
     order: Vec<WorkspaceId>,
     active: WorkspaceId,
-    next: u64,
-    /// The workspace sliding out while the active one slides in.
-    pub leaving: Option<(WorkspaceId, Slide)>,
+    leaving: Option<(WorkspaceId, Slide)>,
 }
 
-impl Default for Workspaces {
-    fn default() -> Self {
-        let first = WorkspaceId(0);
-        Self {
-            order: vec![first],
-            active: first,
-            next: 1,
-            leaving: None,
-        }
-    }
-}
-
-impl Workspaces {
+impl Row {
     pub fn active(&self) -> WorkspaceId {
         self.active
     }
@@ -61,9 +55,7 @@ impl Workspaces {
         &self.order
     }
 
-    /// Where a workspace is drawn across the layout at `now`: in place
-    /// when active, and on its way while one slides out; none when hidden.
-    pub fn offset(&self, id: WorkspaceId, now: Instant, width: f64) -> Option<f64> {
+    fn offset(&self, id: WorkspaceId, now: Instant, width: f64) -> Option<f64> {
         let slide = self
             .leaving
             .map(|(leaving, slide)| (leaving, slide.offsets(now, width)));
@@ -75,21 +67,6 @@ impl Workspaces {
         }
     }
 
-    /// Where a window is drawn across the layout at `now`: as its
-    /// workspace is, or in place on every one when it is sticky.
-    pub fn window_offset(&self, window: &Window, now: Instant, width: f64) -> Option<f64> {
-        if window.sticky {
-            Some(0.0)
-        } else {
-            self.offset(window.workspace, now, width)
-        }
-    }
-
-    /// Lets go of a slide that has played; whether one did.
-    pub fn finish_slide(&mut self, now: Instant) -> bool {
-        self.leaving.take_if(|(_, slide)| slide.done(now)).is_some()
-    }
-
     fn activate(&mut self, index: usize, slide: Option<Slide>) {
         let Some(&id) = self.order.get(index) else {
             return;
@@ -98,16 +75,9 @@ impl Workspaces {
         self.leaving = slide.map(|slide| (left, slide));
     }
 
-    fn add(&mut self) {
-        self.order.push(WorkspaceId(self.next));
-        self.next += 1;
-    }
-
-    /// Adds workspaces at the end until there are `count`.
-    pub fn grow_to(&mut self, count: usize) {
-        while self.order.len() < count {
-            self.add();
-        }
+    fn add(&mut self, next: &mut u64) {
+        self.order.push(WorkspaceId(*next));
+        *next += 1;
     }
 
     fn remove(&mut self, index: usize, into: WorkspaceId) -> (WorkspaceId, WorkspaceId) {
@@ -119,18 +89,17 @@ impl Workspaces {
         (gone, into)
     }
 
-    /// Adds and takes away workspaces as `count` has it, given which have
-    /// windows; each taken away, with the workspace its windows go to.
-    pub fn tidy(
+    fn tidy(
         &mut self,
+        next: &mut u64,
         count: WorkspaceCount,
-        occupied: impl Fn(WorkspaceId) -> bool,
+        occupied: &impl Fn(WorkspaceId) -> bool,
     ) -> Vec<(WorkspaceId, WorkspaceId)> {
         let mut removed = Vec::new();
         if let WorkspaceCount::Fixed(wanted) = count {
             let wanted = wanted.max(1);
             while self.order.len() < wanted {
-                self.add();
+                self.add(next);
             }
             while self.order.len() > wanted {
                 let last = self.order.len() - 1;
@@ -138,9 +107,9 @@ impl Workspaces {
             }
             return removed;
         }
-        let kept = |workspaces: &Self, index: usize| {
-            let id = workspaces.order[index];
-            id == workspaces.active || workspaces.leaving.is_some_and(|(leaving, _)| leaving == id)
+        let kept = |row: &Self, index: usize| {
+            let id = row.order[index];
+            id == row.active || row.leaving.is_some_and(|(leaving, _)| leaving == id)
         };
         // Empty ones before the last go once they are left.
         for index in (0..self.order.len() - 1).rev() {
@@ -149,7 +118,7 @@ impl Workspaces {
             }
         }
         if occupied(self.order[self.order.len() - 1]) {
-            self.add();
+            self.add(next);
         }
         // Only one empty one after the last with windows, unless it is shown.
         while self.order.len() > 1 {
@@ -163,7 +132,215 @@ impl Workspaces {
     }
 }
 
+#[derive(Debug)]
+pub struct Workspaces {
+    rows: Vec<Row>,
+    next: u64,
+}
+
+impl Default for Workspaces {
+    /// One row, for the first display to come, so that windows have a
+    /// workspace before there is one.
+    fn default() -> Self {
+        let first = WorkspaceId(0);
+        Self {
+            rows: vec![Row {
+                output: String::new(),
+                order: vec![first],
+                active: first,
+                leaving: None,
+            }],
+            next: 1,
+        }
+    }
+}
+
+impl Workspaces {
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// The row of the display named `output`.
+    pub fn row(&self, output: &str) -> Option<&Row> {
+        self.rows.iter().find(|row| row.output == output)
+    }
+
+    /// The row a workspace is in.
+    pub fn row_of(&self, id: WorkspaceId) -> Option<&Row> {
+        self.rows.iter().find(|row| row.order.contains(&id))
+    }
+
+    fn row_of_mut(&mut self, id: WorkspaceId) -> Option<&mut Row> {
+        self.rows.iter_mut().find(|row| row.order.contains(&id))
+    }
+
+    /// The name of the display a workspace is on.
+    pub fn output_of(&self, id: WorkspaceId) -> Option<&str> {
+        self.row_of(id).map(|row| row.output.as_str())
+    }
+
+    /// Whether a workspace is the one its display shows.
+    pub fn is_active(&self, id: WorkspaceId) -> bool {
+        self.row_of(id).is_some_and(|row| row.active == id)
+    }
+
+    /// Whether a window is on a workspace: its own, or any on its display
+    /// when it is sticky.
+    pub fn holds(&self, window: &Window, id: WorkspaceId) -> bool {
+        window.workspace == id
+            || (window.sticky
+                && self
+                    .row_of(id)
+                    .is_some_and(|row| row.order.contains(&window.workspace)))
+    }
+
+    /// Whether a window's workspace is shown, or it is sticky.
+    pub fn shows(&self, window: &Window) -> bool {
+        window.sticky || self.is_active(window.workspace)
+    }
+
+    /// Where a window is drawn across `output` at `now`: as its workspace
+    /// is, or in place on every one when it is sticky. A workspace slides
+    /// across its own display only.
+    pub fn window_offset(&self, window: &Window, output: &Output, now: Instant) -> Option<f64> {
+        if window.sticky {
+            return Some(0.0);
+        }
+        let row = self.row_of(window.workspace)?;
+        let width = f64::from(output_area(output).size.w);
+        row.offset(window.workspace, now, width)
+            .filter(|&offset| offset == 0.0 || row.output == output.name())
+    }
+
+    pub fn sliding(&self) -> bool {
+        self.rows.iter().any(|row| row.leaving.is_some())
+    }
+
+    /// Lets go of the slides that have played; whether one did.
+    pub fn finish_slides(&mut self, now: Instant) -> bool {
+        let mut finished = false;
+        for row in &mut self.rows {
+            finished |= row.leaving.take_if(|(_, slide)| slide.done(now)).is_some();
+        }
+        finished
+    }
+
+    fn activate(&mut self, id: WorkspaceId, slide: Option<Slide>) {
+        if let Some(row) = self.row_of_mut(id)
+            && let Some(index) = row.index_of(id)
+        {
+            row.activate(index, slide);
+        }
+    }
+
+    /// Adds workspaces at the end of a display's row until there are
+    /// `count`.
+    pub fn grow_to(&mut self, output: &str, count: usize) {
+        let Self { rows, next } = self;
+        if let Some(row) = rows.iter_mut().find(|row| row.output == output) {
+            while row.order.len() < count {
+                row.add(next);
+            }
+        }
+    }
+
+    /// Keeps every row as `count` has it, given which workspaces have
+    /// windows; each taken away, with the workspace its windows go to.
+    pub fn tidy(
+        &mut self,
+        count: WorkspaceCount,
+        occupied: impl Fn(WorkspaceId) -> bool,
+    ) -> Vec<(WorkspaceId, WorkspaceId)> {
+        let Self { rows, next } = self;
+        rows.iter_mut()
+            .flat_map(|row| row.tidy(next, count, &occupied))
+            .collect()
+    }
+
+    fn attach(&mut self, output: &str, outputs: &[String]) {
+        if self.row(output).is_some() {
+            return;
+        }
+        if let Some(row) = self
+            .rows
+            .iter_mut()
+            .find(|row| !outputs.contains(&row.output))
+        {
+            output.clone_into(&mut row.output);
+            return;
+        }
+        let id = WorkspaceId(self.next);
+        self.next += 1;
+        self.rows.push(Row {
+            output: output.to_owned(),
+            order: vec![id],
+            active: id,
+            leaving: None,
+        });
+    }
+
+    fn detach(&mut self, output: &str, into: Option<&str>) -> Vec<(WorkspaceId, WorkspaceId)> {
+        let Some(into) = into.filter(|&into| into != output && self.row(into).is_some()) else {
+            return Vec::new();
+        };
+        let Some(index) = self.rows.iter().position(|row| row.output == output) else {
+            return Vec::new();
+        };
+        let gone = self.rows.remove(index);
+        self.grow_to(into, gone.order.len());
+        let Some(row) = self.row(into) else {
+            return Vec::new();
+        };
+        gone.order
+            .iter()
+            .copied()
+            .zip(row.order.iter().copied())
+            .collect()
+    }
+}
+
 impl State {
+    pub(crate) fn current_output(&self) -> Option<Output> {
+        self.output_at(self.shell.pointer)
+            .or_else(|| self.panel_output())
+    }
+
+    pub(crate) fn current_row(&self) -> Option<&Row> {
+        let output = self.current_output()?;
+        self.shell.workspaces.row(&output.name())
+    }
+
+    pub(crate) fn current_workspace(&self) -> WorkspaceId {
+        self.current_row()
+            .or_else(|| self.shell.workspaces.rows().first())
+            .map_or(WorkspaceId(0), Row::active)
+    }
+
+    pub(crate) fn row_of_window(&self, id: WindowId) -> Option<&Row> {
+        let window = self.shell.window(id)?;
+        self.shell.workspaces.row_of(window.workspace)
+    }
+
+    pub(crate) fn workspaces_attach(&mut self, output: &Output) {
+        let outputs: Vec<String> = self.shell.outputs.iter().map(Output::name).collect();
+        self.shell.workspaces.attach(&output.name(), &outputs);
+        self.tidy_workspaces();
+    }
+
+    pub(crate) fn workspaces_detach(&mut self, output: &Output) {
+        let into = self.shell.outputs.first().map(Output::name);
+        let merged = self
+            .shell
+            .workspaces
+            .detach(&output.name(), into.as_deref());
+        for window in &mut self.shell.windows {
+            if let Some(&(_, into)) = merged.iter().find(|(gone, _)| *gone == window.workspace) {
+                window.workspace = into;
+            }
+        }
+        self.tidy_workspaces();
+    }
+
     pub(crate) fn tidy_workspaces(&mut self) {
         let windows = &self.shell.windows;
         let occupied = |id: WorkspaceId| {
@@ -184,17 +361,27 @@ impl State {
         }
     }
 
-    /// Shows the workspace at `index`, and gives the keyboard to the window
-    /// used last there.
+    /// Shows the workspace at `index` of the display the pointer is on,
+    /// and gives the keyboard to the window used last there.
     pub fn switch_workspace(&mut self, index: usize) {
-        self.show_workspace(index);
-        self.focus(self.front());
+        let Some(&id) = self.current_row().and_then(|row| row.ids().get(index)) else {
+            return;
+        };
+        self.switch_to_workspace(id);
     }
 
-    fn show_workspace(&mut self, index: usize) {
-        let workspaces = &self.shell.workspaces;
-        let from = workspaces.active_index();
-        if index == from || index >= workspaces.count() {
+    pub(crate) fn switch_to_workspace(&mut self, id: WorkspaceId) {
+        self.show_workspace(id);
+        let output = self.shell.workspaces.output_of(id).map(str::to_owned);
+        self.focus(output.and_then(|output| self.front_on(&output)));
+    }
+
+    fn show_workspace(&mut self, id: WorkspaceId) {
+        let Some(row) = self.shell.workspaces.row_of(id) else {
+            return;
+        };
+        let (from, index) = (row.active_index(), row.index_of(id).unwrap_or_default());
+        if id == row.active() {
             return;
         }
         self.close_overview(None);
@@ -202,65 +389,141 @@ impl State {
         let slide = animations
             .enabled
             .then(|| Slide::new(Instant::now(), animations.speed, index > from));
-        self.activate_workspace(index, slide);
+        self.activate_workspace(id, slide);
     }
 
-    pub(crate) fn activate_workspace(&mut self, index: usize, slide: Option<Slide>) {
-        self.shell.workspaces.activate(index, slide);
+    pub(crate) fn activate_workspace(&mut self, id: WorkspaceId, slide: Option<Slide>) {
+        self.shell.workspaces.activate(id, slide);
         self.tidy_workspaces();
         self.repoint(InputTime::now());
     }
 
     pub(crate) fn show_workspace_of(&mut self, id: WindowId) {
-        let index = self
+        let workspace = self
             .shell
             .window(id)
             .filter(|window| !window.sticky)
-            .and_then(|window| self.shell.workspaces.index_of(window.workspace));
-        if let Some(index) = index {
-            self.show_workspace(index);
+            .map(|window| window.workspace);
+        if let Some(workspace) = workspace {
+            self.show_workspace(workspace);
         }
     }
 
     /// Takes a window, and the dialogs it is the parent of, to the workspace
-    /// at `index`, which is shown with the window focused.
+    /// at `index` of its display, which is shown with the window focused.
     pub fn move_to_workspace(&mut self, id: WindowId, index: usize) {
-        let Some(&target) = self.shell.workspaces.ids().get(index) else {
+        let Some(&target) = self.row_of_window(id).and_then(|row| row.ids().get(index)) else {
             return;
         };
         self.send_to_workspace(id, target);
-        self.show_workspace(index);
+        self.show_workspace(target);
         self.focus(Some(id));
         self.tidy_workspaces();
     }
 
     pub(crate) fn send_to_workspace(&mut self, id: WindowId, target: WorkspaceId) {
+        let from = self
+            .row_of_window(id)
+            .map(|row| row.output.clone())
+            .and_then(|name| self.output_named(&name));
+        let to = self
+            .shell
+            .workspaces
+            .output_of(target)
+            .and_then(|name| self.output_named(name));
         let moving = self.family(id);
         for window in &mut self.shell.windows {
             if moving.contains(&window.id) {
                 window.workspace = target;
             }
         }
-    }
-
-    pub(crate) fn workspace_shortcut(&mut self, target: WorkspaceTarget, moving: bool) {
-        let workspaces = &self.shell.workspaces;
-        let Some(index) = target.index(workspaces.active_index(), workspaces.count()) else {
-            return;
-        };
-        match (moving, self.focused()) {
-            (true, Some(id)) => self.move_to_workspace(id, index),
-            (true, None) => {}
-            (false, _) => self.switch_workspace(index),
+        if let (Some(from), Some(to)) = (from, to)
+            && from != to
+        {
+            for id in moving {
+                self.move_between_outputs(id, &from, &to);
+            }
         }
     }
 
-    /// The number of a window's workspace, counted from 1.
+    fn move_between_outputs(&mut self, id: WindowId, from: &Output, to: &Output) {
+        let (from, area) = (output_area(from), output_area(to));
+        let filling = {
+            let Some(window) = self.shell.window_mut(id) else {
+                return;
+            };
+            let frame = window.frame();
+            window.location = carried(frame.loc, frame.size, from, area);
+            if let Some(restore) = &mut window.restore {
+                restore.loc = carried(restore.loc, restore.size, from, area);
+            }
+            if window.filling.is_some() {
+                window.filling = Some(to.clone());
+            }
+            window.filling.is_some()
+        };
+        if filling {
+            self.refit(id, to);
+        }
+    }
+
+    pub(crate) fn follow_display(&mut self, id: WindowId) {
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        let Some(output) = window
+            .filling
+            .clone()
+            .or_else(|| self.output_at(center(window.frame())))
+        else {
+            return;
+        };
+        let workspaces = &self.shell.workspaces;
+        if workspaces.output_of(window.workspace) == Some(output.name().as_str()) {
+            return;
+        }
+        let Some(target) = workspaces.row(&output.name()).map(Row::active) else {
+            return;
+        };
+        for id in self.family(id) {
+            if let Some(window) = self.shell.window_mut(id) {
+                window.workspace = target;
+            }
+        }
+        self.tidy_workspaces();
+    }
+
+    pub(crate) fn workspace_shortcut(&mut self, target: WorkspaceTarget, moving: bool) {
+        let focused = self.focused();
+        let row = match (moving, focused) {
+            (true, Some(id)) => self.row_of_window(id),
+            (true, None) => return,
+            (false, _) => self.current_row(),
+        };
+        let Some(index) = row.and_then(|row| target.index(row.active_index(), row.count())) else {
+            return;
+        };
+        match (moving, focused) {
+            (true, Some(id)) => self.move_to_workspace(id, index),
+            _ => self.switch_workspace(index),
+        }
+    }
+
+    /// The number of a window's workspace on its display, counted from 1.
     pub fn workspace_number(&self, window: &Window) -> usize {
         self.shell
             .workspaces
-            .index_of(window.workspace)
+            .row_of(window.workspace)
+            .and_then(|row| row.index_of(window.workspace))
             .map_or(0, |index| index + 1)
+    }
+
+    pub(crate) fn output_named(&self, name: &str) -> Option<Output> {
+        self.shell
+            .outputs
+            .iter()
+            .find(|output| output.name() == name)
+            .cloned()
     }
 }
 
@@ -268,21 +531,30 @@ impl State {
 mod tests {
     use super::*;
 
+    fn row(workspaces: &Workspaces) -> &Row {
+        &workspaces.rows[0]
+    }
+
     fn tidy(workspaces: &mut Workspaces, occupied: &[usize]) {
         let ids: Vec<WorkspaceId> = occupied
             .iter()
-            .map(|&index| workspaces.order[index])
+            .map(|&index| row(workspaces).order[index])
             .collect();
         workspaces.tidy(WorkspaceCount::Dynamic, |id| ids.contains(&id));
+    }
+
+    fn activate(workspaces: &mut Workspaces, index: usize, slide: Option<Slide>) {
+        let id = row(workspaces).order[index];
+        workspaces.activate(id, slide);
     }
 
     #[test]
     fn an_empty_one_waits_after_those_with_windows() {
         let mut workspaces = Workspaces::default();
         tidy(&mut workspaces, &[]);
-        assert_eq!(workspaces.count(), 1);
+        assert_eq!(row(&workspaces).count(), 1);
         tidy(&mut workspaces, &[0]);
-        assert_eq!(workspaces.count(), 2);
+        assert_eq!(row(&workspaces).count(), 2);
     }
 
     #[test]
@@ -290,27 +562,33 @@ mod tests {
         let mut workspaces = Workspaces::default();
         tidy(&mut workspaces, &[0]);
         tidy(&mut workspaces, &[0]);
-        workspaces.activate(1, None);
+        activate(&mut workspaces, 1, None);
         tidy(&mut workspaces, &[0, 1]);
-        assert_eq!(workspaces.count(), 3);
+        assert_eq!(row(&workspaces).count(), 3);
         // Its window gone, the shown one stays.
         tidy(&mut workspaces, &[0]);
-        assert_eq!((workspaces.count(), workspaces.active_index()), (2, 1));
-        workspaces.activate(0, None);
+        assert_eq!(
+            (row(&workspaces).count(), row(&workspaces).active_index()),
+            (2, 1)
+        );
+        activate(&mut workspaces, 0, None);
         tidy(&mut workspaces, &[0]);
-        assert_eq!((workspaces.count(), workspaces.active_index()), (2, 0));
+        assert_eq!(
+            (row(&workspaces).count(), row(&workspaces).active_index()),
+            (2, 0)
+        );
     }
 
     #[test]
     fn fixed_ones_take_the_windows_of_those_taken_away() {
         let mut workspaces = Workspaces::default();
         workspaces.tidy(WorkspaceCount::Fixed(3), |_| false);
-        assert_eq!(workspaces.count(), 3);
-        workspaces.activate(2, None);
+        assert_eq!(row(&workspaces).count(), 3);
+        activate(&mut workspaces, 2, None);
         let removed = workspaces.tidy(WorkspaceCount::Fixed(2), |_| true);
         assert_eq!(removed.len(), 1);
-        assert_eq!(removed[0].1, workspaces.order[1]);
-        assert_eq!(workspaces.active_index(), 1);
+        assert_eq!(removed[0].1, row(&workspaces).order[1]);
+        assert_eq!(row(&workspaces).active_index(), 1);
     }
 
     #[test]
@@ -318,12 +596,52 @@ mod tests {
         let mut workspaces = Workspaces::default();
         workspaces.tidy(WorkspaceCount::Fixed(3), |_| false);
         let now = Instant::now();
-        workspaces.activate(1, Some(Slide::new(now, 1.0, true)));
-        let [first, second, third] = workspaces.order[..] else {
+        activate(&mut workspaces, 1, Some(Slide::new(now, 1.0, true)));
+        let [first, second, third] = row(&workspaces).order[..] else {
             unreachable!()
         };
-        assert_eq!(workspaces.offset(first, now, 100.0), Some(0.0));
-        assert_eq!(workspaces.offset(second, now, 100.0), Some(100.0));
-        assert_eq!(workspaces.offset(third, now, 100.0), None);
+        let row = row(&workspaces);
+        assert_eq!(row.offset(first, now, 100.0), Some(0.0));
+        assert_eq!(row.offset(second, now, 100.0), Some(100.0));
+        assert_eq!(row.offset(third, now, 100.0), None);
+    }
+
+    #[test]
+    fn each_display_shows_its_own() {
+        let mut workspaces = Workspaces::default();
+        let outputs = ["left".to_owned(), "right".to_owned()];
+        workspaces.attach("left", &[]);
+        workspaces.attach("right", &outputs[..1]);
+        workspaces.tidy(WorkspaceCount::Fixed(2), |_| false);
+        let right = workspaces.row("right").unwrap().order[1];
+        workspaces.activate(right, None);
+        assert_eq!(workspaces.row("left").unwrap().active_index(), 0);
+        assert_eq!(workspaces.row("right").unwrap().active_index(), 1);
+    }
+
+    #[test]
+    fn a_display_leaving_takes_its_workspaces_into_another_in_order() {
+        let mut workspaces = Workspaces::default();
+        workspaces.attach("left", &[]);
+        workspaces.attach("right", &["left".to_owned()]);
+        workspaces.tidy(WorkspaceCount::Fixed(2), |_| false);
+        workspaces.grow_to("right", 3);
+        let gone = workspaces.row("right").unwrap().order.clone();
+        let merged = workspaces.detach("right", Some("left"));
+        let left = workspaces.row("left").unwrap().order.clone();
+        assert_eq!(left.len(), 3);
+        assert_eq!(merged, gone.into_iter().zip(left).collect::<Vec<_>>());
+        assert!(workspaces.row("right").is_none());
+    }
+
+    #[test]
+    fn the_last_display_leaving_keeps_its_row_for_the_next() {
+        let mut workspaces = Workspaces::default();
+        workspaces.attach("only", &[]);
+        let kept = workspaces.row("only").unwrap().order.clone();
+        assert!(workspaces.detach("only", None).is_empty());
+        workspaces.attach("next", &[]);
+        assert_eq!(workspaces.row("next").unwrap().order, kept);
+        assert_eq!(workspaces.rows().len(), 1);
     }
 }

@@ -555,6 +555,25 @@ fn a_window_dropped_on_a_workspace_goes_there() {
 }
 
 #[test]
+fn a_window_dropped_on_another_display_s_workspace_goes_over() {
+    let overview = Overview::configured(|config| {
+        config.backend = meridian::config::BackendKind::Headless { outputs: 2 };
+    });
+    let width = overview.session.outputs()[0].width;
+    overview.open();
+    let red = overview.window("red").id;
+    let from = overview.place(red).center();
+    // The display on the right has the one workspace, empty.
+    let (x, y) = in_strip_of(1, 0, (480, 320));
+    overview.session.drag(from, (width + x, y));
+    overview.session.settle();
+    let moved = overview.session.window(red);
+    assert!(moved.x >= width, "{moved:?} left on the first display");
+    assert_eq!(moved.workspace, 1);
+    assert!(overview.active(), "still open");
+}
+
+#[test]
 fn a_window_dropped_elsewhere_goes_back() {
     let overview = Overview::start(false);
     overview.open();

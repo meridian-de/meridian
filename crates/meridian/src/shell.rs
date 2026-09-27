@@ -82,7 +82,7 @@ impl State {
         add_destruction_hook::<Self, _>(toplevel.wl_surface(), |state, surface| {
             state.remove_window(surface);
         });
-        let workspace = self.shell.workspaces.active();
+        let workspace = self.current_workspace();
         self.shell
             .windows
             .push(Window::new(id, toplevel, workspace));
@@ -216,7 +216,7 @@ impl State {
                 )
             });
         let parent_frame = parent.map(|(frame, ..)| frame);
-        let active = self.shell.workspaces.active();
+        let active = self.current_workspace();
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
@@ -243,6 +243,7 @@ impl State {
         if opening && parent.is_none() {
             self.put_where_last(id);
             self.apply_window_rule(id);
+            self.follow_display(id);
             self.keep_picture_in_picture(id);
         }
         if opening && let Some(rest) = self.shell.window(id).map(Window::rest_pose) {
@@ -258,7 +259,7 @@ impl State {
         let here = self
             .shell
             .window(id)
-            .is_some_and(|window| window.on_workspace(self.shell.workspaces.active()));
+            .is_some_and(|window| self.shell.workspaces.shows(window));
         if here {
             self.close_overview(None);
             self.focus(Some(id));
@@ -325,12 +326,22 @@ impl State {
         }
     }
 
-    /// The first in the focus order that is shown, on the workspace shown.
+    /// The first in the focus order that is shown, on whichever display.
     pub fn front(&self) -> Option<WindowId> {
         self.shell.focus_order.iter().copied().find(|&id| {
             self.shell
                 .window(id)
                 .is_some_and(|window| self.shell.shows(window))
+        })
+    }
+
+    /// The window used last of those shown on the display named `output`.
+    pub fn front_on(&self, output: &str) -> Option<WindowId> {
+        self.shell.focus_order.iter().copied().find(|&id| {
+            self.shell.window(id).is_some_and(|window| {
+                self.shell.shows(window)
+                    && self.shell.workspaces.output_of(window.workspace) == Some(output)
+            })
         })
     }
 

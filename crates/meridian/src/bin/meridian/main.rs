@@ -21,7 +21,8 @@ Commands, for the compositor of this session, answering as text or, with
   msg [-s SOCKET] [-j] ACTION [ARGUMENT...]
                         ask for anything; meridian msg --help lists it all
   windows               every window, as JSON
-  workspaces [NUMBER]   how many there are and which is shown, or go to one
+  workspaces [NUMBER]   on the pointer's display: how many, which is shown,
+                        or go to one
   outputs               every display
   layers                every layer surface: panels, docks, wallpapers
   color                 the colour of the pixel clicked next, as #rrggbb;

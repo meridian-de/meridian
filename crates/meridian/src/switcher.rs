@@ -144,7 +144,6 @@ impl State {
     }
 
     fn switchable(&self, app_only: bool) -> Vec<WindowId> {
-        let active = self.shell.workspaces.active();
         let app = app_only
             .then(|| {
                 let id = self.focused().or_else(|| self.front())?;
@@ -157,7 +156,7 @@ impl State {
             .copied()
             .filter(|&id| {
                 self.shell.window(id).is_some_and(|window| {
-                    window.on_workspace(active)
+                    self.shell.workspaces.shows(window)
                         && app.as_ref().is_none_or(|app| window.app_id() == *app)
                 })
             })

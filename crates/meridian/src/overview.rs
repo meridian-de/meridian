@@ -29,7 +29,7 @@ use crate::{
     shell::output_area,
     state::{Shell, State},
     window::{Window, WindowId, center},
-    workspaces::WorkspaceId,
+    workspaces::{WorkspaceId, Workspaces},
 };
 
 const MARGIN: i32 = 48;
@@ -257,6 +257,7 @@ impl Overview {
     fn pictured_at(
         &self,
         windows: &[Window],
+        workspaces: &Workspaces,
         point: Point<f64, Logical>,
     ) -> Option<(WindowId, WorkspaceId, Rectangle<f64, Logical>)> {
         let thumbnail = self
@@ -266,7 +267,7 @@ impl Overview {
         windows
             .iter()
             .rev()
-            .filter(|window| window.on_workspace(thumbnail.workspace) && window.shown())
+            .filter(|window| workspaces.holds(window, thumbnail.workspace) && window.shown())
             .find_map(|window| {
                 let pictured = thumbnail.picture_of(window.frame())?;
                 pictured
@@ -479,7 +480,7 @@ impl State {
             return;
         };
         if pressed {
-            let pictured = overview.pictured_at(&self.shell.windows, point);
+            let pictured = overview.pictured_at(&self.shell.windows, &self.shell.workspaces, point);
             overview.pressed = Some(Press {
                 at: point,
                 window: overview.place_at(point).or(pictured.map(|(id, _, _)| id)),
@@ -512,16 +513,17 @@ impl State {
     }
 
     fn overview_workspace(&mut self, workspace: WorkspaceId) {
-        let workspaces = &self.shell.workspaces;
-        let Some(index) = workspaces.index_of(workspace) else {
-            return;
-        };
-        if index == workspaces.active_index() {
+        if self.shell.workspaces.is_active(workspace) {
             self.close_overview(None);
             return;
         }
-        self.activate_workspace(index, None);
-        self.focus(self.front());
+        self.activate_workspace(workspace, None);
+        let output = self
+            .shell
+            .workspaces
+            .output_of(workspace)
+            .map(str::to_owned);
+        self.focus(output.and_then(|output| self.front_on(&output)));
         self.spread_again(self.focused());
     }
 
@@ -532,11 +534,14 @@ impl State {
         workspace: Option<WorkspaceId>,
         carried: Option<Pose>,
     ) {
+        let Some(on) = self.shell.window(id).map(|window| window.workspace) else {
+            return;
+        };
+        let shown = self.current_workspace();
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
         let selected = overview.selected;
-        let shown = self.shell.workspaces.active();
         // Laid out again, it goes to its place from where it was let go.
         if let Some(carried) = carried {
             overview.flights.retain(|flight| flight.id != id);
@@ -553,7 +558,7 @@ impl State {
             });
         }
         let target = workspace.unwrap_or(shown);
-        if target != from.unwrap_or(shown) {
+        if target != from.unwrap_or(on) {
             self.send_to_workspace(id, target);
             self.tidy_workspaces();
         }
@@ -642,8 +647,11 @@ impl State {
 
     fn lay_out_strip(&self, overview: &mut Overview) {
         let mut old = std::mem::take(&mut overview.strip);
-        let ids = self.shell.workspaces.ids();
         for output in &self.shell.outputs {
+            let Some(row) = self.shell.workspaces.row(&output.name()) else {
+                continue;
+            };
+            let ids = row.ids();
             let frames = strip(usable_area(output), output_area(output).size, ids.len());
             for (&workspace, frame) in ids.iter().zip(frames) {
                 let kept = old.iter().position(|thumbnail| {
@@ -838,7 +846,9 @@ fn workspace_stamp(shell: &Shell, thumbnail: &WorkspaceThumbnail, flying: &[Wind
     let scale = thumbnail.output.current_scale().fractional_scale();
     (size.w.to_bits(), size.h.to_bits(), scale.to_bits()).hash(&mut hasher);
     for window in shell.windows.iter().filter(|window| {
-        window.on_workspace(thumbnail.workspace) && window.shown() && !flying.contains(&window.id)
+        shell.workspaces.holds(window, thumbnail.workspace)
+            && window.shown()
+            && !flying.contains(&window.id)
     }) {
         let at = window.frame();
         (window.id, window.commits, window.activated).hash(&mut hasher);

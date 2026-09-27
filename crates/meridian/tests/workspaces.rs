@@ -1,9 +1,11 @@
 mod support;
 
 use meridian::{
-    control::{KeyAction, PointerAction, Request, Response, WindowInfo},
+    config::BackendKind,
+    control::{KeyAction, PointerAction, Request, Response, Shot, WindowInfo},
     settings::WorkspaceCount,
 };
+use smithay::utils::Size;
 
 use support::{
     BACKGROUND, Session, Solid, close_to,
@@ -265,4 +267,121 @@ fn a_pager_sees_the_workspaces_and_shows_one() {
         "the first one shown again",
     );
     assert!(pager.done() > done);
+}
+
+const WIDTH: i32 = 800;
+const HEIGHT: i32 = 600;
+
+fn two_displays() -> Session {
+    Session::configured(|config| {
+        config.backend = BackendKind::Headless { outputs: 2 };
+        config.output_size = Some(Size::from((WIDTH, HEIGHT)));
+    })
+}
+
+fn point_at(session: &Session, x: i32) {
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(x),
+        y: f64::from(HEIGHT / 2),
+    }));
+}
+
+fn open_at(session: &Session, x: i32, app_id: &str, color: u32) -> (Running, WindowInfo) {
+    point_at(session, x);
+    open(session, app_id, color)
+}
+
+fn shows_on(session: &Session, window: &WindowInfo, color: [u8; 3]) -> bool {
+    let (x, y) = window.center();
+    let output = session
+        .outputs()
+        .into_iter()
+        .find(|output| output.x <= x && x < output.x + output.width)
+        .expect("a display under the window");
+    let shot = session.shot(Shot::Output(output.name));
+    close_to(shot.pixel(x - output.x, y - output.y), color)
+}
+
+#[test]
+fn each_display_shows_a_workspace_of_its_own() {
+    let session = two_displays();
+    let (_left, left) = open_at(&session, WIDTH / 2, "left", RED);
+    let (_right, right) = open_at(&session, WIDTH + WIDTH / 2, "right", GREEN);
+    assert_eq!((left.workspace, right.workspace), (1, 1));
+    assert!(left.x < WIDTH && right.x >= WIDTH);
+
+    assert_eq!(workspaces(&session, Some(2)), (2, 2));
+    session.settle();
+    assert!(
+        shows_on(&session, &right, BACKGROUND),
+        "the right one stayed"
+    );
+    assert!(shows_on(&session, &left, rgb(RED)), "the left one went too");
+
+    point_at(&session, WIDTH / 2);
+    assert_eq!(workspaces(&session, None), (2, 1));
+    let (_other, other) = open(&session, "other", BLUE);
+    assert_eq!(other.workspace, 1);
+    assert!(shows_on(&session, &right, BACKGROUND));
+}
+
+#[test]
+fn a_window_moved_to_another_display_goes_to_the_workspace_shown_there() {
+    let session = two_displays();
+    let (_right, _) = open_at(&session, WIDTH + WIDTH / 2, "right", GREEN);
+    assert_eq!(workspaces(&session, Some(2)), (2, 2));
+    let (_client, window) = open_at(&session, WIDTH / 2, "moving", RED);
+    session.move_window(window.id, WIDTH + 20, 20);
+    session.settle();
+    let moved = session.window(window.id);
+    assert_eq!(moved.workspace, 2);
+    assert!(shows_on(&session, &moved, rgb(RED)));
+    point_at(&session, WIDTH + WIDTH / 2);
+    workspaces(&session, Some(1));
+    session.settle();
+    assert!(shows_on(&session, &moved, BACKGROUND));
+}
+
+#[test]
+fn the_shortcuts_work_on_the_display_the_pointer_is_on() {
+    let session = two_displays();
+    let (_left, left) = open_at(&session, WIDTH / 2, "left", RED);
+    let (_right, right) = open_at(&session, WIDTH + WIDTH / 2, "right", GREEN);
+    press(&session, &["Super_L", "Page_Down"]);
+    assert_eq!(workspaces(&session, None), (2, 2));
+    assert!(shows_on(&session, &left, rgb(RED)));
+    assert!(shows_on(&session, &right, BACKGROUND));
+    point_at(&session, WIDTH / 2);
+    assert_eq!(workspaces(&session, None), (2, 1));
+}
+
+#[test]
+fn an_unplugged_display_hands_its_workspaces_to_the_first() {
+    let session = two_displays();
+    let (_first, first) = open_at(&session, WIDTH + WIDTH / 2, "first", GREEN);
+    let (_second, second) = open(&session, "second", BLUE);
+    session.request(Request::MoveToWorkspace {
+        window: second.id,
+        workspace: 2,
+    });
+    assert_eq!(session.window(second.id).workspace, 2);
+    let right = session.outputs()[1].name.clone();
+    session.request(Request::Unplug(right));
+    wait_until(|| session.outputs().len() == 1, "one display left");
+    session.settle();
+    let (first, second) = (session.window(first.id), session.window(second.id));
+    assert_eq!((first.workspace, second.workspace), (1, 2));
+    assert!(first.x < WIDTH && second.x < WIDTH);
+    assert_eq!(workspaces(&session, None), (3, 1));
+    // The second, over the first, is on the workspace not shown.
+    assert!(shows_on(&session, &first, rgb(GREEN)));
+    assert!(!shows_on(&session, &second, rgb(BLUE)));
+}
+
+#[test]
+fn a_pager_sees_a_group_for_each_display() {
+    let session = two_displays();
+    let mut pager = Pager::new(session.connect());
+    assert_eq!(pager.workspaces().len(), 2);
+    assert_eq!(pager.groups(), 2);
 }

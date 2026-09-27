@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use glib::prelude::*;
 use smithay::utils::{Logical, Point};
 
-use crate::{state::State, window::WindowId};
+use crate::{state::State, window::WindowId, workspaces::Row};
 
 impl State {
     /// Keeps a window, and its dialogs, over the windows that are not, or
@@ -22,10 +22,12 @@ impl State {
         self.keep_above_on_top();
     }
 
-    /// Shows a window, and its dialogs, on every workspace, or on the one
-    /// shown only, where it was last seen.
+    /// Shows a window, and its dialogs, on every workspace of its display,
+    /// or on the one shown only, where it was last seen.
     pub fn set_sticky(&mut self, id: WindowId, sticky: bool) {
-        let active = self.shell.workspaces.active();
+        let Some(active) = self.row_of_window(id).map(Row::active) else {
+            return;
+        };
         for id in self.family(id) {
             if let Some(window) = self.shell.window_mut(id) {
                 window.sticky = sticky;
@@ -49,7 +51,9 @@ impl State {
         };
         let at = point - output.current_location().to_f64();
         let number = u32::try_from(self.workspace_number(window)).unwrap_or_default();
-        let count = u32::try_from(self.shell.workspaces.count()).unwrap_or_default();
+        let count = self
+            .row_of_window(id)
+            .map_or(0, |row| u32::try_from(row.count()).unwrap_or_default());
         let menu: HashMap<&str, glib::Variant> = HashMap::from([
             ("window", id.0.to_variant()),
             ("output", output.name().to_variant()),

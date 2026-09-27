@@ -62,13 +62,14 @@ impl State {
         }
     }
 
-    fn rule_workspace(&mut self, number: usize) -> Option<WorkspaceId> {
+    fn rule_workspace(&mut self, id: WindowId, number: usize) -> Option<WorkspaceId> {
+        let output = self.row_of_window(id)?.output.clone();
         // Dynamic ones are there to be gone to; those left empty on the way
         // go again as they tidy up.
         if self.shell.desktop.workspaces == WorkspaceCount::Dynamic {
-            self.shell.workspaces.grow_to(number);
+            self.shell.workspaces.grow_to(&output, number);
         }
-        let ids = self.shell.workspaces.ids();
+        let ids = self.shell.workspaces.row(&output)?.ids();
         ids.get(number - 1).or(ids.last()).copied()
     }
 
@@ -78,7 +79,7 @@ impl State {
         };
         let workspace = rule
             .workspace
-            .and_then(|number| self.rule_workspace(number));
+            .and_then(|number| self.rule_workspace(id, number));
         let area = self
             .output_at(self.shell.pointer)
             .map(|output| usable_area(&output));
@@ -137,7 +138,7 @@ impl State {
         if rule.workspace != was.workspace
             && let Some(workspace) = rule
                 .workspace
-                .and_then(|number| self.rule_workspace(number))
+                .and_then(|number| self.rule_workspace(id, number))
         {
             self.send_to_workspace(id, workspace);
             if self.focused() == Some(id) {

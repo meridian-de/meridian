@@ -36,7 +36,8 @@ Windows, by the id `windows` gives:
   above|sticky ID [on|off|toggle]   keep it on top, or on every workspace
   move ID X Y                       put it at X, Y
   resize ID WIDTH HEIGHT            make it that large
-  move-to-workspace ID NUMBER       take it to a workspace, counted from 1
+  move-to-workspace ID NUMBER       take it to a workspace of its display,
+                                    counted from 1
 
 The desktop:
   outputs                           every display
@@ -45,7 +46,8 @@ The desktop:
   color                             the colour of the pixel clicked next,
                                     as #rrggbb; Escape or another button
                                     gives up
-  workspaces [NUMBER]               how many there are, or go to one
+  workspaces [NUMBER]               how many there are on the pointer's
+                                    display, or go to one
   keyboard-layouts [next|prev|NUMBER]
                                     the layouts and the active one, or
                                     switch to another

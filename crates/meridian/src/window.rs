@@ -284,10 +284,6 @@ impl Window {
         }
     }
 
-    pub fn on_workspace(&self, id: WorkspaceId) -> bool {
-        self.sticky || self.workspace == id
-    }
-
     /// The window without what the client draws outside its geometry, and the
     /// titlebar above it when there is one, in the layout.
     pub fn frame(&self) -> Rectangle<i32, Logical> {
