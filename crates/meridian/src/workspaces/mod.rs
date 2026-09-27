@@ -185,6 +185,10 @@ impl State {
         let slide = animations
             .enabled
             .then(|| Slide::new(Instant::now(), animations.speed, index > from));
+        self.activate_workspace(index, slide);
+    }
+
+    pub(crate) fn activate_workspace(&mut self, index: usize, slide: Option<Slide>) {
         self.shell.workspaces.activate(index, slide);
         self.tidy_workspaces();
         self.repoint(InputTime::now());
@@ -206,6 +210,13 @@ impl State {
         let Some(&target) = self.shell.workspaces.ids().get(index) else {
             return;
         };
+        self.send_to_workspace(id, target);
+        self.show_workspace(index);
+        self.focus(Some(id));
+        self.tidy_workspaces();
+    }
+
+    pub(crate) fn send_to_workspace(&mut self, id: WindowId, target: WorkspaceId) {
         let mut moving = vec![id];
         // Parents come before their dialogs, which come before theirs.
         while let Some(child) = self.shell.windows.iter().find(|window| {
@@ -222,9 +233,6 @@ impl State {
                 window.workspace = target;
             }
         }
-        self.show_workspace(index);
-        self.focus(Some(id));
-        self.tidy_workspaces();
     }
 
     pub(crate) fn workspace_shortcut(&mut self, target: WorkspaceTarget, moving: bool) {

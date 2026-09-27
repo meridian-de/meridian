@@ -552,6 +552,7 @@ impl State {
         self.shell.cursor.set_scale(scale);
         self.follow_refresh_rates();
         self.draw_switcher();
+        self.draw_overview();
         let changed = self.backend.render(&mut self.shell, now);
         if self.shell.workspaces.finish_slide(now) {
             self.tidy_workspaces();

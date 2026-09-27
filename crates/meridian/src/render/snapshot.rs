@@ -18,12 +18,16 @@ use smithay::{
         },
     },
     desktop::utils::bbox_from_surface_tree,
+    output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
 use super::{Assets, Painter, Place};
-use crate::{animation::Pose, settings::Look, window::Window};
+use crate::{
+    animation::Pose, settings::Look, shell::output_area, state::Shell, window::Window,
+    workspaces::WorkspaceId,
+};
 
 #[derive(Debug)]
 pub struct Snapshot {
@@ -203,6 +207,64 @@ where
     let whole = [Rectangle::from_size(size)];
     frame.clear(Color32F::TRANSPARENT, &whole)?;
     draw_render_elements::<GlesRenderer, _, _>(&mut frame, 1.0, &elements, &whole)?;
+    let _ = frame.finish()?;
+    Ok(())
+}
+
+/// The windows of a workspace as they are at rest on an output, over its
+/// wallpaper, scaled to fill `size`, into `target`.
+///
+/// # Errors
+/// When the renderer cannot draw into the target.
+pub fn workspace<T>(
+    renderer: &mut GlesRenderer,
+    assets: &Assets,
+    shell: &mut Shell,
+    output: &Output,
+    workspace: WorkspaceId,
+    size: Size<i32, Physical>,
+    target: &mut T,
+) -> Result<(), GlesError>
+where
+    GlesRenderer: Bind<T>,
+{
+    let area = output_area(output);
+    let scale = Scale::from(f64::from(size.w) / f64::from(area.size.w.max(1)));
+    let blocked: Vec<bool> = shell
+        .windows
+        .iter()
+        .map(|window| shell.modal_child(window.id).is_some())
+        .collect();
+    let bounds = shell
+        .outputs
+        .iter()
+        .map(output_area)
+        .reduce(Rectangle::merge)
+        .unwrap_or_default();
+    let mut painter = Painter {
+        renderer,
+        assets,
+        look: &shell.desktop.look,
+        place: Place {
+            origin: area.loc,
+            scale,
+        },
+        now: Instant::now(),
+        elements: Vec::new(),
+    };
+    for (window, blocked) in shell.windows.iter_mut().zip(blocked).rev() {
+        if window.workspace == workspace && window.shown() && window.frame().overlaps(area) {
+            let pose = window.rest_pose();
+            painter.window(window, pose, blocked);
+        }
+    }
+    painter.wallpaper(output, &shell.desktop.look, shell.picture.as_ref(), bounds);
+    let elements = painter.elements;
+    let mut framebuffer = renderer.bind(target)?;
+    let mut frame = renderer.render(&mut framebuffer, size, Transform::Normal)?;
+    let whole = [Rectangle::from_size(size)];
+    frame.clear(Color32F::TRANSPARENT, &whole)?;
+    draw_render_elements::<GlesRenderer, _, _>(&mut frame, scale, &elements, &whole)?;
     let _ = frame.finish()?;
     Ok(())
 }

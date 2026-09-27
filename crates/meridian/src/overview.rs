@@ -1,17 +1,25 @@
 //! The overview: the windows of the workspace shown, spread out side by side
-//! over their outputs and scaled down alike, to pick one from. Windows stay
-//! where they are for their clients and keep drawing; only where they are
-//! drawn changes.
+//! over their outputs and scaled down alike, to pick one from, under a strip
+//! of every workspace to go to or drag a window onto. Windows stay where
+//! they are for their clients and keep drawing; only where they are drawn
+//! changes.
 
-use std::time::Instant;
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    time::Instant,
+};
 
 use smithay::{
     backend::{
         allocator::Fourcc,
         input::InputTime,
-        renderer::element::{Id, memory::MemoryRenderBuffer},
+        renderer::{
+            element::{Id, memory::MemoryRenderBuffer},
+            gles::GlesTexture,
+        },
     },
     input::keyboard::Keysym,
+    output::Output,
     utils::{Logical, Point, Rectangle, Size, Transform},
 };
 
@@ -19,8 +27,9 @@ use crate::{
     animation::{Kind, Motion, Pose, Ramp},
     layers::usable_area,
     shell::output_area,
-    state::State,
+    state::{Shell, State},
     window::{Window, WindowId, center},
+    workspaces::WorkspaceId,
 };
 
 const MARGIN: i32 = 48;
@@ -40,6 +49,18 @@ pub const TITLE_BELOW: f64 = 10.0;
 /// Premultiplied.
 pub const TITLE_PILL: [f32; 4] = [0.0, 0.0, 0.0, 0.6];
 const TITLE_MAX_WIDTH: f64 = 360.0;
+/// The strip of workspaces along the top of each output: how far down, how
+/// tall each workspace is at most and how far apart, and how far above the
+/// windows.
+const STRIP_TOP: i32 = 24;
+const WORKSPACE_HEIGHT: i32 = 72;
+const WORKSPACE_GAP: i32 = 16;
+const STRIP_BELOW: i32 = 32;
+/// How far the ring reaches out around the workspace shown, and the one a
+/// window would be dropped on.
+pub const WORKSPACE_RING: f64 = 3.0;
+/// Pointer distance threshold that starts a window drag instead of a click.
+const LEAST_DRAG: f64 = 8.0;
 
 #[derive(Debug)]
 pub struct Overview {
@@ -47,12 +68,34 @@ pub struct Overview {
     pub active: bool,
     places: Vec<Place>,
     selected: Option<WindowId>,
-    pressed: bool,
-    /// How far the dim, the highlight and the title are shown.
+    pressed: Option<Press>,
+    /// How far the dim, the highlight, the title and the strip are shown.
     pub shown: Ramp,
     pub title: Option<Title>,
     pub dim: Id,
     pub highlight: Id,
+    /// Every workspace on every output.
+    pub strip: Vec<WorkspaceThumbnail>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Press {
+    at: Point<f64, Logical>,
+    window: Option<WindowId>,
+    dragged: Option<Point<f64, Logical>>,
+}
+
+/// A workspace in the strip, as an output shows it.
+#[derive(Debug)]
+pub struct WorkspaceThumbnail {
+    pub output: Output,
+    pub workspace: WorkspaceId,
+    pub frame: Rectangle<f64, Logical>,
+    pub texture: Option<GlesTexture>,
+    /// New with each picture, for the output to see it changed.
+    pub element: Id,
+    pub ring: Id,
+    drawn: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -109,6 +152,26 @@ impl Overview {
             .iter()
             .find(|place| place.frame.to_f64().contains(point))
             .map(|place| place.id)
+    }
+
+    /// The window a button is dragging.
+    pub fn dragged(&self) -> Option<WindowId> {
+        self.pressed
+            .filter(|press| press.dragged.is_some())
+            .and_then(|press| press.window)
+    }
+
+    /// The workspace a window dragged would be dropped on.
+    pub fn drop_target(&self, pointer: Point<f64, Logical>) -> Option<WorkspaceId> {
+        self.dragged()?;
+        self.workspace_at(pointer)
+    }
+
+    fn workspace_at(&self, point: Point<f64, Logical>) -> Option<WorkspaceId> {
+        self.strip
+            .iter()
+            .find(|thumbnail| thumbnail.frame.contains(point))
+            .map(|thumbnail| thumbnail.workspace)
     }
 
     fn index_of(&self, id: Option<WindowId>) -> Option<usize> {
@@ -178,11 +241,12 @@ impl State {
             active: true,
             places: Vec::new(),
             selected: None,
-            pressed: false,
+            pressed: None,
             shown: shown.toward(1.0, now, speed),
             title: None,
             dim: Id::new(),
             highlight: Id::new(),
+            strip: Vec::new(),
         });
         self.lay_out_overview();
         self.select(self.focused());
@@ -210,6 +274,7 @@ impl State {
         };
         overview.active = false;
         overview.selected = None;
+        overview.pressed = None;
         overview.title = None;
         overview.shown = overview.shown.toward(0.0, now, speed);
         for place in &mut overview.places {
@@ -250,28 +315,153 @@ impl State {
     }
 
     pub(crate) fn overview_hover(&mut self, point: Point<f64, Logical>) {
-        let hovered = self
-            .shell
-            .overview
-            .as_ref()
-            .and_then(|overview| overview.place_at(point));
-        if hovered.is_some() {
-            self.select(hovered);
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
+        if let Some(press) = overview.pressed.as_mut()
+            && let Some(id) = press.window
+        {
+            let far = point - press.at;
+            let last = press
+                .dragged
+                .or_else(|| (far.x.hypot(far.y) >= LEAST_DRAG).then_some(press.at));
+            if let Some(last) = last {
+                press.dragged = Some(point);
+                if let Some(index) = overview.index_of(Some(id)) {
+                    overview.places[index].motion.shift(point - last);
+                }
+                return;
+            }
+        }
+        if let Some(hovered) = overview.place_at(point) {
+            self.select(Some(hovered));
         }
     }
 
-    /// A window clicked is chosen, and a click beside every window goes
-    /// back; on release, so the release does not reach the window chosen.
+    /// A window clicked is chosen, a workspace clicked is shown, and a
+    /// click beside all of them goes back; on release, so the release does
+    /// not reach the window chosen. A window dragged onto a workspace goes
+    /// there, and back to its place anywhere else.
     pub(crate) fn overview_button(&mut self, pressed: bool) {
         let point = self.shell.pointer;
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
         if pressed {
-            overview.pressed = true;
-        } else if std::mem::take(&mut overview.pressed) {
-            let chosen = overview.place_at(point);
-            self.close_overview(chosen);
+            overview.pressed = Some(Press {
+                at: point,
+                window: overview.place_at(point),
+                dragged: None,
+            });
+            return;
+        }
+        let Some(press) = overview.pressed.take() else {
+            return;
+        };
+        let workspace = overview.workspace_at(point);
+        match (press.window, press.dragged, workspace) {
+            (Some(id), Some(_), _) => self.drop_on_workspace(id, workspace),
+            (_, _, Some(workspace)) => self.overview_workspace(workspace),
+            _ => {
+                let chosen = overview.place_at(point);
+                self.close_overview(chosen);
+            }
+        }
+    }
+
+    fn overview_workspace(&mut self, workspace: WorkspaceId) {
+        let workspaces = &self.shell.workspaces;
+        let Some(index) = workspaces.index_of(workspace) else {
+            return;
+        };
+        if index == workspaces.active_index() {
+            self.close_overview(None);
+            return;
+        }
+        self.activate_workspace(index, None);
+        self.focus(self.front());
+        self.spread_again(self.focused());
+    }
+
+    fn drop_on_workspace(&mut self, id: WindowId, workspace: Option<WorkspaceId>) {
+        let Some(overview) = self.shell.overview.as_ref() else {
+            return;
+        };
+        let selected = overview.selected;
+        match workspace.filter(|&workspace| workspace != self.shell.workspaces.active()) {
+            Some(workspace) => {
+                self.send_to_workspace(id, workspace);
+                self.tidy_workspaces();
+                if self.focused() == Some(id) {
+                    self.focus(self.front());
+                }
+                let selected = selected.filter(|&selected| selected != id);
+                self.spread_again(selected.or_else(|| self.focused()));
+            }
+            None => self.spread_again(selected),
+        }
+    }
+
+    fn spread_again(&mut self, selected: Option<WindowId>) {
+        if let Some(overview) = self.shell.overview.as_mut() {
+            overview.selected = None;
+        }
+        self.lay_out_overview();
+        self.select(selected);
+    }
+
+    pub(crate) fn draw_overview(&mut self) {
+        let Some(mut overview) = self.shell.overview.take_if(|overview| overview.active) else {
+            return;
+        };
+        self.lay_out_strip(&mut overview);
+        for thumbnail in &mut overview.strip {
+            let stamp = workspace_stamp(&self.shell, thumbnail);
+            if thumbnail.drawn == Some(stamp) {
+                continue;
+            }
+            let scale = thumbnail.output.current_scale().fractional_scale();
+            let size = thumbnail.frame.size.to_physical(scale).to_i32_round();
+            let output = thumbnail.output.clone();
+            if self.backend.gpu_mut().draw_workspace_texture(
+                &mut self.shell,
+                &output,
+                thumbnail.workspace,
+                size,
+                &mut thumbnail.texture,
+            ) {
+                thumbnail.drawn = Some(stamp);
+                thumbnail.element = Id::new();
+            }
+        }
+        self.shell.overview = Some(overview);
+    }
+
+    fn lay_out_strip(&self, overview: &mut Overview) {
+        let mut old = std::mem::take(&mut overview.strip);
+        let ids = self.shell.workspaces.ids();
+        for output in &self.shell.outputs {
+            let frames = strip(usable_area(output), output_area(output).size, ids.len());
+            for (&workspace, frame) in ids.iter().zip(frames) {
+                let kept = old.iter().position(|thumbnail| {
+                    thumbnail.output == *output && thumbnail.workspace == workspace
+                });
+                overview.strip.push(match kept {
+                    Some(index) => WorkspaceThumbnail {
+                        frame,
+                        ..old.swap_remove(index)
+                    },
+                    None => WorkspaceThumbnail {
+                        output: output.clone(),
+                        workspace,
+                        frame,
+                        texture: None,
+                        element: Id::new(),
+                        ring: Id::new(),
+                        drawn: None,
+                    },
+                });
+            }
         }
     }
 
@@ -322,11 +512,12 @@ impl State {
                 .map(|window| (window.id, window.frame()))
                 .collect();
             let usable = usable_area(output);
+            let top = STRIP_TOP + WORKSPACE_HEIGHT + STRIP_BELOW;
             let inset = Rectangle::new(
-                usable.loc + Point::from((MARGIN, MARGIN)),
+                usable.loc + Point::from((MARGIN, top)),
                 (
                     (usable.size.w - 2 * MARGIN).max(1),
-                    (usable.size.h - 2 * MARGIN).max(1),
+                    (usable.size.h - top - MARGIN).max(1),
                 )
                     .into(),
             );
@@ -339,9 +530,10 @@ impl State {
                     .map(|(id, frame, row)| (id, frame, range.clone(), row)),
             );
         }
-        let Some(overview) = self.shell.overview.as_mut() else {
+        let Some(mut overview) = self.shell.overview.take() else {
             return;
         };
+        self.lay_out_strip(&mut overview);
         let old = std::mem::take(&mut overview.places);
         for (id, frame, output, row) in laid {
             let Some(window) = self.shell.windows.iter().find(|window| window.id == id) else {
@@ -361,6 +553,7 @@ impl State {
                 motion: Motion::new(Kind::Spread, from, Some(to), now, speed),
             });
         }
+        self.shell.overview = Some(overview);
     }
 
     fn select(&mut self, id: Option<WindowId>) {
@@ -402,6 +595,55 @@ impl State {
             .filter(|title| !title.is_empty())
             .map(|title| draw_title(&title, &look.title_font));
     }
+}
+
+fn workspace_stamp(shell: &Shell, thumbnail: &WorkspaceThumbnail) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    let size = thumbnail.frame.size;
+    let scale = thumbnail.output.current_scale().fractional_scale();
+    (size.w.to_bits(), size.h.to_bits(), scale.to_bits()).hash(&mut hasher);
+    for window in shell
+        .windows
+        .iter()
+        .filter(|window| window.workspace == thumbnail.workspace && window.shown())
+    {
+        let at = window.frame();
+        (window.id, window.commits, window.activated).hash(&mut hasher);
+        (at.loc.x, at.loc.y, at.size.w, at.size.h).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn strip(
+    usable: Rectangle<i32, Logical>,
+    size: Size<i32, Logical>,
+    count: usize,
+) -> Vec<Rectangle<f64, Logical>> {
+    let usable = usable.to_f64();
+    let shape = f64::from(size.w) / f64::from(size.h.max(1));
+    let number = count as f64;
+    let (height, gap) = (f64::from(WORKSPACE_HEIGHT), f64::from(WORKSPACE_GAP));
+    let wanted = number * height * shape + (number - 1.0).max(0.0) * gap;
+    let room = usable.size.w - 2.0 * f64::from(MARGIN);
+    let fit = (room / wanted.max(1.0)).min(1.0);
+    let (width, height, gap) = (
+        (height * shape * fit).round(),
+        (height * fit).round(),
+        (gap * fit).round(),
+    );
+    let row = number * width + (number - 1.0).max(0.0) * gap;
+    let left = (usable.loc.x + (usable.size.w - row) / 2.0).round();
+    (0..count)
+        .map(|index| {
+            Rectangle::new(
+                Point::from((
+                    left + index as f64 * (width + gap),
+                    usable.loc.y + f64::from(STRIP_TOP),
+                )),
+                (width, height).into(),
+            )
+        })
+        .collect()
 }
 
 fn placed_pose(frame: Rectangle<f64, Logical>) -> Pose {
@@ -615,6 +857,25 @@ mod tests {
             frame(0, 0, 1000, 800),
         );
         assert_eq!(placed[0].1, frame(350, 300, 300, 200));
+    }
+
+    #[test]
+    fn the_strip_keeps_to_the_middle_and_fits_across() {
+        let usable = frame(0, 32, 960, 608);
+        let few = strip(usable, (960, 640).into(), 2);
+        assert_eq!(
+            few,
+            [
+                Rectangle::new((364.0, 56.0).into(), (108.0, 72.0).into()),
+                Rectangle::new((488.0, 56.0).into(), (108.0, 72.0).into()),
+            ]
+        );
+        let many = strip(usable, (960, 640).into(), 12);
+        let across = many[0].merge(many[11]);
+        assert!(usable.to_f64().contains_rect(across), "{across:?}");
+        for pair in many.windows(2) {
+            assert!(!pair[0].overlaps(pair[1]), "{pair:?}");
+        }
     }
 
     #[test]

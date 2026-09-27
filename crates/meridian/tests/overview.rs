@@ -302,6 +302,11 @@ fn the_selected_window_has_its_title_under_it() {
 #[test]
 fn up_and_down_go_between_rows() {
     let overview = Overview::start(false);
+    // Too wide for one row with the rest.
+    let (_wide, _) = overview
+        .session
+        .open_window(Solid::new("wide", 0x80_8080).size(600, 250));
+    overview.session.settle();
     overview.open();
     let selected = overview.shown(None).selected.expect("a window selected");
     overview.key("Up");
@@ -450,4 +455,99 @@ fn the_corner_is_left_to_a_fullscreen_window() {
     session.request(Request::Pointer(PointerAction::MoveTo { x: 0.0, y: 0.0 }));
     push(session, -50.0, -50.0);
     assert!(!overview.active());
+}
+
+fn in_strip(workspace: usize, (x, y): (i32, i32)) -> (i32, i32) {
+    let scale = 108.0 / 960.0;
+    let left = 364 + 124 * i32::try_from(workspace).unwrap();
+    (
+        left + (f64::from(x) * scale).round() as i32,
+        24 + (f64::from(y) * scale).round() as i32,
+    )
+}
+
+fn workspaces(session: &Session) -> (usize, usize) {
+    match session.request(Request::Workspaces(None)) {
+        Response::Workspaces { count, active } => (count, active),
+        other => panic!("workspaces: {other:?}"),
+    }
+}
+
+#[test]
+fn the_workspaces_show_along_the_top() {
+    let overview = Overview::start(false);
+    let red = overview.window("red").id;
+    overview.session.move_window(red, 100, 120);
+    overview.session.focus(red);
+    overview.session.settle();
+    let red = overview.session.window(red);
+    overview.open();
+    let (x, y) = in_strip(0, red.center());
+    let pixel = |x, y| overview.session.screenshot().pixel(x, y);
+    wait_until(
+        || close_to(pixel(x, y), rgb(WINDOWS[0].1)),
+        "red in the first workspace",
+    );
+    let (x, y) = in_strip(1, red.center());
+    assert!(
+        close_to(pixel(x, y), support::BACKGROUND),
+        "the second is empty"
+    );
+    for place in overview.shown(None).places {
+        assert!(place.y >= 128, "{place:?} under the strip");
+    }
+}
+
+#[test]
+fn a_workspace_clicked_is_shown_and_the_overview_stays() {
+    let overview = Overview::start(false);
+    overview.open();
+    let (x, y) = in_strip(1, (480, 320));
+    overview.session.click(x, y);
+    overview.session.settle();
+    assert_eq!(workspaces(&overview.session), (2, 2));
+    let shown = overview.shown(None);
+    assert!(
+        shown.active && shown.places.is_empty(),
+        "{:?}",
+        shown.places
+    );
+
+    let (x, y) = in_strip(0, (480, 320));
+    overview.session.click(x, y);
+    overview.session.settle();
+    assert_eq!(workspaces(&overview.session), (2, 1));
+    assert_eq!(overview.shown(None).places.len(), 3);
+    overview.session.click(x, y);
+    wait_until(|| !overview.active(), "a click on the one shown going back");
+}
+
+#[test]
+fn a_window_dropped_on_a_workspace_goes_there() {
+    let overview = Overview::start(false);
+    overview.open();
+    let red = overview.window("red").id;
+    let from = overview.place(red).center();
+    overview.session.drag(from, in_strip(1, (480, 320)));
+    overview.session.settle();
+    assert_eq!(overview.session.window(red).workspace, 2);
+    let shown = overview.shown(None);
+    assert!(shown.active, "still open");
+    assert_eq!(shown.places.len(), 2);
+    assert!(shown.places.iter().all(|place| place.id != red));
+    assert_eq!(workspaces(&overview.session), (3, 1));
+    assert_ne!(overview.focused(), "red");
+}
+
+#[test]
+fn a_window_dropped_elsewhere_goes_back() {
+    let overview = Overview::start(false);
+    overview.open();
+    let red = overview.window("red").id;
+    let before = overview.place(red);
+    overview.session.drag(before.center(), (20, 620));
+    overview.session.settle();
+    assert_eq!(overview.place(red), before);
+    assert!(overview.active(), "still open");
+    assert_eq!(overview.session.window(red).workspace, 1);
 }

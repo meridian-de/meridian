@@ -58,6 +58,7 @@ use crate::{
     tiling::Snapping,
     wallpaper::Picture,
     window::{CORNER_RADIUS, Window, WindowId},
+    workspaces::WorkspaceId,
 };
 
 const DIM: f32 = 0.3;
@@ -206,13 +207,12 @@ pub fn output_elements(
     };
     closings_under(&mut painter, None);
     // Minimizing, windows go over the ones left shown, which the focus
-    // passing to them raised.
-    let (leaving, staying): (Vec<_>, Vec<_>) = windows
-        .iter_mut()
-        .zip(blocked)
-        .rev()
-        .partition(|(window, _)| window.minimized);
-    for (window, blocked) in leaving.into_iter().chain(staying) {
+    // passing to them raised; a window dragged in the overview goes over
+    // them all.
+    let dragged = overview.and_then(Overview::dragged);
+    let mut order: Vec<_> = windows.iter_mut().zip(blocked).rev().collect();
+    order.sort_by_key(|(window, _)| (Some(window.id) != dragged, !window.minimized));
+    for (window, blocked) in order {
         let spread = overview.and_then(|overview| overview.pose(window.id, now, window.pose(now)));
         let offset = workspaces.offset(window.workspace, now, f64::from(bounds.size.w));
         if let Some(pose) = spread {
@@ -228,7 +228,11 @@ pub fn output_elements(
         closings_under(&mut painter, Some(window.id));
     }
     if let Some(overview) = overview {
-        painter.overview_backdrop(output, overview, selected);
+        let ringed = [
+            Some(workspaces.active()),
+            overview.drop_target(shell.pointer),
+        ];
+        painter.overview_backdrop(output, overview, selected, &ringed);
     }
     painter.layers(output, &BELOW);
     painter.wallpaper(output, &shell.desktop.look, shell.picture.as_ref(), bounds);
@@ -542,6 +546,7 @@ impl Painter<'_> {
         output: &Output,
         overview: &Overview,
         selected: Option<(Pose, f64)>,
+        ringed: &[Option<WorkspaceId>],
     ) {
         let shown = overview.shown.value(self.now) as f32;
         let origin = self.place.origin.to_f64();
@@ -566,6 +571,7 @@ impl Painter<'_> {
                 shown,
             )));
         }
+        self.overview_strip(output, overview, ringed, shown);
         let size = output_area(output).size.to_f64();
         self.elements.push(OutputElement::Shape(RoundedRect::new(
             overview.dim.clone(),
@@ -575,6 +581,63 @@ impl Painter<'_> {
             Radii::default(),
             shown,
         )));
+    }
+
+    fn overview_strip(
+        &mut self,
+        output: &Output,
+        overview: &Overview,
+        ringed: &[Option<WorkspaceId>],
+        shown: f32,
+    ) {
+        let origin = self.place.origin.to_f64();
+        let [r, g, b, _] = self.look.accent;
+        for thumbnail in overview
+            .strip
+            .iter()
+            .filter(|thumbnail| &thumbnail.output == output && thumbnail.texture.is_some())
+        {
+            if let Some(texture) = &thumbnail.texture {
+                self.elements.push(OutputElement::Texture(
+                    TextureRenderElement::from_static_texture(
+                        thumbnail.element.clone(),
+                        self.renderer.context_id(),
+                        self.place.physical(thumbnail.frame.loc),
+                        texture.clone(),
+                        1,
+                        Transform::Normal,
+                        Some(shown),
+                        None,
+                        Some(thumbnail.frame.size.to_i32_round()),
+                        None,
+                        Kind::Unspecified,
+                    ),
+                ));
+            }
+            let Some(ring) = ringed
+                .iter()
+                .rposition(|&ringed| ringed == Some(thumbnail.workspace))
+            else {
+                continue;
+            };
+            let color = if ring == 0 {
+                overview::HIGHLIGHT_COLOR
+            } else {
+                [r, g, b, 1.0]
+            };
+            let reach = Point::from((overview::WORKSPACE_RING, overview::WORKSPACE_RING));
+            self.elements.push(OutputElement::Shape(RoundedRect::new(
+                thumbnail.ring.clone(),
+                &self.assets.shaders,
+                Rectangle::new(
+                    thumbnail.frame.loc - origin - reach,
+                    thumbnail.frame.size + reach.to_size().upscale(2.0),
+                ),
+                color,
+                Radii::all(overview::WORKSPACE_RING),
+                shown,
+            )));
+        }
     }
 
     fn wallpaper(

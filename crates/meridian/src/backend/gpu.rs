@@ -47,6 +47,7 @@ use crate::{
     },
     state::Shell,
     window::{Window, WindowId},
+    workspaces::WorkspaceId,
 };
 
 pub struct Gpu {
@@ -289,6 +290,43 @@ impl Gpu {
         texture
             .as_mut()
             .is_some_and(|texture| self.draw_picture(shell, id, size, texture).is_some())
+    }
+
+    /// Draws a workspace as an output shows it, its windows at rest, into
+    /// `texture`, made anew when it is not `size` large. Whether it was
+    /// drawn.
+    pub fn draw_workspace_texture(
+        &mut self,
+        shell: &mut Shell,
+        output: &Output,
+        workspace: WorkspaceId,
+        size: Size<i32, Physical>,
+        texture: &mut Option<GlesTexture>,
+    ) -> bool {
+        if texture
+            .as_ref()
+            .is_none_or(|texture| texture.size() != (size.w, size.h).into())
+        {
+            *texture = self
+                .renderer
+                .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
+                .inspect_err(|error| tracing::warn!("no texture for a workspace: {error}"))
+                .ok();
+        }
+        let Some(texture) = texture.as_mut() else {
+            return false;
+        };
+        snapshot::workspace(
+            &mut self.renderer,
+            &self.assets,
+            shell,
+            output,
+            workspace,
+            size,
+            texture,
+        )
+        .inspect_err(|error| tracing::warn!("could not draw a workspace: {error}"))
+        .is_ok()
     }
 
     /// The pixels of a client's shared memory buffer.
