@@ -25,6 +25,14 @@ pub fn page() -> gtk::Widget {
                     .bind(key, &object::<adw::SwitchRow>(&builder, row), "active")
                     .build();
             }
+            for (key, row) in [
+                ("tile-gap-inner", "tile_gap_inner"),
+                ("tile-gap-outer", "tile_gap_outer"),
+            ] {
+                behaviour
+                    .bind(key, &object::<adw::SpinRow>(&builder, row), "value")
+                    .build();
+            }
             follow_screenshot_folder(&builder, &behaviour);
         }
         None => {

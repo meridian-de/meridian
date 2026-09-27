@@ -994,45 +994,56 @@ mod behaviour {
     }
 
     #[test]
+    fn more_room_around_tiled_windows() {
+        const MORE_BETWEEN: (i32, i32) = (846, 247);
+        const MORE_AROUND: (i32, i32) = (846, 302);
+        let settings = settings();
+        settings.click(MORE_BETWEEN.0, MORE_BETWEEN.1);
+        settings.wait_value(BEHAVIOUR, "tile-gap-inner", "9");
+        settings.click(MORE_AROUND.0, MORE_AROUND.1);
+        settings.wait_value(BEHAVIOUR, "tile-gap-outer", "9");
+    }
+
+    #[test]
     fn no_snap_layouts() {
         let settings = settings();
-        settings.click(SWITCH_X, 247);
+        settings.click(SWITCH_X, 357);
         settings.wait_value(BEHAVIOUR, "snap-layouts", "false");
     }
 
     #[test]
     fn no_hot_corner() {
         let settings = settings();
-        settings.click(SWITCH_X, 365);
+        settings.click(SWITCH_X, 475);
         settings.wait_value(BEHAVIOUR, "hot-corner", "false");
     }
 
     #[test]
     fn the_top_bar_hidden_in_the_overview() {
         let settings = settings();
-        settings.click(SWITCH_X, 420);
+        settings.click(SWITCH_X, 530);
         settings.wait_value(BEHAVIOUR, "overview-hides-top-bar", "true");
     }
 
     #[test]
     fn the_dock_hidden_in_the_overview() {
         let settings = settings();
-        settings.click(SWITCH_X, 475);
+        settings.click(SWITCH_X, 585);
         settings.wait_value(BEHAVIOUR, "overview-hides-dock", "true");
     }
 
     #[test]
     fn frame_rates_shown() {
-        let settings = Settings::standard().tall(860);
+        let settings = Settings::standard().tall(970);
         settings.open(Page::Behaviour);
-        settings.click(SWITCH_X, 711);
+        settings.click(SWITCH_X, 821);
         settings.wait_value(BEHAVIOUR, "performance-overlay", "true");
     }
 
     #[test]
     fn screenshots_back_in_the_pictures() {
-        const RESET_FOLDER: (i32, i32) = (846, 593);
-        let settings = Settings::standard().tall(860);
+        const RESET_FOLDER: (i32, i32) = (846, 703);
+        let settings = Settings::standard().tall(970);
         settings.open(Page::Behaviour);
         settings.set(BEHAVIOUR, "screenshot-folder", "'/tmp/shots'");
         settings.session.compositor().settle();

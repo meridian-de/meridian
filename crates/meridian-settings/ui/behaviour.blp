@@ -15,6 +15,30 @@ Adw.PreferencesPage page {
       subtitle: "A window dropped at a side covers half the screen, at a corner a quarter, at the top all of it";
     }
 
+    Adw.SpinRow tile_gap_inner {
+      title: "Room Between Tiled Windows";
+      subtitle: "In pixels; none has them touch, square";
+
+      adjustment: Adjustment {
+        lower: 0;
+        upper: 48;
+        step-increment: 1;
+        page-increment: 4;
+      };
+    }
+
+    Adw.SpinRow tile_gap_outer {
+      title: "Room Around Tiled Windows";
+      subtitle: "In pixels, to the edges of the screen, the top bar and the dock";
+
+      adjustment: Adjustment {
+        lower: 0;
+        upper: 48;
+        step-increment: 1;
+        page-increment: 4;
+      };
+    }
+
     Adw.SwitchRow snap_layouts {
       title: "Snap Layouts";
       subtitle: "Resting on a maximize button offers halves, thirds and quarters";
