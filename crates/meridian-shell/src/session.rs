@@ -121,3 +121,21 @@ async fn lock_session() -> Result<(), glib::Error> {
     .await?;
     Ok(())
 }
+
+/// The display the pointer is on, as meridian says.
+pub async fn pointer_output() -> Result<String, String> {
+    let answer = ask_meridian(&["outputs"]).await?;
+    let outputs: serde_json::Value =
+        serde_json::from_str(&answer).map_err(|error| error.to_string())?;
+    outputs["outputs"]
+        .as_array()
+        .and_then(|outputs| {
+            outputs
+                .iter()
+                .find(|output| output["pointer"] == true)
+                .or_else(|| outputs.first())
+        })
+        .and_then(|output| output["name"].as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| "no displays".to_owned())
+}

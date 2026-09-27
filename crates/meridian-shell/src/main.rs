@@ -2,6 +2,7 @@
 
 mod apps;
 mod calculator;
+mod clipboard_history;
 mod control_center;
 mod dock;
 mod docks;
@@ -24,8 +25,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::{
-    apps::Apps, docks::Docks, glass::Glass, panel::Panel, screenshot::Screenshots,
-    wayland::Wayland, window_menu::WindowMenu,
+    apps::Apps, clipboard_history::ClipboardHistory, docks::Docks, glass::Glass, panel::Panel,
+    screenshot::Screenshots, wayland::Wayland, window_menu::WindowMenu,
 };
 
 const LOG_DOMAIN: &str = "meridian-shell";
@@ -79,6 +80,7 @@ struct Started {
     _docks: Rc<Docks>,
     _panel: Rc<Panel>,
     _window_menu: Rc<WindowMenu>,
+    _clipboard_history: Rc<ClipboardHistory>,
 }
 
 fn main() -> glib::ExitCode {
@@ -116,6 +118,7 @@ fn main() -> glib::ExitCode {
             _docks: Docks::new(&shell, application),
             _panel: Panel::new(&shell, application),
             _window_menu: WindowMenu::new(&shell, application),
+            _clipboard_history: ClipboardHistory::new(&shell, application),
         }));
     });
     application.run()

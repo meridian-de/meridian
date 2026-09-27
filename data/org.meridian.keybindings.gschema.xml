@@ -40,6 +40,11 @@
       <summary>Take a screenshot</summary>
       <description>Opens the screenshot tool on the display the pointer is on.</description>
     </key>
+    <key name="clipboard-history" type="as">
+      <default><![CDATA[['<Super>v']]]></default>
+      <summary>Show the clipboard history</summary>
+      <description>Lists the text copied since the session started, to put any of it back on the clipboard.</description>
+    </key>
     <key name="restore-shortcuts" type="as">
       <default><![CDATA[['<Super>Escape']]]></default>
       <summary>Take the shortcuts back</summary>

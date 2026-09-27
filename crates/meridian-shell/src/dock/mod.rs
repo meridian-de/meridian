@@ -317,7 +317,7 @@ impl Dock {
                     }
                 }
                 Change::Pictures => dock.show_pictures(),
-                Change::Workspaces => {}
+                Change::Workspaces | Change::Copied => {}
             }
         }));
         let weak = Rc::downgrade(self);

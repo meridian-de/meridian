@@ -167,9 +167,6 @@ impl Screenshots {
     }
 
     fn keep(self: &Rc<Self>, shot: &gdk::Texture) {
-        if let Some(display) = gdk::Display::default() {
-            display.clipboard().set_texture(shot);
-        }
         let folder = self.folder();
         let name = glib::DateTime::now_local()
             .and_then(|now| now.format("Screenshot From %Y-%m-%d %H-%M-%S.png"))
@@ -177,13 +174,24 @@ impl Screenshots {
         let path = folder.join(name);
         let (weak, shot) = (Rc::downgrade(self), shot.clone());
         glib::spawn_future_local(async move {
-            if let Err(error) = save(&shot, &path).await {
-                glib::g_warning!(crate::LOG_DOMAIN, "{error}");
+            let png = match save(&shot, &path).await {
+                Ok(png) => png,
+                Err(error) => {
+                    glib::g_warning!(crate::LOG_DOMAIN, "{error}");
+                    return;
+                }
+            };
+            let Some(screenshots) = weak.upgrade() else {
                 return;
+            };
+            // Copied whichever surface has the keyboard, as GTK's own
+            // clipboard can only while one of the shell's does.
+            if !screenshots.wayland.copy_png(&png)
+                && let Some(display) = gdk::Display::default()
+            {
+                display.clipboard().set_texture(&shot);
             }
-            if let Some(screenshots) = weak.upgrade() {
-                screenshots.tell(shot, path).await;
-            }
+            screenshots.tell(shot, path).await;
         });
     }
 
@@ -315,7 +323,7 @@ async fn freeze(
 ) -> Result<(gdk::Monitor, gdk::Texture), String> {
     let connector = match connector {
         Some(connector) => connector,
-        None => pointer_output().await?,
+        None => session::pointer_output().await?,
     };
     let monitor = gdk::Display::default()
         .map(|display| display.monitors())
@@ -332,24 +340,7 @@ async fn freeze(
     Ok((monitor, picture))
 }
 
-async fn pointer_output() -> Result<String, String> {
-    let answer = session::ask_meridian(&["outputs"]).await?;
-    let outputs: serde_json::Value =
-        serde_json::from_str(&answer).map_err(|error| error.to_string())?;
-    outputs["outputs"]
-        .as_array()
-        .and_then(|outputs| {
-            outputs
-                .iter()
-                .find(|output| output["pointer"] == true)
-                .or_else(|| outputs.first())
-        })
-        .and_then(|output| output["name"].as_str())
-        .map(str::to_owned)
-        .ok_or_else(|| "no displays".to_owned())
-}
-
-async fn save(shot: &gdk::Texture, path: &Path) -> Result<(), String> {
+async fn save(shot: &gdk::Texture, path: &Path) -> Result<glib::Bytes, String> {
     let mut downloader = gdk::TextureDownloader::new(shot);
     downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
     let (bytes, stride) = downloader.download_bytes();
@@ -369,8 +360,9 @@ async fn save(shot: &gdk::Texture, path: &Path) -> Result<(), String> {
         // Written aside and moved into place, so that no one sees half
         // a picture.
         let part = path.with_extension("png.part");
-        std::fs::write(&part, pixels.save_to_png_bytes())?;
-        std::fs::rename(&part, &path)
+        let png = pixels.save_to_png_bytes();
+        std::fs::write(&part, &png)?;
+        std::fs::rename(&part, &path).map(|()| png)
     })
     .await
     .map_err(|_| format!("{shown} was not saved"))?

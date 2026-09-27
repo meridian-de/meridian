@@ -172,7 +172,7 @@ impl Panel {
                 match change {
                     Change::Windows => panel.show_app(),
                     Change::Workspaces => panel.show_workspaces(),
-                    Change::Moved | Change::Pictures => {}
+                    Change::Moved | Change::Pictures | Change::Copied => {}
                 }
             })));
         let panel = Rc::downgrade(self);

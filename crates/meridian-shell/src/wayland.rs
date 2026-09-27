@@ -1,14 +1,16 @@
 //! The shell's part of GTK's own connection to the compositor: every window
 //! in the session, where it is and the icon it set, the workspaces, pictures
-//! of GTK's displays, and the glass and idle inhibitors that go on the
-//! shell's own surfaces, which is why it has to be GTK's connection and not
-//! one of its own.
+//! of GTK's displays, the clipboard, and the glass and idle inhibitors that
+//! go on the shell's own surfaces, which is why it has to be GTK's
+//! connection and not one of its own.
 //!
 //! What the compositor sends for this module goes to a queue of its own. GDK
 //! and Mesa read the socket too, and whichever of them reads also takes this
 //! queue's events off it, so a thread takes part in every read the way
 //! libwayland lets several readers share one socket, and moves them on to the
 //! queue, which wakes the main loop to dispatch them.
+
+mod clipboard;
 
 use gtk::gdk;
 use std::{
@@ -42,6 +44,7 @@ use wayland_client::{
     },
 };
 use wayland_protocols::{
+    ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1,
     ext::workspace::v1::client::{
         ext_workspace_group_handle_v1::{self, ExtWorkspaceGroupHandleV1},
         ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1},
@@ -63,6 +66,7 @@ use wayland_protocols_wlr::{
     },
 };
 
+use self::clipboard::Clipboard;
 use crate::{
     LOG_DOMAIN,
     protocols::{
@@ -174,6 +178,8 @@ pub enum Change {
     /// about them.
     Pictures,
     Workspaces,
+    /// Something else was copied, for [`Wayland::take_copied`].
+    Copied,
 }
 
 #[derive(Default)]
@@ -182,6 +188,7 @@ struct Changes {
     moved: bool,
     pictures: bool,
     workspaces: bool,
+    copied: bool,
 }
 
 struct State {
@@ -192,6 +199,7 @@ struct State {
     workspaces: Vec<Workspace>,
     next_id: u32,
     activations: u64,
+    copied: Option<ExtDataControlOfferV1>,
     changes: Changes,
 }
 
@@ -212,6 +220,7 @@ pub struct Wayland {
     idle_inhibit: Option<ZwpIdleInhibitManagerV1>,
     screencopy: Option<ZwlrScreencopyManagerV1>,
     shm: Option<WlShm>,
+    clipboard: Option<Clipboard>,
     listeners: RefCell<Vec<(ListenerId, Listener)>>,
     next_listener: std::cell::Cell<u64>,
 }
@@ -237,6 +246,7 @@ impl Wayland {
             workspaces: Vec::new(),
             next_id: 1,
             activations: 0,
+            copied: None,
             changes: Changes::default(),
         };
         let seat = display
@@ -250,6 +260,11 @@ impl Wayland {
             idle_inhibit: globals.bind(&handle, 1..=1, ()).ok(),
             screencopy: globals.bind(&handle, 1..=3, ()).ok(),
             shm: globals.bind(&handle, 1..=1, ()).ok(),
+            clipboard: globals
+                .bind(&handle, 1..=1, ())
+                .ok()
+                .zip(seat.as_ref())
+                .map(|(manager, seat)| Clipboard::new(manager, seat, &handle)),
             connection,
             queue: RefCell::new(queue),
             state: RefCell::new(state),
@@ -425,6 +440,7 @@ impl Wayland {
             (changes.moved, Change::Moved),
             (changes.pictures, Change::Pictures),
             (changes.workspaces, Change::Workspaces),
+            (changes.copied, Change::Copied),
         ] {
             if changed {
                 for listener in &listeners {

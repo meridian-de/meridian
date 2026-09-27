@@ -23,7 +23,7 @@ use std::{
 pub use self::{
     bus::Bus,
     client::Client,
-    clients::{Input, Locker, Locking, Window},
+    clients::{Copier, Input, Locker, Locking, Window},
     compositor::Compositor,
     service::{Answer, Call, FdAnswer, Properties, Reply, Service, ServiceBuilder},
     session::{Session, SessionBuilder},

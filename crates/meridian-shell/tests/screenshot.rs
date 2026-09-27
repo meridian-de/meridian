@@ -221,6 +221,22 @@ fn the_screen_is_saved_whole() {
 }
 
 #[test]
+fn a_shot_saved_is_on_the_clipboard_too() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.mode_button(2);
+    shots.session.compositor().click(x, y);
+    let (x, y) = shots.middle();
+    shots.session.compositor().click(x, y);
+    let saved = fs::read(shots.saved()).expect("the shot saved");
+    wait_until("the shot on the clipboard", || {
+        let mut paste = shots.session.command("wl-paste");
+        paste.args(["--type", "image/png"]);
+        paste.output().is_ok_and(|pasted| pasted.stdout == saved)
+    });
+}
+
+#[test]
 fn what_is_painted_on_a_shot_is_saved_over_it() {
     let shots = Shots::start();
     shots.open();

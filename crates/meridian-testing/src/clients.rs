@@ -1,6 +1,6 @@
 //! Wayland clients a test runs in its own process, each on a thread and a
-//! connection of its own: a window that keeps the input that reaches it,
-//! and a screen locker.
+//! connection of its own: a window that keeps the input that reaches it, a
+//! screen locker, and an app copying text.
 
 use std::{
     io::Write,
@@ -28,6 +28,12 @@ use wayland_client::{
     },
 };
 use wayland_protocols::{
+    ext::data_control::v1::client::{
+        ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
+        ext_data_control_manager_v1::ExtDataControlManagerV1,
+        ext_data_control_offer_v1::ExtDataControlOfferV1,
+        ext_data_control_source_v1::{self, ExtDataControlSourceV1},
+    },
     ext::session_lock::v1::client::{
         ext_session_lock_manager_v1::ExtSessionLockManagerV1,
         ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
@@ -713,6 +719,123 @@ impl Dispatch<ExtSessionLockSurfaceV1, WlSurface> for LockerClient {
     }
 }
 
+/// An app putting text on the clipboard, and serving it for as long as it
+/// is there.
+pub struct Copier {
+    read: Arc<Mutex<Vec<String>>>,
+    manager: ExtDataControlManagerV1,
+    device: ExtDataControlDeviceV1,
+    handle: QueueHandle<CopierClient>,
+    running: Running,
+}
+
+impl Copier {
+    pub fn new(compositor: &Compositor) -> Self {
+        let (connection, stream, globals, queue) = connect::<CopierClient>(compositor);
+        let handle = queue.handle();
+        let manager: ExtDataControlManagerV1 = globals
+            .bind(&handle, 1..=1, ())
+            .expect("ext_data_control_manager_v1");
+        let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
+        let device = manager.get_data_device(&seat, &handle, ());
+        let read = Arc::default();
+        let client = CopierClient {
+            read: Arc::clone(&read),
+        };
+        let running = Running::spawn(connection, stream, queue, client);
+        Self {
+            read,
+            manager,
+            device,
+            handle,
+            running,
+        }
+    }
+
+    pub fn copy(&self, text: &str) {
+        self.offer(text, &["text/plain;charset=utf-8", "text/plain"]);
+    }
+
+    /// Copies `text` marked as a password, as password managers do.
+    pub fn copy_password(&self, text: &str) {
+        self.offer(
+            text,
+            &[
+                "text/plain;charset=utf-8",
+                "text/plain",
+                "x-kde-passwordManagerHint",
+            ],
+        );
+    }
+
+    fn offer(&self, text: &str, types: &[&str]) {
+        let source = self
+            .manager
+            .create_data_source(&self.handle, text.to_owned());
+        for text_type in types {
+            source.offer((*text_type).to_owned());
+        }
+        self.device.set_selection(Some(&source));
+        self.running.flush();
+    }
+
+    /// What of the text it copied others have read, in the order they did.
+    pub fn read(&self) -> Vec<String> {
+        self.read.lock().expect("what was read").clone()
+    }
+
+    #[track_caller]
+    pub fn wait_read(&self, text: &str) {
+        wait_until(&format!("{text:?} read from the clipboard"), || {
+            self.read().iter().any(|read| read == text)
+        });
+    }
+}
+
+struct CopierClient {
+    read: Arc<Mutex<Vec<String>>>,
+}
+
+impl Dispatch<ExtDataControlSourceV1, String> for CopierClient {
+    fn event(
+        client: &mut Self,
+        source: &ExtDataControlSourceV1,
+        event: ext_data_control_source_v1::Event,
+        text: &String,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_data_control_source_v1::Event::Send { fd, .. } => {
+                let _ = std::fs::File::from(fd).write_all(text.as_bytes());
+                client
+                    .read
+                    .lock()
+                    .expect("what was read")
+                    .push(text.clone());
+            }
+            ext_data_control_source_v1::Event::Cancelled => source.destroy(),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ExtDataControlDeviceV1, ()> for CopierClient {
+    fn event(
+        _: &mut Self,
+        _: &ExtDataControlDeviceV1,
+        _: ext_data_control_device_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+
+    wayland_client::event_created_child!(CopierClient, ExtDataControlDeviceV1, [
+        ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
+    ]);
+}
+
 macro_rules! ignore_events {
     ($client:ty: $($proxy:ty),+) => {
         $(
@@ -733,6 +856,7 @@ macro_rules! ignore_events {
 
 ignore_events!(WindowClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwpIdleInhibitManagerV1, ZwpIdleInhibitorV1, XdgToplevelIconManagerV1, XdgToplevelIconV1);
 ignore_events!(LockerClient: WlCompositor, WlSurface, WlShm, WlShmPool, WlOutput, ExtSessionLockManagerV1);
+ignore_events!(CopierClient: ExtDataControlManagerV1, ExtDataControlOfferV1, WlSeat);
 
 impl Dispatch<WlBuffer, ()> for WindowClient {
     fn event(
@@ -777,6 +901,18 @@ impl Dispatch<WlRegistry, GlobalListContents> for WindowClient {
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for LockerClient {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wayland_client::protocol::wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for CopierClient {
     fn event(
         _: &mut Self,
         _: &WlRegistry,

@@ -1,0 +1,300 @@
+//! The clipboard history: the text copied since the shell started, newest
+//! first, kept in memory only and without what password managers copy. It
+//! is shown in a card in the middle of the display the pointer is on, where
+//! Enter or a click puts an entry back on the clipboard, Delete forgets it,
+//! and Escape or a click anywhere else closes it.
+
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    rc::{Rc, Weak},
+};
+
+use adw::prelude::*;
+use gtk::gdk;
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+use crate::{
+    Shell,
+    glass::Corners,
+    motion::{self, Fade},
+    session,
+    wayland::Change,
+};
+
+const ACTION: &str = "clipboard-history";
+const STYLE: &str = include_str!("clipboard_history.css");
+const KEPT: usize = 25;
+const WIDTH: i32 = 480;
+const LIST_HEIGHT: i32 = 420;
+const SHOWN_CHARS: usize = 300;
+const FADE_MSEC: u32 = 160;
+
+pub struct ClipboardHistory {
+    shell: Rc<Shell>,
+    entries: RefCell<VecDeque<String>>,
+    window: gtk::Window,
+    card: gtk::Box,
+    list: gtk::ListBox,
+    empty: gtk::Label,
+    fade: Fade,
+}
+
+impl ClipboardHistory {
+    pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
+        motion::add_timed_style(STYLE);
+        let window = gtk::Window::builder()
+            .application(application)
+            .title("Clipboard History")
+            .css_classes(["clipboard-history"])
+            .build();
+        window.init_layer_shell();
+        window.set_namespace(Some("clipboard-history"));
+        window.set_layer(Layer::Overlay);
+        // All of the display, so that a click anywhere but on the card
+        // closes it.
+        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+            window.set_anchor(edge, true);
+        }
+        window.set_exclusive_zone(-1);
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+
+        let title = gtk::Label::builder()
+            .label("Clipboard")
+            .xalign(0.0)
+            .hexpand(true)
+            .css_classes(["clipboard-history-title"])
+            .build();
+        let clear = gtk::Button::builder()
+            .label("Clear All")
+            .focusable(false)
+            .css_classes(["clipboard-history-clear"])
+            .build();
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        header.append(&title);
+        header.append(&clear);
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::Browse)
+            .css_classes(["clipboard-history-list"])
+            .build();
+        let scrolled = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(LIST_HEIGHT)
+            .child(&list)
+            .build();
+        let empty = gtk::Label::builder()
+            .label("Nothing copied yet")
+            .css_classes(["clipboard-history-empty"])
+            .build();
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["clipboard-history-card"])
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .width_request(WIDTH)
+            .opacity(0.0)
+            .build();
+        card.append(&header);
+        card.append(&scrolled);
+        card.append(&empty);
+        window.set_child(Some(&card));
+
+        let history = Rc::new(Self {
+            shell: Rc::clone(shell),
+            entries: RefCell::default(),
+            fade: Fade::new(&card),
+            window,
+            card,
+            list,
+            empty,
+        });
+        shell.glass.make(&history.card, Corners::Radius(24), 4);
+        history.connect(&clear);
+        let action = gio::SimpleAction::new(ACTION, None);
+        let weak = Rc::downgrade(&history);
+        action.connect_activate(move |_, _| {
+            if let Some(history) = weak.upgrade() {
+                history.toggle();
+            }
+        });
+        application.add_action(&action);
+        history
+    }
+
+    fn connect(self: &Rc<Self>, clear: &gtk::Button) {
+        let weak = Rc::downgrade(self);
+        self.shell.wayland.connect_changed(move |change| {
+            if change == Change::Copied
+                && let Some(history) = weak.upgrade()
+            {
+                history.read_copied();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.list.connect_row_activated(move |_, row| {
+            if let Some(history) = weak.upgrade() {
+                history.copy_again(row.index());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        clear.connect_clicked(move |_| {
+            if let Some(history) = weak.upgrade() {
+                history.entries.borrow_mut().clear();
+                history.show_entries();
+            }
+        });
+
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let Some(history) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            match key {
+                gdk::Key::Escape => history.close(),
+                gdk::Key::Delete | gdk::Key::KP_Delete => history.forget_focused(),
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        self.window.add_controller(keys);
+
+        let outside = gtk::GestureClick::builder().button(0).build();
+        let weak = Rc::downgrade(self);
+        outside.connect_pressed(move |_, _, x, y| {
+            let Some(history) = weak.upgrade() else {
+                return;
+            };
+            let inside = history
+                .card
+                .compute_bounds(&history.window)
+                .is_some_and(|card| {
+                    card.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
+                });
+            if !inside {
+                history.close();
+            }
+        });
+        self.window.add_controller(outside);
+    }
+
+    fn read_copied(self: &Rc<Self>) {
+        let Some(reading) = self.shell.wayland.take_copied() else {
+            return;
+        };
+        let weak: Weak<Self> = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Some(text) = reading.await.filter(|text| !text.trim().is_empty()) else {
+                return;
+            };
+            if let Some(history) = weak.upgrade() {
+                history.keep(text);
+            }
+        });
+    }
+
+    fn keep(&self, text: String) {
+        let mut entries = self.entries.borrow_mut();
+        entries.retain(|kept| *kept != text);
+        entries.push_front(text);
+        entries.truncate(KEPT);
+        drop(entries);
+        if self.window.is_visible() {
+            self.show_entries();
+        }
+    }
+
+    fn copy_again(&self, index: i32) {
+        let text = usize::try_from(index)
+            .ok()
+            .and_then(|index| self.entries.borrow().get(index).cloned());
+        if let Some(text) = text {
+            self.shell.wayland.copy(&text);
+        }
+        self.close();
+    }
+
+    fn forget_focused(&self) {
+        let Some(row) = gtk::prelude::RootExt::focus(&self.window)
+            .and_then(|focus| focus.ancestor(gtk::ListBoxRow::static_type()))
+            .and_downcast::<gtk::ListBoxRow>()
+        else {
+            return;
+        };
+        let index = row.index();
+        if let Ok(at) = usize::try_from(index) {
+            self.entries.borrow_mut().remove(at);
+        }
+        self.show_entries();
+        let next = self
+            .list
+            .row_at_index(index)
+            .or_else(|| self.list.row_at_index(index - 1));
+        if let Some(next) = next {
+            next.grab_focus();
+        }
+    }
+
+    fn show_entries(&self) {
+        self.list.remove_all();
+        for text in self.entries.borrow().iter() {
+            let shown: String = text.trim().chars().take(SHOWN_CHARS).collect();
+            let label = gtk::Label::builder()
+                .label(shown)
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .lines(2)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build();
+            self.list.append(&label);
+        }
+        let empty = self.entries.borrow().is_empty();
+        self.list.set_visible(!empty);
+        self.empty.set_visible(empty);
+    }
+
+    fn toggle(self: &Rc<Self>) {
+        if self.window.is_visible() {
+            self.close();
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let connector = session::pointer_output().await.ok();
+            if let Some(history) = weak.upgrade() {
+                history.open(connector.as_deref());
+            }
+        });
+    }
+
+    fn open(&self, connector: Option<&str>) {
+        let monitor = gdk::Display::default().and_then(|display| {
+            display
+                .monitors()
+                .iter::<gdk::Monitor>()
+                .flatten()
+                .find(|monitor| monitor.connector().as_deref() == connector)
+        });
+        self.window.set_monitor(monitor.as_ref());
+        self.show_entries();
+        self.window.present();
+        if let Some(first) = self.list.row_at_index(0) {
+            first.grab_focus();
+        }
+        // Once drawn as it starts, so that it comes in from there.
+        self.card.add_tick_callback(|card, _| {
+            card.add_css_class("shown");
+            glib::ControlFlow::Break
+        });
+        self.fade.to(true, FADE_MSEC);
+    }
+
+    fn close(&self) {
+        self.card.remove_css_class("shown");
+        self.fade.to(false, 0);
+        self.window.set_visible(false);
+    }
+}

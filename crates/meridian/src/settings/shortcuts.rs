@@ -80,6 +80,7 @@ pub enum ShellAction {
     PreviousTrack,
     ShowApps,
     Screenshot,
+    ClipboardHistory,
 }
 
 impl ShellAction {
@@ -96,6 +97,7 @@ impl ShellAction {
             Self::PreviousTrack => "previous-track",
             Self::ShowApps => "show-apps",
             Self::Screenshot => "screenshot",
+            Self::ClipboardHistory => "clipboard-history",
         }
     }
 
@@ -327,6 +329,7 @@ pub fn meridian_bindings() -> Vec<Binding> {
         binding("tile-right", Action::Tile(Side::Right), &["<Super>Right"]),
         shell_binding(ShellAction::ShowApps, &["<Super>a"]),
         shell_binding(ShellAction::Screenshot, &["Print"]),
+        shell_binding(ShellAction::ClipboardHistory, &["<Super>v"]),
         binding(
             "restore-shortcuts",
             Action::RestoreShortcuts,
