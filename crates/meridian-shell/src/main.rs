@@ -14,6 +14,7 @@ mod motion;
 mod painted;
 mod panel;
 mod protocols;
+mod room;
 mod schedule;
 mod screenshot;
 mod session;

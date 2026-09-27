@@ -201,6 +201,7 @@ fn placed(session: &Session, id: WindowId) -> WindowInfo {
 #[test]
 fn filling_windows_follow_their_output() {
     let (session, left, _) = two_outputs();
+    session.change_settings(|desktop| desktop.behaviour.edge_tiling = false);
     let (_big_client, big) = open(&session, "big", (100, 100));
     session.maximize(big, Switch::On);
     let (_full_client, full) = open(&session, "full", (200, 200));
@@ -249,6 +250,7 @@ fn filling_windows_follow_their_output() {
 #[test]
 fn windows_leave_an_output_that_is_turned_off() {
     let (session, left, right) = two_outputs();
+    session.change_settings(|desktop| desktop.behaviour.edge_tiling = false);
     let (_stay_client, stay) = open(&session, "stay", (100, 100));
     let (_float_client, float) = open(&session, "float", (WIDTH + 100, 100));
     let (_big_client, big) = open(&session, "big", (WIDTH + 200, 100));

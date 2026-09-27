@@ -98,7 +98,9 @@ struct Docked {
 }
 
 fn docked() -> Docked {
-    let session = Session::start();
+    // Maximized windows are maximized, not tiled over the screen as they
+    // are while windows tile at the edges.
+    let session = Session::configured(|config| config.desktop.behaviour.edge_tiling = false);
     let (left_client, left) = session.open_window(Solid::new("left", 0x3060C0));
     let (right_client, right) = session.open_window(Solid::new("right", 0xFF0000));
     let dock = Dock::new(session.connect());

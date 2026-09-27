@@ -74,7 +74,7 @@ fn dragging_the_top_left_corner_keeps_the_opposite_edges() {
 
 #[test]
 fn the_edges_of_a_maximized_window_do_not_resize() {
-    let session = Session::start();
+    let session = Session::maximizing();
     let (_client, window) = open(&session, red("solid"));
     session.maximize(window.id, Switch::On);
     session.settle();
@@ -134,7 +134,7 @@ fn clicking_a_window_raises_and_focuses_it() {
 
 #[test]
 fn a_double_click_on_the_titlebar_maximizes_and_restores() {
-    let session = Session::start();
+    let session = Session::maximizing();
     let (_client, window) = open(&session, red("solid"));
     let (x, y, _, _) = frame(&window);
     session.click(x + 100, y + 20);
@@ -162,7 +162,7 @@ fn a_drag_is_not_the_first_click_of_a_double_click() {
 
 #[test]
 fn dragging_a_maximized_window_brings_it_back_under_the_pointer() {
-    let session = Session::start();
+    let session = Session::maximizing();
     let (_client, window) = open(&session, red("solid"));
     session.maximize(window.id, Switch::On);
     session.settle();
@@ -300,6 +300,7 @@ fn the_minimize_button_minimizes() {
 #[test]
 fn the_maximize_button_maximizes_and_restores() {
     let (session, _client, window) = with_buttons_on_the_left();
+    session.change_settings(|desktop| desktop.behaviour.edge_tiling = false);
     let (x, y) = button_slot(&window, 2);
     session.click(x, y);
     session.settle();

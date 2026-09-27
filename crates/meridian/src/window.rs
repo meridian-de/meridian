@@ -249,6 +249,12 @@ impl Window {
         self.has_state(XdgState::Maximized)
     }
 
+    /// Maximized, or tiled over all of its output as maximizing does while
+    /// windows tile at the edges.
+    pub fn looks_maximized(&self) -> bool {
+        self.maximized() || self.tile == Some(Tile::FULL)
+    }
+
     /// Fullscreen as last told to the client.
     pub fn fullscreen(&self) -> bool {
         self.has_state(XdgState::Fullscreen)

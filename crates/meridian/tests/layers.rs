@@ -70,16 +70,20 @@ fn a_panel_takes_its_zone_out_of_the_usable_area() {
     let panel = panel(&session, 32);
     wait_usable(&session, (0, 32, width, height - 32));
 
+    // Maximized, tiled over what the panel leaves, with room around it.
     let (_client, window) = session.open_window(Solid::new("big", 0xFF0000));
     session.maximize(window.id, Switch::On);
     session.settle();
-    assert_eq!(frame(&session, window.id), (0, 32, width, height - 32));
+    assert_eq!(
+        frame(&session, window.id),
+        (8, 32 + 8, width - 16, height - 32 - 16)
+    );
 
     panel.kill();
     wait_usable(&session, (0, 0, width, height));
     wait_until(
-        || frame(&session, window.id) == (0, 0, width, height),
-        "the window filling the output again",
+        || frame(&session, window.id) == (8, 8, width - 16, height - 16),
+        "the window over the whole output again",
     );
 }
 

@@ -186,7 +186,7 @@ fn a_click_on_the_window_reaches_the_window_inside() {
 
 #[test]
 fn the_output_follows_its_window_as_the_host_sizes_it() {
-    let host = Session::start();
+    let host = Session::maximizing();
     let nested = Nested::start(&host, "500x400");
     let window = host.wait_window("meridian");
     host.maximize(window.id, meridian::control::Switch::On);

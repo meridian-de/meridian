@@ -589,6 +589,26 @@ impl State {
     }
 
     pub fn set_maximized(&mut self, id: WindowId, maximized: bool) {
+        if self.maximizing_tiles(id) {
+            let full = self
+                .shell
+                .window(id)
+                .is_some_and(|window| window.tile == Some(Tile::FULL));
+            if maximized {
+                let output = self
+                    .shell
+                    .window(id)
+                    .and_then(|window| self.output_at(center(window.frame())));
+                if let Some(output) = output {
+                    self.tile(id, &output, Tile::FULL);
+                }
+                return;
+            }
+            if full {
+                self.untile(id);
+                return;
+            }
+        }
         self.reshape(id);
         let Some(window) = self.shell.window(id) else {
             return;
@@ -607,6 +627,16 @@ impl State {
             _ if !fullscreen => self.leave_fill(id),
             _ => self.configure(id),
         }
+    }
+
+    fn maximizing_tiles(&self, id: WindowId) -> bool {
+        let behaviour = &self.shell.desktop.behaviour;
+        behaviour.edge_tiling
+            && behaviour.tile_gaps != TileGaps::default()
+            && self
+                .shell
+                .window(id)
+                .is_some_and(|window| !window.fullscreen())
     }
 
     pub(crate) fn maximize_on(&mut self, id: WindowId, output: &Output) {
@@ -803,7 +833,7 @@ impl State {
         match button {
             WindowButton::Close => self.close(id),
             WindowButton::Maximize => {
-                let maximized = self.shell.window(id).is_some_and(Window::maximized);
+                let maximized = self.shell.window(id).is_some_and(Window::looks_maximized);
                 self.set_maximized(id, !maximized);
             }
             WindowButton::Minimize => self.set_minimized(id, true),

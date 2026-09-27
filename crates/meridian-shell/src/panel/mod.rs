@@ -17,11 +17,12 @@ use crate::{
     glass::Corners,
     menu::{self, Opens},
     motion::{self, has_key, settings_if_installed},
-    session,
+    room, session,
     wayland::{Change, ListenerId, Window},
 };
 
 const STYLE: &str = include_str!("panel.css");
+const FLOATING_PADDING: i32 = 4;
 
 const ACTIONS: &[&str] = &[
     "new-window",
@@ -146,7 +147,28 @@ impl Panel {
         panel.tick_clock();
         panel.apply_settings();
         panel.window.present();
+        // Sized to its new style only once laid out again.
+        if let Some(surface) = panel.window.surface() {
+            let weak = Rc::downgrade(&panel);
+            surface.connect_layout(move |_, _, _| {
+                if let Some(panel) = weak.upgrade() {
+                    panel.fit_zone();
+                }
+            });
+        }
         panel
+    }
+
+    fn fit_zone(&self) {
+        if !self.window.has_css_class("floating") {
+            self.window.auto_exclusive_zone_enable();
+            return;
+        }
+        let height = self.window.height();
+        if height > 0 {
+            self.window
+                .set_exclusive_zone(height - room::given_to_tiles(FLOATING_PADDING));
+        }
     }
 
     fn add_actions(self: &Rc<Self>) {
@@ -193,7 +215,7 @@ impl Panel {
                 }
             });
         }
-        if let Some(settings) = &self.settings {
+        for settings in self.settings.iter().chain(room::behaviour().as_ref()) {
             let panel = Rc::downgrade(self);
             settings.connect_changed(None, move |_, _| {
                 if let Some(panel) = panel.upgrade() {
@@ -302,6 +324,7 @@ impl Panel {
         } else {
             self.shell.glass.unmake(&self.window);
         }
+        self.fit_zone();
         self.show_workspaces();
         self.show_app();
     }

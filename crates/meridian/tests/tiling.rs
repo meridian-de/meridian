@@ -7,7 +7,7 @@ mod support;
 use std::{thread, time::Duration};
 
 use meridian::{
-    control::{PointerAction, Request, WindowInfo},
+    control::{PointerAction, Request, Switch, WindowInfo},
     settings::{TileGaps, WindowButton},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
@@ -361,4 +361,40 @@ fn a_window_beside_two_tiled_over_each_other_resizes_with_both() {
         [main, above, below].map(|window| frame(&session.window(window.id))),
         resized
     );
+}
+
+#[test]
+fn maximized_while_windows_tile_at_the_edges_a_window_is_tiled_over_the_screen() {
+    let session = Session::start();
+    with_maximize_buttons(&session);
+    let (_client, window, _) = open(&session);
+    session.click(MAXIMIZE.0, MAXIMIZE.1);
+    session.settle();
+    let tiled = session.window(window.id);
+    assert!(!tiled.maximized);
+    assert_eq!(frame(&tiled), tile((0, 6), (0, 6)));
+    // Its maximize button puts it back.
+    let (x, y, width, _) = frame(&tiled);
+    session.click(x + width - 52, y + 20);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), frame(&window));
+
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 6), (0, 6)));
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), frame(&window));
+}
+
+#[test]
+fn without_edge_tiling_a_window_maximized_fills_the_screen() {
+    let session = Session::start();
+    session.change_settings(|desktop| desktop.behaviour.edge_tiling = false);
+    let (_client, window, _) = open(&session);
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    let maximized = session.window(window.id);
+    assert!(maximized.maximized);
+    assert_eq!(frame(&maximized), (0, 0, WIDTH, HEIGHT));
 }

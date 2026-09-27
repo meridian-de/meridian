@@ -84,6 +84,12 @@ impl Session {
         Self::configured(|_| {})
     }
 
+    /// As [`Session::start`], with windows maximized for real rather than
+    /// tiled over the screen, as they are while windows tile at the edges.
+    pub fn maximizing() -> Self {
+        Self::configured(|config| config.desktop.behaviour.edge_tiling = false)
+    }
+
     /// Starts from what [`Session::start`] does, changed.
     pub fn configured(change: impl FnOnce(&mut Config)) -> Self {
         let background = f32::from(BACKGROUND[0]) / 255.0;

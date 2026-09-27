@@ -107,7 +107,7 @@ impl State {
             title: window.title(),
             app_id: window.app_id(),
             activated: window.activated,
-            maximized: window.maximized(),
+            maximized: window.looks_maximized(),
             minimized: window.minimized,
             fullscreen: window.fullscreen(),
             parent: window

@@ -67,7 +67,7 @@ impl State {
                 Response::Done
             }
             Request::Maximize(id, switch) => {
-                self.switch_state(id, switch, Window::maximized, Self::set_maximized)
+                self.switch_state(id, switch, Window::looks_maximized, Self::set_maximized)
             }
             Request::Above(id, switch) => {
                 self.switch_state(id, switch, |window| window.above, Self::set_above)

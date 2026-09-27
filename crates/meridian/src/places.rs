@@ -145,7 +145,7 @@ impl State {
             output: output.name(),
             at: frame.loc - usable_area(&output).loc,
             size,
-            maximized: window.maximized(),
+            maximized: window.looks_maximized(),
         };
         self.shell.places.by_app.insert(app, place);
         true

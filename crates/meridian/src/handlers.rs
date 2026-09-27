@@ -72,6 +72,7 @@ use crate::{
     layers::layer_location,
     shell::output_area,
     state::{ClientState, DragIcon, State},
+    tiling::Tile,
     window::WindowId,
 };
 
@@ -363,12 +364,14 @@ impl XdgShellHandler for State {
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        if let Some(id) = self
+        // Tiled over its output rather than maximized, a window still shows
+        // its maximize button, which puts it back.
+        if let Some((id, full)) = self
             .shell
             .window_by_surface(surface.wl_surface())
-            .map(|window| window.id)
+            .map(|window| (window.id, window.tile == Some(Tile::FULL)))
         {
-            self.set_maximized(id, true);
+            self.set_maximized(id, !full);
         }
     }
 

@@ -385,10 +385,27 @@ fn length((start, end): (i32, i32)) -> i32 {
 fn windows_fill_the_room_below_it() {
     let panel = Panel::start();
     let compositor = panel.session.compositor();
+    // Maximized, tiled over what the panel leaves, 8 pixels kept around it.
     let (_big, ids) = panel.open("big", 1);
     compositor.maximize(ids[0], true);
     compositor.settle();
-    assert_eq!(compositor.window(ids[0]).y, panel.usable_top());
+    assert_eq!(compositor.window(ids[0]).y, panel.usable_top() + 8);
+}
+
+#[test]
+fn floating_it_takes_room_down_to_its_islands() {
+    let panel = Panel::start_with(&[("org/meridian/panel", "style", "'floating'")]);
+    let top = panel.usable_top();
+    let middle = panel.session.compositor().outputs()[0].width / 2;
+    let image = panel.screenshot();
+    // The clock's island reaches down to the room left for windows, with
+    // the wallpaper below.
+    let (island, below) = (image.pixel(middle, top - 2), image.pixel(middle, top + 6));
+    let light = |pixel: [u8; 3]| pixel.iter().map(|&channel| i32::from(channel)).sum::<i32>();
+    assert!(
+        light(island) > light(below) + 30,
+        "{island:?} over {below:?}"
+    );
 }
 
 #[test]
@@ -507,7 +524,8 @@ fn the_workspace_dots_open_the_overview() {
 
 #[test]
 fn a_floating_bar_keeps_windows_as_far_below_as_it_floats() {
-    let panel = Panel::start();
+    // With no room kept around tiled windows to leave that to.
+    let panel = Panel::start_with(&[("org/meridian/behaviour", "edge-tiling", "false")]);
     let solid = panel.usable_top();
     let mut command = panel.session.command("gsettings");
     command.args(["set", "org.meridian.panel", "style", "floating"]);

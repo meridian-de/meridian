@@ -251,11 +251,17 @@ fn the_dock_keeps_the_bottom_of_the_display_to_itself() {
     let area = dock.usable();
     assert_eq!((area.x, area.width), (0, dock.width));
     assert!(dock.usable_bottom() > dock.height - 150, "{area:?}");
+    // Down to the top of its plate, the clear margin above left to the
+    // room kept around windows.
+    let (left, _) = dock.plate_ends();
+    let plate_top = dock.screenshot().pixel(left + 30, dock.usable_bottom() + 2);
+    assert!(close_to(plate_top, CARD, 8), "{plate_top:02x?}");
 
+    // Maximized, tiled over what the dock leaves, 8 pixels kept around it.
     let (_big, window) = dock.open("big");
     dock.session.compositor().maximize(window.id, true);
     dock.settle();
-    assert_eq!(dock.info(window.id).height, area.height);
+    assert_eq!(dock.info(window.id).height, area.height - 16);
 }
 
 #[test]

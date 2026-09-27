@@ -14,7 +14,7 @@ use tracing::warn;
 
 use crate::{
     control::KeyAction,
-    settings::{Action, KeyboardLayout, Modifiers, ShellAction, Side, TileGaps, lower},
+    settings::{Action, KeyboardLayout, Modifiers, ShellAction, Side, lower},
     state::State,
     tiling::Tile,
     window::{Window, WindowId, center},
@@ -207,13 +207,6 @@ impl State {
                     self.set_minimized(id, true);
                 }
             }
-            Action::Maximize if self.shell.desktop.behaviour.tile_gaps != TileGaps::default() => {
-                if let Some(id) = focused
-                    && let Some(output) = self.focused_output(id)
-                {
-                    self.tile(id, &output, Tile::FULL);
-                }
-            }
             Action::Unmaximize
                 if focused.is_some_and(|id| {
                     self.shell
@@ -236,14 +229,14 @@ impl State {
                     && self
                         .shell
                         .window(id)
-                        .is_some_and(|window| window.maximized() != maximize)
+                        .is_some_and(|window| window.looks_maximized() != maximize)
                 {
                     self.set_maximized(id, maximize);
                 }
             }
             Action::ToggleMaximized => {
                 if let Some(id) = focused {
-                    let maximized = self.shell.window(id).is_some_and(Window::maximized);
+                    let maximized = self.shell.window(id).is_some_and(Window::looks_maximized);
                     self.set_maximized(id, !maximized);
                 }
             }

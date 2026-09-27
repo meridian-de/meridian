@@ -32,7 +32,7 @@ use crate::{
     apps::{self, Apps},
     glass::Corners,
     launcher::Launcher,
-    menu, motion,
+    menu, motion, room,
     wayland::{Change, ListenerId, Rect, Window},
 };
 
@@ -151,6 +151,7 @@ struct Listeners {
     wayland: Option<ListenerId>,
     apps: Option<u64>,
     settings: Option<glib::SignalHandlerId>,
+    behaviour: Option<(gio::Settings, glib::SignalHandlerId)>,
     clock: Option<(gdk::FrameClock, glib::SignalHandlerId)>,
 }
 
@@ -351,6 +352,15 @@ impl Dock {
                     dock.apply_visibility();
                 }
             }));
+        }
+        if let Some(behaviour) = room::behaviour() {
+            let weak = Rc::downgrade(self);
+            let handler = behaviour.connect_changed(None, move |_, _| {
+                if let Some(dock) = weak.upgrade() {
+                    dock.settle();
+                }
+            });
+            listeners.behaviour = Some((behaviour, handler));
         }
         drop(listeners);
         self.refresh();
@@ -650,7 +660,11 @@ impl Dock {
         };
         let (width, height) = (self.window.width(), self.window.height());
         let exclusive = if self.visibility.get() == Visibility::Always {
-            height - self.lay_out(self.row.width()).headroom
+            let margin = self
+                .row
+                .compute_bounds(&self.window)
+                .map_or(0, |bounds| bounds.y().round() as i32);
+            height - self.lay_out(self.row.width()).headroom - room::given_to_tiles(margin)
         } else {
             0
         };
@@ -1613,6 +1627,9 @@ impl Drop for Dock {
         }
         if let (Some(settings), Some(handler)) = (&self.settings, listeners.settings) {
             settings.disconnect(handler);
+        }
+        if let Some((behaviour, handler)) = listeners.behaviour {
+            behaviour.disconnect(handler);
         }
         if let Some((clock, handler)) = listeners.clock {
             clock.disconnect(handler);

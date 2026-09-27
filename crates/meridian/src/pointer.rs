@@ -404,7 +404,7 @@ impl State {
         let now = Instant::now();
         match self.last_titlebar_click.take() {
             Some((clicked, at)) if clicked == id && now.duration_since(at) <= DOUBLE_CLICK => {
-                let maximized = self.shell.window(id).is_some_and(Window::maximized);
+                let maximized = self.shell.window(id).is_some_and(Window::looks_maximized);
                 self.set_maximized(id, !maximized);
             }
             _ => {

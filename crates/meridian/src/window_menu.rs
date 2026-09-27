@@ -61,7 +61,7 @@ impl State {
             ("y", at.y.to_variant()),
             ("above", window.above.to_variant()),
             ("sticky", window.sticky.to_variant()),
-            ("maximized", window.maximized().to_variant()),
+            ("maximized", window.looks_maximized().to_variant()),
             ("workspace", number.to_variant()),
             ("workspaces", count.to_variant()),
         ]);

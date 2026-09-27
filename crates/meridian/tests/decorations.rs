@@ -77,7 +77,9 @@ fn a_server_side_frame_casts_a_shadow() {
 
 #[test]
 fn a_maximized_frame_is_square() {
-    let session = Session::start();
+    // Maximized for real: while windows tile at the edges, maximizing
+    // tiles them over the screen with room around them.
+    let session = Session::configured(|config| config.desktop.behaviour.edge_tiling = false);
     let (_client, window) = open(&session, Decorations::Server);
     session.maximize(window.id, Switch::On);
     session.settle();
@@ -122,7 +124,9 @@ fn a_tiled_frame_without_room_around_it_is_square() {
 
 #[test]
 fn a_client_side_window_is_as_round_as_the_others() {
-    let session = Session::start();
+    // Maximized for real: while windows tile at the edges, maximizing
+    // tiles them over the screen with room around them.
+    let session = Session::configured(|config| config.desktop.behaviour.edge_tiling = false);
     let (_client, window) = open(&session, Decorations::Client);
     assert_eq!((window.width, window.height), (300, 200));
     let image = session.screenshot();

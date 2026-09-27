@@ -36,7 +36,7 @@ fn focus_raises() {
 
 #[test]
 fn maximize_fills_the_output_and_comes_back() {
-    let session = Session::start();
+    let session = Session::maximizing();
     let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
     session.maximize(window.id, Switch::On);
     session.settle();
@@ -102,7 +102,7 @@ fn a_client_that_dies_takes_its_window_along() {
 
 #[test]
 fn fullscreen_round_trips_keep_the_window_as_it_was() {
-    let session = Session::start();
+    let session = Session::maximizing();
     let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
     let floating = frame(&window);
     let (width, height) = session.size;

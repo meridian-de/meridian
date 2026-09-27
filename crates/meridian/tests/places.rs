@@ -92,7 +92,13 @@ fn where_windows_are_is_kept_from_one_run_to_the_next() {
     let session = remembering(&file);
     let (_client, window) = session.open_window(kept());
     session.settle();
-    assert!(session.window(window.id).maximized);
+    // Maximized again, over all the screen as windows tiling at the edges
+    // are.
+    let (width, height) = session.size;
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (8, 8, width - 16, height - 16)
+    );
     session.maximize(window.id, Switch::Off);
     session.settle();
     assert_eq!(frame(&session.window(window.id)), (60, 50, 420, 300));

@@ -563,7 +563,13 @@ fn a_double_tap_on_the_titlebar_maximizes() {
         assert!(fingers.touch_up(1));
     }
     probe.session.settle();
-    assert!(probe.session.windows()[0].maximized);
+    // Over all the screen, as maximizing tiles windows while they tile at
+    // the edges, with room around it.
+    let window = &probe.session.windows()[0];
+    assert_eq!(
+        (window.x, window.y, window.width, window.height),
+        (8, 8, 960 - 16, 640 - 16)
+    );
 }
 
 #[test]

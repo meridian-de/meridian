@@ -79,8 +79,14 @@ fn a_rule_maximizes_and_lets_what_is_behind_show_through() {
     });
     let (_client, window) = session.open_window(Solid::new("ruled", 0xFF0000).size(200, 150));
     session.settle();
+    // Over all the screen, as maximizing tiles windows while they tile at
+    // the edges.
     let window = session.window(window.id);
-    assert!(window.maximized);
+    let (width, height) = session.size;
+    assert_eq!(
+        (window.x, window.y, window.width, window.height),
+        (8, 8, width - 16, height - 16)
+    );
     let pixel = session.screenshot().pixel(window.x + 300, window.y + 300);
     assert!(
         !close_to(pixel, RED) && !close_to(pixel, BACKGROUND) && pixel[0] > pixel[1],
