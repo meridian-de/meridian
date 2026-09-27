@@ -5,8 +5,8 @@ use adw::prelude::*;
 
 use crate::{
     appearance, autostart, behaviour, date_time, default_apps, displays, dock, keyboard, mouse,
-    multitasking, notifications, power, rows::builder, rows::object, screen_time, shortcuts, sound,
-    topbar, window_rules,
+    multitasking, network, notifications, power, rows::builder, rows::object, screen_time,
+    shortcuts, sound, topbar, window_rules,
 };
 
 struct Page {
@@ -30,12 +30,18 @@ const fn page(
     }
 }
 
-const PAGES: [Page; 17] = [
+const PAGES: [Page; 18] = [
     page(
         "appearance",
         "Appearance",
         "preferences-desktop-appearance-symbolic",
         appearance::page,
+    ),
+    page(
+        "network",
+        "Network & Bluetooth",
+        "network-wireless-symbolic",
+        network::page,
     ),
     page(
         "displays",

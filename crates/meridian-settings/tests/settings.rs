@@ -12,7 +12,8 @@ const SWITCH_X: i32 = 840;
 
 #[derive(Clone, Copy)]
 enum Page {
-    Displays = 1,
+    Network = 1,
+    Displays,
     Sound,
     Notifications,
     Panel,
@@ -1424,7 +1425,8 @@ mod screen_time {
                 std::fs::create_dir_all(&folder).unwrap();
                 keyfile.save_to_file(folder.join("screen-time")).unwrap();
             },
-        );
+        )
+        .tall(900);
         settings.open(Page::ScreenTime);
         settings
     }
@@ -1450,7 +1452,7 @@ mod screen_time {
 
     #[test]
     fn keeping_screen_time() {
-        let settings = Settings::standard();
+        let settings = Settings::standard().tall(900);
         settings.open(Page::ScreenTime);
         settings.click(SWITCH_X, KEEP);
         settings.wait_value("org.meridian.behaviour", "screen-time", "true");
@@ -1812,5 +1814,452 @@ mod autostart {
             user_entry(&settings, "zeta-chat.desktop")
                 .is_some_and(|entry| entry.contains("Name=Zeta Chat") && !entry.contains("Hidden"))
         });
+    }
+}
+
+mod network {
+    use std::collections::HashMap;
+
+    use glib::{Variant, prelude::*, variant::ObjectPath};
+
+    use super::*;
+
+    const NM: &str = "/org/freedesktop/NetworkManager";
+    const WIRED: &str = "/org/freedesktop/NetworkManager/Devices/1";
+    const WIFI: &str = "/org/freedesktop/NetworkManager/Devices/2";
+    const PORT: &str = "/org/freedesktop/NetworkManager/Devices/3";
+    const PHONE: &str = "/org/freedesktop/NetworkManager/Devices/4";
+    const HOME: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
+    const CAFE: &str = "/org/freedesktop/NetworkManager/AccessPoint/2";
+    const OFFICE: &str = "/org/freedesktop/NetworkManager/AccessPoint/3";
+    const ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/1";
+    const SAVED_HOME: &str = "/org/freedesktop/NetworkManager/Settings/1";
+    const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager">
+  <method name="ActivateConnection">
+    <arg type="o" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
+    <arg type="o" direction="out"/>
+  </method>
+  <method name="AddAndActivateConnection">
+    <arg type="a{sa{sv}}" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
+    <arg type="o" direction="out"/><arg type="o" direction="out"/>
+  </method>
+  <property name="Devices" type="ao" access="read"/>
+  <property name="WirelessEnabled" type="b" access="readwrite"/>
+</interface></node>"#;
+    const DEVICE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device">
+  <method name="Disconnect"/>
+  <property name="DeviceType" type="u" access="read"/>
+  <property name="State" type="u" access="read"/>
+  <property name="Managed" type="b" access="read"/>
+  <property name="ActiveConnection" type="o" access="read"/>
+  <property name="Udi" type="s" access="read"/>
+</interface></node>"#;
+    const NM_BLUETOOTH_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device.Bluetooth">
+  <property name="Name" type="s" access="read"/>
+</interface></node>"#;
+    const WIRELESS_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device.Wireless">
+  <property name="AccessPoints" type="ao" access="read"/>
+  <property name="ActiveAccessPoint" type="o" access="read"/>
+</interface></node>"#;
+    const ACCESS_POINT_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.AccessPoint">
+  <property name="Ssid" type="ay" access="read"/>
+  <property name="Strength" type="y" access="read"/>
+  <property name="Flags" type="u" access="read"/>
+  <property name="WpaFlags" type="u" access="read"/>
+  <property name="RsnFlags" type="u" access="read"/>
+</interface></node>"#;
+    const ACTIVE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Connection.Active">
+  <property name="Id" type="s" access="read"/>
+</interface></node>"#;
+    const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings">
+  <method name="ListConnections"><arg type="ao" direction="out"/></method>
+</interface></node>"#;
+    const CONNECTION_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings.Connection">
+  <method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method>
+  <method name="Delete"/>
+</interface></node>"#;
+
+    const USB_SWITCH: (i32, i32) = (840, 152);
+    const PHONE_SWITCH: (i32, i32) = (840, 207);
+    const WIFI_SWITCH: (i32, i32) = (853, 274);
+    const HOME_ROW: (i32, i32) = (600, 324);
+    const OFFICE_ROW: (i32, i32) = (600, 379);
+    const CAFE_ROW: (i32, i32) = (600, 434);
+    const FORGET_HOME: (i32, i32) = (845, 568);
+    const BLUETOOTH_SWITCH: (i32, i32) = (853, 636);
+    const HEADPHONES_ROW: (i32, i32) = (600, 686);
+    const FORGET_HEADPHONES: (i32, i32) = (845, 686);
+    const SPEAKER_ROW: (i32, i32) = (600, 820);
+
+    const ADAPTER: &str = "/org/bluez/hci0";
+    const HEADPHONES: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
+    const SPEAKER: &str = "/org/bluez/hci0/dev_66_77_88_99_AA_BB";
+    const OBJECT_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.DBus.ObjectManager">
+  <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
+</interface></node>"#;
+    const ADAPTER_XML: &str = r#"<node><interface name="org.bluez.Adapter1">
+  <method name="StartDiscovery"/>
+  <method name="StopDiscovery"/>
+  <method name="RemoveDevice"><arg type="o" direction="in"/></method>
+  <property name="Powered" type="b" access="readwrite"/>
+</interface></node>"#;
+    const DEVICE_BLUETOOTH_XML: &str = r#"<node><interface name="org.bluez.Device1">
+  <method name="Connect"/>
+  <method name="Disconnect"/>
+  <method name="Pair"/>
+</interface></node>"#;
+
+    fn path(path: &str) -> ObjectPath {
+        ObjectPath::try_from(path.to_owned()).unwrap()
+    }
+
+    fn paths(list: &[&str]) -> Variant {
+        list.iter()
+            .map(|each| path(each))
+            .collect::<Vec<_>>()
+            .to_variant()
+    }
+
+    fn access_point(name: &str, strength: u8, secured: bool) -> [(&'static str, Variant); 5] {
+        [
+            ("Ssid", name.as_bytes().to_vec().to_variant()),
+            ("Strength", strength.to_variant()),
+            ("Flags", u32::from(secured).to_variant()),
+            ("WpaFlags", 0u32.to_variant()),
+            ("RsnFlags", 0u32.to_variant()),
+        ]
+    }
+
+    fn network_manager(session: &Session) -> Service {
+        Service::builder("org.freedesktop.NetworkManager")
+            .object_with_properties(
+                NM,
+                MANAGER_XML,
+                &[
+                    ("Devices", paths(&[PORT, WIRED, PHONE, WIFI])),
+                    ("WirelessEnabled", true.to_variant()),
+                ],
+                |call, _| {
+                    Ok(Some(if call.method == "ActivateConnection" {
+                        (path(ACTIVE),).to_variant()
+                    } else {
+                        (path(SAVED_HOME), path(ACTIVE)).to_variant()
+                    }))
+                },
+            )
+            .object_with_properties(
+                WIRED,
+                DEVICE_XML,
+                &[
+                    ("DeviceType", 1u32.to_variant()),
+                    ("State", 100u32.to_variant()),
+                    ("Managed", true.to_variant()),
+                    ("ActiveConnection", path(ACTIVE).to_variant()),
+                    (
+                        "Udi",
+                        "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/net/usb0"
+                            .to_variant(),
+                    ),
+                ],
+                |_, _| Ok(None),
+            )
+            .properties(
+                PORT,
+                DEVICE_XML,
+                &[
+                    ("DeviceType", 1u32.to_variant()),
+                    ("State", 20u32.to_variant()),
+                    ("Managed", true.to_variant()),
+                    ("ActiveConnection", path("/").to_variant()),
+                    (
+                        "Udi",
+                        "/sys/devices/pci0000:00/0000:00:1f.6/net/enp0s31f6".to_variant(),
+                    ),
+                ],
+            )
+            .properties(
+                PHONE,
+                DEVICE_XML,
+                &[
+                    ("DeviceType", 5u32.to_variant()),
+                    ("State", 30u32.to_variant()),
+                    ("Managed", true.to_variant()),
+                    ("ActiveConnection", path("/").to_variant()),
+                ],
+            )
+            .properties(PHONE, NM_BLUETOOTH_XML, &[("Name", "Pixel".to_variant())])
+            .properties(
+                WIFI,
+                DEVICE_XML,
+                &[
+                    ("DeviceType", 2u32.to_variant()),
+                    ("State", 30u32.to_variant()),
+                    ("Managed", true.to_variant()),
+                    ("ActiveConnection", path("/").to_variant()),
+                ],
+            )
+            .properties(
+                WIFI,
+                WIRELESS_XML,
+                &[
+                    ("AccessPoints", paths(&[HOME, CAFE, OFFICE])),
+                    ("ActiveAccessPoint", path("/").to_variant()),
+                ],
+            )
+            .properties(HOME, ACCESS_POINT_XML, &access_point("Home", 80, true))
+            .properties(CAFE, ACCESS_POINT_XML, &access_point("Cafe", 40, false))
+            .properties(OFFICE, ACCESS_POINT_XML, &access_point("Office", 60, true))
+            .properties(
+                ACTIVE,
+                ACTIVE_XML,
+                &[("Id", "Wired connection 1".to_variant())],
+            )
+            .object(&format!("{NM}/Settings"), SETTINGS_XML, |_| {
+                Ok(Some((vec![path(SAVED_HOME)],).to_variant()))
+            })
+            .object(SAVED_HOME, CONNECTION_XML, |call| {
+                Ok((call.method == "GetSettings").then(|| {
+                    let settings: HashMap<&str, HashMap<&str, Variant>> = HashMap::from([
+                        ("connection", HashMap::from([("id", "Home".to_variant())])),
+                        (
+                            "802-11-wireless",
+                            HashMap::from([("ssid", b"Home".to_vec().to_variant())]),
+                        ),
+                    ]);
+                    (settings,).to_variant()
+                }))
+            })
+            .start(session.system_bus().address())
+    }
+
+    fn bluez(session: &Session) -> Service {
+        let adapter = [("Powered", true.to_variant())];
+        let managed = |interface: &str, properties: &[(&str, Variant)]| {
+            HashMap::from([(
+                interface.to_owned(),
+                properties
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                    .collect::<HashMap<String, Variant>>(),
+            )])
+        };
+        let objects = HashMap::from([
+            (path(ADAPTER), managed("org.bluez.Adapter1", &adapter)),
+            (
+                path(HEADPHONES),
+                managed(
+                    "org.bluez.Device1",
+                    &[
+                        ("Alias", "Headphones".to_variant()),
+                        ("Name", "Headphones".to_variant()),
+                        ("Paired", true.to_variant()),
+                        ("Connected", false.to_variant()),
+                        ("Icon", "audio-headphones".to_variant()),
+                    ],
+                ),
+            ),
+            (
+                path(SPEAKER),
+                managed(
+                    "org.bluez.Device1",
+                    &[
+                        ("Alias", "Speaker".to_variant()),
+                        ("Name", "Speaker".to_variant()),
+                        ("Paired", false.to_variant()),
+                        ("Connected", false.to_variant()),
+                    ],
+                ),
+            ),
+        ]);
+        let objects = (objects,).to_variant();
+        Service::builder("org.bluez")
+            .object("/", OBJECT_MANAGER_XML, move |_| Ok(Some(objects.clone())))
+            .object_with_properties(ADAPTER, ADAPTER_XML, &adapter, |_, _| Ok(None))
+            .object(HEADPHONES, DEVICE_BLUETOOTH_XML, |_| Ok(None))
+            .object(SPEAKER, DEVICE_BLUETOOTH_XML, |_| Ok(None))
+            .start(session.system_bus().address())
+    }
+
+    struct Page {
+        settings: Settings,
+        network: Service,
+        bluetooth: Service,
+    }
+
+    fn open() -> Page {
+        let mut services = Vec::new();
+        let settings =
+            Settings::prepared(Session::builder().size(1600, 900).system_bus(), |session| {
+                services.push(network_manager(session));
+                services.push(bluez(session));
+            })
+            .tall(900);
+        settings.open(super::Page::Network);
+        let bluetooth = services.pop().unwrap();
+        let network = services.pop().unwrap();
+        // The last each is asked before the page shows what they have.
+        wait_until("the networks read", || {
+            !network.calls_to("GetSettings").is_empty()
+        });
+        wait_until("the devices read", || {
+            !bluetooth.calls_to("GetManagedObjects").is_empty()
+        });
+        settings.session.compositor().settle();
+        Page {
+            settings,
+            network,
+            bluetooth,
+        }
+    }
+
+    #[track_caller]
+    fn wait_call(service: &Service, path: &str, method: &str) -> Variant {
+        wait_until(&format!("{method} called on {path}"), || {
+            service
+                .calls_to(method)
+                .iter()
+                .any(|call| call.path == path)
+        });
+        service
+            .calls_to(method)
+            .into_iter()
+            .find(|call| call.path == path)
+            .unwrap()
+            .parameters
+    }
+
+    fn joined(page: &Page) -> (HashMap<String, HashMap<String, Variant>>, String, String) {
+        let (settings, device, point): (
+            HashMap<String, HashMap<String, Variant>>,
+            ObjectPath,
+            ObjectPath,
+        ) = wait_call(&page.network, NM, "AddAndActivateConnection")
+            .get()
+            .unwrap();
+        (settings, device.to_string(), point.to_string())
+    }
+
+    #[test]
+    fn wifi_switched_off() {
+        let page = open();
+        page.settings.click(WIFI_SWITCH.0, WIFI_SWITCH.1);
+        assert_eq!(
+            wait_call(&page.network, NM, "Set").get::<(String, Variant)>(),
+            Some(("WirelessEnabled".to_owned(), false.to_variant()))
+        );
+    }
+
+    #[test]
+    fn a_known_network_joined_as_saved() {
+        let page = open();
+        page.settings.click(HOME_ROW.0, HOME_ROW.1);
+        let (saved, device, point): (ObjectPath, ObjectPath, ObjectPath) =
+            wait_call(&page.network, NM, "ActivateConnection")
+                .get()
+                .unwrap();
+        assert_eq!(
+            (saved.as_str(), device.as_str(), point.as_str()),
+            (SAVED_HOME, WIFI, HOME)
+        );
+    }
+
+    #[test]
+    fn an_open_network_joined() {
+        let page = open();
+        page.settings.click(CAFE_ROW.0, CAFE_ROW.1);
+        let (settings, device, point) = joined(&page);
+        assert!(settings.is_empty());
+        assert_eq!((device.as_str(), point.as_str()), (WIFI, CAFE));
+    }
+
+    #[test]
+    fn a_network_joined_with_its_password() {
+        let page = open();
+        page.settings.click_to_open(OFFICE_ROW.0, OFFICE_ROW.1);
+        page.settings
+            .session
+            .compositor()
+            .type_text("correct horse");
+        page.settings.session.compositor().settle();
+        page.settings.keys(&["Return"]);
+        let (settings, device, point) = joined(&page);
+        let security = &settings["802-11-wireless-security"];
+        assert_eq!(security["psk"].str(), Some("correct horse"));
+        assert_eq!(security["key-mgmt"].str(), Some("wpa-psk"));
+        assert_eq!((device.as_str(), point.as_str()), (WIFI, OFFICE));
+    }
+
+    #[test]
+    fn a_known_network_forgotten() {
+        let page = open();
+        page.settings.click(FORGET_HOME.0, FORGET_HOME.1);
+        wait_call(&page.network, SAVED_HOME, "Delete");
+    }
+
+    #[test]
+    fn bluetooth_turned_off() {
+        let page = open();
+        page.settings.click(BLUETOOTH_SWITCH.0, BLUETOOTH_SWITCH.1);
+        assert_eq!(
+            wait_call(&page.bluetooth, ADAPTER, "Set").get::<(String, Variant)>(),
+            Some(("Powered".to_owned(), false.to_variant()))
+        );
+    }
+
+    #[test]
+    fn paired_headphones_connected() {
+        let page = open();
+        page.settings.click(HEADPHONES_ROW.0, HEADPHONES_ROW.1);
+        wait_call(&page.bluetooth, HEADPHONES, "Connect");
+    }
+
+    #[test]
+    fn paired_headphones_forgotten() {
+        let page = open();
+        page.settings
+            .click(FORGET_HEADPHONES.0, FORGET_HEADPHONES.1);
+        let (device,): (ObjectPath,) = wait_call(&page.bluetooth, ADAPTER, "RemoveDevice")
+            .get()
+            .unwrap();
+        assert_eq!(device.as_str(), HEADPHONES);
+    }
+
+    #[test]
+    fn a_speaker_nearby_paired_and_connected() {
+        let page = open();
+        page.settings.click(SPEAKER_ROW.0, SPEAKER_ROW.1);
+        wait_call(&page.bluetooth, SPEAKER, "Connect");
+        let calls: Vec<_> = page
+            .bluetooth
+            .calls()
+            .into_iter()
+            .filter(|call| call.path == SPEAKER)
+            .map(|call| call.method)
+            .collect();
+        assert_eq!(calls, ["Pair", "Connect"]);
+    }
+
+    #[test]
+    fn looked_around_while_open() {
+        let page = open();
+        wait_call(&page.bluetooth, ADAPTER, "StartDiscovery");
+    }
+
+    #[test]
+    fn a_phone_sharing_over_usb_is_taken_down() {
+        let page = open();
+        page.settings.click(USB_SWITCH.0, USB_SWITCH.1);
+        wait_call(&page.network, WIRED, "Disconnect");
+    }
+
+    #[test]
+    fn a_phone_is_brought_up_over_bluetooth() {
+        let page = open();
+        page.settings.click(PHONE_SWITCH.0, PHONE_SWITCH.1);
+        let (_, device, _): (ObjectPath, ObjectPath, ObjectPath) =
+            wait_call(&page.network, NM, "ActivateConnection")
+                .get()
+                .unwrap();
+        assert_eq!(device.as_str(), PHONE);
     }
 }

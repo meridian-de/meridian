@@ -1,0 +1,78 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup links_group {
+    visible: false;
+
+    ListBox links {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+
+  Adw.PreferencesGroup wifi_group {
+    title: "Wi-Fi";
+    visible: false;
+
+    header-suffix: Switch wifi_switch {
+      valign: center;
+    };
+
+    ListBox networks {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+
+  Adw.PreferencesGroup known_group {
+    title: "Known Networks";
+    description: "Joined again whenever they are in reach";
+    visible: false;
+
+    ListBox known {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+
+  Adw.PreferencesGroup bluetooth_group {
+    title: "Bluetooth";
+    visible: false;
+
+    header-suffix: Switch bluetooth_switch {
+      valign: center;
+    };
+
+    ListBox devices {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+
+  Adw.PreferencesGroup nearby_group {
+    title: "Nearby Devices";
+    description: "Looked for while this page is open";
+    visible: false;
+
+    ListBox nearby {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+}
