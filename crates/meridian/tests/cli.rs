@@ -175,6 +175,21 @@ fn meridianctl_prints_the_answer_and_says_how_it_went() {
     let (status, _) = meridianctl(&directory.path().join("nothing.sock"), &["outputs"]);
     assert_eq!(status, Some(2));
 
+    let (status, printed) = meridianctl(&control, &["--help"]);
+    assert_eq!(status, Some(0));
+    for request in [
+        "windows",
+        "move-to-workspace",
+        "screenshot",
+        "brightness",
+        "wait idle",
+    ] {
+        assert!(
+            printed.contains(request),
+            "{request} missing from:\n{printed}"
+        );
+    }
+
     let mut subscribed = Running(
         Command::new(env!("CARGO_BIN_EXE_meridianctl"))
             .arg("-s")
