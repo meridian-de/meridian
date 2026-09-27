@@ -76,6 +76,7 @@ struct Displays {
     arrangement_group: adw::PreferencesGroup,
     layout_group: adw::PreferencesGroup,
     brightness_group: adw::PreferencesGroup,
+    night_light_group: adw::PreferencesGroup,
     mirror: adw::SwitchRow,
     primary: adw::ComboRow,
     arrangement: Arrangement,
@@ -107,6 +108,7 @@ pub fn page() -> gtk::Widget {
             arrangement_group: object(&builder, "arrangement"),
             layout_group: object(&builder, "layout"),
             brightness_group: object(&builder, "brightness"),
+            night_light_group: object(&builder, "night_light"),
             mirror: object(&builder, "mirror"),
             primary: object(&builder, "primary"),
             arrangement: Arrangement::new(move |setups| {
@@ -125,6 +127,7 @@ pub fn page() -> gtk::Widget {
     });
     displays.arrangement_group.add(&displays.arrangement);
     bind_brightness(&builder, displays.settings.as_ref());
+    bind_night_light(&builder, displays.settings.as_ref());
     displays
         .brightness_group
         .set_visible(displays.settings.is_some());
@@ -207,6 +210,67 @@ fn bind_brightness(builder: &gtk::Builder, settings: Option<&gio::Settings>) {
         .mapping(|variant, _| Some((variant.get::<f64>()? * 100.0).to_value()))
         .set_mapping(|value, _| Some((value.get::<f64>().ok()? / 100.0).to_variant()))
         .build();
+}
+
+fn bind_night_light(builder: &gtk::Builder, settings: Option<&gio::Settings>) {
+    let Some(settings) = settings else {
+        return;
+    };
+    object::<gtk::Widget>(builder, "night_light").set_visible(true);
+    settings
+        .bind(
+            "night-light",
+            &object::<adw::SwitchRow>(builder, "night_light_on"),
+            "active",
+        )
+        .build();
+    settings
+        .bind(
+            "night-light-scheduled",
+            &object::<adw::SwitchRow>(builder, "night_light_scheduled"),
+            "active",
+        )
+        .build();
+    for (key, row) in [
+        ("night-light-from", "night_light_from"),
+        ("night-light-to", "night_light_to"),
+    ] {
+        settings
+            .bind(key, &object::<adw::SpinRow>(builder, row), "value")
+            .build();
+    }
+    settings
+        .bind(
+            "night-light-temperature",
+            &object::<gtk::Scale>(builder, "night_light_warmth").adjustment(),
+            "value",
+        )
+        .build();
+    for row in [
+        "night_light_scheduled",
+        "night_light_from",
+        "night_light_to",
+        "night_light_warmth_row",
+    ] {
+        settings
+            .bind(
+                "night-light",
+                &object::<gtk::Widget>(builder, row),
+                "sensitive",
+            )
+            .get()
+            .build();
+    }
+    for row in ["night_light_from", "night_light_to"] {
+        settings
+            .bind(
+                "night-light-scheduled",
+                &object::<gtk::Widget>(builder, row),
+                "visible",
+            )
+            .get()
+            .build();
+    }
 }
 
 fn combo_row(title: &str) -> adw::ComboRow {
@@ -360,8 +424,10 @@ impl Displays {
             rows.group.add(widget);
         }
         self.heads.add(&rows.group);
-        self.heads.remove(&self.brightness_group);
-        self.heads.add(&self.brightness_group);
+        for last in [&self.brightness_group, &self.night_light_group] {
+            self.heads.remove(last);
+            self.heads.add(last);
+        }
         self.connect_rows(&rows);
         self.rows.borrow_mut().push(Rc::clone(&rows));
         rows

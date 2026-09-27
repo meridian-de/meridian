@@ -1481,3 +1481,37 @@ mod screen_time {
         );
     }
 }
+
+mod night_light {
+    use super::*;
+
+    const DISPLAYS: &str = "org.meridian.displays";
+    // Under the one display and the brightness.
+    const NIGHT_LIGHT: i32 = 703;
+    const ONLY_AT_NIGHT: i32 = 758;
+
+    fn settings() -> Settings {
+        let settings = Settings::standard().tall(900);
+        settings.open(Page::Displays);
+        settings
+    }
+
+    #[test]
+    fn night_light_turned_on() {
+        let settings = settings();
+        settings.click(SWITCH_X, NIGHT_LIGHT);
+        settings.wait_value(DISPLAYS, "night-light", "true");
+    }
+
+    #[test]
+    fn night_light_all_the_time() {
+        let settings = settings();
+        settings.click(SWITCH_X, ONLY_AT_NIGHT);
+        settings.session.compositor().settle();
+        assert_eq!(settings.get(DISPLAYS, "night-light-scheduled"), "true");
+        settings.click(SWITCH_X, NIGHT_LIGHT);
+        settings.wait_value(DISPLAYS, "night-light", "true");
+        settings.click(SWITCH_X, ONLY_AT_NIGHT);
+        settings.wait_value(DISPLAYS, "night-light-scheduled", "false");
+    }
+}

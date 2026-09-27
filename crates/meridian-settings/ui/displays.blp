@@ -52,6 +52,68 @@ Adw.ToastOverlay page {
       }
     }
 
+    Adw.PreferencesGroup night_light {
+      title: "Night Light";
+      visible: false;
+
+      Adw.SwitchRow night_light_on {
+        title: "Night Light";
+        subtitle: "Warmer colours, with less blue, easier on the eyes at night";
+      }
+
+      Adw.SwitchRow night_light_scheduled {
+        title: "Only at Night";
+        subtitle: "Between the hours below, fading in and out; otherwise all the time";
+      }
+
+      Adw.SpinRow night_light_from {
+        title: "From";
+        subtitle: "The hour it starts";
+
+        adjustment: Adjustment {
+          lower: 0;
+          upper: 23;
+          step-increment: 1;
+          page-increment: 1;
+        };
+      }
+
+      Adw.SpinRow night_light_to {
+        title: "To";
+        subtitle: "The hour it ends";
+
+        adjustment: Adjustment {
+          lower: 0;
+          upper: 23;
+          step-increment: 1;
+          page-increment: 1;
+        };
+      }
+
+      Adw.ActionRow night_light_warmth_row {
+        title: "Warmth";
+
+        Scale night_light_warmth {
+          hexpand: true;
+          width-request: 220;
+          draw-value: false;
+          inverted: true;
+          round-digits: 0;
+
+          adjustment: Adjustment {
+            lower: 1700;
+            upper: 6500;
+            step-increment: 100;
+            page-increment: 500;
+          };
+
+          marks [
+            mark (4000, bottom),
+          ]
+        }
+      }
+    }
+
     Adw.PreferencesGroup unavailable {
       visible: false;
       description: "This session does not let applications set up displays.";
