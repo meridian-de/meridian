@@ -11,6 +11,7 @@ pub mod control;
 mod cursor;
 mod dialogs;
 mod eis;
+mod gestures;
 mod glass;
 mod grabs;
 mod handlers;

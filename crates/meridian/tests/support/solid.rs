@@ -46,6 +46,9 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::{
 use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
 };
+use wayland_protocols::wp::pointer_gestures::zv1::client::{
+    zwp_pointer_gesture_pinch_v1, zwp_pointer_gesture_swipe_v1, zwp_pointer_gestures_v1,
+};
 use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
 use wayland_protocols::wp::relative_pointer::zv1::client::{
     zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
@@ -66,7 +69,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 pub use super::heard::Running;
 use super::{
     glass::{meridian_glass_manager_v1, meridian_glass_v1},
-    heard::{Heard, Pointing, Shell, Touching},
+    heard::{Gesturing, Heard, Pointing, Shell, Touching},
     turns::Turns,
 };
 
@@ -123,6 +126,8 @@ pub struct Solid {
     pub pointer: bool,
     /// Tells the test how the pointer moves, over relative-pointer.
     pub relative: bool,
+    /// Tells the test of touchpad gestures, over pointer-gestures.
+    pub gestures: bool,
     /// Asks to hold the pointer once it comes over its window.
     pub holding: Option<Holding>,
     /// Creates a layer surface instead of an xdg toplevel window.
@@ -239,6 +244,7 @@ impl Solid {
             inhibit_idle: false,
             pointer: false,
             relative: false,
+            gestures: false,
             holding: None,
             layered: None,
             tearing: false,
@@ -395,6 +401,11 @@ impl Solid {
         self.hearing_pointer()
     }
 
+    pub fn hearing_gestures(mut self) -> Self {
+        self.gestures = true;
+        self.hearing_pointer()
+    }
+
     pub fn holding_pointer(mut self, holding: Holding) -> Self {
         self.holding = Some(holding);
         self.hearing_relative_motion()
@@ -515,6 +526,7 @@ struct Client {
     pointer: Option<wl_pointer::WlPointer>,
     constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
     relative_pointers: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
+    gestures: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
     holds: bool,
     touch: Option<wl_touch::WlTouch>,
     xkb: Option<xkb::State>,
@@ -557,6 +569,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         pointer: None,
         constraints: globals.bind(&handle, 1..=1, ()).ok(),
         relative_pointers: globals.bind(&handle, 1..=1, ()).ok(),
+        gestures: globals.bind(&handle, 1..=3, ()).ok(),
         holds: false,
         touch: None,
         xkb: None,
@@ -1350,6 +1363,11 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
                     .expect("zwp_relative_pointer_manager_v1")
                     .get_relative_pointer(&pointer, handle, ());
             }
+            if client.options.gestures {
+                let gestures = client.gestures.as_ref().expect("zwp_pointer_gestures_v1");
+                gestures.get_swipe_gesture(&pointer, handle, ());
+                gestures.get_pinch_gesture(&pointer, handle, ());
+            }
             client.pointer = Some(pointer);
         }
         if capabilities.contains(wl_seat::Capability::Touch) {
@@ -1623,7 +1641,54 @@ impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Client {
     }
 }
 
+impl Dispatch<zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1,
+        event: zwp_pointer_gesture_swipe_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use zwp_pointer_gesture_swipe_v1::Event;
+        let heard = match event {
+            Event::Begin { fingers, .. } => Gesturing::SwipeBegin { fingers },
+            Event::Update { dx, dy, .. } => Gesturing::SwipeUpdate { dx, dy },
+            Event::End { cancelled, .. } => Gesturing::SwipeEnd {
+                cancelled: cancelled != 0,
+            },
+            _ => return,
+        };
+        client.hear(Heard::Gesture(heard));
+    }
+}
+
+impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1,
+        event: zwp_pointer_gesture_pinch_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use zwp_pointer_gesture_pinch_v1::Event;
+        let heard = match event {
+            Event::Begin { fingers, .. } => Gesturing::PinchBegin { fingers },
+            Event::Update {
+                scale, rotation, ..
+            } => Gesturing::PinchUpdate { scale, rotation },
+            Event::End { cancelled, .. } => Gesturing::PinchEnd {
+                cancelled: cancelled != 0,
+            },
+            _ => return,
+        };
+        client.hear(Heard::Gesture(heard));
+    }
+}
+
 ignore_events!(
+    zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
     zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
     zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
     wp_color_manager_v1::WpColorManagerV1,

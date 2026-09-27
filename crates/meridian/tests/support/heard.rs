@@ -109,6 +109,8 @@ pub enum Heard {
     HoldingIdle(ZwpIdleInhibitorV1),
     /// What the pointer did over its windows, when it listens for that.
     Pointer(Pointing),
+    /// A touchpad gesture over its window, over pointer-gestures.
+    Gesture(Gesturing),
     /// How the pointer moved, over relative-pointer.
     Relative {
         dx: f64,
@@ -131,6 +133,16 @@ pub enum Heard {
     /// Its window came onto an output, or left one.
     Entered,
     Left,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Gesturing {
+    SwipeBegin { fingers: u32 },
+    SwipeUpdate { dx: f64, dy: f64 },
+    SwipeEnd { cancelled: bool },
+    PinchBegin { fingers: u32 },
+    PinchUpdate { scale: f64, rotation: f64 },
+    PinchEnd { cancelled: bool },
 }
 
 /// Touch on its windows, positions in the surface the finger came down on.

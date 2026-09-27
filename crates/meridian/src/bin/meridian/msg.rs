@@ -65,6 +65,7 @@ The desktop:
 Input, as if from a device:
   pointer move X Y | move-by DX DY | scroll DX DY
   pointer button left|right|middle|CODE [press|release|click]
+  pointer swipe FINGERS DX DY | pinch FINGERS SCALE DEGREES
   key KEYSYM [press|release|tap]
   type TEXT
 

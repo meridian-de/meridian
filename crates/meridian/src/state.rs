@@ -42,6 +42,7 @@ use smithay::{
         keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
         pointer_constraints::PointerConstraintsState,
+        pointer_gestures::PointerGesturesState,
         presentation::Refresh,
         relative_pointer::RelativePointerManagerState,
         security_context::{SecurityContext, SecurityContextState},
@@ -428,6 +429,7 @@ impl State {
         CursorShapeManagerState::new::<Self>(&dh);
         PointerConstraintsState::new::<Self>(&dh);
         RelativePointerManagerState::new::<Self>(&dh);
+        PointerGesturesState::new::<Self>(&dh);
         let backend = match config.backend {
             BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),
             BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),

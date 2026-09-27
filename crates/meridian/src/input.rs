@@ -2,15 +2,16 @@
 
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, Axis, AxisSource, Device, DeviceCapability, Event, InputBackend,
-        InputEvent, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
-        TouchEvent,
+        AbsolutePositionEvent, Axis, AxisSource, Device, DeviceCapability, Event,
+        GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent, GestureSwipeUpdateEvent,
+        InputBackend, InputEvent, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+        PointerMotionEvent, TouchEvent,
     },
     input::pointer::AxisFrame,
     utils::{Logical, Point},
 };
 
-use crate::{eis::DETENT, shell::output_area, state::State};
+use crate::{eis::DETENT, gestures::Gesture, shell::output_area, state::State};
 
 impl State {
     pub(crate) fn process_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
@@ -53,6 +54,42 @@ impl State {
             InputEvent::TouchUp { event } => self.touch_up(finger(event.slot()), event.time()),
             InputEvent::TouchCancel { event } => self.touch_cancelled(finger(event.slot())),
             InputEvent::TouchFrame { .. } => self.touch_frame(),
+            InputEvent::GestureSwipeBegin { event } => {
+                let fingers = event.fingers();
+                self.gesture(Gesture::SwipeBegin { fingers }, event.time());
+            }
+            InputEvent::GestureSwipeUpdate { event } => {
+                let delta = GestureSwipeUpdateEvent::delta(&event);
+                self.gesture(Gesture::SwipeUpdate { delta }, event.time());
+            }
+            InputEvent::GestureSwipeEnd { event } => {
+                let cancelled = event.cancelled();
+                self.gesture(Gesture::SwipeEnd { cancelled }, event.time());
+            }
+            InputEvent::GesturePinchBegin { event } => {
+                let fingers = event.fingers();
+                self.gesture(Gesture::PinchBegin { fingers }, event.time());
+            }
+            InputEvent::GesturePinchUpdate { event } => {
+                let gesture = Gesture::PinchUpdate {
+                    delta: GesturePinchUpdateEvent::delta(&event),
+                    scale: event.scale(),
+                    rotation: event.rotation(),
+                };
+                self.gesture(gesture, event.time());
+            }
+            InputEvent::GesturePinchEnd { event } => {
+                let cancelled = event.cancelled();
+                self.gesture(Gesture::PinchEnd { cancelled }, event.time());
+            }
+            InputEvent::GestureHoldBegin { event } => {
+                let fingers = event.fingers();
+                self.gesture(Gesture::HoldBegin { fingers }, event.time());
+            }
+            InputEvent::GestureHoldEnd { event } => {
+                let cancelled = event.cancelled();
+                self.gesture(Gesture::HoldEnd { cancelled }, event.time());
+            }
             _ => {}
         }
     }

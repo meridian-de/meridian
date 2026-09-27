@@ -234,6 +234,25 @@ fn pointer(arguments: &[&str]) -> Result<Line, String> {
             };
             vec![PointerAction::Scroll { dx, dy }]
         }
+        ["swipe", fingers, dx, dy] => {
+            let (Ok(fingers), Some(dx), Some(dy)) = (fingers.parse(), number(dx), number(dy))
+            else {
+                return Err("pointer swipe needs fingers, dx and dy".to_owned());
+            };
+            vec![PointerAction::Swipe { fingers, dx, dy }]
+        }
+        ["pinch", fingers, scale, rotation] => {
+            let (Ok(fingers), Some(scale), Some(rotation)) =
+                (fingers.parse(), number(scale), number(rotation))
+            else {
+                return Err("pointer pinch needs fingers, scale and rotation".to_owned());
+            };
+            vec![PointerAction::Pinch {
+                fingers,
+                scale,
+                rotation,
+            }]
+        }
         ["button", name, rest @ ..] => {
             let button = match *name {
                 "left" => BTN_LEFT,
@@ -254,7 +273,9 @@ fn pointer(arguments: &[&str]) -> Result<Line, String> {
         }
         ["button"] => return Err("pointer button needs a button name".to_owned()),
         [other, ..] => return Err(format!("unknown pointer request {other}")),
-        [] => return Err("pointer needs move, move-by, button or scroll".to_owned()),
+        [] => {
+            return Err("pointer needs move, move-by, button, scroll, swipe or pinch".to_owned());
+        }
     };
     Ok(Line {
         requests: requests.into_iter().map(Request::Pointer).collect(),
@@ -444,6 +465,30 @@ mod tests {
         assert_eq!(
             requests("pointer move 3 4"),
             [Request::Pointer(PointerAction::MoveTo { x: 3.0, y: 4.0 })]
+        );
+    }
+
+    #[test]
+    fn a_touchpad_swipes_and_pinches() {
+        assert_eq!(
+            requests("pointer swipe 3 40 -10"),
+            [Request::Pointer(PointerAction::Swipe {
+                fingers: 3,
+                dx: 40.0,
+                dy: -10.0
+            })]
+        );
+        assert_eq!(
+            requests("pointer pinch 2 1.5 10"),
+            [Request::Pointer(PointerAction::Pinch {
+                fingers: 2,
+                scale: 1.5,
+                rotation: 10.0
+            })]
+        );
+        assert_eq!(
+            parse(&split("pointer swipe three 1 1")).unwrap_err(),
+            "pointer swipe needs fingers, dx and dy"
         );
     }
 

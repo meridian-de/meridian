@@ -145,6 +145,20 @@ pub enum PointerAction {
         dx: f64,
         dy: f64,
     },
+    /// A whole swipe on a touchpad, the fingers moving together by this
+    /// much.
+    Swipe {
+        fingers: u32,
+        dx: f64,
+        dy: f64,
+    },
+    /// A whole pinch on a touchpad, spreading the fingers to `scale` and
+    /// turning them by `rotation` degrees clockwise.
+    Pinch {
+        fingers: u32,
+        scale: f64,
+        rotation: f64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

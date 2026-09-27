@@ -20,6 +20,7 @@ use crate::{
         Event, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, Place, PointerAction, Rect, Reply,
         Request, Response, Sandbox, Shot, Switch, WindowChange, WindowInfo,
     },
+    gestures::Gesture,
     layers::usable_area,
     overview::Overview,
     security::sandbox_of,
@@ -542,6 +543,34 @@ impl State {
                         },
                     );
                 self.pointer_scrolled(frame);
+            }
+            PointerAction::Swipe { fingers, dx, dy } => {
+                for gesture in [
+                    Gesture::SwipeBegin { fingers },
+                    Gesture::SwipeUpdate {
+                        delta: (dx, dy).into(),
+                    },
+                    Gesture::SwipeEnd { cancelled: false },
+                ] {
+                    self.gesture(gesture, time);
+                }
+            }
+            PointerAction::Pinch {
+                fingers,
+                scale,
+                rotation,
+            } => {
+                for gesture in [
+                    Gesture::PinchBegin { fingers },
+                    Gesture::PinchUpdate {
+                        delta: (0.0, 0.0).into(),
+                        scale,
+                        rotation,
+                    },
+                    Gesture::PinchEnd { cancelled: false },
+                ] {
+                    self.gesture(gesture, time);
+                }
             }
         }
     }
