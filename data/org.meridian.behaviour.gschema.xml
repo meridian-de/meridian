@@ -16,6 +16,16 @@
       <summary>Open the overview from the top left corner</summary>
       <description>Pushing the pointer on into the top left corner of a display opens the overview, and closes it; not while a window is fullscreen there.</description>
     </key>
+    <key name="overview-hides-top-bar" type="b">
+      <default>false</default>
+      <summary>Hide the top bar in the overview</summary>
+      <description>The top bar fades out while the overview is open.</description>
+    </key>
+    <key name="overview-hides-dock" type="b">
+      <default>false</default>
+      <summary>Hide the dock in the overview</summary>
+      <description>The dock fades out while the overview is open.</description>
+    </key>
     <key name="screenshot-folder" type="s">
       <default>''</default>
       <summary>Where screenshots are saved</summary>

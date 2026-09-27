@@ -172,7 +172,7 @@ pub fn output_elements(
     if let Some(switcher) = &shell.switcher {
         painter.switcher(output, switcher);
     }
-    painter.layers(output, shell.layers_above(output));
+    painter.layers(output, shell.layers_above(output), shell);
     let bounds = shell
         .outputs
         .iter()
@@ -234,7 +234,7 @@ pub fn output_elements(
         ];
         painter.overview_backdrop(output, overview, selected, &ringed);
     }
-    painter.layers(output, &BELOW);
+    painter.layers(output, &BELOW, shell);
     painter.wallpaper(output, &shell.desktop.look, shell.picture.as_ref(), bounds);
     painter.elements
 }
@@ -663,17 +663,18 @@ impl Painter<'_> {
         }
     }
 
-    fn layers(&mut self, output: &Output, layers: &[Layer]) {
+    fn layers(&mut self, output: &Output, layers: &[Layer], shell: &Shell) {
         let map = layer_map_for_output(output);
         for &layer in layers {
             for surface in map.layers_on(layer).rev() {
-                let Some(geometry) = map.layer_geometry(surface) else {
+                let alpha = shell.layer_shown(surface.namespace(), self.now);
+                let Some(geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
                     continue;
                 };
                 let origin = (geometry.loc - surface.geometry().loc)
                     .to_physical_precise_round(self.place.scale);
                 let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-                    surface.render_elements(self.renderer, origin, self.place.scale, 1.0);
+                    surface.render_elements(self.renderer, origin, self.place.scale, alpha);
                 self.elements.extend(elements.into_iter().map(|element| {
                     OutputElement::Surface(posed(
                         element,

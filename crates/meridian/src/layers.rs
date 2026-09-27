@@ -225,7 +225,9 @@ impl State {
         point: Point<f64, Logical>,
     ) -> Option<(LayerSurface, SurfaceHit)> {
         let output = self.output_at(point)?;
-        layer_under(&output, self.shell.layers_above(&output), point)
+        layer_under(&output, self.shell.layers_above(&output), point).filter(|(surface, _)| {
+            !(self.overview_active() && self.shell.overview_hides(surface.namespace()))
+        })
     }
 
     pub(crate) fn layer_below(

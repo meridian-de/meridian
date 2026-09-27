@@ -597,6 +597,30 @@ impl State {
     }
 }
 
+impl Shell {
+    /// Whether the overview hides a layer surface of `namespace` while it
+    /// is open: the shell's top bar or dock, when the settings have it so.
+    pub fn overview_hides(&self, namespace: &str) -> bool {
+        let behaviour = self.desktop.behaviour;
+        match namespace {
+            "panel" => behaviour.overview_hides_top_bar,
+            "dock" => behaviour.overview_hides_dock,
+            _ => false,
+        }
+    }
+
+    /// How far a layer surface of `namespace` shows at `now`, faded out as
+    /// far as the overview is shown when it hides it.
+    pub fn layer_shown(&self, namespace: &str, now: Instant) -> f32 {
+        match &self.overview {
+            Some(overview) if self.overview_hides(namespace) => {
+                1.0 - overview.shown.value(now) as f32
+            }
+            _ => 1.0,
+        }
+    }
+}
+
 fn workspace_stamp(shell: &Shell, thumbnail: &WorkspaceThumbnail) -> u64 {
     let mut hasher = DefaultHasher::new();
     let size = thumbnail.frame.size;

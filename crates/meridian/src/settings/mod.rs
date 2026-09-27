@@ -43,6 +43,9 @@ pub struct Behaviour {
     /// Pushing the pointer into an output's top left corner opens the
     /// overview, and closes it.
     pub hot_corner: bool,
+    /// The top bar and the dock fade out while the overview is open.
+    pub overview_hides_top_bar: bool,
+    pub overview_hides_dock: bool,
 }
 
 impl Default for Behaviour {
@@ -51,6 +54,8 @@ impl Default for Behaviour {
             resize_with_right_button: true,
             edge_tiling: true,
             hot_corner: true,
+            overview_hides_top_bar: false,
+            overview_hides_dock: false,
         }
     }
 }

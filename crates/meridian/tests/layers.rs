@@ -2,7 +2,7 @@ mod support;
 
 use meridian::{
     WindowId,
-    control::{Rect, Switch},
+    control::{Rect, Request, Switch},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer,
@@ -10,7 +10,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use support::{
-    BACKGROUND, Heard, Session, Solid, assert_color,
+    BACKGROUND, Heard, Session, Solid, assert_color, close_to,
     solid::{Layered, Running, relayer},
     wait_until,
 };
@@ -342,4 +342,25 @@ fn exclusive_surfaces_hold_the_keyboard() {
     session.settle();
     click_window();
     typed(&session, "i", &victim);
+}
+
+#[test]
+fn the_overview_hides_the_top_bar_when_asked() {
+    const PANEL: [u8; 3] = [0x30, 0x60, 0xC0];
+    let session = Session::configured(|config| config.desktop.animations.enabled = false);
+    let _panel = panel(&session, 32);
+    let overview = |switch| {
+        session.request(Request::Overview(Some(switch)));
+        session.settle();
+    };
+    let on_bar = || close_to(session.screenshot().pixel(480, 16), PANEL);
+    overview(Switch::On);
+    assert!(on_bar(), "the bar over the overview");
+    overview(Switch::Off);
+
+    session.change_settings(|desktop| desktop.behaviour.overview_hides_top_bar = true);
+    overview(Switch::On);
+    assert!(!on_bar(), "the bar hidden");
+    overview(Switch::Off);
+    assert!(on_bar(), "the bar back");
 }

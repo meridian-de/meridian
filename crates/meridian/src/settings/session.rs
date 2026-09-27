@@ -197,7 +197,13 @@ impl Store {
             dock: open(DOCK, &["live-previews"]),
             behaviour: open(
                 BEHAVIOUR,
-                &["resize-with-right-button", "edge-tiling", "hot-corner"],
+                &[
+                    "resize-with-right-button",
+                    "edge-tiling",
+                    "hot-corner",
+                    "overview-hides-top-bar",
+                    "overview-hides-dock",
+                ],
             ),
         }
     }
@@ -299,6 +305,8 @@ impl Store {
                 behaviour.boolean("resize-with-right-button");
             desktop.behaviour.edge_tiling = behaviour.boolean("edge-tiling");
             desktop.behaviour.hot_corner = behaviour.boolean("hot-corner");
+            desktop.behaviour.overview_hides_top_bar = behaviour.boolean("overview-hides-top-bar");
+            desktop.behaviour.overview_hides_dock = behaviour.boolean("overview-hides-dock");
         }
         if let Some(workspaces) = &self.workspaces
             && !workspaces.boolean("dynamic")
