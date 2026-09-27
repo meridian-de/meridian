@@ -1434,6 +1434,7 @@ dependencies = [
  "meridian-testing",
  "quick-xml 0.42.0",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

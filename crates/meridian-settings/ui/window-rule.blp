@@ -34,6 +34,34 @@ Adw.Dialog dialog {
 
         Adw.EntryRow app_id {
           title: "App ID";
+
+          [suffix]
+          MenuButton pick {
+            icon-name: "view-list-bullet-symbolic";
+            tooltip-text: "Take the App ID of an Open Window";
+            valign: center;
+
+            popover: Popover picks {
+              child: ScrolledWindow {
+                hscrollbar-policy: never;
+                propagate-natural-height: true;
+                max-content-height: 360;
+
+                child: ListBox windows {
+                  selection-mode: none;
+                  width-request: 320;
+
+                  styles [
+                    "navigation-sidebar",
+                  ]
+                };
+              };
+            };
+
+            styles [
+              "flat",
+            ]
+          }
         }
 
         Adw.EntryRow title {
@@ -135,6 +163,19 @@ Adw.Dialog dialog {
             upper: 100;
             value: 100;
             step-increment: 5;
+          };
+        }
+
+        Adw.ComboRow titlebar {
+          title: "Titlebar";
+          subtitle: "Always or never, the desktop draws the window's frame";
+
+          model: StringList {
+            strings [
+              "As the App Asks",
+              "Always",
+              "Never",
+            ]
           };
         }
       }

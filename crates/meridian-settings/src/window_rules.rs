@@ -1,10 +1,17 @@
 //! Window rules: where and how the windows of an app open, which meridian
-//! follows from `window-rules` as each window opens.
+//! follows from `window-rules` as each window opens. A rule can take the
+//! app of a window open, which meridian lists on its control socket.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    io::{BufRead, BufReader, Write},
+    os::unix::net::UnixStream,
+    rc::Rc,
+};
 
 use adw::prelude::*;
 use glib::{Variant, VariantDict};
+use serde::Deserialize;
 
 use crate::rows::{builder, installed_settings, object, row_button, write};
 
@@ -21,6 +28,7 @@ struct Rule {
     above: bool,
     sticky: bool,
     opacity: u32,
+    titlebar: Option<bool>,
 }
 
 impl Default for Rule {
@@ -35,6 +43,7 @@ impl Default for Rule {
             above: false,
             sticky: false,
             opacity: 100,
+            titlebar: None,
         }
     }
 }
@@ -62,6 +71,7 @@ impl Rule {
             above: flag("above"),
             sticky: flag("sticky"),
             opacity: (opacity * 100.0).round().clamp(0.0, 100.0) as u32,
+            titlebar: dict.lookup::<bool>("titlebar").ok().flatten(),
         }
     }
 
@@ -95,6 +105,9 @@ impl Rule {
         }
         if self.opacity < 100 {
             dict.insert("opacity", f64::from(self.opacity) / 100.0);
+        }
+        if let Some(titlebar) = self.titlebar {
+            dict.insert("titlebar", titlebar);
         }
         dict.end()
     }
@@ -132,6 +145,11 @@ impl Rule {
         }
         if self.opacity < 100 {
             parts.push(format!("{}% Opaque", self.opacity));
+        }
+        match self.titlebar {
+            Some(true) => parts.push("With a Titlebar".to_owned()),
+            Some(false) => parts.push("Without a Titlebar".to_owned()),
+            None => {}
         }
         parts.join(" · ")
     }
@@ -274,6 +292,7 @@ struct Form {
     above: adw::SwitchRow,
     sticky: adw::SwitchRow,
     opacity: adw::SpinRow,
+    titlebar: adw::ComboRow,
 }
 
 impl Form {
@@ -296,7 +315,9 @@ impl Form {
             above: object(&builder, "above"),
             sticky: object(&builder, "sticky"),
             opacity: object(&builder, "opacity"),
+            titlebar: object(&builder, "titlebar"),
         };
+        form.pick_windows(&builder);
         // A rule for every window of every app is none the user means.
         for entry in [&form.app_id, &form.title] {
             let (save, app_id, title) = (
@@ -335,6 +356,73 @@ impl Form {
         self.above.set_active(rule.above);
         self.sticky.set_active(rule.sticky);
         self.opacity.set_value(f64::from(rule.opacity));
+        self.titlebar.set_selected(match rule.titlebar {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        });
+    }
+
+    fn pick_windows(&self, builder: &gtk::Builder) {
+        let picks: gtk::Popover = object(builder, "picks");
+        let list: gtk::ListBox = object(builder, "windows");
+        let (app_id, title) = (self.app_id.downgrade(), self.title.downgrade());
+        let shown = list.downgrade();
+        picks.connect_show(move |picks| {
+            let Some(list) = shown.upgrade() else {
+                return;
+            };
+            list.remove_all();
+            let (picks, app_id, title) = (picks.downgrade(), app_id.clone(), title.clone());
+            glib::spawn_future_local(async move {
+                let mut windows = match open_windows().await {
+                    Ok(windows) => windows,
+                    Err(error) => {
+                        glib::g_warning!(crate::LOG_DOMAIN, "no windows to pick from: {error}");
+                        Vec::new()
+                    }
+                };
+                windows.sort_by_key(|window| window.title.to_lowercase());
+                if windows.is_empty() {
+                    list.append(
+                        &gtk::Label::builder()
+                            .label("No Windows")
+                            .margin_top(12)
+                            .margin_bottom(12)
+                            .css_classes(["dim-label"])
+                            .build(),
+                    );
+                }
+                for window in windows {
+                    let row = adw::ActionRow::builder()
+                        .use_markup(false)
+                        .title(if window.title.is_empty() {
+                            &window.app_id
+                        } else {
+                            &window.title
+                        })
+                        .subtitle(&window.app_id)
+                        .activatable(true)
+                        .build();
+                    let (picks, app_id, title) = (picks.clone(), app_id.clone(), title.clone());
+                    row.connect_activated(move |_| {
+                        let (Some(app_id), Some(title)) = (app_id.upgrade(), title.upgrade())
+                        else {
+                            return;
+                        };
+                        if window.app_id.is_empty() {
+                            title.set_text(&window.title);
+                        } else {
+                            app_id.set_text(&window.app_id);
+                        }
+                        if let Some(picks) = picks.upgrade() {
+                            picks.popdown();
+                        }
+                    });
+                    list.append(&row);
+                }
+            });
+        });
     }
 
     fn rule(&self) -> Rule {
@@ -353,8 +441,43 @@ impl Form {
             above: self.above.is_active(),
             sticky: self.sticky.is_active(),
             opacity: self.opacity.value() as u32,
+            titlebar: match self.titlebar.selected() {
+                1 => Some(true),
+                2 => Some(false),
+                _ => None,
+            },
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenWindow {
+    app_id: String,
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Listed {
+    #[serde(default)]
+    windows: Vec<OpenWindow>,
+}
+
+async fn open_windows() -> Result<Vec<OpenWindow>, String> {
+    let socket = std::env::var_os("MERIDIAN_SOCKET")
+        .ok_or_else(|| "MERIDIAN_SOCKET is not set".to_owned())?;
+    let answer = gio::spawn_blocking(move || {
+        let mut stream = UnixStream::connect(&socket)?;
+        stream.write_all(b"windows\n")?;
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer)?;
+        Ok::<_, std::io::Error>(answer)
+    })
+    .await
+    .map_err(|_| "the question was lost".to_owned())?
+    .map_err(|error| format!("meridian did not answer: {error}"))?;
+    serde_json::from_str::<Listed>(&answer)
+        .map(|listed| listed.windows)
+        .map_err(|error| format!("meridian's answer was not understood: {error}"))
 }
 
 #[cfg(test)]
@@ -369,6 +492,7 @@ mod tests {
             size: Some((800, 600)),
             above: true,
             opacity: 80,
+            titlebar: Some(false),
             ..Rule::default()
         };
         let stored = rule.to_variant();
@@ -379,7 +503,7 @@ mod tests {
         assert_eq!(Rule::from_variant(&stored), rule);
         assert_eq!(
             rule.describe(),
-            "Workspace 2 · 800×600 · Always on Top · 80% Opaque"
+            "Workspace 2 · 800×600 · Always on Top · 80% Opaque · Without a Titlebar"
         );
         assert_eq!(Rule::default().title(), "Any App");
     }

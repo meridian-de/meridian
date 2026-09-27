@@ -1061,6 +1061,21 @@ mod window_rules {
     }
 
     #[test]
+    fn a_rule_takes_the_app_of_a_window_picked() {
+        const PICK: (i32, i32) = (664, 148);
+        // Listed by title: beside, then Settings itself.
+        const BESIDE: (i32, i32) = (600, 215);
+        let settings = with_a_rule();
+        settings.click_to_open(ADD.0, ADD.1);
+        settings.click_to_open(PICK.0, PICK.1);
+        settings.click(BESIDE.0, BESIDE.1);
+        settings.click(SAVE.0, SAVE.1);
+        wait_rules(&settings, "a rule for the window beside", |rules| {
+            rules.contains("'app-id': <'beside'>")
+        });
+    }
+
+    #[test]
     fn adding_a_rule() {
         let settings = with_a_rule();
         settings.click_to_open(ADD.0, ADD.1);
