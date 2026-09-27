@@ -178,6 +178,7 @@ mod appearance {
     const ANIMATION_SPEED: i32 = 1484;
     const MINIMIZE_EFFECT: i32 = 1539;
     const GLASS_SWITCH: (i32, i32) = (840, 1658);
+    const SHELL_DARK_SWITCH: (i32, i32) = (840, 1713);
 
     fn builder() -> SessionBuilder {
         Session::builder().size(1600, 1800).setting(
@@ -360,6 +361,13 @@ mod appearance {
         let settings = settings();
         settings.click(GLASS_SWITCH.0, GLASS_SWITCH.1);
         settings.wait_value("org.meridian.appearance", "glass", "true");
+    }
+
+    #[test]
+    fn a_shell_kept_dark() {
+        let settings = settings();
+        settings.click(SHELL_DARK_SWITCH.0, SHELL_DARK_SWITCH.1);
+        settings.wait_value("org.meridian.appearance", "shell-dark", "true");
     }
 }
 

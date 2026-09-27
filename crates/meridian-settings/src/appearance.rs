@@ -88,13 +88,15 @@ fn bind_style(
     let speed: adw::ComboRow = object(builder, "animation_speed");
     let effect: adw::ComboRow = object(builder, "minimize_effect");
     if let Some(appearance) = appearance {
-        appearance
-            .bind(
-                "glass",
-                &object::<adw::SwitchRow>(builder, "glass"),
-                "active",
-            )
-            .build();
+        for key in ["glass", "shell-dark"] {
+            appearance
+                .bind(
+                    key,
+                    &object::<adw::SwitchRow>(builder, &key.replace('-', "_")),
+                    "active",
+                )
+                .build();
+        }
         bind_choices(
             &speed,
             appearance,
