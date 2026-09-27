@@ -1,8 +1,11 @@
-//! How windows answer the pointer, which meridian reads.
+//! How windows answer the pointer, which meridian reads, and where the
+//! shell saves screenshots.
 
 use adw::prelude::*;
 
-use crate::rows::{builder, installed_settings, object};
+use crate::rows::{builder, installed_settings, object, write};
+
+const SCREENSHOT_FOLDER: &str = "screenshot-folder";
 
 pub fn page() -> gtk::Widget {
     let builder = builder("behaviour");
@@ -17,12 +20,62 @@ pub fn page() -> gtk::Widget {
                     .bind(key, &object::<adw::SwitchRow>(&builder, row), "active")
                     .build();
             }
+            follow_screenshot_folder(&builder, &behaviour);
         }
         None => {
-            for group in ["windows_group", "overview_group"] {
+            for group in ["windows_group", "overview_group", "screenshots_group"] {
                 object::<gtk::Widget>(&builder, group).set_visible(false);
             }
         }
     }
     object(&builder, "page")
+}
+
+fn follow_screenshot_folder(builder: &gtk::Builder, behaviour: &gio::Settings) {
+    let row: adw::ActionRow = object(builder, "screenshot_folder");
+    let reset: gtk::Button = object(builder, "screenshot_folder_reset");
+    let show = {
+        let (row, reset) = (row.clone(), reset.clone());
+        move |settings: &gio::Settings| {
+            let folder = settings.string(SCREENSHOT_FOLDER);
+            reset.set_visible(!folder.is_empty());
+            row.set_subtitle(&shown_folder(&folder));
+        }
+    };
+    show(behaviour);
+    behaviour.connect_changed(Some(SCREENSHOT_FOLDER), move |settings, _| show(settings));
+    let settings = behaviour.clone();
+    reset.connect_clicked(move |_| write(&settings, SCREENSHOT_FOLDER, &"".to_variant()));
+    let settings = behaviour.clone();
+    row.connect_activated(move |row| {
+        let dialog = gtk::FileDialog::builder().title("Choose a Folder").build();
+        let settings = settings.clone();
+        dialog.select_folder(
+            row.root().and_downcast_ref::<gtk::Window>(),
+            gio::Cancellable::NONE,
+            move |chosen| {
+                if let Some(path) = chosen.ok().and_then(|folder| folder.path()) {
+                    write(
+                        &settings,
+                        SCREENSHOT_FOLDER,
+                        &path.to_string_lossy().to_variant(),
+                    );
+                }
+            },
+        );
+    });
+}
+
+fn shown_folder(folder: &str) -> String {
+    let path = if folder.is_empty() {
+        glib::user_special_dir(glib::UserDirectory::Pictures)
+            .unwrap_or_else(glib::home_dir)
+            .join("Screenshots")
+    } else {
+        folder.into()
+    };
+    match path.strip_prefix(glib::home_dir()) {
+        Ok(inside) => format!("~/{}", inside.display()),
+        Err(_) => path.display().to_string(),
+    }
 }

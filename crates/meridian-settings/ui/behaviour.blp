@@ -24,4 +24,24 @@ Adw.PreferencesPage page {
       subtitle: "Pushing the pointer into the top left corner opens the overview";
     }
   }
+
+  Adw.PreferencesGroup screenshots_group {
+    title: "Screenshots";
+
+    Adw.ActionRow screenshot_folder {
+      title: "Save Folder";
+      activatable: true;
+
+      [suffix]
+      Button screenshot_folder_reset {
+        icon-name: "edit-undo-symbolic";
+        tooltip-text: "Save to the Pictures Folder";
+        valign: center;
+
+        styles [
+          "flat",
+        ]
+      }
+    }
+  }
 }

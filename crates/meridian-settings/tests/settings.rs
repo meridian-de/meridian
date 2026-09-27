@@ -912,6 +912,16 @@ mod behaviour {
         settings.click(SWITCH_X, 334);
         settings.wait_value(BEHAVIOUR, "hot-corner", "false");
     }
+
+    #[test]
+    fn screenshots_back_in_the_pictures() {
+        const RESET_FOLDER: (i32, i32) = (846, 428);
+        let settings = settings();
+        settings.set(BEHAVIOUR, "screenshot-folder", "'/tmp/shots'");
+        settings.session.compositor().settle();
+        settings.click(RESET_FOLDER.0, RESET_FOLDER.1);
+        settings.wait_value(BEHAVIOUR, "screenshot-folder", "''");
+    }
 }
 
 #[test]
