@@ -6,6 +6,7 @@ mod idle;
 mod locker;
 mod logind;
 mod media;
+mod notifications;
 mod pam;
 mod screen;
 

@@ -760,3 +760,57 @@ fn what_is_playing_can_be_paused_while_locked() {
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }
+
+const NOTIFICATIONS_NAME: &str = "org.freedesktop.Notifications";
+const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
+const NOTIFICATIONS: &str = "org.meridian.Notifications";
+const NOTIFICATIONS_XML: &str = r#"<node><interface name="org.meridian.Notifications">
+  <method name="LockScreen"><arg type="a(ssu)" direction="out"/></method>
+  <signal name="Changed"/>
+</interface></node>"#;
+
+type Waiting = Arc<Mutex<Vec<(String, String, u32)>>>;
+
+fn notifications(locking: &Setup, waiting: &Waiting) -> Service {
+    let told = Arc::clone(waiting);
+    Service::builder(NOTIFICATIONS_NAME)
+        .object(NOTIFICATIONS_PATH, NOTIFICATIONS_XML, move |_| {
+            Ok(Some((told.lock().unwrap().clone(),).to_variant()))
+        })
+        .start(locking.session.session_bus().address())
+}
+
+fn card_rows(locking: &Setup) -> usize {
+    let (width, height) = size(&locking.session);
+    let image = locking.session.compositor().screenshot();
+    let sum = |pixel: [u8; 3]| pixel.iter().map(|&channel| i32::from(channel)).sum::<i32>();
+    (0..height)
+        .filter(|&y| {
+            sum(image.pixel(width / 2 + 155, y)) > sum(image.pixel(width / 2 + 200, y)) + 20
+        })
+        .count()
+}
+
+#[test]
+fn the_notifications_waiting_are_counted_while_locked() {
+    let Some(locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let waiting = Waiting::default();
+    let server = notifications(&locking, &waiting);
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    wait_until("the lock to ask", || {
+        !server.calls_to("LockScreen").is_empty()
+    });
+    locking.session.compositor().settle();
+    let none = card_rows(&locking);
+    waiting
+        .lock()
+        .unwrap()
+        .push(("Chat".to_owned(), String::new(), 3));
+    server.emit(NOTIFICATIONS_PATH, NOTIFICATIONS, "Changed", None);
+    wait_until("the count on the lock", || card_rows(&locking) > none + 20);
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}

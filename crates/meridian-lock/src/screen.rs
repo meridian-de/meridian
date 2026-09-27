@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use crate::{
     fingerprint::{self, Reader, Scan},
     media::Media,
+    notifications::Waiting,
     pam,
 };
 
@@ -37,7 +38,7 @@ window.lock-screen {
 .lock-entry {
     min-width: 280px;
 }
-.lock-media {
+.lock-media, .lock-notifications {
     margin-top: 24px;
     padding: 10px 12px;
     min-width: 320px;
@@ -70,6 +71,7 @@ pub struct LockScreen {
     clock: RefCell<Option<glib::SourceId>>,
     reader: RefCell<Option<Rc<Reader>>>,
     media: RefCell<Option<Rc<Media>>>,
+    waiting: RefCell<Option<Rc<Waiting>>>,
     hint: RefCell<String>,
 }
 
@@ -116,6 +118,7 @@ impl LockScreen {
             clock: RefCell::default(),
             reader: RefCell::default(),
             media: RefCell::default(),
+            waiting: RefCell::default(),
             hint: RefCell::default(),
         });
         let weak = Rc::downgrade(&screen);
@@ -162,6 +165,7 @@ impl LockScreen {
         });
         self.clock.replace(Some(clock));
         self.media.replace(Some(Media::follow()));
+        self.waiting.replace(Some(Waiting::follow()));
         // The monitor signal fires for every monitor before this returns.
         self.instance.lock();
         self.tick();
@@ -224,6 +228,7 @@ impl LockScreen {
             reader.stop();
         }
         self.media.take();
+        self.waiting.take();
         self.hint.take();
         if let Some(clock) = self.clock.take() {
             clock.remove();
@@ -251,6 +256,9 @@ impl LockScreen {
         content.append(&date);
         if let Some(media) = self.media.borrow().as_ref() {
             content.append(&media.card());
+        }
+        if let Some(waiting) = self.waiting.borrow().as_ref() {
+            content.append(&waiting.card());
         }
 
         let avatar = adw::Avatar::new(96, Some(&self.name), true);
