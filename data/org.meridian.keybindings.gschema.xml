@@ -30,6 +30,10 @@
       <summary>Tile the window on the right half</summary>
       <description>A window tiled on the left half is put back as it was.</description>
     </key>
+    <key name="toggle-fullscreen" type="as">
+      <default><![CDATA[['<Super>f']]]></default>
+      <summary>Make the window fullscreen, or put it back</summary>
+    </key>
     <key name="show-apps" type="as">
       <default><![CDATA[['<Super>a']]]></default>
       <summary>Show the apps</summary>

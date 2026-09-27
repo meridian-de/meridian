@@ -177,6 +177,21 @@ fn super_up_and_down_tile_over_the_screen_and_restore() {
 }
 
 #[test]
+fn super_f_makes_a_window_fullscreen_and_puts_it_back() {
+    let session = Session::start();
+    let (_client, window) = open(&session, "first", 100);
+    let (width, height) = support::SIZE;
+    session.chord(&["Super_L", "f"]);
+    session.settle();
+    let full = session.window(window.id);
+    assert!(full.fullscreen);
+    assert_eq!(place(&full), (0, 0, width, height));
+    session.chord(&["Super_L", "f"]);
+    session.settle();
+    assert_eq!(place(&session.window(window.id)), place(&window));
+}
+
+#[test]
 fn without_room_around_tiles_super_up_and_down_maximize_and_restore() {
     let session = Session::configured(|config| {
         config.desktop.behaviour.tile_gaps = TileGaps::default();

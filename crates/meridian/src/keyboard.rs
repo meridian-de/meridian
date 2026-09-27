@@ -234,6 +234,12 @@ impl State {
                     self.set_maximized(id, maximize);
                 }
             }
+            Action::ToggleFullscreen => {
+                if let Some(id) = focused {
+                    let fullscreen = self.shell.window(id).is_some_and(Window::fullscreen);
+                    self.set_fullscreen(id, !fullscreen);
+                }
+            }
             Action::ToggleMaximized => {
                 if let Some(id) = focused {
                     let maximized = self.shell.window(id).is_some_and(Window::looks_maximized);

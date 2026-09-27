@@ -39,6 +39,7 @@ pub enum Action {
     /// from the other half.
     Tile(Side),
     ToggleMaximized,
+    ToggleFullscreen,
     SwitchLayout,
     SwitchLayoutBackward,
     Terminal,
@@ -331,6 +332,7 @@ pub fn meridian_bindings() -> Vec<Binding> {
         binding("overview", Action::Overview, &["<Super>s"]),
         binding("tile-left", Action::Tile(Side::Left), &["<Super>Left"]),
         binding("tile-right", Action::Tile(Side::Right), &["<Super>Right"]),
+        binding("toggle-fullscreen", Action::ToggleFullscreen, &["<Super>f"]),
         shell_binding(ShellAction::ShowApps, &["<Super>a"]),
         shell_binding(ShellAction::Screenshot, &["Print"]),
         shell_binding(ShellAction::ClipboardHistory, &["<Super>v"]),
