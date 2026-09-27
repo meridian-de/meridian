@@ -96,6 +96,7 @@ impl State {
             refresh_following: nested,
         });
         self.enable(output);
+        self.rehome_layers();
         self.publish_outputs();
     }
 
@@ -292,13 +293,7 @@ impl State {
         self.shell.outputs.retain(|other| other != output);
         self.shell.unlit.retain(|other| other != output);
         self.power_gone(output);
-        {
-            let mut map = layer_map_for_output(output);
-            for layer in map.layers().cloned().collect::<Vec<_>>() {
-                layer.layer_surface().send_close();
-                map.unmap_layer(&layer);
-            }
-        }
+        self.unplace_layers(output);
         let Some(global) = self
             .heads
             .iter_mut()
@@ -371,6 +366,7 @@ impl State {
                 self.refit(*id, &target);
             }
         }
+        self.rehome_layers();
         for output in self.shell.outputs.clone() {
             self.layers_changed(&output);
         }

@@ -38,6 +38,12 @@ pub const ABOVE: [Layer; 2] = [Layer::Overlay, Layer::Top];
 pub const BELOW: [Layer; 2] = [Layer::Bottom, Layer::Background];
 const MENU_SHIFT: f64 = 8.0;
 
+struct OnPrimary;
+
+fn on_primary(layer: &LayerSurface) -> bool {
+    layer.user_data().get::<OnPrimary>().is_some()
+}
+
 /// What of an output windows may cover: all of it but the zones layer
 /// surfaces keep for themselves.
 pub fn usable_area(output: &Output) -> Rectangle<i32, Logical> {
@@ -87,17 +93,15 @@ impl WlrLayerShellHandler for State {
         _layer: Layer,
         namespace: String,
     ) {
-        let output = output
-            .as_ref()
-            .and_then(Output::from_resource)
-            .or_else(|| self.primary_output())
-            .or_else(|| self.output_at(self.shell.pointer))
-            .or_else(|| self.shell.outputs.first().cloned());
-        let Some(output) = output else {
+        let chosen = output.as_ref().and_then(Output::from_resource);
+        let Some(output) = chosen.clone().or_else(|| self.panel_output()) else {
             surface.send_close();
             return;
         };
         let layer = LayerSurface::new(surface, namespace);
+        if chosen.is_none() {
+            layer.user_data().insert_if_missing(|| OnPrimary);
+        }
         if let Err(error) = layer_map_for_output(&output).map_layer(&layer) {
             warn!("layer surface {} not placed: {error}", layer.namespace());
         }
@@ -110,6 +114,9 @@ impl WlrLayerShellHandler for State {
     }
 
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
+        self.shell
+            .unplaced_layers
+            .retain(|layer| layer.layer_surface() != &surface);
         if let Some((output, layer)) = self.layer_of(surface.wl_surface()) {
             layer_map_for_output(&output).unmap_layer(&layer);
             self.layers_changed(&output);
@@ -204,6 +211,67 @@ impl State {
         }
         self.layers_changed(&output);
         true
+    }
+
+    /// Fits the windows filling an output to what its layers leave them,
+    /// and gives the keyboard to whom it goes now.
+    /// The display the desktop's panels are on: the primary one, else the
+    /// first.
+    pub fn panel_output(&self) -> Option<Output> {
+        self.primary_output()
+            .or_else(|| self.shell.outputs.first().cloned())
+    }
+
+    pub(crate) fn unplace_layers(&mut self, output: &Output) {
+        let mut map = layer_map_for_output(output);
+        for layer in map.layers().cloned().collect::<Vec<_>>() {
+            map.unmap_layer(&layer);
+            if on_primary(&layer) {
+                self.shell.unplaced_layers.push(layer);
+            } else {
+                layer.layer_surface().send_close();
+            }
+        }
+    }
+
+    pub(crate) fn rehome_layers(&mut self) {
+        let Some(home) = self.panel_output() else {
+            return;
+        };
+        let mut moving = std::mem::take(&mut self.shell.unplaced_layers);
+        for output in self.shell.outputs.clone() {
+            if output == home {
+                continue;
+            }
+            let leaving: Vec<LayerSurface> = {
+                let mut map = layer_map_for_output(&output);
+                let leaving: Vec<_> = map
+                    .layers()
+                    .filter(|layer| on_primary(layer))
+                    .cloned()
+                    .collect();
+                for layer in &leaving {
+                    map.unmap_layer(layer);
+                }
+                leaving
+            };
+            if !leaving.is_empty() {
+                moving.extend(leaving);
+                self.layers_changed(&output);
+            }
+        }
+        if moving.is_empty() {
+            return;
+        }
+        {
+            let mut map = layer_map_for_output(&home);
+            for layer in &moving {
+                if let Err(error) = map.map_layer(layer) {
+                    warn!("layer surface {} not placed: {error}", layer.namespace());
+                }
+            }
+        }
+        self.layers_changed(&home);
     }
 
     pub(crate) fn layers_changed(&mut self, output: &Output) {

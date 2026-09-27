@@ -200,6 +200,8 @@ pub struct Shell {
     pub outputs: Vec<Output>,
     /// Outputs in the layout turned dark.
     pub unlit: Vec<Output>,
+    /// Layer surfaces kept on the primary display, while no display is on.
+    pub unplaced_layers: Vec<LayerSurface>,
     /// While a locker holds the session, nothing else is shown or reached.
     pub locked: Option<Locked>,
     /// Where the pointer is, in the layout.
@@ -562,6 +564,7 @@ impl State {
         self.name_cursor();
         if previous.layouts != self.shell.desktop.layouts {
             self.restore_layout();
+            self.rehome_layers();
         }
         if previous.workspaces != self.shell.desktop.workspaces {
             self.tidy_workspaces();

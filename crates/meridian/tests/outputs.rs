@@ -200,15 +200,11 @@ fn placed(session: &Session, id: WindowId) -> WindowInfo {
 
 #[test]
 fn filling_windows_follow_their_output() {
-    let (session, _, right) = two_outputs();
-    let (_big_client, big) = open(&session, "big", (WIDTH + 100, 100));
+    let (session, left, _) = two_outputs();
+    let (_big_client, big) = open(&session, "big", (100, 100));
     session.maximize(big, Switch::On);
-    let (_full_client, full) = open(&session, "full", (WIDTH + 200, 200));
+    let (_full_client, full) = open(&session, "full", (200, 200));
     session.fullscreen(full, Switch::On);
-    session.request(Request::Pointer(PointerAction::MoveTo {
-        x: f64::from(WIDTH + 400),
-        y: 300.0,
-    }));
     let panel = session.open(
         Solid::new("panel", 0x3060C0)
             .size(300, 40)
@@ -221,32 +217,32 @@ fn filling_windows_follow_their_output() {
     panel
         .heard()
         .wait_for("the panel drawn", |heard| *heard == Heard::Drawn);
-    wait_until(|| session.output(&right).usable.y == 40, "the panel's zone");
+    wait_until(|| session.output(&left).usable.y == 40, "the panel's zone");
     wait_until(
-        || frame(&placed(&session, big)) == (WIDTH, 40, WIDTH, HEIGHT - 40),
+        || frame(&placed(&session, big)) == (0, 40, WIDTH, HEIGHT - 40),
         "the window filling what the panel leaves",
     );
-    assert_eq!(frame(&placed(&session, full)), (WIDTH, 0, WIDTH, HEIGHT));
+    assert_eq!(frame(&placed(&session, full)), (0, 0, WIDTH, HEIGHT));
 
     configure(
         &session,
-        &right,
+        &left,
         &Ask {
             scale: Some(2.0),
             ..Ask::default()
         },
     );
     wait_until(
-        || session.output(&right).width == WIDTH / 2,
+        || session.output(&left).width == WIDTH / 2,
         "the scale taken",
     );
     wait_until(
-        || frame(&placed(&session, big)) == (WIDTH, 40, WIDTH / 2, HEIGHT / 2 - 40),
+        || frame(&placed(&session, big)) == (0, 40, WIDTH / 2, HEIGHT / 2 - 40),
         "the maximized window scaled with the output",
     );
     assert_eq!(
         frame(&placed(&session, full)),
-        (WIDTH, 0, WIDTH / 2, HEIGHT / 2)
+        (0, 0, WIDTH / 2, HEIGHT / 2)
     );
 }
 
@@ -512,6 +508,61 @@ fn the_primary_display_takes_panels_that_choose_none() {
         "the panel on the primary display",
     );
     assert_eq!(session.output("HEADLESS-1").usable.y, 0);
+}
+
+fn top_panel(session: &Session) -> Running {
+    session.open(
+        Solid::new("panel", 0x3060C0)
+            .size(300, 40)
+            .layered(Layered {
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                zone: 40,
+                ..Layered::default()
+            }),
+    )
+}
+
+#[track_caller]
+fn wait_panel_on(session: &Session, name: &str) {
+    wait_until(
+        || {
+            session
+                .outputs()
+                .iter()
+                .all(|output| (output.usable.y == 40) == (output.name == name))
+        },
+        &format!("the panel on {name} alone"),
+    );
+}
+
+#[test]
+fn a_panel_that_chooses_no_display_follows_the_primary_one() {
+    let session = kept_session(Vec::new(), 2);
+    let _panel = top_panel(&session);
+    wait_panel_on(&session, "HEADLESS-1");
+    let mut layout = vec![
+        kept("HEADLESS-1", (WIDTH, HEIGHT), (0, 0), 1.0),
+        kept("HEADLESS-2", (WIDTH, HEIGHT), (WIDTH, 0), 1.0),
+    ];
+    layout[1].primary = true;
+    session.change_settings(|desktop| desktop.layouts = vec![layout]);
+    wait_panel_on(&session, "HEADLESS-2");
+}
+
+#[test]
+fn a_panel_moves_off_a_display_unplugged_and_waits_out_having_none() {
+    let session = kept_session(Vec::new(), 2);
+    let _panel = top_panel(&session);
+    wait_panel_on(&session, "HEADLESS-1");
+    session.request(Request::Unplug("HEADLESS-1".to_owned()));
+    wait_panel_on(&session, "HEADLESS-2");
+    session.request(Request::Unplug("HEADLESS-2".to_owned()));
+    session.settle();
+    let Response::Output(plugged) = session.request(Request::Plug) else {
+        panic!("no output plugged in");
+    };
+    // A panel closed would have gone for good.
+    wait_panel_on(&session, &plugged.name);
 }
 
 fn tearing(session: &Session) -> bool {
