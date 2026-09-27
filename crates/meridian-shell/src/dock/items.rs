@@ -12,7 +12,9 @@ use adw::prelude::*;
 use gtk::{gdk, graphene};
 
 use super::{Dock, preview::Preview, stack::Folder};
-use crate::{motion, wayland::Window};
+use crate::{glass::Corners, motion, wayland::Window};
+
+const NAME_RADIUS: i32 = 12;
 
 /// The app's icon over the corner of a minimized window's picture, or of a
 /// folder's, is this large beside an icon.
@@ -194,8 +196,10 @@ impl Dock {
         button.set_child(Some(&column));
 
         let name_label = gtk::Label::new(None);
+        let pill = gtk::Box::builder().css_classes(["dock-name-pill"]).build();
+        pill.append(&name_label);
         let name = gtk::Popover::builder()
-            .child(&name_label)
+            .child(&pill)
             .autohide(false)
             .has_arrow(false)
             .position(gtk::PositionType::Top)
@@ -203,6 +207,9 @@ impl Dock {
             .can_target(false)
             .build();
         name.set_parent(&button);
+        self.shell
+            .glass
+            .make(&pill, Corners::Radius(NAME_RADIUS), 3);
         let folder = (kind == Kind::Stack)
             .then(|| Folder::new(key.strip_prefix(super::STACK_KEY).unwrap_or(&key)));
         let item = Rc::new(Item {
