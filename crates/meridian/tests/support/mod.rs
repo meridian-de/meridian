@@ -3,6 +3,7 @@
 #![allow(dead_code, unused_imports)]
 
 pub mod alpha;
+pub mod blur;
 pub mod capture;
 pub mod clipboard;
 pub mod color;

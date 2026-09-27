@@ -4,7 +4,7 @@ use meridian::control::WindowInfo;
 use smithay::utils::Size;
 
 use support::{
-    Session, Solid, close_to,
+    Heard, Session, Solid, blur, close_to,
     glass::meridian_glass_v1::Contrast,
     solid::{Decorations, Running},
     wait_until,
@@ -87,6 +87,35 @@ fn what_is_behind_shows_blurred() {
     // Beside the glass the edge stays sharp.
     assert!(close_to(shot.pixel(398, 100), rgb(RED)));
     assert!(close_to(shot.pixel(403, 100), rgb(BLUE)));
+}
+
+#[test]
+fn an_app_asking_for_what_is_behind_blurred_gets_it() {
+    let behind = Behind::start();
+    let (client, window) = behind.session.open_window(
+        Solid::new("terminal", 0)
+            .tint(0)
+            .decorations(Decorations::Client)
+            .size(300, 200)
+            .with_input(),
+    );
+    behind.session.move_window(window.id, 300, 150);
+    let Heard::Opened { surface, .. } = client
+        .heard()
+        .wait_for("a window", |heard| matches!(heard, Heard::Opened { .. }))
+    else {
+        unreachable!()
+    };
+    blur::blur_behind(&surface, (0, 0, 300, 200));
+    behind.session.settle();
+    let shot = behind.session.screenshot();
+    for x in [398, 403] {
+        let color = shot.pixel(x, 250);
+        assert!(
+            mixed(color),
+            "red and blue do not run into each other behind the window: {color:02x?}"
+        );
+    }
 }
 
 #[test]

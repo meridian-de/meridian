@@ -38,6 +38,7 @@ use smithay::{
     utils::{Clock, Logical, Monotonic, Point},
     wayland::{
         alpha_modifier::AlphaModifierState,
+        background_effect::BackgroundEffectState,
         commit_timing::CommitTimingManagerState,
         compositor::{CompositorClientState, CompositorState, SurfaceData},
         cursor_shape::CursorShapeManagerState,
@@ -440,6 +441,7 @@ impl State {
         FifoManagerState::new::<Self>(&dh);
         AlphaModifierState::new::<Self>(&dh);
         XdgSystemBellState::new::<Self>(&dh);
+        BackgroundEffectState::new::<Self>(&dh);
         CommitTimingManagerState::new::<Self>(&dh);
         InputMethodManagerState::new::<Self, _>(&dh, unsandboxed);
         let backend = match config.backend {

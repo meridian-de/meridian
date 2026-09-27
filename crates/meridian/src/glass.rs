@@ -1,7 +1,8 @@
 //! `meridian_glass_v1`: parts of the shell's surfaces that what is behind them
 //! shows through, blurred, as through a pane of frosted
 //! glass. What a surface asks for is kept with it, applied on its commits;
-//! the renderer draws it.
+//! the renderer draws it. Apps asking for what is behind them blurred, over
+//! ext-background-effect, get plain panes of it.
 
 use smithay::{
     reexports::wayland_server::{
@@ -11,7 +12,8 @@ use smithay::{
     utils::{Logical, Rectangle},
     wayland::{
         Dispatch2, GlobalDispatch2,
-        compositor::{Cacheable, with_states},
+        background_effect::{BackgroundEffectSurfaceCachedState, ExtBackgroundEffectHandler},
+        compositor::{Cacheable, RectangleKind, RegionAttributes, with_states},
     },
 };
 
@@ -84,8 +86,51 @@ pub fn glass_of(surface: &WlSurface) -> Option<Glass> {
     with_states(surface, |states| {
         let mut cached = states.cached_state.get::<Glass>();
         let current = cached.current();
-        (!current.shapes.is_empty()).then(|| current.clone())
+        if !current.shapes.is_empty() {
+            return Some(current.clone());
+        }
+        let mut effect = states
+            .cached_state
+            .get::<BackgroundEffectSurfaceCachedState>();
+        let shapes = blurred(effect.current().blur_region.as_ref()?);
+        (!shapes.is_empty()).then(|| Glass {
+            shapes,
+            ..Glass::default()
+        })
     })
+}
+
+fn blurred(region: &RegionAttributes) -> Vec<Shape> {
+    let mut rects: Vec<Rectangle<i32, Logical>> = Vec::new();
+    for &(kind, rect) in &region.rects {
+        match kind {
+            RectangleKind::Add => rects.push(rect),
+            RectangleKind::Subtract => {
+                rects = rects
+                    .into_iter()
+                    .flat_map(|kept| kept.subtract_rect(rect))
+                    .collect();
+            }
+        }
+    }
+    rects
+        .into_iter()
+        .filter(|rect| !rect.is_empty())
+        .map(|rect| Shape {
+            rect,
+            radius: 0,
+            opacity: 1.0,
+        })
+        .collect()
+}
+
+impl ExtBackgroundEffectHandler for State {
+    fn set_blur_region(&mut self, surface: WlSurface, _: RegionAttributes) {
+        self.shell.glazed.retain(Resource::is_alive);
+        if !self.shell.glazed.contains(&surface) {
+            self.shell.glazed.push(surface);
+        }
+    }
 }
 
 pub fn create_global(display: &DisplayHandle) {
