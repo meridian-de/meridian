@@ -1,7 +1,9 @@
 //! Show Apps: the installed apps in a card in the middle of the display, a
 //! search field over a column of categories beside the list, walked with the
-//! arrow keys and started with Enter or a click. It holds the keyboard while
-//! it is open, and a click anywhere else but on the dock closes it.
+//! arrow keys and started with Enter or a click. The search also works out
+//! sums, and finds open windows and the pages of Settings, each unless turned
+//! off. It holds the keyboard while it is open, and a click anywhere else but
+//! on the dock closes it.
 
 use std::{
     cell::{Cell, RefCell},
@@ -14,7 +16,7 @@ use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
-    Shell,
+    Shell, apps, calculator,
     glass::Corners,
     motion::{self, Fade},
     wayland::Rect,
@@ -94,6 +96,101 @@ const CATEGORIES: &[Category] = &[
     },
 ];
 
+struct SettingsPage {
+    name: &'static str,
+    title: &'static str,
+    icon: &'static str,
+    keywords: &'static str,
+}
+
+const SETTINGS_PAGES: &[SettingsPage] = &[
+    SettingsPage {
+        name: "appearance",
+        title: "Appearance",
+        icon: "preferences-desktop-appearance-symbolic",
+        keywords: "dark light style accent colour color wallpaper background theme icons cursor fonts text glass animations",
+    },
+    SettingsPage {
+        name: "displays",
+        title: "Displays",
+        icon: "video-display-symbolic",
+        keywords: "monitors screens resolution scale refresh rate brightness arrangement",
+    },
+    SettingsPage {
+        name: "sound",
+        title: "Sound",
+        icon: "audio-speakers-symbolic",
+        keywords: "volume audio speakers headphones microphone output input",
+    },
+    SettingsPage {
+        name: "panel",
+        title: "Panel",
+        icon: "go-top-symbolic",
+        keywords: "top bar clock date tray",
+    },
+    SettingsPage {
+        name: "dock",
+        title: "Dock",
+        icon: "user-bookmarks-symbolic",
+        keywords: "icons auto-hide magnification show apps launcher downloads trash folders",
+    },
+    SettingsPage {
+        name: "keyboard",
+        title: "Keyboard",
+        icon: "input-keyboard-symbolic",
+        keywords: "layouts input sources language repeat compose",
+    },
+    SettingsPage {
+        name: "shortcuts",
+        title: "Keyboard Shortcuts",
+        icon: "preferences-desktop-keyboard-shortcuts-symbolic",
+        keywords: "keys bindings hotkeys",
+    },
+    SettingsPage {
+        name: "mouse",
+        title: "Mouse & Touchpad",
+        icon: "input-mouse-symbolic",
+        keywords: "pointer speed scrolling tap click",
+    },
+    SettingsPage {
+        name: "multitasking",
+        title: "Multitasking",
+        icon: "preferences-desktop-multitasking-symbolic",
+        keywords: "workspaces switcher alt tab",
+    },
+    SettingsPage {
+        name: "behaviour",
+        title: "Behaviour",
+        icon: "preferences-system-symbolic",
+        keywords: "windows tiling snap layouts overview hot corner screenshots frame rate",
+    },
+    SettingsPage {
+        name: "window-rules",
+        title: "Window Rules",
+        icon: "focus-windows-symbolic",
+        keywords: "apps windows workspace size position opacity always on top",
+    },
+    SettingsPage {
+        name: "screen-lock",
+        title: "Screen Lock",
+        icon: "system-lock-screen-symbolic",
+        keywords: "lock blank idle suspend password",
+    },
+];
+
+struct Hit {
+    found: Found,
+    title: String,
+    about: String,
+    icon: gio::Icon,
+}
+
+enum Found {
+    Sum(String),
+    Window(u32),
+    Page(&'static str),
+}
+
 struct Searchable {
     name: String,
     haystack: String,
@@ -149,6 +246,7 @@ impl Query {
 }
 
 pub struct Launcher {
+    shell: Rc<Shell>,
     settings: Option<gio::Settings>,
     window: gtk::Window,
     card: gtk::Box,
@@ -157,6 +255,9 @@ pub struct Launcher {
     list: gtk::ListView,
     selection: gtk::SingleSelection,
     store: gio::ListStore,
+    sums: gio::ListStore,
+    windows: gio::ListStore,
+    pages: gio::ListStore,
     filter: gtk::CustomFilter,
     sorter: gtk::CustomSorter,
     category_buttons: Vec<gtk::ToggleButton>,
@@ -201,14 +302,16 @@ impl Launcher {
         let store = gio::ListStore::new::<gio_unix::DesktopAppInfo>();
         let filter = filter_for(&query);
         let sorter = sorter_for(&query);
+        let apps = gtk::SortListModel::new(
+            Some(gtk::FilterListModel::new(
+                Some(store.clone()),
+                Some(filter.clone()),
+            )),
+            Some(sorter.clone()),
+        );
+        let (found, [sums, windows, pages]) = around(apps);
         let selection = gtk::SingleSelection::builder()
-            .model(&gtk::SortListModel::new(
-                Some(gtk::FilterListModel::new(
-                    Some(store.clone()),
-                    Some(filter.clone()),
-                )),
-                Some(sorter.clone()),
-            ))
+            .model(&found)
             .autoselect(false)
             .can_unselect(true)
             .build();
@@ -247,6 +350,7 @@ impl Launcher {
         window.set_child(Some(&card));
 
         let launcher = Rc::new(Self {
+            shell: Rc::clone(shell),
             settings: settings.cloned(),
             fade: Fade::new(&card),
             window,
@@ -256,6 +360,9 @@ impl Launcher {
             list,
             selection,
             store,
+            sums,
+            windows,
+            pages,
             filter,
             sorter,
             category_buttons,
@@ -483,11 +590,90 @@ impl Launcher {
     }
 
     fn refilter(&self) {
+        self.find();
         self.filter.changed(gtk::FilterChange::Different);
         self.sorter.changed(gtk::SorterChange::Different);
         self.selection.set_selected(gtk::INVALID_LIST_POSITION);
         self.move_by(1);
         self.scrolled.vadjustment().set_value(0.0);
+    }
+
+    fn finds(&self, key: &str) -> bool {
+        self.settings
+            .as_ref()
+            .is_none_or(|settings| !motion::has_key(settings, key) || settings.boolean(key))
+    }
+
+    fn find(&self) {
+        let (text, all) = {
+            let query = self.query.borrow();
+            (query.text.clone(), query.category == ALL)
+        };
+        let searched = all && !text.trim().is_empty();
+        let sum = (searched && self.finds("launcher-calculator"))
+            .then(|| calculator::evaluate(&text))
+            .flatten()
+            .map(|value| {
+                let result = calculator::written(value);
+                Hit {
+                    title: format!("= {result}"),
+                    about: "Enter copies it".to_owned(),
+                    icon: gio::ThemedIcon::new("accessories-calculator-symbolic").upcast(),
+                    found: Found::Sum(result),
+                }
+            });
+        show_hits(&self.sums, sum);
+
+        let windows = if searched && self.finds("launcher-windows") {
+            self.shell.wayland.windows()
+        } else {
+            Vec::new()
+        };
+        show_hits(
+            &self.windows,
+            windows
+                .into_iter()
+                .filter(|window| {
+                    window.title.to_lowercase().contains(&text)
+                        || window.app_id.to_lowercase().contains(&text)
+                })
+                .map(|window| {
+                    let app = self.shell.apps.for_app_id(&window.app_id);
+                    Hit {
+                        about: app.as_ref().map_or_else(
+                            || window.app_id.clone(),
+                            |app| gio::prelude::AppInfoExt::name(app).to_string(),
+                        ),
+                        icon: app
+                            .and_then(|app| gio::prelude::AppInfoExt::icon(&app))
+                            .unwrap_or_else(|| {
+                                gio::ThemedIcon::new("application-x-executable").upcast()
+                            }),
+                        title: window.title,
+                        found: Found::Window(window.id),
+                    }
+                }),
+        );
+
+        let pages = if searched && self.finds("launcher-settings") {
+            SETTINGS_PAGES
+        } else {
+            &[]
+        };
+        show_hits(
+            &self.pages,
+            pages
+                .iter()
+                .filter(|page| {
+                    page.title.to_lowercase().contains(&text) || page.keywords.contains(&text)
+                })
+                .map(|page| Hit {
+                    found: Found::Page(page.name),
+                    title: page.title.to_owned(),
+                    about: "Settings".to_owned(),
+                    icon: gio::ThemedIcon::new(page.icon).upcast(),
+                }),
+        );
     }
 
     fn move_by(&self, by: i32) {
@@ -506,11 +692,20 @@ impl Launcher {
     }
 
     fn start_at(&self, position: u32) {
-        let Some(app) = self
-            .selection
-            .item(position)
-            .and_downcast::<gio_unix::DesktopAppInfo>()
-        else {
+        let Some(item) = self.selection.item(position) else {
+            return;
+        };
+        if let Some(hit) = item.downcast_ref::<glib::BoxedAnyObject>() {
+            let display = WidgetExt::display(&self.window);
+            match &hit.borrow::<Hit>().found {
+                Found::Sum(result) => display.clipboard().set_text(result),
+                Found::Window(id) => self.shell.wayland.activate(*id),
+                Found::Page(page) => apps::open_settings_page(page, &display),
+            }
+            self.close();
+            return;
+        }
+        let Ok(app) = item.downcast::<gio_unix::DesktopAppInfo>() else {
             return;
         };
         crate::apps::launch(&app, false, &WidgetExt::display(&self.window));
@@ -558,6 +753,27 @@ fn category_column() -> (gtk::Box, Vec<gtk::ToggleButton>) {
         })
         .collect();
     (column, buttons)
+}
+
+fn around(apps: gtk::SortListModel) -> (gtk::FlattenListModel, [gio::ListStore; 3]) {
+    let hits = gio::ListStore::new::<glib::BoxedAnyObject>;
+    let (sums, windows, pages) = (hits(), hits(), hits());
+    let parts = gio::ListStore::new::<gio::ListModel>();
+    parts.extend_from_slice(&[
+        sums.clone().upcast::<gio::ListModel>(),
+        apps.upcast(),
+        windows.clone().upcast(),
+        pages.clone().upcast(),
+    ]);
+    (
+        gtk::FlattenListModel::new(Some(parts)),
+        [sums, windows, pages],
+    )
+}
+
+fn show_hits(store: &gio::ListStore, hits: impl IntoIterator<Item = Hit>) {
+    let hits: Vec<glib::BoxedAnyObject> = hits.into_iter().map(glib::BoxedAnyObject::new).collect();
+    store.splice(0, store.n_items(), &hits);
 }
 
 fn filter_for(query: &Rc<RefCell<Query>>) -> gtk::CustomFilter {
@@ -627,10 +843,33 @@ fn row_factory() -> gtk::SignalListItemFactory {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
             return;
         };
-        let (Some(app), Some(row)) = (
-            item.item().and_downcast::<gio_unix::DesktopAppInfo>(),
-            item.child(),
-        ) else {
+        let (Some(shown), Some(row)) = (item.item(), item.child()) else {
+            return;
+        };
+        let (gicon, title, about, flatpak) = if let Some(app) =
+            shown.downcast_ref::<gio_unix::DesktopAppInfo>()
+        {
+            let about = app
+                .generic_name()
+                .map(|text| text.to_string())
+                .or_else(|| gio::prelude::AppInfoExt::description(app).map(|text| text.to_string()))
+                .unwrap_or_default();
+            (
+                gio::prelude::AppInfoExt::icon(app),
+                gio::prelude::AppInfoExt::name(app).to_string(),
+                about,
+                app.filename()
+                    .is_some_and(|path| path.to_string_lossy().contains("/flatpak/exports/")),
+            )
+        } else if let Some(hit) = shown.downcast_ref::<glib::BoxedAnyObject>() {
+            let hit = hit.borrow::<Hit>();
+            (
+                Some(hit.icon.clone()),
+                hit.title.clone(),
+                hit.about.clone(),
+                false,
+            )
+        } else {
             return;
         };
         let mut parts = std::iter::successors(row.first_child(), gtk::Widget::next_sibling);
@@ -639,7 +878,7 @@ fn row_factory() -> gtk::SignalListItemFactory {
             return;
         };
         if let Some(icon) = icon.downcast_ref::<gtk::Image>() {
-            match gio::prelude::AppInfoExt::icon(&app) {
+            match gicon {
                 Some(gicon) => icon.set_from_gicon(&gicon),
                 None => icon.set_icon_name(Some("application-x-executable")),
             }
@@ -647,21 +886,11 @@ fn row_factory() -> gtk::SignalListItemFactory {
         let mut labels = std::iter::successors(text.first_child(), gtk::Widget::next_sibling)
             .filter_map(|label| label.downcast::<gtk::Label>().ok());
         if let (Some(name), Some(description)) = (labels.next(), labels.next()) {
-            name.set_text(&gio::prelude::AppInfoExt::name(&app));
-            let about = app
-                .generic_name()
-                .map(|text| text.to_string())
-                .or_else(|| {
-                    gio::prelude::AppInfoExt::description(&app).map(|text| text.to_string())
-                })
-                .unwrap_or_default();
+            name.set_text(&title);
             description.set_visible(!about.is_empty());
             description.set_text(&about);
         }
-        badge.set_visible(
-            app.filename()
-                .is_some_and(|path| path.to_string_lossy().contains("/flatpak/exports/")),
-        );
+        badge.set_visible(flatpak);
     });
     factory
 }

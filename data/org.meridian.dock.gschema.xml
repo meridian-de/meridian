@@ -50,6 +50,20 @@
       <summary>The apps started last from Show Apps</summary>
       <description>Desktop file ids, the last one first.</description>
     </key>
+    <key name="launcher-calculator" type="b">
+      <default>true</default>
+      <summary>Whether Show Apps works out sums typed into its search</summary>
+      <description>The result comes first, and Enter copies it.</description>
+    </key>
+    <key name="launcher-windows" type="b">
+      <default>true</default>
+      <summary>Whether Show Apps finds open windows by their titles</summary>
+      <description>A window found is brought forward when chosen.</description>
+    </key>
+    <key name="launcher-settings" type="b">
+      <default>true</default>
+      <summary>Whether Show Apps finds the pages of Settings</summary>
+    </key>
     <key name="show-downloads" type="b">
       <default>true</default>
       <summary>Whether the Downloads folder is among the dock's applets</summary>

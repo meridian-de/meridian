@@ -907,7 +907,10 @@ struct ShowApps {
 
 impl ShowApps {
     fn open() -> Self {
-        let dock = Dock::start();
+        Self::from(Dock::start())
+    }
+
+    fn from(dock: Dock) -> Self {
         dock.gsettings("org.meridian.dock", "show-launcher", "true");
         pause(1000);
         dock.settle();
@@ -950,6 +953,75 @@ fn an_app_is_found_by_typing_and_started_with_enter() {
         apps.dock.setting("org.meridian.dock", "launcher-recent"),
         format!("['{BETA}.desktop']")
     );
+}
+
+#[test]
+fn a_sum_typed_is_worked_out_and_copied() {
+    let apps = ShowApps::open();
+    let compositor = apps.dock.session.compositor();
+    compositor.type_text("12*3+4");
+    apps.dock.settle();
+    compositor.key("Return", KeyAction::Tap);
+    apps.wait_closed();
+    wait_until("the result on the clipboard", || {
+        let mut paste = apps.dock.session.command("wl-paste");
+        paste.arg("--no-newline");
+        paste.output().is_ok_and(|pasted| pasted.stdout == b"40")
+    });
+}
+
+#[test]
+fn an_open_window_is_found_by_its_title_and_brought_forward() {
+    let dock = Dock::start();
+    let (_ducks, ducks) = dock.open("Notes about ducks");
+    let (_other, _) = dock.open("Something else");
+    wait_until("the other window in front", || !dock.focused(ducks.id));
+    let apps = ShowApps::from(dock);
+    let compositor = apps.dock.session.compositor();
+    compositor.type_text("ducks");
+    apps.dock.settle();
+    compositor.key("Return", KeyAction::Tap);
+    apps.wait_closed();
+    wait_until("the window found in front", || apps.dock.focused(ducks.id));
+}
+
+#[test]
+fn windows_are_not_searched_when_turned_off() {
+    let dock = Dock::start();
+    dock.gsettings("org.meridian.dock", "launcher-windows", "false");
+    let (_ducks, ducks) = dock.open("Notes about ducks");
+    let (_other, _) = dock.open("Something else");
+    wait_until("the other window in front", || !dock.focused(ducks.id));
+    let apps = ShowApps::from(dock);
+    let compositor = apps.dock.session.compositor();
+    compositor.type_text("ducks");
+    apps.dock.settle();
+    compositor.key("Return", KeyAction::Tap);
+    pause(300);
+    apps.dock.settle();
+    assert!(apps.card_shown());
+    assert!(!apps.dock.focused(ducks.id));
+}
+
+#[test]
+fn a_settings_page_is_found_and_opened() {
+    let dock = Dock::start();
+    let opened = dock.session.directory().join("settings-page");
+    install(
+        &dock.session,
+        "org.meridian.Settings",
+        &format!("echo $1 >> {}", opened.display()),
+        "",
+    );
+    let apps = ShowApps::from(dock);
+    let compositor = apps.dock.session.compositor();
+    compositor.type_text("window rules");
+    apps.dock.settle();
+    compositor.key("Return", KeyAction::Tap);
+    apps.wait_closed();
+    wait_until("Settings opened at Window Rules", || {
+        fs::read_to_string(&opened).is_ok_and(|pages| pages == "window-rules\n")
+    });
 }
 
 #[test]

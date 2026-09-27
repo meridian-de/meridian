@@ -1,6 +1,7 @@
 //! meridian-shell: the dock and the top bar of the Meridian session.
 
 mod apps;
+mod calculator;
 mod control_center;
 mod dock;
 mod docks;

@@ -126,6 +126,36 @@ pub fn opens_more_windows(app: &gio_unix::DesktopAppInfo) -> bool {
 
 /// Starts `app`, or asks it for a new window when `new_window` is set and
 /// it offers one, the way `display` launches apps.
+/// Opens Settings at one of its pages, by the name its sidebar keeps it by.
+pub fn open_settings_page(page: &str, display: &gdk::Display) {
+    let command = gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop")
+        .and_then(|settings| settings.commandline());
+    let Some(command) = command else {
+        glib::g_warning!(crate::LOG_DOMAIN, "meridian-settings is not installed");
+        return;
+    };
+    // Field codes aside, as nothing is handed to it but the page.
+    let command: Vec<String> = command
+        .to_string_lossy()
+        .split(' ')
+        .filter(|word| !(word.len() == 2 && word.starts_with('%')))
+        .map(str::to_owned)
+        .chain([page.to_owned()])
+        .collect();
+    let started = gio::AppInfo::create_from_commandline(
+        command.join(" "),
+        Some("Settings"),
+        gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION,
+    )
+    .and_then(|settings| settings.launch(&[], Some(&display.app_launch_context())));
+    if let Err(error) = started {
+        glib::g_warning!(
+            crate::LOG_DOMAIN,
+            "could not open Settings at {page}: {error}"
+        );
+    }
+}
+
 pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool, display: &gdk::Display) {
     let context = display.app_launch_context();
     if new_window && offers_new_window(app) {
