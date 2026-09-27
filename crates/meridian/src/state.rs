@@ -396,7 +396,7 @@ impl State {
         let mut state = Self {
             buffers: Buffers::new(&dh, backend.gpu()),
             backend,
-            compositor_state: CompositorState::new::<Self>(&dh),
+            compositor_state: CompositorState::new_v6::<Self>(&dh),
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
             _xdg_decoration_state: XdgDecorationState::new::<Self>(&dh),
             _xdg_dialog_state: XdgDialogState::new::<Self>(&dh),
@@ -581,6 +581,7 @@ impl State {
         self.tell_idle();
         self.shell.finish_animations(now);
         let live = self.draw_live_pictures();
+        self.tell_outputs();
         self.tell_drawn(live);
         self.popups.cleanup();
         // Before the toplevels, so a dock has the picture of a window

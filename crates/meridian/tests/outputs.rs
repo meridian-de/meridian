@@ -551,3 +551,34 @@ fn a_display_without_a_variable_refresh_rate_refuses_one() {
     assert_eq!(outcome, Outcome::Failed);
     assert!(!session.output(&left).adaptive_sync);
 }
+
+#[test]
+fn a_window_is_told_the_outputs_it_is_on_and_their_scale() {
+    let (session, _, right) = two_outputs();
+    configure(
+        &session,
+        &right,
+        &Ask {
+            scale: Some(1.5),
+            ..Ask::default()
+        },
+    );
+    wait_until(|| session.output(&right).width == 533, "the scale taken");
+    let (client, window) = session.open_window(
+        Solid::new("scaled", 0xFF0000)
+            .size(300, 200)
+            .hearing_scales(),
+    );
+    let heard = client.heard();
+    heard.wait_for("the left output entered", |heard| *heard == Heard::Entered);
+    heard.wait_for("its scale", |heard| *heard == Heard::PreferredScale(120));
+    let mark = heard.mark();
+    session.move_window(window.id, WIDTH + 50, 100);
+    heard.wait_since(mark, "the right output's scale", |heard| {
+        *heard == Heard::PreferredScale(180)
+    });
+    heard.wait_since(mark, "whole buffers at 2", |heard| {
+        *heard == Heard::BufferScale(2)
+    });
+    heard.wait_since(mark, "the left output left", |heard| *heard == Heard::Left);
+}

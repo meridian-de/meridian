@@ -115,6 +115,13 @@ pub enum Heard {
     },
     /// It was told to draw its next frame.
     Framed,
+    /// The scale to draw its window at, in 120ths (wp-fractional-scale).
+    PreferredScale(u32),
+    /// The whole scale to draw its window's buffers at.
+    BufferScale(i32),
+    /// Its window came onto an output, or left one.
+    Entered,
+    Left,
 }
 
 /// Touch on its windows, positions in the surface the finger came down on.

@@ -18,10 +18,10 @@ use smithay::{
 
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
-    globals::{GlobalListContents, registry_queue_init},
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry,
-        wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch,
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region,
+        wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch,
     },
 };
 use wayland_protocols::wp::color_management::v1::client::{
@@ -30,6 +30,9 @@ use wayland_protocols::wp::color_management::v1::client::{
 };
 use wayland_protocols::wp::cursor_shape::v1::client::{
     wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
+};
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
@@ -131,6 +134,9 @@ pub struct Solid {
     pub single_pixel: bool,
     /// Tells the test when what it drew is shown.
     pub presentation: bool,
+    /// Tells the test the outputs its window is on and the scales it is
+    /// asked to draw at.
+    pub scales: bool,
     /// Asks, each time it draws, to be told when to draw next, and tells
     /// the test when it is.
     pub frames: bool,
@@ -224,6 +230,7 @@ impl Solid {
             dmabuf: false,
             single_pixel: false,
             presentation: false,
+            scales: false,
             frames: false,
             playing: false,
             cursor: None,
@@ -245,6 +252,12 @@ impl Solid {
     pub fn hearing_presentation(mut self) -> Self {
         self.input = true;
         self.presentation = true;
+        self
+    }
+
+    pub fn hearing_scales(mut self) -> Self {
+        self.input = true;
+        self.scales = true;
         self
     }
 
@@ -464,6 +477,7 @@ struct Client {
         wp_viewporter::WpViewporter,
     )>,
     presentation: Option<wp_presentation::WpPresentation>,
+    fractional_scales: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
     cursor_shapes: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
     colors: Option<wp_color_manager_v1::WpColorManagerV1>,
     cursor_surface: Option<wl_surface::WlSurface>,
@@ -500,6 +514,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         dmabufs: None,
         single_pixel: None,
         presentation: None,
+        fractional_scales: None,
         cursor_shapes: None,
         colors: None,
         cursor_surface: None,
@@ -532,6 +547,9 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
     }
     if client.options.presentation {
         client.presentation = Some(globals.bind(&handle, 1..=2, ()).expect("wp_presentation"));
+    }
+    if client.options.scales {
+        client.listen_for_scales(&globals, &handle);
     }
     if let Some(PointerImage::Shape(_)) = client.options.cursor {
         client.cursor_shapes = Some(
@@ -568,9 +586,36 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
 }
 
 impl Client {
+    fn listen_for_scales(&mut self, globals: &GlobalList, handle: &QueueHandle<Self>) {
+        self.fractional_scales = Some(
+            globals
+                .bind(handle, 1..=1, ())
+                .expect("wp_fractional_scale_manager_v1"),
+        );
+        // Entering an output is told by the client's own object for it.
+        globals.contents().with_list(|list| {
+            for global in list.iter().filter(|global| global.interface == "wl_output") {
+                globals.registry().bind::<wl_output::WlOutput, _, _>(
+                    global.name,
+                    global.version.min(4),
+                    handle,
+                    (),
+                );
+            }
+        });
+    }
+
+    fn window_surface(&self, handle: &QueueHandle<Self>) -> wl_surface::WlSurface {
+        let surface = self.compositor.create_surface(handle, self.turns.clone());
+        if let Some(scales) = &self.fractional_scales {
+            scales.get_fractional_scale(&surface, handle, ());
+        }
+        surface
+    }
+
     fn open(&mut self, handle: &QueueHandle<Self>, parent: Option<&xdg_toplevel::XdgToplevel>) {
         let index = self.windows.len();
-        let surface = self.compositor.create_surface(handle, self.turns.clone());
+        let surface = self.window_surface(handle);
         let xdg = self.wm_base.get_xdg_surface(&surface, handle, index);
         let toplevel = xdg.get_toplevel(handle, index);
         toplevel.set_app_id(self.options.app_id.clone());
@@ -1463,6 +1508,8 @@ ignore_events!(
     wp_viewporter::WpViewporter,
     wp_viewport::WpViewport,
     wp_presentation::WpPresentation,
+    wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+    wl_output::WlOutput,
     wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 );
@@ -1503,12 +1550,38 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Client {
 
 impl Dispatch<wl_surface::WlSurface, Turns> for Client {
     fn event(
-        _: &mut Self,
+        client: &mut Self,
         _: &wl_surface::WlSurface,
-        _: wl_surface::Event,
+        event: wl_surface::Event,
         _: &Turns,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if !client.options.scales {
+            return;
+        }
+        match event {
+            wl_surface::Event::Enter { .. } => client.hear(Heard::Entered),
+            wl_surface::Event::Leave { .. } => client.hear(Heard::Left),
+            wl_surface::Event::PreferredBufferScale { factor } => {
+                client.hear(Heard::BufferScale(factor));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            client.hear(Heard::PreferredScale(scale));
+        }
     }
 }

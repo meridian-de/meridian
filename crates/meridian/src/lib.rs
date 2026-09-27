@@ -27,6 +27,7 @@ mod pointer;
 mod protocols;
 mod render;
 mod requests;
+mod scales;
 mod security;
 mod session;
 pub mod settings;

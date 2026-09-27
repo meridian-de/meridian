@@ -1,6 +1,7 @@
 //! How clients hand over what they draw, beyond shared memory: buffers on
 //! the GPU (linux-dmabuf), buffers of a single pixel, shown at a size of
-//! their choosing (viewporter), and when it was shown (presentation-time).
+//! their choosing (viewporter) as at scales between whole ones
+//! (fractional-scale), and when it was shown (presentation-time).
 
 use smithay::{
     backend::allocator::dmabuf::Dmabuf,
@@ -8,6 +9,7 @@ use smithay::{
     utils::{ClockSource, Monotonic},
     wayland::{
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        fractional_scale::FractionalScaleManagerState,
         presentation::PresentationState,
         single_pixel_buffer::SinglePixelBufferState,
         viewporter::ViewporterState,
@@ -22,6 +24,7 @@ pub struct Buffers {
     _dmabuf_global: DmabufGlobal,
     _single_pixel: SinglePixelBufferState,
     _viewporter: ViewporterState,
+    _fractional_scale: FractionalScaleManagerState,
     _presentation: PresentationState,
 }
 
@@ -39,6 +42,7 @@ impl Buffers {
             _dmabuf_global: global,
             _single_pixel: SinglePixelBufferState::new::<State>(display),
             _viewporter: ViewporterState::new::<State>(display),
+            _fractional_scale: FractionalScaleManagerState::new::<State>(display),
             _presentation: PresentationState::new::<State>(display, Monotonic::ID as u32),
         }
     }
