@@ -1,0 +1,44 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup added_group {
+    title: "Added by You";
+    description: "Apps started each time you log in";
+
+    header-suffix: Button add {
+      valign: center;
+      tooltip-text: "Add an App";
+
+      child: Adw.ButtonContent {
+        icon-name: "list-add-symbolic";
+        label: "Add";
+      };
+
+      styles [
+        "flat",
+      ]
+    };
+
+    ListBox added {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+
+  Adw.PreferencesGroup system_group {
+    title: "From Installed Apps";
+    description: "What apps and the system start at login, turned off here for you alone";
+
+    ListBox system {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+}

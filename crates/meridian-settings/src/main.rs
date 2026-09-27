@@ -2,6 +2,7 @@
 
 mod appearance;
 mod arrangement;
+mod autostart;
 mod behaviour;
 mod date_time;
 mod default_apps;
