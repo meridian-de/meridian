@@ -5,7 +5,9 @@
 use std::fs;
 
 use glib::variant::ToVariant;
-use meridian_testing::{Client, Image, KeyAction, Service, Session, Window, WindowId, wait_until};
+use meridian_testing::{
+    Client, Image, KeyAction, Service, Session, SessionBuilder, Window, WindowId, wait_until,
+};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const ALPHA: &str = "org.example.Alpha";
@@ -62,17 +64,24 @@ impl Panel {
     }
 
     fn start_with(settings: &[(&str, &str, &str)]) -> Self {
-        let session = settings
-            .iter()
-            .fold(
-                Session::builder()
-                    .system_bus()
-                    // The clock as wide whatever the day, so the rest stays
-                    // put.
-                    .setting("org/gnome/desktop/interface", "clock-show-date", "false"),
-                |builder, &(path, key, value)| builder.setting(path, key, value),
-            )
-            .start();
+        Self::start_in(
+            settings
+                .iter()
+                .fold(Self::builder(), |builder, &(path, key, value)| {
+                    builder.setting(path, key, value)
+                }),
+        )
+    }
+
+    fn builder() -> SessionBuilder {
+        Session::builder()
+            .system_bus()
+            // The clock as wide whatever the day, so the rest stays put.
+            .setting("org/gnome/desktop/interface", "clock-show-date", "false")
+    }
+
+    fn start_in(builder: SessionBuilder) -> Self {
+        let session = builder.start();
         let applications = session.directory().join("data/applications");
         fs::create_dir_all(&applications).expect("the applications directory");
         fs::write(
@@ -194,6 +203,14 @@ impl Panel {
             }
         }
         runs
+    }
+
+    fn workspace_dots(&self) -> Vec<(i32, i32)> {
+        let mut dots = self.dots();
+        if let Some(last) = dots.windows(2).position(|pair| pair[1].0 - pair[0].1 > 12) {
+            dots.truncate(last + 1);
+        }
+        dots
     }
 
     fn on_card(image: &Image, x: i32, y: i32) -> bool {
@@ -447,6 +464,31 @@ fn the_shown_workspace_has_the_long_dot() {
         let dots = panel.dots();
         length(dots[1]) > length(dots[0])
     });
+}
+
+#[test]
+fn the_dots_are_of_the_workspaces_of_the_panel_s_display() {
+    let panel = Panel::start_in(Panel::builder().outputs(2));
+    let compositor = panel.session.compositor();
+    let [first, second] = <[_; 2]>::try_from(compositor.outputs()).expect("two displays");
+    compositor.move_pointer(first.x + first.width / 2, first.height / 2);
+    let (_here, _) = panel.open("here", 1);
+    wait_until("two dots", || panel.workspace_dots().len() == 2);
+
+    // Three workspaces on the other display.
+    compositor.move_pointer(second.x + second.width / 2, second.height / 2);
+    let (_there, there) = panel.open("there", 2);
+    compositor.move_to_workspace(there[1], 2);
+    compositor.settle();
+
+    compositor.move_pointer(first.x + first.width / 2, first.height / 2);
+    compositor.show_workspace(2);
+    wait_until("the second dot to grow", || {
+        let dots = panel.workspace_dots();
+        dots.len() >= 2 && length(dots[1]) > length(dots[0])
+    });
+    let dots = panel.workspace_dots();
+    assert_eq!(dots.len(), 2, "{dots:?}");
 }
 
 #[test]

@@ -159,6 +159,7 @@ pub struct Workspace {
     pub position: u32,
     pub active: bool,
     handle: ExtWorkspaceHandleV1,
+    group: Option<ExtWorkspaceGroupHandleV1>,
 }
 
 impl PartialEq for Workspace {
@@ -197,6 +198,7 @@ struct State {
     icons: Option<MeridianWindowIconsV1>,
     toplevels: Vec<Toplevel>,
     workspaces: Vec<Workspace>,
+    groups: Vec<(ExtWorkspaceGroupHandleV1, Vec<WlOutput>)>,
     next_id: u32,
     activations: u64,
     copied: Option<ExtDataControlOfferV1>,
@@ -244,6 +246,7 @@ impl Wayland {
             icons: globals.bind(&handle, 1..=3, ()).ok(),
             toplevels: Vec::new(),
             workspaces: Vec::new(),
+            groups: Vec::new(),
             next_id: 1,
             activations: 0,
             copied: None,
@@ -350,9 +353,22 @@ impl Wayland {
         self.flush();
     }
 
-    /// The workspaces in their order.
-    pub fn workspaces(&self) -> Vec<Workspace> {
-        let mut workspaces = self.state.borrow().workspaces.clone();
+    /// The workspaces of the display `output` is, in their order; of the
+    /// first display while it is not known.
+    pub fn workspaces_on(&self, output: Option<&WlOutput>) -> Vec<Workspace> {
+        let state = self.state.borrow();
+        let group = state
+            .groups
+            .iter()
+            .find(|(_, outputs)| output.is_some_and(|output| outputs.contains(output)))
+            .or_else(|| state.groups.first())
+            .map(|(group, _)| group);
+        let mut workspaces: Vec<Workspace> = state
+            .workspaces
+            .iter()
+            .filter(|workspace| workspace.group.as_ref() == group)
+            .cloned()
+            .collect();
         workspaces.sort_by_key(|workspace| workspace.position);
         workspaces
     }
@@ -852,17 +868,22 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
+            ext_workspace_manager_v1::Event::WorkspaceGroup { workspace_group } => {
+                state.groups.push((workspace_group, Vec::new()));
+            }
             ext_workspace_manager_v1::Event::Workspace { workspace } => {
                 state.workspaces.push(Workspace {
                     name: String::new(),
                     position: 0,
                     active: false,
                     handle: workspace,
+                    group: None,
                 });
             }
             ext_workspace_manager_v1::Event::Done => state.changes.workspaces = true,
             ext_workspace_manager_v1::Event::Finished => {
                 state.workspaces.clear();
+                state.groups.clear();
                 state.changes.workspaces = true;
             }
             _ => {}
@@ -877,16 +898,44 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for State {
 
 impl Dispatch<ExtWorkspaceGroupHandleV1, ()> for State {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         group: &ExtWorkspaceGroupHandleV1,
         event: ext_workspace_group_handle_v1::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        // Every workspace is in the one group, whichever outputs it is on.
-        if let ext_workspace_group_handle_v1::Event::Removed = event {
-            group.destroy();
+        let outputs = state
+            .groups
+            .iter_mut()
+            .find(|(kept, _)| kept == group)
+            .map(|(_, outputs)| outputs);
+        match event {
+            ext_workspace_group_handle_v1::Event::OutputEnter { output } => {
+                if let Some(outputs) = outputs {
+                    outputs.push(output);
+                }
+            }
+            ext_workspace_group_handle_v1::Event::OutputLeave { output } => {
+                if let Some(outputs) = outputs {
+                    outputs.retain(|kept| *kept != output);
+                }
+            }
+            ext_workspace_group_handle_v1::Event::WorkspaceEnter { workspace } => {
+                if let Some(workspace) = state.workspace(&workspace) {
+                    workspace.group = Some(group.clone());
+                }
+            }
+            ext_workspace_group_handle_v1::Event::WorkspaceLeave { workspace } => {
+                if let Some(workspace) = state.workspace(&workspace) {
+                    workspace.group = None;
+                }
+            }
+            ext_workspace_group_handle_v1::Event::Removed => {
+                state.groups.retain(|(kept, _)| kept != group);
+                group.destroy();
+            }
+            _ => {}
         }
     }
 }

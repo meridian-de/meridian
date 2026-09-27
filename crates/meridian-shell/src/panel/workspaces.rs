@@ -1,6 +1,6 @@
-//! A dot for each workspace, the shown one's long. Dots grow in and shrink
-//! away as workspaces come and go; a scroll over them goes through the
-//! workspaces, and a click opens the overview.
+//! A dot for each workspace of the panel's display, the shown one's long.
+//! Dots grow in and shrink away as workspaces come and go; a scroll over
+//! them goes through the workspaces, and a click opens the overview.
 
 use std::{
     cell::{Cell, RefCell},
@@ -9,6 +9,7 @@ use std::{
 };
 
 use adw::prelude::*;
+use wayland_client::protocol::wl_output::WlOutput;
 
 use crate::{
     motion,
@@ -34,10 +35,10 @@ impl Dots {
         let scroll = gtk::EventControllerScroll::new(
             gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
         );
-        let wayland = Rc::downgrade(wayland);
+        let weak = Rc::downgrade(&dots);
         scroll.connect_scroll(move |_, dx, dy| {
-            if let Some(wayland) = wayland.upgrade() {
-                step(&wayland, if dy == 0.0 { dx } else { dy });
+            if let Some(dots) = weak.upgrade() {
+                dots.step(if dy == 0.0 { dx } else { dy });
             }
             glib::Propagation::Stop
         });
@@ -45,12 +46,36 @@ impl Dots {
         let click = gtk::GestureClick::new();
         click.connect_released(|_, _, _, _| tell_meridian("overview toggle"));
         dots.widget.add_controller(click);
+        // The panel's display is known once its surface is on one.
+        let weak = Rc::downgrade(&dots);
+        dots.widget.connect_realize(move |widget| {
+            let Some(surface) = widget.native().and_then(|native| native.surface()) else {
+                return;
+            };
+            let weak = weak.clone();
+            surface.connect_enter_monitor(move |_, _| {
+                if let Some(dots) = weak.upgrade() {
+                    dots.show();
+                }
+            });
+        });
         dots
+    }
+
+    fn workspaces(&self) -> Vec<Workspace> {
+        let output: Option<WlOutput> = self
+            .widget
+            .native()
+            .and_then(|native| native.surface())
+            .and_then(|surface| WidgetExt::display(&self.widget).monitor_at_surface(&surface))
+            .and_downcast::<gdk_wayland::WaylandMonitor>()
+            .and_then(|monitor| monitor.wl_output());
+        self.wayland.workspaces_on(output.as_ref())
     }
 
     /// Shows the workspaces as they are now.
     pub fn show(&self) {
-        let workspaces = self.wayland.workspaces();
+        let workspaces = self.workspaces();
         let mut shown = self.shown.take();
         shown.retain(|(workspace, button)| {
             let kept = workspaces.contains(workspace);
@@ -130,21 +155,23 @@ fn leave(button: &gtk::Button) {
     );
 }
 
-fn step(wayland: &Wayland, by: f64) {
-    let workspaces = wayland.workspaces();
-    let Some(active) = workspaces.iter().position(|workspace| workspace.active) else {
-        return;
-    };
-    let next = if by > 0.0 {
-        workspaces.get(active + 1)
-    } else if by < 0.0 {
-        active
-            .checked_sub(1)
-            .and_then(|index| workspaces.get(index))
-    } else {
-        None
-    };
-    if let Some(next) = next {
-        wayland.activate_workspace(next);
+impl Dots {
+    fn step(&self, by: f64) {
+        let workspaces = self.workspaces();
+        let Some(active) = workspaces.iter().position(|workspace| workspace.active) else {
+            return;
+        };
+        let next = if by > 0.0 {
+            workspaces.get(active + 1)
+        } else if by < 0.0 {
+            active
+                .checked_sub(1)
+                .and_then(|index| workspaces.get(index))
+        } else {
+            None
+        };
+        if let Some(next) = next {
+            self.wayland.activate_workspace(next);
+        }
     }
 }
