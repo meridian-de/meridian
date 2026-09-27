@@ -35,7 +35,7 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
     }
 }
 
-const ACTIONS: [Action; 42] = [
+const ACTIONS: [Action; 44] = [
     action("close", "Close Window", "windows"),
     action("switch-applications", "Switch Windows", "windows"),
     action(
@@ -52,6 +52,8 @@ const ACTIONS: [Action; 42] = [
     action("minimize", "Minimize Window", "windows"),
     action("maximize", "Maximize Window", "windows"),
     action("unmaximize", "Restore Window", "windows"),
+    meridian("tile-left", "Tile Window Left", "windows"),
+    meridian("tile-right", "Tile Window Right", "windows"),
     action("toggle-maximized", "Maximize or Restore Window", "windows"),
     action(
         "switch-to-workspace-left",
