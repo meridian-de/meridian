@@ -7,6 +7,10 @@ use adw::prelude::*;
 use gtk::gdk;
 
 use super::{Dock, items::Item};
+use crate::{
+    Shell,
+    question::{Answer, Question},
+};
 
 fn trash_directory(part: &str) -> PathBuf {
     glib::user_data_dir().join("Trash").join(part)
@@ -99,16 +103,16 @@ impl Dock {
     }
 }
 
-pub(super) fn empty_trash() {
-    let dialog = adw::AlertDialog::new(
-        Some("Empty the Trash?"),
-        Some("Everything in it is deleted for good."),
-    );
-    dialog.add_responses(&[("cancel", "_Cancel"), ("empty", "_Empty Trash")]);
-    dialog.set_response_appearance("empty", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some("cancel"));
-    dialog.set_close_response("cancel");
-    dialog.connect_response(Some("empty"), |_, _| {
+pub(super) fn empty_trash(shell: &Rc<Shell>) {
+    let question = Question {
+        heading: "Empty the Trash?".to_owned(),
+        body: "Everything in it is deleted for good.".to_owned(),
+        answer: "_Empty Trash".to_owned(),
+        kind: Answer::Destructive,
+        answer_by_default: false,
+        extra: None,
+    };
+    question.ask(shell, || {
         gio::spawn_blocking(|| {
             for part in ["files", "info"] {
                 delete_inside(&trash_directory(part));
@@ -116,7 +120,4 @@ pub(super) fn empty_trash() {
             let _ = std::fs::remove_file(trash_directory("directorysizes"));
         });
     });
-    // Not over the dock, which is too small to hold it: a window of its
-    // own.
-    dialog.present(None::<&gtk::Widget>);
 }

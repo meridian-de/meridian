@@ -14,6 +14,7 @@ mod motion;
 mod painted;
 mod panel;
 mod protocols;
+mod question;
 mod room;
 mod schedule;
 mod screenshot;
@@ -133,6 +134,7 @@ fn main() -> glib::ExitCode {
         std::mem::forget(application.hold());
         let style = follow_style();
         menu::load_style();
+        question::load_style();
         let glass = Glass::new(&wayland);
         let shell = Rc::new(Shell {
             screenshots: Screenshots::new(&wayland, &glass, application),

@@ -17,6 +17,7 @@ use crate::{
     glass::Corners,
     menu::{self, Opens},
     motion::{self, has_key, settings_if_installed},
+    question::{Answer, Question},
     room, session,
     wayland::{Change, ListenerId, Window},
 };
@@ -438,23 +439,20 @@ impl Panel {
     }
 
     fn confirm(self: &Rc<Self>, action: &str, heading: &str, confirm_label: &str) {
-        let dialog = adw::AlertDialog::new(
-            Some(heading),
-            Some("Open windows close, and whatever is unsaved in them is lost."),
-        );
-        dialog.add_responses(&[("cancel", "_Cancel"), ("confirm", confirm_label)]);
-        dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("confirm"));
-        dialog.set_close_response("cancel");
+        let question = Question {
+            heading: heading.to_owned(),
+            body: "Open windows close, and whatever is unsaved in them is lost.".to_owned(),
+            answer: confirm_label.to_owned(),
+            kind: Answer::Destructive,
+            answer_by_default: true,
+            extra: None,
+        };
         let (panel, action) = (Rc::downgrade(self), action.to_owned());
-        dialog.connect_response(Some("confirm"), move |_, _| {
+        question.ask(&self.shell, move || {
             if let Some(panel) = panel.upgrade() {
                 panel.run_action(&action, true);
             }
         });
-        // Not over the bar, which is too small to hold it: a window of its
-        // own.
-        dialog.present(None::<&gtk::Widget>);
     }
 }
 

@@ -1,0 +1,50 @@
+window.shell-question {
+    background-color: alpha(black, 0.3);
+}
+.question-card {
+    padding: 24px;
+    border-radius: 28px;
+    min-width: 300px;
+    box-shadow: 0 8px 24px alpha(black, 0.3);
+}
+/* Over the screen dimmed, a clear card would leave its text unreadable. */
+.question-card.glass {
+    background-color: alpha(#1c1c20, 0.55);
+    box-shadow: var(--glass-shine), 0 8px 24px alpha(black, 0.2);
+}
+.question-card.glass.light {
+    background-color: alpha(#fbfbfd, 0.7);
+}
+.question-heading {
+    font-weight: bold;
+    font-size: 1.2em;
+}
+.question-body {
+    margin: 8px 0 20px;
+}
+.question-card passwordentry,
+.question-card entry {
+    margin-bottom: 20px;
+    border-radius: 99px;
+    padding: 0 12px;
+    min-height: 36px;
+    background-color: alpha(currentColor, 0.1);
+    color: inherit;
+}
+.question-buttons button {
+    min-height: 36px;
+    border-radius: 99px;
+    background-color: alpha(currentColor, 0.1);
+    color: inherit;
+}
+.question-buttons button:hover {
+    background-color: alpha(currentColor, 0.17);
+}
+.question-buttons button.suggested-action {
+    background-color: var(--accent-bg-color);
+    color: var(--accent-fg-color);
+}
+.question-buttons button.destructive-action {
+    background-color: var(--destructive-bg-color);
+    color: var(--destructive-fg-color);
+}

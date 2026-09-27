@@ -1,0 +1,195 @@
+//! The shell's questions, such as whether to restart: a card in the middle
+//! of the display the pointer is on, over the screen dimmed, on a layer of
+//! its own that keeps the keyboard until the question is answered. Escape,
+//! Cancel or a click beside the card leaves it unanswered.
+
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::gdk;
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+use crate::{Shell, glass::Corners, motion, session};
+
+const STYLE: &str = include_str!("question.css");
+const SHOW_MSEC: u32 = 200;
+const RADIUS: i32 = 28;
+
+pub fn load_style() {
+    motion::add_timed_style(STYLE);
+}
+
+/// What answering does, which the answer's button shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Suggested,
+    Destructive,
+}
+
+pub struct Question {
+    pub heading: String,
+    pub body: String,
+    /// The button that answers it, with a mnemonic.
+    pub answer: String,
+    pub kind: Answer,
+    /// Whether pressing Enter confirms the dialog.
+    pub answer_by_default: bool,
+    /// Under the body, such as an entry for a password; it gets the focus.
+    pub extra: Option<gtk::Widget>,
+}
+
+impl Question {
+    /// Shows it on the display the pointer is on; `answered` runs once it
+    /// is answered, never when it is left.
+    pub fn ask(self, shell: &Rc<Shell>, answered: impl FnOnce() + 'static) {
+        let shell = Rc::clone(shell);
+        glib::spawn_future_local(async move {
+            let connector = session::pointer_output().await.ok();
+            self.show(&shell, connector.as_deref(), answered);
+        });
+    }
+
+    fn show(self, shell: &Rc<Shell>, connector: Option<&str>, answered: impl FnOnce() + 'static) {
+        let monitor = gdk::Display::default().and_then(|display| {
+            display
+                .monitors()
+                .iter::<gdk::Monitor>()
+                .flatten()
+                .find(|monitor| monitor.connector().as_deref() == connector)
+        });
+        let layer = gtk::Window::builder()
+            .title(&self.heading)
+            .css_classes(["shell-question"])
+            .build();
+        if let Some(application) = gio::Application::default().and_downcast::<gtk::Application>() {
+            layer.set_application(Some(&application));
+        }
+        layer.init_layer_shell();
+        layer.set_namespace(Some("question"));
+        layer.set_layer(Layer::Overlay);
+        layer.set_monitor(monitor.as_ref());
+        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+            layer.set_anchor(edge, true);
+        }
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_mode(KeyboardMode::Exclusive);
+
+        let (card, cancel, answer) = self.card();
+        layer.set_child(Some(&card));
+        layer.set_default_widget(Some(if self.answer_by_default {
+            &answer
+        } else {
+            &cancel
+        }));
+
+        let answered = std::cell::Cell::new(Some(answered));
+        answer.connect_clicked(glib::clone!(
+            #[weak]
+            layer,
+            move |_| {
+                layer.destroy();
+                if let Some(answered) = answered.take() {
+                    answered();
+                }
+            }
+        ));
+        cancel.connect_clicked(glib::clone!(
+            #[weak]
+            layer,
+            move |_| layer.destroy()
+        ));
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(glib::clone!(
+            #[weak]
+            layer,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, _| {
+                if key == gdk::Key::Escape {
+                    layer.destroy();
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            }
+        ));
+        layer.add_controller(keys);
+        let beside = gtk::GestureClick::builder().button(0).build();
+        beside.connect_released(glib::clone!(
+            #[weak]
+            layer,
+            #[weak]
+            card,
+            move |_, _, x, y| {
+                let inside = card.compute_bounds(&layer).is_some_and(|bounds| {
+                    bounds.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
+                });
+                if !inside {
+                    layer.destroy();
+                }
+            }
+        ));
+        layer.add_controller(beside);
+
+        shell.glass.make(&card, Corners::Radius(RADIUS), 4);
+        let show = adw::TimedAnimation::new(
+            &layer,
+            0.0,
+            1.0,
+            motion::at_speed(SHOW_MSEC),
+            adw::PropertyAnimationTarget::new(&layer, "opacity"),
+        );
+        show.set_easing(adw::Easing::EaseOutCubic);
+        layer.set_opacity(0.0);
+        layer.present();
+        show.play();
+        match &self.extra {
+            Some(extra) => extra.grab_focus(),
+            None if self.answer_by_default => answer.grab_focus(),
+            None => cancel.grab_focus(),
+        };
+    }
+
+    fn card(&self) -> (gtk::Box, gtk::Button, gtk::Button) {
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["shell-menu-card", "question-card"])
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .build();
+        card.append(
+            &gtk::Label::builder()
+                .label(&self.heading)
+                .css_classes(["question-heading"])
+                .wrap(true)
+                .justify(gtk::Justification::Center)
+                .build(),
+        );
+        card.append(
+            &gtk::Label::builder()
+                .label(&self.body)
+                .css_classes(["question-body"])
+                .wrap(true)
+                .max_width_chars(36)
+                .justify(gtk::Justification::Center)
+                .build(),
+        );
+        if let Some(extra) = &self.extra {
+            card.append(extra);
+        }
+        let cancel = gtk::Button::with_mnemonic("_Cancel");
+        let answer = gtk::Button::with_mnemonic(&self.answer);
+        answer.add_css_class(match self.kind {
+            Answer::Suggested => "suggested-action",
+            Answer::Destructive => "destructive-action",
+        });
+        let buttons = gtk::Box::builder()
+            .css_classes(["question-buttons"])
+            .homogeneous(true)
+            .spacing(12)
+            .build();
+        buttons.append(&cancel);
+        buttons.append(&answer);
+        card.append(&buttons);
+        (card, cancel, answer)
+    }
+}

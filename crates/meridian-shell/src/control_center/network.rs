@@ -18,6 +18,7 @@ use adw::prelude::*;
 use glib::variant::ObjectPath;
 
 use super::{ControlCenter, parts::Tile};
+use crate::question::{Answer, Question};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 const PATH: &str = "/org/freedesktop/NetworkManager";
@@ -469,29 +470,28 @@ impl Network {
     }
 
     fn ask_password(self: &Rc<Self>, point: AccessPoint) {
-        let dialog = adw::AlertDialog::new(
-            Some("Wi-Fi Password"),
-            Some(&format!("“{}” needs a password to join.", point.ssid)),
-        );
+        let Some(center) = self.center.upgrade() else {
+            return;
+        };
         let entry = gtk::PasswordEntry::builder()
             .show_peek_icon(true)
             .hexpand(true)
             .activates_default(true)
             .build();
-        dialog.set_extra_child(Some(&entry));
-        dialog.add_responses(&[("cancel", "_Cancel"), ("join", "_Join")]);
-        dialog.set_response_appearance("join", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("join"));
-        dialog.set_close_response("cancel");
+        let question = Question {
+            heading: "Wi-Fi Password".to_owned(),
+            body: format!("“{}” needs a password to join.", point.ssid),
+            answer: "_Join".to_owned(),
+            kind: Answer::Suggested,
+            answer_by_default: true,
+            extra: Some(entry.clone().upcast()),
+        };
         let weak = Rc::downgrade(self);
-        let password = entry.clone();
-        dialog.connect_response(Some("join"), move |_, _| {
+        question.ask(&center.shell, move || {
             if let Some(network) = weak.upgrade() {
-                network.add_and_activate(&point, Some(&password.text()));
+                network.add_and_activate(&point, Some(&entry.text()));
             }
         });
-        dialog.present(None::<&gtk::Widget>);
-        dialog.set_focus(Some(&entry));
     }
 
     fn add_and_activate(&self, point: &AccessPoint, password: Option<&str>) {

@@ -63,7 +63,7 @@ impl Dock {
                     return;
                 };
                 if action.name() == "empty-trash" {
-                    super::trash::empty_trash();
+                    super::trash::empty_trash(&dock.shell);
                 } else if let Some(trash) = dock.trash.borrow().clone() {
                     dock.on_clicked(&trash);
                 }

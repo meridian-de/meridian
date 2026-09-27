@@ -171,11 +171,19 @@ impl Panel {
 
     fn answer(&self, action: &str, key: &str) {
         let compositor = self.session.compositor();
-        let before = compositor.windows().len();
-        self.activate(action);
-        wait_until("the question", || compositor.windows().len() > before);
-        compositor.settle();
+        self.ask(action);
         compositor.key(key, KeyAction::Tap);
+    }
+
+    fn ask(&self, action: &str) {
+        let compositor = self.session.compositor();
+        let (x, y) = (20, self.usable_top() + 20);
+        let before = compositor.screenshot().pixel(x, y);
+        self.activate(action);
+        wait_until("the question", || {
+            compositor.screenshot().pixel(x, y) != before
+        });
+        compositor.settle();
     }
 
     #[track_caller]
@@ -452,7 +460,10 @@ fn lock_and_suspend_are_asked_of_logind() {
 #[test]
 fn restart_asks_first() {
     let panel = Panel::start();
-    panel.answer("restart", "Escape");
+    panel.ask("restart");
+    // Over everything, not a window among the others on the bar and dock.
+    assert!(panel.session.compositor().windows().is_empty());
+    panel.session.compositor().key("Escape", KeyAction::Tap);
     panel.session.compositor().settle();
     assert!(panel.logind.calls_to("Reboot").is_empty());
     panel.answer("restart", "Return");

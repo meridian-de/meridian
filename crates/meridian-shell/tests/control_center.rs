@@ -955,10 +955,11 @@ fn a_secured_network_asks_for_its_password() {
     let compositor = center.session.compositor();
     center.open_menu();
     center.click_and_settle(NETWORK_PAGE);
-    let before = compositor.windows().len();
     center.click(choice(4));
+    // The screen dims under the question.
+    let before = center.screenshot().pixel(20, 300);
     wait_until("the password to be asked", || {
-        compositor.windows().len() > before
+        center.screenshot().pixel(20, 300) != before
     });
     compositor.settle();
     compositor.type_text("hunter22");
