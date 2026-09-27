@@ -26,7 +26,7 @@ use crate::{
     layers::{self, usable_area},
     render::SurfaceHit,
     render::lamp::Lamp,
-    settings::{MinimizeEffect, WindowButton},
+    settings::{MinimizeEffect, TileGaps, WindowButton},
     state::{Closing, State},
     tiling::{TILED, Tile},
     titlebar::Titlebar,
@@ -611,20 +611,38 @@ impl State {
 
     pub(crate) fn tile(&mut self, id: WindowId, output: &Output, tile: Tile) {
         self.reshape(id);
+        let gaps = self.shell.desktop.behaviour.tile_gaps;
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
         window.tile = Some(tile);
+        // Kept apart, it is drawn as a window on its own, not squared
+        // against the others.
+        window.gapped = gaps != TileGaps::default();
         window.toplevel().with_pending_state(|state| {
             state.states.unset(XdgState::Maximized);
             for tiled in TILED {
                 state.states.unset(tiled);
             }
-            for &tiled in tile.states() {
-                state.states.set(tiled);
+            if gaps == TileGaps::default() {
+                for &tiled in tile.states() {
+                    state.states.set(tiled);
+                }
             }
         });
         self.fill(id, output);
+    }
+
+    pub(crate) fn retile(&mut self) {
+        let tiled: Vec<(WindowId, Output, Tile)> = self
+            .shell
+            .windows
+            .iter()
+            .filter_map(|window| Some((window.id, window.filling.clone()?, window.tile?)))
+            .collect();
+        for (id, output, tile) in tiled {
+            self.tile(id, &output, tile);
+        }
     }
 
     pub fn set_fullscreen(&mut self, id: WindowId, fullscreen: bool) {
@@ -655,12 +673,13 @@ impl State {
     }
 
     fn fill(&mut self, id: WindowId, output: &Output) {
+        let gaps = self.shell.desktop.behaviour.tile_gaps;
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
         let area = match window.tile {
             _ if window.fullscreen() => output_area(output),
-            Some(tile) if !window.maximized() => tile.area(usable_area(output)),
+            Some(tile) if !window.maximized() => tile.area(usable_area(output), gaps),
             _ => usable_area(output),
         };
         let frame = window.frame();

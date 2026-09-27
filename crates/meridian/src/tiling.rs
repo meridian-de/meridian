@@ -1,6 +1,7 @@
 //! Windows dragged against an output's edges: dropped there, they cover
 //! half of what the output leaves windows, a quarter at its corners, or
-//! all of it at the top. Snap layouts lay them in thirds too.
+//! all of it at the top, with the room set kept around tiles. Snap layouts
+//! lay them in thirds too.
 
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use smithay::{
 use crate::{
     animation::{ease_out, mix},
     layers::usable_area,
+    settings::TileGaps,
     window::WindowId,
 };
 
@@ -53,8 +55,17 @@ pub enum Snap {
 }
 
 impl Tile {
-    /// Its part of `area`, split on whole pixels.
-    pub fn area(self, area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    /// Its part of `area`, split on whole pixels, `gaps` kept around it.
+    pub fn area(self, area: Rectangle<i32, Logical>, gaps: TileGaps) -> Rectangle<i32, Logical> {
+        let outer = gaps
+            .outer
+            .min((area.size.w - 1) / 2)
+            .min((area.size.h - 1) / 2)
+            .max(0);
+        let area: Rectangle<i32, Logical> = Rectangle::new(
+            (area.loc.x + outer, area.loc.y + outer).into(),
+            (area.size.w - 2 * outer, area.size.h - 2 * outer).into(),
+        );
         let (width, height) = (area.size.w, area.size.h);
         let (half, third, two_thirds) = (width / 2, width / 3, width * 2 / 3);
         let (left, right) = match self {
@@ -71,6 +82,17 @@ impl Tile {
             Self::BottomLeft | Self::BottomRight => (height / 2, height),
             _ => (0, height),
         };
+        // Split between the two sides of an edge shared with another tile.
+        let (before, after) = (gaps.inner - gaps.inner / 2, gaps.inner / 2);
+        let inset = |start: i32, end: i32, length: i32| {
+            (
+                if start == 0 { 0 } else { start + before },
+                if end == length { length } else { end - after },
+            )
+        };
+        let ((left, right), (top, bottom)) =
+            (inset(left, right, width), inset(top, bottom, height));
+        let (right, bottom) = (right.max(left + 1), bottom.max(top + 1));
         Rectangle::new(
             (area.loc.x + left, area.loc.y + top).into(),
             (right - left, bottom - top).into(),
@@ -101,11 +123,11 @@ impl Tile {
 
 impl Snap {
     /// Where a window goes on `output`.
-    pub fn area(self, output: &Output) -> Rectangle<i32, Logical> {
+    pub fn area(self, output: &Output, gaps: TileGaps) -> Rectangle<i32, Logical> {
         let usable = usable_area(output);
         match self {
             Self::Maximize => usable,
-            Self::Tile(tile) => tile.area(usable),
+            Self::Tile(tile) => tile.area(usable, gaps),
         }
     }
 }
@@ -117,6 +139,7 @@ pub struct Snapping {
     pub window: WindowId,
     pub output: Output,
     pub snap: Snap,
+    gaps: TileGaps,
     /// The preview's, from frame to frame.
     pub id: Id,
     from: Rectangle<f64, Logical>,
@@ -132,6 +155,7 @@ impl Snapping {
         window: WindowId,
         output: Output,
         snap: Snap,
+        gaps: TileGaps,
         frame: Rectangle<i32, Logical>,
         now: Instant,
         speed: f64,
@@ -140,6 +164,7 @@ impl Snapping {
             window,
             output,
             snap,
+            gaps,
             id: Id::new(),
             from: frame.to_f64(),
             from_opacity: 0.0,
@@ -168,7 +193,7 @@ impl Snapping {
 
     /// Where the preview shows at `now`.
     pub fn preview(&self, now: Instant) -> Rectangle<f64, Logical> {
-        let area = self.snap.area(&self.output).to_f64();
+        let area = self.snap.area(&self.output, self.gaps).to_f64();
         let to = Rectangle::new(
             area.loc + Point::from((PREVIEW_INSET, PREVIEW_INSET)),
             area.size - Size::from((2.0 * PREVIEW_INSET, 2.0 * PREVIEW_INSET)),
@@ -283,28 +308,51 @@ mod tests {
     #[test]
     fn tiles_split_odd_sizes_without_a_gap() {
         let area = Rectangle::new((10, 30).into(), (1001, 701).into());
-        let left = Tile::Left.area(area);
-        let right = Tile::Right.area(area);
+        let left = Tile::Left.area(area, TileGaps::default());
+        let right = Tile::Right.area(area, TileGaps::default());
         assert_eq!(left.loc.x + left.size.w, right.loc.x);
         assert_eq!(right.loc.x + right.size.w, 1011);
-        let top = Tile::TopRight.area(area);
-        let bottom = Tile::BottomRight.area(area);
+        let top = Tile::TopRight.area(area, TileGaps::default());
+        let bottom = Tile::BottomRight.area(area, TileGaps::default());
         assert_eq!(top.loc.y + top.size.h, bottom.loc.y);
         assert_eq!(bottom.loc.y + bottom.size.h, 731);
     }
 
     #[test]
+    fn tiles_keep_room_between_them_and_around_them() {
+        let area = Rectangle::new((0, 0).into(), (1000, 800).into());
+        let gaps = TileGaps { inner: 8, outer: 8 };
+        let left = Tile::Left.area(area, gaps);
+        let right = Tile::Right.area(area, gaps);
+        assert_eq!((left.loc.x, left.loc.y), (8, 8));
+        assert_eq!(right.loc.x - (left.loc.x + left.size.w), 8);
+        assert_eq!(right.loc.x + right.size.w, 992);
+        assert_eq!(left.size.h, 784);
+        let [first, middle, last] = [Tile::LeftThird, Tile::MiddleThird, Tile::RightThird]
+            .map(|tile| tile.area(area, gaps));
+        assert_eq!(middle.loc.x - (first.loc.x + first.size.w), 8);
+        assert_eq!(last.loc.x - (middle.loc.x + middle.size.w), 8);
+        let quarter = Tile::BottomRight.area(area, gaps);
+        let above = Tile::TopRight.area(area, gaps);
+        assert_eq!(quarter.loc.y - (above.loc.y + above.size.h), 8);
+        assert_eq!(quarter.loc.y + quarter.size.h, 792);
+    }
+
+    #[test]
     fn thirds_meet_and_two_thirds_end_where_a_third_begins() {
         let area = Rectangle::new((10, 30).into(), (1001, 700).into());
-        let [left, middle, right] =
-            [Tile::LeftThird, Tile::MiddleThird, Tile::RightThird].map(|tile| tile.area(area));
+        let [left, middle, right] = [Tile::LeftThird, Tile::MiddleThird, Tile::RightThird]
+            .map(|tile| tile.area(area, TileGaps::default()));
         assert_eq!(left.loc.x, 10);
         assert_eq!(left.loc.x + left.size.w, middle.loc.x);
         assert_eq!(middle.loc.x + middle.size.w, right.loc.x);
         assert_eq!(right.loc.x + right.size.w, 1011);
         assert_eq!(middle.size.h, 700);
-        let wide = Tile::LeftTwoThirds.area(area);
+        let wide = Tile::LeftTwoThirds.area(area, TileGaps::default());
         assert_eq!(wide.loc.x + wide.size.w, right.loc.x);
-        assert_eq!(Tile::RightTwoThirds.area(area).loc.x, middle.loc.x);
+        assert_eq!(
+            Tile::RightTwoThirds.area(area, TileGaps::default()).loc.x,
+            middle.loc.x
+        );
     }
 }

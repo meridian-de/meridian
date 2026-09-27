@@ -82,6 +82,8 @@ pub struct Window {
     pub filling: Option<Output>,
     /// The part of that output it was dropped on.
     pub tile: Option<Tile>,
+    /// Tiled with room around it, so it keeps its corners and shadow.
+    pub gapped: bool,
     pub titlebar: Titlebar,
     pub ids: ElementIds,
     pub motion: Option<Motion>,
@@ -148,6 +150,7 @@ impl Window {
             restore: None,
             filling: None,
             tile: None,
+            gapped: false,
             titlebar: Titlebar::default(),
             ids: ElementIds::default(),
             motion: None,
@@ -182,13 +185,13 @@ impl Window {
 
     /// The window as it is, at rest.
     pub fn rest_pose(&self) -> Pose {
-        Pose::at(self.frame(), !self.fitted())
+        Pose::at(self.frame(), !self.square())
     }
 
     /// Where the window shows at `now`.
     pub fn pose(&self, now: std::time::Instant) -> Pose {
         match &self.motion {
-            Some(motion) => motion.pose(now, Pose::at(self.target_frame(), !self.fitted())),
+            Some(motion) => motion.pose(now, Pose::at(self.target_frame(), !self.square())),
             None => self.rest_pose(),
         }
     }
@@ -236,6 +239,12 @@ impl Window {
     /// dragged away, back to its own size.
     pub fn fitted(&self) -> bool {
         self.fills() || self.tile.is_some()
+    }
+
+    /// Square, without a shadow: filling an output, or tiled against
+    /// others and the output's edges.
+    pub fn square(&self) -> bool {
+        self.fills() || (self.tile.is_some() && !self.gapped)
     }
 
     fn has_state(&self, state: XdgState) -> bool {

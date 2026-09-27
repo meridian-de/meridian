@@ -11,7 +11,7 @@ use smithay::{
 };
 
 use crate::{
-    settings::WindowButton,
+    settings::{TileGaps, WindowButton},
     shell::output_area,
     state::State,
     tiling::Tile,
@@ -130,7 +130,7 @@ fn parts(panel: Rectangle<f64, Logical>) -> Vec<Part> {
     for layout in LAYOUTS {
         let picture = Rectangle::new((0, 0).into(), (LAYOUT_WIDTH, LAYOUT_HEIGHT).into());
         for &tile in layout {
-            let area = tile.area(picture).to_f64();
+            let area = tile.area(picture, TileGaps::default()).to_f64();
             parts.push(Part {
                 tile,
                 area: Rectangle::new(

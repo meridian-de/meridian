@@ -16,6 +16,29 @@ use support::{BACKGROUND, Session, Solid, close_to, frame, solid::Running};
 const BTN_LEFT: u32 = 0x110;
 const WIDTH: i32 = support::SIZE.0;
 const HEIGHT: i32 = support::SIZE.1;
+/// The room kept around tiles unless set otherwise.
+const GAP: i32 = 8;
+
+fn part(length: i32, from: i32, to: i32) -> (i32, i32) {
+    let inside = length - 2 * GAP;
+    let split = |sixths: i32| match sixths {
+        3 => inside / 2,
+        2 => inside / 3,
+        4 => inside * 2 / 3,
+        _ => inside * sixths / 6,
+    };
+    let start = split(from) + if from == 0 { 0 } else { GAP - GAP / 2 };
+    let end = split(to) - if to == 6 { 0 } else { GAP / 2 };
+    (GAP + start, end - start)
+}
+
+fn tile(across: (i32, i32), down: (i32, i32)) -> (i32, i32, i32, i32) {
+    let ((x, width), (y, height)) = (
+        part(WIDTH, across.0, across.1),
+        part(HEIGHT, down.0, down.1),
+    );
+    (x, y, width, height)
+}
 
 fn open(session: &Session) -> (Running, WindowInfo, (i32, i32)) {
     let (client, window) = session.open_window(Solid::new("tiled", 0xFF0000).size(300, 200));
@@ -52,13 +75,10 @@ fn dropped_at_a_side_a_window_covers_that_half() {
     let (_client, window, grip) = open(&session);
     session.drag(grip, (0, 300));
     session.settle();
-    assert_eq!(frame(&session.window(window.id)), (0, 0, WIDTH / 2, HEIGHT));
+    assert_eq!(frame(&session.window(window.id)), tile((0, 3), (0, 6)));
     session.drag((100, 20), (WIDTH - 1, 300));
     session.settle();
-    assert_eq!(
-        frame(&session.window(window.id)),
-        (WIDTH / 2, 0, WIDTH / 2, HEIGHT)
-    );
+    assert_eq!(frame(&session.window(window.id)), tile((3, 6), (0, 6)));
 }
 
 #[test]
@@ -67,16 +87,10 @@ fn dropped_at_a_corner_a_window_covers_that_quarter() {
     let (_client, window, grip) = open(&session);
     session.drag(grip, (WIDTH - 1, HEIGHT - 10));
     session.settle();
-    assert_eq!(
-        frame(&session.window(window.id)),
-        (WIDTH / 2, HEIGHT / 2, WIDTH / 2, HEIGHT / 2)
-    );
+    assert_eq!(frame(&session.window(window.id)), tile((3, 6), (3, 6)));
     session.drag((WIDTH / 2 + 100, HEIGHT / 2 + 20), (20, 0));
     session.settle();
-    assert_eq!(
-        frame(&session.window(window.id)),
-        (0, 0, WIDTH / 2, HEIGHT / 2)
-    );
+    assert_eq!(frame(&session.window(window.id)), tile((0, 3), (0, 3)));
 }
 
 #[test]
@@ -96,7 +110,8 @@ fn dragged_away_a_tiled_window_takes_back_its_size() {
     let (_client, window, grip) = open(&session);
     session.drag(grip, (0, 300));
     session.settle();
-    session.drag((200, 20), (500, 300));
+    let (x, y, width, _) = tile((0, 3), (0, 6));
+    session.drag((200, y + 20), (500, 300));
     session.settle();
     let dragged = session.window(window.id);
     assert_eq!(
@@ -106,7 +121,7 @@ fn dragged_away_a_tiled_window_takes_back_its_size() {
     // Held where it was grabbed: as far along its width, 20 pixels down.
     assert_eq!(
         (dragged.x, dragged.y),
-        (500 - 200 * window.width / (WIDTH / 2), 280)
+        (500 - (200 - x) * window.width / width, 280)
     );
 }
 
@@ -162,10 +177,7 @@ fn a_part_of_a_snap_layout_clicked_lays_the_window_there() {
     assert!(!close_to(session.screenshot().pixel(x, y), BACKGROUND));
     session.click(x, y);
     session.settle();
-    assert_eq!(
-        frame(&session.window(window.id)),
-        (WIDTH / 3, 0, WIDTH * 2 / 3 - WIDTH / 3, HEIGHT)
-    );
+    assert_eq!(frame(&session.window(window.id)), tile((2, 4), (0, 6)));
 }
 
 #[test]
@@ -192,4 +204,29 @@ fn without_snap_layouts_the_maximize_button_shows_none() {
     rest_on_maximize(&session);
     let (x, y) = MIDDLE_THIRD;
     assert!(close_to(session.screenshot().pixel(x, y), BACKGROUND));
+}
+
+#[test]
+fn windows_tiled_side_by_side_resize_together() {
+    let session = Session::start();
+    let (_left_client, left, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    let (_right_client, right) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(right.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (WIDTH - 1, 300));
+    session.settle();
+    let ((x, y, width, height), beside) = (tile((0, 3), (0, 6)), tile((3, 6), (0, 6)));
+    assert_eq!(frame(&session.window(left.id)), (x, y, width, height));
+    assert_eq!(frame(&session.window(right.id)), beside);
+
+    // The edge between them, in the room between them.
+    session.drag((x + width + 3, HEIGHT / 2), (x + width + 63, HEIGHT / 2));
+    session.settle();
+    assert_eq!(frame(&session.window(left.id)), (x, y, width + 60, height));
+    assert_eq!(
+        frame(&session.window(right.id)),
+        (beside.0 + 60, beside.1, beside.2 - 60, beside.3)
+    );
 }

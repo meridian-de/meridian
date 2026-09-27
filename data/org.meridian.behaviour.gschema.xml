@@ -11,6 +11,18 @@
       <summary>Tile windows dropped at the screen's edges</summary>
       <description>A window dragged against the left or right edge of a display covers that half of it, against a corner that quarter, and against the top all of it.</description>
     </key>
+    <key name="tile-gap-inner" type="i">
+      <range min="0" max="48"/>
+      <default>8</default>
+      <summary>Room between tiled windows</summary>
+      <description>In pixels, between windows tiled side by side; 0 has them touch.</description>
+    </key>
+    <key name="tile-gap-outer" type="i">
+      <range min="0" max="48"/>
+      <default>8</default>
+      <summary>Room around tiled windows</summary>
+      <description>In pixels, between tiled windows and the edges of the screen, the top bar and the dock; 0 has them touch.</description>
+    </key>
     <key name="snap-layouts" type="b">
       <default>true</default>
       <summary>Show snap layouts on the maximize button</summary>

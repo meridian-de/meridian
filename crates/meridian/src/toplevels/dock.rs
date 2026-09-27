@@ -101,7 +101,7 @@ impl State {
                 return false;
             };
             let frame = self.box_of(window);
-            let corners = if window.fitted() { 0 } else { CORNER_RADIUS };
+            let corners = if window.square() { 0 } else { CORNER_RADIUS };
             if window_box.resource.version() >= 2 && window_box.told_corners != Some(corners) {
                 window_box.told_corners = Some(corners);
                 window_box.resource.corners(corners);

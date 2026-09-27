@@ -454,14 +454,24 @@ impl State {
     }
 
     pub(crate) fn start_resize(&mut self, id: WindowId, edges: Edges, button: u32, serial: Serial) {
+        let neighbours = self.tiled_neighbours(id, edges);
+        for &(neighbour, edges, grabbed) in &neighbours {
+            if let Some(window) = self.shell.window_mut(neighbour) {
+                window.resize_anchor = Some((edges, grabbed));
+                window
+                    .toplevel()
+                    .with_pending_state(|state| state.states.set(XdgState::Resizing));
+            }
+        }
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
         if window.fills() {
             return;
         }
-        // Resized, a tiled window is left where it is, as it is.
-        if window.tile.take().is_some() {
+        // Resized on its own, a tiled window is left where it is, as it is;
+        // along with those tiled beside it, it stays tiled with them.
+        if neighbours.is_empty() && window.tile.take().is_some() {
             window.filling = None;
             window.restore = None;
             window.toplevel().with_pending_state(|state| {
@@ -481,9 +491,49 @@ impl State {
             window: id,
             edges,
             grabbed,
+            neighbours,
         };
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+
+    fn tiled_neighbours(
+        &self,
+        id: WindowId,
+        edges: Edges,
+    ) -> Vec<(WindowId, Edges, Rectangle<i32, Logical>)> {
+        const SLACK: i32 = 4;
+        let Some(window) = self.shell.window(id).filter(|window| window.tile.is_some()) else {
+            return Vec::new();
+        };
+        let (frame, output) = (window.frame(), window.filling.clone());
+        let gap = self.shell.desktop.behaviour.tile_gaps.inner;
+        let meets = |from: i32, to: i32| (to - from - gap).abs() <= SLACK;
+        let (right, bottom) = (frame.loc.x + frame.size.w, frame.loc.y + frame.size.h);
+        self.shell
+            .windows
+            .iter()
+            .filter(|other| {
+                other.id != id
+                    && other.tile.is_some()
+                    && other.filling == output
+                    && self.shell.shows(other)
+            })
+            .filter_map(|other| {
+                let near = other.frame();
+                let (near_right, near_bottom) =
+                    (near.loc.x + near.size.w, near.loc.y + near.size.h);
+                let beside = near.loc.y < bottom && near_bottom > frame.loc.y;
+                let above_or_below = near.loc.x < right && near_right > frame.loc.x;
+                let follows = Edges {
+                    left: edges.right && beside && meets(right, near.loc.x),
+                    right: edges.left && beside && meets(near_right, frame.loc.x),
+                    top: edges.bottom && above_or_below && meets(bottom, near.loc.y),
+                    bottom: edges.top && above_or_below && meets(near_bottom, frame.loc.y),
+                };
+                (follows != Edges::default()).then_some((other.id, follows, near))
+            })
+            .collect()
     }
 
     pub(crate) fn end_resize(&mut self, id: WindowId) {
@@ -569,7 +619,9 @@ impl State {
                 } else {
                     f64::INFINITY
                 };
-                self.shell.snapping = Some(Snapping::new(id, output, snap, frame, now, speed));
+                let gaps = self.shell.desktop.behaviour.tile_gaps;
+                self.shell.snapping =
+                    Some(Snapping::new(id, output, snap, gaps, frame, now, speed));
             }
         }
     }

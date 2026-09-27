@@ -116,9 +116,11 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 8] = [
+const BEHAVIOUR_KEYS: [&str; 10] = [
     "resize-with-right-button",
     "edge-tiling",
+    "tile-gap-inner",
+    "tile-gap-outer",
     "snap-layouts",
     "hot-corner",
     "overview-hides-top-bar",
@@ -318,6 +320,10 @@ impl Store {
             desktop.behaviour.resize_with_right_button =
                 behaviour.boolean("resize-with-right-button");
             desktop.behaviour.edge_tiling = behaviour.boolean("edge-tiling");
+            desktop.behaviour.tile_gaps = super::TileGaps {
+                inner: behaviour.int("tile-gap-inner"),
+                outer: behaviour.int("tile-gap-outer"),
+            };
             desktop.behaviour.snap_layouts = behaviour.boolean("snap-layouts");
             desktop.behaviour.hot_corner = behaviour.boolean("hot-corner");
             desktop.behaviour.overview_hides_top_bar = behaviour.boolean("overview-hides-top-bar");

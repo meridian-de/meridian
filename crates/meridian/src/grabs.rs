@@ -269,6 +269,9 @@ pub struct ResizeGrab {
     pub edges: Edges,
     /// The frame when the grab began.
     pub grabbed: Rectangle<i32, Logical>,
+    /// Tiled windows beside it, with their edges that follow the dragged
+    /// ones and their frames when the grab began.
+    pub neighbours: Vec<(WindowId, Edges, Rectangle<i32, Logical>)>,
 }
 
 impl PointerGrab<State> for ResizeGrab {
@@ -282,6 +285,9 @@ impl PointerGrab<State> for ResizeGrab {
         handle.motion(state, None, event);
         let delta = (event.location - self.start.location).to_i32_round();
         state.resize(self.window, self.edges.resized(self.grabbed.size, delta));
+        for &(neighbour, edges, grabbed) in &self.neighbours {
+            state.resize(neighbour, edges.resized(grabbed.size, delta));
+        }
     }
 
     fn button(
@@ -302,6 +308,9 @@ impl PointerGrab<State> for ResizeGrab {
 
     fn unset(&mut self, state: &mut State) {
         state.end_resize(self.window);
+        for &(neighbour, ..) in &self.neighbours {
+            state.end_resize(neighbour);
+        }
     }
 
     forward_the_rest!();

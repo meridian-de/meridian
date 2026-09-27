@@ -2,7 +2,7 @@ mod support;
 
 use meridian::{
     control::{Image, Switch, WindowInfo},
-    settings::ButtonLayout,
+    settings::{ButtonLayout, TileGaps},
 };
 
 use support::{
@@ -90,8 +90,25 @@ fn a_maximized_frame_is_square() {
 }
 
 #[test]
-fn a_tiled_frame_is_square() {
+fn a_tiled_frame_is_round_with_room_around_it() {
     let session = Session::start();
+    let (_client, window) = open(&session, Decorations::Server);
+    session.drag((window.x + window.width / 2, window.y + 20), (0, 300));
+    session.settle();
+    let (_, height) = session.size;
+    let image = session.screenshot();
+    // The room kept around tiles, shaded by the frame, and the frame's round
+    // corner.
+    assert!(!close_to(image.pixel(4, height / 2), RED));
+    assert!(!close_to(image.pixel(9, 9), RED));
+    assert_color(&image, (40, height / 2), RED);
+}
+
+#[test]
+fn a_tiled_frame_without_room_around_it_is_square() {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.tile_gaps = TileGaps::default();
+    });
     let (_client, window) = open(&session, Decorations::Server);
     session.drag((window.x + window.width / 2, window.y + 20), (0, 300));
     session.settle();

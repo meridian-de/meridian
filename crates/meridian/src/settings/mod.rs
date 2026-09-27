@@ -44,6 +44,7 @@ pub struct Behaviour {
     /// A window dropped against an output's side covers half of it, a
     /// quarter at its corners, all of it at its top.
     pub edge_tiling: bool,
+    pub tile_gaps: TileGaps,
     /// The pointer resting on a maximize button shows the ways the window
     /// can lie on its output.
     pub snap_layouts: bool,
@@ -62,6 +63,7 @@ impl Default for Behaviour {
         Self {
             resize_with_right_button: true,
             edge_tiling: true,
+            tile_gaps: TileGaps { inner: 8, outer: 8 },
             snap_layouts: true,
             hot_corner: true,
             overview_hides_top_bar: false,
@@ -69,6 +71,14 @@ impl Default for Behaviour {
             performance_overlay: false,
         }
     }
+}
+
+/// Room kept around tiled windows, in pixels: between two of them, and to
+/// the edges of the area they tile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TileGaps {
+    pub inner: i32,
+    pub outer: i32,
 }
 
 /// How many workspaces there are.
