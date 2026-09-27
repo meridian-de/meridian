@@ -7,6 +7,7 @@ mod actions;
 mod items;
 mod preview;
 mod row;
+mod shuffle;
 mod stack;
 mod trash;
 
@@ -77,6 +78,7 @@ struct Slot {
     scale: f64,
     x: f64,
     lift: f64,
+    gap: f64,
 }
 
 struct Layout {
@@ -84,6 +86,7 @@ struct Layout {
     rest_width: f64,
     rest_height: i32,
     headroom: i32,
+    trailing_gap: f64,
     widest: f64,
 }
 
@@ -135,6 +138,9 @@ pub struct Dock {
     zoom_animation: RefCell<Option<adw::TimedAnimation>>,
     bouncing: RefCell<Option<gtk::TickCallbackId>>,
     dropped_here: Cell<bool>,
+    carried: RefCell<Option<(gtk::Widget, Arrival)>>,
+    gap: RefCell<Option<gtk::Widget>>,
+    gaps: RefCell<HashMap<gtk::Widget, Arrival>>,
     exclusive: Cell<Option<i32>>,
     input_area: Cell<Option<(i32, i32, i32, i32)>>,
     launcher_icon: RefCell<String>,
@@ -239,6 +245,9 @@ impl Dock {
             zoom_animation: RefCell::default(),
             bouncing: RefCell::default(),
             dropped_here: Cell::new(false),
+            carried: RefCell::default(),
+            gap: RefCell::default(),
+            gaps: RefCell::default(),
             exclusive: Cell::new(None),
             input_area: Cell::new(None),
             launcher_icon: RefCell::default(),
@@ -266,6 +275,7 @@ impl Dock {
         self.watch_trash(&trash);
         self.shell.glass.make(&self.plate, Corners::Radius(24), 3);
         self.accept_drops();
+        self.open_gaps_for_drags();
         self.add_actions();
         self.follow_pointer();
 
@@ -416,9 +426,18 @@ impl Dock {
             rest_width: 0.0,
             rest_height: 0,
             headroom: 0,
+            trailing_gap: 0.0,
             widest: 0.0,
         };
         let mut tallest = 0;
+        let gap_width = if self.gaps.borrow().is_empty() {
+            0.0
+        } else {
+            self.items.borrow().first().map_or(0.0, |item| {
+                let (_, width, _, _) = item.button.measure(gtk::Orientation::Horizontal, -1);
+                f64::from(width) * rest + SPACING
+            })
+        };
         for child in self.row.children() {
             if child == *self.plate.upcast_ref::<gtk::Widget>() || !child.should_layout() {
                 continue;
@@ -435,6 +454,8 @@ impl Dock {
             if !layout.slots.is_empty() {
                 layout.rest_width += SPACING * presence;
             }
+            let gap = gap_width * self.gap_before(&child);
+            layout.rest_width += gap;
             let x = layout.rest_width;
             layout.rest_width += f64::from(width) * scale;
             layout.slots.push(Slot {
@@ -445,8 +466,11 @@ impl Dock {
                 scale,
                 x,
                 lift: 0.0,
+                gap,
             });
         }
+        layout.trailing_gap = gap_width * self.gap_before(self.plate.upcast_ref());
+        layout.rest_width += layout.trailing_gap;
         layout.rest_height = (f64::from(tallest) * rest).ceil() as i32;
         // Room for a bouncing icon too, when icons do not grow.
         layout.headroom = (tallest - layout.rest_height).max(self.bounce_height());
@@ -483,6 +507,7 @@ impl Dock {
         let mut x = 0.0;
         let mut offset = None;
         for slot in &mut layout.slots {
+            x += slot.gap;
             let rest_width = f64::from(slot.width) * slot.scale;
             if !slot.separator {
                 let reach = REACH * rest_width;
@@ -530,16 +555,18 @@ impl Dock {
                 gsk::Transform::new().translate(&graphene::Point::new(x as f32, (y + sunk) as f32)),
             )
         };
-        let (left, right) =
-            if let (Some(first), Some(last)) = (layout.slots.first(), layout.slots.last()) {
-                (
-                    first.x.floor() as i32 - PLATE_PADDING,
-                    (last.x + f64::from(last.width) * last.scale).ceil() as i32 + PLATE_PADDING,
-                )
-            } else {
-                let left = ((f64::from(width) - layout.rest_width) / 2.0) as i32 - PLATE_PADDING;
-                (left, left + layout.rest_width as i32 + 2 * PLATE_PADDING)
-            };
+        let (left, right) = if let (Some(first), Some(last)) =
+            (layout.slots.first(), layout.slots.last())
+        {
+            (
+                (first.x - first.gap).floor() as i32 - PLATE_PADDING,
+                (last.x + f64::from(last.width) * last.scale + layout.trailing_gap).ceil() as i32
+                    + PLATE_PADDING,
+            )
+        } else {
+            let left = ((f64::from(width) - layout.rest_width) / 2.0) as i32 - PLATE_PADDING;
+            (left, left + layout.rest_width as i32 + 2 * PLATE_PADDING)
+        };
         self.plate.allocate(
             right - left,
             layout.rest_height + 2 * PLATE_PADDING,
@@ -614,8 +641,9 @@ impl Dock {
             self.window.set_exclusive_zone(exclusive);
         }
         let mut area = (0, 0, width, height);
-        if self.pointer_inside.get() {
-            // As wide as the plate gets while icons grow under the pointer.
+        if self.pointer_inside.get() || self.gap.borrow().is_some() {
+            // As wide as the plate gets while icons grow under the pointer,
+            // or move apart for one dragged.
             let span = self.measure(gtk::Orientation::Horizontal).min(width);
             area = ((width - span) / 2, 0, span, height);
         } else if let Some(plate) = self.plate.compute_bounds(&self.window) {
@@ -897,6 +925,7 @@ impl Dock {
             .borrow()
             .get(widget)
             .map_or(1.0, |arrival| arrival.shown.get())
+            * self.left_in_place(widget)
     }
 
     fn arrive(self: &Rc<Self>, widget: &gtk::Widget) {
@@ -1475,24 +1504,7 @@ impl Dock {
     fn drop_app(&self, id: &str, x: f64) {
         let mut ids = self.pinned();
         ids.retain(|kept| kept != id);
-        let mut before = 0;
-        let mut past_pinned = false;
-        for slot in self.lay_out(self.row.width()).slots {
-            let centre = slot.x + f64::from(slot.width) * slot.scale / 2.0;
-            // Past the apps, whichever group comes next.
-            if slot.separator {
-                past_pinned |= x > centre;
-                continue;
-            }
-            if let Some(item) = self.item_of(&slot.widget)
-                && item.pinned.get()
-                && item.key != id
-                && x > centre
-            {
-                before += 1;
-            }
-        }
-        if !past_pinned {
+        if let Some((before, _)) = self.drop_place(x, id) {
             ids.insert(before.min(ids.len()), id.to_owned());
         }
         self.set_pinned(&ids);

@@ -210,6 +210,12 @@ impl Compositor {
 
     /// Drags with the left button held, in steps a gesture follows.
     pub fn drag(&self, from: (i32, i32), to: (i32, i32)) {
+        self.hold_dragged(from, to);
+        self.release();
+    }
+
+    /// Drags from `from` to `to` in steps, the button still held there.
+    pub fn hold_dragged(&self, from: (i32, i32), to: (i32, i32)) {
         const STEPS: i32 = 10;
         self.move_pointer(from.0, from.1);
         self.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
@@ -220,6 +226,10 @@ impl Compositor {
             );
             self.settle();
         }
+    }
+
+    /// Lets go of the left button.
+    pub fn release(&self) {
         self.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
     }
 

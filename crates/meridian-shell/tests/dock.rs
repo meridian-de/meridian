@@ -777,6 +777,60 @@ fn icons_are_dragged_into_order_and_off_the_dock() {
     });
 }
 
+fn drag_apart(magnified: bool) {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    dock.gsettings(
+        "org.meridian.dock",
+        "favorite-apps",
+        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_beta, beta) = dock.open(BETA);
+    wait_until("the pinned apps in their order", || {
+        dock.icon_of(beta.id).x > dock.icon_of(alpha.id).x
+    });
+    compositor.move_window(alpha.id, 0, 0);
+    compositor.move_window(beta.id, 0, 0);
+    dock.settle();
+    let (alpha_icon, beta_icon) = (dock.icon_of(alpha.id), dock.icon_of(beta.id));
+    if magnified {
+        dock.gsettings("org.meridian.dock", "magnification-scale", "2.5");
+        dock.gsettings("org.meridian.dock", "magnification", "true");
+        dock.settle();
+    }
+
+    compositor.hold_dragged(
+        centre(alpha_icon),
+        (beta_icon.x + beta_icon.width - 4, centre(beta_icon).1),
+    );
+    wait_until("Beta to move into Alpha's place", || {
+        let moved = dock.icon_of(beta.id);
+        (moved.x - alpha_icon.x).abs() <= 2 && (moved.width - beta_icon.width).abs() <= 2
+    });
+    compositor.release();
+    wait_until("the icons in their new order", || {
+        dock.setting("org.meridian.dock", "favorite-apps")
+            == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+    });
+    compositor.move_pointer(0, 0);
+    dock.settle();
+    wait_until("each where the other was", || {
+        (dock.icon_of(alpha.id).x - beta_icon.x).abs() <= 2
+            && (dock.icon_of(beta.id).x - alpha_icon.x).abs() <= 2
+    });
+}
+
+#[test]
+fn icons_move_apart_where_one_dragged_would_go() {
+    drag_apart(false);
+}
+
+#[test]
+fn icons_do_not_grow_while_one_is_dragged() {
+    drag_apart(true);
+}
+
 #[test]
 fn the_trash_shows_something_is_in_it_and_a_click_opens_it() {
     let dock = Dock::start();

@@ -278,6 +278,7 @@ impl Dock {
                 return;
             };
             dock.dropped_here.set(false);
+            dock.carry(item.button.upcast_ref());
             item.name.popdown();
             // The icon as it is at rest, whatever it had grown to under the
             // pointer.
@@ -308,6 +309,9 @@ impl Dock {
                 && item.pinned.get()
             {
                 dock.unpin(&item.key);
+            }
+            if let Some(dock) = dock.upgrade() {
+                dock.put_back();
             }
         });
         item.button.add_controller(drag);

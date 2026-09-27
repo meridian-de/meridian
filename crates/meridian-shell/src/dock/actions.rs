@@ -24,6 +24,7 @@ impl Dock {
             dock.dropped_here.set(true);
             if let Ok(key) = value.get::<String>() {
                 dock.drop_app(&key, x);
+                dock.dropped();
                 return true;
             }
             // Folders dropped from a file manager join the applets, desktop
@@ -177,6 +178,11 @@ impl Dock {
             {
                 dock.pointer_x.set(pointer_x);
                 dock.row.queue_allocate();
+            }
+            // Back from a drag, which took the growing away.
+            if !dock.zoom_in.get() && !dock.menu_open.get() && !dock.dragging() {
+                dock.pointer_x.set(pointer_x);
+                dock.zoom_to(true);
             }
         });
         let dock = Rc::downgrade(self);
