@@ -1,0 +1,152 @@
+//! Content updates committed to wait, over fifo and commit-timing, on the
+//! connection of the client whose window they are to, with presentation
+//! feedback telling when each is shown.
+
+use std::time::{Duration, Instant};
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use wayland_client::{
+    Connection, Dispatch, Proxy, QueueHandle,
+    globals::GlobalListContents,
+    protocol::{wl_output::WlOutput, wl_registry, wl_surface::WlSurface},
+};
+use wayland_protocols::wp::{
+    commit_timing::v1::client::{
+        wp_commit_timer_v1::WpCommitTimerV1, wp_commit_timing_manager_v1::WpCommitTimingManagerV1,
+    },
+    fifo::v1::client::{wp_fifo_manager_v1::WpFifoManagerV1, wp_fifo_v1::WpFifoV1},
+    presentation_time::client::{
+        wp_presentation::WpPresentation,
+        wp_presentation_feedback::{self, WpPresentationFeedback},
+    },
+};
+
+use super::{handoff::beside, turns::Turns};
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How the updates went: each shown, or dropped for a later one.
+#[derive(Debug, Default)]
+pub struct Shown {
+    pub presented: usize,
+    pub discarded: usize,
+    /// When the last of them was shown or dropped.
+    pub last: Option<Instant>,
+}
+
+/// Commits `count` updates to `surface`, each waiting for the one before
+/// it to be shown, as a game presenting in FIFO does.
+pub fn fifo_commits(surface: &WlSurface, count: usize) -> Shown {
+    let _turn = Turns::of(surface).hold();
+    let (globals, mut queue) = beside::<Shown>(surface);
+    let handle = queue.handle();
+    let manager: WpFifoManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_fifo_manager_v1");
+    let presentation: WpPresentation = globals.bind(&handle, 1..=1, ()).expect("wp_presentation");
+    let fifo = manager.get_fifo(surface, &handle, ());
+    for _ in 0..count {
+        fifo.wait_barrier();
+        fifo.set_barrier();
+        presentation.feedback(surface, &handle, ());
+        surface.commit();
+    }
+    let shown = wait_shown(&mut queue, count);
+    fifo.destroy();
+    shown
+}
+
+/// Commits an update to `surface` not to be shown before `after` from now,
+/// as a video player times its frames.
+pub fn timed_commit(surface: &WlSurface, after: Duration) -> Shown {
+    let _turn = Turns::of(surface).hold();
+    let (globals, mut queue) = beside::<Shown>(surface);
+    let handle = queue.handle();
+    let manager: WpCommitTimingManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_commit_timing_manager_v1");
+    let presentation: WpPresentation = globals.bind(&handle, 1..=1, ()).expect("wp_presentation");
+    let timer = manager.get_timer(surface, &handle, ());
+    let due = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let due = Duration::new(due.tv_sec as u64, due.tv_nsec as u32) + after;
+    let seconds = due.as_secs();
+    timer.set_timestamp((seconds >> 32) as u32, seconds as u32, due.subsec_nanos());
+    presentation.feedback(surface, &handle, ());
+    surface.commit();
+    let shown = wait_shown(&mut queue, 1);
+    timer.destroy();
+    shown
+}
+
+fn wait_shown(queue: &mut wayland_client::EventQueue<Shown>, count: usize) -> Shown {
+    let mut shown = Shown::default();
+    let deadline = Instant::now() + PATIENCE;
+    queue.flush().expect("the updates sent");
+    while shown.presented + shown.discarded < count {
+        assert!(
+            Instant::now() < deadline,
+            "only {shown:?} of {count} updates were told of"
+        );
+        queue.dispatch_pending(&mut shown).expect("the feedback");
+        if let Some(guard) = queue.prepare_read() {
+            let fd = guard.connection_fd();
+            let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+            let wait = Timespec {
+                tv_sec: 0,
+                tv_nsec: 20_000_000,
+            };
+            if poll(&mut fds, Some(&wait)).is_ok_and(|ready| ready > 0) {
+                let _ = guard.read();
+            }
+        }
+        queue.dispatch_pending(&mut shown).expect("the feedback");
+    }
+    shown
+}
+
+impl Dispatch<WpPresentationFeedback, ()> for Shown {
+    fn event(
+        shown: &mut Self,
+        _: &WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wp_presentation_feedback::Event::Presented { .. } => shown.presented += 1,
+            wp_presentation_feedback::Event::Discarded => shown.discarded += 1,
+            _ => return,
+        }
+        shown.last = Some(Instant::now());
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Shown {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+macro_rules! ignore_events {
+    ($($interface:ty),* $(,)?) => {$(
+        impl Dispatch<$interface, ()> for Shown {
+            fn event(_: &mut Self, _: &$interface, _: <$interface as Proxy>::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+        }
+    )*};
+}
+
+ignore_events!(
+    WpFifoManagerV1,
+    WpFifoV1,
+    WpCommitTimingManagerV1,
+    WpCommitTimerV1,
+    WpPresentation,
+    WlOutput,
+);

@@ -15,6 +15,7 @@ pub mod heard;
 pub mod idle;
 pub mod input_method;
 pub mod locker;
+pub mod pacing;
 pub mod sandbox;
 pub mod screencopy;
 pub mod solid;

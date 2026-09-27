@@ -28,6 +28,7 @@ mod lock;
 mod night_light;
 mod outputs;
 mod overview;
+mod pacing;
 mod performance;
 mod picture_in_picture;
 mod places;

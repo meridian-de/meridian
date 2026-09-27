@@ -37,8 +37,10 @@ use smithay::{
     },
     utils::{Clock, Logical, Monotonic, Point},
     wayland::{
+        commit_timing::CommitTimingManagerState,
         compositor::{CompositorClientState, CompositorState, SurfaceData},
         cursor_shape::CursorShapeManagerState,
+        fifo::FifoManagerState,
         input_method::InputMethodManagerState,
         keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
@@ -433,6 +435,8 @@ impl State {
         RelativePointerManagerState::new::<Self>(&dh);
         PointerGesturesState::new::<Self>(&dh);
         TextInputManagerState::new::<Self>(&dh);
+        FifoManagerState::new::<Self>(&dh);
+        CommitTimingManagerState::new::<Self>(&dh);
         InputMethodManagerState::new::<Self, _>(&dh, unsandboxed);
         let backend = match config.backend {
             BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),
@@ -717,6 +721,14 @@ impl State {
         let live = self.draw_live_pictures();
         self.tell_outputs();
         self.tell_drawn(live);
+        let period = self
+            .shell
+            .outputs
+            .iter()
+            .filter_map(refresh_period)
+            .min()
+            .unwrap_or(FRAME);
+        self.release_due_updates(period);
         self.popups.cleanup();
         // Before the toplevels, so a dock has the picture of a window
         // minimized before its handle says so.

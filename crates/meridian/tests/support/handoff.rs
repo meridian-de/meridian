@@ -21,7 +21,9 @@ use wayland_protocols::xdg::{
     },
 };
 
-fn beside<D: Dispatch<wl_registry::WlRegistry, GlobalListContents> + 'static>(
+/// A queue of its own on the connection a window was made on, for use
+/// while holding its turns.
+pub fn beside<D: Dispatch<wl_registry::WlRegistry, GlobalListContents> + 'static>(
     surface: &WlSurface,
 ) -> (GlobalList, EventQueue<D>) {
     let backend = surface
