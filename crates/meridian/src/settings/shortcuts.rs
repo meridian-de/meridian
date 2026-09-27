@@ -82,6 +82,7 @@ pub enum ShellAction {
     Screenshot,
     ClipboardHistory,
     EmojiPicker,
+    PickColor,
 }
 
 impl ShellAction {
@@ -100,6 +101,7 @@ impl ShellAction {
             Self::Screenshot => "screenshot",
             Self::ClipboardHistory => "clipboard-history",
             Self::EmojiPicker => "emoji-picker",
+            Self::PickColor => "pick-color",
         }
     }
 
@@ -333,6 +335,7 @@ pub fn meridian_bindings() -> Vec<Binding> {
         shell_binding(ShellAction::Screenshot, &["Print"]),
         shell_binding(ShellAction::ClipboardHistory, &["<Super>v"]),
         shell_binding(ShellAction::EmojiPicker, &["<Super>period"]),
+        shell_binding(ShellAction::PickColor, &["<Shift><Super>c"]),
         binding(
             "restore-shortcuts",
             Action::RestoreShortcuts,

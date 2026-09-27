@@ -3,6 +3,7 @@
 mod apps;
 mod calculator;
 mod clipboard_history;
+mod color_picker;
 mod control_center;
 mod dock;
 mod docks;
@@ -123,6 +124,7 @@ fn main() -> glib::ExitCode {
             _clipboard_history: ClipboardHistory::new(&shell, application),
             _emoji_picker: EmojiPicker::new(&shell, application),
         }));
+        color_picker::install(&shell, application);
     });
     application.run()
 }

@@ -50,6 +50,11 @@
       <summary>Pick an emoji</summary>
       <description>The emoji picked goes on the clipboard, to paste where it is wanted.</description>
     </key>
+    <key name="pick-color" type="as">
+      <default><![CDATA[['<Shift><Super>c']]]></default>
+      <summary>Pick a colour on the screen</summary>
+      <description>The colour clicked next goes on the clipboard as #rrggbb.</description>
+    </key>
     <key name="restore-shortcuts" type="as">
       <default><![CDATA[['<Super>Escape']]]></default>
       <summary>Take the shortcuts back</summary>
