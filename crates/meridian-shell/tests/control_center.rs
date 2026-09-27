@@ -1577,3 +1577,31 @@ fn an_app_s_notifications_go_together_until_all_are_asked_for() {
         card_bottom().is_some_and(|bottom| bottom > grouped + 20)
     });
 }
+
+#[test]
+fn do_not_disturb_comes_on_for_the_quiet_hours_and_goes_as_they_end() {
+    let now = glib::DateTime::now_local().expect("the time");
+    let minute = u32::try_from(now.hour() * 60 + now.minute()).expect("a minute");
+    let (from, until) = (
+        format!("uint32 {}", (minute + 1439) % 1440),
+        format!("uint32 {}", (minute + 2) % 1440),
+    );
+    let schedule = "org/meridian/notifications";
+    let center = Center::start_with(&[
+        (schedule, "do-not-disturb-scheduled", "true"),
+        (schedule, "do-not-disturb-from", &from),
+        (schedule, "do-not-disturb-until", &until),
+    ]);
+    let banners = || center.setting("org.gnome.desktop.notifications", "show-banners");
+    wait_until("Do Not Disturb on", || banners() == "false");
+    // The quiet hours end as they start: they are no more.
+    let mut command = center.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.notifications",
+        "do-not-disturb-until",
+        &((minute + 1439) % 1440).to_string(),
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("Do Not Disturb off", || banners() == "true");
+}

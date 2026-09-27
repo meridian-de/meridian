@@ -16,6 +16,7 @@ mod network;
 mod notifications;
 mod osd;
 mod parts;
+mod quiet_hours;
 
 use std::{
     cell::{Cell, RefCell},

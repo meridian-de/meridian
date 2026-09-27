@@ -4,8 +4,9 @@
 //! the list at the bottom of the Control Center until it is dismissed
 //! there, kept for when the shell starts again. Do Not Disturb,
 //! org.gnome.desktop.notifications show-banners off, keeps all but critical
-//! ones out of the banners and quiet. Each app's own settings can keep its
-//! notifications out, or out of the banners, or quiet.
+//! ones out of the banners and quiet, and can be on a schedule. Each app's
+//! own settings can keep its notifications out, or out of the banners, or
+//! quiet.
 
 use std::{
     cell::{Cell, RefCell},
@@ -20,7 +21,7 @@ use adw::prelude::*;
 use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use super::alerts;
+use super::{alerts, quiet_hours::QuietHours};
 use crate::{
     glass::{Corners, Glass},
     motion::{self, settings_if_installed},
@@ -128,6 +129,7 @@ pub struct Notifications {
     window: gtk::Window,
     banners: gtk::Box,
     settings: Option<gio::Settings>,
+    _quiet_hours: Option<Rc<QuietHours>>,
     connection: RefCell<Option<gio::DBusConnection>>,
     owner: RefCell<Option<gio::OwnerId>>,
     registration: RefCell<Option<gio::RegistrationId>>,
@@ -197,6 +199,7 @@ impl Notifications {
             .build();
         window.set_child(Some(&banners));
 
+        let settings = settings_if_installed("org.gnome.desktop.notifications");
         let notifications = Rc::new(Self {
             glass: Rc::clone(glass),
             activated: Box::new(activated),
@@ -204,7 +207,8 @@ impl Notifications {
             list,
             window,
             banners,
-            settings: settings_if_installed("org.gnome.desktop.notifications"),
+            _quiet_hours: QuietHours::watch(settings.as_ref()),
+            settings,
             connection: RefCell::default(),
             owner: RefCell::default(),
             registration: RefCell::default(),

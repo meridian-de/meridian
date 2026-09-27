@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.meridian.notifications" path="/org/meridian/notifications/">
+    <key name="do-not-disturb-scheduled" type="b">
+      <default>false</default>
+      <summary>Do Not Disturb on a schedule</summary>
+      <description>Turns Do Not Disturb on each day at do-not-disturb-from and off at do-not-disturb-until; it can still be turned on or off by hand in between.</description>
+    </key>
+    <key name="do-not-disturb-from" type="u">
+      <range min="0" max="1439"/>
+      <default>1320</default>
+      <summary>When scheduled Do Not Disturb starts</summary>
+      <description>In minutes after midnight, local time.</description>
+    </key>
+    <key name="do-not-disturb-until" type="u">
+      <range min="0" max="1439"/>
+      <default>420</default>
+      <summary>When scheduled Do Not Disturb ends</summary>
+      <description>In minutes after midnight, local time; before do-not-disturb-from, it ends the next day.</description>
+    </key>
+  </schema>
+</schemalist>
