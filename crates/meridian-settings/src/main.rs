@@ -25,12 +25,31 @@ fn main() -> glib::ExitCode {
     gio::resources_register_include!("settings.gresource").expect("the resources are built in");
     let application = adw::Application::builder()
         .application_id("org.meridian.Settings")
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
     application.connect_activate(|application| {
-        let window = application
-            .active_window()
-            .unwrap_or_else(|| window::new(application).upcast());
-        window.present();
+        present(application);
+    });
+    // `meridian-settings displays` opens at Displays, in the window open
+    // already if there is one.
+    application.connect_command_line(|application, command_line| {
+        let window = present(application);
+        if let Some(page) = command_line.arguments().get(1) {
+            let page = page.to_string_lossy();
+            WidgetExt::activate_action(&window, "win.show-page", Some(&page.to_variant()))
+                .unwrap_or_else(|error| {
+                    glib::g_warning!(LOG_DOMAIN, "no page {page}: {error}");
+                });
+        }
+        glib::ExitCode::SUCCESS
     });
     application.run()
+}
+
+fn present(application: &adw::Application) -> gtk::Window {
+    let window = application
+        .active_window()
+        .unwrap_or_else(|| window::new(application).upcast());
+    window.present();
+    window
 }

@@ -27,7 +27,12 @@ pub fn page() -> gtk::Widget {
     let builder = builder("dock");
     let page: gtk::Widget = object(&builder, "page");
     let Some(settings) = installed_settings("org.meridian.dock") else {
-        for group in ["dock_group", "applets_group", "folders_group"] {
+        for group in [
+            "dock_group",
+            "applets_group",
+            "folders_group",
+            "search_group",
+        ] {
             object::<gtk::Widget>(&builder, group).set_visible(false);
         }
         return page;
@@ -132,6 +137,9 @@ fn bind_rows(builder: &gtk::Builder, settings: &gio::Settings) {
         ("show-launcher", "show_launcher"),
         ("show-downloads", "show_downloads"),
         ("magnification", "magnification"),
+        ("launcher-calculator", "launcher_calculator"),
+        ("launcher-windows", "launcher_windows"),
+        ("launcher-settings", "launcher_settings"),
     ] {
         settings
             .bind(key, &object::<adw::SwitchRow>(builder, id), "active")

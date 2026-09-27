@@ -107,7 +107,17 @@ pub fn new(application: &adw::Application) -> adw::ApplicationWindow {
     };
     show_title(&pages);
     pages.connect_visible_child_notify(show_title);
+    let shown = split_view.clone();
     object::<adw::ViewSwitcherSidebar>(&builder, "sidebar")
-        .connect_activated(move |_| split_view.set_show_content(true));
+        .connect_activated(move |_| shown.set_show_content(true));
+    let show_page = gio::SimpleAction::new("show-page", Some(glib::VariantTy::STRING));
+    show_page.connect_activate(move |_, page| {
+        let page = page.and_then(glib::Variant::str).unwrap_or_default();
+        if pages.child_by_name(page).is_some() {
+            pages.set_visible_child_name(page);
+            split_view.set_show_content(true);
+        }
+    });
+    window.add_action(&show_page);
     window
 }

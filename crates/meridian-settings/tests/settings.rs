@@ -842,6 +842,20 @@ mod dock {
     }
 
     #[test]
+    fn show_apps_finding_only_apps() {
+        let settings = Settings::start(Session::builder().size(1600, 1500)).tall(1450);
+        settings.open(Page::Dock);
+        for (y, key) in [
+            (1095, "launcher-calculator"),
+            (1150, "launcher-windows"),
+            (1205, "launcher-settings"),
+        ] {
+            settings.click(840, y);
+            settings.wait_value(DOCK, key, "false");
+        }
+    }
+
+    #[test]
     fn hiding_the_dock() {
         let settings = settings();
         settings.pick(VISIBILITY, &["End"]);
@@ -1080,6 +1094,21 @@ mod window_rules {
     #[test]
     fn removing_a_rule() {
         let settings = with_a_rule();
+        settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);
+        settings.wait_value("org.meridian.behaviour", "window-rules", "@aa{sv} []");
+    }
+
+    #[test]
+    fn named_on_the_command_line_the_page_opens() {
+        let settings = Settings::start(Session::builder().size(1600, 900).setting(
+            "org/meridian/behaviour",
+            "window-rules",
+            "[{'app-id': <'org.example.Chat'>}]",
+        ));
+        let mut again = settings.session.command(SETTINGS);
+        again.arg("window-rules");
+        assert!(again.status().expect("meridian-settings runs").success());
+        settings.session.compositor().settle();
         settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);
         settings.wait_value("org.meridian.behaviour", "window-rules", "@aa{sv} []");
     }
