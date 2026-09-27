@@ -241,17 +241,22 @@ fn windows_keep_their_shadows() {
 }
 
 #[test]
-fn windows_keep_their_sizes_to_each_other() {
+fn taller_windows_stay_taller_and_none_is_shown_larger() {
     let overview = Overview::start(false);
     overview.open();
-    let scales: Vec<f64> = overview
+    let mut heights: Vec<(i32, i32)> = overview
         .windows
         .iter()
-        .map(|window| f64::from(overview.place(window.id).width) / f64::from(window.width))
+        .map(|window| (window.height, overview.place(window.id).height))
         .collect();
-    let spread = scales.iter().copied().fold(f64::MIN, f64::max)
-        - scales.iter().copied().fold(f64::MAX, f64::min);
-    assert!(spread < 0.01, "{scales:?}");
+    heights.sort_unstable();
+    assert!(
+        heights.windows(2).all(|pair| pair[0].1 < pair[1].1),
+        "{heights:?}"
+    );
+    for window in &overview.windows {
+        assert!(overview.place(window.id).width < window.width);
+    }
 }
 
 #[test]

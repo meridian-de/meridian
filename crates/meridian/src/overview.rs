@@ -35,6 +35,11 @@ use crate::{
 const MARGIN: i32 = 48;
 const GAP: f64 = 32.0;
 const ROW_GAP: f64 = 56.0;
+/// The most of itself a window is shown at, so that even one alone is seen
+/// to be in the overview.
+const MOST_SCALE: f64 = 0.95;
+const SHORT_BOOST: f64 = 0.5;
+const SPACE_WEIGHT: f64 = 0.1;
 const LIFT: f64 = 1.04;
 /// How far the highlight reaches out around the selected window.
 pub const HIGHLIGHT: f64 = 5.0;
@@ -693,89 +698,147 @@ fn grown(frame: Rectangle<f64, Logical>, scale: f64) -> Rectangle<f64, Logical> 
     )
 }
 
+type Row = Vec<(WindowId, Rectangle<i32, Logical>)>;
+
+struct Sizing {
+    area: Rectangle<f64, Logical>,
+}
+
+impl Sizing {
+    fn boost(&self, frame: Rectangle<i32, Logical>) -> f64 {
+        let short = 1.0 - (f64::from(frame.size.h) / self.area.size.h.max(1.0)).min(1.0);
+        1.0 + SHORT_BOOST * short
+    }
+
+    fn shown(&self, frame: Rectangle<i32, Logical>, scale: f64) -> f64 {
+        (scale * self.boost(frame)).min(MOST_SCALE)
+    }
+
+    fn row_width(&self, row: &Row, scale: f64) -> f64 {
+        GAP * (row.len() as f64 - 1.0)
+            + row
+                .iter()
+                .map(|&(_, frame)| f64::from(frame.size.w) * self.shown(frame, scale))
+                .sum::<f64>()
+    }
+
+    fn row_height(&self, row: &Row, scale: f64) -> f64 {
+        row.iter()
+            .map(|&(_, frame)| f64::from(frame.size.h) * self.shown(frame, scale))
+            .fold(0.0, f64::max)
+    }
+
+    fn height(&self, rows: &[Row], scale: f64) -> f64 {
+        ROW_GAP * rows.len() as f64
+            + rows
+                .iter()
+                .map(|row| self.row_height(row, scale))
+                .sum::<f64>()
+    }
+
+    fn fits(&self, rows: &[Row], scale: f64) -> bool {
+        self.height(rows, scale) <= self.area.size.h
+            && rows
+                .iter()
+                .all(|row| self.row_width(row, scale) <= self.area.size.w)
+    }
+
+    /// The largest scale the rows fit at. As windows reach the most they
+    /// are shown at, the rest keep growing, so it is searched for.
+    fn largest(&self, rows: &[Row]) -> f64 {
+        if self.fits(rows, MOST_SCALE) {
+            return MOST_SCALE;
+        }
+        let (mut fitting, mut over) = (0.0, MOST_SCALE);
+        for _ in 0..32 {
+            let middle = f64::midpoint(fitting, over);
+            if self.fits(rows, middle) {
+                fitting = middle;
+            } else {
+                over = middle;
+            }
+        }
+        fitting
+    }
+
+    fn worth(&self, rows: &[Row], scale: f64) -> f64 {
+        let covered: f64 = rows
+            .iter()
+            .flatten()
+            .map(|&(_, frame)| {
+                let shown = self.shown(frame, scale);
+                f64::from(frame.size.w) * shown * f64::from(frame.size.h) * shown
+            })
+            .sum();
+        scale + SPACE_WEIGHT * covered / (self.area.size.w * self.area.size.h).max(1.0)
+    }
+
+    fn split(&self, sorted: &[(WindowId, Rectangle<i32, Logical>)], wanted: usize) -> Vec<Row> {
+        let width = |frame: Rectangle<i32, Logical>| f64::from(frame.size.w) * self.boost(frame);
+        let total: f64 = sorted.iter().map(|&(_, frame)| width(frame)).sum();
+        let mut rows: Vec<Row> = vec![Vec::new(); wanted];
+        let mut before = 0.0;
+        for &(id, frame) in sorted {
+            let row = ((before + width(frame) / 2.0) / (total / wanted as f64)) as usize;
+            rows[row.min(wanted - 1)].push((id, frame));
+            before += width(frame);
+        }
+        rows.retain(|row| !row.is_empty());
+        rows
+    }
+}
+
+/// Lays windows out in rows over an area, in the order they are on their
+/// output: rows top to bottom as the windows were, each left to right, the
+/// windows of a row standing on one line with room for a title under it.
+/// Windows keep their sizes to each other, but a short one is shown larger
+/// against the rest, so a small window beside a large one can still be made
+/// out; none is shown larger than [`MOST_SCALE`] of itself. Every window
+/// with its frame there and its row.
 fn lay_out(
     windows: &[(WindowId, Rectangle<i32, Logical>)],
     area: Rectangle<i32, Logical>,
 ) -> Vec<(WindowId, Rectangle<i32, Logical>, usize)> {
-    type Row = Vec<(WindowId, Rectangle<i32, Logical>)>;
     if windows.is_empty() {
         return Vec::new();
     }
+    let sizing = Sizing {
+        area: area.to_f64(),
+    };
     let mut sorted = windows.to_vec();
     sorted.sort_by(|a, b| center(a.1).y.total_cmp(&center(b.1).y));
-    let total: f64 = sorted
-        .iter()
-        .map(|(_, frame)| f64::from(frame.size.w))
-        .sum();
-    let split = |wanted: usize| -> Vec<Row> {
-        let mut rows: Vec<Row> = vec![Vec::new(); wanted];
-        let mut before = 0.0;
-        for &(id, frame) in &sorted {
-            let width = f64::from(frame.size.w);
-            let row = ((before + width / 2.0) / (total / wanted as f64)) as usize;
-            rows[row.min(wanted - 1)].push((id, frame));
-            before += width;
-        }
-        rows.retain(|row| !row.is_empty());
-        rows
-    };
-    let tallest = |row: &Row| row.iter().map(|(_, frame)| frame.size.h).max().unwrap_or(0);
-    let area_f = area.to_f64();
-    let scale_of = |rows: &[Row]| {
-        let mut scale: f64 = 1.0;
-        let mut height = 0.0;
-        for row in rows {
-            let width: f64 = row.iter().map(|(_, frame)| f64::from(frame.size.w)).sum();
-            let room = area_f.size.w - GAP * (row.len() as f64 - 1.0);
-            scale = scale.min(room / width.max(1.0));
-            height += f64::from(tallest(row));
-        }
-        let room = area_f.size.h - ROW_GAP * (rows.len() as f64 - 1.0);
-        scale.min(room / height.max(1.0))
-    };
-    let (rows, scale) = (1..=sorted.len())
+    let (rows, scale, _) = (1..=sorted.len())
         .map(|wanted| {
-            let rows = split(wanted);
-            let scale = scale_of(&rows);
-            (rows, scale)
+            let rows = sizing.split(&sorted, wanted);
+            let scale = sizing.largest(&rows);
+            let worth = sizing.worth(&rows, scale);
+            (rows, scale, worth)
         })
-        .fold((Vec::new(), -1.0), |best, tried| {
-            if tried.1 > best.1 { tried } else { best }
+        .fold((Vec::new(), 0.0, f64::MIN), |best, tried| {
+            if tried.2 > best.2 { tried } else { best }
         });
 
-    let height = ROW_GAP * (rows.len() as f64 - 1.0)
-        + rows
-            .iter()
-            .map(|row| f64::from(tallest(row)) * scale)
-            .sum::<f64>();
-    let mut top = area_f.loc.y + (area_f.size.h - height) / 2.0;
+    let area = sizing.area;
+    let mut top = area.loc.y + (area.size.h - sizing.height(&rows, scale)) / 2.0;
     let mut placed = Vec::new();
     for (index, mut row) in rows.into_iter().enumerate() {
         row.sort_by(|a, b| center(a.1).x.total_cmp(&center(b.1).x));
-        let width = GAP * (row.len() as f64 - 1.0)
-            + row
-                .iter()
-                .map(|(_, frame)| f64::from(frame.size.w) * scale)
-                .sum::<f64>();
-        let row_height = f64::from(tallest(&row)) * scale;
-        let mut left = area_f.loc.x + (area_f.size.w - width) / 2.0;
+        let tallest = sizing.row_height(&row, scale);
+        let mut left = area.loc.x + (area.size.w - sizing.row_width(&row, scale)) / 2.0;
         for (id, frame) in row {
+            let shown = sizing.shown(frame, scale);
             let (w, h) = (
-                f64::from(frame.size.w) * scale,
-                f64::from(frame.size.h) * scale,
+                f64::from(frame.size.w) * shown,
+                f64::from(frame.size.h) * shown,
             );
             let at = Rectangle::new(
-                (
-                    left.round() as i32,
-                    (top + (row_height - h) / 2.0).round() as i32,
-                )
-                    .into(),
+                (left.round() as i32, (top + tallest - h).round() as i32).into(),
                 (w.round() as i32, h.round() as i32).into(),
             );
             placed.push((id, at, index));
             left += w + GAP;
         }
-        top += row_height + ROW_GAP;
+        top += tallest + ROW_GAP;
     }
     placed
 }
@@ -843,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_are_laid_out_apart_within_the_area_at_one_scale() {
+    fn windows_are_laid_out_apart_within_the_area() {
         let windows = [
             (WindowId(1), frame(0, 0, 400, 300)),
             (WindowId(2), frame(0, 0, 300, 400)),
@@ -861,26 +924,51 @@ mod tests {
                 );
             }
         }
-        let scales: Vec<f64> = placed
-            .iter()
-            .map(|(id, at, _)| {
-                let (_, original) = windows.iter().find(|(window, _)| window == id).unwrap();
-                f64::from(at.size.w) / f64::from(original.size.w)
-            })
-            .collect();
-        assert!(
-            scales.iter().all(|scale| (scale - scales[0]).abs() < 0.01),
-            "{scales:?}"
-        );
+        let height = |id: u32| {
+            let (_, at, _) = placed
+                .iter()
+                .find(|(placed, _, _)| *placed == WindowId(id))
+                .unwrap();
+            at.size.h
+        };
+        assert!(height(2) > height(1) && height(1) > height(3), "{placed:?}");
     }
 
     #[test]
-    fn a_window_alone_keeps_its_size() {
+    fn a_window_alone_is_shown_a_little_smaller_in_the_middle() {
         let placed = lay_out(
             &[(WindowId(1), frame(0, 0, 300, 200))],
             frame(0, 0, 1000, 800),
         );
-        assert_eq!(placed[0].1, frame(350, 300, 300, 200));
+        assert_eq!(placed[0].1, frame(358, 277, 285, 190));
+    }
+
+    #[test]
+    fn a_small_window_is_shown_larger_beside_a_large_one() {
+        let placed = lay_out(
+            &[
+                (WindowId(1), frame(0, 0, 1800, 1000)),
+                (WindowId(2), frame(1800, 0, 200, 150)),
+            ],
+            frame(0, 0, 1200, 700),
+        );
+        let scale = |index: usize, width: i32| f64::from(placed[index].1.size.w) / f64::from(width);
+        assert!(scale(1, 200) > 1.3 * scale(0, 1800), "{placed:?}");
+        assert!(scale(1, 200) <= MOST_SCALE);
+    }
+
+    #[test]
+    fn windows_of_a_row_stand_on_one_line() {
+        let placed = lay_out(
+            &[
+                (WindowId(1), frame(0, 0, 400, 300)),
+                (WindowId(2), frame(500, 0, 400, 500)),
+            ],
+            frame(0, 0, 1600, 900),
+        );
+        let bottom = |index: usize| placed[index].1.loc.y + placed[index].1.size.h;
+        assert_eq!(placed[0].2, placed[1].2);
+        assert!((bottom(0) - bottom(1)).abs() <= 1, "{placed:?}");
     }
 
     #[test]
