@@ -40,6 +40,25 @@ const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.login1.Sessi
   <signal name="Lock"/><signal name="Unlock"/>
 </interface></node>"#;
 
+const FPRINT: &str = "net.reactivated.Fprint";
+const FPRINT_MANAGER_PATH: &str = "/net/reactivated/Fprint/Manager";
+const READER_PATH: &str = "/net/reactivated/Fprint/Device/0";
+const READER: &str = "net.reactivated.Fprint.Device";
+const FPRINT_MANAGER_XML: &str = r#"<node><interface name="net.reactivated.Fprint.Manager">
+  <method name="GetDefaultDevice"><arg type="o" direction="out"/></method>
+</interface></node>"#;
+const READER_XML: &str = r#"<node><interface name="net.reactivated.Fprint.Device">
+  <method name="ListEnrolledFingers">
+    <arg type="s" direction="in"/><arg type="as" direction="out"/>
+  </method>
+  <method name="Claim"><arg type="s" direction="in"/></method>
+  <method name="Release"/>
+  <method name="VerifyStart"><arg type="s" direction="in"/></method>
+  <method name="VerifyStop"/>
+  <property name="scan-type" type="s" access="read"/>
+  <signal name="VerifyStatus"><arg type="s"/><arg type="b"/></signal>
+</interface></node>"#;
+
 fn pam_matrix() -> Option<&'static str> {
     [
         "/usr/lib64/pam_wrapper/pam_matrix.so",
@@ -542,4 +561,135 @@ fn input_wakes_the_displays_after_the_daemon_dies() {
     daemon.daemon.terminate();
     daemon.session.compositor().move_pointer(370, 370);
     wait_until("the displays on", || !daemon.powered().contains(&false));
+}
+
+fn fprintd(locking: &Setup, fingers: &'static [&'static str]) -> Service {
+    Service::builder(FPRINT)
+        .object(FPRINT_MANAGER_PATH, FPRINT_MANAGER_XML, |_| {
+            let reader = glib::variant::ObjectPath::try_from(READER_PATH).unwrap();
+            Ok(Some((reader,).to_variant()))
+        })
+        .object_with_properties(
+            READER_PATH,
+            READER_XML,
+            &[("scan-type", "press".to_variant())],
+            move |call, _| match call.method.as_str() {
+                "ListEnrolledFingers" if fingers.is_empty() => Err((
+                    "net.reactivated.Fprint.Error.NoEnrolledPrints".to_owned(),
+                    "no prints".to_owned(),
+                )),
+                "ListEnrolledFingers" => Ok(Some((fingers.to_vec(),).to_variant())),
+                _ => Ok(None),
+            },
+        )
+        .start(locking.session.system_bus().address())
+}
+
+fn verified(fprintd: &Service, result: &str) {
+    fprintd.emit(
+        READER_PATH,
+        READER,
+        "VerifyStatus",
+        Some(&(result, true).to_variant()),
+    );
+}
+
+#[track_caller]
+fn wait_verifying(fprintd: &Service, times: usize) {
+    wait_until(&format!("the reader verifying {times} times"), || {
+        fprintd.calls_to("VerifyStart").len() == times
+    });
+}
+
+#[test]
+fn a_known_finger_ends_the_lock_and_a_stranger_s_does_not() {
+    // A lock that exits leaves fprintd to let the reader go once it is off
+    // the bus; the daemon stays to let it go itself.
+    let Some(locking) = Daemon::start(0, 0) else {
+        return;
+    };
+    let fprintd = fprintd(&locking, &["right-index-finger"]);
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    wait_verifying(&fprintd, 1);
+    let user = glib::user_name().to_string_lossy().into_owned();
+    assert_eq!(
+        fprintd.calls_to("Claim")[0].parameters.get::<(String,)>(),
+        Some((user,))
+    );
+
+    verified(&fprintd, "verify-no-match");
+    wait_verifying(&fprintd, 2);
+    assert_eq!(locking.screen(), Screen::Locked);
+    assert!(lock.running());
+
+    verified(&fprintd, "verify-match");
+    exits_with(&mut lock, 0);
+    locking.wait_screen(Screen::Desktop);
+    wait_until("the reader let go", || {
+        !fprintd.calls_to("Release").is_empty()
+    });
+}
+
+#[test]
+fn three_strange_fingers_leave_only_the_password() {
+    let Some(locking) = Setup::start(Session::builder().system_bus()) else {
+        return;
+    };
+    let fprintd = fprintd(&locking, &["right-index-finger"]);
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    for times in 1..=3 {
+        wait_verifying(&fprintd, times);
+        verified(&fprintd, "verify-no-match");
+    }
+    wait_until("the reader let go", || {
+        !fprintd.calls_to("Release").is_empty()
+    });
+    assert_eq!(fprintd.calls_to("VerifyStart").len(), 3);
+    assert!(lock.running());
+    locking.session.compositor().settle();
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
+
+#[test]
+fn the_password_lets_the_reader_go() {
+    let Some(locking) = Daemon::start(0, 0) else {
+        return;
+    };
+    let fprintd = fprintd(&locking, &["right-index-finger"]);
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    wait_verifying(&fprintd, 1);
+    locking.session.compositor().settle();
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+    wait_until("the reader let go", || {
+        !fprintd.calls_to("Release").is_empty()
+    });
+    let methods: Vec<String> = fprintd
+        .calls()
+        .into_iter()
+        .map(|call| call.method)
+        .skip_while(|method| method != "VerifyStart")
+        .collect();
+    assert_eq!(methods, ["VerifyStart", "VerifyStop", "Release"]);
+}
+
+#[test]
+fn a_user_with_no_prints_is_not_asked_for_a_finger() {
+    let Some(locking) = Setup::start(Session::builder().system_bus()) else {
+        return;
+    };
+    let fprintd = fprintd(&locking, &[]);
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    wait_until("the prints looked up", || {
+        !fprintd.calls_to("ListEnrolledFingers").is_empty()
+    });
+    locking.session.compositor().settle();
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+    assert!(fprintd.calls_to("Claim").is_empty());
 }

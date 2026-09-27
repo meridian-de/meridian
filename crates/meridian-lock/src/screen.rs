@@ -11,7 +11,10 @@ use adw::prelude::*;
 use gtk4_session_lock::Instance;
 use zeroize::Zeroizing;
 
-use crate::pam;
+use crate::{
+    fingerprint::{self, Reader, Scan},
+    pam,
+};
 
 const SERVICE: &str = "meridian-lock";
 
@@ -54,6 +57,8 @@ pub struct LockScreen {
     checking: Cell<bool>,
     generation: Cell<u32>,
     clock: RefCell<Option<glib::SourceId>>,
+    reader: RefCell<Option<Rc<Reader>>>,
+    hint: RefCell<String>,
 }
 
 struct Monitor {
@@ -62,6 +67,7 @@ struct Monitor {
     date: gtk::Label,
     entry: gtk::PasswordEntry,
     feedback: gtk::Stack,
+    hint: gtk::Label,
     spinner: adw::Spinner,
     status: gtk::Label,
 }
@@ -96,6 +102,8 @@ impl LockScreen {
             checking: Cell::new(false),
             generation: Cell::new(0),
             clock: RefCell::default(),
+            reader: RefCell::default(),
+            hint: RefCell::default(),
         });
         let weak = Rc::downgrade(&screen);
         screen.instance.connect_monitor(move |_, monitor| {
@@ -143,6 +151,48 @@ impl LockScreen {
         // The monitor signal fires for every monitor before this returns.
         self.instance.lock();
         self.tick();
+        if self.active.get() {
+            self.reader.replace(Some(self.read_fingers()));
+        }
+    }
+
+    fn read_fingers(self: &Rc<Self>) -> Rc<Reader> {
+        let (ready, told, matched, done) = (
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+        );
+        Reader::start(
+            &self.user,
+            fingerprint::Handlers {
+                ready: Box::new(move |scan| {
+                    if let Some(screen) = ready.upgrade() {
+                        screen.show_hint(match scan {
+                            Scan::Press => "Or touch the fingerprint reader",
+                            Scan::Swipe => "Or swipe a finger on the reader",
+                        });
+                    }
+                }),
+                told: Box::new(move |text| {
+                    if let Some(screen) = told.upgrade()
+                        && !screen.checking.get()
+                    {
+                        screen.show_status(text);
+                    }
+                }),
+                matched: Box::new(move || {
+                    if let Some(screen) = matched.upgrade() {
+                        screen.unlock();
+                    }
+                }),
+                done: Box::new(move || {
+                    if let Some(screen) = done.upgrade() {
+                        screen.show_hint("");
+                    }
+                }),
+            },
+        )
     }
 
     /// Ends the lock without a password, for the session manager.
@@ -156,6 +206,10 @@ impl LockScreen {
         }
         self.checking.set(false);
         self.password.delete_text(0, None);
+        if let Some(reader) = self.reader.take() {
+            reader.stop();
+        }
+        self.hint.take();
         if let Some(clock) = self.clock.take() {
             clock.remove();
         }
@@ -205,9 +259,10 @@ impl LockScreen {
         let feedback = gtk::Stack::new();
         feedback.set_size_request(-1, 32);
         feedback.set_margin_top(6);
+        let hint = label(&self.hint.borrow(), "dim-label");
         let spinner = adw::Spinner::new();
         let status = label("", "error");
-        feedback.add_child(&label("", "body"));
+        feedback.add_child(&hint);
         feedback.add_child(&spinner);
         feedback.add_child(&status);
         content.append(&feedback);
@@ -248,6 +303,7 @@ impl LockScreen {
             date,
             entry,
             feedback,
+            hint,
             spinner,
             status,
         });
@@ -301,13 +357,19 @@ impl LockScreen {
                 monitor.feedback.set_visible_child(&monitor.spinner);
             } else if monitor.feedback.visible_child().as_ref()
                 == Some(monitor.spinner.upcast_ref())
-                && let Some(first) = monitor.feedback.first_child()
             {
-                monitor.feedback.set_visible_child(&first);
+                monitor.feedback.set_visible_child(&monitor.hint);
             }
             if !checking {
                 monitor.entry.grab_focus();
             }
+        }
+    }
+
+    fn show_hint(&self, text: &str) {
+        self.hint.replace(text.to_owned());
+        for monitor in self.monitors.borrow().iter() {
+            monitor.hint.set_text(text);
         }
     }
 
