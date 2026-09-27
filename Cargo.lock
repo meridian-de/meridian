@@ -1373,6 +1373,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "libpam-sys",
+ "meridian-media",
  "meridian-testing",
  "rustix 1.1.5",
  "wayland-client",

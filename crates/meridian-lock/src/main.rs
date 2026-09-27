@@ -5,6 +5,7 @@ mod fingerprint;
 mod idle;
 mod locker;
 mod logind;
+mod media;
 mod pam;
 mod screen;
 

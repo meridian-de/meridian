@@ -59,6 +59,23 @@ const READER_XML: &str = r#"<node><interface name="net.reactivated.Fprint.Device
   <signal name="VerifyStatus"><arg type="s"/><arg type="b"/></signal>
 </interface></node>"#;
 
+const PLAYER_NAME: &str = "org.mpris.MediaPlayer2.tester";
+const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
+const APPLICATION_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2">
+  <property name="Identity" type="s" access="read"/>
+</interface></node>"#;
+const PLAYER_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2.Player">
+  <method name="PlayPause"/>
+  <method name="Next"/>
+  <method name="Previous"/>
+  <property name="PlaybackStatus" type="s" access="read"/>
+  <property name="Metadata" type="a{sv}" access="read"/>
+  <property name="CanPlay" type="b" access="read"/>
+  <property name="CanPause" type="b" access="read"/>
+  <property name="CanGoNext" type="b" access="read"/>
+  <property name="CanGoPrevious" type="b" access="read"/>
+</interface></node>"#;
+
 fn pam_matrix() -> Option<&'static str> {
     [
         "/usr/lib64/pam_wrapper/pam_matrix.so",
@@ -692,4 +709,54 @@ fn a_user_with_no_prints_is_not_asked_for_a_finger() {
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
     assert!(fprintd.calls_to("Claim").is_empty());
+}
+
+fn player(locking: &Setup) -> Service {
+    let metadata = std::collections::HashMap::from([
+        ("xesam:title", "A Song".to_variant()),
+        ("xesam:artist", vec!["Someone"].to_variant()),
+    ]);
+    Service::builder(PLAYER_NAME)
+        .object_with_properties(
+            PLAYER_PATH,
+            APPLICATION_XML,
+            &[("Identity", "Tester".to_variant())],
+            |_, _| Ok(None),
+        )
+        .object_with_properties(
+            PLAYER_PATH,
+            PLAYER_XML,
+            &[
+                ("PlaybackStatus", "Playing".to_variant()),
+                ("Metadata", metadata.to_variant()),
+                ("CanPlay", true.to_variant()),
+                ("CanPause", true.to_variant()),
+                ("CanGoNext", true.to_variant()),
+                ("CanGoPrevious", true.to_variant()),
+            ],
+            |_, _| Ok(None),
+        )
+        .start(locking.session.session_bus().address())
+}
+
+const PLAY_PAUSE: (i32, i32) = (576, 265);
+
+#[test]
+fn what_is_playing_can_be_paused_while_locked() {
+    let Some(locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let player = player(&locking);
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    let compositor = locking.session.compositor();
+    let (x, y) = PLAY_PAUSE;
+    wait_until("the song on the lock", || {
+        compositor.click(x, y);
+        !player.calls_to("PlayPause").is_empty()
+    });
+    assert!(lock.running());
+    compositor.settle();
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
 }
