@@ -378,6 +378,10 @@ impl Framing {
 
 impl Painter<'_> {
     fn window(&mut self, window: &mut Window, pose: Pose, blocked: bool) {
+        let pose = Pose {
+            alpha: pose.alpha * window.opacity,
+            ..pose
+        };
         let bent = window.motion.and_then(|motion| motion.bent(self.now));
         if let (Some(lamp), Some(along)) = (&window.lamp, bent) {
             let element = lamp.element(&self.assets.lamp, self.place, along);

@@ -63,6 +63,8 @@ pub struct Window {
     pub above: bool,
     /// Shown on every workspace.
     pub sticky: bool,
+    /// How much of what is behind shows through, from a window rule.
+    pub opacity: f32,
     pub activated: bool,
     /// The client asked for server-side decorations, which is what it gets
     /// then, whatever mode it asks for later.
@@ -131,6 +133,7 @@ impl Window {
             workspace,
             above: false,
             sticky: false,
+            opacity: 1.0,
             activated: false,
             decorated: false,
             placed: false,

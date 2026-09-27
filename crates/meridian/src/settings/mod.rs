@@ -1,9 +1,11 @@
 //! The desktop's settings, as Meridian uses them: how windows look and move,
 //! and how input behaves. The session keeps them in `GSettings`.
 
+mod rules;
 mod session;
 mod shortcuts;
 
+pub use self::rules::{WindowRule, window_rule};
 pub(crate) use self::session::Watcher;
 pub use self::shortcuts::{
     Action, Modifiers, ShellAction, Shortcut, WorkspaceTarget, default_shortcuts, lower,
@@ -29,6 +31,8 @@ pub struct Desktop {
     /// again as they change.
     pub live_previews: bool,
     pub behaviour: Behaviour,
+    /// Applied to windows as they open, in order.
+    pub window_rules: Vec<WindowRule>,
 }
 
 /// How windows answer the pointer.

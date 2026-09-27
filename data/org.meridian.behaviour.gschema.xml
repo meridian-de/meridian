@@ -36,6 +36,11 @@
       <summary>Show how fast frames come</summary>
       <description>The frames a second, how long drawing takes and how long input waits for the screen, in a corner of every display.</description>
     </key>
+    <key name="window-rules" type="aa{sv}">
+      <default>[]</default>
+      <summary>Rules for windows as they open</summary>
+      <description>Each rule matches windows by app-id (s, whole, any case) and title (s, anywhere in it), empty for any, and sets what it has of: workspace (u, from one), width and height (i, both), x and y (i, both, from the top left of the display's free area), maximized, above and sticky (b), and opacity (d, below one). Later rules win over earlier ones.</description>
+    </key>
     <key name="screenshot-folder" type="s">
       <default>''</default>
       <summary>Where screenshots are saved</summary>

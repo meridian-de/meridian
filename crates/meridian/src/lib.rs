@@ -44,6 +44,7 @@ mod virtual_pointer;
 mod wallpaper;
 mod window;
 mod window_menu;
+mod window_rules;
 mod workspaces;
 
 use std::path::PathBuf;

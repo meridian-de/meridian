@@ -103,6 +103,13 @@ impl Workspaces {
         self.next += 1;
     }
 
+    /// Adds workspaces at the end until there are `count`.
+    pub fn grow_to(&mut self, count: usize) {
+        while self.order.len() < count {
+            self.add();
+        }
+    }
+
     fn remove(&mut self, index: usize, into: WorkspaceId) -> (WorkspaceId, WorkspaceId) {
         let gone = self.order.remove(index);
         if self.active == gone {

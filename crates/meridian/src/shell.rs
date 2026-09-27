@@ -159,8 +159,9 @@ impl State {
             window.commits += 1;
         }
         if !toplevel.is_initial_configure_sent() {
-            // The client picks its own size to start with.
-            toplevel.with_pending_state(|state| state.size = None);
+            // The client picks its own size to start with, unless a rule does.
+            let size = self.opening_size(id);
+            toplevel.with_pending_state(|state| state.size = size);
             toplevel.send_configure();
             return;
         }
@@ -235,8 +236,10 @@ impl State {
                 (None, None) => Point::default(),
             };
         }
-        if opening {
-            let rest = window.rest_pose();
+        if opening && parent.is_none() {
+            self.apply_window_rule(id);
+        }
+        if opening && let Some(rest) = self.shell.window(id).map(Window::rest_pose) {
             let motion = self.shell.motion(Kind::Open, rest.shrunk(), None);
             if let Some(window) = self.shell.window_mut(id) {
                 window.motion = motion;
@@ -244,9 +247,16 @@ impl State {
         }
         self.shell.focus_order.insert(0, id);
         self.notify(WindowChange::Open, id);
-        // A window opening is what the user turns to.
-        self.close_overview(None);
-        self.focus(Some(id));
+        // A window opening is what the user turns to, unless a rule sent it
+        // to another workspace.
+        let here = self
+            .shell
+            .window(id)
+            .is_some_and(|window| window.on_workspace(self.shell.workspaces.active()));
+        if here {
+            self.close_overview(None);
+            self.focus(Some(id));
+        }
         self.tidy_workspaces();
     }
 

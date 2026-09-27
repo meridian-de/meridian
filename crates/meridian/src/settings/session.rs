@@ -112,6 +112,17 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
+const BEHAVIOUR_KEYS: [&str; 8] = [
+    "resize-with-right-button",
+    "edge-tiling",
+    "snap-layouts",
+    "hot-corner",
+    "overview-hides-top-bar",
+    "overview-hides-dock",
+    "performance-overlay",
+    "window-rules",
+];
+
 impl Store {
     fn open(source: &SettingsSource) -> Self {
         let (schemas, backend) = match source {
@@ -201,18 +212,7 @@ impl Store {
             workspaces: open(WORKSPACES, &["dynamic"]),
             workspace_count: open(WM, &["num-workspaces"]),
             dock: open(DOCK, &["live-previews"]),
-            behaviour: open(
-                BEHAVIOUR,
-                &[
-                    "resize-with-right-button",
-                    "edge-tiling",
-                    "snap-layouts",
-                    "hot-corner",
-                    "overview-hides-top-bar",
-                    "overview-hides-dock",
-                    "performance-overlay",
-                ],
-            ),
+            behaviour: open(BEHAVIOUR, &BEHAVIOUR_KEYS),
         }
     }
 
@@ -319,6 +319,8 @@ impl Store {
             desktop.behaviour.overview_hides_top_bar = behaviour.boolean("overview-hides-top-bar");
             desktop.behaviour.overview_hides_dock = behaviour.boolean("overview-hides-dock");
             desktop.behaviour.performance_overlay = behaviour.boolean("performance-overlay");
+            desktop.window_rules =
+                super::rules::read_window_rules(&behaviour.value("window-rules"));
         }
         if let Some(workspaces) = &self.workspaces
             && !workspaces.boolean("dynamic")
@@ -480,5 +482,25 @@ mod tests {
         };
         assert_eq!(hand("mouse"), None);
         assert_eq!(hand("left"), Some(true));
+    }
+
+    #[test]
+    fn window_rules_follow_the_session() {
+        let desktop = read(
+            "[org/meridian/behaviour]
+             window-rules=[{'app-id': <'org.example.Chat'>, 'workspace': <uint32 2>, \
+             'width': <800>, 'height': <600>, 'above': <true>}]
+",
+        );
+        assert_eq!(
+            desktop.window_rules,
+            [crate::settings::WindowRule {
+                app_id: "org.example.Chat".to_owned(),
+                workspace: Some(2),
+                size: Some((800, 600)),
+                above: true,
+                ..crate::settings::WindowRule::default()
+            }]
+        );
     }
 }
