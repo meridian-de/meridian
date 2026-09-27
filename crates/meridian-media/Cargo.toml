@@ -1,0 +1,15 @@
+[package]
+name = "meridian-media"
+description = "What MPRIS players play, for the Meridian shell and lock screen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+gio = "0.22.10"
+glib = "0.22.10"
+
+[lints]
+workspace = true

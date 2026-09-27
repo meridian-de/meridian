@@ -1382,6 +1382,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-media"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+]
+
+[[package]]
 name = "meridian-polkit-agent"
 version = "0.1.0"
 dependencies = [
@@ -1450,6 +1458,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "libadwaita",
+ "meridian-media",
  "meridian-testing",
  "rustix 1.1.5",
  "serde_json",

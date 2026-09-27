@@ -6,33 +6,12 @@
 use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
+use meridian_media::Players;
 
-use super::bus;
-
-const PREFIX: &str = "org.mpris.MediaPlayer2";
-const PATH: &str = "/org/mpris/MediaPlayer2";
-const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const COVER_SIZE: i32 = 36;
 const NO_COVER: &str = "audio-x-generic-symbolic";
 /// The glyph in the middle of the cover's place while there is none.
 const NO_COVER_SIZE: i32 = 18;
-
-struct Player {
-    name: String,
-    player: gio::DBusProxy,
-    application: gio::DBusProxy,
-    last_played: i64,
-}
-
-impl Player {
-    fn playing(&self) -> bool {
-        playing(&self.player)
-    }
-}
-
-fn playing(player: &gio::DBusProxy) -> bool {
-    bus::cached::<String>(Some(player), "PlaybackStatus").as_deref() == Some("Playing")
-}
 
 pub struct Media {
     cover: gtk::Image,
@@ -41,11 +20,9 @@ pub struct Media {
     previous: gtk::Button,
     play_pause: gtk::Button,
     next: gtk::Button,
-    players: RefCell<Vec<Player>>,
+    players: Rc<Players>,
     cover_url: RefCell<String>,
     cover_load: RefCell<Option<glib::JoinHandle<()>>>,
-    watching: RefCell<Option<glib::JoinHandle<()>>>,
-    subscription: RefCell<Option<gio::SignalSubscription>>,
 }
 
 impl Media {
@@ -88,249 +65,94 @@ impl Media {
         let next = button("media-skip-forward-symbolic", "Next");
         tile.append(&controls);
 
-        let media = Rc::new(Self {
-            cover,
-            title: heading,
-            artist,
-            previous,
-            play_pause,
-            next,
-            players: RefCell::default(),
-            cover_url: RefCell::default(),
-            cover_load: RefCell::default(),
-            watching: RefCell::default(),
-            subscription: RefCell::default(),
+        let media = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
+            let changed = weak.clone();
+            Self {
+                cover,
+                title: heading,
+                artist,
+                previous,
+                play_pause,
+                next,
+                players: Players::watch(move || {
+                    if let Some(media) = changed.upgrade() {
+                        media.show();
+                    }
+                }),
+                cover_url: RefCell::default(),
+                cover_load: RefCell::default(),
+            }
         });
         for (button, method) in [
             (&media.previous, "Previous"),
             (&media.play_pause, "PlayPause"),
             (&media.next, "Next"),
         ] {
-            let weak = Rc::downgrade(&media);
+            let players = Rc::downgrade(&media.players);
             button.connect_clicked(move |_| {
-                if let Some(media) = weak.upgrade() {
-                    media.call(method);
+                if let Some(players) = players.upgrade() {
+                    players.call(method);
                 }
             });
         }
         // A click on what is playing brings its player up.
         let click = gtk::GestureClick::new();
-        let weak = Rc::downgrade(&media);
+        let players = Rc::downgrade(&media.players);
         click.connect_released(move |_, _, _, _| {
-            let Some(media) = weak.upgrade() else {
+            let Some(players) = players.upgrade() else {
                 return;
             };
-            let players = media.players.borrow();
-            if let Some(player) = Self::shown(&players)
-                && bus::flag(Some(&player.application), "CanRaise")
-            {
-                bus::call(&player.application, "Raise", None);
+            if players.shown().is_some_and(|playing| playing.can_raise) {
+                players.raise();
                 raised();
             }
         });
         about.add_controller(click);
         media.show();
-        media.watch();
         media
     }
 
     pub fn play_pause(&self) {
-        self.call("PlayPause");
+        self.players.call("PlayPause");
     }
 
     pub fn next(&self) {
-        self.call("Next");
+        self.players.call("Next");
     }
 
     pub fn previous(&self) {
-        self.call("Previous");
-    }
-
-    fn call(&self, method: &str) {
-        let players = self.players.borrow();
-        if let Some(player) = Self::shown(&players) {
-            bus::call(&player.player, method, None);
-        }
-    }
-
-    fn watch(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        let watching = glib::spawn_future_local(async move {
-            let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
-                return;
-            };
-            let Some(media) = weak.upgrade() else {
-                return;
-            };
-            let changed = Rc::downgrade(&media);
-            media
-                .subscription
-                .replace(Some(connection.subscribe_to_signal(
-                    Some("org.freedesktop.DBus"),
-                    Some("org.freedesktop.DBus"),
-                    Some("NameOwnerChanged"),
-                    Some("/org/freedesktop/DBus"),
-                    Some(PREFIX),
-                    gio::DBusSignalFlags::MATCH_ARG0_NAMESPACE,
-                    move |signal| {
-                        let (Some(media), Some((name, _, owner))) = (
-                            changed.upgrade(),
-                            signal.parameters.get::<(String, String, String)>(),
-                        ) else {
-                            return;
-                        };
-                        if !is_player(&name) {
-                            return;
-                        }
-                        media.remove_player(&name);
-                        if !owner.is_empty() {
-                            media.add_player(&connection_of(&signal), name);
-                        }
-                    },
-                )));
-            drop(media);
-            let names = connection
-                .call_future(
-                    Some("org.freedesktop.DBus"),
-                    "/org/freedesktop/DBus",
-                    "org.freedesktop.DBus",
-                    "ListNames",
-                    None,
-                    Some(glib::VariantTy::new("(as)").expect("a type")),
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                )
-                .await
-                .ok()
-                .and_then(|reply| reply.get::<(Vec<String>,)>());
-            let Some(media) = weak.upgrade() else {
-                return;
-            };
-            for name in names.map(|(names,)| names).unwrap_or_default() {
-                if is_player(&name) {
-                    media.add_player(&connection, name);
-                }
-            }
-        });
-        self.watching.replace(Some(watching));
-    }
-
-    fn add_player(self: &Rc<Self>, connection: &gio::DBusConnection, name: String) {
-        let (weak, connection) = (Rc::downgrade(self), connection.clone());
-        glib::spawn_future_local(async move {
-            let proxy = |interface: &'static str| {
-                gio::DBusProxy::new_future(
-                    &connection,
-                    gio::DBusProxyFlags::NONE,
-                    None,
-                    Some(&name),
-                    PATH,
-                    interface,
-                )
-            };
-            let (Ok(application), Ok(player)) = (proxy(PREFIX).await, proxy(PLAYER).await) else {
-                return;
-            };
-            let Some(media) = weak.upgrade() else {
-                return;
-            };
-            // Gone again, or there twice.
-            if media.players.borrow().iter().any(|kept| kept.name == name) {
-                return;
-            }
-            let changed = Rc::downgrade(&media);
-            player.connect_local("g-properties-changed", false, move |_| {
-                if let Some(media) = changed.upgrade() {
-                    let now = glib::monotonic_time();
-                    for player in media.players.borrow_mut().iter_mut() {
-                        if player.playing() {
-                            player.last_played = now;
-                        }
-                    }
-                    media.show();
-                }
-                None
-            });
-            let last_played = if playing(&player) {
-                glib::monotonic_time()
-            } else {
-                0
-            };
-            media.players.borrow_mut().push(Player {
-                name,
-                player,
-                application,
-                last_played,
-            });
-            media.show();
-        });
-    }
-
-    fn remove_player(&self, name: &str) {
-        let removed = {
-            let mut players = self.players.borrow_mut();
-            let before = players.len();
-            players.retain(|player| player.name != name);
-            players.len() != before
-        };
-        if removed {
-            self.show();
-        }
-    }
-
-    fn shown(players: &[Player]) -> Option<&Player> {
-        players
-            .iter()
-            .max_by_key(|player| (player.playing(), player.last_played))
+        self.players.call("Previous");
     }
 
     fn show(&self) {
-        let players = self.players.borrow();
-        let player = Self::shown(&players);
-        let proxy = player.map(|player| &player.player);
-        let metadata: Option<glib::VariantDict> = bus::cached(proxy, "Metadata");
-        let lookup = |key: &str| {
-            metadata
+        let playing = self.players.shown();
+        self.title.set_text(
+            playing
                 .as_ref()
-                .and_then(|metadata| metadata.lookup::<String>(key).ok().flatten())
-        };
-        let title = lookup("xesam:title")
-            .filter(|title| !title.is_empty())
-            .or_else(|| {
-                player.and_then(|player| bus::cached(Some(&player.application), "Identity"))
-            });
-        let artist = metadata
-            .as_ref()
-            .and_then(|metadata| {
-                metadata
-                    .lookup::<Vec<String>>("xesam:artist")
-                    .ok()
-                    .flatten()
-            })
-            .map(|artists| artists.join(", "))
-            .unwrap_or_default();
-        self.title.set_text(if player.is_some() {
-            title.as_deref().unwrap_or_default()
-        } else {
-            "Not Playing"
-        });
-        self.artist.set_text(&artist);
-        self.show_cover(lookup("mpris:artUrl").unwrap_or_default());
-        let is_playing = proxy.is_some_and(playing);
-        self.play_pause.set_icon_name(if is_playing {
+                .map_or("Not Playing", |playing| playing.title.as_str()),
+        );
+        self.artist.set_text(
+            playing
+                .as_ref()
+                .map_or("", |playing| playing.artist.as_str()),
+        );
+        self.show_cover(
+            playing
+                .as_ref()
+                .map(|playing| playing.art_url.clone())
+                .unwrap_or_default(),
+        );
+        let playing = playing.unwrap_or_default();
+        self.play_pause.set_icon_name(if playing.playing {
             "media-playback-pause-symbolic"
         } else {
             "media-playback-start-symbolic"
         });
         self.play_pause
-            .set_tooltip_text(Some(if is_playing { "Pause" } else { "Play" }));
-        self.previous
-            .set_sensitive(bus::flag(proxy, "CanGoPrevious"));
-        self.play_pause.set_sensitive(bus::flag(
-            proxy,
-            if is_playing { "CanPause" } else { "CanPlay" },
-        ));
-        self.next.set_sensitive(bus::flag(proxy, "CanGoNext"));
+            .set_tooltip_text(Some(if playing.playing { "Pause" } else { "Play" }));
+        self.previous.set_sensitive(playing.can_go_previous);
+        self.play_pause.set_sensitive(playing.can_play_pause);
+        self.next.set_sensitive(playing.can_go_next);
     }
 
     fn show_cover(&self, url: String) {
@@ -364,20 +186,8 @@ impl Media {
 
 impl Drop for Media {
     fn drop(&mut self) {
-        for task in [self.cover_load.take(), self.watching.take()]
-            .into_iter()
-            .flatten()
-        {
-            task.abort();
+        if let Some(loading) = self.cover_load.take() {
+            loading.abort();
         }
     }
-}
-
-fn is_player(name: &str) -> bool {
-    name.strip_prefix(PREFIX)
-        .is_some_and(|rest| rest.starts_with('.'))
-}
-
-fn connection_of(signal: &gio::DBusSignalRef<'_>) -> gio::DBusConnection {
-    signal.connection.clone()
 }
