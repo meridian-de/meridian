@@ -1,5 +1,6 @@
 //! PipeWire's sound outputs, their volumes and the defaults WirePlumber
-//! chose, followed as they change and set as asked.
+//! chose, followed as they change and set as asked; and whether apps are
+//! recording sound, filming or sharing the screen.
 //!
 //! Volumes are read and set the way WirePlumber's mixer does: on the route
 //! of the device behind a node when it has one, so that it is saved with
@@ -40,6 +41,9 @@ const SOURCE: &str = "Audio/Source";
 const DEFAULT_SINK: &str = "default.audio.sink";
 const DEFAULT_SOURCE: &str = "default.audio.source";
 const CONFIGURED_SINK: &str = "default.configured.audio.sink";
+const RECORDING: &str = "Stream/Input/Audio";
+const VIDEO_SOURCE: &str = "Video/Source";
+const SCREENCAST: &str = "meridian-screencast";
 
 /// A sound output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +63,15 @@ pub struct Sound {
     pub muted: bool,
     /// Whether the default input is muted, when there is one.
     pub input_muted: Option<bool>,
+}
+
+/// What the top bar shows of apps watching and listening.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Watched {
+    /// The apps recording sound, by name.
+    pub recording: Vec<String>,
+    pub filming: bool,
+    pub sharing_screen: bool,
 }
 
 /// The PipeWire connection. Dropping it disconnects.
@@ -122,6 +135,10 @@ impl Mixer {
 
     pub fn sound(&self) -> Sound {
         self.graph.borrow().sound()
+    }
+
+    pub fn watched(&self) -> Watched {
+        self.graph.borrow().watched()
     }
 
     /// Sets the default output's volume and whether it is muted.
@@ -248,6 +265,9 @@ struct NodeFacts {
     media_class: String,
     device: Option<u32>,
     profile_device: Option<i32>,
+    app: Option<String>,
+    device_api: Option<String>,
+    monitor: bool,
 }
 
 struct NodeEntry {
@@ -255,6 +275,7 @@ struct NodeEntry {
     _listener: NodeListener,
     facts: NodeFacts,
     volume: Option<Volume>,
+    running: bool,
 }
 
 struct DeviceEntry {
@@ -360,6 +381,22 @@ impl Graph {
         sound
     }
 
+    fn watched(&self) -> Watched {
+        let running = || self.nodes.values().filter(|node| node.running);
+        let mut recording: Vec<String> = running()
+            .filter(|node| node.facts.media_class == RECORDING && !node.facts.monitor)
+            .filter_map(|node| node.facts.app.clone().or_else(|| node.facts.name.clone()))
+            .collect();
+        recording.sort();
+        recording.dedup();
+        let video = || running().filter(|node| node.facts.media_class == VIDEO_SOURCE);
+        Watched {
+            recording,
+            filming: video().any(|node| node.facts.device_api.is_some()),
+            sharing_screen: video().any(|node| node.facts.name.as_deref() == Some(SCREENCAST)),
+        }
+    }
+
     fn set_volume(&self, id: u32, level: Option<f64>, muted: bool) {
         let Some((target, volume)) = self.volume(id) else {
             return;
@@ -431,7 +468,8 @@ fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObjec
     let props = global.props;
     match global.type_ {
         ObjectType::Node
-            if prop(props, "media.class").is_some_and(|class| class.contains("Audio")) =>
+            if prop(props, "media.class")
+                .is_some_and(|class| class.contains("Audio") || class == VIDEO_SOURCE) =>
         {
             let Ok(proxy) = registry.bind::<Node, _>(global) else {
                 return;
@@ -445,6 +483,7 @@ fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObjec
                     _listener: listener,
                     facts: NodeFacts::default(),
                     volume: None,
+                    running: false,
                 },
             );
         }
@@ -481,10 +520,6 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
     proxy
         .add_listener_local()
         .info(move |info| {
-            // Other changes come without the properties.
-            if !info.change_mask().contains(NodeChangeMask::PROPS) {
-                return;
-            }
             let Some(graph) = graph.upgrade() else {
                 return;
             };
@@ -492,13 +527,31 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
             let Some(node) = graph.nodes.get_mut(&id) else {
                 return;
             };
+            // Read raw: NodeInfoRef::state panics on an error without a
+            // message.
+            let running = info.as_raw().state == pipewire::sys::pw_node_state_PW_NODE_STATE_RUNNING;
+            if node.running != running {
+                node.running = running;
+                graph.changed.post();
+            }
+            // Other changes come without the properties.
+            if !info.change_mask().contains(NodeChangeMask::PROPS) {
+                return;
+            }
+            let Some(node) = graph.nodes.get_mut(&id) else {
+                return;
+            };
             let props = info.props();
+            let set = |key| prop(props, key) == Some("true");
             let facts = NodeFacts {
                 name: prop(props, "node.name").map(str::to_owned),
                 description: prop(props, "node.description").map(str::to_owned),
                 media_class: prop(props, "media.class").unwrap_or_default().to_owned(),
                 device: prop(props, "device.id").and_then(|id| id.parse().ok()),
                 profile_device: prop(props, "card.profile.device").and_then(|id| id.parse().ok()),
+                app: prop(props, "application.name").map(str::to_owned),
+                device_api: prop(props, "device.api").map(str::to_owned),
+                monitor: set("stream.monitor") || set("stream.capture.sink"),
             };
             node.facts = facts;
             graph.changed.post();

@@ -647,7 +647,11 @@ impl Inner {
         let stream = match StreamRc::new(
             self.pipewire.core().clone(),
             "meridian-screencast",
-            properties! { *pipewire::keys::MEDIA_CLASS => "Video/Source" },
+            // meridian-daemon tells the screen shared by the name.
+            properties! {
+                *pipewire::keys::MEDIA_CLASS => "Video/Source",
+                *pipewire::keys::NODE_NAME => "meridian-screencast",
+            },
         ) {
             Ok(stream) => stream,
             Err(error) => {

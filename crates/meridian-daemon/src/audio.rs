@@ -1,6 +1,8 @@
 //! org.meridian.Audio: the sound outputs, the default one's volume and
 //! whether the default input is muted, for the top bar and the volume keys.
-//! What changes is announced by `PropertiesChanged`.
+//! org.meridian.Privacy: which apps record sound, and whether a camera films
+//! or the screen is shared, for the top bar to show. What changes is
+//! announced by `PropertiesChanged`.
 
 use std::{
     cell::RefCell,
@@ -14,7 +16,7 @@ use pipewire::{context::ContextRc, loop_::LoopRc, loop_::Timeout};
 
 use crate::{
     LOG_DOMAIN, bus,
-    mixer::{Mixer, Sound},
+    mixer::{Mixer, Sound, Watched},
 };
 
 const PATH: &str = "/org/meridian/Audio";
@@ -45,6 +47,18 @@ const PROPERTY_NAMES: [&str; 7] = [
     "HasInput",
     "InputMuted",
 ];
+const PRIVACY_PATH: &str = "/org/meridian/Privacy";
+const PRIVACY: &str = "org.meridian.Privacy";
+const PRIVACY_INTROSPECTION: &str = r#"
+<node>
+  <interface name="org.meridian.Privacy">
+    <property name="Recording" type="as" access="read"/>
+    <property name="Filming" type="b" access="read"/>
+    <property name="SharingScreen" type="b" access="read"/>
+  </interface>
+</node>
+"#;
+const PRIVACY_PROPERTY_NAMES: [&str; 3] = ["Recording", "Filming", "SharingScreen"];
 const MAX_VOLUME: f64 = 1.5;
 /// How long to wait before trying PipeWire again.
 const RETRY_SECONDS: u32 = 2;
@@ -81,8 +95,9 @@ pub struct Audio {
 
 struct Shared {
     connection: DBusConnection,
-    registration: RefCell<Option<RegistrationId>>,
+    registrations: RefCell<Vec<RegistrationId>>,
     sound: RefCell<Sound>,
+    watched: RefCell<Watched>,
     mixer: RefCell<Option<Mixer>>,
     context: ContextRc,
     _loop: LoopRc,
@@ -106,8 +121,9 @@ impl Audio {
         );
         let shared = Rc::new(Shared {
             connection: connection.clone(),
-            registration: RefCell::default(),
+            registrations: RefCell::default(),
             sound: RefCell::default(),
+            watched: RefCell::default(),
             mixer: RefCell::default(),
             context,
             _loop: pipewire_loop,
@@ -132,7 +148,19 @@ impl Audio {
                 )
             })
             .build()?;
-        shared.registration.replace(Some(registration));
+        shared.registrations.borrow_mut().push(registration);
+        let interface = bus::interface(PRIVACY_INTROSPECTION, PRIVACY)?;
+        let asked = Rc::downgrade(&shared);
+        let registration = connection
+            .register_object(PRIVACY_PATH, &interface)
+            .property(move |_, _, _, _, name| {
+                asked.upgrade().map_or_else(
+                    || false.to_variant(),
+                    |shared| privacy_value_of(&shared.watched.borrow(), name),
+                )
+            })
+            .build()?;
+        shared.registrations.borrow_mut().push(registration);
         connect(&shared);
         Ok(Self { _shared: shared })
     }
@@ -156,21 +184,42 @@ impl Shared {
         }
     }
 
-    fn apply(&self, sound: Sound) {
+    fn apply(&self, sound: Sound, watched: Watched) {
         let before = self.sound.replace(sound);
-        let now = self.sound.borrow();
+        self.announce(PATH, INTERFACE, &PROPERTY_NAMES, |name| {
+            (
+                value_of(&before, name),
+                value_of(&self.sound.borrow(), name),
+            )
+        });
+        let before = self.watched.replace(watched);
+        self.announce(PRIVACY_PATH, PRIVACY, &PRIVACY_PROPERTY_NAMES, |name| {
+            (
+                privacy_value_of(&before, name),
+                privacy_value_of(&self.watched.borrow(), name),
+            )
+        });
+    }
+
+    fn announce(
+        &self,
+        path: &str,
+        interface: &str,
+        names: &[&str],
+        values: impl Fn(&str) -> (Variant, Variant),
+    ) {
         let changed = VariantDict::new(None);
-        for name in PROPERTY_NAMES {
-            let value = value_of(&now, name);
-            if value != value_of(&before, name) {
-                changed.insert_value(name, &value);
+        for &name in names {
+            let (before, now) = values(name);
+            if now != before {
+                changed.insert_value(name, &now);
             }
         }
         let changed = changed.end();
         if changed.n_children() == 0 {
             return;
         }
-        bus::announce(&self.connection, PATH, INTERFACE, changed);
+        bus::announce(&self.connection, path, interface, changed);
     }
 }
 
@@ -179,7 +228,7 @@ impl Drop for Shared {
         if let Some(watch) = self.watch.take() {
             watch.remove();
         }
-        if let Some(registration) = self.registration.take() {
+        for registration in self.registrations.take() {
             let _ = self.connection.unregister_object(registration);
         }
     }
@@ -192,15 +241,20 @@ fn connect(shared: &Rc<Shared>) {
         &shared.context,
         move || {
             if let Some(shared) = changed.upgrade() {
-                let sound = shared.mixer.borrow().as_ref().map(Mixer::sound);
-                shared.apply(sound.unwrap_or_default());
+                let told = shared
+                    .mixer
+                    .borrow()
+                    .as_ref()
+                    .map(|mixer| (mixer.sound(), mixer.watched()));
+                let (sound, watched) = told.unwrap_or_default();
+                shared.apply(sound, watched);
             }
         },
         move || {
             if let Some(shared) = lost.upgrade() {
                 shared.mixer.replace(None);
                 // Gone with PipeWire, as far as anyone watching can tell.
-                shared.apply(Sound::default());
+                shared.apply(Sound::default(), Watched::default());
                 retry(Rc::downgrade(&shared));
             }
         },
@@ -239,5 +293,14 @@ fn value_of(sound: &Sound, name: &str) -> Variant {
         "HasInput" => sound.input_muted.is_some().to_variant(),
         "InputMuted" => sound.input_muted.unwrap_or(false).to_variant(),
         _ => unreachable!("gio only asks for {INTERFACE}'s own properties, not {name}"),
+    }
+}
+
+fn privacy_value_of(watched: &Watched, name: &str) -> Variant {
+    match name {
+        "Recording" => watched.recording.to_variant(),
+        "Filming" => watched.filming.to_variant(),
+        "SharingScreen" => watched.sharing_screen.to_variant(),
+        _ => unreachable!("gio only asks for {PRIVACY}'s own properties, not {name}"),
     }
 }

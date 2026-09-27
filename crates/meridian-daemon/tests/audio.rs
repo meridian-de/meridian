@@ -17,6 +17,8 @@ use tempfile::TempDir;
 const NAME: &str = "org.meridian.Daemon";
 const PATH: &str = "/org/meridian/Audio";
 const INTERFACE: &str = "org.meridian.Audio";
+const PRIVACY_PATH: &str = "/org/meridian/Privacy";
+const PRIVACY: &str = "org.meridian.Privacy";
 
 struct Killed(Child);
 
@@ -195,14 +197,22 @@ impl Session {
     }
 
     fn get(&self, property: &str) -> Variant {
+        self.get_of(PATH, INTERFACE, property)
+    }
+
+    fn privacy(&self, property: &str) -> Variant {
+        self.get_of(PRIVACY_PATH, PRIVACY, property)
+    }
+
+    fn get_of(&self, path: &str, interface: &str, property: &str) -> Variant {
         let reply = self
             .bus
             .call_sync(
                 Some(NAME),
-                PATH,
+                path,
                 "org.freedesktop.DBus.Properties",
                 "Get",
-                Some(&(INTERFACE, property).to_variant()),
+                Some(&(interface, property).to_variant()),
                 None,
                 DBusCallFlags::NONE,
                 -1,
@@ -230,6 +240,45 @@ impl Session {
                 gio::Cancellable::NONE,
             )
             .unwrap();
+    }
+
+    fn add_video_source(&self, name: &str, properties: &str) {
+        self.run(
+            "pw-cli",
+            &[
+                "create-node",
+                "adapter",
+                &format!(
+                    "{{ factory.name=support.null-audio-sink node.name={name} \
+                     media.class=Video/Source object.linger=true audio.position=[MONO] \
+                     adapter.auto-port-config={{ mode=dsp monitor=true }} {properties} }}"
+                ),
+            ],
+        );
+    }
+
+    fn record(&mut self, app: &str, target: &str) {
+        let file = self.directory.path().join(format!("{app}.wav"));
+        let mut command = self.command("pw-record");
+        command
+            .args(["--target", target, "-P"])
+            .arg(format!("{{ application.name={app} node.name={app} }}"))
+            .arg(file);
+        let child = command.spawn().expect("pw-record runs");
+        self.processes.push(Killed(child));
+    }
+
+    fn watch(&mut self, app: &str, source: &str) {
+        self.record(app, source);
+        wait_until("the app linked", || {
+            self.command("pw-link")
+                .args([
+                    format!("{source}:monitor_MONO"),
+                    format!("{app}:input_MONO"),
+                ])
+                .status()
+                .is_ok_and(|status| status.success())
+        });
     }
 
     fn wpctl_volume(&self) -> (f64, bool) {
@@ -330,4 +379,48 @@ fn sound_that_goes_away_is_announced_gone() {
         session.get("Outputs"),
         Vec::<(String, String)>::new().to_variant()
     );
+}
+
+#[test]
+fn apps_recording_sound_are_named_until_they_stop() {
+    let mut session = Session::with_sound();
+    assert_eq!(
+        session.privacy("Recording"),
+        Vec::<String>::new().to_variant()
+    );
+    session.record("Recorder", "microphone");
+    wait_until("the app recording", || {
+        session.privacy("Recording") == vec!["Recorder"].to_variant()
+    });
+    session.processes.pop();
+    wait_until("no app recording", || {
+        session.privacy("Recording") == Vec::<String>::new().to_variant()
+    });
+}
+
+#[test]
+fn a_camera_in_use_is_filming() {
+    let mut session = Session::with_sound();
+    session.add_video_source("camera", "device.api=v4l2");
+    assert_eq!(session.privacy("Filming"), false.to_variant());
+    session.watch("Meeting", "camera");
+    wait_until("the camera filming", || {
+        session.privacy("Filming") == true.to_variant()
+    });
+    assert_eq!(session.privacy("SharingScreen"), false.to_variant());
+}
+
+#[test]
+fn the_screen_is_shared_while_the_portals_stream_is_taken() {
+    let mut session = Session::with_sound();
+    session.add_video_source("meridian-screencast", "");
+    session.watch("Meeting", "meridian-screencast");
+    wait_until("the screen shared", || {
+        session.privacy("SharingScreen") == true.to_variant()
+    });
+    assert_eq!(session.privacy("Filming"), false.to_variant());
+    session.processes.pop();
+    wait_until("the screen no longer shared", || {
+        session.privacy("SharingScreen") == false.to_variant()
+    });
 }
