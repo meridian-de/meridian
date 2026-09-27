@@ -111,6 +111,12 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
         keywords: "dark light style accent colour color wallpaper background theme icons cursor fonts text glass animations",
     },
     SettingsPage {
+        name: "network",
+        title: "Network & Bluetooth",
+        icon: "network-wireless-symbolic",
+        keywords: "wifi wi-fi wireless ethernet wired internet connection password bluetooth devices pair headphones",
+    },
+    SettingsPage {
         name: "displays",
         title: "Displays",
         icon: "video-display-symbolic",
@@ -187,6 +193,24 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
         title: "Screen Time",
         icon: "preferences-system-time-symbolic",
         keywords: "usage apps hours week",
+    },
+    SettingsPage {
+        name: "default-apps",
+        title: "Default Apps",
+        icon: "application-x-addon-symbolic",
+        keywords: "browser web mail calendar music video photos files editor terminal open with",
+    },
+    SettingsPage {
+        name: "date-time",
+        title: "Date & Time",
+        icon: "preferences-system-time-symbolic",
+        keywords: "clock time zone timezone network ntp calendar day",
+    },
+    SettingsPage {
+        name: "autostart",
+        title: "Autostart",
+        icon: "system-run-symbolic",
+        keywords: "startup login start apps programs",
     },
 ];
 
