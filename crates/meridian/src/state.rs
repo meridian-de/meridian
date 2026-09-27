@@ -120,6 +120,8 @@ pub struct State {
     /// Scrolled with Super held towards the next workspace, or back, in
     /// workspaces, short of one.
     pub workspace_scroll: f64,
+    /// Set, as a drag is let go, to whether that was where no window is.
+    pub drag_over_nothing: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub socket_name: Option<OsString>,
     /// Set for everything Meridian runs.
     pub environment: Vec<(OsString, OsString)>,
@@ -485,6 +487,7 @@ impl State {
             last_titlebar_click: None,
             hot_corner: HotCorner::default(),
             workspace_scroll: 0.0,
+            drag_over_nothing: None,
             socket_name,
             environment: config.environment.clone(),
             taken_keys: HashSet::new(),

@@ -70,6 +70,7 @@ use smithay::{
 use crate::{
     control::WindowChange,
     layers::layer_location,
+    root_drop::RootDrop,
     shell::output_area,
     state::{ClientState, DragIcon, State},
     tiling::Tile,
@@ -204,6 +205,12 @@ impl DndGrabHandler for State {
         _location: Point<f64, Logical>,
     ) {
         self.shell.drag_icon = None;
+        self.drag_over_nothing = None;
+    }
+
+    fn cancelled(&mut self, _seat: Seat<Self>, _location: Point<f64, Logical>) {
+        self.shell.drag_icon = None;
+        self.drag_over_nothing = None;
     }
 }
 
@@ -226,6 +233,8 @@ impl WaylandDndGrabHandler for State {
             surface,
             offset: Point::default(),
         });
+        let (source, over_nothing) = RootDrop::new(source);
+        self.drag_over_nothing = Some(over_nothing);
         let grab = DnDGrab::new_pointer(&self.display, start, source, seat);
         pointer.set_grab(self, grab, serial, Focus::Keep);
     }

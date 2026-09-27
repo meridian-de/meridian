@@ -223,6 +223,12 @@ impl State {
                 }
             }
             ButtonState::Released => {
+                if let Some(over_nothing) = &self.drag_over_nothing {
+                    over_nothing.store(
+                        self.surface_under(self.shell.pointer).is_none(),
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                }
                 if let Some((id, pressed)) = self.pressed_button.take() {
                     if self.titlebar_button_under(self.shell.pointer) == Some((id, pressed)) {
                         self.activate_button(id, pressed);

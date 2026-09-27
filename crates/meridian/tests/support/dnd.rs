@@ -100,6 +100,17 @@ pub fn accept(surface: &WlSurface) -> Listener<Dragged> {
 /// Starts dragging text from a window, as the press with this serial asks;
 /// with an icon of this color, if any.
 pub fn drag(surface: &WlSurface, serial: u32, text: &str, icon: Option<u32>) -> Listener<Dragged> {
+    drag_offering(surface, serial, text, icon, &[])
+}
+
+/// As [`drag`], offering `also` besides the text.
+pub fn drag_offering(
+    surface: &WlSurface,
+    serial: u32,
+    text: &str,
+    icon: Option<u32>,
+    also: &[&str],
+) -> Listener<Dragged> {
     let turns = Turns::of(surface).clone();
     let turn = turns.hold();
     let (connection, queue, globals, device) = beside(surface);
@@ -109,6 +120,9 @@ pub fn drag(surface: &WlSurface, serial: u32, text: &str, icon: Option<u32>) -> 
         .expect("wl_data_device_manager");
     let source = manager.create_data_source(&handle, ());
     source.offer(TEXT.to_owned());
+    for mime_type in also {
+        source.offer((*mime_type).to_owned());
+    }
     source.set_actions(DndAction::Copy);
     let icon = icon.map(|color| {
         let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");

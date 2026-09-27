@@ -222,6 +222,16 @@ fn start_drag(
     id: meridian::WindowId,
     icon: Option<u32>,
 ) -> support::heard::Listener<Dragged> {
+    start_drag_offering(session, client, id, icon, &[])
+}
+
+fn start_drag_offering(
+    session: &Session,
+    client: &Running,
+    id: meridian::WindowId,
+    icon: Option<u32>,
+    also: &[&str],
+) -> support::heard::Listener<Dragged> {
     pointer_to(session, center(session, id));
     let mark = client.heard().mark();
     pointer(session, PointerAction::Press(BTN_LEFT));
@@ -230,7 +240,7 @@ fn start_drag(
     }) else {
         unreachable!()
     };
-    dnd::drag(&surface(client), serial, "meridian-drag", icon)
+    dnd::drag_offering(&surface(client), serial, "meridian-drag", icon, also)
 }
 
 #[test]
@@ -260,6 +270,25 @@ fn text_dragged_from_one_window_drops_on_another() {
     dropped.wait_for("the drop", |heard| {
         *heard == Dragged::Dropped("meridian-drag".to_owned())
     });
+    dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+}
+
+#[test]
+fn a_drag_the_desktop_may_take_let_go_over_no_window_is_dropped_there() {
+    let session = Session::start();
+    let [(source, source_id), _other] = side_by_side(&session);
+    session.settle();
+    // As apps offer a tab dragged out, to make a window of it.
+    let dragging = start_drag_offering(
+        &session,
+        &source,
+        source_id,
+        None,
+        &["application/x-rootwindow-drop"],
+    );
+    pointer_to(&session, (480, 620));
+    session.settle();
+    pointer(&session, PointerAction::Release(BTN_LEFT));
     dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
 }
 
