@@ -77,6 +77,8 @@ impl Dock {
             "quit",
             "open-stack",
             "remove-stack",
+            "open-device",
+            "eject-device",
         ] {
             let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
             let dock = Rc::downgrade(self);
@@ -116,6 +118,18 @@ impl Dock {
             "unpin" => self.unpin(key),
             "open-stack" => self.open_or_remove_stack(key, true),
             "remove-stack" => self.open_or_remove_stack(key, false),
+            "eject-device" => self.eject_device(key),
+            "open-device" => {
+                let item = self
+                    .devices
+                    .borrow()
+                    .iter()
+                    .find(|item| item.key == key)
+                    .cloned();
+                if let Some(item) = item {
+                    self.open_device(&item);
+                }
+            }
             _ => {
                 let Some(item) = self
                     .items

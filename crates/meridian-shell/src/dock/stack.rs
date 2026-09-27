@@ -9,7 +9,7 @@ use gtk::gdk;
 
 use super::{
     Dock, STACK_KEY,
-    items::{BADGE_SIZE, Item},
+    items::{BADGE_SIZE, Item, Kind},
     open_uri,
 };
 
@@ -152,6 +152,25 @@ impl Dock {
             dock.show_stack(&item);
         });
         folder.reading.replace(Some(reading));
+    }
+
+    pub(super) fn reuse_stacks(
+        self: &Rc<Self>,
+        arrived: &mut Vec<Rc<Item>>,
+    ) -> (Vec<Rc<Item>>, Vec<Rc<Item>>) {
+        let mut shown = self.stacks.take();
+        let mut stacks = Vec::new();
+        for uri in self.stack_uris() {
+            let item = self.reuse(
+                &mut shown,
+                format!("{STACK_KEY}{uri}"),
+                Kind::Stack,
+                arrived,
+            );
+            self.show_stack(&item);
+            stacks.push(item);
+        }
+        (stacks, shown)
     }
 
     pub(super) fn show_stack(&self, item: &Item) {

@@ -135,6 +135,7 @@ fn bind_rows(builder: &gtk::Builder, settings: &gio::Settings) {
         ("show-trash", "show_trash"),
         ("show-launcher", "show_launcher"),
         ("show-downloads", "show_downloads"),
+        ("show-devices", "show_devices"),
         ("magnification", "magnification"),
         ("launcher-calculator", "launcher_calculator"),
         ("launcher-windows", "launcher_windows"),

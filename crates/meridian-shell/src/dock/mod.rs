@@ -1,9 +1,11 @@
 //! The bar of apps at the bottom of a display: Show Apps, the apps pinned
 //! to it and the others that have windows open, then the windows
-//! minimized, then the applets, the folders and the Trash. Clicking an app
+//! minimized, then the applets, the folders, the drives plugged in and the
+//! Trash. Clicking an app
 //! starts it or brings its windows forward.
 
 mod actions;
+mod devices;
 mod items;
 mod preview;
 mod row;
@@ -120,6 +122,7 @@ pub struct Dock {
     items: RefCell<Vec<Rc<Item>>>,
     minimized: RefCell<Vec<Rc<Item>>>,
     stacks: RefCell<Vec<Rc<Item>>>,
+    devices: RefCell<Vec<Rc<Item>>>,
     minimized_order: RefCell<Vec<u32>>,
     shown_here: RefCell<Vec<u32>>,
     sent: RefCell<HashMap<u32, Rect>>,
@@ -152,6 +155,7 @@ struct Listeners {
     apps: Option<u64>,
     settings: Option<glib::SignalHandlerId>,
     behaviour: Option<(gio::Settings, glib::SignalHandlerId)>,
+    devices: Option<(gio::VolumeMonitor, Vec<glib::SignalHandlerId>)>,
     clock: Option<(gdk::FrameClock, glib::SignalHandlerId)>,
 }
 
@@ -246,6 +250,7 @@ impl Dock {
             items: RefCell::default(),
             minimized: RefCell::default(),
             stacks: RefCell::default(),
+            devices: RefCell::default(),
             minimized_order: RefCell::default(),
             shown_here: RefCell::default(),
             sent: RefCell::default(),
@@ -362,6 +367,7 @@ impl Dock {
             });
             listeners.behaviour = Some((behaviour, handler));
         }
+        listeners.devices = Some(self.watch_devices());
         drop(listeners);
         self.refresh();
         self.apply_visibility();
@@ -432,7 +438,7 @@ impl Dock {
     }
 
     fn all_items(&self) -> Vec<Rc<Item>> {
-        [&self.items, &self.minimized, &self.stacks]
+        [&self.items, &self.minimized, &self.stacks, &self.devices]
             .into_iter()
             .flat_map(|items| items.borrow().clone())
             .chain(self.show_apps.borrow().clone())
@@ -827,18 +833,8 @@ impl Dock {
             self.update_item(&item);
             pictures.push(item);
         }
-        let mut shown_stacks = self.stacks.take();
-        let mut stacks = Vec::new();
-        for uri in self.stack_uris() {
-            let item = self.reuse(
-                &mut shown_stacks,
-                format!("{STACK_KEY}{uri}"),
-                Kind::Stack,
-                &mut arrived,
-            );
-            self.update_item(&item);
-            stacks.push(item);
-        }
+        let (stacks, shown_stacks) = self.reuse_stacks(&mut arrived);
+        let (devices, shown_devices) = self.reuse_devices(&mut arrived);
         // A window coming back out of its picture leaves it in place a
         // moment, and the line before it; a closed one takes it along.
         let mut line_wait = 0;
@@ -846,6 +842,7 @@ impl Dock {
             .into_iter()
             .chain(shown_minimized)
             .chain(shown_stacks)
+            .chain(shown_devices)
         {
             let restored = gone.kind == Kind::Minimized
                 && gone
@@ -861,6 +858,7 @@ impl Dock {
         self.items.replace(items);
         self.minimized.replace(pictures);
         self.stacks.replace(stacks);
+        self.devices.replace(devices);
         self.order_row();
         for item in arrived {
             self.arrive(item.button.upcast_ref());
@@ -875,7 +873,8 @@ impl Dock {
         self.show_line(&self.separator, apps && minimized, line_wait);
         self.show_line(
             &self.applet_separator,
-            (trash || !self.stacks.borrow().is_empty()) && (apps || minimized),
+            (trash || !self.stacks.borrow().is_empty() || !self.devices.borrow().is_empty())
+                && (apps || minimized),
             line_wait,
         );
         if let Some(item) = self.show_apps.borrow().as_ref() {
@@ -937,7 +936,12 @@ impl Dock {
             place(item.button.upcast_ref());
         }
         place(self.applet_separator.upcast_ref());
-        for item in self.stacks.borrow().iter() {
+        for item in self
+            .stacks
+            .borrow()
+            .iter()
+            .chain(self.devices.borrow().iter())
+        {
             place(item.button.upcast_ref());
         }
         if let Some(item) = self.trash.borrow().as_ref() {
@@ -1145,6 +1149,10 @@ impl Dock {
                 self.open_stack(item);
                 return;
             }
+            Kind::Device => {
+                self.open_device(item);
+                return;
+            }
             Kind::Launcher => {
                 item.name.popdown();
                 self.toggle_launcher();
@@ -1317,6 +1325,17 @@ impl Dock {
                     "dock.remove-stack",
                     &item.key.to_variant(),
                 ));
+            }
+            Kind::Device => {
+                let key = item.key.to_variant();
+                menu.append_item(&menu_item("Open", "dock.open-device", &key));
+                match devices::ejects(&item.key) {
+                    Some(true) => menu.append_item(&menu_item("Eject", "dock.eject-device", &key)),
+                    Some(false) => {
+                        menu.append_item(&menu_item("Unmount", "dock.eject-device", &key));
+                    }
+                    None => {}
+                }
             }
             Kind::Minimized => {
                 let Some(window) = windows.first() else {
@@ -1631,6 +1650,11 @@ impl Drop for Dock {
         if let Some((behaviour, handler)) = listeners.behaviour {
             behaviour.disconnect(handler);
         }
+        if let Some((monitor, handlers)) = listeners.devices {
+            for handler in handlers {
+                monitor.disconnect(handler);
+            }
+        }
         if let Some((clock, handler)) = listeners.clock {
             clock.disconnect(handler);
         }
@@ -1646,6 +1670,7 @@ impl Drop for Dock {
             .into_iter()
             .chain(self.minimized.take())
             .chain(self.stacks.take())
+            .chain(self.devices.take())
         {
             item.forget();
         }

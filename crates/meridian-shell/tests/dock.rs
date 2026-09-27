@@ -6,6 +6,7 @@
 use std::{
     fs,
     path::PathBuf,
+    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -70,13 +71,17 @@ impl Dock {
     }
 
     fn start_with(builder: SessionBuilder) -> Self {
+        Self::start_running(builder, |session| session.command(SHELL))
+    }
+
+    fn start_running(builder: SessionBuilder, shell: impl FnOnce(&Session) -> Command) -> Self {
         let session = builder.start();
         fs::create_dir_all(session.directory().join("data/applications"))
             .expect("the applications directory");
         for app in [ALPHA, BETA] {
             install(&session, app, &mark(&session, app), "");
         }
-        let shell = session.client(session.command(SHELL));
+        let shell = session.client(shell(&session));
         let output = session.compositor().outputs()[0].clone();
         let dock = Self {
             session,
@@ -860,6 +865,58 @@ fn the_trash_shows_something_is_in_it_and_a_click_opens_it() {
     let (_, right) = dock.plate_ends();
     dock.click((right - 30, dock.dock_centre().1));
     dock.wait_launched("trash");
+}
+
+fn start_with_a_drive() -> Dock {
+    Dock::start_running(Dock::builder(), |session| {
+        let signals = session.directory().display().to_string();
+        let mut command = session.command("unshare");
+        command
+            .args(["--map-current-user", "--mount", "--keep-caps", "sh", "-c"])
+            .arg(
+                "mount -t tmpfs none /media && mkdir /media/USB || exit 1
+                 (
+                     for wait in $(seq 600); do [ -e \"$1/plug\" ] && break; sleep 0.1; done
+                     mount -t ramfs USB /media/USB
+                     for wait in $(seq 600); do [ -e \"$1/unplug\" ] && break; sleep 0.1; done
+                     umount /media/USB
+                 ) &
+                 exec \"$0\"",
+            )
+            .args([SHELL, &signals])
+            // Only the drives of the system's mount table, none of the
+            // computer's own through its services.
+            .env("GIO_USE_VOLUME_MONITOR", "unix");
+        command
+    })
+}
+
+#[test]
+fn a_drive_plugged_in_joins_the_applets_opens_and_leaves_when_taken_out() {
+    let dock = start_with_a_drive();
+    install(
+        &dock.session,
+        "org.example.Files",
+        &mark(&dock.session, "files"),
+        "MimeType=inode/directory;\n",
+    );
+    handle(&dock.session, "inode/directory", "org.example.Files");
+    let before = dock.plate_ends();
+
+    fs::write(dock.session.directory().join("plug"), "").expect("the drive plugged in");
+    wait_until("the drive to join the dock", || {
+        let (left, right) = dock.plate_ends();
+        right - left > before.1 - before.0
+    });
+    dock.settle();
+    let (_, right) = dock.plate_ends();
+    dock.click((right - 30, dock.dock_centre().1));
+    dock.wait_launched("files");
+
+    fs::write(dock.session.directory().join("unplug"), "").expect("the drive taken out");
+    wait_until("the drive to leave the dock", || {
+        dock.plate_ends() == before
+    });
 }
 
 struct Stack {

@@ -996,7 +996,8 @@ mod dock {
     const SHOW_APPS: (i32, i32) = (840, 617);
     const SHOW_APPS_SQUARES: (i32, i32) = (729, 671);
     const SHOW_DOWNLOADS: (i32, i32) = (840, 726);
-    const REMOVE_FOLDER: (i32, i32) = (845, 916);
+    const SHOW_DEVICES: (i32, i32) = (840, 781);
+    const REMOVE_FOLDER: (i32, i32) = (845, 971);
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -1024,9 +1025,9 @@ mod dock {
         let settings = Settings::start(Session::builder().size(1600, 1500)).tall(1450);
         settings.open(Page::Dock);
         for (y, key) in [
-            (1040, "launcher-calculator"),
-            (1095, "launcher-windows"),
-            (1150, "launcher-settings"),
+            (1095, "launcher-calculator"),
+            (1150, "launcher-windows"),
+            (1205, "launcher-settings"),
         ] {
             settings.click(840, y);
             settings.wait_value(DOCK, key, "false");
@@ -1112,6 +1113,13 @@ mod dock {
         let settings = applets();
         settings.click(SHOW_DOWNLOADS.0, SHOW_DOWNLOADS.1);
         settings.wait_value(DOCK, "show-downloads", "false");
+    }
+
+    #[test]
+    fn drives_leave_the_dock() {
+        let settings = applets();
+        settings.click(SHOW_DEVICES.0, SHOW_DEVICES.1);
+        settings.wait_value(DOCK, "show-devices", "false");
     }
 
     #[test]

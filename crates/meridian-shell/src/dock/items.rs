@@ -1,5 +1,5 @@
-//! An icon on the dock: an app, a minimized window's picture, a folder,
-//! Show Apps or the Trash, with its name over it while the pointer is on
+//! An icon on the dock: an app, a minimized window's picture, a folder, a
+//! drive, Show Apps or the Trash, with its name over it while the pointer is on
 //! it, a dot under it while its app runs, and the clicks, drags and menus
 //! it takes.
 
@@ -26,6 +26,7 @@ pub enum Kind {
     Minimized,
     Launcher,
     Stack,
+    Device,
     Trash,
 }
 
@@ -33,7 +34,8 @@ pub struct Item {
     pub kind: Kind,
     /// The desktop file id; for windows of no installed app "window:" and
     /// their app id, "minimized:" and the window's id, "stack:" and a
-    /// folder's URI, "launcher:" for Show Apps or "trash:" for the Trash.
+    /// folder's URI, "device:" and a drive's, "launcher:" for Show Apps or
+    /// "trash:" for the Trash.
     pub key: String,
     pub button: gtk::Button,
     /// The icon, over the corner of the picture for a minimized window.
@@ -190,7 +192,7 @@ impl Dock {
                 column.append(&overlay);
                 badge = Some(corner);
             }
-            Kind::App | Kind::Launcher | Kind::Trash => column.append(&image),
+            Kind::App | Kind::Launcher | Kind::Device | Kind::Trash => column.append(&image),
         }
         column.append(&dot);
         button.set_child(Some(&column));
