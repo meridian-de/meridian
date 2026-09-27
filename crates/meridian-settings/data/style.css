@@ -24,9 +24,62 @@
 .accent-swatch.purple { background: var(--accent-purple); }
 .accent-swatch.slate { background: var(--accent-slate); }
 
-.wallpaper-thumbnail {
-  border-radius: 6px;
+.appearance-groups {
+  margin: 24px 12px;
+}
+
+button.style-choice,
+button.style-choice:hover,
+button.style-choice:checked {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.style-preview {
+  border-radius: 10px;
+}
+
+.style-preview thumbnail,
+flowbox.wallpapers thumbnail {
   background: alpha(currentColor, 0.1);
+}
+
+button.style-choice:checked .style-preview {
+  outline: 3px solid var(--accent-bg-color);
+}
+
+.style-window {
+  border-radius: 6px;
+  box-shadow: 0 1px 4px alpha(black, 0.35);
+}
+
+.style-window.light {
+  background: linear-gradient(to bottom, #ebebed 10px, #fafafb 10px);
+}
+
+.style-window.dark {
+  background: linear-gradient(to bottom, #2e2e32 10px, #222226 10px);
+}
+
+flowbox.wallpapers > flowboxchild {
+  padding: 0;
+  border-radius: 8px;
+}
+
+flowbox.wallpapers > flowboxchild > overlay {
+  border-radius: 8px;
+}
+
+flowbox.wallpapers > flowboxchild.chosen {
+  outline: 3px solid var(--accent-bg-color);
+  outline-offset: 2px;
+}
+
+flowbox.wallpapers thumbnail.add {
+  background: none;
+  border: 2px dashed alpha(currentColor, 0.25);
+  border-radius: 8px;
 }
 
 .screen-time-week {

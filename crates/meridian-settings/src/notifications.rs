@@ -6,7 +6,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
 
-use crate::rows::{builder, installed_settings, object};
+use crate::rows::{bind_time, builder, installed_settings, object};
 
 const APP_SCHEMA: &str = "org.gnome.desktop.notifications.application";
 const APP_PATH: &str = "/org/gnome/desktop/notifications/application";
@@ -68,36 +68,12 @@ fn follow_schedule(builder: &gtk::Builder, settings: &gio::Settings) {
         ("do-not-disturb-from", "from_hour", "from_minute"),
         ("do-not-disturb-until", "until_hour", "until_minute"),
     ] {
-        let hour: gtk::SpinButton = object(builder, hour);
-        let minute: gtk::SpinButton = object(builder, minute);
-        let show = {
-            let (hour, minute) = (hour.clone(), minute.clone());
-            move |settings: &gio::Settings| {
-                let minutes = settings.uint(key);
-                hour.set_value(f64::from(minutes / 60));
-                minute.set_value(f64::from(minutes % 60));
-            }
-        };
-        show(settings);
-        settings.connect_changed(Some(key), move |settings, _| show(settings));
-        for spin in [&hour, &minute] {
-            // As a clock shows it: 07:05.
-            spin.connect_output(|spin| {
-                spin.set_text(&format!("{:02}", spin.value_as_int()));
-                glib::Propagation::Stop
-            });
-            let (settings, hour, minute) = (settings.clone(), hour.downgrade(), minute.downgrade());
-            spin.connect_value_changed(move |_| {
-                let (Some(hour), Some(minute)) = (hour.upgrade(), minute.upgrade()) else {
-                    return;
-                };
-                let minutes = u32::try_from(hour.value_as_int() * 60 + minute.value_as_int())
-                    .unwrap_or_default();
-                if settings.uint(key) != minutes {
-                    let _ = settings.set_uint(key, minutes);
-                }
-            });
-        }
+        bind_time(
+            settings,
+            key,
+            &object(builder, hour),
+            &object(builder, minute),
+        );
     }
 }
 

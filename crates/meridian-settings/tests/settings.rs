@@ -60,7 +60,9 @@ impl Settings {
         let session = builder.start();
         prepare(&session);
         let compositor = session.compositor();
-        let app = session.client(session.command(SETTINGS));
+        let mut command = session.command(SETTINGS);
+        command.env("XDG_DATA_DIRS", system_data(&session));
+        let app = session.client(command);
         let window = compositor.wait_window("org.meridian.Settings").id;
         compositor.move_window(window, 0, 0);
         let beside_window = Window::open_decorated(compositor, "beside");
@@ -154,6 +156,28 @@ impl Settings {
     }
 }
 
+fn system_data(session: &Session) -> String {
+    let folders = std::env::var("XDG_DATA_DIRS")
+        .ok()
+        .filter(|folders| !folders.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
+    let mut shown = vec![session.directory().join("share")];
+    for (index, folder) in folders.split(':').enumerate() {
+        let mirror = session.directory().join(format!("system-data-{index}"));
+        std::fs::create_dir_all(&mirror).unwrap();
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            if entry.file_name() != "gnome-background-properties" {
+                let _ = std::os::unix::fs::symlink(entry.path(), mirror.join(entry.file_name()));
+            }
+        }
+        shown.push(mirror);
+    }
+    std::env::join_paths(shown)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn brightness([red, green, blue]: [u8; 3]) -> u32 {
     u32::from(red) + u32::from(green) + u32::from(blue)
 }
@@ -161,32 +185,48 @@ fn brightness([red, green, blue]: [u8; 3]) -> u32 {
 mod appearance {
     use super::*;
 
-    const DARK_STYLE: i32 = 137;
-    const DARK_SWITCH: (i32, i32) = (840, 137);
-    const ACCENT_Y: i32 = 222;
+    const LIGHT_CARD: (i32, i32) = (456, 193);
+    const DARK_CARD: (i32, i32) = (743, 193);
+    // Where the dark card's outline is drawn when it is chosen.
+    const DARK_OUTLINE: (i32, i32) = (607, 193);
+    const SCHEDULE_SWITCH: (i32, i32) = (814, 343);
+    const LATER_FROM: (i32, i32) = (728, 398);
+    const ACCENT_Y: i32 = 429;
     const ACCENT_X: i32 = 348;
     const ACCENT_STEP: i32 = 30;
     const INTERFACE: &str = "org.gnome.desktop.interface";
-    const REMOVE_PICTURE: (i32, i32) = (746, 339);
+    const BACKGROUND: &str = "org.gnome.desktop.background";
+    // The first row of wallpapers, three across, and in the first a tile's
+    // upper left and lower right, and the button of a picture added.
+    const TILES_Y: i32 = 575;
+    const TILE_X: [i32; 3] = [410, 599, 788];
+    const UPPER_LEFT: (i32, i32) = (340, 530);
+    const LOWER_RIGHT: (i32, i32) = (480, 620);
+    const REMOVE_PICTURE: (i32, i32) = (476, 542);
     // In a window TALL_HEIGHT high.
-    const TALL_HEIGHT: i32 = 1750;
-    const ICONS: i32 = 566;
-    const CURSOR: i32 = 620;
-    const CURSOR_SIZE: i32 = 676;
-    const GTK_3: i32 = 730;
-    const HINTING: i32 = 1014;
-    const ANTIALIASING: i32 = 1070;
-    const MORE_SCALING: (i32, i32) = (846, 1124);
-    const TITLEBAR_BUTTONS: i32 = 1242;
-    const BUTTON_PLACEMENT: i32 = 1297;
-    const ANIMATIONS_SWITCH: (i32, i32) = (840, 1430);
-    const ANIMATION_SPEED: i32 = 1484;
-    const MINIMIZE_EFFECT: i32 = 1539;
-    const GLASS_SWITCH: (i32, i32) = (840, 1658);
-    const SHELL_DARK_SWITCH: (i32, i32) = (840, 1713);
+    const TALL_HEIGHT: i32 = 2150;
+    const ICONS: i32 = 843;
+    const CURSOR: i32 = 898;
+    const CURSOR_SIZE: i32 = 953;
+    const GTK_3: i32 = 1008;
+    const HINTING: i32 = 1291;
+    const ANTIALIASING: i32 = 1346;
+    const MORE_SCALING: (i32, i32) = (846, 1401);
+    const TITLEBAR_BUTTONS: i32 = 1519;
+    const BUTTON_PLACEMENT: i32 = 1574;
+    const ANIMATIONS_SWITCH: (i32, i32) = (840, 1707);
+    const ANIMATION_SPEED: i32 = 1762;
+    const MINIMIZE_EFFECT: i32 = 1817;
+    const GLASS_SWITCH: (i32, i32) = (840, 1935);
+    const SHELL_DARK_SWITCH: (i32, i32) = (840, 1990);
+
+    const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
+    const BLUE: [u8; 4] = [0x30, 0x30, 0xA0, 0xFF];
+    const GREEN: [u8; 4] = [0x40, 0xA0, 0x40, 0xFF];
+    const YELLOW: [u8; 4] = [0xE0, 0xC0, 0x30, 0xFF];
 
     fn builder() -> SessionBuilder {
-        Session::builder().size(1600, 1800).setting(
+        Session::builder().size(1600, 2200).setting(
             "org/gnome/desktop/wm/preferences",
             "button-layout",
             "'close,minimize,maximize:'",
@@ -197,60 +237,184 @@ mod appearance {
         Settings::start(builder()).tall(TALL_HEIGHT)
     }
 
+    fn picture(path: &std::path::Path, color: [u8; 4]) -> String {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        meridian_testing::Image {
+            width: 64,
+            height: 40,
+            pixels: color.repeat(64 * 40),
+        }
+        .write_png(path)
+        .unwrap();
+        format!("file://{}", path.display())
+    }
+
+    fn install_wallpapers(session: &Session) -> (String, String, String) {
+        let pictures = session.directory().join("share/backgrounds");
+        let (day, night, plain) = (
+            picture(&pictures.join("day.png"), RED),
+            picture(&pictures.join("night.png"), BLUE),
+            picture(&pictures.join("plain.png"), GREEN),
+        );
+        let path = |uri: &str| uri.trim_start_matches("file://").to_owned();
+        let list = session
+            .directory()
+            .join("share/gnome-background-properties/test.xml");
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        std::fs::write(
+            list,
+            format!(
+                "<wallpapers>\
+                 <wallpaper><name>Pair</name><filename>{}</filename>\
+                 <filename-dark>{}</filename-dark></wallpaper>\
+                 <wallpaper><name>Plain</name><filename>{}</filename></wallpaper>\
+                 </wallpapers>",
+                path(&day),
+                path(&night),
+                path(&plain)
+            ),
+        )
+        .unwrap();
+        (day, night, plain)
+    }
+
+    fn close_to(pixel: [u8; 3], color: [u8; 4]) -> bool {
+        pixel
+            .iter()
+            .zip(color)
+            .all(|(&have, want)| have.abs_diff(want) <= 12)
+    }
+
+    fn quoted(uri: &str) -> String {
+        format!("'{uri}'")
+    }
+
     #[test]
     fn dark_style_reaches_the_titlebars() {
         let settings = settings();
         let before = settings.titlebar();
-        settings.click(ROW_X, DARK_STYLE);
-        settings.wait_value(
-            "org.gnome.desktop.interface",
-            "color-scheme",
-            "'prefer-dark'",
-        );
+        settings.click(DARK_CARD.0, DARK_CARD.1);
+        settings.wait_value(INTERFACE, "color-scheme", "'prefer-dark'");
         wait_until("the titlebar to darken", || {
             brightness(settings.titlebar()) < brightness(before)
         });
+        settings.click(LIGHT_CARD.0, LIGHT_CARD.1);
+        settings.wait_value(INTERFACE, "color-scheme", "'default'");
     }
 
     #[test]
     fn a_change_made_elsewhere_shows() {
         let settings = settings();
-        let before = settings.pixel(DARK_SWITCH.0, DARK_SWITCH.1);
-        settings.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
-        wait_until("the switch to move", || {
-            settings.pixel(DARK_SWITCH.0, DARK_SWITCH.1) != before
+        let before = settings.pixel(DARK_OUTLINE.0, DARK_OUTLINE.1);
+        settings.set(INTERFACE, "color-scheme", "prefer-dark");
+        wait_until("the dark card to be outlined", || {
+            settings.pixel(DARK_OUTLINE.0, DARK_OUTLINE.1) != before
         });
+    }
+
+    #[test]
+    fn the_dark_style_on_a_schedule() {
+        let settings = settings();
+        let collapsed = settings.pixel(LATER_FROM.0, LATER_FROM.1);
+        settings.click(SCHEDULE_SWITCH.0, SCHEDULE_SWITCH.1);
+        settings.wait_value("org.meridian.appearance", "dark-style-scheduled", "true");
+        wait_until("the schedule's times", || {
+            settings.pixel(LATER_FROM.0, LATER_FROM.1) != collapsed
+        });
+        settings.click(LATER_FROM.0, LATER_FROM.1);
+        settings.wait_value("org.meridian.appearance", "dark-style-from", "uint32 1260");
     }
 
     #[test]
     fn an_accent_color() {
         let settings = settings();
         settings.click(ACCENT_X + 7 * ACCENT_STEP, ACCENT_Y);
-        settings.wait_value("org.gnome.desktop.interface", "accent-color", "'purple'");
+        settings.wait_value(INTERFACE, "accent-color", "'purple'");
     }
 
     #[test]
-    fn removing_the_picture() {
+    fn a_pair_of_pictures_is_chosen_from_its_tile() {
+        let wallpapers = std::cell::OnceCell::new();
+        let settings = Settings::prepared(builder(), |session| {
+            let _ = wallpapers.set(install_wallpapers(session));
+        })
+        .tall(TALL_HEIGHT);
+        let (day, night, _) = wallpapers.get().unwrap();
+        wait_until("the tile to show the pair", || {
+            close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
+                && close_to(settings.pixel(LOWER_RIGHT.0, LOWER_RIGHT.1), BLUE)
+        });
+        settings.click(TILE_X[0], TILES_Y);
+        settings.wait_value(BACKGROUND, "picture-uri", &quoted(day));
+        assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), quoted(night));
+    }
+
+    #[test]
+    fn a_wallpaper_set_elsewhere_has_a_tile_while_it_is_set() {
+        let wallpapers = std::cell::OnceCell::new();
+        let settings = Settings::prepared(builder(), |session| {
+            let _ = wallpapers.set(install_wallpapers(session));
+        })
+        .tall(TALL_HEIGHT);
+        let (_, _, plain) = wallpapers.get().unwrap();
+        let other = picture(&settings.session.directory().join("other.png"), YELLOW);
+        settings.set(BACKGROUND, "picture-uri", &other);
+        wait_until("a tile of its own", || {
+            close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
+        });
+        settings.click(TILE_X[2], TILES_Y);
+        settings.wait_value(BACKGROUND, "picture-uri", &quoted(plain));
+        wait_until("its tile to go", || {
+            close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
+        });
+    }
+
+    #[test]
+    fn a_picture_is_added() {
         let settings = settings();
-        let picture = settings.session.directory().join("picture.png");
-        meridian_testing::Image {
-            width: 32,
-            height: 32,
-            pixels: [0, 0, 0xFF, 0xFF].repeat(32 * 32),
-        }
-        .write_png(&picture)
-        .unwrap();
-        let uri = format!("'file://{}'", picture.display());
-        for key in ["picture-uri", "picture-uri-dark"] {
-            settings.set("org.gnome.desktop.background", key, &uri);
-        }
-        settings.session.compositor().settle();
-        settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
-        settings.wait_value("org.gnome.desktop.background", "picture-uri", "''");
-        assert_eq!(
-            settings.get("org.gnome.desktop.background", "picture-uri-dark"),
-            "''"
+        let chosen = settings.session.directory().join("holiday.png");
+        picture(&chosen, YELLOW);
+        settings.click_to_open(TILE_X[0], TILES_Y);
+        let compositor = settings.session.compositor();
+        compositor.type_text(&chosen.display().to_string());
+        compositor.settle();
+        settings.keys(&["Return"]);
+        let copy = settings
+            .session
+            .directory()
+            .join("data/backgrounds/holiday.png");
+        settings.wait_value(
+            BACKGROUND,
+            "picture-uri",
+            &format!("'file://{}'", copy.display()),
         );
+        assert!(copy.exists());
+        wait_until("its tile", || {
+            close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
+        });
+    }
+
+    #[test]
+    fn a_picture_added_is_removed() {
+        let added = std::cell::OnceCell::new();
+        let settings = Settings::prepared(builder(), |session| {
+            let path = session.directory().join("data/backgrounds/mine.png");
+            let uri = picture(&path, YELLOW);
+            for key in ["picture-uri", "picture-uri-dark"] {
+                let mut command = session.command("gsettings");
+                command.args(["set", BACKGROUND, key, &uri]);
+                assert!(command.status().unwrap().success());
+            }
+            let _ = added.set(path);
+        })
+        .tall(TALL_HEIGHT);
+        wait_until("its tile", || {
+            close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
+        });
+        settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
+        settings.wait_value(BACKGROUND, "picture-uri", "''");
+        assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), "''");
+        assert!(!added.get().unwrap().exists());
     }
 
     #[test]

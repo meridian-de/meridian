@@ -22,6 +22,7 @@ mod shortcuts;
 mod sound;
 mod themes;
 mod topbar;
+mod wallpapers;
 mod window;
 mod window_rules;
 

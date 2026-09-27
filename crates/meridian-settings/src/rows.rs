@@ -109,6 +109,46 @@ pub fn bind_switch(
     });
 }
 
+/// Binds an hour and a minute to a key of minutes after midnight.
+pub fn bind_time(
+    settings: &gio::Settings,
+    key: &'static str,
+    hour: &gtk::SpinButton,
+    minute: &gtk::SpinButton,
+) {
+    let show = {
+        let (hour, minute) = (hour.downgrade(), minute.downgrade());
+        move |settings: &gio::Settings| {
+            let (Some(hour), Some(minute)) = (hour.upgrade(), minute.upgrade()) else {
+                return;
+            };
+            let minutes = settings.uint(key);
+            hour.set_value(f64::from(minutes / 60));
+            minute.set_value(f64::from(minutes % 60));
+        }
+    };
+    show(settings);
+    settings.connect_changed(Some(key), move |settings, _| show(settings));
+    for spin in [hour, minute] {
+        // As a clock shows it: 07:05.
+        spin.connect_output(|spin| {
+            spin.set_text(&format!("{:02}", spin.value_as_int()));
+            glib::Propagation::Stop
+        });
+        let (settings, hour, minute) = (settings.clone(), hour.downgrade(), minute.downgrade());
+        spin.connect_value_changed(move |_| {
+            let (Some(hour), Some(minute)) = (hour.upgrade(), minute.upgrade()) else {
+                return;
+            };
+            let minutes =
+                u32::try_from(hour.value_as_int() * 60 + minute.value_as_int()).unwrap_or_default();
+            if settings.uint(key) != minutes {
+                let _ = settings.set_uint(key, minutes);
+            }
+        });
+    }
+}
+
 pub fn write(settings: &gio::Settings, key: &str, value: &Variant) {
     if let Err(error) = settings.set_value(key, value) {
         glib::g_warning!(LOG_DOMAIN, "cannot set {key}: {error}");
