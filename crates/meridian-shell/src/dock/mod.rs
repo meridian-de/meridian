@@ -106,7 +106,6 @@ struct Wanted {
 pub struct Dock {
     shell: Rc<Shell>,
     settings: Option<gio::Settings>,
-    monitor: Option<gdk::Monitor>,
     launcher: Rc<Launcher>,
     window: gtk::Window,
     row: DockRow,
@@ -156,14 +155,34 @@ struct Listeners {
 }
 
 impl Dock {
-    /// A dock on `monitor`, or where the compositor puts panels. `settings`
-    /// is `org.meridian.dock`, when it is installed; `launcher` is what Show
-    /// Apps opens.
-    pub fn new(
+    /// The dock, on the display the compositor puts panels on, with the
+    /// launcher Show Apps opens, also on Meridian's shortcut for it.
+    pub fn install(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
+        let settings = motion::settings_if_installed("org.meridian.dock");
+        if settings.is_none() {
+            glib::g_warning!(
+                crate::LOG_DOMAIN,
+                "org.meridian.dock is not installed, so nothing can be pinned"
+            );
+        }
+        motion::add_timed_style(STYLE);
+        let launcher = Launcher::new(shell, application, settings.as_ref());
+        let dock = Self::new(shell, application, settings.as_ref(), &launcher);
+        let show_apps = gio::SimpleAction::new("show-apps", None);
+        let weak = Rc::downgrade(&dock);
+        show_apps.connect_activate(move |_, _| {
+            if let Some(dock) = weak.upgrade() {
+                dock.toggle_launcher();
+            }
+        });
+        application.add_action(&show_apps);
+        dock
+    }
+
+    fn new(
         shell: &Rc<Shell>,
         application: &adw::Application,
         settings: Option<&gio::Settings>,
-        monitor: Option<&gdk::Monitor>,
         launcher: &Rc<Launcher>,
     ) -> Rc<Self> {
         let window = gtk::Window::builder()
@@ -173,7 +192,6 @@ impl Dock {
             .build();
         window.init_layer_shell();
         window.set_namespace(Some("dock"));
-        window.set_monitor(monitor);
         window.set_layer(Layer::Top);
         // Along all of the bottom edge, so that the window keeps its size as
         // icons come and go; the plate is laid out in its middle.
@@ -213,7 +231,6 @@ impl Dock {
         let dock = Rc::new(Self {
             shell: Rc::clone(shell),
             settings: settings.cloned(),
-            monitor: monitor.cloned(),
             launcher: Rc::clone(launcher),
             window,
             row,
@@ -1179,11 +1196,10 @@ impl Dock {
 
     /// Opens Show Apps on the dock's display, or closes it.
     pub fn toggle_launcher(&self) {
-        let monitor = self.monitor.clone().or_else(|| {
-            self.window
-                .surface()
-                .and_then(|surface| WidgetExt::display(&self.window).monitor_at_surface(&surface))
-        });
+        let monitor = self
+            .window
+            .surface()
+            .and_then(|surface| WidgetExt::display(&self.window).monitor_at_surface(&surface));
         let spared = monitor
             .as_ref()
             .map(|monitor| self.spared_area(monitor))
@@ -1536,25 +1552,6 @@ impl Dock {
         else {
             return;
         };
-        let area = self.monitor.as_ref().map(gdk::Monitor::geometry);
-        // With a dock on every display, a window goes to the one on its own,
-        // once it is known which that is.
-        let elsewhere = |window: &crate::wayland::Window| {
-            let Some(area) = &area else {
-                return false;
-            };
-            let Some(frame) = window.frame else {
-                return true;
-            };
-            let (x, y) = (frame.x + frame.width / 2, frame.y + frame.height / 2);
-            !Rect {
-                x: area.x(),
-                y: area.y(),
-                width: area.width(),
-                height: area.height(),
-            }
-            .contains(x, y)
-        };
         let own_places: Vec<u32> = self
             .minimized
             .borrow()
@@ -1582,8 +1579,7 @@ impl Dock {
             };
             for window in self.windows_of(&item) {
                 // A minimized window goes to its own place, not to its app's.
-                if elsewhere(&window) || (item.kind == Kind::App && own_places.contains(&window.id))
-                {
+                if item.kind == Kind::App && own_places.contains(&window.id) {
                     continue;
                 }
                 shown.push(window.id);
@@ -1693,8 +1689,4 @@ fn set_class(widget: &impl IsA<gtk::Widget>, name: &str, set: bool) {
     } else {
         widget.remove_css_class(name);
     }
-}
-
-pub fn load_style() {
-    motion::add_timed_style(STYLE);
 }

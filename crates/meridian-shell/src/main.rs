@@ -6,7 +6,6 @@ mod clipboard_history;
 mod color_picker;
 mod control_center;
 mod dock;
-mod docks;
 mod emoji_picker;
 mod glass;
 mod launcher;
@@ -27,7 +26,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::{
-    apps::Apps, clipboard_history::ClipboardHistory, docks::Docks, emoji_picker::EmojiPicker,
+    apps::Apps, clipboard_history::ClipboardHistory, dock::Dock, emoji_picker::EmojiPicker,
     glass::Glass, panel::Panel, screenshot::Screenshots, wayland::Wayland, window_menu::WindowMenu,
 };
 
@@ -79,7 +78,7 @@ fn follow_style() -> Option<gio::Settings> {
 }
 
 struct Started {
-    _docks: Rc<Docks>,
+    _dock: Rc<Dock>,
     _panel: Rc<Panel>,
     _window_menu: Rc<WindowMenu>,
     _clipboard_history: Rc<ClipboardHistory>,
@@ -118,7 +117,7 @@ fn main() -> glib::ExitCode {
             _style: style,
         });
         started.replace(Some(Started {
-            _docks: Docks::new(&shell, application),
+            _dock: Dock::install(&shell, application),
             _panel: Panel::new(&shell, application),
             _window_menu: WindowMenu::new(&shell, application),
             _clipboard_history: ClipboardHistory::new(&shell, application),

@@ -21,11 +21,6 @@
       <default>48</default>
       <summary>Size of the dock's icons, in pixels</summary>
     </key>
-    <key name="all-displays" type="b">
-      <default>false</default>
-      <summary>Whether every display has a dock</summary>
-      <description>Otherwise the dock is on the display chosen for panels.</description>
-    </key>
     <key name="current-workspace-only" type="b">
       <default>false</default>
       <summary>Whether the dock shows only the apps with windows on the workspace shown</summary>

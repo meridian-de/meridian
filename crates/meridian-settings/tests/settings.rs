@@ -825,14 +825,14 @@ mod dock {
     const VISIBILITY: i32 = 137;
     const ICON_SIZE_END: (i32, i32) = (849, 207);
     const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 317);
-    const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 428);
-    const HIDE_MINIMIZED_APPS: (i32, i32) = (840, 483);
-    const LIVE_PREVIEWS: (i32, i32) = (840, 538);
+    const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 373);
+    const HIDE_MINIMIZED_APPS: (i32, i32) = (840, 428);
+    const LIVE_PREVIEWS: (i32, i32) = (840, 483);
     // In a window 1150 high.
-    const SHOW_APPS: (i32, i32) = (840, 672);
-    const SHOW_APPS_SQUARES: (i32, i32) = (729, 726);
-    const SHOW_DOWNLOADS: (i32, i32) = (840, 781);
-    const REMOVE_FOLDER: (i32, i32) = (845, 971);
+    const SHOW_APPS: (i32, i32) = (840, 617);
+    const SHOW_APPS_SQUARES: (i32, i32) = (729, 671);
+    const SHOW_DOWNLOADS: (i32, i32) = (840, 726);
+    const REMOVE_FOLDER: (i32, i32) = (845, 916);
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -860,9 +860,9 @@ mod dock {
         let settings = Settings::start(Session::builder().size(1600, 1500)).tall(1450);
         settings.open(Page::Dock);
         for (y, key) in [
-            (1095, "launcher-calculator"),
-            (1150, "launcher-windows"),
-            (1205, "launcher-settings"),
+            (1040, "launcher-calculator"),
+            (1095, "launcher-windows"),
+            (1150, "launcher-settings"),
         ] {
             settings.click(840, y);
             settings.wait_value(DOCK, key, "false");

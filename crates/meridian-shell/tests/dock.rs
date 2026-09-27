@@ -1355,40 +1355,33 @@ fn a_bending_window_has_smooth_sides() {
 }
 
 #[test]
-fn a_window_minimizes_to_the_dock_on_its_own_display() {
+fn a_window_on_another_display_minimizes_to_the_one_dock() {
     let session = Session::builder()
         .outputs(2)
         .setting("org/meridian/dock", "favorite-apps", "@as []")
-        .setting("org/meridian/dock", "all-displays", "true")
         .setting("org/meridian/dock", "show-trash", "false")
         .start();
     let compositor = session.compositor();
     let _shell = session.client(session.command(SHELL));
-    wait_until("a dock on every display", || {
-        compositor
-            .outputs()
-            .iter()
-            .all(|output| output.usable.height < output.height)
+    let docked = |output: &OutputInfo| output.usable.height < output.height;
+    wait_until("the dock on the first display", || {
+        compositor.outputs().first().is_some_and(docked)
     });
     let outputs = compositor.outputs();
+    let (home, away) = (&outputs[0], &outputs[1]);
+    assert!(!docked(away), "a dock on the second display");
 
     let _alpha = Window::open(compositor, ALPHA);
     let window = compositor.wait_window(ALPHA);
-    let icon_within = |output: &OutputInfo| {
+    compositor.move_window(window.id, away.x + 20, away.y + 20);
+    compositor.settle();
+    wait_until("the icon on the dock", || {
         compositor
             .window(window.id)
             .icon
-            .is_some_and(|icon| output.x <= icon.x && icon.x < output.x + output.width)
-    };
-    let placed = compositor.window(window.id);
-    let (home, away) = if outputs[0].x <= placed.x && placed.x < outputs[0].x + outputs[0].width {
-        (&outputs[0], &outputs[1])
-    } else {
-        (&outputs[1], &outputs[0])
-    };
-    wait_until("the icon on its display's dock", || icon_within(home));
-    compositor.move_window(window.id, away.x + 20, away.y + 20);
-    wait_until("the icon to follow the window", || icon_within(away));
+            .is_some_and(|icon| home.x <= icon.x && icon.x < home.x + home.width)
+    });
+    assert!(!compositor.outputs().iter().skip(1).any(docked));
 }
 
 #[test]
