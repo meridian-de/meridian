@@ -57,6 +57,7 @@ pub enum ShellAction {
     NextTrack,
     PreviousTrack,
     ShowApps,
+    Screenshot,
 }
 
 impl ShellAction {
@@ -72,6 +73,7 @@ impl ShellAction {
             Self::NextTrack => "next-track",
             Self::PreviousTrack => "previous-track",
             Self::ShowApps => "show-apps",
+            Self::Screenshot => "screenshot",
         }
     }
 
@@ -285,6 +287,7 @@ pub fn meridian_bindings() -> Vec<Binding> {
         binding("lock-screen", Action::LockScreen, &["<Super>l"]),
         binding("overview", Action::Overview, &["<Super>s"]),
         shell_binding(ShellAction::ShowApps, &["<Super>a"]),
+        shell_binding(ShellAction::Screenshot, &["Print"]),
         binding(
             "restore-shortcuts",
             Action::RestoreShortcuts,

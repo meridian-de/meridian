@@ -25,6 +25,11 @@
       <summary>Show the apps</summary>
       <description>Opens Show Apps on the dock, and closes it.</description>
     </key>
+    <key name="screenshot" type="as">
+      <default><![CDATA[['Print']]]></default>
+      <summary>Take a screenshot</summary>
+      <description>Opens the screenshot tool on the display the pointer is on.</description>
+    </key>
     <key name="restore-shortcuts" type="as">
       <default><![CDATA[['<Super>Escape']]]></default>
       <summary>Take the shortcuts back</summary>
