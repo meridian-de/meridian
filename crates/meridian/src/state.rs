@@ -37,6 +37,7 @@ use smithay::{
     },
     utils::{Clock, Logical, Monotonic, Point},
     wayland::{
+        alpha_modifier::AlphaModifierState,
         commit_timing::CommitTimingManagerState,
         compositor::{CompositorClientState, CompositorState, SurfaceData},
         cursor_shape::CursorShapeManagerState,
@@ -436,6 +437,7 @@ impl State {
         PointerGesturesState::new::<Self>(&dh);
         TextInputManagerState::new::<Self>(&dh);
         FifoManagerState::new::<Self>(&dh);
+        AlphaModifierState::new::<Self>(&dh);
         CommitTimingManagerState::new::<Self>(&dh);
         InputMethodManagerState::new::<Self, _>(&dh, unsandboxed);
         let backend = match config.backend {
