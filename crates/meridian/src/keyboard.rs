@@ -33,6 +33,7 @@ enum Taken {
     Shortcut(Action, Modifiers),
     Overview(Keysym),
     Switcher(Keysym),
+    GiveUpColorPick,
     Release,
 }
 
@@ -82,6 +83,7 @@ impl State {
                 }
                 self.run_action(action, held);
             }
+            Some(Taken::GiveUpColorPick) => self.give_up_color_pick(time),
             Some(Taken::Overview(keysym)) => self.overview_key(keysym),
             Some(Taken::Switcher(keysym)) => self.switcher_key(keysym),
             Some(Taken::Release) | None => {}
@@ -133,6 +135,8 @@ impl State {
             Some(Taken::Quit)
         } else if let Some(vt) = modified.iter().find_map(|&sym| virtual_terminal(sym)) {
             Some(Taken::SwitchVt(vt))
+        } else if self.picking_color() && modified.contains(&Keysym::Escape) {
+            Some(Taken::GiveUpColorPick)
         } else {
             // Shift turns Tab into ISO_Left_Tab, so a shortcut naming Shift
             // and Tab is found on the unshifted level. Shortcuts name Latin

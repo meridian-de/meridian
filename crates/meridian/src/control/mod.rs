@@ -79,6 +79,8 @@ pub enum Request {
     /// Switches the keyboard layout, if asked, and answers with the
     /// layouts and the number of the active one.
     KeyboardLayouts(Option<LayoutSwitch>),
+    /// Answers with the color of the pixel clicked next.
+    PickColor,
 }
 
 /// Which keyboard layout to switch to.
@@ -170,6 +172,8 @@ pub enum Response {
         names: Vec<String>,
         active: usize,
     },
+    /// Red, green and blue.
+    Color([u8; 3]),
     Error(String),
 }
 

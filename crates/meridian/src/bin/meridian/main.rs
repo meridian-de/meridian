@@ -24,6 +24,8 @@ Commands, for the compositor of this session, answering as text or, with
   workspaces [NUMBER]   how many there are and which is shown, or go to one
   outputs               every display
   layers                every layer surface: panels, docks, wallpapers
+  color                 the colour of the pixel clicked next, as #rrggbb;
+                        Escape or another button gives up
   keyboard-layouts [next|prev|NUMBER]
                         the layouts and the active one, or switch
   subscribe [EVENT...]  go on printing what happens, a line each: window
@@ -35,11 +37,12 @@ Commands, for the compositor of this session, answering as text or, with
   help, -h, --help      this help
   -v, -V, --version     the version";
 
-const REQUESTS: [&str; 6] = [
+const REQUESTS: [&str; 7] = [
     "windows",
     "workspaces",
     "outputs",
     "layers",
+    "color",
     "keyboard-layouts",
     "subscribe",
 ];

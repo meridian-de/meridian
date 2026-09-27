@@ -118,6 +118,12 @@ impl Session {
         }
     }
 
+    /// Asks, for the answer to come later; asked before what is asked
+    /// after it.
+    pub fn ask(&self, request: Request) -> std::sync::mpsc::Receiver<Response> {
+        self.instance.ask(request)
+    }
+
     pub fn subscribe(&self) -> std::sync::mpsc::Receiver<meridian::control::Event> {
         self.instance.subscribe()
     }

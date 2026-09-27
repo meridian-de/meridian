@@ -42,6 +42,9 @@ The desktop:
   outputs                           every display
   layers                            every layer surface: panels, docks,
                                     wallpapers
+  color                             the colour of the pixel clicked next,
+                                    as #rrggbb; Escape or another button
+                                    gives up
   workspaces [NUMBER]               how many there are, or go to one
   keyboard-layouts [next|prev|NUMBER]
                                     the layouts and the active one, or

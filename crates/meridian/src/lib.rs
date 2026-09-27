@@ -5,6 +5,7 @@ mod backend;
 mod buffers;
 mod capture;
 mod color;
+mod color_pick;
 pub mod config;
 pub mod control;
 mod cursor;

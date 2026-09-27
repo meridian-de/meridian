@@ -124,6 +124,7 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
         },
         "workspaces" => workspaces(arguments),
         "layers" => single(Request::Layers),
+        "color" => single(Request::PickColor),
         "keyboard-layouts" => keyboard_layouts(arguments),
         "move-to-workspace" => {
             let id = window()?;
@@ -283,6 +284,9 @@ pub fn encode(response: &Response) -> Value {
         Response::KeyboardLayouts { names, active } => {
             json!({ "ok": true, "layouts": names, "active": active })
         }
+        Response::Color([red, green, blue]) => {
+            json!({ "ok": true, "color": format!("#{red:02x}{green:02x}{blue:02x}") })
+        }
         Response::Error(message) => json!({ "ok": false, "error": message }),
     }
 }
@@ -303,6 +307,15 @@ mod tests {
         );
         assert_eq!(split("windows"), ["windows"]);
         assert_eq!(split("focus  3"), ["focus", "3"]);
+    }
+
+    #[test]
+    fn a_colour_picked_is_told_as_hex() {
+        assert_eq!(requests("color"), [Request::PickColor]);
+        assert_eq!(
+            encode(&Response::Color([0x12, 0xAB, 0])),
+            json!({ "ok": true, "color": "#12ab00" })
+        );
     }
 
     #[test]

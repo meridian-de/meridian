@@ -1,0 +1,230 @@
+//! Picking a color off the screen: the pointer shows a crosshair and
+//! reaches no window until a button goes down, and the left button picks
+//! the color of the pixel under it. Any other button, or Escape, gives up.
+
+use smithay::{
+    backend::input::InputTime,
+    input::pointer::{
+        AxisFrame, ButtonEvent, CursorIcon, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
+        GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
+        GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData,
+        MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+    },
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER},
+};
+
+use crate::{
+    backend::{Capture, CaptureInto},
+    control::{Reply, Response},
+    shell::output_area,
+    state::State,
+};
+
+const BTN_LEFT: u32 = 0x110;
+
+impl State {
+    pub(crate) fn pick_color(&mut self, reply: Reply) {
+        if self.shell.color_pick.is_some() {
+            return reply.send(Response::error("a colour is being picked already"));
+        }
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        self.shell.color_pick = Some(reply);
+        self.shell.cursor.hold(Some(CursorIcon::Crosshair));
+        let start = GrabStartData {
+            focus: None,
+            button: BTN_LEFT,
+            location: self.shell.pointer,
+        };
+        pointer.set_grab(
+            self,
+            Picking { start },
+            SERIAL_COUNTER.next_serial(),
+            Focus::Clear,
+        );
+    }
+
+    pub(crate) fn picking_color(&self) -> bool {
+        self.shell.color_pick.is_some()
+    }
+
+    pub(crate) fn give_up_color_pick(&mut self, time: InputTime) {
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+    }
+
+    fn picked(&mut self) {
+        let Some(reply) = self.shell.color_pick.take() else {
+            return;
+        };
+        let at = self.shell.pointer;
+        let Some(output) = self.output_at(at).filter(|output| self.lit(output)) else {
+            return reply.send(Response::error("there is no display under the pointer"));
+        };
+        let local = (at - output_area(&output).loc.to_f64())
+            .to_physical(output.current_scale().fractional_scale());
+        let size = output
+            .current_mode()
+            .map(|mode| mode.size)
+            .unwrap_or_default();
+        let pixel: Point<i32, Physical> = (
+            (local.x.floor() as i32).clamp(0, (size.w - 1).max(0)),
+            (local.y.floor() as i32).clamp(0, (size.h - 1).max(0)),
+        )
+            .into();
+        let done = Box::new(move |image: Result<crate::control::Image, &str>| {
+            reply.send(match image {
+                Ok(image) if image.width > 0 && image.height > 0 => {
+                    Response::Color(image.pixel(0, 0))
+                }
+                Ok(_) => Response::error("nothing was read under the pointer"),
+                Err(error) => Response::error(error),
+            });
+        });
+        self.backend.capture(
+            &output,
+            Capture {
+                cursor: false,
+                into: CaptureInto::Memory {
+                    region: Rectangle::new(pixel, (1, 1).into()),
+                    done,
+                },
+            },
+        );
+    }
+
+    fn end_color_pick(&mut self) {
+        if let Some(reply) = self.shell.color_pick.take() {
+            reply.send(Response::error("no colour was picked"));
+        }
+        self.shell.cursor.hold(None);
+    }
+}
+
+struct Picking {
+    start: GrabStartData<State>,
+}
+
+impl PointerGrab<State> for Picking {
+    fn motion(
+        &mut self,
+        state: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        _focus: Option<(WlSurface, Point<f64, Logical>)>,
+        event: &MotionEvent,
+    ) {
+        handle.motion(state, None, event);
+    }
+
+    fn relative_motion(
+        &mut self,
+        state: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        _focus: Option<(WlSurface, Point<f64, Logical>)>,
+        event: &RelativeMotionEvent,
+    ) {
+        handle.relative_motion(state, None, event);
+    }
+
+    /// The first press picks, or gives up; the grab lasts until every
+    /// button is up, so that no window hears a release without its press.
+    fn button(
+        &mut self,
+        state: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        event: &ButtonEvent,
+    ) {
+        if event.button == BTN_LEFT {
+            state.picked();
+        } else if state.picking_color() {
+            state.end_color_pick();
+        }
+        if handle.current_pressed().is_empty() {
+            handle.unset_grab(self, state, event.serial, event.time, true);
+        }
+    }
+
+    fn axis(
+        &mut self,
+        _state: &mut State,
+        _handle: &mut PointerInnerHandle<'_, State>,
+        _details: AxisFrame,
+    ) {
+    }
+
+    fn frame(&mut self, state: &mut State, handle: &mut PointerInnerHandle<'_, State>) {
+        handle.frame(state);
+    }
+
+    fn gesture_swipe_begin(
+        &mut self,
+        _state: &mut State,
+        _handle: &mut PointerInnerHandle<'_, State>,
+        _event: &GestureSwipeBeginEvent,
+    ) {
+    }
+
+    fn gesture_swipe_update(
+        &mut self,
+        _state: &mut State,
+        _handle: &mut PointerInnerHandle<'_, State>,
+        _event: &GestureSwipeUpdateEvent,
+    ) {
+    }
+
+    fn gesture_swipe_end(
+        &mut self,
+        _state: &mut State,
+        _handle: &mut PointerInnerHandle<'_, State>,
+        _event: &GestureSwipeEndEvent,
+    ) {
+    }
+
+    fn gesture_pinch_begin(
+        &mut self,
+        _state: &mut State,
+        _handle: &mut PointerInnerHandle<'_, State>,
+        _event: &GesturePinchBeginEvent,
+    ) {
+    }
+
+    fn gesture_pinch_update(
+        &mut self,
+        _state: &mut State,
+        _handle: &mut PointerInnerHandle<'_, State>,
+        _event: &GesturePinchUpdateEvent,
+    ) {
+    }
+
+    fn gesture_pinch_end(
+        &mut self,
+        _state: &mut State,
+        _handle: &mut PointerInnerHandle<'_, State>,
+        _event: &GesturePinchEndEvent,
+    ) {
+    }
+
+    fn gesture_hold_begin(
+        &mut self,
+        _state: &mut State,
+        _handle: &mut PointerInnerHandle<'_, State>,
+        _event: &GestureHoldBeginEvent,
+    ) {
+    }
+
+    fn gesture_hold_end(
+        &mut self,
+        _state: &mut State,
+        _handle: &mut PointerInnerHandle<'_, State>,
+        _event: &GestureHoldEndEvent,
+    ) {
+    }
+
+    fn start_data(&self) -> &GrabStartData<State> {
+        &self.start
+    }
+
+    fn unset(&mut self, state: &mut State) {
+        state.end_color_pick();
+    }
+}

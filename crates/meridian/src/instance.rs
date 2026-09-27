@@ -101,13 +101,17 @@ impl Instance {
 
     /// Asks the compositor, and waits for the answer.
     pub fn request(&self, request: Request) -> Response {
-        let (answer, answered) = mpsc::channel();
-        if self.sender.send(Message::Request(request, answer)).is_err() {
-            return Response::error("the compositor has stopped");
-        }
-        answered
+        self.ask(request)
             .recv()
             .unwrap_or_else(|_| Response::error("the compositor has stopped"))
+    }
+
+    /// Asks the compositor, for the answer to come later; asked before
+    /// what is asked after it.
+    pub fn ask(&self, request: Request) -> mpsc::Receiver<Response> {
+        let (answer, answered) = mpsc::channel();
+        let _ = self.sender.send(Message::Request(request, answer));
+        answered
     }
 
     /// Hears of windows opening, closing, taking the focus and changing

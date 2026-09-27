@@ -21,6 +21,9 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
             &serde_json::from_value::<Vec<OutputInfo>>(outputs).ok()?,
         ));
     }
+    if let Some(Value::String(color)) = field("color") {
+        return Some(color);
+    }
     if let Some(layers) = field("layers") {
         return Some(layers_text(
             &serde_json::from_value::<Vec<LayerInfo>>(layers).ok()?,

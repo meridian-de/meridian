@@ -121,6 +121,7 @@ impl State {
             Request::WaitWindow { pattern, timeout } => {
                 return self.wait_window(pattern, timeout, reply);
             }
+            Request::PickColor => return self.pick_color(reply),
             Request::WaitIdle { timeout } => {
                 let now = Instant::now();
                 self.waits.idle.push((now, now + timeout, reply));

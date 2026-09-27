@@ -232,6 +232,8 @@ pub struct Shell {
     /// Where a game that locked the pointer wants it once it lets go, in
     /// the layout.
     pub pointer_hint: Option<(WlSurface, Point<f64, Logical>)>,
+    /// Who asked for the color clicked next, while it is being picked.
+    pub color_pick: Option<Reply>,
     next_window: u32,
 }
 
