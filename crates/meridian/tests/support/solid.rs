@@ -57,6 +57,9 @@ use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buff
 use wayland_protocols::wp::tearing_control::v1::client::{
     wp_tearing_control_manager_v1, wp_tearing_control_v1,
 };
+use wayland_protocols::wp::text_input::zv3::client::{
+    zwp_text_input_manager_v3, zwp_text_input_v3,
+};
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
@@ -128,6 +131,9 @@ pub struct Solid {
     pub relative: bool,
     /// Tells the test of touchpad gestures, over pointer-gestures.
     pub gestures: bool,
+    /// Has a text field in use while it has the keyboard, and tells the
+    /// test what an input method types into it.
+    pub text_field: bool,
     /// Asks to hold the pointer once it comes over its window.
     pub holding: Option<Holding>,
     /// Creates a layer surface instead of an xdg toplevel window.
@@ -245,6 +251,7 @@ impl Solid {
             pointer: false,
             relative: false,
             gestures: false,
+            text_field: false,
             holding: None,
             layered: None,
             tearing: false,
@@ -401,6 +408,11 @@ impl Solid {
         self.hearing_pointer()
     }
 
+    pub fn with_text_field(mut self) -> Self {
+        self.text_field = true;
+        self.with_input()
+    }
+
     pub fn hearing_gestures(mut self) -> Self {
         self.gestures = true;
         self.hearing_pointer()
@@ -527,6 +539,8 @@ struct Client {
     constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
     relative_pointers: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
     gestures: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
+    text_inputs: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+    typing: Option<String>,
     holds: bool,
     touch: Option<wl_touch::WlTouch>,
     xkb: Option<xkb::State>,
@@ -570,6 +584,8 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         constraints: globals.bind(&handle, 1..=1, ()).ok(),
         relative_pointers: globals.bind(&handle, 1..=1, ()).ok(),
         gestures: globals.bind(&handle, 1..=3, ()).ok(),
+        text_inputs: globals.bind(&handle, 1..=1, ()).ok(),
+        typing: None,
         holds: false,
         touch: None,
         xkb: None,
@@ -1353,6 +1369,13 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
         };
         if capabilities.contains(wl_seat::Capability::Keyboard) && client.keyboard.is_none() {
             client.keyboard = Some(seat.get_keyboard(handle, ()));
+            if client.options.text_field {
+                client
+                    .text_inputs
+                    .as_ref()
+                    .expect("zwp_text_input_manager_v3")
+                    .get_text_input(seat, handle, ());
+            }
         }
         if capabilities.contains(wl_seat::Capability::Pointer) && client.pointer.is_none() {
             let pointer = seat.get_pointer(handle, ());
@@ -1641,6 +1664,35 @@ impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Client {
     }
 }
 
+impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for Client {
+    fn event(
+        client: &mut Self,
+        text_input: &zwp_text_input_v3::ZwpTextInputV3,
+        event: zwp_text_input_v3::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_text_input_v3::Event::Enter { .. } => {
+                text_input.enable();
+                text_input.set_content_type(
+                    zwp_text_input_v3::ContentHint::None,
+                    zwp_text_input_v3::ContentPurpose::Normal,
+                );
+                text_input.commit();
+            }
+            zwp_text_input_v3::Event::CommitString { text } => client.typing = text,
+            zwp_text_input_v3::Event::Done { .. } => {
+                if let Some(text) = client.typing.take() {
+                    client.hear(Heard::Typed(text));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1, ()> for Client {
     fn event(
         client: &mut Self,
@@ -1688,6 +1740,7 @@ impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for Cl
 }
 
 ignore_events!(
+    zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
     zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
     zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,

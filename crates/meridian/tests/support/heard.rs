@@ -109,6 +109,8 @@ pub enum Heard {
     HoldingIdle(ZwpIdleInhibitorV1),
     /// What the pointer did over its windows, when it listens for that.
     Pointer(Pointing),
+    /// Text an input method typed into its text field, over text-input.
+    Typed(String),
     /// A touchpad gesture over its window, over pointer-gestures.
     Gesture(Gesturing),
     /// How the pointer moved, over relative-pointer.
