@@ -41,7 +41,9 @@ use smithay::{
         cursor_shape::CursorShapeManagerState,
         keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
+        pointer_constraints::PointerConstraintsState,
         presentation::Refresh,
+        relative_pointer::RelativePointerManagerState,
         security_context::{SecurityContext, SecurityContextState},
         selection::{
             data_device::DataDeviceState, ext_data_control::DataControlState,
@@ -224,6 +226,9 @@ pub struct Shell {
     pub places: Places,
     pub screen_time: ScreenTime,
     pub warmth: Warmth,
+    /// Where a game that locked the pointer wants it once it lets go, in
+    /// the layout.
+    pub pointer_hint: Option<(WlSurface, Point<f64, Logical>)>,
     next_window: u32,
 }
 
@@ -410,6 +415,8 @@ impl State {
         hdr::create_global(&dh);
         crate::color::management::create_global(&dh);
         CursorShapeManagerState::new::<Self>(&dh);
+        PointerConstraintsState::new::<Self>(&dh);
+        RelativePointerManagerState::new::<Self>(&dh);
         let backend = match config.backend {
             BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),
             BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),

@@ -426,10 +426,8 @@ impl State {
         let time = InputTime::now();
         match request {
             EisRequest::PointerMotion(motion) => {
-                self.pointer_moved_by(
-                    Point::from((f64::from(motion.dx), f64::from(motion.dy))),
-                    time,
-                );
+                let delta = Point::from((f64::from(motion.dx), f64::from(motion.dy)));
+                self.pointer_moved_by(delta, delta, time);
             }
             EisRequest::PointerMotionAbsolute(motion) => {
                 let at = (f64::from(motion.dx_absolute), f64::from(motion.dy_absolute));

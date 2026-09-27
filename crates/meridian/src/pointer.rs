@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use smithay::{
     backend::input::{ButtonState, InputTime},
     desktop::{PopupGrab, PopupUngrabStrategy},
-    input::pointer::{AxisFrame, ButtonEvent, Focus, GrabStartData, MotionEvent},
+    input::pointer::{
+        AxisFrame, ButtonEvent, Focus, GrabStartData, MotionEvent, RelativeMotionEvent,
+    },
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
@@ -17,6 +19,7 @@ use smithay::{
 
 use crate::{
     grabs::{Edges, Following, MoveGrab, ResizeGrab},
+    held_pointer::Hold,
     keyboard::SuperTap,
     render::SurfaceHit,
     shell::output_area,
@@ -76,7 +79,35 @@ impl State {
         self.repoint(time);
     }
 
-    pub(crate) fn pointer_moved_by(&mut self, delta: Point<f64, Logical>, time: InputTime) {
+    pub(crate) fn pointer_moved_by(
+        &mut self,
+        delta: Point<f64, Logical>,
+        unaccelerated: Point<f64, Logical>,
+        time: InputTime,
+    ) {
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        let under = self.surface_under(self.shell.pointer);
+        pointer.relative_motion(
+            self,
+            under.clone(),
+            &RelativeMotionEvent {
+                delta,
+                delta_unaccel: unaccelerated,
+                time,
+            },
+        );
+        let delta = match under
+            .as_ref()
+            .and_then(|hit| Some((hit, self.hold(&pointer, hit)?)))
+        {
+            Some((_, Hold::Locked)) => {
+                self.seat_used();
+                pointer.frame(self);
+                return;
+            }
+            Some((hit, Hold::Confined(region))) => self.confined(delta, hit, region.as_ref()),
+            None => delta,
+        };
         let bounds = self.layout_bounds().to_f64();
         let moved = self.shell.pointer + delta;
         let kept = Point::from((
@@ -154,6 +185,7 @@ impl State {
             },
         );
         pointer.frame(self);
+        self.take_hold();
     }
 
     pub(crate) fn pointer_button(&mut self, button: u32, state: ButtonState, time: InputTime) {
@@ -284,7 +316,7 @@ impl State {
             .is_some_and(|keyboard| keyboard.modifier_state().logo)
     }
 
-    fn surface_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
+    pub(crate) fn surface_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
         if self.locked() {
             return self.lock_surface_under(point);
         }

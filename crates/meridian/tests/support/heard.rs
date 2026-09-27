@@ -109,6 +109,13 @@ pub enum Heard {
     HoldingIdle(ZwpIdleInhibitorV1),
     /// What the pointer did over its windows, when it listens for that.
     Pointer(Pointing),
+    /// How the pointer moved, over relative-pointer.
+    Relative {
+        dx: f64,
+        dy: f64,
+    },
+    /// Whether its window holds the pointer, locked or confined.
+    Held(bool),
     Touch(Touching),
     /// What it last drew was shown, as presentation-time tells it, on an
     /// output showing a frame every `refresh` nanoseconds.

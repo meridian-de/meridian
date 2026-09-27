@@ -29,7 +29,7 @@ impl State {
                 self.key(event.key_code(), event.state(), event.time());
             }
             InputEvent::PointerMotion { event } => {
-                self.pointer_moved_by(event.delta(), event.time());
+                self.pointer_moved_by(event.delta(), event.delta_unaccel(), event.time());
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 let bounds = self.layout_bounds();

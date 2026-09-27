@@ -43,7 +43,13 @@ use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1,
 };
+use wayland_protocols::wp::pointer_constraints::zv1::client::{
+    zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
+};
 use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
+use wayland_protocols::wp::relative_pointer::zv1::client::{
+    zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
+};
 use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1;
 use wayland_protocols::wp::tearing_control::v1::client::{
     wp_tearing_control_manager_v1, wp_tearing_control_v1,
@@ -115,6 +121,10 @@ pub struct Solid {
     pub inhibit_idle: bool,
     /// Tells the test what the pointer does over it.
     pub pointer: bool,
+    /// Tells the test how the pointer moves, over relative-pointer.
+    pub relative: bool,
+    /// Asks to hold the pointer once it comes over its window.
+    pub holding: Option<Holding>,
     /// Creates a layer surface instead of an xdg toplevel window.
     pub layered: Option<Layered>,
     /// Asks to be shown as soon as it is drawn.
@@ -205,6 +215,13 @@ impl Default for Layered {
     }
 }
 
+/// How a window holds the pointer, over pointer-constraints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holding {
+    Locked,
+    Confined,
+}
+
 impl Solid {
     pub fn new(app_id: &str, color: u32) -> Self {
         Self {
@@ -221,6 +238,8 @@ impl Solid {
             inhibit_shortcuts: false,
             inhibit_idle: false,
             pointer: false,
+            relative: false,
+            holding: None,
             layered: None,
             tearing: false,
             icon_name: None,
@@ -371,6 +390,16 @@ impl Solid {
         self
     }
 
+    pub fn hearing_relative_motion(mut self) -> Self {
+        self.relative = true;
+        self.hearing_pointer()
+    }
+
+    pub fn holding_pointer(mut self, holding: Holding) -> Self {
+        self.holding = Some(holding);
+        self.hearing_relative_motion()
+    }
+
     pub fn inhibiting_idle(mut self) -> Self {
         self.input = true;
         self.inhibit_idle = true;
@@ -484,6 +513,9 @@ struct Client {
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
+    constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
+    relative_pointers: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
+    holds: bool,
     touch: Option<wl_touch::WlTouch>,
     xkb: Option<xkb::State>,
     heard: Option<Sender<Heard>>,
@@ -523,6 +555,9 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
             .then(|| globals.bind(&handle, 1..=9, ()).expect("wl_seat")),
         keyboard: None,
         pointer: None,
+        constraints: globals.bind(&handle, 1..=1, ()).ok(),
+        relative_pointers: globals.bind(&handle, 1..=1, ()).ok(),
+        holds: false,
         touch: None,
         xkb: None,
         heard,
@@ -1307,7 +1342,15 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
             client.keyboard = Some(seat.get_keyboard(handle, ()));
         }
         if capabilities.contains(wl_seat::Capability::Pointer) && client.pointer.is_none() {
-            client.pointer = Some(seat.get_pointer(handle, ()));
+            let pointer = seat.get_pointer(handle, ());
+            if client.options.relative {
+                client
+                    .relative_pointers
+                    .as_ref()
+                    .expect("zwp_relative_pointer_manager_v1")
+                    .get_relative_pointer(&pointer, handle, ());
+            }
+            client.pointer = Some(pointer);
         }
         if capabilities.contains(wl_seat::Capability::Touch) {
             if client.touch.is_none() {
@@ -1393,8 +1436,14 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
-        if let wl_pointer::Event::Enter { serial, .. } = event {
+        if let wl_pointer::Event::Enter {
+            serial,
+            ref surface,
+            ..
+        } = event
+        {
             client.set_cursor(pointer, serial, handle);
+            client.hold(pointer, surface, handle);
         }
         if client.options.pointer
             && let Some(pointing) = pointing(&event)
@@ -1498,7 +1547,85 @@ macro_rules! ignore_events {
     )*};
 }
 
+impl Client {
+    fn hold(
+        &mut self,
+        pointer: &wl_pointer::WlPointer,
+        surface: &wl_surface::WlSurface,
+        handle: &QueueHandle<Self>,
+    ) {
+        let Some(holding) = self.options.holding.filter(|_| !self.holds) else {
+            return;
+        };
+        self.holds = true;
+        let constraints = self
+            .constraints
+            .as_ref()
+            .expect("zwp_pointer_constraints_v1");
+        let lifetime = zwp_pointer_constraints_v1::Lifetime::Persistent;
+        match holding {
+            Holding::Locked => {
+                constraints.lock_pointer(surface, pointer, None, lifetime, handle, ());
+            }
+            Holding::Confined => {
+                constraints.confine_pointer(surface, pointer, None, lifetime, handle, ());
+            }
+        }
+    }
+}
+
+impl Dispatch<zwp_locked_pointer_v1::ZwpLockedPointerV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zwp_locked_pointer_v1::ZwpLockedPointerV1,
+        event: zwp_locked_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_locked_pointer_v1::Event::Locked => client.hear(Heard::Held(true)),
+            zwp_locked_pointer_v1::Event::Unlocked => client.hear(Heard::Held(false)),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_confined_pointer_v1::ZwpConfinedPointerV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zwp_confined_pointer_v1::ZwpConfinedPointerV1,
+        event: zwp_confined_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_confined_pointer_v1::Event::Confined => client.hear(Heard::Held(true)),
+            zwp_confined_pointer_v1::Event::Unconfined => client.hear(Heard::Held(false)),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zwp_relative_pointer_v1::ZwpRelativePointerV1,
+        event: zwp_relative_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_relative_pointer_v1::Event::RelativeMotion { dx, dy, .. } = event {
+            client.hear(Heard::Relative { dx, dy });
+        }
+    }
+}
+
 ignore_events!(
+    zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
+    zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
     wp_color_manager_v1::WpColorManagerV1,
     wp_color_management_surface_v1::WpColorManagementSurfaceV1,
     wp_image_description_creator_params_v1::WpImageDescriptionCreatorParamsV1,

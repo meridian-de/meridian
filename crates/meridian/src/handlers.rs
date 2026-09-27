@@ -162,8 +162,6 @@ impl SeatHandler for State {
     }
 }
 
-impl smithay::wayland::pointer_constraints::PointerConstraintsHandler for State {}
-
 impl SelectionHandler for State {
     type SelectionUserData = ();
 }
