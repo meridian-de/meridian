@@ -774,3 +774,59 @@ fn an_icon_hidden_stays_hidden_when_its_app_calls_it_another_way_next_time() {
     });
     assert!(panel.red_icon(bar).is_none());
 }
+
+const KEYBOARD_LAYOUT: (i32, i32) = (891, 16);
+const RUSSIAN: (i32, i32) = (875, 118);
+
+fn layout_name(panel: &Panel) -> Vec<(i32, i32)> {
+    let image = panel.screenshot();
+    (878..905)
+        .flat_map(|x| (8..25).map(move |y| (x, y)))
+        .filter(|&(x, y)| image.pixel(x, y)[0] > 0x80)
+        .collect()
+}
+
+fn with_two_layouts() -> Panel {
+    let panel = Panel::start_with(&[(
+        "org/gnome/desktop/input-sources",
+        "sources",
+        "[('xkb', 'us'), ('xkb', 'ru')]",
+    )]);
+    wait_until("the keyboard layout on the bar", || {
+        !layout_name(&panel).is_empty()
+    });
+    panel.session.compositor().settle();
+    panel
+}
+
+#[test]
+fn a_single_keyboard_layout_is_not_shown() {
+    let panel = Panel::start();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(layout_name(&panel).is_empty());
+}
+
+#[test]
+fn the_keyboard_layout_is_switched_from_its_menu() {
+    let panel = with_two_layouts();
+    let compositor = panel.session.compositor();
+    compositor.click(KEYBOARD_LAYOUT.0, KEYBOARD_LAYOUT.1);
+    wait_until("the layouts' menu", || {
+        panel.screenshot().pixel(RUSSIAN.0, RUSSIAN.1 - 20) == CARD
+    });
+    compositor.click(RUSSIAN.0, RUSSIAN.1);
+    wait_until("Russian in use", || {
+        compositor.keyboard_layouts(None).1 == 2
+    });
+}
+
+#[test]
+fn the_keyboard_layout_follows_a_switch_made_elsewhere() {
+    let panel = with_two_layouts();
+    let english = layout_name(&panel);
+    panel.session.compositor().keyboard_layouts(Some(2));
+    wait_until("the bar to show the other layout", || {
+        let now = layout_name(&panel);
+        !now.is_empty() && now != english
+    });
+}

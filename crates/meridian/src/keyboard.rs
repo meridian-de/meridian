@@ -89,6 +89,8 @@ impl State {
             Some(Taken::Release) | None => {}
         }
         self.switcher_modifiers(&keyboard.modifier_state());
+        // A key can switch layouts by the keymap's own options too.
+        self.tell_keyboard_layout();
         if self.super_tap == SuperTap::Tapped {
             self.super_tap = SuperTap::Up;
             self.toggle_overview();

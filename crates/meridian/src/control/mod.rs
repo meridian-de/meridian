@@ -205,6 +205,10 @@ pub enum Event {
         change: WindowChange,
         window: WindowInfo,
     },
+    /// The keyboard's layouts, or the one in use, changed; the active one
+    /// is counted from 1.
+    #[serde(rename = "keyboard-layout")]
+    KeyboardLayout { layouts: Vec<String>, active: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

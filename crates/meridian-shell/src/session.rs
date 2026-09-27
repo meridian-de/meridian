@@ -1,7 +1,8 @@
 //! What the session is asked of: logind to lock, suspend, restart or power
 //! off, and meridian, over its control socket, to open the overview, end the
-//! session, or say which displays there are and take pictures of them. All
-//! of it away from the shell's main loop.
+//! session, or say which displays there are and take pictures of them; and
+//! what meridian tells of itself. All of it away from the shell's main
+//! loop.
 
 use std::{
     io::{BufRead, BufReader, Write},
@@ -62,6 +63,55 @@ pub async fn ask_meridian(words: &[&str]) -> Result<String, String> {
     .await
     .map_err(|_| "the question was lost".to_owned())?
     .map_err(|error| format!("meridian did not answer: {error}"))
+}
+
+/// Hears what meridian tells those who subscribe, a JSON value a line,
+/// until it goes or the task is aborted.
+pub fn follow_meridian(heard: impl Fn(&serde_json::Value) + 'static) -> glib::JoinHandle<()> {
+    glib::spawn_future_local(async move {
+        let Some(socket) = std::env::var_os("MERIDIAN_SOCKET") else {
+            glib::g_warning!(
+                crate::LOG_DOMAIN,
+                "MERIDIAN_SOCKET is not set, so nothing meridian tells is heard"
+            );
+            return;
+        };
+        let subscribed = gio::spawn_blocking(move || {
+            let mut stream = UnixStream::connect(&socket)?;
+            stream.write_all(b"subscribe\n")?;
+            let mut reader = BufReader::new(stream);
+            let mut answer = String::new();
+            reader.read_line(&mut answer)?;
+            Ok::<_, std::io::Error>(reader)
+        })
+        .await;
+        let mut reader = match subscribed {
+            Ok(Ok(reader)) => reader,
+            Ok(Err(error)) => {
+                glib::g_warning!(crate::LOG_DOMAIN, "cannot hear meridian: {error}");
+                return;
+            }
+            Err(_) => return,
+        };
+        loop {
+            let read = gio::spawn_blocking(move || {
+                let mut line = String::new();
+                let read = reader.read_line(&mut line);
+                (reader, read.map(|length| (length, line)))
+            })
+            .await;
+            let Ok((back, Ok((length, line)))) = read else {
+                return;
+            };
+            if length == 0 {
+                return;
+            }
+            reader = back;
+            if let Ok(value) = serde_json::from_str(&line) {
+                heard(&value);
+            }
+        }
+    })
 }
 
 async fn logind(method: &str) -> Result<(), glib::Error> {

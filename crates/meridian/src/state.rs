@@ -146,6 +146,9 @@ pub struct State {
     pub settings: Option<Watcher>,
     pub waits: Waits,
     pub subscribers: Vec<Subscriber>,
+    /// The keyboard's layouts and the one in use, as subscribers were last
+    /// told.
+    pub told_layout: Option<(Vec<String>, usize)>,
     /// The layer surface last pressed on, which has the keyboard while it
     /// takes it and no window is focused since.
     pub layer_focus: Option<LayerSurface>,
@@ -517,6 +520,7 @@ impl State {
             settings: None,
             waits: Waits::default(),
             subscribers: Vec::new(),
+            told_layout: None,
             layer_focus: None,
             touches: HashMap::new(),
             touchscreens: 0,
@@ -612,6 +616,7 @@ impl State {
         let input = self.shell.desktop.input.clone();
         if previous.input.layout != input.layout || previous.input.repeat != input.repeat {
             self.configure_keyboard(&input.layout, input.repeat.rate, input.repeat.delay_ms);
+            self.tell_keyboard_layout();
         }
         if previous.input.mouse != input.mouse || previous.input.touchpad != input.touchpad {
             self.backend.configure_devices(&input);

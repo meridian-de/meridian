@@ -395,7 +395,7 @@ impl State {
 
     fn keyboard_layouts_request(&mut self, switch: Option<LayoutSwitch>) -> Response {
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-        keyboard.with_xkb_state(self, |mut context| {
+        let response = keyboard.with_xkb_state(self, |mut context| {
             let count = context.xkb().lock().unwrap().layouts().count();
             match switch {
                 None => {}
@@ -416,7 +416,29 @@ impl State {
                     .collect(),
                 active: xkb.active_layout().0 as usize + 1,
             }
-        })
+        });
+        self.tell_keyboard_layout();
+        response
+    }
+
+    pub(crate) fn tell_keyboard_layout(&mut self) {
+        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+        let now = keyboard.with_xkb_state(self, |context| {
+            let xkb = context.xkb().lock().unwrap();
+            let layouts: Vec<String> = xkb
+                .layouts()
+                .map(|layout| xkb.layout_name(layout).to_owned())
+                .collect();
+            (layouts, xkb.active_layout().0 as usize + 1)
+        });
+        if self.told_layout.as_ref() == Some(&now) {
+            return;
+        }
+        self.told_layout = Some(now.clone());
+        let (layouts, active) = now;
+        let event = Event::KeyboardLayout { layouts, active };
+        self.subscribers
+            .retain_mut(|subscriber| subscriber.tell(&event));
     }
 
     fn outputs_info(&self) -> Vec<OutputInfo> {

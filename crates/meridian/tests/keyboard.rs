@@ -3,7 +3,7 @@ mod support;
 use std::path::Path;
 
 use meridian::{
-    control::{KeyAction, LayoutSwitch, Request, Response, WindowInfo},
+    control::{Event, KeyAction, LayoutSwitch, Request, Response, WindowInfo},
     settings::{Action, KeyRepeat, KeyboardLayout, Shortcut, TileGaps, parse_accelerator},
 };
 
@@ -438,6 +438,21 @@ fn repeat_follows_the_settings() {
                 delay: 300,
             }
     });
+}
+
+#[test]
+fn subscribers_hear_the_layout_in_use_change() {
+    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "de")]);
+    let events = session.subscribe();
+    session.request(Request::KeyboardLayouts(Some(LayoutSwitch::Next)));
+    let heard = events
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the layout told");
+    let Event::KeyboardLayout { layouts, active } = heard else {
+        panic!("not the layout: {heard:?}");
+    };
+    assert_eq!((layouts.len(), active), (2, 2));
+    drop(client);
 }
 
 #[test]

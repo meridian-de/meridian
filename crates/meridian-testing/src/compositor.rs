@@ -3,8 +3,8 @@ use std::{os::unix::net::UnixStream, time::Duration};
 use meridian::{
     Config, Instance, WindowId,
     control::{
-        Image, KeyAction, LayerInfo, OutputInfo, PointerAction, Request, Response, Shot, Switch,
-        WindowInfo,
+        Image, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, PointerAction, Request, Response,
+        Shot, Switch, WindowInfo,
     },
 };
 
@@ -23,6 +23,15 @@ impl Compositor {
     pub fn start(config: Config) -> Self {
         Self {
             instance: Instance::start(config).expect("meridian starts"),
+        }
+    }
+
+    /// The keyboard's layouts, and the number of the one in use, from 1;
+    /// switched first to the one numbered `switch`, when given.
+    pub fn keyboard_layouts(&self, switch: Option<usize>) -> (Vec<String>, usize) {
+        match self.request(Request::KeyboardLayouts(switch.map(LayoutSwitch::Number))) {
+            Response::KeyboardLayouts { names, active } => (names, active),
+            other => panic!("not the keyboard layouts: {other:?}"),
         }
     }
 
