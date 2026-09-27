@@ -117,10 +117,11 @@ struct Services {
     profiles: Option<gio::DBusProxy>,
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default)]
 struct KeyStep {
     level: f64,
     at: i64,
+    known: Vec<f64>,
 }
 
 pub struct ControlCenter {
@@ -168,8 +169,8 @@ pub struct ControlCenter {
     /// Set while a slider is moved to follow what it sets, so that it does
     /// not set it again.
     following: Cell<bool>,
-    key_volume: Cell<KeyStep>,
-    key_brightness: Cell<KeyStep>,
+    key_volume: RefCell<KeyStep>,
+    key_brightness: RefCell<KeyStep>,
     animation: RefCell<Option<adw::TimedAnimation>>,
     page_shift: RefCell<Option<adw::TimedAnimation>>,
     after_close: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -272,8 +273,8 @@ impl ControlCenter {
             display_settings: motion::settings_if_installed("org.meridian.displays"),
             inhibitor: RefCell::default(),
             following: Cell::new(false),
-            key_volume: Cell::default(),
-            key_brightness: Cell::default(),
+            key_volume: RefCell::default(),
+            key_brightness: RefCell::default(),
             animation: RefCell::default(),
             page_shift: RefCell::default(),
             after_close: RefCell::default(),
@@ -1226,14 +1227,23 @@ impl ControlCenter {
         })
     }
 
-    fn stepped(last: &Cell<KeyStep>, now: i64, current: f64, step: f64, most: f64) -> f64 {
-        let from = if now - last.get().at < KEY_HOLD_USEC {
-            last.get().level
+    fn stepped(last: &RefCell<KeyStep>, now: i64, current: f64, step: f64, most: f64) -> f64 {
+        let mut last = last.borrow_mut();
+        let catching_up = now - last.at < KEY_HOLD_USEC
+            && last
+                .known
+                .iter()
+                .any(|known| (known - current).abs() < 1e-3);
+        let from = if catching_up {
+            last.level
         } else {
+            last.known = vec![current];
             current
         };
         let level = (from + step).clamp(0.0, most.max(from));
-        last.set(KeyStep { level, at: now });
+        last.level = level;
+        last.at = now;
+        last.known.push(level);
         level
     }
 
@@ -1305,13 +1315,13 @@ impl Drop for ControlCenter {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::RefCell;
 
     use super::{ControlCenter, KeyStep};
 
     #[test]
     fn a_held_key_steps_on_from_what_it_set() {
-        let last = Cell::new(KeyStep::default());
+        let last = RefCell::new(KeyStep::default());
         assert!((ControlCenter::stepped(&last, 10_000_000, 0.5, 0.05, 1.0) - 0.55).abs() < 1e-9);
         // The service has not caught up yet.
         assert!((ControlCenter::stepped(&last, 10_100_000, 0.5, 0.05, 1.0) - 0.6).abs() < 1e-9);
@@ -1320,10 +1330,19 @@ mod tests {
     }
 
     #[test]
+    fn a_key_steps_on_from_a_level_set_elsewhere_meanwhile() {
+        let last = RefCell::new(KeyStep::default());
+        assert!((ControlCenter::stepped(&last, 10_000_000, 0.1, -0.05, 1.0) - 0.05).abs() < 1e-9);
+        // Caught up with the key, then turned up with the slider, all
+        // within the moment a held key would take.
+        assert!((ControlCenter::stepped(&last, 10_100_000, 0.8, -0.05, 1.0) - 0.75).abs() < 1e-9);
+    }
+
+    #[test]
     fn keys_go_no_louder_than_normal_unless_it_already_is() {
-        let last = Cell::new(KeyStep::default());
+        let last = RefCell::new(KeyStep::default());
         assert!((ControlCenter::stepped(&last, 10_000_000, 0.98, 0.05, 1.0) - 1.0).abs() < 1e-9);
-        let last = Cell::new(KeyStep::default());
+        let last = RefCell::new(KeyStep::default());
         assert!((ControlCenter::stepped(&last, 10_000_000, 1.2, 0.05, 1.0) - 1.2).abs() < 1e-9);
         assert!((ControlCenter::stepped(&last, 30_000_000, 0.02, -0.05, 1.0)).abs() < 1e-9);
     }
