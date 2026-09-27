@@ -133,6 +133,16 @@ pub fn builder(name: &str) -> gtk::Builder {
     gtk::Builder::from_resource(&format!("/org/meridian/Settings/{name}.ui"))
 }
 
+/// A flat icon button at the end of a row.
+pub fn row_button(icon: &str, tooltip: &str) -> gtk::Button {
+    gtk::Button::builder()
+        .icon_name(icon)
+        .tooltip_text(tooltip)
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build()
+}
+
 /// The object `id` of `builder`, of the type it is known to be.
 pub fn object<T: IsA<glib::Object>>(builder: &gtk::Builder, id: &str) -> T {
     builder

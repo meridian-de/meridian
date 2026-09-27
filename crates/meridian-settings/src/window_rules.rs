@@ -1,0 +1,386 @@
+//! Window rules: where and how the windows of an app open, which meridian
+//! follows from `window-rules` as each window opens.
+
+use std::{cell::RefCell, rc::Rc};
+
+use adw::prelude::*;
+use glib::{Variant, VariantDict};
+
+use crate::rows::{builder, installed_settings, object, row_button, write};
+
+const RULES: &str = "window-rules";
+
+#[derive(Debug, Clone, PartialEq)]
+struct Rule {
+    app_id: String,
+    title: String,
+    workspace: u32,
+    size: Option<(i32, i32)>,
+    position: Option<(i32, i32)>,
+    maximized: bool,
+    above: bool,
+    sticky: bool,
+    opacity: u32,
+}
+
+impl Default for Rule {
+    fn default() -> Self {
+        Self {
+            app_id: String::new(),
+            title: String::new(),
+            workspace: 0,
+            size: None,
+            position: None,
+            maximized: false,
+            above: false,
+            sticky: false,
+            opacity: 100,
+        }
+    }
+}
+
+impl Rule {
+    fn from_variant(rule: &Variant) -> Self {
+        let dict = VariantDict::new(Some(rule));
+        let text = |key: &str| {
+            dict.lookup::<String>(key)
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        };
+        let int = |key: &str| dict.lookup::<i32>(key).ok().flatten();
+        let flag = |key: &str| dict.lookup::<bool>(key).ok().flatten().unwrap_or(false);
+        let pair = |first: &str, second: &str| Some((int(first)?, int(second)?));
+        let opacity = dict.lookup::<f64>("opacity").ok().flatten().unwrap_or(1.0);
+        Self {
+            app_id: text("app-id"),
+            title: text("title"),
+            workspace: dict.lookup::<u32>("workspace").ok().flatten().unwrap_or(0),
+            size: pair("width", "height"),
+            position: pair("x", "y"),
+            maximized: flag("maximized"),
+            above: flag("above"),
+            sticky: flag("sticky"),
+            opacity: (opacity * 100.0).round().clamp(0.0, 100.0) as u32,
+        }
+    }
+
+    fn to_variant(&self) -> Variant {
+        let dict = VariantDict::new(None);
+        for (key, text) in [("app-id", &self.app_id), ("title", &self.title)] {
+            if !text.is_empty() {
+                dict.insert(key, text.as_str());
+            }
+        }
+        if self.workspace > 0 {
+            dict.insert("workspace", self.workspace);
+        }
+        for (keys, pair) in [
+            (("width", "height"), self.size),
+            (("x", "y"), self.position),
+        ] {
+            if let Some((first, second)) = pair {
+                dict.insert(keys.0, first);
+                dict.insert(keys.1, second);
+            }
+        }
+        for (key, on) in [
+            ("maximized", self.maximized),
+            ("above", self.above),
+            ("sticky", self.sticky),
+        ] {
+            if on {
+                dict.insert(key, true);
+            }
+        }
+        if self.opacity < 100 {
+            dict.insert("opacity", f64::from(self.opacity) / 100.0);
+        }
+        dict.end()
+    }
+
+    fn title(&self) -> &str {
+        if self.app_id.is_empty() {
+            "Any App"
+        } else {
+            &self.app_id
+        }
+    }
+
+    fn describe(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.title.is_empty() {
+            parts.push(format!("Titled “{}”", self.title));
+        }
+        if self.workspace > 0 {
+            parts.push(format!("Workspace {}", self.workspace));
+        }
+        if let Some((width, height)) = self.size {
+            parts.push(format!("{width}×{height}"));
+        }
+        if let Some((x, y)) = self.position {
+            parts.push(format!("At {x}, {y}"));
+        }
+        for (on, what) in [
+            (self.maximized, "Maximized"),
+            (self.above, "Always on Top"),
+            (self.sticky, "On Every Workspace"),
+        ] {
+            if on {
+                parts.push(what.to_owned());
+            }
+        }
+        if self.opacity < 100 {
+            parts.push(format!("{}% Opaque", self.opacity));
+        }
+        parts.join(" · ")
+    }
+}
+
+struct Rules {
+    settings: gio::Settings,
+    page: adw::PreferencesPage,
+    group: adw::PreferencesGroup,
+    rows: RefCell<Vec<adw::ActionRow>>,
+}
+
+pub fn page() -> gtk::Widget {
+    let builder = builder("window-rules");
+    let page: adw::PreferencesPage = object(&builder, "page");
+    let group: adw::PreferencesGroup = object(&builder, "rules");
+    let Some(settings) = installed_settings("org.meridian.behaviour") else {
+        group.set_visible(false);
+        return page.upcast();
+    };
+    let rules = Rc::new(Rules {
+        settings,
+        page: page.clone(),
+        group,
+        rows: RefCell::default(),
+    });
+    rules.show();
+    let weak = Rc::downgrade(&rules);
+    rules.settings.connect_changed(Some(RULES), move |_, _| {
+        if let Some(rules) = weak.upgrade() {
+            rules.show();
+        }
+    });
+    // The button keeps the rest for as long as the page is shown.
+    object::<gtk::Button>(&builder, "add").connect_clicked(move |_| rules.edit(None));
+    page.upcast()
+}
+
+impl Rules {
+    fn rules(&self) -> Vec<Rule> {
+        self.settings
+            .value(RULES)
+            .iter()
+            .map(|rule| Rule::from_variant(&rule))
+            .collect()
+    }
+
+    fn set_rules(&self, rules: &[Rule]) {
+        let rules = Variant::array_from_iter_with_type(
+            glib::VariantTy::VARDICT,
+            rules.iter().map(Rule::to_variant),
+        );
+        write(&self.settings, RULES, &rules);
+    }
+
+    fn show(self: &Rc<Self>) {
+        for row in self.rows.take() {
+            self.group.remove(&row);
+        }
+        let mut rows = Vec::new();
+        for (index, rule) in self.rules().into_iter().enumerate() {
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(rule.title())
+                .subtitle(rule.describe())
+                .activatable(true)
+                .build();
+            let remove = row_button("user-trash-symbolic", "Remove");
+            row.add_suffix(&remove);
+            let weak = Rc::downgrade(self);
+            row.connect_activated(move |_| {
+                if let Some(rules) = weak.upgrade() {
+                    rules.edit(Some(index));
+                }
+            });
+            let weak = Rc::downgrade(self);
+            remove.connect_clicked(move |_| {
+                if let Some(rules) = weak.upgrade() {
+                    let mut kept = rules.rules();
+                    if index < kept.len() {
+                        kept.remove(index);
+                        rules.set_rules(&kept);
+                    }
+                }
+            });
+            self.group.add(&row);
+            rows.push(row);
+        }
+        self.rows.replace(rows);
+    }
+
+    fn edit(self: &Rc<Self>, index: Option<usize>) {
+        let form = Form::new();
+        let rules = self.rules();
+        let editing = index.filter(|&index| index < rules.len());
+        if let Some(rule) = editing.and_then(|index| rules.get(index)) {
+            form.dialog.set_title("Edit Rule");
+            form.save.set_label("Save");
+            form.fill(rule);
+        }
+        let owner = form.dialog.downgrade();
+        form.cancel.connect_clicked(move |_| {
+            if let Some(dialog) = owner.upgrade() {
+                dialog.close();
+            }
+        });
+        let (weak, form) = (Rc::downgrade(self), Rc::new(form));
+        let filled = Rc::clone(&form);
+        form.save.connect_clicked(move |_| {
+            let Some(page) = weak.upgrade() else {
+                return;
+            };
+            let mut rules = page.rules();
+            let rule = filled.rule();
+            match editing.and_then(|index| rules.get_mut(index)) {
+                Some(kept) => *kept = rule,
+                None => rules.push(rule),
+            }
+            page.set_rules(&rules);
+            filled.dialog.close();
+        });
+        form.dialog.present(Some(&self.page));
+    }
+}
+
+struct Form {
+    dialog: adw::Dialog,
+    cancel: gtk::Button,
+    save: gtk::Button,
+    app_id: adw::EntryRow,
+    title: adw::EntryRow,
+    workspace: adw::SpinRow,
+    size: adw::ExpanderRow,
+    width: adw::SpinRow,
+    height: adw::SpinRow,
+    position: adw::ExpanderRow,
+    x: adw::SpinRow,
+    y: adw::SpinRow,
+    maximized: adw::SwitchRow,
+    above: adw::SwitchRow,
+    sticky: adw::SwitchRow,
+    opacity: adw::SpinRow,
+}
+
+impl Form {
+    fn new() -> Self {
+        let builder = builder("window-rule");
+        let form = Self {
+            dialog: object(&builder, "dialog"),
+            cancel: object(&builder, "cancel"),
+            save: object(&builder, "save"),
+            app_id: object(&builder, "app_id"),
+            title: object(&builder, "title"),
+            workspace: object(&builder, "workspace"),
+            size: object(&builder, "size"),
+            width: object(&builder, "width"),
+            height: object(&builder, "height"),
+            position: object(&builder, "position"),
+            x: object(&builder, "x"),
+            y: object(&builder, "y"),
+            maximized: object(&builder, "maximized"),
+            above: object(&builder, "above"),
+            sticky: object(&builder, "sticky"),
+            opacity: object(&builder, "opacity"),
+        };
+        // A rule for every window of every app is none the user means.
+        for entry in [&form.app_id, &form.title] {
+            let (save, app_id, title) = (
+                form.save.downgrade(),
+                form.app_id.downgrade(),
+                form.title.downgrade(),
+            );
+            entry.connect_changed(move |_| {
+                if let (Some(save), Some(app_id), Some(title)) =
+                    (save.upgrade(), app_id.upgrade(), title.upgrade())
+                {
+                    save.set_sensitive(
+                        !app_id.text().trim().is_empty() || !title.text().trim().is_empty(),
+                    );
+                }
+            });
+        }
+        form
+    }
+
+    fn fill(&self, rule: &Rule) {
+        self.app_id.set_text(&rule.app_id);
+        self.title.set_text(&rule.title);
+        self.workspace.set_value(f64::from(rule.workspace));
+        if let Some((width, height)) = rule.size {
+            self.size.set_enable_expansion(true);
+            self.width.set_value(f64::from(width));
+            self.height.set_value(f64::from(height));
+        }
+        if let Some((x, y)) = rule.position {
+            self.position.set_enable_expansion(true);
+            self.x.set_value(f64::from(x));
+            self.y.set_value(f64::from(y));
+        }
+        self.maximized.set_active(rule.maximized);
+        self.above.set_active(rule.above);
+        self.sticky.set_active(rule.sticky);
+        self.opacity.set_value(f64::from(rule.opacity));
+    }
+
+    fn rule(&self) -> Rule {
+        let pair = |shown: &adw::ExpanderRow, first: &adw::SpinRow, second: &adw::SpinRow| {
+            shown
+                .enables_expansion()
+                .then(|| (first.value() as i32, second.value() as i32))
+        };
+        Rule {
+            app_id: self.app_id.text().trim().to_owned(),
+            title: self.title.text().trim().to_owned(),
+            workspace: self.workspace.value() as u32,
+            size: pair(&self.size, &self.width, &self.height),
+            position: pair(&self.position, &self.x, &self.y),
+            maximized: self.maximized.is_active(),
+            above: self.above.is_active(),
+            sticky: self.sticky.is_active(),
+            opacity: self.opacity.value() as u32,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_keeps_only_what_it_sets() {
+        let rule = Rule {
+            app_id: "org.example.Chat".to_owned(),
+            workspace: 2,
+            size: Some((800, 600)),
+            above: true,
+            opacity: 80,
+            ..Rule::default()
+        };
+        let stored = rule.to_variant();
+        let dict = VariantDict::new(Some(&stored));
+        for key in ["title", "x", "y", "maximized", "sticky"] {
+            assert!(!dict.contains(key), "{key} kept");
+        }
+        assert_eq!(Rule::from_variant(&stored), rule);
+        assert_eq!(
+            rule.describe(),
+            "Workspace 2 · 800×600 · Always on Top · 80% Opaque"
+        );
+        assert_eq!(Rule::default().title(), "Any App");
+    }
+}

@@ -15,6 +15,7 @@ mod sound;
 mod themes;
 mod topbar;
 mod window;
+mod window_rules;
 
 use adw::prelude::*;
 

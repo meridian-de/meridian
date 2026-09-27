@@ -8,7 +8,7 @@ use std::{
 use adw::prelude::*;
 use gtk::gdk;
 
-use crate::rows::{builder, installed_settings, object, write};
+use crate::rows::{builder, installed_settings, object, row_button, write};
 
 struct Action {
     key: &'static str,
@@ -757,15 +757,6 @@ fn shortcut_label(accelerators: &str) -> adw::ShortcutLabel {
     label.set_disabled_text("Disabled");
     label.set_valign(gtk::Align::Center);
     label
-}
-
-fn row_button(icon: &str, tooltip: &str) -> gtk::Button {
-    gtk::Button::builder()
-        .icon_name(icon)
-        .tooltip_text(tooltip)
-        .valign(gtk::Align::Center)
-        .css_classes(["flat"])
-        .build()
 }
 
 fn toplevel_of(widget: &impl IsA<gtk::Widget>) -> Option<gdk::Toplevel> {

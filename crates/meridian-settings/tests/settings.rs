@@ -21,6 +21,7 @@ enum Page {
     Mouse,
     Multitasking,
     Behaviour,
+    WindowRules,
     ScreenLock,
 }
 
@@ -1014,6 +1015,73 @@ mod behaviour {
         settings.session.compositor().settle();
         settings.click(RESET_FOLDER.0, RESET_FOLDER.1);
         settings.wait_value(BEHAVIOUR, "screenshot-folder", "''");
+    }
+}
+
+mod window_rules {
+    use super::*;
+
+    const ADD: (i32, i32) = (859, 91);
+    const FIRST_RULE: (i32, i32) = (500, 153);
+    const REMOVE_FIRST: (i32, i32) = (845, 153);
+    // In the rule's dialog.
+    const SAVE: (i32, i32) = (673, 42);
+    const NEXT_WORKSPACE: (i32, i32) = (663, 321);
+    const ABOVE: (i32, i32) = (658, 603);
+
+    fn with_a_rule() -> Settings {
+        let settings = Settings::start(Session::builder().size(1600, 900).setting(
+            "org/meridian/behaviour",
+            "window-rules",
+            "[{'app-id': <'org.example.Chat'>, 'workspace': <uint32 2>}]",
+        ));
+        settings.open(Page::WindowRules);
+        settings
+    }
+
+    #[track_caller]
+    fn wait_rules(settings: &Settings, what: &str, shows: impl Fn(&str) -> bool) {
+        wait_until(what, || {
+            shows(&settings.get("org.meridian.behaviour", "window-rules"))
+        });
+    }
+
+    #[test]
+    fn adding_a_rule() {
+        let settings = with_a_rule();
+        settings.click_to_open(ADD.0, ADD.1);
+        settings.session.compositor().type_text("org.example.Notes");
+        settings.click(NEXT_WORKSPACE.0, NEXT_WORKSPACE.1);
+        settings.click(NEXT_WORKSPACE.0, NEXT_WORKSPACE.1);
+        settings.click(NEXT_WORKSPACE.0, NEXT_WORKSPACE.1);
+        settings.click(ABOVE.0, ABOVE.1);
+        settings.click(SAVE.0, SAVE.1);
+        wait_rules(&settings, "the rule added after the first", |rules| {
+            let added = rules.find("'org.example.Notes'");
+            added > rules.find("'org.example.Chat'")
+                && rules.contains("'workspace': <uint32 3>")
+                && rules.contains("'above': <true>")
+        });
+    }
+
+    #[test]
+    fn editing_a_rule() {
+        let settings = with_a_rule();
+        settings.click_to_open(FIRST_RULE.0, FIRST_RULE.1);
+        settings.click(ABOVE.0, ABOVE.1);
+        settings.click(SAVE.0, SAVE.1);
+        wait_rules(&settings, "the rule kept above too", |rules| {
+            rules.contains("'workspace': <uint32 2>")
+                && rules.contains("'above': <true>")
+                && rules.matches("'app-id'").count() == 1
+        });
+    }
+
+    #[test]
+    fn removing_a_rule() {
+        let settings = with_a_rule();
+        settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);
+        settings.wait_value("org.meridian.behaviour", "window-rules", "@aa{sv} []");
     }
 }
 

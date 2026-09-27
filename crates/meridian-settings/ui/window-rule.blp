@@ -1,0 +1,143 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.Dialog dialog {
+  title: "Add Rule";
+  focus-widget: app_id;
+  content-width: 460;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Button cancel {
+        label: "Cancel";
+      }
+
+      [end]
+      Button save {
+        label: "Add";
+        sensitive: false;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+
+    content: Adw.PreferencesPage {
+      Adw.PreferencesGroup {
+        description: "Windows matching both; leave one empty to match any";
+
+        Adw.EntryRow app_id {
+          title: "App ID";
+        }
+
+        Adw.EntryRow title {
+          title: "Title Contains";
+        }
+      }
+
+      Adw.PreferencesGroup {
+        title: "Opens";
+
+        Adw.SpinRow workspace {
+          title: "On Workspace";
+          subtitle: "0 for the one shown";
+
+          adjustment: Adjustment {
+            lower: 0;
+            upper: 36;
+            step-increment: 1;
+          };
+        }
+
+        Adw.ExpanderRow size {
+          title: "Size";
+          show-enable-switch: true;
+          enable-expansion: false;
+
+          Adw.SpinRow width {
+            title: "Width";
+
+            adjustment: Adjustment {
+              lower: 1;
+              upper: 16384;
+              value: 800;
+              step-increment: 10;
+            };
+          }
+
+          Adw.SpinRow height {
+            title: "Height";
+
+            adjustment: Adjustment {
+              lower: 1;
+              upper: 16384;
+              value: 600;
+              step-increment: 10;
+            };
+          }
+        }
+
+        Adw.ExpanderRow position {
+          title: "Position";
+          subtitle: "From the top left of the display";
+          show-enable-switch: true;
+          enable-expansion: false;
+
+          Adw.SpinRow x {
+            title: "Across";
+
+            adjustment: Adjustment {
+              lower: 0;
+              upper: 16384;
+              step-increment: 10;
+            };
+          }
+
+          Adw.SpinRow y {
+            title: "Down";
+
+            adjustment: Adjustment {
+              lower: 0;
+              upper: 16384;
+              step-increment: 10;
+            };
+          }
+        }
+      }
+
+      Adw.PreferencesGroup {
+        title: "Kept";
+
+        Adw.SwitchRow maximized {
+          title: "Maximized";
+        }
+
+        Adw.SwitchRow above {
+          title: "Always on Top";
+        }
+
+        Adw.SwitchRow sticky {
+          title: "On Every Workspace";
+        }
+
+        Adw.SpinRow opacity {
+          title: "Opacity";
+          subtitle: "Percent";
+
+          adjustment: Adjustment {
+            lower: 10;
+            upper: 100;
+            value: 100;
+            step-increment: 5;
+          };
+        }
+      }
+    };
+  };
+}
