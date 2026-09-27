@@ -134,6 +134,7 @@ impl State {
         }
         let window = self.shell.windows.remove(index);
         self.overview_forget(id);
+        self.switcher_forget(id);
         self.shell.focus_order.retain(|&id| id != window.id);
         if was_focused {
             self.focus(self.front());
@@ -247,6 +248,7 @@ impl State {
             window.activated = false;
         }
         self.overview_forget(id);
+        self.switcher_forget(id);
         self.shell.focus_order.retain(|&other| other != id);
         if was_focused {
             self.focus(self.front());

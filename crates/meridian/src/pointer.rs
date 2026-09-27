@@ -62,7 +62,9 @@ impl State {
     pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
         self.seat_used();
         self.shell.pointer = location;
-        if self.overview_active() {
+        if self.switcher_shown() {
+            self.switcher_hover(location);
+        } else if self.overview_active() {
             self.overview_hover(location);
         }
         self.repoint(time);
@@ -154,6 +156,10 @@ impl State {
             self.super_tap = SuperTap::Up;
             self.close_menus_elsewhere(time);
         }
+        if self.switcher_shown() {
+            self.switcher_button(state == ButtonState::Pressed);
+            return;
+        }
         if self.overview_active() {
             self.overview_button(state == ButtonState::Pressed);
             return;
@@ -228,7 +234,7 @@ impl State {
 
     pub(crate) fn pointer_scrolled(&mut self, frame: AxisFrame) {
         self.seat_used();
-        if self.overview_active() {
+        if self.overview_active() || self.switcher_shown() {
             return;
         }
         if self.super_held() && !self.locked() {
@@ -275,6 +281,9 @@ impl State {
     fn surface_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
         if self.locked() {
             return self.lock_surface_under(point);
+        }
+        if self.switcher_shown() {
+            return None;
         }
         if let Some((_, hit)) = self.layer_above(point) {
             return Some(hit);

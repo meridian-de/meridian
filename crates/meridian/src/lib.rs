@@ -31,6 +31,7 @@ mod session;
 pub mod settings;
 mod shell;
 mod state;
+mod switcher;
 mod tearing;
 mod tiling;
 mod titlebar;

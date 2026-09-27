@@ -13,6 +13,7 @@ use std::{sync::Arc, time::Instant};
 use anyhow::Context;
 use smithay::{
     backend::renderer::{
+        Renderer,
         element::{
             AsRenderElements, Element, Id, Kind,
             memory::MemoryRenderBufferRenderElement,
@@ -28,7 +29,7 @@ use smithay::{
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::{Logical, Physical, Point, Rectangle, Scale, Size},
+    utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{
         compositor::{TraversalAction, with_states, with_surface_tree_downward},
         shell::wlr_layer::Layer,
@@ -53,6 +54,7 @@ use crate::{
     settings::Look,
     shell::output_area,
     state::{Closing, DragIcon, Shell},
+    switcher::{self, Switcher},
     tiling::Snapping,
     wallpaper::Picture,
     window::{CORNER_RADIUS, Window, WindowId},
@@ -165,6 +167,9 @@ pub fn output_elements(
             .snapshot
             .element(painter.renderer, painter.place, pose);
         painter.elements.push(OutputElement::Texture(element));
+    }
+    if let Some(switcher) = &shell.switcher {
+        painter.switcher(output, switcher);
     }
     painter.layers(output, shell.layers_above(output));
     let bounds = shell
@@ -431,6 +436,71 @@ impl Painter<'_> {
             [r * alpha, g * alpha, b * alpha, alpha],
             Radii::all(f64::from(CORNER_RADIUS)),
             snapping.opacity(self.now) as f32,
+        )));
+    }
+
+    fn switcher(&mut self, output: &Output, switcher: &Switcher) {
+        if &switcher.output != output || !switcher.shown(self.now) {
+            return;
+        }
+        let origin = self.place.origin.to_f64();
+        if let Some(title) = &switcher.title {
+            let text = title.size.to_f64()
+                - Size::from((2.0 * overview::TITLE_PAD_X, 2.0 * overview::TITLE_PAD_Y));
+            let at = switcher::title_at(switcher.panel, text);
+            if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+                self.renderer,
+                self.place.physical(at),
+                &title.text,
+                None,
+                None,
+                None,
+                Kind::Unspecified,
+            ) {
+                self.elements.push(OutputElement::Buffer(element));
+            }
+        }
+        for thumbnail in &switcher.thumbnails {
+            let Some(texture) = &thumbnail.texture else {
+                continue;
+            };
+            self.elements.push(OutputElement::Texture(
+                TextureRenderElement::from_static_texture(
+                    thumbnail.element.clone(),
+                    self.renderer.context_id(),
+                    self.place.physical(thumbnail.frame.loc),
+                    texture.clone(),
+                    1,
+                    Transform::Normal,
+                    None,
+                    None,
+                    Some(thumbnail.frame.size.to_i32_round()),
+                    None,
+                    Kind::Unspecified,
+                ),
+            ));
+        }
+        if let Some(slot) = switcher.selected_slot() {
+            let reach = Point::from((switcher::HIGHLIGHT, switcher::HIGHLIGHT));
+            self.elements.push(OutputElement::Shape(RoundedRect::new(
+                switcher.highlight_id.clone(),
+                &self.assets.shaders,
+                Rectangle::new(
+                    slot.loc - origin - reach,
+                    slot.size + reach.to_size().upscale(2.0),
+                ),
+                overview::HIGHLIGHT_COLOR,
+                Radii::all(switcher::HIGHLIGHT_RADIUS),
+                1.0,
+            )));
+        }
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            switcher.panel_id.clone(),
+            &self.assets.shaders,
+            Rectangle::new(switcher.panel.loc - origin, switcher.panel.size),
+            switcher::PANEL_COLOR,
+            Radii::all(switcher::PANEL_RADIUS),
+            1.0,
         )));
     }
 

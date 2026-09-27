@@ -265,6 +265,32 @@ impl Gpu {
         .ok()
     }
 
+    /// Draws a window as it is, titlebar and all, into `texture`, made
+    /// anew when it is not `size` large. Whether it was drawn.
+    pub fn draw_picture_texture(
+        &mut self,
+        shell: &mut Shell,
+        id: WindowId,
+        size: Size<i32, Logical>,
+        texture: &mut Option<GlesTexture>,
+    ) -> bool {
+        if texture
+            .as_ref()
+            .is_none_or(|texture| texture.size() != (size.w, size.h).into())
+        {
+            *texture = self
+                .renderer
+                .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
+                .inspect_err(|error| {
+                    tracing::warn!("no texture for a picture of a window: {error}");
+                })
+                .ok();
+        }
+        texture
+            .as_mut()
+            .is_some_and(|texture| self.draw_picture(shell, id, size, texture).is_some())
+    }
+
     /// The pixels of a client's shared memory buffer.
     pub fn buffer_image(&mut self, buffer: &WlBuffer) -> Option<Image> {
         let mut texture = self

@@ -82,6 +82,7 @@ use crate::{
     security::unsandboxed,
     session::ShellActions,
     settings::{Desktop, Input, Watcher, WindowButton},
+    switcher::Switcher,
     tiling::Snapping,
     toplevels::{Dock, Toplevels},
     touch::Finger,
@@ -205,6 +206,8 @@ pub struct Shell {
     pub cursor: Cursor,
     /// A window held against an output's edge, and where it goes dropped.
     pub snapping: Option<Snapping>,
+    /// Alt+Tab's row of windows, while its modifiers are held.
+    pub switcher: Option<Switcher>,
     next_window: u32,
 }
 
@@ -548,6 +551,7 @@ impl State {
             .fold(1.0, f64::max);
         self.shell.cursor.set_scale(scale);
         self.follow_refresh_rates();
+        self.draw_switcher();
         let changed = self.backend.render(&mut self.shell, now);
         if self.shell.workspaces.finish_slide(now) {
             self.tidy_workspaces();

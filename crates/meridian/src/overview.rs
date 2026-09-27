@@ -514,7 +514,7 @@ fn lay_out(
     placed
 }
 
-fn draw_title(title: &str, font: &str) -> Title {
+pub(crate) fn draw_title(title: &str, font: &str) -> Title {
     let measure =
         cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).expect("a one pixel image");
     let context = cairo::Context::new(&measure).expect("a context on an image");

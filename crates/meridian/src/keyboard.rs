@@ -15,20 +15,22 @@ use crate::{
     control::KeyAction,
     settings::{Action, KeyboardLayout, Modifiers, ShellAction, lower},
     state::State,
-    window::{Window, WindowId},
+    window::Window,
 };
 
 const FIND_TERMINAL: &str = "for terminal in xdg-terminal-exec ptyxis kgx foot alacritty kitty \
      konsole xterm; do command -v \"$terminal\" >/dev/null && exec \"$terminal\"; done";
 
 const KEYCODES: std::ops::RangeInclusive<u32> = 8..=767;
+const ABOVE_TAB: u32 = 49;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Taken {
     Quit,
     SwitchVt(i32),
-    Shortcut(Action),
+    Shortcut(Action, Modifiers),
     Overview(Keysym),
+    Switcher(Keysym),
     Release,
 }
 
@@ -70,17 +72,19 @@ impl State {
         match taken {
             Some(Taken::Quit) => self.signal.stop(),
             Some(Taken::SwitchVt(vt)) => self.backend.change_vt(vt),
-            Some(Taken::Shortcut(action)) => {
+            Some(Taken::Shortcut(action, held)) => {
                 if let Action::Shell(action) = action
                     && action.repeats()
                 {
                     self.repeat_shell_action(action);
                 }
-                self.run_action(action);
+                self.run_action(action, held);
             }
             Some(Taken::Overview(keysym)) => self.overview_key(keysym),
+            Some(Taken::Switcher(keysym)) => self.switcher_key(keysym),
             Some(Taken::Release) | None => {}
         }
+        self.switcher_modifiers(&keyboard.modifier_state());
         if self.super_tap == SuperTap::Tapped {
             self.super_tap = SuperTap::Up;
             self.toggle_overview();
@@ -136,6 +140,7 @@ impl State {
                 .into_iter()
                 .chain(keysym.raw_syms())
                 .chain(keysym.raw_latin_sym_or_raw_current_sym())
+                .chain((code.raw() == ABOVE_TAB).then_some(Keysym::grave))
                 .map(lower);
             let inhibited = self.shortcuts_inhibited();
             let locked = self.locked();
@@ -153,11 +158,16 @@ impl State {
                     (!locked || matches!(action, Action::Shell(_)))
                         && (!inhibited || *action == Action::RestoreShortcuts)
                 })
-                .map(Taken::Shortcut)
+                .map(|action| Taken::Shortcut(action, held))
                 .or_else(|| {
                     let keysym = keysym.modified_sym();
-                    (!locked && self.overview_active() && !is_modifier(keysym))
-                        .then_some(Taken::Overview(keysym))
+                    if locked || is_modifier(keysym) {
+                        None
+                    } else if self.switcher_open() {
+                        Some(Taken::Switcher(keysym))
+                    } else {
+                        self.overview_active().then_some(Taken::Overview(keysym))
+                    }
                 })
         };
         if taken.is_some() {
@@ -174,7 +184,7 @@ impl State {
             .is_some_and(|inhibitor| inhibitor.is_active())
     }
 
-    fn run_action(&mut self, action: Action) {
+    fn run_action(&mut self, action: Action, held: Modifiers) {
         let focused = self.focused();
         match action {
             Action::Close => {
@@ -182,22 +192,10 @@ impl State {
                     self.close(id);
                 }
             }
-            Action::SwitchWindows => {
-                // The window used longest ago, which is also where minimized
-                // ones wait.
-                if let Some(&last) = self.switchable().last() {
-                    self.focus(Some(last));
-                }
-            }
-            Action::SwitchWindowsBackward => {
-                if let [current, previous, ..] = self.switchable()[..] {
-                    self.focus(Some(previous));
-                    if self.shell.focus_order.first() != Some(&current) {
-                        self.shell.focus_order.retain(|&id| id != current);
-                        self.shell.focus_order.push(current);
-                    }
-                }
-            }
+            Action::SwitchWindows => self.switch_windows(false, false, held),
+            Action::SwitchWindowsBackward => self.switch_windows(true, false, held),
+            Action::SwitchGroup => self.switch_windows(false, true, held),
+            Action::SwitchGroupBackward => self.switch_windows(true, true, held),
             Action::Minimize => {
                 if let Some(id) = focused {
                     self.set_minimized(id, true);
@@ -263,20 +261,6 @@ impl State {
             Ok(token) => self.shell_actions.repeat = Some(token),
             Err(error) => warn!("cannot repeat {}: {error}", action.name()),
         }
-    }
-
-    fn switchable(&self) -> Vec<WindowId> {
-        let active = self.shell.workspaces.active();
-        self.shell
-            .focus_order
-            .iter()
-            .copied()
-            .filter(|&id| {
-                self.shell
-                    .window(id)
-                    .is_some_and(|window| window.workspace == active)
-            })
-            .collect()
     }
 
     fn restore_shortcuts(&self) {

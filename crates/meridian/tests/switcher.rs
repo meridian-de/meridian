@@ -1,0 +1,131 @@
+//! Alt+Tab's switcher: a row of the windows, most recently used first, that
+//! shows while Alt is held and switches once it is let go.
+
+mod support;
+
+use meridian::control::{KeyAction, WindowInfo};
+
+use support::{Session, Solid, solid::Running, wait_until};
+
+const RED: u32 = 0xFF0000;
+const GREEN: u32 = 0x00FF00;
+const BLUE: u32 = 0x0000FF;
+const FIRST: (i32, i32) = (268, 302);
+const SECOND: (i32, i32) = (480, 302);
+const THIRD: (i32, i32) = (692, 302);
+
+fn open(session: &Session, title: &str, color: u32, x: i32) -> (Running, WindowInfo) {
+    let (client, window) = session.open_window(Solid::new(title, color));
+    session.move_window(window.id, x, 100);
+    session.settle();
+    (client, session.window(window.id))
+}
+
+fn three(session: &Session) -> [(Running, WindowInfo); 3] {
+    [
+        open(session, "red", RED, 20),
+        open(session, "green", GREEN, 280),
+        open(session, "blue", BLUE, 540),
+    ]
+}
+
+fn focused(session: &Session) -> String {
+    session
+        .windows()
+        .into_iter()
+        .find(|window| window.focused)
+        .map(|window| window.app_id)
+        .unwrap_or_default()
+}
+
+fn shows(session: &Session, place: (i32, i32), color: u32) -> bool {
+    let [_, red, green, blue] = color.to_be_bytes();
+    session.screenshot().pixel(place.0, place.1) == [red, green, blue]
+}
+
+#[test]
+fn the_windows_show_in_a_row_while_alt_is_held() {
+    let session = Session::start();
+    let _windows = three(&session);
+    session.key("Alt_L", KeyAction::Press);
+    session.key("Tab", KeyAction::Tap);
+    wait_until(
+        || {
+            shows(&session, FIRST, BLUE)
+                && shows(&session, SECOND, GREEN)
+                && shows(&session, THIRD, RED)
+        },
+        "the row, most recently used first",
+    );
+    assert_eq!(focused(&session), "blue");
+    session.key("Alt_L", KeyAction::Release);
+    session.settle();
+    assert_eq!(focused(&session), "green");
+    assert!(!shows(&session, THIRD, RED), "the row is gone");
+}
+
+#[test]
+fn tab_moves_along_and_escape_goes_back() {
+    let session = Session::start();
+    let _windows = three(&session);
+    session.key("Alt_L", KeyAction::Press);
+    session.key("Tab", KeyAction::Tap);
+    session.key("Tab", KeyAction::Tap);
+    session.key("Escape", KeyAction::Tap);
+    session.key("Alt_L", KeyAction::Release);
+    session.settle();
+    assert_eq!(focused(&session), "blue");
+
+    session.key("Alt_L", KeyAction::Press);
+    session.key("Tab", KeyAction::Tap);
+    session.key("Tab", KeyAction::Tap);
+    session.key("Alt_L", KeyAction::Release);
+    session.settle();
+    assert_eq!(focused(&session), "red");
+}
+
+#[test]
+fn a_picture_clicked_is_switched_to() {
+    let session = Session::start();
+    let _windows = three(&session);
+    session.key("Alt_L", KeyAction::Press);
+    session.key("Tab", KeyAction::Tap);
+    wait_until(|| shows(&session, THIRD, RED), "the row");
+    session.click(THIRD.0, THIRD.1);
+    session.settle();
+    assert_eq!(focused(&session), "red");
+    session.key("Alt_L", KeyAction::Release);
+    session.settle();
+    assert_eq!(focused(&session), "red");
+}
+
+#[test]
+fn the_key_above_tab_keeps_to_the_app_in_use() {
+    let session = Session::start();
+    let _other = open(&session, "other", BLUE, 540);
+    let twin = |title: &str, color: u32| {
+        let client = session.open(Solid {
+            title: title.to_owned(),
+            ..Solid::new("twin", color)
+        });
+        let window = session.wait_window(title);
+        session.settle();
+        (client, window)
+    };
+    let _first = twin("first twin", RED);
+    let _second = twin("second twin", GREEN);
+    let title = |session: &Session| {
+        session
+            .windows()
+            .into_iter()
+            .find(|window| window.focused)
+            .map(|window| window.title)
+            .unwrap_or_default()
+    };
+    session.chord(&["Alt_L", "grave"]);
+    session.settle();
+    assert_eq!(title(&session), "first twin");
+    session.chord(&["Alt_L", "grave"]);
+    session.settle();
+    assert_eq!(title(&session), "second twin");
+}

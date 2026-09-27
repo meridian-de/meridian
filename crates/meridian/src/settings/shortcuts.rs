@@ -6,6 +6,9 @@ use smithay::input::keyboard::{
     xkb::{self, KEYSYM_CASE_INSENSITIVE},
 };
 
+/// The key above Tab, as accelerators name it.
+pub const ABOVE_TAB: &str = "Above_Tab";
+
 /// The modifiers a shortcut is held with, all of them and no others.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
@@ -18,10 +21,14 @@ pub struct Modifiers {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Close,
-    /// To the window used longest ago, which brings a minimized one back.
+    /// Opens the switcher on the window used before, or moves along it; a
+    /// minimized window chosen comes back.
     SwitchWindows,
-    /// Undoes a switch forwards.
+    /// The same, from the window used longest ago, or back along it.
     SwitchWindowsBackward,
+    /// The switcher with the windows of the app in use only.
+    SwitchGroup,
+    SwitchGroupBackward,
     Minimize,
     Maximize,
     Unmaximize,
@@ -168,6 +175,11 @@ pub fn parse_accelerator(text: &str) -> Option<(Modifiers, Keysym)> {
     if rest.is_empty() {
         return None;
     }
+    // Whatever the key above Tab types, it is looked for as the grave it
+    // types in a US layout.
+    if rest == ABOVE_TAB {
+        return Some((modifiers, Keysym::grave));
+    }
     let keysym = xkb::keysym_from_name(rest, KEYSYM_CASE_INSENSITIVE);
     (keysym != Keysym::NoSymbol).then(|| (modifiers, lower(keysym)))
 }
@@ -212,6 +224,16 @@ pub fn window_bindings() -> Vec<Binding> {
             "switch-windows-backward",
             Action::SwitchWindowsBackward,
             &[],
+        ),
+        binding(
+            "switch-group",
+            Action::SwitchGroup,
+            &["<Super>Above_Tab", "<Alt>Above_Tab"],
+        ),
+        binding(
+            "switch-group-backward",
+            Action::SwitchGroupBackward,
+            &["<Shift><Super>Above_Tab", "<Shift><Alt>Above_Tab"],
         ),
         binding("minimize", Action::Minimize, &["<Super>h"]),
         binding("maximize", Action::Maximize, &["<Super>Up"]),
@@ -390,6 +412,13 @@ mod tests {
     fn letters_are_kept_lower_case() {
         assert_eq!(parse_accelerator("<Super>Q").unwrap().1, Keysym::q);
         assert!(parse_accelerator("<Primary>h").unwrap().0.ctrl);
+    }
+
+    #[test]
+    fn the_key_above_tab_is_the_grave_key() {
+        let (modifiers, keysym) = parse_accelerator("<Alt>Above_Tab").unwrap();
+        assert!(modifiers.alt);
+        assert_eq!(keysym, Keysym::grave);
     }
 
     #[test]
