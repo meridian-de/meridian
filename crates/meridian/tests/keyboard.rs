@@ -4,7 +4,7 @@ use std::path::Path;
 
 use meridian::{
     control::{KeyAction, LayoutSwitch, Request, Response, WindowInfo},
-    settings::{Action, KeyRepeat, KeyboardLayout, Shortcut, parse_accelerator},
+    settings::{Action, KeyRepeat, KeyboardLayout, Shortcut, TileGaps, parse_accelerator},
 };
 
 use support::{Heard, Session, Solid, solid::Running, wait_until};
@@ -156,9 +156,31 @@ fn super_h_minimizes() {
     assert!(session.window(first.id).focused);
 }
 
+fn place(window: &WindowInfo) -> (i32, i32, i32, i32) {
+    (window.x, window.y, window.width, window.height)
+}
+
 #[test]
-fn super_up_and_down_maximize_and_restore() {
+fn super_up_and_down_tile_over_the_screen_and_restore() {
     let session = Session::start();
+    let (_client, window) = open(&session, "first", 100);
+    let (width, height) = support::SIZE;
+    session.chord(&["Super_L", "Up"]);
+    session.settle();
+    let tiled = session.window(window.id);
+    assert!(!tiled.maximized);
+    // With the room kept around tiles.
+    assert_eq!(place(&tiled), (8, 8, width - 16, height - 16));
+    session.chord(&["Super_L", "Down"]);
+    session.settle();
+    assert_eq!(place(&session.window(window.id)), place(&window));
+}
+
+#[test]
+fn without_room_around_tiles_super_up_and_down_maximize_and_restore() {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.tile_gaps = TileGaps::default();
+    });
     let (_client, window) = open(&session, "first", 100);
     session.chord(&["Super_L", "Up"]);
     session.settle();
@@ -166,6 +188,30 @@ fn super_up_and_down_maximize_and_restore() {
     session.chord(&["Super_L", "Down"]);
     session.settle();
     assert!(!session.window(window.id).maximized);
+}
+
+#[test]
+fn super_left_and_right_tile_halves_and_come_back() {
+    let session = Session::start();
+    let (_client, window) = open(&session, "first", 100);
+    let (width, height) = support::SIZE;
+    let half = (width - 16) / 2;
+    session.chord(&["Super_L", "Left"]);
+    session.settle();
+    assert_eq!(
+        place(&session.window(window.id)),
+        (8, 8, half - 4, height - 16)
+    );
+    // The other way, back as it was, then on to the other half.
+    session.chord(&["Super_L", "Right"]);
+    session.settle();
+    assert_eq!(place(&session.window(window.id)), place(&window));
+    session.chord(&["Super_L", "Right"]);
+    session.settle();
+    assert_eq!(
+        place(&session.window(window.id)),
+        (8 + half + 4, 8, width - 16 - half - 4, height - 16)
+    );
 }
 
 #[test]

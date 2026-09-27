@@ -5,6 +5,7 @@ use std::time::Duration;
 use smithay::{
     backend::input::{InputTime, KeyState},
     input::keyboard::{FilterResult, Keycode, Keysym, KeysymHandle, ModifiersState, xkb},
+    output::Output,
     reexports::calloop::timer::{TimeoutAction, Timer},
     utils::SERIAL_COUNTER,
     wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
@@ -13,9 +14,10 @@ use tracing::warn;
 
 use crate::{
     control::KeyAction,
-    settings::{Action, KeyboardLayout, Modifiers, ShellAction, lower},
+    settings::{Action, KeyboardLayout, Modifiers, ShellAction, Side, TileGaps, lower},
     state::State,
-    window::Window,
+    tiling::Tile,
+    window::{Window, WindowId, center},
 };
 
 const FIND_TERMINAL: &str = "for terminal in xdg-terminal-exec ptyxis kgx foot alacritty kitty \
@@ -201,6 +203,45 @@ impl State {
                     self.set_minimized(id, true);
                 }
             }
+            Action::Maximize if self.shell.desktop.behaviour.tile_gaps != TileGaps::default() => {
+                if let Some(id) = focused
+                    && let Some(output) = self.focused_output(id)
+                {
+                    self.tile(id, &output, Tile::Full);
+                }
+            }
+            Action::Unmaximize
+                if focused.is_some_and(|id| {
+                    self.shell
+                        .window(id)
+                        .is_some_and(|window| window.tile.is_some())
+                }) =>
+            {
+                if let Some(id) = focused {
+                    self.untile(id);
+                }
+            }
+            Action::Tile(side) => {
+                let (tile, other) = match side {
+                    Side::Left => (Tile::Left, Tile::Right),
+                    Side::Right => (Tile::Right, Tile::Left),
+                };
+                if let Some(id) = focused {
+                    if self
+                        .shell
+                        .window(id)
+                        .is_some_and(|window| window.tile == Some(other))
+                    {
+                        self.untile(id);
+                    } else if let Some(output) = self.focused_output(id) {
+                        if self.shell.window(id).is_some_and(Window::fills) {
+                            self.set_maximized(id, false);
+                            self.set_fullscreen(id, false);
+                        }
+                        self.tile(id, &output, tile);
+                    }
+                }
+            }
             Action::Maximize | Action::Unmaximize => {
                 let maximize = action == Action::Maximize;
                 if let Some(id) = focused
@@ -264,6 +305,12 @@ impl State {
             Ok(token) => self.shell_actions.repeat = Some(token),
             Err(error) => warn!("cannot repeat {}: {error}", action.name()),
         }
+    }
+
+    fn focused_output(&self, id: WindowId) -> Option<Output> {
+        self.shell
+            .window(id)
+            .and_then(|window| self.output_at(center(window.frame())))
     }
 
     fn restore_shortcuts(&self) {

@@ -20,6 +20,16 @@
       <summary>Show the overview</summary>
       <description>Pressing Super alone shows it too.</description>
     </key>
+    <key name="tile-left" type="as">
+      <default><![CDATA[['<Super>Left']]]></default>
+      <summary>Tile the window on the left half</summary>
+      <description>A window tiled on the right half is put back as it was.</description>
+    </key>
+    <key name="tile-right" type="as">
+      <default><![CDATA[['<Super>Right']]]></default>
+      <summary>Tile the window on the right half</summary>
+      <description>A window tiled on the left half is put back as it was.</description>
+    </key>
     <key name="show-apps" type="as">
       <default><![CDATA[['<Super>a']]]></default>
       <summary>Show the apps</summary>

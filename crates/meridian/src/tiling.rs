@@ -34,6 +34,8 @@ const PREVIEW_INSET: f64 = 8.0;
 /// The part of an output a window covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tile {
+    /// All of it, as a window maximized, the room kept around it.
+    Full,
     Left,
     Right,
     TopLeft,
@@ -69,6 +71,7 @@ impl Tile {
         let (width, height) = (area.size.w, area.size.h);
         let (half, third, two_thirds) = (width / 2, width / 3, width * 2 / 3);
         let (left, right) = match self {
+            Self::Full => (0, width),
             Self::Left | Self::TopLeft | Self::BottomLeft => (0, half),
             Self::Right | Self::TopRight | Self::BottomRight => (half, width),
             Self::LeftThird => (0, third),
@@ -102,6 +105,7 @@ impl Tile {
     /// The edges it keeps against others, for the client to square.
     pub fn states(self) -> &'static [XdgState] {
         match self {
+            Self::Full => &TILED,
             Self::Left | Self::LeftThird | Self::LeftTwoThirds => &[
                 XdgState::TiledLeft,
                 XdgState::TiledTop,
@@ -122,6 +126,15 @@ impl Tile {
 }
 
 impl Snap {
+    /// Maximized windows touch the edges; while tiles keep room around
+    /// them, one dropped at the top is tiled over all the output instead.
+    pub fn kept_apart(self, gaps: TileGaps) -> Self {
+        match self {
+            Self::Maximize if gaps != TileGaps::default() => Self::Tile(Tile::Full),
+            snap => snap,
+        }
+    }
+
     /// Where a window goes on `output`.
     pub fn area(self, output: &Output, gaps: TileGaps) -> Rectangle<i32, Logical> {
         let usable = usable_area(output);

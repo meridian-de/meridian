@@ -633,6 +633,17 @@ impl State {
         self.fill(id, output);
     }
 
+    pub(crate) fn untile(&mut self, id: WindowId) {
+        if self
+            .shell
+            .window(id)
+            .is_some_and(|window| window.tile.is_some())
+        {
+            self.reshape(id);
+            self.leave_fill(id);
+        }
+    }
+
     pub(crate) fn retile(&mut self) {
         let tiled: Vec<(WindowId, Output, Tile)> = self
             .shell
@@ -706,6 +717,7 @@ impl State {
             return;
         };
         window.filling = None;
+        window.gapped = false;
         if window.tile.take().is_some() {
             window.toplevel().with_pending_state(|state| {
                 for tiled in TILED {

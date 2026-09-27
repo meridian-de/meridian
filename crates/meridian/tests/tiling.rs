@@ -8,7 +8,7 @@ use std::{thread, time::Duration};
 
 use meridian::{
     control::{PointerAction, Request, WindowInfo},
-    settings::WindowButton,
+    settings::{TileGaps, WindowButton},
 };
 
 use support::{BACKGROUND, Session, Solid, close_to, frame, solid::Running};
@@ -94,8 +94,21 @@ fn dropped_at_a_corner_a_window_covers_that_quarter() {
 }
 
 #[test]
-fn dropped_at_the_top_a_window_maximizes() {
+fn dropped_at_the_top_a_window_covers_the_screen() {
     let session = Session::start();
+    let (_client, window, grip) = open(&session);
+    session.drag(grip, (WIDTH / 2, 0));
+    session.settle();
+    let dropped = session.window(window.id);
+    assert!(!dropped.maximized);
+    assert_eq!(frame(&dropped), tile((0, 6), (0, 6)));
+}
+
+#[test]
+fn without_room_around_tiles_a_window_dropped_at_the_top_maximizes() {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.tile_gaps = TileGaps::default();
+    });
     let (_client, window, grip) = open(&session);
     session.drag(grip, (WIDTH / 2, 0));
     session.settle();

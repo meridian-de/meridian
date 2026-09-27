@@ -635,7 +635,10 @@ impl State {
         };
         let output = on(point)?;
         let snap = tiling::snap_at(point, output_area(output), |beyond| on(beyond).is_some())?;
-        Some((output.clone(), snap))
+        Some((
+            output.clone(),
+            snap.kept_apart(self.shell.desktop.behaviour.tile_gaps),
+        ))
     }
 
     pub(crate) fn drop_window(&mut self, id: WindowId) {

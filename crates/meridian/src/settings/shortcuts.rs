@@ -30,8 +30,14 @@ pub enum Action {
     SwitchGroup,
     SwitchGroupBackward,
     Minimize,
+    /// Maximizes the focused window, or tiles it over all the screen while
+    /// tiles keep room around them.
     Maximize,
+    /// Puts a maximized or tiled window back as it was.
     Unmaximize,
+    /// Tiles the focused window on a half of its output, or puts it back
+    /// from the other half.
+    Tile(Side),
     ToggleMaximized,
     SwitchLayout,
     SwitchLayoutBackward,
@@ -51,6 +57,13 @@ pub enum Action {
     /// The sound, the brightness and the media, which the shell looks after
     /// and which work on the lock screen too.
     Shell(ShellAction),
+}
+
+/// A half of an output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
 }
 
 /// What the shell is told to do, by the name of its action.
@@ -310,6 +323,8 @@ pub fn meridian_bindings() -> Vec<Binding> {
         binding("home-folder", Action::HomeFolder, &["<Super>e"]),
         binding("lock-screen", Action::LockScreen, &["<Super>l"]),
         binding("overview", Action::Overview, &["<Super>s"]),
+        binding("tile-left", Action::Tile(Side::Left), &["<Super>Left"]),
+        binding("tile-right", Action::Tile(Side::Right), &["<Super>Right"]),
         shell_binding(ShellAction::ShowApps, &["<Super>a"]),
         shell_binding(ShellAction::Screenshot, &["Print"]),
         binding(
