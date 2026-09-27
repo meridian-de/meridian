@@ -14,6 +14,7 @@ const SWITCH_X: i32 = 840;
 enum Page {
     Displays = 1,
     Sound,
+    Notifications,
     Panel,
     Dock,
     Keyboard,
@@ -1215,5 +1216,65 @@ mod screen_lock {
         let settings = settings();
         settings.click(ROW_X, AUTOMATIC_LOCK);
         settings.wait_value("org.gnome.desktop.screensaver", "lock-enabled", "false");
+    }
+}
+
+mod notifications {
+    use super::*;
+
+    const SCHEDULE: &str = "org.meridian.notifications";
+
+    fn with_an_app() -> Settings {
+        let settings = Settings::start(
+            Session::builder()
+                .size(1600, 900)
+                .setting(
+                    "org/gnome/desktop/notifications",
+                    "application-children",
+                    "['tester']",
+                )
+                .setting(
+                    "org/gnome/desktop/notifications/application/tester",
+                    "application-id",
+                    "'Tester'",
+                ),
+        );
+        settings.open(Page::Notifications);
+        settings
+    }
+
+    #[test]
+    fn do_not_disturb_by_hand() {
+        const DO_NOT_DISTURB: (i32, i32) = (840, 97);
+        let settings = with_an_app();
+        settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
+        settings.wait_value("org.gnome.desktop.notifications", "show-banners", "false");
+    }
+
+    #[test]
+    fn do_not_disturb_on_a_schedule() {
+        const SCHEDULED: (i32, i32) = (815, 152);
+        // Once it is, the hour it starts at, a step later.
+        const LATER_FROM: (i32, i32) = (728, 207);
+        let settings = with_an_app();
+        settings.click(SCHEDULED.0, SCHEDULED.1);
+        settings.wait_value(SCHEDULE, "do-not-disturb-scheduled", "true");
+        settings.click(LATER_FROM.0, LATER_FROM.1);
+        settings.wait_value(SCHEDULE, "do-not-disturb-from", "uint32 1380");
+    }
+
+    #[test]
+    fn an_app_kept_quiet() {
+        const TESTER: (i32, i32) = (600, 341);
+        // Under it, once it is open: Notifications, Banners, then Sound.
+        const SOUND: (i32, i32) = (840, 506);
+        let settings = with_an_app();
+        settings.click(TESTER.0, TESTER.1);
+        settings.click(SOUND.0, SOUND.1);
+        settings.wait_value(
+            "org.gnome.desktop.notifications.application:/org/gnome/desktop/notifications/application/tester/",
+            "enable-sound-alerts",
+            "false",
+        );
     }
 }

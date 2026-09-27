@@ -8,6 +8,7 @@ mod dock;
 mod keyboard;
 mod mouse;
 mod multitasking;
+mod notifications;
 mod rows;
 mod screen_lock;
 mod shortcuts;

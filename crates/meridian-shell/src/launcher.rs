@@ -123,6 +123,12 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
         keywords: "volume audio speakers headphones microphone output input",
     },
     SettingsPage {
+        name: "notifications",
+        title: "Notifications",
+        icon: "preferences-system-notifications-symbolic",
+        keywords: "do not disturb banners alerts sounds apps lock screen",
+    },
+    SettingsPage {
         name: "panel",
         title: "Panel",
         icon: "go-top-symbolic",
