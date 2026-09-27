@@ -1,7 +1,8 @@
 //! The shell's part of GTK's own connection to the compositor: every window
-//! in the session, where it is and the icon it set, the workspaces, and the
-//! glass and idle inhibitors that go on the shell's own surfaces, which is
-//! why it has to be GTK's connection and not one of its own.
+//! in the session, where it is and the icon it set, the workspaces, pictures
+//! of GTK's displays, and the glass and idle inhibitors that go on the
+//! shell's own surfaces, which is why it has to be GTK's connection and not
+//! one of its own.
 //!
 //! What the compositor sends for this module goes to a queue of its own. GDK
 //! and Mesa read the socket too, and whichever of them reads also takes this
@@ -12,13 +13,15 @@
 use gtk::gdk;
 use std::{
     cell::RefCell,
+    fs::File,
+    future::Future,
     os::{
-        fd::{AsRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, OwnedFd},
         unix::fs::FileExt,
     },
     rc::{Rc, Weak},
-    sync::Arc,
-    task::Poll,
+    sync::{Arc, Mutex},
+    task::{Poll, Waker},
     thread,
 };
 
@@ -28,7 +31,15 @@ use wayland_client::{
     backend::WaylandError,
     delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_registry::WlRegistry, wl_seat::WlSeat, wl_surface::WlSurface},
+    protocol::{
+        wl_buffer::WlBuffer,
+        wl_output::WlOutput,
+        wl_registry::WlRegistry,
+        wl_seat::WlSeat,
+        wl_shm::{self, WlShm},
+        wl_shm_pool::WlShmPool,
+        wl_surface::WlSurface,
+    },
 };
 use wayland_protocols::{
     ext::workspace::v1::client::{
@@ -41,9 +52,15 @@ use wayland_protocols::{
         zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
     },
 };
-use wayland_protocols_wlr::foreign_toplevel::v1::client::{
-    zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
-    zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
+use wayland_protocols_wlr::{
+    foreign_toplevel::v1::client::{
+        zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
+        zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
+    },
+    screencopy::v1::client::{
+        zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
+        zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
+    },
 };
 
 use crate::{
@@ -193,6 +210,8 @@ pub struct Wayland {
     workspace_manager: Option<ExtWorkspaceManagerV1>,
     glass: Option<MeridianGlassManagerV1>,
     idle_inhibit: Option<ZwpIdleInhibitManagerV1>,
+    screencopy: Option<ZwlrScreencopyManagerV1>,
+    shm: Option<WlShm>,
     listeners: RefCell<Vec<(ListenerId, Listener)>>,
     next_listener: std::cell::Cell<u64>,
 }
@@ -229,6 +248,8 @@ impl Wayland {
             workspace_manager: globals.bind(&handle, 1..=1, ()).ok(),
             glass: globals.bind(&handle, 1..=1, ()).ok(),
             idle_inhibit: globals.bind(&handle, 1..=1, ()).ok(),
+            screencopy: globals.bind(&handle, 1..=3, ()).ok(),
+            shm: globals.bind(&handle, 1..=1, ()).ok(),
             connection,
             queue: RefCell::new(queue),
             state: RefCell::new(state),
@@ -354,6 +375,34 @@ impl Wayland {
 
     pub fn can_inhibit_idle(&self) -> bool {
         self.idle_inhibit.is_some()
+    }
+
+    /// A picture of what `output` shows now, without the pointer, copied
+    /// into shared memory; none when the compositor gives no pictures of
+    /// outputs.
+    pub fn picture_output(
+        &self,
+        output: &WlOutput,
+    ) -> Option<impl Future<Output = Result<gdk::Texture, String>> + use<>> {
+        let (manager, shm) = (self.screencopy.as_ref()?, self.shm.as_ref()?);
+        let shot = Arc::new(Shot {
+            shm: shm.clone(),
+            progress: Mutex::default(),
+        });
+        let handle = self.state.borrow().handle.clone();
+        manager.capture_output(0, output, &handle, Arc::clone(&shot));
+        self.flush();
+        Some(futures_util::future::poll_fn(move |context| {
+            let mut progress = shot
+                .progress
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(taken) = progress.taken.take() {
+                return Poll::Ready(taken.and_then(OutputPicture::texture));
+            }
+            progress.waker = Some(context.waker().clone());
+            Poll::Pending
+        }))
     }
 
     /// Sends what was asked of the compositor.
@@ -863,9 +912,204 @@ impl Dispatch<ExtWorkspaceHandleV1, ()> for State {
     }
 }
 
+struct Shot {
+    shm: WlShm,
+    progress: Mutex<ShotProgress>,
+}
+
+#[derive(Default)]
+struct ShotProgress {
+    offered: Option<Layout>,
+    memory: Option<(File, WlBuffer)>,
+    upside_down: bool,
+    taken: Option<Result<OutputPicture, String>>,
+    waker: Option<Waker>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Layout {
+    format: wl_shm::Format,
+    width: i32,
+    height: i32,
+    stride: i32,
+}
+
+struct OutputPicture {
+    pixels: Vec<u8>,
+    layout: Layout,
+    upside_down: bool,
+}
+
+impl OutputPicture {
+    fn texture(self) -> Result<gdk::Texture, String> {
+        let Layout {
+            format,
+            width,
+            height,
+            stride,
+        } = self.layout;
+        let format = match format {
+            wl_shm::Format::Argb8888 => gdk::MemoryFormat::B8g8r8a8Premultiplied,
+            wl_shm::Format::Xrgb8888 => gdk::MemoryFormat::B8g8r8x8,
+            wl_shm::Format::Abgr8888 => gdk::MemoryFormat::R8g8b8a8Premultiplied,
+            wl_shm::Format::Xbgr8888 => gdk::MemoryFormat::R8g8b8x8,
+            other => return Err(format!("a picture in {other:?}, which is not drawn here")),
+        };
+        let mut pixels = self.pixels;
+        if self.upside_down {
+            let rows: Vec<&[u8]> = pixels
+                .chunks_exact(stride.unsigned_abs() as usize)
+                .rev()
+                .collect();
+            pixels = rows.concat();
+        }
+        Ok(gdk::MemoryTexture::new(
+            width,
+            height,
+            format,
+            &glib::Bytes::from_owned(pixels),
+            stride.unsigned_abs() as usize,
+        )
+        .upcast())
+    }
+}
+
+impl Shot {
+    fn copy_into_memory(
+        &self,
+        frame: &ZwlrScreencopyFrameV1,
+        layout: Layout,
+        handle: &QueueHandle<State>,
+    ) -> Result<(File, WlBuffer), String> {
+        let size = layout.stride * layout.height;
+        let file = rustix::fs::memfd_create("meridian-screenshot", rustix::fs::MemfdFlags::CLOEXEC)
+            .map(File::from)
+            .map_err(|error| format!("no memory for the picture: {error}"))?;
+        file.set_len(u64::from(size.unsigned_abs()))
+            .map_err(|error| format!("no memory for the picture: {error}"))?;
+        let pool = self.shm.create_pool(file.as_fd(), size, handle, ());
+        let buffer = pool.create_buffer(
+            0,
+            layout.width,
+            layout.height,
+            layout.stride,
+            layout.format,
+            handle,
+            (),
+        );
+        pool.destroy();
+        frame.copy(&buffer);
+        Ok((file, buffer))
+    }
+}
+
+impl Dispatch<ZwlrScreencopyFrameV1, Arc<Shot>> for State {
+    fn event(
+        state: &mut Self,
+        frame: &ZwlrScreencopyFrameV1,
+        event: zwlr_screencopy_frame_v1::Event,
+        shot: &Arc<Shot>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut progress = shot
+            .progress
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let finished = match event {
+            zwlr_screencopy_frame_v1::Event::Buffer {
+                format: WEnum::Value(format),
+                width,
+                height,
+                stride,
+            } => {
+                let size = |value: u32| i32::try_from(value).ok();
+                progress.offered = size(width).zip(size(height)).zip(size(stride)).map(
+                    |((width, height), stride)| Layout {
+                        format,
+                        width,
+                        height,
+                        stride,
+                    },
+                );
+                // Before version 3 no more is offered.
+                if frame.version() < 3 {
+                    ask_copy(shot, &mut progress, frame, &state.handle)
+                } else {
+                    None
+                }
+            }
+            zwlr_screencopy_frame_v1::Event::BufferDone => {
+                ask_copy(shot, &mut progress, frame, &state.handle)
+            }
+            zwlr_screencopy_frame_v1::Event::Flags { flags } => {
+                progress.upside_down = matches!(
+                    flags,
+                    WEnum::Value(flags) if flags.contains(zwlr_screencopy_frame_v1::Flags::YInvert)
+                );
+                None
+            }
+            zwlr_screencopy_frame_v1::Event::Ready { .. } => Some(read_picture(&mut progress)),
+            zwlr_screencopy_frame_v1::Event::Failed => {
+                Some(Err("the compositor did not picture the display".to_owned()))
+            }
+            _ => None,
+        };
+        if let Some(finished) = finished {
+            frame.destroy();
+            if let Some((_, buffer)) = progress.memory.take() {
+                buffer.destroy();
+            }
+            progress.taken = Some(finished);
+            if let Some(waker) = progress.waker.take() {
+                waker.wake();
+            }
+        }
+    }
+}
+
+fn ask_copy(
+    shot: &Shot,
+    progress: &mut ShotProgress,
+    frame: &ZwlrScreencopyFrameV1,
+    handle: &QueueHandle<State>,
+) -> Option<Result<OutputPicture, String>> {
+    if progress.memory.is_some() {
+        return None;
+    }
+    let Some(layout) = progress.offered else {
+        return Some(Err("the compositor offered no memory picture".to_owned()));
+    };
+    match shot.copy_into_memory(frame, layout, handle) {
+        Ok(memory) => {
+            progress.memory = Some(memory);
+            None
+        }
+        Err(error) => Some(Err(error)),
+    }
+}
+
+fn read_picture(progress: &mut ShotProgress) -> Result<OutputPicture, String> {
+    let (Some(layout), Some((file, _))) = (progress.offered, progress.memory.as_ref()) else {
+        return Err("a picture came without memory for it".to_owned());
+    };
+    let mut pixels = vec![0; (layout.stride * layout.height).unsigned_abs() as usize];
+    file.read_exact_at(&mut pixels, 0)
+        .map_err(|error| format!("the picture could not be read: {error}"))?;
+    Ok(OutputPicture {
+        pixels,
+        layout,
+        upside_down: progress.upside_down,
+    })
+}
+
 delegate_noop!(State: ignore MeridianWindowBoxesV1);
 delegate_noop!(State: ignore MeridianWindowIconsV1);
 delegate_noop!(State: ignore MeridianGlassManagerV1);
 delegate_noop!(State: ignore MeridianGlassV1);
 delegate_noop!(State: ignore ZwpIdleInhibitManagerV1);
 delegate_noop!(State: ignore ZwpIdleInhibitorV1);
+delegate_noop!(State: ZwlrScreencopyManagerV1);
+delegate_noop!(State: ignore WlShm);
+delegate_noop!(State: WlShmPool);
+delegate_noop!(State: ignore WlBuffer);

@@ -119,9 +119,9 @@ impl Screenshots {
         if self.tool.borrow().is_some() || self.opening.replace(true) {
             return;
         }
-        let weak = Rc::downgrade(self);
+        let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
         glib::spawn_future_local(async move {
-            let frozen = freeze(connector).await;
+            let frozen = freeze(&wayland, connector).await;
             let Some(screenshots) = weak.upgrade() else {
                 return;
             };
@@ -215,7 +215,10 @@ impl Drop for Screenshots {
     }
 }
 
-async fn freeze(connector: Option<String>) -> Result<(gdk::Monitor, gdk::Texture), String> {
+async fn freeze(
+    wayland: &Wayland,
+    connector: Option<String>,
+) -> Result<(gdk::Monitor, gdk::Texture), String> {
     let connector = match connector {
         Some(connector) => connector,
         None => pointer_output().await?,
@@ -226,23 +229,13 @@ async fn freeze(connector: Option<String>) -> Result<(gdk::Monitor, gdk::Texture
         .flat_map(|monitors| monitors.iter::<gdk::Monitor>().flatten())
         .find(|monitor| monitor.connector().as_deref() == Some(connector.as_str()))
         .ok_or_else(|| format!("no display {connector}"))?;
-    let path =
-        glib::user_runtime_dir().join(format!("meridian-screenshot-{}.png", std::process::id()));
-    let answer = session::ask_meridian(&[
-        "screenshot",
-        "--output",
-        &connector,
-        &path.to_string_lossy(),
-    ])
-    .await?;
-    let taken: serde_json::Value =
-        serde_json::from_str(&answer).map_err(|error| error.to_string())?;
-    if taken["ok"] != true {
-        return Err(answer.trim().to_owned());
-    }
-    let picture = gdk::Texture::from_filename(&path).map_err(|error| error.to_string());
-    let _ = std::fs::remove_file(&path);
-    Ok((monitor, picture?))
+    let picture = monitor
+        .downcast_ref::<gdk_wayland::WaylandMonitor>()
+        .and_then(gdk_wayland::WaylandMonitor::wl_output)
+        .and_then(|output| wayland.picture_output(&output))
+        .ok_or("the compositor gives no pictures of displays")?
+        .await?;
+    Ok((monitor, picture))
 }
 
 async fn pointer_output() -> Result<String, String> {
