@@ -24,6 +24,7 @@ mod outputs;
 mod overview;
 mod performance;
 mod picture_in_picture;
+mod places;
 mod pointer;
 mod protocols;
 mod render;
@@ -95,6 +96,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     let ran = event_loop
         .run(None, &mut state, State::flush)
         .context("running the event loop");
+    state.remember_places();
     if let Some(session) = session {
         session.end();
     }

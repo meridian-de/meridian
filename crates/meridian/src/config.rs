@@ -25,6 +25,9 @@ pub struct Config {
     /// Be the desktop session: name it to D-Bus and systemd, and start the
     /// autostart programs.
     pub desktop_session: bool,
+    /// The file where each app's windows were last is kept for the next
+    /// start; with none, it lasts while Meridian runs.
+    pub places: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -38,6 +41,7 @@ impl Default for Config {
             settings: SettingsSource::Fixed,
             environment: Vec::new(),
             desktop_session: false,
+            places: None,
         }
     }
 }

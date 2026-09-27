@@ -76,6 +76,12 @@ fn main() -> ExitCode {
         startup: cli.startup,
         settings: SettingsSource::Session,
         desktop_session: cli.session,
+        // A headless run, as tests make, keeps nothing of the user's.
+        places: (!cli.headless).then(|| {
+            glib::user_state_dir()
+                .join("meridian")
+                .join("window-places")
+        }),
         ..Config::default()
     };
     match meridian::run(&config) {

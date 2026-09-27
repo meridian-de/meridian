@@ -78,6 +78,7 @@ use crate::{
     outputs::{Head, management::OutputManagement, power::PowerManagement},
     overview::Overview,
     performance::Performance,
+    places::Places,
     pointer::HotCorner,
     render::snapshot::Snapshot,
     security::unsandboxed,
@@ -216,6 +217,7 @@ pub struct Shell {
     /// The outputs as they were before the look changed, fading away.
     pub theme_fade: Option<ThemeFade>,
     pub performance: Performance,
+    pub places: Places,
     next_window: u32,
 }
 
@@ -449,7 +451,10 @@ impl State {
             signal: event_loop.get_signal(),
             loop_handle: handle.clone(),
             started: Instant::now(),
-            shell: Shell::new(config.desktop.clone()),
+            shell: Shell {
+                places: Places::load(config.places.clone()),
+                ..Shell::new(config.desktop.clone())
+            },
             pressed_button: None,
             last_titlebar_click: None,
             hot_corner: HotCorner::default(),

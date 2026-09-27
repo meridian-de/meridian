@@ -77,9 +77,11 @@ impl Instance {
                 match setup() {
                     Ok((mut event_loop, mut state, sender)) => {
                         let _ = started.send(Ok(sender));
-                        event_loop
+                        let ran = event_loop
                             .run(None, &mut state, State::flush)
-                            .context("running the event loop")
+                            .context("running the event loop");
+                        state.remember_places();
+                        ran
                     }
                     Err(error) => {
                         let _ = started.send(Err(error));
