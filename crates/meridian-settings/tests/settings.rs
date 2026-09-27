@@ -598,9 +598,9 @@ mod shortcuts {
     const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1056);
     // Custom shortcuts, below the rest in a window taller still.
     const TALLER_HEIGHT: i32 = 2910;
-    const ADD_CUSTOM: (i32, i32) = (859, 2661);
-    const FIRST_CUSTOM: i32 = 2721;
-    const SECOND_CUSTOM: i32 = 2776;
+    const ADD_CUSTOM: (i32, i32) = (859, 2716);
+    const FIRST_CUSTOM: i32 = 2776;
+    const SECOND_CUSTOM: i32 = 2831;
     const EDIT_CUSTOM_X: i32 = 805;
     const REMOVE_CUSTOM_X: i32 = 845;
     const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1587);
@@ -988,6 +988,14 @@ mod behaviour {
         let settings = settings();
         settings.click(SWITCH_X, 420);
         settings.wait_value(BEHAVIOUR, "overview-hides-dock", "true");
+    }
+
+    #[test]
+    fn frame_rates_shown() {
+        let settings = Settings::standard().tall(860);
+        settings.open(Page::Behaviour);
+        settings.click(SWITCH_X, 656);
+        settings.wait_value(BEHAVIOUR, "performance-overlay", "true");
     }
 
     #[test]

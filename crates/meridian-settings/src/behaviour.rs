@@ -1,5 +1,6 @@
-//! How windows answer the pointer and what the overview shows, which
-//! meridian reads, and where the shell saves screenshots.
+//! How windows answer the pointer, what the overview shows and whether
+//! frame rates show, which meridian reads, and where the shell saves
+//! screenshots.
 
 use adw::prelude::*;
 
@@ -17,6 +18,7 @@ pub fn page() -> gtk::Widget {
                 ("hot-corner", "hot_corner"),
                 ("overview-hides-top-bar", "overview_hides_top_bar"),
                 ("overview-hides-dock", "overview_hides_dock"),
+                ("performance-overlay", "performance_overlay"),
             ] {
                 behaviour
                     .bind(key, &object::<adw::SwitchRow>(&builder, row), "active")
@@ -25,7 +27,12 @@ pub fn page() -> gtk::Widget {
             follow_screenshot_folder(&builder, &behaviour);
         }
         None => {
-            for group in ["windows_group", "overview_group", "screenshots_group"] {
+            for group in [
+                "windows_group",
+                "overview_group",
+                "screenshots_group",
+                "performance_group",
+            ] {
                 object::<gtk::Widget>(&builder, group).set_visible(false);
             }
         }
