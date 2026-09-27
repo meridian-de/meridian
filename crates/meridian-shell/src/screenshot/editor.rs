@@ -595,7 +595,12 @@ impl Editor {
     fn save(&self) {
         if let Some(painted) = self.painted() {
             self.window.clipboard().set_texture(&painted);
-            super::save(&painted, &self.path);
+            let path = self.path.clone();
+            glib::spawn_future_local(async move {
+                if let Err(error) = super::save(&painted, &path).await {
+                    glib::g_warning!(crate::LOG_DOMAIN, "{error}");
+                }
+            });
         }
         self.window.close();
     }

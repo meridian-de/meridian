@@ -1,15 +1,15 @@
 //! Screenshots: of the whole display, of a window, or of a part of the
 //! display dragged out, all taken of the display as it was the moment the
-//! tool opened, frozen under it. A shot is saved and copied at once; its
-//! thumbnail in the corner opens it to be painted on.
+//! tool opened, frozen under it. A shot is saved and copied at once, and a
+//! notification of it opens it to be painted on.
 
 mod editor;
 
 use std::{
     cell::{Cell, RefCell},
-    path::PathBuf,
-    rc::Rc,
-    time::Duration,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::{Rc, Weak},
 };
 
 use adw::prelude::*;
@@ -18,23 +18,23 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
     glass::{Corners, Glass},
-    motion::{self, Fade, settings_if_installed},
+    motion::{self, settings_if_installed},
     painted::Painted,
     session,
     wayland::Wayland,
 };
 
 const STYLE: &str = include_str!("screenshot.css");
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const ACTION: &str = "screenshot";
 const FOLDER: &str = "screenshot-folder";
 const DIM: f32 = 0.45;
 const LEAST_DRAG: f64 = 4.0;
-const THUMBNAIL_WIDTH: i32 = 240;
-const THUMBNAIL_SECONDS: u64 = 6;
-const FADE_MSEC: u32 = 200;
 /// How far under the top bar the tool's bar hangs, as far as the cards that
 /// open from the top bar do.
 const BAR_GAP: i32 = 8;
+const BAR_SHADOW: i32 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -49,6 +49,7 @@ struct Area {
     y: f64,
     width: f64,
     height: f64,
+    radius: f64,
 }
 
 impl Area {
@@ -58,6 +59,7 @@ impl Area {
             y: y.min(to_y),
             width: (x - to_x).abs(),
             height: (y - to_y).abs(),
+            radius: 0.0,
         }
     }
 
@@ -82,7 +84,9 @@ pub struct Screenshots {
     settings: Option<gio::Settings>,
     tool: RefCell<Option<Rc<Tool>>>,
     opening: Cell<bool>,
-    thumbnail: RefCell<Option<Thumbnail>>,
+    told: RefCell<HashMap<u32, PathBuf>>,
+    last: RefCell<Option<(u32, gdk::Texture)>>,
+    heard: RefCell<Option<gio::SignalSubscription>>,
 }
 
 impl Screenshots {
@@ -100,7 +104,9 @@ impl Screenshots {
                 .filter(|settings| motion::has_key(settings, FOLDER)),
             tool: RefCell::default(),
             opening: Cell::new(false),
-            thumbnail: RefCell::default(),
+            told: RefCell::default(),
+            last: RefCell::default(),
+            heard: RefCell::default(),
         });
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&screenshots);
@@ -140,6 +146,7 @@ impl Screenshots {
 
     fn close_tool(&self) {
         if let Some(tool) = self.tool.take() {
+            tool.bar.destroy();
             tool.window.destroy();
         }
     }
@@ -168,44 +175,131 @@ impl Screenshots {
             .and_then(|now| now.format("Screenshot From %Y-%m-%d %H-%M-%S.png"))
             .map_or_else(|_| "Screenshot.png".to_owned(), |name| name.to_string());
         let path = folder.join(name);
-        save(shot, &path);
-        self.show_thumbnail(shot, path);
+        let (weak, shot) = (Rc::downgrade(self), shot.clone());
+        glib::spawn_future_local(async move {
+            if let Err(error) = save(&shot, &path).await {
+                glib::g_warning!(crate::LOG_DOMAIN, "{error}");
+                return;
+            }
+            if let Some(screenshots) = weak.upgrade() {
+                screenshots.tell(shot, path).await;
+            }
+        });
     }
 
-    fn show_thumbnail(self: &Rc<Self>, shot: &gdk::Texture, path: PathBuf) {
-        if let Some(thumbnail) = self.thumbnail.take() {
-            thumbnail.window.destroy();
+    async fn tell(self: &Rc<Self>, shot: gdk::Texture, path: PathBuf) {
+        let bus = match gio::bus_get_future(gio::BusType::Session).await {
+            Ok(bus) => bus,
+            Err(error) => {
+                glib::g_warning!(
+                    crate::LOG_DOMAIN,
+                    "no session bus to tell of a screenshot: {error}"
+                );
+                return;
+            }
+        };
+        self.hear(&bus);
+        let hints = HashMap::from([("image-path", gio::File::for_path(&path).uri().to_variant())]);
+        let folder = path
+            .parent()
+            .and_then(Path::file_name)
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let arguments = (
+            "Screenshot",
+            0_u32,
+            "camera-photo-symbolic",
+            "Screenshot Taken",
+            format!("Copied, and saved in {folder}. Click to paint on it."),
+            ["default", "Paint on It"].as_slice(),
+            hints,
+            -1_i32,
+        )
+            .to_variant();
+        let told = bus
+            .call_future(
+                Some(NOTIFICATIONS),
+                NOTIFICATIONS_PATH,
+                NOTIFICATIONS,
+                "Notify",
+                Some(&arguments),
+                Some(glib::VariantTy::new("(u)").expect("a variant type")),
+                gio::DBusCallFlags::NONE,
+                -1,
+            )
+            .await;
+        match told.map(|reply| reply.get::<(u32,)>()) {
+            Ok(Some((id,))) => {
+                self.told.borrow_mut().insert(id, path);
+                self.last.replace(Some((id, shot)));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                glib::g_warning!(crate::LOG_DOMAIN, "a screenshot was not told of: {error}");
+            }
+        }
+    }
+
+    fn hear(self: &Rc<Self>, bus: &gio::DBusConnection) {
+        if self.heard.borrow().is_some() {
+            return;
         }
         let weak = Rc::downgrade(self);
-        let opened = shot.clone();
-        let thumbnail = Thumbnail::new(self, shot, move || {
-            if let Some(screenshots) = weak.upgrade() {
-                if let Some(thumbnail) = screenshots.thumbnail.take() {
-                    thumbnail.window.destroy();
+        let heard = bus.subscribe_to_signal(
+            Some(NOTIFICATIONS),
+            Some(NOTIFICATIONS),
+            None,
+            Some(NOTIFICATIONS_PATH),
+            None,
+            gio::DBusSignalFlags::NONE,
+            move |signal| {
+                let Some(screenshots) = weak.upgrade() else {
+                    return;
+                };
+                let id = signal
+                    .parameters
+                    .try_child_value(0)
+                    .and_then(|id| id.get::<u32>());
+                match (signal.signal_name, id) {
+                    ("ActionInvoked", Some(id)) => screenshots.paint_on(id),
+                    ("NotificationClosed", Some(id)) => screenshots.forget(id),
+                    _ => {}
                 }
-                editor::open(&screenshots.application, &opened, path.clone());
-            }
-        });
-        self.thumbnail.replace(Some(thumbnail));
-        let weak = Rc::downgrade(self);
-        let window = self
-            .thumbnail
+            },
+        );
+        self.heard.replace(Some(heard));
+    }
+
+    fn paint_on(&self, id: u32) {
+        let Some(path) = self.told.borrow().get(&id).cloned() else {
+            return;
+        };
+        let last = self
+            .last
             .borrow()
             .as_ref()
-            .map(|thumbnail| thumbnail.window.clone());
-        glib::timeout_add_local_once(Duration::from_secs(THUMBNAIL_SECONDS), move || {
-            let Some(screenshots) = weak.upgrade() else {
-                return;
-            };
-            let same = screenshots
-                .thumbnail
-                .borrow()
-                .as_ref()
-                .is_some_and(|thumbnail| Some(&thumbnail.window) == window.as_ref());
-            if same && let Some(thumbnail) = screenshots.thumbnail.take() {
-                thumbnail.go();
-            }
-        });
+            .filter(|(last, _)| *last == id)
+            .map(|(_, shot)| shot.clone());
+        let shot = match last {
+            Some(shot) => shot,
+            None => match gdk::Texture::from_filename(&path) {
+                Ok(shot) => shot,
+                Err(error) => {
+                    glib::g_warning!(
+                        crate::LOG_DOMAIN,
+                        "{} cannot be opened: {error}",
+                        path.display()
+                    );
+                    return;
+                }
+            },
+        };
+        editor::open(&self.application, &shot, path);
+    }
+
+    fn forget(&self, id: u32) {
+        self.told.borrow_mut().remove(&id);
+        self.last.borrow_mut().take_if(|(last, _)| *last == id);
     }
 }
 
@@ -255,7 +349,7 @@ async fn pointer_output() -> Result<String, String> {
         .ok_or_else(|| "no displays".to_owned())
 }
 
-fn save(shot: &gdk::Texture, path: &std::path::Path) {
+async fn save(shot: &gdk::Texture, path: &Path) -> Result<(), String> {
     let mut downloader = gdk::TextureDownloader::new(shot);
     downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
     let (bytes, stride) = downloader.download_bytes();
@@ -267,27 +361,25 @@ fn save(shot: &gdk::Texture, path: &std::path::Path) {
         stride,
     );
     let path = path.to_owned();
-    glib::spawn_future_local(async move {
-        let shown = path.display().to_string();
-        let written = gio::spawn_blocking(move || {
-            if let Some(folder) = path.parent() {
-                std::fs::create_dir_all(folder)?;
-            }
-            // Written aside and moved into place, so that no one sees half
-            // a picture.
-            let part = path.with_extension("png.part");
-            std::fs::write(&part, pixels.save_to_png_bytes())?;
-            std::fs::rename(&part, &path)
-        })
-        .await;
-        if let Ok(Err(error)) = written {
-            glib::g_warning!(crate::LOG_DOMAIN, "{shown} was not saved: {error}");
+    let shown = path.display().to_string();
+    gio::spawn_blocking(move || {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
         }
-    });
+        // Written aside and moved into place, so that no one sees half
+        // a picture.
+        let part = path.with_extension("png.part");
+        std::fs::write(&part, pixels.save_to_png_bytes())?;
+        std::fs::rename(&part, &path)
+    })
+    .await
+    .map_err(|_| format!("{shown} was not saved"))?
+    .map_err(|error| format!("{shown} was not saved: {error}"))
 }
 
 struct Tool {
     window: gtk::Window,
+    bar: gtk::Window,
     picture: gdk::Texture,
     canvas: Painted,
     state: Rc<Choice>,
@@ -312,6 +404,7 @@ impl Choice {
                 y: 0.0,
                 width,
                 height,
+                radius: 0.0,
             }),
         }
     }
@@ -362,16 +455,33 @@ impl Tool {
         canvas.set_hexpand(true);
         canvas.set_vexpand(true);
 
+        window.set_child(Some(&canvas));
+
         let (bar, modes, capture, close) = tool_bar();
-        bar.set_margin_top(top_bar_height(&screenshots.application, monitor) + BAR_GAP);
-        let overlay = gtk::Overlay::new();
-        overlay.set_child(Some(&canvas));
-        overlay.add_overlay(&bar);
-        window.set_child(Some(&overlay));
+        bar.set_margin_start(BAR_SHADOW);
+        bar.set_margin_end(BAR_SHADOW);
+        bar.set_margin_bottom(BAR_SHADOW);
+        let bar_window = gtk::Window::builder()
+            .application(&screenshots.application)
+            .title("Screenshot Bar")
+            .css_classes(["screenshot-tool"])
+            .child(&bar)
+            .build();
+        bar_window.init_layer_shell();
+        bar_window.set_namespace(Some("screenshot-bar"));
+        bar_window.set_layer(Layer::Overlay);
+        bar_window.set_monitor(Some(monitor));
+        bar_window.set_anchor(Edge::Top, true);
+        bar_window.set_exclusive_zone(-1);
+        bar_window.set_margin(
+            Edge::Top,
+            top_bar_height(&screenshots.application, monitor) + BAR_GAP,
+        );
         screenshots.glass.make(&bar, Corners::Pill, 3);
 
         let tool = Rc::new(Self {
             window,
+            bar: bar_window,
             picture,
             canvas,
             state,
@@ -380,6 +490,8 @@ impl Tool {
         tool.follow(screenshots, &modes, &close);
         tool.show_capturable();
         tool.window.present();
+        // Over the display frozen, mapped after it.
+        tool.bar.present();
         tool
     }
 
@@ -457,15 +569,19 @@ impl Tool {
         self.canvas.add_controller(click);
 
         let motion = gtk::EventControllerMotion::new();
-        let weak = Rc::downgrade(self);
-        motion.connect_motion(move |_, x, y| {
-            if let Some(tool) = weak.upgrade() {
+        let hover = |tool: &Weak<Self>, x: f64, y: f64| {
+            if let Some(tool) = tool.upgrade() {
                 let hovered = tool.state.window_at(x, y);
                 if tool.state.hovered.replace(hovered) != hovered {
                     tool.show_capturable();
                 }
             }
-        });
+        };
+        // Coming back from the bar, a layer of its own, the pointer enters.
+        let weak = Rc::downgrade(self);
+        motion.connect_enter(move |_, x, y| hover(&weak, x, y));
+        let weak = Rc::downgrade(self);
+        motion.connect_motion(move |_, x, y| hover(&weak, x, y));
         self.canvas.add_controller(motion);
 
         let keys = gtk::EventControllerKey::new();
@@ -550,13 +666,13 @@ fn windows_on(wayland: &Wayland, area: &gdk::Rectangle) -> Vec<Area> {
             let frame = window
                 .frame
                 .filter(|frame| frame.width > 0 && frame.height > 0)?;
-            Some((window.last_active, frame))
+            Some((window.last_active, frame, window.corners))
         })
         .collect();
-    windows.sort_by_key(|(last_active, _)| std::cmp::Reverse(*last_active));
+    windows.sort_by_key(|(last_active, ..)| std::cmp::Reverse(*last_active));
     windows
         .into_iter()
-        .filter_map(|(_, frame)| {
+        .filter_map(|(_, frame, corners)| {
             let left = frame.x.max(area.x());
             let top = frame.y.max(area.y());
             let right = (frame.x + frame.width).min(area.x() + area.width());
@@ -566,6 +682,7 @@ fn windows_on(wayland: &Wayland, area: &gdk::Rectangle) -> Vec<Area> {
                 y: f64::from(top - area.y()),
                 width: f64::from(right - left),
                 height: f64::from(bottom - top),
+                radius: f64::from(corners),
             })
         })
         .collect()
@@ -585,25 +702,17 @@ fn draw_frozen(
         snapshot.append_color(&dim, &whole);
         return;
     };
-    let chosen = chosen.rect();
-    let (left, top) = (chosen.x(), chosen.y());
-    let (right, bottom) = (left + chosen.width(), top + chosen.height());
-    for around in [
-        graphene::Rect::new(0.0, 0.0, width, top),
-        graphene::Rect::new(0.0, bottom, width, height - bottom),
-        graphene::Rect::new(0.0, top, left, bottom - top),
-        graphene::Rect::new(right, top, width - right, bottom - top),
-    ] {
-        if around.width() > 0.0 && around.height() > 0.0 {
-            snapshot.append_color(&dim, &around);
-        }
-    }
+    let shape = gsk::RoundedRect::from_rect(chosen.rect(), chosen.radius as f32);
+    // Dim all but the shape.
+    snapshot.push_mask(gsk::MaskMode::InvertedAlpha);
+    snapshot.push_rounded_clip(&shape);
+    snapshot.append_color(&gdk::RGBA::BLACK, shape.bounds());
+    snapshot.pop();
+    snapshot.pop();
+    snapshot.append_color(&dim, &whole);
+    snapshot.pop();
     let white = gdk::RGBA::WHITE;
-    snapshot.append_border(
-        &gsk::RoundedRect::from_rect(chosen, 0.0),
-        &[2.0; 4],
-        &[white; 4],
-    );
+    snapshot.append_border(&shape, &[2.0; 4], &[white; 4]);
 }
 
 fn top_bar_height(application: &adw::Application, monitor: &gdk::Monitor) -> i32 {
@@ -666,54 +775,4 @@ fn tool_bar() -> (
     bar.append(&capture);
     bar.append(&close);
     (bar, modes, capture, close)
-}
-
-struct Thumbnail {
-    window: gtk::Window,
-    fade: Fade,
-}
-
-impl Thumbnail {
-    fn new(screenshots: &Rc<Screenshots>, shot: &gdk::Texture, open: impl Fn() + 'static) -> Self {
-        let window = gtk::Window::builder()
-            .application(&screenshots.application)
-            .title("Screenshot Taken")
-            .css_classes(["screenshot-thumbnail-window"])
-            .build();
-        window.init_layer_shell();
-        window.set_namespace(Some("screenshot-thumbnail"));
-        window.set_layer(Layer::Overlay);
-        window.set_anchor(Edge::Bottom, true);
-        window.set_anchor(Edge::Right, true);
-        window.set_keyboard_mode(KeyboardMode::None);
-        let height = THUMBNAIL_WIDTH * shot.height() / shot.width().max(1);
-        let picture = gtk::Picture::builder()
-            .paintable(shot)
-            .content_fit(gtk::ContentFit::Contain)
-            .width_request(THUMBNAIL_WIDTH)
-            .height_request(height.clamp(1, THUMBNAIL_WIDTH))
-            .build();
-        let card = gtk::Button::builder()
-            .child(&picture)
-            .tooltip_text("Paint on the Screenshot")
-            .css_classes(["screenshot-thumbnail"])
-            .opacity(0.0)
-            .build();
-        card.connect_clicked(move |_| open());
-        window.set_child(Some(&card));
-        screenshots.glass.make(&card, Corners::Radius(18), 3);
-        let fade = Fade::new(&card);
-        window.present();
-        fade.to(true, FADE_MSEC);
-        Self { window, fade }
-    }
-
-    fn go(self) {
-        self.fade.to(false, FADE_MSEC);
-        let window = self.window;
-        glib::timeout_add_local_once(
-            Duration::from_millis(u64::from(motion::at_speed(FADE_MSEC))),
-            move || window.destroy(),
-        );
-    }
 }

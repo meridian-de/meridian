@@ -7,7 +7,7 @@ use std::{
 };
 
 use gtk::{gdk, prelude::*};
-use meridian_testing::{Client, Image, Session, Window, WindowId, wait_until};
+use meridian_testing::{Client, Image, Session, SessionBuilder, Window, WindowId, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const GREEN: u32 = 0x00ff00;
@@ -22,7 +22,11 @@ struct Shots {
 
 impl Shots {
     fn start() -> Self {
-        let session = Session::start();
+        Self::start_with(Session::builder())
+    }
+
+    fn start_with(builder: SessionBuilder) -> Self {
+        let session = builder.start();
         fs::write(
             session.directory().join("config/user-dirs.dirs"),
             format!(
@@ -230,25 +234,19 @@ fn what_is_painted_on_a_shot_is_saved_over_it() {
     let (_, _, before) = picture(&saved);
     assert_eq!(pixels_of(&before, RED), 0);
 
-    // The thumbnail, green in the corner, opens it to be painted on.
-    let mut corner = None;
-    wait_until("the thumbnail in the corner", || {
+    // The notification of it, the shot green on it at the top right above
+    // the window, opens it to be painted on.
+    let mut shown = None;
+    wait_until("the notification of the shot", || {
         let image = shots.screenshot();
-        let (width, height) = (
-            i32::try_from(image.width).expect("a width"),
-            i32::try_from(image.height).expect("a height"),
-        );
-        let green = |x: i32, y: i32| image.pixel(x, y) == [0, 255, 0];
-        corner = (width - 300..width - 20)
-            .flat_map(|x| (height - 300..height - 20).map(move |y| (x, y)))
-            .find(|&(x, y)| green(x, y) && green(x + 20, y + 20));
-        corner.is_some()
+        let width = i32::try_from(image.width).expect("a width");
+        shown = (width - 450..width - 10)
+            .flat_map(|x| (0..160).map(move |y| (x, y)))
+            .find(|&(x, y)| image.pixel(x, y) == [0, 255, 0]);
+        shown.is_some()
     });
-    let corner = corner.expect("the thumbnail");
-    shots
-        .session
-        .compositor()
-        .click(corner.0 + 20, corner.1 + 20);
+    let (x, y) = shown.expect("the notification");
+    shots.session.compositor().click(x + 4, y + 4);
     let editor = shots.session.compositor().wait_window("Screenshot");
     shots.session.compositor().settle();
 
@@ -263,4 +261,48 @@ fn what_is_painted_on_a_shot_is_saved_over_it() {
         let (_, _, after) = picture(&saved);
         pixels_of(&after, 0xe62d42) > 100
     });
+}
+
+#[test]
+fn the_bar_is_glass_over_the_display_frozen() {
+    let shots =
+        Shots::start_with(Session::builder().setting("org/meridian/appearance", "glass", "true"));
+    let width = i32::try_from(shots.screenshot().width).expect("a width");
+    // The window's left edge under the middle of the bar.
+    let edge = width / 2;
+    shots.session.compositor().move_window(shots.id, edge, 0);
+    shots.session.compositor().settle();
+    shots.open();
+    // In the bar, above its buttons.
+    let y = 32 + 8 + 3;
+    let image = shots.screenshot();
+    let greener = |x: i32| {
+        let [red, green, _] = image.pixel(x, y);
+        i32::from(green) - i32::from(red)
+    };
+    let (near, far) = (greener(edge - 4), greener(edge - 60));
+    assert!(
+        near > far + 12,
+        "the green is not blurred into the bar: {near} greener by it, {far} away"
+    );
+}
+
+#[test]
+fn a_window_chosen_is_outlined_round_as_it_is() {
+    let shots = Shots::start();
+    let window = shots.session.compositor().window(shots.id);
+    let corner = (window.x + 1, window.y + 1);
+    let before = shots.screenshot().pixel(corner.0, corner.1);
+    shots.open();
+    let (x, y) = shots.mode_button(1);
+    shots.session.compositor().click(x, y);
+    let (x, y) = shots.middle();
+    shots.session.compositor().move_pointer(x, y);
+    shots.session.compositor().settle();
+    let after = shots.screenshot().pixel(corner.0, corner.1);
+    let sum = |pixel: [u8; 3]| pixel.iter().map(|&channel| u32::from(channel)).sum::<u32>();
+    assert!(
+        sum(after) + 60 < sum(before),
+        "the corner left out of the window is not dimmed: {before:?} then {after:?}"
+    );
 }

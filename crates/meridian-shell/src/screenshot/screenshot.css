@@ -1,5 +1,4 @@
-window.screenshot-tool,
-window.screenshot-thumbnail-window {
+window.screenshot-tool {
     background: none;
 }
 .screenshot-bar {
@@ -41,22 +40,6 @@ window.screenshot-thumbnail-window {
 .screenshot-bar button.screenshot-close {
     min-width: 32px;
     padding: 0;
-}
-.screenshot-thumbnail {
-    margin: 0 16px 16px 0;
-    padding: 6px;
-    border-radius: 18px;
-    background-color: #36363a;
-    border: 1px solid #424247;
-    box-shadow: 0 2px 8px alpha(black, 0.3);
-}
-.screenshot-thumbnail.glass {
-    background-color: var(--glass-background);
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-shine), 0 2px 8px alpha(black, 0.2);
-}
-.screenshot-thumbnail picture {
-    border-radius: 12px;
 }
 .screenshot-swatch {
     border-radius: 99px;
