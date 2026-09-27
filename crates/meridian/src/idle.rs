@@ -65,6 +65,7 @@ impl State {
     pub(crate) fn seat_used(&mut self) {
         self.wake_outputs();
         self.idle.used = Instant::now();
+        self.shell.performance.input_seen(self.idle.used);
         self.tell_idle();
     }
 

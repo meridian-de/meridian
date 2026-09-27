@@ -77,6 +77,7 @@ use crate::{
     lock::Locked,
     outputs::{Head, management::OutputManagement, power::PowerManagement},
     overview::Overview,
+    performance::Performance,
     pointer::HotCorner,
     render::snapshot::Snapshot,
     security::unsandboxed,
@@ -208,6 +209,7 @@ pub struct Shell {
     pub snapping: Option<Snapping>,
     /// Alt+Tab's row of windows, while its modifiers are held.
     pub switcher: Option<Switcher>,
+    pub performance: Performance,
     next_window: u32,
 }
 
@@ -501,6 +503,10 @@ impl State {
         if previous.workspaces != self.shell.desktop.workspaces {
             self.tidy_workspaces();
         }
+        let overlay = self.shell.desktop.behaviour.performance_overlay;
+        if previous.behaviour.performance_overlay != overlay {
+            self.shell.performance.shown = overlay;
+        }
         let input = self.shell.desktop.input.clone();
         if previous.input.layout != input.layout || previous.input.repeat != input.repeat {
             self.configure_keyboard(&input.layout, input.repeat.rate, input.repeat.delay_ms);
@@ -560,7 +566,12 @@ impl State {
         self.follow_refresh_rates();
         self.draw_switcher();
         self.draw_overview();
+        self.shell.performance.write(now);
+        let started = Instant::now();
         let changed = self.backend.render(&mut self.shell, now);
+        self.shell
+            .performance
+            .drawn(started, Instant::now(), !changed.is_empty());
         if self.shell.workspaces.finish_slide(now) {
             self.tidy_workspaces();
         }

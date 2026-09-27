@@ -209,6 +209,7 @@ impl Store {
                     "hot-corner",
                     "overview-hides-top-bar",
                     "overview-hides-dock",
+                    "performance-overlay",
                 ],
             ),
         }
@@ -315,6 +316,7 @@ impl Store {
             desktop.behaviour.hot_corner = behaviour.boolean("hot-corner");
             desktop.behaviour.overview_hides_top_bar = behaviour.boolean("overview-hides-top-bar");
             desktop.behaviour.overview_hides_dock = behaviour.boolean("overview-hides-dock");
+            desktop.behaviour.performance_overlay = behaviour.boolean("performance-overlay");
         }
         if let Some(workspaces) = &self.workspaces
             && !workspaces.boolean("dynamic")

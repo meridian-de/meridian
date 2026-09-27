@@ -235,6 +235,9 @@ impl State {
             // A lock daemon already running takes the request over.
             Action::LockScreen => self.spawn("meridian-lock"),
             Action::RestoreShortcuts => self.restore_shortcuts(),
+            Action::PerformanceOverlay => {
+                self.shell.performance.shown = !self.shell.performance.shown;
+            }
             Action::Overview => self.toggle_overview(),
             Action::SwitchWorkspace(target) => self.workspace_shortcut(target, false),
             Action::MoveToWorkspace(target) => self.workspace_shortcut(target, true),

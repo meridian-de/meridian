@@ -46,6 +46,8 @@ pub struct Behaviour {
     /// The top bar and the dock fade out while the overview is open.
     pub overview_hides_top_bar: bool,
     pub overview_hides_dock: bool,
+    /// How fast frames come, in a corner of every output.
+    pub performance_overlay: bool,
 }
 
 impl Default for Behaviour {
@@ -56,6 +58,7 @@ impl Default for Behaviour {
             hot_corner: true,
             overview_hides_top_bar: false,
             overview_hides_dock: false,
+            performance_overlay: false,
         }
     }
 }

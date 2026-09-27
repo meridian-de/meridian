@@ -51,6 +51,7 @@ use crate::{
     layers::BELOW,
     lock::Locked,
     overview::{self, Overview},
+    performance,
     settings::Look,
     shell::output_area,
     state::{Closing, DragIcon, Shell},
@@ -155,6 +156,7 @@ pub fn output_elements(
     if cursor {
         painter.cursor(&shell.cursor, shell.pointer);
     }
+    painter.performance(output, shell.performance.panel.as_ref());
     if let Some(locked) = &shell.locked {
         painter.lock(output, locked);
         return painter.elements;
@@ -504,6 +506,39 @@ impl Painter<'_> {
             Rectangle::new(switcher.panel.loc - origin, switcher.panel.size),
             switcher::PANEL_COLOR,
             Radii::all(switcher::PANEL_RADIUS),
+            1.0,
+        )));
+    }
+
+    fn performance(&mut self, output: &Output, panel: Option<&performance::Panel>) {
+        let Some(panel) = panel else {
+            return;
+        };
+        let size = panel.size.to_f64() + Size::from((2.0, 2.0)).upscale(performance::PADDING);
+        let area = output_area(output).size.to_f64();
+        let at = Point::from((
+            (area.w - size.w - performance::MARGIN).round(),
+            performance::MARGIN,
+        ));
+        let origin = self.place.origin.to_f64();
+        let text = origin + at + Point::from((performance::PADDING, performance::PADDING));
+        if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+            self.renderer,
+            self.place.physical(text),
+            &panel.text,
+            None,
+            None,
+            None,
+            Kind::Unspecified,
+        ) {
+            self.elements.push(OutputElement::Buffer(element));
+        }
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            panel.id.clone(),
+            &self.assets.shaders,
+            Rectangle::new(at, size),
+            performance::PANEL_COLOR,
+            Radii::all(performance::RADIUS),
             1.0,
         )));
     }

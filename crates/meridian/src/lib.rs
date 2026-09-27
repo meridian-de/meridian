@@ -22,6 +22,7 @@ mod layers;
 mod lock;
 mod outputs;
 mod overview;
+mod performance;
 mod pointer;
 mod protocols;
 mod render;

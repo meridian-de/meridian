@@ -493,6 +493,7 @@ impl State {
             }
             screen.queued = false;
         }
+        self.shell.performance.shown(Instant::now());
         self.frame();
     }
 }

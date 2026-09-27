@@ -26,6 +26,11 @@
       <summary>Hide the dock in the overview</summary>
       <description>The dock fades out while the overview is open.</description>
     </key>
+    <key name="performance-overlay" type="b">
+      <default>false</default>
+      <summary>Show how fast frames come</summary>
+      <description>The frames a second, how long drawing takes and how long input waits for the screen, in a corner of every display.</description>
+    </key>
     <key name="screenshot-folder" type="s">
       <default>''</default>
       <summary>Where screenshots are saved</summary>

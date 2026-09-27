@@ -40,6 +40,8 @@ pub enum Action {
     LockScreen,
     /// Takes the shortcuts back from a window that has every key to itself.
     RestoreShortcuts,
+    /// Shows how fast frames come, or hides it.
+    PerformanceOverlay,
     Overview,
     SwitchWorkspace(WorkspaceTarget),
     /// Takes the focused window, and the workspace shown, to another.
@@ -314,6 +316,11 @@ pub fn meridian_bindings() -> Vec<Binding> {
             "restore-shortcuts",
             Action::RestoreShortcuts,
             &["<Super>Escape"],
+        ),
+        binding(
+            "performance-overlay",
+            Action::PerformanceOverlay,
+            &["<Shift><Super>F12"],
         ),
         shell_binding(ShellAction::VolumeUp, &["XF86AudioRaiseVolume"]),
         shell_binding(ShellAction::VolumeDown, &["XF86AudioLowerVolume"]),

@@ -35,6 +35,11 @@
       <summary>Take the shortcuts back</summary>
       <description>A window that has every key to itself, such as a remote desktop, gives the shortcuts back until it is focused again.</description>
     </key>
+    <key name="performance-overlay" type="as">
+      <default><![CDATA[['<Shift><Super>F12']]]></default>
+      <summary>Show how fast frames come</summary>
+      <description>Shows or hides the frames a second, how long drawing takes and how long input waits for the screen, in a corner of every display.</description>
+    </key>
     <key name="volume-up" type="as">
       <default><![CDATA[['XF86AudioRaiseVolume']]]></default>
       <summary>Turn the volume up</summary>
