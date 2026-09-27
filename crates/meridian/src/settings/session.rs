@@ -46,11 +46,12 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    /// Hands the settings over now, and again whenever they change.
+    /// Returns the settings as they are, and hands them over again whenever
+    /// they change.
     ///
     /// # Errors
     /// When the thread cannot be started.
-    pub fn start(source: SettingsSource, changed: Sender<Desktop>) -> io::Result<Self> {
+    pub fn start(source: SettingsSource, changed: Sender<Desktop>) -> io::Result<(Self, Desktop)> {
         let (started, starting) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("settings".to_owned())
@@ -61,27 +62,30 @@ impl Watcher {
                 // thread's default when they were made.
                 let pushed = context.with_thread_default(|| {
                     let store = Rc::new(Store::open(&source));
-                    let _ = changed.send(store.read());
+                    let read = store.read();
                     let watched = Rc::downgrade(&store);
                     store.connect_changed(move || {
                         if let Some(store) = watched.upgrade() {
                             let _ = changed.send(store.read());
                         }
                     });
-                    let _ = started.send(main_loop.clone());
+                    let _ = started.send((main_loop.clone(), read));
                     main_loop.run();
                 });
                 if pushed.is_err() {
                     warn!("the settings thread could not take its main context");
                 }
             })?;
-        let main_loop = starting
+        let (main_loop, read) = starting
             .recv()
             .map_err(|_| io::Error::other("the settings thread stopped starting"))?;
-        Ok(Self {
-            main_loop,
-            thread: Some(thread),
-        })
+        Ok((
+            Self {
+                main_loop,
+                thread: Some(thread),
+            },
+            read,
+        ))
     }
 }
 

@@ -110,6 +110,7 @@ impl Desktop {
             .env("GSETTINGS_BACKEND", "memory")
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("XDG_SESSION_DESKTOP")
+            .env_remove("DESKTOP_SESSION")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -234,7 +235,8 @@ fn what_the_bus_starts_finds_the_session() {
             bus.services.join("org.meridian.test.Probe.service"),
             format!(
                 "[D-BUS Service]\nName=org.meridian.test.Probe\n\
-                 Exec=/bin/sh -c 'echo $WAYLAND_DISPLAY $XDG_CURRENT_DESKTOP > {}'\n",
+                 Exec=/bin/sh -c 'echo $WAYLAND_DISPLAY $XDG_CURRENT_DESKTOP \
+                 $DESKTOP_SESSION $XCURSOR_SIZE > {}'\n",
                 root.join("found").display()
             ),
         )
@@ -260,9 +262,15 @@ fn what_the_bus_starts_finds_the_session() {
         .status();
     let found = desktop.path("found");
     wait_until(|| found.exists(), "the probe run");
+    let found = fs::read_to_string(&found).unwrap();
+    let words: Vec<&str> = found.split_whitespace().collect();
     assert_eq!(
-        fs::read_to_string(&found).unwrap().trim(),
-        format!("{} meridian", desktop.wayland_display())
+        words[..3],
+        [desktop.wayland_display().as_str(), "meridian", "meridian"]
+    );
+    assert!(
+        words.get(3).is_some_and(|size| size.parse::<u32>().is_ok()),
+        "no cursor size in {found}"
     );
 }
 
@@ -349,6 +357,10 @@ fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
         )),
         "{set}"
     );
+    assert!(
+        set.contains(" DESKTOP_SESSION=meridian XCURSOR_THEME=") && set.contains(" XCURSOR_SIZE="),
+        "{set}"
+    );
     assert_eq!(
         heard.recv_timeout(WAIT).expect("StartUnit"),
         "StartUnit meridian-session.target replace"
@@ -361,6 +373,6 @@ fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
     assert_eq!(
         heard.recv_timeout(WAIT).expect("UnsetEnvironment"),
         "UnsetEnvironment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
-         XDG_SESSION_TYPE MERIDIAN_SOCKET"
+         XDG_SESSION_TYPE MERIDIAN_SOCKET DESKTOP_SESSION XCURSOR_THEME XCURSOR_SIZE"
     );
 }

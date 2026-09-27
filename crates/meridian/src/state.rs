@@ -82,7 +82,7 @@ use crate::{
     pointer::HotCorner,
     render::snapshot::Snapshot,
     security::unsandboxed,
-    session::ShellActions,
+    session::{DesktopSession, ShellActions},
     settings::{Desktop, Input, Watcher, WindowButton},
     snap_layouts::SnapLayouts,
     switcher::Switcher,
@@ -123,6 +123,8 @@ pub struct State {
     pub super_tap: SuperTap,
     pub shell_actions: ShellActions,
     pub control: Option<ControlSocket>,
+    /// Being the desktop session, when it is.
+    pub session: Option<DesktopSession>,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
     pub waits: Waits,
@@ -465,6 +467,7 @@ impl State {
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
             control: None,
+            session: None,
             settings: None,
             waits: Waits::default(),
             subscribers: Vec::new(),
@@ -503,8 +506,10 @@ impl State {
                 }
             })
             .map_err(|error| anyhow::anyhow!("listening for settings: {error}"))?;
-        self.settings =
-            Some(Watcher::start(source, sender).context("reading the session's settings")?);
+        let (watcher, read) =
+            Watcher::start(source, sender).context("reading the session's settings")?;
+        self.settings = Some(watcher);
+        self.apply_desktop(read);
         Ok(())
     }
 
@@ -517,6 +522,7 @@ impl State {
         self.shell
             .cursor
             .set_theme(&look.cursor_theme, look.cursor_size);
+        self.name_cursor();
         if previous.layouts != self.shell.desktop.layouts {
             self.restore_layout();
         }
@@ -536,6 +542,36 @@ impl State {
         }
         if previous.input.mouse != input.mouse || previous.input.touchpad != input.touchpad {
             self.backend.configure_devices(&input);
+        }
+    }
+
+    fn name_cursor(&mut self) {
+        let (theme, size) = self.shell.cursor.theme();
+        let named = [
+            ("XCURSOR_THEME", theme.to_owned()),
+            ("XCURSOR_SIZE", size.to_string()),
+        ];
+        let mut renamed = false;
+        for (name, value) in &named {
+            match self
+                .environment
+                .iter_mut()
+                .rev()
+                .find(|(set, _)| set == name)
+            {
+                Some((_, set)) if set == value.as_str() => {}
+                Some((_, set)) => {
+                    *set = value.into();
+                    renamed = true;
+                }
+                None => {
+                    self.environment.push((name.into(), value.into()));
+                    renamed = true;
+                }
+            }
+        }
+        if renamed && let Some(session) = &mut self.session {
+            session.rename(&named);
         }
     }
 

@@ -87,7 +87,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     state
         .environment
         .push(("MERIDIAN_SOCKET".into(), control.clone().into()));
-    let session = config
+    state.session = config
         .desktop_session
         .then(|| DesktopSession::start(&mut state.environment));
     if let Some(command) = &config.startup {
@@ -97,7 +97,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         .run(None, &mut state, State::flush)
         .context("running the event loop");
     state.remember_places();
-    if let Some(session) = session {
+    if let Some(session) = state.session.take() {
         session.end();
     }
     ran

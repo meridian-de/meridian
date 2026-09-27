@@ -112,6 +112,11 @@ impl Cursor {
         }
     }
 
+    /// The theme's name and size.
+    pub fn theme(&self) -> (&str, u32) {
+        (&self.theme_name, self.size)
+    }
+
     /// Takes the shapes from another theme, or at another size; an empty
     /// name and 0 are the environment's.
     pub fn set_theme(&mut self, name: &str, size: u32) {

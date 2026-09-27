@@ -7,12 +7,15 @@ use gio::prelude::*;
 use smithay::reexports::calloop::RegistrationToken;
 use tracing::{debug, warn};
 
-const EXPORTED: [&str; 5] = [
+const EXPORTED: [&str; 8] = [
     "WAYLAND_DISPLAY",
     "XDG_CURRENT_DESKTOP",
     "XDG_SESSION_DESKTOP",
     "XDG_SESSION_TYPE",
     "MERIDIAN_SOCKET",
+    "DESKTOP_SESSION",
+    "XCURSOR_THEME",
+    "XCURSOR_SIZE",
 ];
 
 const TARGET: &str = "meridian-session.target";
@@ -34,6 +37,7 @@ impl DesktopSession {
             ("XDG_CURRENT_DESKTOP", own("XDG_CURRENT_DESKTOP")),
             ("XDG_SESSION_DESKTOP", own("XDG_SESSION_DESKTOP")),
             ("XDG_SESSION_TYPE", Some("wayland".to_owned())),
+            ("DESKTOP_SESSION", own("DESKTOP_SESSION")),
         ] {
             let value = value.unwrap_or_else(|| "meridian".to_owned());
             environment.push((name.into(), value.into()));
@@ -57,6 +61,25 @@ impl DesktopSession {
             autostart(&started);
         });
         session
+    }
+
+    /// Tells D-Bus and systemd of names that changed, for what they start
+    /// from now on.
+    pub fn rename(&mut self, named: &[(&str, String)]) {
+        for (name, value) in named {
+            if let Some((_, set)) = self.exported.iter_mut().find(|(set, _)| set == name) {
+                set.clone_from(value);
+            }
+        }
+        let renamed: Vec<(String, String)> = named
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect();
+        std::thread::spawn(move || {
+            if let Some(bus) = session_bus() {
+                tell(&bus, &renamed);
+            }
+        });
     }
 
     /// Ends the graphical session for systemd, and takes the session's names
@@ -230,26 +253,7 @@ fn export(exported: &[(String, String)]) {
     let Some(bus) = session_bus() else {
         return;
     };
-    let activation: HashMap<&str, &str> = exported
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    call(
-        &bus,
-        BUS,
-        "UpdateActivationEnvironment",
-        &(activation,).to_variant(),
-    );
-    let assignments: Vec<String> = exported
-        .iter()
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect();
-    call(
-        &bus,
-        SYSTEMD,
-        "SetEnvironment",
-        &(assignments,).to_variant(),
-    );
+    tell(&bus, exported);
     // Only once systemd has the names, for the services it starts with the
     // session to find it.
     call(
@@ -258,6 +262,24 @@ fn export(exported: &[(String, String)]) {
         "StartUnit",
         &(TARGET, "replace").to_variant(),
     );
+}
+
+fn tell(bus: &gio::DBusConnection, exported: &[(String, String)]) {
+    let activation: HashMap<&str, &str> = exported
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    call(
+        bus,
+        BUS,
+        "UpdateActivationEnvironment",
+        &(activation,).to_variant(),
+    );
+    let assignments: Vec<String> = exported
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    call(bus, SYSTEMD, "SetEnvironment", &(assignments,).to_variant());
 }
 
 fn autostart(exported: &[(String, String)]) {
