@@ -8,7 +8,7 @@
 //! part is left out while its service is missing. A tile or a button can
 //! open a page of its own, which slides in over the card.
 
-mod alerts;
+pub(crate) mod alerts;
 mod bluetooth;
 mod bus;
 mod media;

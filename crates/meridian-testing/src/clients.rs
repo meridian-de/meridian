@@ -52,6 +52,7 @@ use wayland_protocols::{
         xdg_toplevel::{self, XdgToplevel},
         xdg_wm_base::{self, XdgWmBase},
     },
+    xdg::system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1,
     xdg::toplevel_icon::v1::client::{
         xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
         xdg_toplevel_icon_v1::XdgToplevelIconV1,
@@ -203,6 +204,7 @@ pub struct Window {
     inhibit: ZwpIdleInhibitManagerV1,
     inhibitor: Mutex<Option<ZwpIdleInhibitorV1>>,
     icons: XdgToplevelIconManagerV1,
+    bell: XdgSystemBellV1,
     toplevel: XdgToplevel,
     handle: QueueHandle<WindowClient>,
     running: Running,
@@ -248,6 +250,9 @@ impl Window {
         let icons = globals
             .bind(&handle, 1..=1, ())
             .expect("xdg_toplevel_icon_manager_v1");
+        let bell = globals
+            .bind(&handle, 1..=1, ())
+            .expect("xdg_system_bell_v1");
         let input = Arc::default();
         let canvas = Arc::new(Mutex::new(Canvas {
             size: WINDOW_SIZE,
@@ -277,10 +282,17 @@ impl Window {
             inhibit,
             inhibitor: Mutex::default(),
             icons,
+            bell,
             toplevel,
             handle,
             running,
         }
+    }
+
+    /// Rings the bell, as a terminal does for a program that rang it.
+    pub fn ring_bell(&self) {
+        self.bell.ring(Some(&self.surface));
+        self.running.flush();
     }
 
     /// Everything that reached it so far.
@@ -854,7 +866,7 @@ macro_rules! ignore_events {
     };
 }
 
-ignore_events!(WindowClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwpIdleInhibitManagerV1, ZwpIdleInhibitorV1, XdgToplevelIconManagerV1, XdgToplevelIconV1);
+ignore_events!(WindowClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwpIdleInhibitManagerV1, ZwpIdleInhibitorV1, XdgToplevelIconManagerV1, XdgToplevelIconV1, XdgSystemBellV1);
 ignore_events!(LockerClient: WlCompositor, WlSurface, WlShm, WlShmPool, WlOutput, ExtSessionLockManagerV1);
 ignore_events!(CopierClient: ExtDataControlManagerV1, ExtDataControlOfferV1, WlSeat);
 

@@ -563,6 +563,12 @@ impl State {
     }
 }
 
+impl smithay::wayland::xdg_system_bell::XdgSystemBellHandler for State {
+    fn ring(&mut self, _: Option<WlSurface>) {
+        self.shell_actions.activate("bell");
+    }
+}
+
 impl smithay::input::tablet::TabletSeatHandler for State {
     type ToolFocus = WlSurface;
 }

@@ -152,6 +152,9 @@ fn main() -> glib::ExitCode {
             _dark_style_hours: dark_style_hours(),
         }));
         color_picker::install(&shell, application);
+        let bell = gio::SimpleAction::new("bell", None);
+        bell.connect_activate(|_, _| control_center::alerts::ring_bell());
+        application.add_action(&bell);
     });
     application.run()
 }

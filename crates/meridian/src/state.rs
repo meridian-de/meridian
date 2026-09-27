@@ -66,6 +66,7 @@ use smithay::{
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
+        xdg_system_bell::XdgSystemBellState,
         xdg_toplevel_icon::XdgToplevelIconManager,
     },
 };
@@ -438,6 +439,7 @@ impl State {
         TextInputManagerState::new::<Self>(&dh);
         FifoManagerState::new::<Self>(&dh);
         AlphaModifierState::new::<Self>(&dh);
+        XdgSystemBellState::new::<Self>(&dh);
         CommitTimingManagerState::new::<Self>(&dh);
         InputMethodManagerState::new::<Self, _>(&dh, unsandboxed);
         let backend = match config.backend {

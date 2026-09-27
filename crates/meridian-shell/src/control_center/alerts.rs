@@ -1,7 +1,7 @@
 //! What an app's notifications may do, as its own notification settings
 //! say, org.gnome.desktop.notifications.application under the app's name
-//! in `application-children`; and the sound a notification makes, from the
-//! sound theme, played by PipeWire's pw-play.
+//! in `application-children`; and the sounds of a notification and of an
+//! app's bell, from the sound theme, played by PipeWire's pw-play.
 
 use std::path::PathBuf;
 
@@ -11,6 +11,8 @@ const APP_SCHEMA: &str = "org.gnome.desktop.notifications.application";
 const APP_PATH: &str = "/org/gnome/desktop/notifications/application";
 const CHILDREN: &str = "application-children";
 const SOUND: &str = "org.gnome.desktop.sound";
+const WINDOWS: &str = "org.gnome.desktop.wm.preferences";
+const BELL_SOUNDS: [&str; 2] = ["bell-window-system", "bell"];
 const MESSAGE_SOUND: &str = "message-new-instant";
 const FALLBACK_THEME: &str = "freedesktop";
 const PLAYER: &str = "pw-play";
@@ -125,14 +127,40 @@ pub fn play(hints: &glib::VariantDict) {
                 &text("sound-name").unwrap_or_else(|| MESSAGE_SOUND.to_owned()),
             )
         });
-    let Some(file) = file else {
-        return;
+    if let Some(file) = file {
+        play_file(&file);
+    }
+}
+
+/// Plays the bell an app rang, unless the bell or event sounds are off.
+pub fn ring_bell() {
+    let sound = crate::motion::settings_if_installed(SOUND);
+    let off = |settings: Option<&gio::Settings>, key: &str| {
+        settings.is_some_and(|settings| !settings.boolean(key))
     };
+    if off(sound.as_ref(), "event-sounds")
+        || off(
+            crate::motion::settings_if_installed(WINDOWS).as_ref(),
+            "audible-bell",
+        )
+    {
+        return;
+    }
+    let theme = sound
+        .as_ref()
+        .map(|sound| sound.string("theme-name").to_string())
+        .unwrap_or_default();
+    if let Some(file) = BELL_SOUNDS.iter().find_map(|name| themed(&theme, name)) {
+        play_file(&file);
+    }
+}
+
+fn play_file(file: &std::path::Path) {
     if let Err(error) = gio::Subprocess::newv(
         &[PLAYER.as_ref(), file.as_os_str()],
         gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
     ) {
-        glib::g_debug!(crate::LOG_DOMAIN, "no notification sound: {error}");
+        glib::g_debug!(crate::LOG_DOMAIN, "no sound played: {error}");
     }
 }
 
