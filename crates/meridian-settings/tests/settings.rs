@@ -772,17 +772,17 @@ mod shortcuts {
     const REPLACE_SHORTCUT: (i32, i32) = (537, 471);
     // With the window made tall enough for the System group, below
     // Workspaces.
-    const SYSTEM_HEIGHT: i32 = 1960;
-    const OPEN_TERMINAL: i32 = 1810;
-    const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1111);
+    const SYSTEM_HEIGHT: i32 = 2015;
+    const OPEN_TERMINAL: i32 = 1865;
+    const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1139);
     // Custom shortcuts, below the rest in a window taller still.
-    const TALLER_HEIGHT: i32 = 3185;
-    const ADD_CUSTOM: (i32, i32) = (859, 2991);
-    const FIRST_CUSTOM: i32 = 3051;
-    const SECOND_CUSTOM: i32 = 3106;
+    const TALLER_HEIGHT: i32 = 3240;
+    const ADD_CUSTOM: (i32, i32) = (859, 3046);
+    const FIRST_CUSTOM: i32 = 3106;
+    const SECOND_CUSTOM: i32 = 3161;
     const EDIT_CUSTOM_X: i32 = 805;
     const REMOVE_CUSTOM_X: i32 = 845;
-    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1725);
+    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1752);
 
     fn settings() -> Settings {
         let settings = Settings::standard();
@@ -870,7 +870,7 @@ mod shortcuts {
         let settings = Settings::start(Session::builder().size(1600, TALLER_HEIGHT).setting(
             "org/meridian/keybindings",
             "custom-shortcuts",
-            "[('Files', 'nautilus --new-window', '<Super>f'), ('', 'foot -e htop', '')]",
+            "[('Files', 'nautilus --new-window', '<Super>n'), ('', 'foot -e htop', '')]",
         ))
         .tall(TALLER_HEIGHT);
         settings.open(Page::Shortcuts);
@@ -889,7 +889,7 @@ mod shortcuts {
         settings.wait_value(
             MERIDIAN_KEYBINDINGS,
             "custom-shortcuts",
-            "[('Files', 'nautilus --new-window', '<Super>f'), ('', 'foot -e htop', ''), \
+            "[('Files', 'nautilus --new-window', '<Super>n'), ('', 'foot -e htop', ''), \
              ('Top', 'foot -e top', '')]",
         );
         compositor.settle();
@@ -898,7 +898,7 @@ mod shortcuts {
         settings.wait_value(
             MERIDIAN_KEYBINDINGS,
             "custom-shortcuts",
-            "[('Files', 'nautilus --new-window', '<Super>f'), ('', 'foot -e htop', ''), \
+            "[('Files', 'nautilus --new-window', '<Super>n'), ('', 'foot -e htop', ''), \
              ('Top', 'foot -e top', '<Super>t')]",
         );
     }
@@ -912,7 +912,7 @@ mod shortcuts {
         settings.wait_value(
             MERIDIAN_KEYBINDINGS,
             "custom-shortcuts",
-            "[('Files', 'nautilus --new-window', '<Super>f'), ('', 'foot -e htop', '<Super>h')]",
+            "[('Files', 'nautilus --new-window', '<Super>n'), ('', 'foot -e htop', '<Super>h')]",
         );
         assert_eq!(settings.get(KEYBINDINGS, "minimize"), "@as []");
     }
@@ -921,9 +921,9 @@ mod shortcuts {
     fn a_window_action_takes_a_shortcut_from_a_custom_one_on_replace() {
         let settings = custom();
         settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
-        settings.chord(&["Super_L", "f"]);
+        settings.chord(&["Super_L", "n"]);
         settings.click(TALLER_REPLACE_SHORTCUT.0, TALLER_REPLACE_SHORTCUT.1);
-        settings.wait_value(KEYBINDINGS, "minimize", "['<Super>f']");
+        settings.wait_value(KEYBINDINGS, "minimize", "['<Super>n']");
         assert_eq!(
             settings.get(MERIDIAN_KEYBINDINGS, "custom-shortcuts"),
             "[('Files', 'nautilus --new-window', ''), ('', 'foot -e htop', '')]"
@@ -939,7 +939,7 @@ mod shortcuts {
         settings.wait_value(
             MERIDIAN_KEYBINDINGS,
             "custom-shortcuts",
-            "[('Files', 'nautilus --new-window', '<Super>f'), ('Htop', 'foot -e htop', '')]",
+            "[('Files', 'nautilus --new-window', '<Super>n'), ('Htop', 'foot -e htop', '')]",
         );
         settings.session.compositor().settle();
         settings.click(REMOVE_CUSTOM_X, FIRST_CUSTOM);
