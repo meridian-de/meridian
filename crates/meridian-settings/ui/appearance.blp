@@ -212,6 +212,120 @@ Adw.PreferencesPage page {
     }
   }
 
+  Adw.PreferencesGroup themes_group {
+    title: "Themes";
+
+    Adw.ComboRow icon_theme {
+      title: "Icons";
+
+      model: StringList {};
+    }
+
+    Adw.ComboRow cursor_theme {
+      title: "Cursor";
+
+      model: StringList {};
+    }
+
+    Adw.ComboRow cursor_size {
+      title: "Cursor Size";
+
+      model: StringList {
+        strings [
+          "Default",
+          "Medium",
+          "Large",
+          "Larger",
+          "Largest",
+        ]
+      };
+    }
+
+    Adw.ComboRow gtk_theme {
+      title: "GTK 3 Apps";
+      subtitle: "Newer apps keep their own look";
+
+      model: StringList {};
+    }
+  }
+
+  Adw.PreferencesGroup fonts_group {
+    title: "Fonts";
+
+    Adw.ActionRow {
+      title: "Interface";
+      activatable-widget: interface_font;
+
+      [suffix]
+      FontDialogButton interface_font {
+        valign: center;
+
+        dialog: FontDialog {};
+      }
+    }
+
+    Adw.ActionRow {
+      title: "Documents";
+      activatable-widget: document_font;
+
+      [suffix]
+      FontDialogButton document_font {
+        valign: center;
+
+        dialog: FontDialog {};
+      }
+    }
+
+    Adw.ActionRow {
+      title: "Monospace";
+      activatable-widget: monospace_font;
+
+      [suffix]
+      FontDialogButton monospace_font {
+        valign: center;
+
+        dialog: FontDialog {};
+      }
+    }
+
+    Adw.ComboRow font_hinting {
+      title: "Hinting";
+
+      model: StringList {
+        strings [
+          "None",
+          "Slight",
+          "Medium",
+          "Full",
+        ]
+      };
+    }
+
+    Adw.ComboRow font_antialiasing {
+      title: "Antialiasing";
+
+      model: StringList {
+        strings [
+          "None",
+          "Grayscale",
+          "Subpixel",
+        ]
+      };
+    }
+
+    Adw.SpinRow text_scaling {
+      title: "Scaling Factor";
+      digits: 2;
+
+      adjustment: Adjustment {
+        lower: 0.5;
+        upper: 3;
+        step-increment: 0.05;
+        page-increment: 0.25;
+      };
+    }
+  }
+
   Adw.PreferencesGroup windows_group {
     title: "Windows";
 

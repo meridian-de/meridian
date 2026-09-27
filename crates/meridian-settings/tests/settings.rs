@@ -46,7 +46,12 @@ struct Settings {
 
 impl Settings {
     fn start(builder: SessionBuilder) -> Self {
+        Self::prepared(builder, |_| {})
+    }
+
+    fn prepared(builder: SessionBuilder, prepare: impl FnOnce(&Session)) -> Self {
         let session = builder.start();
+        prepare(&session);
         let compositor = session.compositor();
         let app = session.client(session.command(SETTINGS));
         let window = compositor.wait_window("org.meridian.Settings").id;
@@ -154,23 +159,34 @@ mod appearance {
     const ACCENT_Y: i32 = 222;
     const ACCENT_X: i32 = 348;
     const ACCENT_STEP: i32 = 30;
+    const INTERFACE: &str = "org.gnome.desktop.interface";
     const REMOVE_PICTURE: (i32, i32) = (746, 339);
-    const TITLEBAR_BUTTONS: i32 = 567;
-    const BUTTON_PLACEMENT: i32 = 622;
     // In a window TALL_HEIGHT high.
-    const TALL_HEIGHT: i32 = 900;
-    const ANIMATIONS_SWITCH: (i32, i32) = (840, 755);
-    const ANIMATION_SPEED: i32 = 809;
-    const MINIMIZE_EFFECT: i32 = 864;
-    // In a window 1150 high.
-    const GLASS_SWITCH: (i32, i32) = (840, 983);
+    const TALL_HEIGHT: i32 = 1750;
+    const ICONS: i32 = 566;
+    const CURSOR: i32 = 620;
+    const CURSOR_SIZE: i32 = 676;
+    const GTK_3: i32 = 730;
+    const HINTING: i32 = 1014;
+    const ANTIALIASING: i32 = 1070;
+    const MORE_SCALING: (i32, i32) = (846, 1124);
+    const TITLEBAR_BUTTONS: i32 = 1242;
+    const BUTTON_PLACEMENT: i32 = 1297;
+    const ANIMATIONS_SWITCH: (i32, i32) = (840, 1430);
+    const ANIMATION_SPEED: i32 = 1484;
+    const MINIMIZE_EFFECT: i32 = 1539;
+    const GLASS_SWITCH: (i32, i32) = (840, 1658);
 
-    fn settings() -> Settings {
-        Settings::start(Session::builder().size(1600, 900).setting(
+    fn builder() -> SessionBuilder {
+        Session::builder().size(1600, 1800).setting(
             "org/gnome/desktop/wm/preferences",
             "button-layout",
             "'close,minimize,maximize:'",
-        ))
+        )
+    }
+
+    fn settings() -> Settings {
+        Settings::start(builder()).tall(TALL_HEIGHT)
     }
 
     #[test]
@@ -247,7 +263,7 @@ mod appearance {
 
     #[test]
     fn animation_speed() {
-        let settings = settings().tall(TALL_HEIGHT);
+        let settings = settings();
         settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
         settings.wait_value("org.gnome.desktop.interface", "enable-animations", "true");
         settings.pick(ANIMATION_SPEED, &["End"]);
@@ -256,7 +272,7 @@ mod appearance {
 
     #[test]
     fn minimize_effect() {
-        let settings = settings().tall(TALL_HEIGHT);
+        let settings = settings();
         settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
         settings.wait_value("org.gnome.desktop.interface", "enable-animations", "true");
         settings.pick(MINIMIZE_EFFECT, &["End"]);
@@ -291,8 +307,55 @@ mod appearance {
     }
 
     #[test]
+    fn themes_installed_are_offered() {
+        let settings = Settings::prepared(builder(), |session| {
+            let data = session.directory().join("data");
+            let file = |path: &str, content: &str| {
+                let path = data.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, content).unwrap();
+            };
+            file(
+                "icons/zz-icons/index.theme",
+                "[Icon Theme]\nName=Zz Icons\nDirectories=16x16/apps\n",
+            );
+            file(
+                "icons/zz-cursor/index.theme",
+                "[Icon Theme]\nName=Zz Cursor\n",
+            );
+            file("icons/zz-cursor/cursors/left_ptr", "");
+            file("themes/Zz/gtk-3.0/gtk.css", "");
+        })
+        .tall(TALL_HEIGHT);
+        settings.pick(ICONS, &["End"]);
+        settings.wait_value(INTERFACE, "icon-theme", "'zz-icons'");
+        settings.pick(CURSOR, &["End"]);
+        settings.wait_value(INTERFACE, "cursor-theme", "'zz-cursor'");
+        settings.pick(GTK_3, &["End"]);
+        settings.wait_value(INTERFACE, "gtk-theme", "'Zz'");
+    }
+
+    #[test]
+    fn a_larger_cursor() {
+        let settings = settings();
+        settings.pick(CURSOR_SIZE, &["End"]);
+        settings.wait_value(INTERFACE, "cursor-size", "96");
+    }
+
+    #[test]
+    fn how_text_is_drawn() {
+        let settings = settings();
+        settings.pick(HINTING, &["End"]);
+        settings.wait_value(INTERFACE, "font-hinting", "'full'");
+        settings.pick(ANTIALIASING, &["End"]);
+        settings.wait_value(INTERFACE, "font-antialiasing", "'rgba'");
+        settings.click(MORE_SCALING.0, MORE_SCALING.1);
+        settings.wait_value(INTERFACE, "text-scaling-factor", "1.05");
+    }
+
+    #[test]
     fn glass() {
-        let settings = Settings::start(Session::builder().size(1600, 1200)).tall(1150);
+        let settings = settings();
         settings.click(GLASS_SWITCH.0, GLASS_SWITCH.1);
         settings.wait_value("org.meridian.appearance", "glass", "true");
     }

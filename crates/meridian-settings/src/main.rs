@@ -12,6 +12,7 @@ mod rows;
 mod screen_lock;
 mod shortcuts;
 mod sound;
+mod themes;
 mod topbar;
 mod window;
 

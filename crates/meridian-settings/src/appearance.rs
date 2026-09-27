@@ -1,6 +1,6 @@
-//! Style, accent color, wallpaper and window decorations. The widgets show
-//! what `GSettings` holds and write to it; the compositor and the apps pick
-//! the changes up from there.
+//! Style, accent color, wallpaper, themes, fonts and window decorations.
+//! The widgets show what `GSettings` holds and write to it; the compositor
+//! and the apps pick the changes up from there.
 
 use std::{
     cell::Cell,
@@ -12,6 +12,7 @@ use adw::prelude::*;
 use crate::{
     LOG_DOMAIN,
     rows::{bind_choices, builder, installed_settings, object, write},
+    themes::{self, Theme},
 };
 
 const ACCENTS: [&str; 9] = [
@@ -19,6 +20,8 @@ const ACCENTS: [&str; 9] = [
 ];
 
 const THUMBNAIL: i32 = 160;
+
+const CURSOR_SIZES: [i32; 5] = [24, 32, 48, 64, 96];
 
 const RIGHT_BUTTONS: [&str; 3] = ["close", "minimize,close", "minimize,maximize,close"];
 const LEFT_BUTTONS: [&str; 3] = ["close", "close,minimize", "close,minimize,maximize"];
@@ -39,9 +42,13 @@ pub fn page() -> gtk::Widget {
     let interface = installed_settings("org.gnome.desktop.interface");
     let appearance = installed_settings("org.meridian.appearance");
     match &interface {
-        Some(interface) => bind_style(&builder, interface, appearance.as_ref()),
+        Some(interface) => {
+            bind_style(&builder, interface, appearance.as_ref());
+            bind_themes(&builder, interface);
+            bind_fonts(&builder, interface);
+        }
         None => {
-            for group in ["style_group", "motion_group"] {
+            for group in ["style_group", "themes_group", "fonts_group", "motion_group"] {
                 object::<gtk::Widget>(&builder, group).set_visible(false);
             }
         }
@@ -152,6 +159,91 @@ fn bind_style(
     };
     show(interface);
     interface.connect_changed(Some("accent-color"), move |interface, _| show(interface));
+}
+
+fn bind_themes(builder: &gtk::Builder, interface: &gio::Settings) {
+    let icons = themes::folders("icons");
+    for (row, key, found) in [
+        ("icon_theme", "icon-theme", themes::icon_themes(&icons)),
+        (
+            "cursor_theme",
+            "cursor-theme",
+            themes::cursor_themes(&icons),
+        ),
+        (
+            "gtk_theme",
+            "gtk-theme",
+            themes::gtk_themes(&themes::folders("themes")),
+        ),
+    ] {
+        let row: adw::ComboRow = object(builder, row);
+        let labels = row
+            .model()
+            .and_downcast::<gtk::StringList>()
+            .expect("a combo row of strings");
+        for theme in &found {
+            labels.append(&theme.name);
+        }
+        let values = found
+            .iter()
+            .map(|Theme { id, .. }| id.to_variant())
+            .collect();
+        bind_choices(&row, interface, key, values, None);
+    }
+    bind_choices(
+        &object(builder, "cursor_size"),
+        interface,
+        "cursor-size",
+        CURSOR_SIZES.map(|size| size.to_variant()).into(),
+        Some(|size| format!("{} Pixels", size.get::<i32>().unwrap_or_default())),
+    );
+}
+
+fn bind_fonts(builder: &gtk::Builder, interface: &gio::Settings) {
+    for (key, button) in [
+        ("font-name", "interface_font"),
+        ("document-font-name", "document_font"),
+        ("monospace-font-name", "monospace_font"),
+    ] {
+        bind_font(interface, key, &object(builder, button));
+    }
+    bind_choices(
+        &object(builder, "font_hinting"),
+        interface,
+        "font-hinting",
+        ["none", "slight", "medium", "full"]
+            .map(ToVariant::to_variant)
+            .into(),
+        None,
+    );
+    bind_choices(
+        &object(builder, "font_antialiasing"),
+        interface,
+        "font-antialiasing",
+        ["none", "grayscale", "rgba"]
+            .map(ToVariant::to_variant)
+            .into(),
+        None,
+    );
+    interface
+        .bind(
+            "text-scaling-factor",
+            &object::<adw::SpinRow>(builder, "text_scaling"),
+            "value",
+        )
+        .build();
+}
+
+fn bind_font(settings: &gio::Settings, key: &str, button: &gtk::FontDialogButton) {
+    settings
+        .bind(key, button, "font-desc")
+        .mapping(|name, _| Some(gtk::pango::FontDescription::from_string(name.str()?).to_value()))
+        .set_mapping(|font, _| {
+            font.get::<gtk::pango::FontDescription>()
+                .ok()
+                .map(|font| font.to_str().to_variant())
+        })
+        .build();
 }
 
 fn bind_background(builder: &gtk::Builder, page: &gtk::Widget, settings: gio::Settings) {
@@ -397,16 +489,5 @@ fn bind_windows(builder: &gtk::Builder, wm: &gio::Settings) {
             write(&wm, "button-layout", &layout.to_variant());
         });
     }
-    wm.bind(
-        "titlebar-font",
-        &object::<gtk::FontDialogButton>(builder, "title_font"),
-        "font-desc",
-    )
-    .mapping(|name, _| Some(gtk::pango::FontDescription::from_string(name.str()?).to_value()))
-    .set_mapping(|font, _| {
-        font.get::<gtk::pango::FontDescription>()
-            .ok()
-            .map(|font| font.to_str().to_variant())
-    })
-    .build();
+    bind_font(wm, "titlebar-font", &object(builder, "title_font"));
 }
