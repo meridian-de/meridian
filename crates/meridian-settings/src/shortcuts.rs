@@ -35,7 +35,7 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
     }
 }
 
-const ACTIONS: [Action; 44] = [
+const ACTIONS: [Action; 45] = [
     action("close", "Close Window", "windows"),
     action("switch-applications", "Switch Windows", "windows"),
     action(
@@ -144,6 +144,7 @@ const ACTIONS: [Action; 44] = [
     },
     meridian("show-apps", "Show the Apps", "system"),
     meridian("screenshot", "Take a Screenshot", "system"),
+    meridian("clipboard-history", "Show the Clipboard History", "system"),
     meridian(
         "performance-overlay",
         "Show Frame Rate and Delays",
