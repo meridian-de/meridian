@@ -83,6 +83,7 @@ use crate::{
     security::unsandboxed,
     session::ShellActions,
     settings::{Desktop, Input, Watcher, WindowButton},
+    snap_layouts::SnapLayouts,
     switcher::Switcher,
     tiling::Snapping,
     toplevels::{Dock, Toplevels},
@@ -207,6 +208,8 @@ pub struct Shell {
     pub cursor: Cursor,
     /// A window held against an output's edge, and where it goes dropped.
     pub snapping: Option<Snapping>,
+    /// The pointer on a maximize button, and the layouts under it.
+    pub snap_layouts: Option<SnapLayouts>,
     /// Alt+Tab's row of windows, while its modifiers are held.
     pub switcher: Option<Switcher>,
     pub performance: Performance,
@@ -290,6 +293,12 @@ impl Shell {
         self.closing_menus
             .retain(|closing| !closing.motion.done(now));
         self.overview.take_if(|overview| overview.over(now));
+        self.snap_layouts.take_if(|layouts| {
+            !self
+                .windows
+                .iter()
+                .any(|window| window.id == layouts.window)
+        });
         for window in &mut self.windows {
             window.motion.take_if(|motion| motion.done(now));
             if window

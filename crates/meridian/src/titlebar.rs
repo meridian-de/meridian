@@ -6,7 +6,7 @@ use smithay::{
         allocator::Fourcc,
         renderer::{element::memory::MemoryRenderBuffer, utils::CommitCounter},
     },
-    utils::{Logical, Point, Size, Transform},
+    utils::{Logical, Point, Rectangle, Size, Transform},
 };
 
 use crate::settings::{Look, WindowButton};
@@ -102,7 +102,7 @@ struct Written {
 pub struct Titlebar {
     pub commit: CommitCounter,
     painted: Option<(Paint, String)>,
-    title: Option<(Written, Title)>,
+    title: Option<(Written, Option<Title>)>,
 }
 
 impl Titlebar {
@@ -189,17 +189,37 @@ impl Titlebar {
             let title = write(&written, (width / 2.0 - half, f64::from(HEIGHT) / 2.0));
             self.title = Some((written, title));
         }
-        (paint, self.title.as_ref().map(|(_, title)| title))
+        (
+            paint,
+            self.title.as_ref().and_then(|(_, title)| title.as_ref()),
+        )
     }
 
     /// The button under a point on the bar, in its own coordinates.
     pub fn button_at(look: &Look, width: i32, x: f64, y: f64) -> Option<WindowButton> {
-        let middle = f64::from(HEIGHT) / 2.0;
-        slots(look, width).into_iter().find_map(|(button, center)| {
-            ((x - center).abs() <= SLOT_WIDTH / 2.0 && (y - middle).abs() <= SLOT_WIDTH / 2.0)
-                .then_some(button)
-        })
+        slots(look, width)
+            .into_iter()
+            .find_map(|(button, center)| slot(center).contains((x, y)).then_some(button))
     }
+
+    /// Where a button is on a bar `width` wide, if the bar has it.
+    pub fn button_area(
+        look: &Look,
+        width: i32,
+        button: WindowButton,
+    ) -> Option<Rectangle<f64, Logical>> {
+        slots(look, width)
+            .into_iter()
+            .find_map(|(shown, center)| (shown == button).then(|| slot(center)))
+    }
+}
+
+fn slot(center: f64) -> Rectangle<f64, Logical> {
+    let middle = f64::from(HEIGHT) / 2.0;
+    Rectangle::new(
+        (center - SLOT_WIDTH / 2.0, middle - SLOT_WIDTH / 2.0).into(),
+        (SLOT_WIDTH, SLOT_WIDTH).into(),
+    )
 }
 
 fn slots(look: &Look, width: i32) -> Vec<(WindowButton, f64)> {
@@ -217,7 +237,7 @@ fn slots(look: &Look, width: i32) -> Vec<(WindowButton, f64)> {
     slots
 }
 
-fn write(written: &Written, (left, middle): (f64, f64)) -> Title {
+fn write(written: &Written, (left, middle): (f64, f64)) -> Option<Title> {
     let layout = |context: &cairo::Context| {
         let layout = pangocairo::functions::create_layout(context);
         pangocairo::functions::context_set_resolution(&layout.context(), 96.0);
@@ -243,8 +263,7 @@ fn write(written: &Written, (left, middle): (f64, f64)) -> Title {
     let width = (written.width + shift.x).ceil() as i32;
     let height = (f64::from(height.max(1)) + shift.y).ceil() as i32;
     let mut surface =
-        cairo::ImageSurface::create(cairo::Format::ARgb32, width * scale, height * scale)
-            .expect("a title-sized image");
+        cairo::ImageSurface::create(cairo::Format::ARgb32, width * scale, height * scale).ok()?;
     {
         let context = cairo::Context::new(&surface).expect("a context on an image");
         context.scale(f64::from(scale), f64::from(scale));
@@ -267,11 +286,11 @@ fn write(written: &Written, (left, middle): (f64, f64)) -> Title {
         Transform::Normal,
         None,
     );
-    Title {
+    Some(Title {
         buffer,
         at,
         size: (f64::from(width), f64::from(height)).into(),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -295,6 +314,20 @@ mod tests {
             Titlebar::button_at(&look, width, f64::from(width) - 6.0 - 14.0, 20.0),
             Some(WindowButton::Close)
         );
+    }
+
+    #[test]
+    fn a_title_too_wide_for_an_image_is_left_out() {
+        let content = Content {
+            width: 40_000,
+            title: "Wide".to_owned(),
+            active: true,
+            maximized: false,
+            round: 1.0,
+        };
+        let mut titlebar = Titlebar::default();
+        let (_, title) = titlebar.draw(&Look::default(), &content, 2);
+        assert!(title.is_none());
     }
 
     #[test]

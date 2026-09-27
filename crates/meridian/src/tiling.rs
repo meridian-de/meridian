@@ -1,6 +1,6 @@
 //! Windows dragged against an output's edges: dropped there, they cover
 //! half of what the output leaves windows, a quarter at its corners, or
-//! all of it at the top.
+//! all of it at the top. Snap layouts lay them in thirds too.
 
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,11 @@ pub enum Tile {
     TopRight,
     BottomLeft,
     BottomRight,
+    LeftThird,
+    MiddleThird,
+    RightThird,
+    LeftTwoThirds,
+    RightTwoThirds,
 }
 
 /// What a window dropped where the pointer is does.
@@ -50,33 +55,42 @@ pub enum Snap {
 impl Tile {
     /// Its part of `area`, split on whole pixels.
     pub fn area(self, area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
-        let (left, top) = (area.size.w / 2, area.size.h / 2);
-        let (right, bottom) = (area.size.w - left, area.size.h - top);
-        let (x, w) = match self {
-            Self::Left | Self::TopLeft | Self::BottomLeft => (area.loc.x, left),
-            Self::Right | Self::TopRight | Self::BottomRight => (area.loc.x + left, right),
+        let (width, height) = (area.size.w, area.size.h);
+        let (half, third, two_thirds) = (width / 2, width / 3, width * 2 / 3);
+        let (left, right) = match self {
+            Self::Left | Self::TopLeft | Self::BottomLeft => (0, half),
+            Self::Right | Self::TopRight | Self::BottomRight => (half, width),
+            Self::LeftThird => (0, third),
+            Self::MiddleThird => (third, two_thirds),
+            Self::RightThird => (two_thirds, width),
+            Self::LeftTwoThirds => (0, two_thirds),
+            Self::RightTwoThirds => (third, width),
         };
-        let (y, h) = match self {
-            Self::Left | Self::Right => (area.loc.y, area.size.h),
-            Self::TopLeft | Self::TopRight => (area.loc.y, top),
-            Self::BottomLeft | Self::BottomRight => (area.loc.y + top, bottom),
+        let (top, bottom) = match self {
+            Self::TopLeft | Self::TopRight => (0, height / 2),
+            Self::BottomLeft | Self::BottomRight => (height / 2, height),
+            _ => (0, height),
         };
-        Rectangle::new((x, y).into(), (w, h).into())
+        Rectangle::new(
+            (area.loc.x + left, area.loc.y + top).into(),
+            (right - left, bottom - top).into(),
+        )
     }
 
     /// The edges it keeps against others, for the client to square.
     pub fn states(self) -> &'static [XdgState] {
         match self {
-            Self::Left => &[
+            Self::Left | Self::LeftThird | Self::LeftTwoThirds => &[
                 XdgState::TiledLeft,
                 XdgState::TiledTop,
                 XdgState::TiledBottom,
             ],
-            Self::Right => &[
+            Self::Right | Self::RightThird | Self::RightTwoThirds => &[
                 XdgState::TiledRight,
                 XdgState::TiledTop,
                 XdgState::TiledBottom,
             ],
+            Self::MiddleThird => &[XdgState::TiledTop, XdgState::TiledBottom],
             Self::TopLeft => &[XdgState::TiledLeft, XdgState::TiledTop],
             Self::TopRight => &[XdgState::TiledRight, XdgState::TiledTop],
             Self::BottomLeft => &[XdgState::TiledLeft, XdgState::TiledBottom],
@@ -277,5 +291,20 @@ mod tests {
         let bottom = Tile::BottomRight.area(area);
         assert_eq!(top.loc.y + top.size.h, bottom.loc.y);
         assert_eq!(bottom.loc.y + bottom.size.h, 731);
+    }
+
+    #[test]
+    fn thirds_meet_and_two_thirds_end_where_a_third_begins() {
+        let area = Rectangle::new((10, 30).into(), (1001, 700).into());
+        let [left, middle, right] =
+            [Tile::LeftThird, Tile::MiddleThird, Tile::RightThird].map(|tile| tile.area(area));
+        assert_eq!(left.loc.x, 10);
+        assert_eq!(left.loc.x + left.size.w, middle.loc.x);
+        assert_eq!(middle.loc.x + middle.size.w, right.loc.x);
+        assert_eq!(right.loc.x + right.size.w, 1011);
+        assert_eq!(middle.size.h, 700);
+        let wide = Tile::LeftTwoThirds.area(area);
+        assert_eq!(wide.loc.x + wide.size.w, right.loc.x);
+        assert_eq!(Tile::RightTwoThirds.area(area).loc.x, middle.loc.x);
     }
 }

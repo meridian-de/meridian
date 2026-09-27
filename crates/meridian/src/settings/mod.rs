@@ -40,6 +40,9 @@ pub struct Behaviour {
     /// A window dropped against an output's side covers half of it, a
     /// quarter at its corners, all of it at its top.
     pub edge_tiling: bool,
+    /// The pointer resting on a maximize button shows the ways the window
+    /// can lie on its output.
+    pub snap_layouts: bool,
     /// Pushing the pointer into an output's top left corner opens the
     /// overview, and closes it.
     pub hot_corner: bool,
@@ -55,6 +58,7 @@ impl Default for Behaviour {
         Self {
             resize_with_right_button: true,
             edge_tiling: true,
+            snap_layouts: true,
             hot_corner: true,
             overview_hides_top_bar: false,
             overview_hides_dock: false,

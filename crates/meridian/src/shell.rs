@@ -602,6 +602,7 @@ impl State {
         };
         window.tile = Some(tile);
         window.toplevel().with_pending_state(|state| {
+            state.states.unset(XdgState::Maximized);
             for tiled in TILED {
                 state.states.unset(tiled);
             }

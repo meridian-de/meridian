@@ -32,6 +32,7 @@ mod security;
 mod session;
 pub mod settings;
 mod shell;
+mod snap_layouts;
 mod state;
 mod switcher;
 mod tearing;

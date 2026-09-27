@@ -1,9 +1,15 @@
 //! Windows dropped against the edges of an output: halves at its sides,
-//! quarters at its corners, all of it at its top.
+//! quarters at its corners, all of it at its top; and laid out from the snap
+//! layouts under the maximize button.
 
 mod support;
 
-use meridian::control::{PointerAction, Request, WindowInfo};
+use std::{thread, time::Duration};
+
+use meridian::{
+    control::{PointerAction, Request, WindowInfo},
+    settings::WindowButton,
+};
 
 use support::{BACKGROUND, Session, Solid, close_to, frame, solid::Running};
 
@@ -16,6 +22,21 @@ fn open(session: &Session) -> (Running, WindowInfo, (i32, i32)) {
     session.move_window(window.id, 300, 200);
     session.settle();
     (client, session.window(window.id), (450, 220))
+}
+
+const MAXIMIZE: (i32, i32) = (600 - 52, 220);
+const MIDDLE_THIRD: (i32, i32) = (630, 270);
+
+fn with_maximize_buttons(session: &Session) {
+    session.change_settings(|desktop| {
+        desktop.look.buttons.right = vec![WindowButton::Close, WindowButton::Maximize];
+    });
+}
+
+fn rest_on_maximize(session: &Session) {
+    point_at(session, MAXIMIZE);
+    thread::sleep(Duration::from_millis(500));
+    session.settle();
 }
 
 fn point_at(session: &Session, (x, y): (i32, i32)) {
@@ -128,4 +149,47 @@ fn without_edge_tiling_a_window_is_dropped_as_it_is() {
         frame(&session.window(window.id)),
         (-150, 280, window.width, window.height)
     );
+}
+
+#[test]
+fn a_part_of_a_snap_layout_clicked_lays_the_window_there() {
+    let session = Session::start();
+    with_maximize_buttons(&session);
+    let (_client, window, _) = open(&session);
+    let (x, y) = MIDDLE_THIRD;
+    assert!(close_to(session.screenshot().pixel(x, y), BACKGROUND));
+    rest_on_maximize(&session);
+    assert!(!close_to(session.screenshot().pixel(x, y), BACKGROUND));
+    session.click(x, y);
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (WIDTH / 3, 0, WIDTH * 2 / 3 - WIDTH / 3, HEIGHT)
+    );
+}
+
+#[test]
+fn snap_layouts_go_once_the_pointer_leaves_them() {
+    let session = Session::start();
+    with_maximize_buttons(&session);
+    let (_client, window, _) = open(&session);
+    rest_on_maximize(&session);
+    let (x, y) = MIDDLE_THIRD;
+    point_at(&session, (x, 500));
+    session.settle();
+    assert!(close_to(session.screenshot().pixel(x, y), BACKGROUND));
+    session.click(x, y);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), frame(&window));
+}
+
+#[test]
+fn without_snap_layouts_the_maximize_button_shows_none() {
+    let session = Session::start();
+    with_maximize_buttons(&session);
+    session.change_settings(|desktop| desktop.behaviour.snap_layouts = false);
+    let (_client, _window, _) = open(&session);
+    rest_on_maximize(&session);
+    let (x, y) = MIDDLE_THIRD;
+    assert!(close_to(session.screenshot().pixel(x, y), BACKGROUND));
 }

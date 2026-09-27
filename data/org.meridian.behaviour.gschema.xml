@@ -11,6 +11,11 @@
       <summary>Tile windows dropped at the screen's edges</summary>
       <description>A window dragged against the left or right edge of a display covers that half of it, against a corner that quarter, and against the top all of it.</description>
     </key>
+    <key name="snap-layouts" type="b">
+      <default>true</default>
+      <summary>Show snap layouts on the maximize button</summary>
+      <description>The pointer resting on a window's maximize button shows the ways the window can lie on the display, in halves, thirds and quarters; the part clicked lays it there.</description>
+    </key>
     <key name="hot-corner" type="b">
       <default>true</default>
       <summary>Open the overview from the top left corner</summary>

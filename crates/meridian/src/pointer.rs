@@ -66,6 +66,12 @@ impl State {
             self.switcher_hover(location);
         } else if self.overview_active() {
             self.overview_hover(location);
+        } else if !self
+            .seat
+            .get_pointer()
+            .is_some_and(|pointer| pointer.is_grabbed())
+        {
+            self.snap_layouts_hover(location);
         }
         self.repoint(time);
     }
@@ -282,7 +288,7 @@ impl State {
         if self.locked() {
             return self.lock_surface_under(point);
         }
-        if self.switcher_shown() {
+        if self.switcher_shown() || self.snap_layouts_under(point) {
             return None;
         }
         if let Some((_, hit)) = self.layer_above(point) {
@@ -302,6 +308,9 @@ impl State {
         if self.locked() {
             self.press_lock(point);
             return false;
+        }
+        if self.snap_layouts_press(point) {
+            return true;
         }
         if let Some((layer, _)) = self.layer_above(point) {
             self.press_layer(&layer);

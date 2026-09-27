@@ -206,6 +206,7 @@ impl Store {
                 &[
                     "resize-with-right-button",
                     "edge-tiling",
+                    "snap-layouts",
                     "hot-corner",
                     "overview-hides-top-bar",
                     "overview-hides-dock",
@@ -313,6 +314,7 @@ impl Store {
             desktop.behaviour.resize_with_right_button =
                 behaviour.boolean("resize-with-right-button");
             desktop.behaviour.edge_tiling = behaviour.boolean("edge-tiling");
+            desktop.behaviour.snap_layouts = behaviour.boolean("snap-layouts");
             desktop.behaviour.hot_corner = behaviour.boolean("hot-corner");
             desktop.behaviour.overview_hides_top_bar = behaviour.boolean("overview-hides-top-bar");
             desktop.behaviour.overview_hides_dock = behaviour.boolean("overview-hides-dock");

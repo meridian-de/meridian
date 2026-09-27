@@ -54,6 +54,7 @@ use crate::{
     performance,
     settings::Look,
     shell::output_area,
+    snap_layouts::{self, SnapLayouts},
     state::{Closing, DragIcon, Shell},
     switcher::{self, Switcher},
     tiling::Snapping,
@@ -171,9 +172,8 @@ pub fn output_elements(
             .element(painter.renderer, painter.place, pose);
         painter.elements.push(OutputElement::Texture(element));
     }
-    if let Some(switcher) = &shell.switcher {
-        painter.switcher(output, switcher);
-    }
+    painter.switcher(output, shell.switcher.as_ref());
+    painter.snap_layouts(output, shell.snap_layouts.as_ref());
     painter.layers(output, shell.layers_above(output), shell);
     let bounds = shell
         .outputs
@@ -445,10 +445,12 @@ impl Painter<'_> {
         )));
     }
 
-    fn switcher(&mut self, output: &Output, switcher: &Switcher) {
-        if &switcher.output != output || !switcher.shown(self.now) {
+    fn switcher(&mut self, output: &Output, switcher: Option<&Switcher>) {
+        let Some(switcher) =
+            switcher.filter(|switcher| &switcher.output == output && switcher.shown(self.now))
+        else {
             return;
-        }
+        };
         let origin = self.place.origin.to_f64();
         if let Some(title) = &switcher.title {
             let text = title.size.to_f64()
@@ -506,6 +508,39 @@ impl Painter<'_> {
             Rectangle::new(switcher.panel.loc - origin, switcher.panel.size),
             switcher::PANEL_COLOR,
             Radii::all(switcher::PANEL_RADIUS),
+            1.0,
+        )));
+    }
+
+    fn snap_layouts(&mut self, output: &Output, layouts: Option<&SnapLayouts>) {
+        let Some(layouts) =
+            layouts.filter(|layouts| &layouts.output == output && layouts.shown(self.now))
+        else {
+            return;
+        };
+        let origin = self.place.origin.to_f64();
+        let [r, g, b, _] = self.look.accent;
+        for (index, part) in layouts.parts.iter().enumerate() {
+            let color = if layouts.hovered == Some(index) {
+                [r, g, b, 1.0]
+            } else {
+                snap_layouts::PART_COLOR
+            };
+            self.elements.push(OutputElement::Shape(RoundedRect::new(
+                part.id.clone(),
+                &self.assets.shaders,
+                Rectangle::new(part.area.loc - origin, part.area.size),
+                color,
+                Radii::all(snap_layouts::PART_RADIUS),
+                1.0,
+            )));
+        }
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            layouts.panel_id.clone(),
+            &self.assets.shaders,
+            Rectangle::new(layouts.panel.loc - origin, layouts.panel.size),
+            switcher::PANEL_COLOR,
+            Radii::all(snap_layouts::PANEL_RADIUS),
             1.0,
         )));
     }
