@@ -538,6 +538,29 @@ fn a_workspace_clicked_is_shown_and_the_overview_stays() {
 }
 
 #[test]
+fn super_and_the_wheel_go_between_workspaces_and_the_overview_stays() {
+    let overview = Overview::start(false);
+    overview.open();
+    let scroll = |dy: f64| {
+        overview.session.key("Super_L", KeyAction::Press);
+        overview
+            .session
+            .request(Request::Pointer(PointerAction::Scroll { dx: 0.0, dy }));
+        overview.session.key("Super_L", KeyAction::Release);
+        overview.session.settle();
+    };
+    scroll(1.0);
+    assert_eq!(workspaces(&overview.session), (2, 2));
+    let shown = overview.shown(None);
+    assert!(shown.active && shown.places.is_empty());
+    scroll(-1.0);
+    assert_eq!(workspaces(&overview.session), (2, 1));
+    let shown = overview.shown(None);
+    assert!(shown.active, "still open");
+    assert_eq!(shown.places.len(), 3);
+}
+
+#[test]
 fn a_window_dropped_on_a_workspace_goes_there() {
     let overview = Overview::start(false);
     overview.open();

@@ -512,7 +512,7 @@ impl State {
         }
     }
 
-    fn overview_workspace(&mut self, workspace: WorkspaceId) {
+    pub(crate) fn overview_workspace(&mut self, workspace: WorkspaceId) {
         if self.shell.workspaces.is_active(workspace) {
             self.close_overview(None);
             return;

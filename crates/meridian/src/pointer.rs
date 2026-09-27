@@ -272,12 +272,15 @@ impl State {
 
     pub(crate) fn pointer_scrolled(&mut self, frame: AxisFrame) {
         self.seat_used();
-        if self.overview_active() || self.switcher_shown() {
+        if self.switcher_shown() {
             return;
         }
         if self.super_held() && !self.locked() {
             self.super_tap = SuperTap::Up;
             self.scroll_workspaces(&frame);
+            return;
+        }
+        if self.overview_active() {
             return;
         }
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
@@ -306,7 +309,13 @@ impl State {
             ..0.0 => active.saturating_sub(1),
             _ => (active + 1).min(last),
         };
-        self.switch_workspace(index);
+        if !self.overview_active() {
+            self.switch_workspace(index);
+        } else if index != active
+            && let Some(&id) = row.ids().get(index)
+        {
+            self.overview_workspace(id);
+        }
     }
 
     fn super_held(&self) -> bool {
