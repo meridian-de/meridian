@@ -37,8 +37,10 @@ impl Osd {
         window.init_layer_shell();
         window.set_namespace(Some("osd"));
         window.set_layer(Layer::Overlay);
-        window.set_anchor(Edge::Top, true);
-        window.set_anchor(Edge::Right, true);
+        // Over the middle of the bottom, clear of the dock and of the
+        // panels whose room is kept.
+        window.set_anchor(Edge::Bottom, true);
+        window.set_exclusive_zone(0);
         window.set_keyboard_mode(KeyboardMode::None);
         let icon = gtk::Image::new();
         let level = gtk::LevelBar::builder()

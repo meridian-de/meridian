@@ -2,7 +2,7 @@ window.osd {
     background: none;
 }
 .osd-pill {
-    margin: 8px 12px 12px;
+    margin: 12px 12px 24px;
     padding: 12px 18px;
     min-width: 200px;
     border-radius: 99px;

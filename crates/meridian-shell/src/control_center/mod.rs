@@ -1154,7 +1154,7 @@ impl ControlCenter {
             if let (Some(center), Some(level)) =
                 (weak.upgrade(), level.and_then(glib::Variant::get::<f64>))
             {
-                center.show_osd("display-brightness-symbolic", Some(level.clamp(0.0, 1.0)));
+                center.show_level("display-brightness-symbolic", level.clamp(0.0, 1.0));
             }
         });
         self.application.add_action(&action);
@@ -1163,6 +1163,12 @@ impl ControlCenter {
     fn show_osd(&self, icon: &str, level: Option<f64>) {
         if let Some(osd) = self.osd.borrow().as_ref() {
             osd.show(icon, level);
+        }
+    }
+
+    fn show_level(&self, icon: &str, level: f64) {
+        if !self.popover.is_visible() {
+            self.show_osd(icon, Some(level));
         }
     }
 
@@ -1194,9 +1200,9 @@ impl ControlCenter {
         let muted = !bus::flag(Some(audio), "Muted");
         bus::call(audio, "SetMuted", Some((muted,).to_variant()));
         let level = bus::level(Some(audio), "Volume");
-        self.show_osd(
+        self.show_level(
             volume_icon(level, muted || level <= 0.0),
-            Some(if muted { 0.0 } else { level }),
+            if muted { 0.0 } else { level },
         );
     }
 
@@ -1266,7 +1272,7 @@ impl ControlCenter {
             1.0,
         );
         bus::call(audio, "SetVolume", Some((level,).to_variant()));
-        self.show_osd(volume_icon(level, level <= 0.0), Some(level));
+        self.show_level(volume_icon(level, level <= 0.0), level);
     }
 
     fn step_brightness(&self, step: f64) {
@@ -1285,7 +1291,7 @@ impl ControlCenter {
         )
         .min(1.0);
         bus::call(backlight, "SetBrightness", Some((level,).to_variant()));
-        self.show_osd("display-brightness-symbolic", Some(level));
+        self.show_level("display-brightness-symbolic", level);
     }
 }
 

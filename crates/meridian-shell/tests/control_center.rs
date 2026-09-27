@@ -549,7 +549,7 @@ const VOLUME_Y: i32 = 450;
 const OUTPUTS: (i32, i32) = (900, 450);
 const BACK: (i32, i32) = (581, 74);
 const PAGE_SWITCH: (i32, i32) = (908, 74);
-const OSD: (i32, i32) = (900, 48);
+const OSD: (i32, i32) = (592, 519);
 
 fn choice(row: i32) -> (i32, i32) {
     (640, 120 + 40 * row)
@@ -1141,6 +1141,20 @@ fn a_volume_key_shows_the_level() {
     center.key("XF86AudioLowerVolume");
     wait_until("the level to show", || center.shows(OSD, MENU_COLOR));
     wait_until("the level to go", || !center.shows(OSD, MENU_COLOR));
+}
+
+#[test]
+fn with_the_card_open_a_volume_key_moves_its_slider_and_shows_no_level() {
+    let center = Center::start();
+    center.open_menu();
+    center.key("XF86AudioRaiseVolume");
+    center.wait_volume(0.55);
+    thread::sleep(Duration::from_millis(300));
+    let layers = center.session.compositor().layers();
+    assert!(
+        !layers.iter().any(|layer| layer.namespace == "osd"),
+        "the level shows over the card"
+    );
 }
 
 #[test]
