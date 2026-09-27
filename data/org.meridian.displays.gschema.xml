@@ -12,6 +12,34 @@
       <summary>How bright white is on a display in HDR</summary>
       <description>In cd/m², for everything that is not made for high dynamic range: most windows and the desktop itself.</description>
     </key>
+    <key name="night-light" type="b">
+      <default>false</default>
+      <summary>Night light</summary>
+      <description>The displays are shown warmer, with less blue, all the time or from one hour to another.</description>
+    </key>
+    <key name="night-light-temperature" type="u">
+      <range min="1700" max="6500"/>
+      <default>4000</default>
+      <summary>How warm night light is</summary>
+      <description>In kelvin: 6500 is the displays as they are, lower is warmer.</description>
+    </key>
+    <key name="night-light-scheduled" type="b">
+      <default>true</default>
+      <summary>Night light only at night</summary>
+      <description>From night-light-from to night-light-to, fading in and out over half an hour; otherwise all the time.</description>
+    </key>
+    <key name="night-light-from" type="u">
+      <range min="0" max="23"/>
+      <default>20</default>
+      <summary>The hour night light starts</summary>
+      <description/>
+    </key>
+    <key name="night-light-to" type="u">
+      <range min="0" max="23"/>
+      <default>6</default>
+      <summary>The hour night light ends</summary>
+      <description/>
+    </key>
     <key name="variable-refresh-rate" type="s">
       <choices>
         <choice value="fullscreen"/>

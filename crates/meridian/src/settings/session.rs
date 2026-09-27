@@ -215,7 +215,18 @@ impl Store {
             keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
             appearance: open(APPEARANCE, &["animation-speed", "minimize-effect"]),
             meridian_keybindings: open(MERIDIAN_KEYBINDINGS, &meridian_keys),
-            displays: open(DISPLAYS, &["layouts", "variable-refresh-rate"]),
+            displays: open(
+                DISPLAYS,
+                &[
+                    "layouts",
+                    "variable-refresh-rate",
+                    "night-light",
+                    "night-light-temperature",
+                    "night-light-scheduled",
+                    "night-light-from",
+                    "night-light-to",
+                ],
+            ),
             workspaces: open(WORKSPACES, &["dynamic"]),
             workspace_count: open(WM, &["num-workspaces"]),
             dock: open(DOCK, &["live-previews"]),
@@ -312,6 +323,7 @@ impl Store {
             desktop.layouts = read_layouts(&displays.value("layouts"));
             desktop.variable_refresh_rate_always =
                 displays.string("variable-refresh-rate") == "always";
+            desktop.night_light = read_night_light(displays);
         }
         desktop.live_previews = self
             .dock
@@ -410,6 +422,16 @@ impl Store {
             touchpad.click = ClickMethod::parse(&pad.string("click-method"));
             touchpad.send_events = SendEvents::parse(&pad.string("send-events"));
         }
+    }
+}
+
+fn read_night_light(displays: &gio::Settings) -> super::NightLight {
+    super::NightLight {
+        enabled: displays.boolean("night-light"),
+        temperature: displays.uint("night-light-temperature"),
+        scheduled: displays.boolean("night-light-scheduled"),
+        from: displays.uint("night-light-from"),
+        to: displays.uint("night-light-to"),
     }
 }
 

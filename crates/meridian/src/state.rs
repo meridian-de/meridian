@@ -75,6 +75,7 @@ use crate::{
     idle::Idle,
     keyboard::SuperTap,
     lock::Locked,
+    night_light::{self, Warmth},
     outputs::{Head, management::OutputManagement, power::PowerManagement},
     overview::Overview,
     performance::Performance,
@@ -222,6 +223,7 @@ pub struct Shell {
     pub performance: Performance,
     pub places: Places,
     pub screen_time: ScreenTime,
+    pub warmth: Warmth,
     next_window: u32,
 }
 
@@ -506,6 +508,12 @@ impl State {
                 },
             )
             .map_err(|error| anyhow::anyhow!("starting the screen time clock: {error}"))?;
+        handle
+            .insert_source(Timer::immediate(), |_, (), state| {
+                state.follow_night_light();
+                TimeoutAction::ToDuration(night_light::EVERY)
+            })
+            .map_err(|error| anyhow::anyhow!("starting night light: {error}"))?;
         Ok(state)
     }
 
@@ -546,6 +554,9 @@ impl State {
         }
         if previous.behaviour.tile_gaps != self.shell.desktop.behaviour.tile_gaps {
             self.retile();
+        }
+        if previous.night_light != self.shell.desktop.night_light {
+            self.follow_night_light();
         }
         if previous.behaviour.screen_time && !self.shell.desktop.behaviour.screen_time {
             self.shell.screen_time.forget();

@@ -33,6 +33,32 @@ pub struct Desktop {
     pub behaviour: Behaviour,
     /// Applied to windows as they open, in order.
     pub window_rules: Vec<WindowRule>,
+    pub night_light: NightLight,
+}
+
+/// The displays shown warmer, all the time or from one hour of the day to
+/// another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NightLight {
+    pub enabled: bool,
+    /// In kelvin.
+    pub temperature: u32,
+    /// Only from `from` to `to`, hours of the day; else all the time.
+    pub scheduled: bool,
+    pub from: u32,
+    pub to: u32,
+}
+
+impl Default for NightLight {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            temperature: 4000,
+            scheduled: true,
+            from: 20,
+            to: 6,
+        }
+    }
 }
 
 /// How windows answer the pointer.

@@ -303,6 +303,10 @@ pub struct OutputInfo {
     /// Whether the pointer is on it.
     #[serde(default)]
     pub pointer: bool,
+    /// How warm it is shown, in kelvin: 6500 as it is, lower for night
+    /// light.
+    #[serde(default)]
+    pub warmth: u32,
 }
 
 /// A layer surface, where it is in the layout.

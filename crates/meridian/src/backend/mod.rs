@@ -139,6 +139,14 @@ impl Backend {
         }
     }
 
+    /// Shows the displays at a warmth, in kelvin, where their gamma ramps
+    /// can be set.
+    pub fn set_warmth(&mut self, kelvin: f64) {
+        if let Self::Tty(tty) = self {
+            tty.set_warmth(kelvin);
+        }
+    }
+
     /// Lights the keyboards' lock lights as the seat's keyboard has them.
     pub fn update_leds(&mut self, leds: LedState) {
         if let Self::Tty(tty) = self {

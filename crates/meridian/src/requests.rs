@@ -456,6 +456,7 @@ impl State {
                     hdr: false,
                     tearing: self.tearing(output),
                     pointer: under_pointer.as_ref() == Some(output),
+                    warmth: self.shell.warmth.shown.round() as u32,
                 }
             })
             .collect()

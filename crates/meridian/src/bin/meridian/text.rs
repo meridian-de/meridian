@@ -136,7 +136,7 @@ fn outputs_text(outputs: &[OutputInfo]) -> String {
         outputs
             .iter()
             .map(|output| {
-                let states: Vec<&str> = [
+                let states: Vec<String> = [
                     (!output.powered, "off"),
                     (output.primary, "primary"),
                     (output.pointer, "pointer here"),
@@ -145,7 +145,11 @@ fn outputs_text(outputs: &[OutputInfo]) -> String {
                     (output.tearing, "tearing"),
                 ]
                 .into_iter()
-                .filter_map(|(on, name)| on.then_some(name))
+                .filter_map(|(on, name)| on.then_some(name.to_owned()))
+                .chain(
+                    (output.warmth > 0 && output.warmth < 6500)
+                        .then(|| format!("night light {} K", output.warmth)),
+                )
                 .collect();
                 vec![
                     output.name.clone(),

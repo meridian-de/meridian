@@ -20,6 +20,7 @@ mod instance;
 mod keyboard;
 mod layers;
 mod lock;
+mod night_light;
 mod outputs;
 mod overview;
 mod performance;

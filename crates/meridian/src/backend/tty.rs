@@ -50,6 +50,7 @@ use super::{
     gpu::{Capture, Gpu},
 };
 use crate::{
+    night_light,
     render::{OutputElement, glass::Panes},
     settings::{AccelProfile, ClickMethod, Input, SendEvents},
     state::{Shell, State},
@@ -75,6 +76,7 @@ pub struct Tty {
     screens: Vec<Screen>,
     devices: Vec<libinput::Device>,
     console: Console,
+    warmth: f64,
 }
 
 #[derive(Default)]
@@ -184,7 +186,19 @@ impl Tty {
             screens: Vec::new(),
             devices: Vec::new(),
             console,
+            warmth: f64::from(night_light::NEUTRAL),
         })
+    }
+
+    /// Shows every display at a warmth, through its gamma ramp.
+    pub fn set_warmth(&mut self, kelvin: f64) {
+        self.warmth = kelvin;
+        if !self.session.is_active() {
+            return;
+        }
+        for screen in &self.screens {
+            warm(self.outputs.device(), screen.crtc, kelvin);
+        }
     }
 
     pub fn change_vt(&mut self, vt: i32) {
@@ -332,6 +346,9 @@ impl Drop for Tty {
     fn drop(&mut self) {
         if self.session.is_active() && !self.console.values.is_empty() {
             let device = self.outputs.device();
+            for screen in &self.screens {
+                warm(device, screen.crtc, f64::from(night_light::NEUTRAL));
+            }
             let mut request = AtomicModeReq::new();
             for &(object, property, value) in &self.console.values {
                 request.add_raw_property(object, property, value);
@@ -464,6 +481,14 @@ impl State {
             SessionEvent::PauseSession => {
                 info!("the session is paused");
                 tty.libinput.suspend();
+                // Whoever has the displays next finds them as they are.
+                for screen in &tty.screens {
+                    warm(
+                        tty.outputs.device(),
+                        screen.crtc,
+                        f64::from(night_light::NEUTRAL),
+                    );
+                }
                 tty.outputs.pause();
             }
             SessionEvent::ActivateSession => {
@@ -477,6 +502,7 @@ impl State {
                 for screen in &mut tty.screens {
                     screen.queued = false;
                     screen.drm.reset_buffers();
+                    warm(tty.outputs.device(), screen.crtc, tty.warmth);
                 }
                 self.tty_scan();
             }
@@ -564,6 +590,7 @@ impl Tty {
             )
             .inspect_err(|error| warn!("{} cannot be driven: {error}", output.name()))
             .ok()?;
+        warm(self.outputs.device(), crtc, self.warmth);
         self.screens.push(Screen {
             output: output.clone(),
             crtc,
@@ -608,6 +635,23 @@ fn shown_mode(
         return None;
     }
     device.get_crtc(crtc).ok()?.mode()
+}
+
+fn warm(device: &DrmDevice, crtc: crtc::Handle, kelvin: f64) {
+    let size = match device.get_crtc(crtc) {
+        Ok(info) => info.gamma_length() as usize,
+        Err(error) => {
+            warn!("no gamma ramp for {crtc:?}: {error}");
+            return;
+        }
+    };
+    if size == 0 {
+        return;
+    }
+    let [red, green, blue] = night_light::ramps(kelvin, size);
+    if let Err(error) = device.set_gamma(crtc, &red, &green, &blue) {
+        warn!("{crtc:?} kept its colours: {error}");
+    }
 }
 
 fn console_state(device: &DrmDevice) -> Console {
