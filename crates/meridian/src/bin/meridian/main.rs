@@ -3,6 +3,7 @@
 
 mod brightness;
 mod msg;
+mod text;
 
 use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
 
@@ -15,8 +16,9 @@ use smithay::utils::{Physical, Size};
 use tracing_subscriber::EnvFilter;
 
 const COMMANDS: &str = "\
-Commands, for the compositor of this session:
-  msg [-s SOCKET] ACTION [ARGUMENT...]
+Commands, for the compositor of this session, answering as text or, with
+-j or --json, as JSON:
+  msg [-s SOCKET] [-j] ACTION [ARGUMENT...]
                         ask for anything; meridian msg --help lists it all
   windows               every window, as JSON
   workspaces [NUMBER]   how many there are and which is shown, or go to one
@@ -83,7 +85,11 @@ fn main() -> ExitCode {
     match arguments.first().map(String::as_str) {
         Some("msg") => return msg::run(&arguments[1..]),
         Some(request) if REQUESTS.contains(&request) || request == "brightness" => {
-            return msg::run(&arguments);
+            // -j may come after the command, which takes no text of its own.
+            let (json, words): (Vec<String>, Vec<String>) = arguments
+                .into_iter()
+                .partition(|word| matches!(word.as_str(), "-j" | "--json"));
+            return msg::run(&[json, words].concat());
         }
         Some("displays") => {
             return meridian_displays::command::run("meridian displays", &arguments[1..]);

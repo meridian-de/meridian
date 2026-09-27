@@ -135,7 +135,7 @@ fn the_startup_command_runs_inside_the_session_and_quit_ends_it() {
 
 fn msg(control: &Path, words: &[&str]) -> (Option<i32>, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_meridian"))
-        .args(["msg", "-s"])
+        .args(["msg", "--json", "-s"])
         .arg(control)
         .args(words)
         .output()
@@ -168,21 +168,35 @@ fn msg_prints_the_answer_and_says_how_it_went() {
     let answer: serde_json::Value = serde_json::from_str(printed.trim()).unwrap();
     assert_eq!(answer["outputs"][0]["width"], 640);
 
-    // The shorter way, to the session's compositor.
-    let layers = Command::new(env!("CARGO_BIN_EXE_meridian"))
-        .arg("layers")
-        .env("MERIDIAN_SOCKET", &control)
-        .output()
-        .expect("meridian runs");
-    assert!(layers.status.success(), "{layers:?}");
-    assert!(
-        String::from_utf8_lossy(&layers.stdout).contains(r#""layers":[]"#),
-        "{layers:?}"
-    );
+    // The shorter way, to the session's compositor, as text or JSON.
+    let ask = |words: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(words)
+            .env("MERIDIAN_SOCKET", &control)
+            .output()
+            .expect("meridian runs");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let outputs = ask(&["outputs"]);
+    assert!(outputs.contains("640x480 at 0,0  scale 1"), "{outputs}");
+    assert!(ask(&["layers", "--json"]).contains(r#""layers":[]"#));
+    assert_eq!(ask(&["workspaces"]).trim(), "Workspace 1 of 1");
 
     let (status, printed) = msg(&control, &["focus"]);
     assert_eq!(status, Some(1));
     assert!(printed.contains("focus needs a window id"), "{printed}");
+    let refused = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["msg", "-s"])
+        .arg(&control)
+        .arg("focus")
+        .output()
+        .expect("meridian runs");
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr).trim(),
+        "meridian: focus needs a window id"
+    );
 
     let (status, _) = msg(&directory.path().join("nothing.sock"), &["outputs"]);
     assert_eq!(status, Some(2));
@@ -206,7 +220,7 @@ fn msg_prints_the_answer_and_says_how_it_went() {
         Command::new(env!("CARGO_BIN_EXE_meridian"))
             .args(["msg", "-s"])
             .arg(&control)
-            .arg("subscribe")
+            .args(["-j", "subscribe"])
             .stdout(Stdio::piped())
             .spawn()
             .expect("meridian runs"),

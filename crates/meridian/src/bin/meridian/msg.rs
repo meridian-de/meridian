@@ -1,6 +1,6 @@
 //! `meridian msg`: asks the compositor something over its control socket and
-//! prints the answer, a line of JSON; `subscribe` goes on printing what it
-//! hears. `brightness` is asked of meridian-daemon instead.
+//! prints the answer, as text or as a line of JSON; `subscribe` goes on
+//! printing what it hears. `brightness` is asked of meridian-daemon instead.
 
 use std::{
     env,
@@ -11,17 +11,22 @@ use std::{
     process::ExitCode,
 };
 
-use crate::brightness::{self, Failure};
+use serde_json::Value;
 
-const USAGE: &str = "Usage: meridian msg [-s SOCKET] ACTION [ARGUMENT...]
+use crate::{
+    brightness::{self, Failure},
+    text,
+};
+
+const USAGE: &str = "Usage: meridian msg [-s SOCKET] [-j] ACTION [ARGUMENT...]
 meridian msg --help lists the actions.";
 pub const HELP: &str = "\
-Usage: meridian msg [-s SOCKET] ACTION [ARGUMENT...]
+Usage: meridian msg [-s SOCKET] [-j] ACTION [ARGUMENT...]
 
 Asks the compositor of this session over its control socket, found from
 MERIDIAN_SOCKET or the Wayland display unless given with -s, and prints the
-answer as a line of JSON. The status is 0 when it went, 1 when meridian said
-no, 2 when it could not be asked.
+answer: as text, or with -j or --json as a line of JSON. The status is 0
+when it went, 1 when meridian said no, 2 when it could not be asked.
 
 Windows, by the id `windows` gives:
   windows                           every window
@@ -84,13 +89,21 @@ fn default_socket() -> Option<PathBuf> {
 /// Asks for what `words` say, after `meridian msg`.
 pub fn run(words: &[String]) -> ExitCode {
     let mut words = words.to_vec();
-    let socket = if words.len() > 1 && matches!(words[0].as_str(), "-s" | "--socket") {
-        let socket = PathBuf::from(words.remove(1));
-        words.remove(0);
-        Some(socket)
-    } else {
-        default_socket()
-    };
+    let (mut socket, mut json) = (None, false);
+    loop {
+        match words.first().map(String::as_str) {
+            Some("-s" | "--socket") if words.len() > 1 => {
+                socket = Some(PathBuf::from(words.remove(1)));
+                words.remove(0);
+            }
+            Some("-j" | "--json") => {
+                json = true;
+                words.remove(0);
+            }
+            _ => break,
+        }
+    }
+    let socket = socket.or_else(default_socket);
     if matches!(
         words.first().map(String::as_str),
         Some("-h" | "--help" | "help")
@@ -98,24 +111,33 @@ pub fn run(words: &[String]) -> ExitCode {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     }
+    let tell = |request: &str, line: &str| -> u8 {
+        let answer: Value = serde_json::from_str(line).unwrap_or(Value::Null);
+        let went = answer["ok"] == true;
+        if json {
+            println!("{line}");
+        } else if !went {
+            eprintln!("meridian: {}", answer["error"].as_str().unwrap_or(line));
+        } else if let Some(said) = text::answer(request, &answer) {
+            println!("{said}");
+        }
+        u8::from(!went)
+    };
     if words.first().map(String::as_str) == Some("brightness") {
         let current = socket.as_deref().and_then(pointer_output);
         return match brightness::run(&words[1..], current.as_deref()) {
-            Ok(answer) => {
-                println!("{answer}");
-                ExitCode::SUCCESS
-            }
+            Ok(answer) => ExitCode::from(tell("brightness", &answer)),
             Err(Failure::Usage(usage)) => {
                 eprintln!("{usage}");
                 ExitCode::from(2)
             }
-            Err(Failure::Failed(error)) => {
-                println!("{}", serde_json::json!({ "ok": false, "error": error }));
-                ExitCode::from(1)
-            }
+            Err(Failure::Failed(error)) => ExitCode::from(tell(
+                "brightness",
+                &serde_json::json!({ "ok": false, "error": error }).to_string(),
+            )),
         };
     }
-    let (Some(socket), Some(request)) = (socket, words.first()) else {
+    let (Some(socket), Some(request)) = (socket, words.first().cloned()) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
@@ -142,19 +164,23 @@ pub fn run(words: &[String]) -> ExitCode {
         let Ok(line) = line else {
             break;
         };
-        let answer = status.is_none();
-        if (answer || events.as_deref().is_none_or(|events| wanted(&line, events)))
-            && writeln!(out, "{line}").and_then(|()| out.flush()).is_err()
-        {
-            break;
-        }
-        if answer {
-            let went = serde_json::from_str::<serde_json::Value>(&line)
-                .is_ok_and(|answer| answer["ok"] == true);
-            status = Some(u8::from(!went));
-            if events.is_none() {
+        let Some(events) = &events.as_ref().filter(|_| status.is_some()) else {
+            status = Some(tell(&request, &line));
+            if events.is_none() || status != Some(0) {
                 break;
             }
+            continue;
+        };
+        if !wanted(&line, events) {
+            continue;
+        }
+        let shown = if json {
+            line
+        } else {
+            text::event(&serde_json::from_str(&line).unwrap_or(Value::Null))
+        };
+        if writeln!(out, "{shown}").and_then(|()| out.flush()).is_err() {
+            break;
         }
     }
     ExitCode::from(status.unwrap_or(2))

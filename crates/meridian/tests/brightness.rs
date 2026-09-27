@@ -139,7 +139,7 @@ fn stand_ins(address: &str) -> Heard {
 
 fn msg(control: &Path, address: &str, words: &[&str]) -> (Option<i32>, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_meridian"))
-        .args(["msg", "-s"])
+        .args(["msg", "--json", "-s"])
         .arg(control)
         .args(words)
         .env("DBUS_SESSION_BUS_ADDRESS", address)
