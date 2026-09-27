@@ -28,6 +28,9 @@ pub struct Config {
     /// The file where each app's windows were last is kept for the next
     /// start; with none, it lasts while Meridian runs.
     pub places: Option<PathBuf>,
+    /// The file screen time is kept in, while the user keeps it; with none,
+    /// it lasts while Meridian runs.
+    pub screen_time: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -42,6 +45,7 @@ impl Default for Config {
             environment: Vec::new(),
             desktop_session: false,
             places: None,
+            screen_time: None,
         }
     }
 }

@@ -45,6 +45,8 @@ pub struct Behaviour {
     /// quarter at its corners, all of it at its top.
     pub edge_tiling: bool,
     pub tile_gaps: TileGaps,
+    /// How long the screen is in use each day, and each app, is kept.
+    pub screen_time: bool,
     /// The pointer resting on a maximize button shows the ways the window
     /// can lie on its output.
     pub snap_layouts: bool,
@@ -64,6 +66,7 @@ impl Default for Behaviour {
             resize_with_right_button: true,
             edge_tiling: true,
             tile_gaps: TileGaps { inner: 8, outer: 8 },
+            screen_time: false,
             snap_layouts: true,
             hot_corner: true,
             overview_hides_top_bar: false,

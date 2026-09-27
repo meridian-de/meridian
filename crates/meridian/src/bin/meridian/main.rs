@@ -145,6 +145,8 @@ fn compositor() -> ExitCode {
                 .join("meridian")
                 .join("window-places")
         }),
+        screen_time: (!cli.headless)
+            .then(|| glib::user_state_dir().join("meridian").join("screen-time")),
         ..Config::default()
     };
     match meridian::run(&config) {

@@ -43,11 +43,16 @@ impl State {
             self.shell.unlit.push(output.clone());
         }
         self.tell_power(output);
+        self.count_screen_time();
     }
 
     pub(crate) fn wake_outputs(&mut self) {
-        for output in std::mem::take(&mut self.shell.unlit) {
-            self.tell_power(&output);
+        let unlit = std::mem::take(&mut self.shell.unlit);
+        for output in &unlit {
+            self.tell_power(output);
+        }
+        if !unlit.is_empty() {
+            self.count_screen_time();
         }
     }
 

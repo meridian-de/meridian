@@ -81,6 +81,7 @@ use crate::{
     places::Places,
     pointer::HotCorner,
     render::snapshot::Snapshot,
+    screen_time::{self, ScreenTime},
     security::unsandboxed,
     session::{DesktopSession, ShellActions},
     settings::{Desktop, Input, Watcher, WindowButton},
@@ -220,6 +221,7 @@ pub struct Shell {
     pub theme_fade: Option<ThemeFade>,
     pub performance: Performance,
     pub places: Places,
+    pub screen_time: ScreenTime,
     next_window: u32,
 }
 
@@ -455,6 +457,7 @@ impl State {
             started: Instant::now(),
             shell: Shell {
                 places: Places::load(config.places.clone()),
+                screen_time: ScreenTime::load(config.screen_time.clone()),
                 ..Shell::new(config.desktop.clone())
             },
             pressed_button: None,
@@ -494,6 +497,15 @@ impl State {
             state.follow_settings(config.settings.clone())?;
         }
         start_frame_clock(&handle)?;
+        handle
+            .insert_source(
+                Timer::from_duration(screen_time::SAVE_EVERY),
+                |_, (), state| {
+                    state.keep_screen_time();
+                    TimeoutAction::ToDuration(screen_time::SAVE_EVERY)
+                },
+            )
+            .map_err(|error| anyhow::anyhow!("starting the screen time clock: {error}"))?;
         Ok(state)
     }
 
@@ -535,6 +547,10 @@ impl State {
         if previous.behaviour.tile_gaps != self.shell.desktop.behaviour.tile_gaps {
             self.retile();
         }
+        if previous.behaviour.screen_time && !self.shell.desktop.behaviour.screen_time {
+            self.shell.screen_time.forget();
+        }
+        self.count_screen_time();
         let overlay = self.shell.desktop.behaviour.performance_overlay;
         if previous.behaviour.performance_overlay != overlay {
             self.shell.performance.shown = overlay;

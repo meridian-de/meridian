@@ -30,6 +30,7 @@ mod protocols;
 mod render;
 mod requests;
 mod scales;
+mod screen_time;
 mod security;
 mod session;
 pub mod settings;
@@ -97,6 +98,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         .run(None, &mut state, State::flush)
         .context("running the event loop");
     state.remember_places();
+    state.keep_screen_time();
     if let Some(session) = state.session.take() {
         session.end();
     }

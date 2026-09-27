@@ -294,6 +294,7 @@ impl State {
     }
 
     pub(crate) fn update_keyboard_focus(&mut self) {
+        self.count_screen_time();
         if self.locked() {
             let target = self.lock_focus();
             let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
