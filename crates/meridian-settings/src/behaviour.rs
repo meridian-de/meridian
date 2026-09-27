@@ -15,6 +15,7 @@ pub fn page() -> gtk::Widget {
             for (key, row) in [
                 ("resize-with-right-button", "resize_with_right_button"),
                 ("edge-tiling", "edge_tiling"),
+                ("snap-layouts", "snap_layouts"),
                 ("hot-corner", "hot_corner"),
                 ("overview-hides-top-bar", "overview_hides_top_bar"),
                 ("overview-hides-dock", "overview_hides_dock"),
