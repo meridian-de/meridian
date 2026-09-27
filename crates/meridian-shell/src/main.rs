@@ -14,6 +14,7 @@ mod motion;
 mod painted;
 mod panel;
 mod protocols;
+mod schedule;
 mod screenshot;
 mod session;
 mod slide;
@@ -26,8 +27,16 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::{
-    apps::Apps, clipboard_history::ClipboardHistory, dock::Dock, emoji_picker::EmojiPicker,
-    glass::Glass, panel::Panel, screenshot::Screenshots, wayland::Wayland, window_menu::WindowMenu,
+    apps::Apps,
+    clipboard_history::ClipboardHistory,
+    dock::Dock,
+    emoji_picker::EmojiPicker,
+    glass::Glass,
+    panel::Panel,
+    schedule::{Keys, Schedule},
+    screenshot::Screenshots,
+    wayland::Wayland,
+    window_menu::WindowMenu,
 };
 
 const LOG_DOMAIN: &str = "meridian-shell";
@@ -77,12 +86,27 @@ fn follow_style() -> Option<gio::Settings> {
     interface
 }
 
+fn dark_style_hours() -> Option<Rc<Schedule>> {
+    let interface = motion::settings_if_installed("org.gnome.desktop.interface")?;
+    let keys = Keys {
+        scheduled: "dark-style-scheduled",
+        from: "dark-style-from",
+        until: "dark-style-until",
+    };
+    let appearance =
+        motion::appearance().filter(|appearance| motion::has_key(appearance, keys.scheduled))?;
+    Some(Schedule::watch(appearance, keys, move |dark| {
+        let _ = interface.set_string("color-scheme", if dark { "prefer-dark" } else { "default" });
+    }))
+}
+
 struct Started {
     _dock: Rc<Dock>,
     _panel: Rc<Panel>,
     _window_menu: Rc<WindowMenu>,
     _clipboard_history: Rc<ClipboardHistory>,
     _emoji_picker: Rc<EmojiPicker>,
+    _dark_style_hours: Option<Rc<Schedule>>,
 }
 
 fn main() -> glib::ExitCode {
@@ -122,6 +146,7 @@ fn main() -> glib::ExitCode {
             _window_menu: WindowMenu::new(&shell, application),
             _clipboard_history: ClipboardHistory::new(&shell, application),
             _emoji_picker: EmojiPicker::new(&shell, application),
+            _dark_style_hours: dark_style_hours(),
         }));
         color_picker::install(&shell, application);
     });

@@ -1661,3 +1661,30 @@ fn do_not_disturb_comes_on_for_the_quiet_hours_and_goes_as_they_end() {
     assert!(command.status().expect("gsettings runs").success());
     wait_until("Do Not Disturb off", || banners() == "true");
 }
+
+#[test]
+fn the_dark_style_comes_on_for_its_hours_and_goes_as_they_end() {
+    let now = glib::DateTime::now_local().expect("the time");
+    let minute = u32::try_from(now.hour() * 60 + now.minute()).expect("a minute");
+    let (from, until) = (
+        format!("uint32 {}", (minute + 1439) % 1440),
+        format!("uint32 {}", (minute + 2) % 1440),
+    );
+    let appearance = "org/meridian/appearance";
+    let center = Center::start_with(&[
+        (appearance, "dark-style-scheduled", "true"),
+        (appearance, "dark-style-from", &from),
+        (appearance, "dark-style-until", &until),
+    ]);
+    let scheme = || center.setting("org.gnome.desktop.interface", "color-scheme");
+    wait_until("the dark style", || scheme() == "'prefer-dark'");
+    let mut command = center.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.appearance",
+        "dark-style-until",
+        &((minute + 1439) % 1440).to_string(),
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the light style", || scheme() == "'default'");
+}

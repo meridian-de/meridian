@@ -21,6 +21,23 @@
       <summary>Whether the shell is made of glass</summary>
       <description>What is behind the dock, the top bar's islands and the shell's cards shows through them blurred; otherwise they are solid.</description>
     </key>
+    <key name="dark-style-scheduled" type="b">
+      <default>false</default>
+      <summary>The dark style on a schedule</summary>
+      <description>Turns the dark style on each day at dark-style-from and back to the light one at dark-style-until; either can still be chosen by hand in between.</description>
+    </key>
+    <key name="dark-style-from" type="u">
+      <range min="0" max="1439"/>
+      <default>1200</default>
+      <summary>When the scheduled dark style starts</summary>
+      <description>In minutes after midnight, local time.</description>
+    </key>
+    <key name="dark-style-until" type="u">
+      <range min="0" max="1439"/>
+      <default>420</default>
+      <summary>When the scheduled dark style ends</summary>
+      <description>In minutes after midnight, local time; before dark-style-from, it ends the next day.</description>
+    </key>
     <key name="shell-dark" type="b">
       <default>false</default>
       <summary>Whether the shell is always dark</summary>

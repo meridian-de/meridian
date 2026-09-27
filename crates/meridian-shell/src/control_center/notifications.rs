@@ -22,10 +22,11 @@ use adw::prelude::*;
 use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use super::{alerts, quiet_hours::QuietHours};
+use super::alerts;
 use crate::{
     glass::{Corners, Glass},
     motion::{self, settings_if_installed},
+    schedule::{Keys, Schedule},
     slide::Slide,
 };
 
@@ -136,7 +137,7 @@ pub struct Notifications {
     window: gtk::Window,
     banners: gtk::Box,
     settings: Option<gio::Settings>,
-    _quiet_hours: Option<Rc<QuietHours>>,
+    _quiet_hours: Option<Rc<Schedule>>,
     connection: RefCell<Option<gio::DBusConnection>>,
     owner: RefCell<Option<gio::OwnerId>>,
     registrations: RefCell<Vec<gio::RegistrationId>>,
@@ -214,7 +215,7 @@ impl Notifications {
             list,
             window,
             banners,
-            _quiet_hours: QuietHours::watch(settings.as_ref()),
+            _quiet_hours: quiet_hours(settings.as_ref()),
             settings,
             connection: RefCell::default(),
             owner: RefCell::default(),
@@ -857,6 +858,22 @@ impl Notifications {
             self.window.set_visible(false);
         }
     }
+}
+
+fn quiet_hours(notifications: Option<&gio::Settings>) -> Option<Rc<Schedule>> {
+    let notifications = notifications?.clone();
+    let keys = Keys {
+        scheduled: "do-not-disturb-scheduled",
+        from: "do-not-disturb-from",
+        until: "do-not-disturb-until",
+    };
+    Some(Schedule::watch(
+        settings_if_installed("org.meridian.notifications")?,
+        keys,
+        move |quiet| {
+            let _ = notifications.set_boolean("show-banners", !quiet);
+        },
+    ))
 }
 
 fn by_app(notifications: &[Notification]) -> Vec<(String, Vec<Notification>)> {
