@@ -66,6 +66,7 @@ const STRIP_BELOW: i32 = 32;
 pub const WORKSPACE_RING: f64 = 3.0;
 /// Pointer distance threshold that starts a window drag instead of a click.
 const LEAST_DRAG: f64 = 8.0;
+const SHRINK_REACH: f64 = 240.0;
 
 #[derive(Debug)]
 pub struct Overview {
@@ -81,13 +82,22 @@ pub struct Overview {
     pub highlight: Id,
     /// Every workspace on every output.
     pub strip: Vec<WorkspaceThumbnail>,
+    flights: Vec<Flight>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Press {
     at: Point<f64, Logical>,
     window: Option<WindowId>,
+    from: Option<(WorkspaceId, Rectangle<f64, Logical>)>,
     dragged: Option<Point<f64, Logical>>,
+}
+
+#[derive(Debug)]
+struct Flight {
+    id: WindowId,
+    motion: Motion,
+    carried: bool,
 }
 
 /// A workspace in the strip, as an output shows it.
@@ -101,6 +111,19 @@ pub struct WorkspaceThumbnail {
     pub element: Id,
     pub ring: Id,
     drawn: Option<u64>,
+}
+
+impl WorkspaceThumbnail {
+    fn picture_of(&self, frame: Rectangle<i32, Logical>) -> Option<Rectangle<f64, Logical>> {
+        let area = output_area(&self.output);
+        frame.overlaps(area).then(|| {
+            let scale = self.frame.size.w / f64::from(area.size.w.max(1));
+            Rectangle::new(
+                self.frame.loc + (frame.loc - area.loc).to_f64().upscale(scale),
+                frame.size.to_f64().upscale(scale),
+            )
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -125,10 +148,60 @@ impl Overview {
     /// Where a window is drawn at `now`, if it is laid out; `here` is how it
     /// is at rest.
     pub fn pose(&self, id: WindowId, now: Instant, here: Pose) -> Option<Pose> {
-        self.places
+        let pose = self.flight_pose(id, now, here).or_else(|| {
+            self.places
+                .iter()
+                .find(|place| place.id == id)
+                .map(|place| place.motion.pose(now, here))
+        })?;
+        Some(match self.pressed {
+            Some(Press {
+                window: Some(dragged),
+                from: None,
+                dragged: Some(pointer),
+                ..
+            }) if dragged == id => self.near_strip(pose, here, pointer),
+            _ => pose,
+        })
+    }
+
+    fn near_strip(&self, pose: Pose, here: Pose, pointer: Point<f64, Logical>) -> Pose {
+        let Some(thumbnail) = self
+            .strip
             .iter()
-            .find(|place| place.id == id)
-            .map(|place| place.motion.pose(now, here))
+            .find(|thumbnail| output_area(&thumbnail.output).to_f64().contains(pointer))
+        else {
+            return pose;
+        };
+        let area = output_area(&thumbnail.output);
+        let picture = thumbnail.frame.size.w / f64::from(area.size.w.max(1)) * here.frame.size.w;
+        let width = pose.frame.size.w;
+        if width <= picture {
+            return pose;
+        }
+        let bottom = thumbnail.frame.loc.y + thumbnail.frame.size.h;
+        let near = 1.0 - ((pointer.y - bottom) / SHRINK_REACH).clamp(0.0, 1.0);
+        let scale = 1.0 + (picture / width - 1.0) * near;
+        Pose {
+            frame: Rectangle::new(
+                pointer + (pose.frame.loc - pointer).upscale(scale),
+                pose.frame.size.upscale(scale),
+            ),
+            ..pose
+        }
+    }
+
+    fn flight_pose(&self, id: WindowId, now: Instant, here: Pose) -> Option<Pose> {
+        self.flights
+            .iter()
+            .find(|flight| flight.id == id)
+            .map(|flight| flight.motion.pose(now, here))
+    }
+
+    /// Whether a window goes over the rest: dragged, or on its way into a
+    /// workspace's picture.
+    pub fn above(&self, id: WindowId) -> bool {
+        self.dragged() == Some(id) || self.flights.iter().any(|flight| flight.id == id)
     }
 
     pub fn selected(&self) -> Option<WindowId> {
@@ -144,7 +217,9 @@ impl Overview {
     }
 
     pub fn animating(&self, now: Instant) -> bool {
-        !self.shown.done(now) || self.places.iter().any(|place| !place.motion.done(now))
+        !self.shown.done(now)
+            || self.places.iter().any(|place| !place.motion.done(now))
+            || self.flights.iter().any(|flight| !flight.motion.done(now))
     }
 
     /// Whether it has closed and every window is back.
@@ -177,6 +252,31 @@ impl Overview {
             .iter()
             .find(|thumbnail| thumbnail.frame.contains(point))
             .map(|thumbnail| thumbnail.workspace)
+    }
+
+    fn pictured_at(
+        &self,
+        windows: &[Window],
+        point: Point<f64, Logical>,
+    ) -> Option<(WindowId, WorkspaceId, Rectangle<f64, Logical>)> {
+        let thumbnail = self
+            .strip
+            .iter()
+            .find(|thumbnail| thumbnail.frame.contains(point))?;
+        windows
+            .iter()
+            .rev()
+            .filter(|window| window.on_workspace(thumbnail.workspace) && window.shown())
+            .find_map(|window| {
+                let pictured = thumbnail.picture_of(window.frame())?;
+                pictured
+                    .contains(point)
+                    .then_some((window.id, thumbnail.workspace, pictured))
+            })
+    }
+
+    fn flying(&self) -> Vec<WindowId> {
+        self.flights.iter().map(|flight| flight.id).collect()
     }
 
     fn index_of(&self, id: Option<WindowId>) -> Option<usize> {
@@ -252,6 +352,7 @@ impl State {
             dim: Id::new(),
             highlight: Id::new(),
             strip: Vec::new(),
+            flights: Vec::new(),
         });
         self.lay_out_overview();
         self.select(self.focused());
@@ -281,6 +382,7 @@ impl State {
         overview.selected = None;
         overview.pressed = None;
         overview.title = None;
+        overview.flights.clear();
         overview.shown = overview.shown.toward(0.0, now, speed);
         for place in &mut overview.places {
             if let Some((_, rest)) = rests.iter().find(|(id, _)| *id == place.id) {
@@ -307,6 +409,7 @@ impl State {
             return;
         }
         overview.places.retain(|place| place.id != id);
+        overview.flights.retain(|flight| flight.id != id);
         let selected = overview.selected.take().filter(|&selected| selected != id);
         self.lay_out_overview();
         self.select(selected);
@@ -331,9 +434,30 @@ impl State {
                 .dragged
                 .or_else(|| (far.x.hypot(far.y) >= LEAST_DRAG).then_some(press.at));
             if let Some(last) = last {
+                if press.dragged.is_none()
+                    && let Some((_, pictured)) = press.from
+                {
+                    let pose = placed_pose(pictured);
+                    overview.flights.push(Flight {
+                        id,
+                        motion: Motion::new(
+                            Kind::Spread,
+                            pose,
+                            Some(pose),
+                            Instant::now(),
+                            f64::INFINITY,
+                        ),
+                        carried: true,
+                    });
+                }
                 press.dragged = Some(point);
-                if let Some(index) = overview.index_of(Some(id)) {
-                    overview.places[index].motion.shift(point - last);
+                let by = point - last;
+                // Taken out of a picture, the window shown is the picture
+                // carried, even when it has a place of its own too.
+                if let Some(flight) = overview.flights.iter_mut().find(|flight| flight.id == id) {
+                    flight.motion.shift(by);
+                } else if let Some(index) = overview.index_of(Some(id)) {
+                    overview.places[index].motion.shift(by);
                 }
                 return;
             }
@@ -346,26 +470,39 @@ impl State {
     /// A window clicked is chosen, a workspace clicked is shown, and a
     /// click beside all of them goes back; on release, so the release does
     /// not reach the window chosen. A window dragged onto a workspace goes
-    /// there, and back to its place anywhere else.
+    /// there; dragged out of a workspace's picture, it comes to the one shown
+    /// anywhere else, and from the one shown it goes back to its place.
     pub(crate) fn overview_button(&mut self, pressed: bool) {
         let point = self.shell.pointer;
+        let now = Instant::now();
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
         if pressed {
+            let pictured = overview.pictured_at(&self.shell.windows, point);
             overview.pressed = Some(Press {
                 at: point,
-                window: overview.place_at(point),
+                window: overview.place_at(point).or(pictured.map(|(id, _, _)| id)),
+                from: pictured.map(|(_, workspace, at)| (workspace, at)),
                 dragged: None,
             });
             return;
         }
-        let Some(press) = overview.pressed.take() else {
+        let Some(press) = overview.pressed else {
             return;
         };
         let workspace = overview.workspace_at(point);
+        // As it shows while it is held.
+        let carried = press.window.and_then(|id| {
+            let window = self.shell.windows.iter().find(|window| window.id == id)?;
+            overview.pose(id, now, window.pose(now))
+        });
+        overview.pressed = None;
         match (press.window, press.dragged, workspace) {
-            (Some(id), Some(_), _) => self.drop_on_workspace(id, workspace),
+            (Some(id), Some(_), _) => {
+                let from = press.from.map(|(from, _)| from);
+                self.drop_on_workspace(id, from, workspace, carried);
+            }
             (_, _, Some(workspace)) => self.overview_workspace(workspace),
             _ => {
                 let chosen = overview.place_at(point);
@@ -388,23 +525,78 @@ impl State {
         self.spread_again(self.focused());
     }
 
-    fn drop_on_workspace(&mut self, id: WindowId, workspace: Option<WorkspaceId>) {
-        let Some(overview) = self.shell.overview.as_ref() else {
+    fn drop_on_workspace(
+        &mut self,
+        id: WindowId,
+        from: Option<WorkspaceId>,
+        workspace: Option<WorkspaceId>,
+        carried: Option<Pose>,
+    ) {
+        let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
         let selected = overview.selected;
-        match workspace.filter(|&workspace| workspace != self.shell.workspaces.active()) {
-            Some(workspace) => {
-                self.send_to_workspace(id, workspace);
-                self.tidy_workspaces();
-                if self.focused() == Some(id) {
-                    self.focus(self.front());
-                }
-                let selected = selected.filter(|&selected| selected != id);
-                self.spread_again(selected.or_else(|| self.focused()));
-            }
-            None => self.spread_again(selected),
+        let shown = self.shell.workspaces.active();
+        // Laid out again, it goes to its place from where it was let go.
+        if let Some(carried) = carried {
+            overview.flights.retain(|flight| flight.id != id);
+            overview.flights.push(Flight {
+                id,
+                motion: Motion::new(
+                    Kind::Spread,
+                    carried,
+                    Some(carried),
+                    Instant::now(),
+                    f64::INFINITY,
+                ),
+                carried: false,
+            });
         }
+        let target = workspace.unwrap_or(shown);
+        if target != from.unwrap_or(shown) {
+            self.send_to_workspace(id, target);
+            self.tidy_workspaces();
+        }
+        if target == shown {
+            self.spread_again(if from.is_some() { Some(id) } else { selected });
+            return;
+        }
+        if self.focused() == Some(id) {
+            self.focus(self.front());
+        }
+        let selected = selected.filter(|&selected| selected != id);
+        self.spread_again(selected.or_else(|| self.focused()));
+        if let Some(carried) = carried {
+            self.fly_into_picture(id, target, carried);
+        }
+    }
+
+    fn fly_into_picture(&mut self, id: WindowId, workspace: WorkspaceId, from: Pose) {
+        let now = Instant::now();
+        let speed = self.overview_speed();
+        let Some(window) = self.shell.windows.iter().find(|window| window.id == id) else {
+            return;
+        };
+        let frame = window.frame();
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
+        let mut pictures = overview
+            .strip
+            .iter()
+            .filter(|thumbnail| thumbnail.workspace == workspace);
+        let Some(first) = pictures.clone().next() else {
+            return;
+        };
+        let to = pictures
+            .find_map(|thumbnail| thumbnail.picture_of(frame))
+            .map_or_else(|| from.iconified(first.frame.to_i32_round()), placed_pose);
+        overview.flights.retain(|flight| flight.id != id);
+        overview.flights.push(Flight {
+            id,
+            motion: Motion::new(Kind::Spread, from, Some(to), now, speed),
+            carried: false,
+        });
     }
 
     fn spread_again(&mut self, selected: Option<WindowId>) {
@@ -416,12 +608,17 @@ impl State {
     }
 
     pub(crate) fn draw_overview(&mut self) {
+        let now = Instant::now();
         let Some(mut overview) = self.shell.overview.take_if(|overview| overview.active) else {
             return;
         };
+        overview
+            .flights
+            .retain(|flight| flight.carried || !flight.motion.done(now));
+        let flying = overview.flying();
         self.lay_out_strip(&mut overview);
         for thumbnail in &mut overview.strip {
-            let stamp = workspace_stamp(&self.shell, thumbnail);
+            let stamp = workspace_stamp(&self.shell, thumbnail, &flying);
             if thumbnail.drawn == Some(stamp) {
                 continue;
             }
@@ -432,6 +629,7 @@ impl State {
                 &mut self.shell,
                 &output,
                 thumbnail.workspace,
+                &flying,
                 size,
                 &mut thumbnail.texture,
             ) {
@@ -545,10 +743,14 @@ impl State {
                 continue;
             };
             let rest = window.pose(now);
-            let from = old
-                .iter()
-                .find(|place| place.id == id)
-                .map_or(rest, |place| place.motion.pose(now, rest));
+            let from = overview
+                .flight_pose(id, now, rest)
+                .or_else(|| {
+                    old.iter()
+                        .find(|place| place.id == id)
+                        .map(|place| place.motion.pose(now, rest))
+                })
+                .unwrap_or(rest);
             let to = placed_pose(frame.to_f64());
             overview.places.push(Place {
                 id,
@@ -558,6 +760,10 @@ impl State {
                 motion: Motion::new(Kind::Spread, from, Some(to), now, speed),
             });
         }
+        let places = &overview.places;
+        overview
+            .flights
+            .retain(|flight| places.iter().all(|place| place.id != flight.id));
         self.shell.overview = Some(overview);
     }
 
@@ -626,16 +832,14 @@ impl Shell {
     }
 }
 
-fn workspace_stamp(shell: &Shell, thumbnail: &WorkspaceThumbnail) -> u64 {
+fn workspace_stamp(shell: &Shell, thumbnail: &WorkspaceThumbnail, flying: &[WindowId]) -> u64 {
     let mut hasher = DefaultHasher::new();
     let size = thumbnail.frame.size;
     let scale = thumbnail.output.current_scale().fractional_scale();
     (size.w.to_bits(), size.h.to_bits(), scale.to_bits()).hash(&mut hasher);
-    for window in shell
-        .windows
-        .iter()
-        .filter(|window| window.on_workspace(thumbnail.workspace) && window.shown())
-    {
+    for window in shell.windows.iter().filter(|window| {
+        window.on_workspace(thumbnail.workspace) && window.shown() && !flying.contains(&window.id)
+    }) {
         let at = window.frame();
         (window.id, window.commits, window.activated).hash(&mut hasher);
         (at.loc.x, at.loc.y, at.size.w, at.size.h).hash(&mut hasher);

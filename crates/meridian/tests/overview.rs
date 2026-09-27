@@ -5,7 +5,7 @@ use meridian::{
     control::{KeyAction, Place, PointerAction, Request, Response, Switch, WindowInfo},
 };
 
-use support::{Decorations, Session, Solid, close_to, solid::Running, wait_until};
+use support::{BTN_LEFT, Decorations, Session, Solid, close_to, solid::Running, wait_until};
 
 const WINDOWS: [(&str, u32, (i32, i32)); 3] = [
     ("red", 0xC0_3030, (400, 300)),
@@ -39,7 +39,11 @@ struct Shown {
 
 impl Overview {
     fn start(animations: bool) -> Self {
-        let session = Session::configured(|config| config.desktop.animations.enabled = animations);
+        Self::configured(|config| config.desktop.animations.enabled = animations)
+    }
+
+    fn configured(configure: impl FnOnce(&mut meridian::config::Config)) -> Self {
+        let session = Session::configured(configure);
         let mut clients = Vec::new();
         let mut windows = Vec::new();
         for (name, color, (width, height)) in WINDOWS {
@@ -462,9 +466,15 @@ fn the_corner_is_left_to_a_fullscreen_window() {
     assert!(!overview.active());
 }
 
-fn in_strip(workspace: usize, (x, y): (i32, i32)) -> (i32, i32) {
+fn in_strip(workspace: usize, point: (i32, i32)) -> (i32, i32) {
+    in_strip_of(2, workspace, point)
+}
+
+fn in_strip_of(count: usize, workspace: usize, (x, y): (i32, i32)) -> (i32, i32) {
     let scale = 108.0 / 960.0;
-    let left = 364 + 124 * i32::try_from(workspace).unwrap();
+    let count = i32::try_from(count).unwrap();
+    let left =
+        (960 - (count * 108 + (count - 1) * 16)) / 2 + 124 * i32::try_from(workspace).unwrap();
     (
         left + (f64::from(x) * scale).round() as i32,
         24 + (f64::from(y) * scale).round() as i32,
@@ -555,4 +565,207 @@ fn a_window_dropped_elsewhere_goes_back() {
     assert_eq!(overview.place(red), before);
     assert!(overview.active(), "still open");
     assert_eq!(overview.session.window(red).workspace, 1);
+}
+
+#[test]
+fn a_window_dropped_on_a_workspace_shrinks_into_its_picture() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.25;
+    });
+    overview.open();
+    let red = overview.window("red").id;
+    let from = overview.place(red).center();
+    let (x, y) = in_strip(1, (480, 320));
+    overview.session.drag(from, (x, y));
+    // With a third workspace, between the second and the third.
+    let shot = overview.session.screenshot();
+    assert!(
+        close_to(shot.pixel(x, y), rgb(WINDOWS[0].1)),
+        "red gone at once"
+    );
+    overview.session.settle();
+    let shot = overview.session.screenshot();
+    assert!(!close_to(shot.pixel(x, y), rgb(WINDOWS[0].1)));
+    let (x, y) = in_strip_of(3, 1, overview.session.window(red).center());
+    assert!(
+        close_to(shot.pixel(x, y), rgb(WINDOWS[0].1)),
+        "red not in its picture"
+    );
+}
+
+#[test]
+fn a_window_dragged_out_of_a_workspace_picture_comes_to_the_one_shown() {
+    let overview = Overview::start(false);
+    overview.open();
+    let red = overview.window("red").id;
+    overview
+        .session
+        .drag(overview.place(red).center(), in_strip(1, (480, 320)));
+    overview.session.settle();
+    assert_eq!(workspaces(&overview.session), (3, 1));
+
+    let pictured = in_strip_of(3, 1, overview.session.window(red).center());
+    let to = |(x, y): (i32, i32)| {
+        overview
+            .session
+            .request(Request::Pointer(PointerAction::MoveTo {
+                x: f64::from(x),
+                y: f64::from(y),
+            }));
+    };
+    to(pictured);
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    to((pictured.0, pictured.1 + 100));
+    to((480, 400));
+    overview.session.settle();
+    let shot = overview.session.screenshot();
+    assert!(
+        close_to(shot.pixel(pictured.0, pictured.1), support::BACKGROUND),
+        "red left in the picture it is carried out of"
+    );
+    assert!(
+        close_to(shot.pixel(480, 400), rgb(WINDOWS[0].1)),
+        "red not carried"
+    );
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    overview.session.settle();
+    assert_eq!(overview.session.window(red).workspace, 1);
+    assert!(
+        overview
+            .shown(None)
+            .places
+            .iter()
+            .any(|place| place.id == red)
+    );
+    assert_eq!(workspaces(&overview.session), (2, 1));
+    assert!(overview.active(), "still open");
+}
+
+#[test]
+fn a_window_dragged_between_workspace_pictures_goes_to_the_one_dropped_on() {
+    let overview = Overview::start(false);
+    let (red, green) = (overview.window("red").id, overview.window("green").id);
+    overview.session.move_window(red, 40, 40);
+    overview.session.move_window(green, 600, 200);
+    overview.session.settle();
+    overview.open();
+    overview
+        .session
+        .drag(overview.place(red).center(), in_strip(1, (480, 320)));
+    overview.session.settle();
+    overview.session.drag(
+        overview.place(green).center(),
+        in_strip_of(3, 1, (480, 320)),
+    );
+    overview.session.settle();
+    assert_eq!(workspaces(&overview.session), (3, 1));
+
+    let red_center = overview.session.window(red).center();
+    overview
+        .session
+        .drag(in_strip_of(3, 1, red_center), in_strip_of(3, 2, (480, 320)));
+    overview.session.settle();
+    assert_eq!(overview.session.window(red).workspace, 3);
+    assert_eq!(overview.session.window(green).workspace, 2);
+    assert_eq!(workspaces(&overview.session), (4, 1));
+    let shown = overview.shown(None);
+    assert!(shown.active, "still open");
+    assert_eq!(shown.places.len(), 1);
+    let shot = overview.session.screenshot();
+    let (x, y) = in_strip_of(4, 2, red_center);
+    assert!(
+        close_to(shot.pixel(x, y), rgb(WINDOWS[0].1)),
+        "red not in its picture"
+    );
+}
+
+#[test]
+fn a_window_dragged_up_to_the_strip_shrinks_to_its_picture() {
+    let overview = Overview::start(false);
+    overview.open();
+    let red = overview.window("red").id;
+    let to = |(x, y): (i32, i32)| {
+        overview
+            .session
+            .request(Request::Pointer(PointerAction::MoveTo {
+                x: f64::from(x),
+                y: f64::from(y),
+            }));
+    };
+    let (x, y) = overview.place(red).center();
+    to((x, y));
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    to((x, y - 20));
+    to((480, 100));
+    overview.session.settle();
+    let shot = overview.session.screenshot();
+    let width = (0..960)
+        .filter(|&x| close_to(shot.pixel(x, 100), rgb(WINDOWS[0].1)))
+        .count();
+    // Its picture is 400 * 108 / 960 = 45 wide.
+    assert!((30..70).contains(&width), "{width} wide by the strip");
+}
+
+#[test]
+fn a_window_is_dragged_out_of_the_picture_of_the_workspace_shown() {
+    let overview = Overview::start(false);
+    let red = overview.window("red").id;
+    overview.session.move_window(red, 40, 40);
+    overview.session.focus(red);
+    overview.session.settle();
+    overview.open();
+    overview
+        .session
+        .drag(in_strip(0, (240, 190)), in_strip(1, (480, 320)));
+    overview.session.settle();
+    assert_eq!(overview.session.window(red).workspace, 2);
+    let shown = overview.shown(None);
+    assert!(shown.active, "still open");
+    assert!(shown.places.iter().all(|place| place.id != red));
+}
+
+#[test]
+fn a_window_taken_from_the_picture_of_the_workspace_shown_follows_the_pointer() {
+    let overview = Overview::start(false);
+    let red = overview.window("red").id;
+    overview.session.move_window(red, 40, 40);
+    overview.session.focus(red);
+    overview.session.settle();
+    overview.open();
+    let to = |(x, y): (i32, i32)| {
+        overview
+            .session
+            .request(Request::Pointer(PointerAction::MoveTo {
+                x: f64::from(x),
+                y: f64::from(y),
+            }));
+    };
+    to(in_strip(0, (240, 190)));
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    to((300, 200));
+    to((480, 150));
+    overview.session.settle();
+    let shot = overview.session.screenshot();
+    // Its picture, under the pointer where it was taken, beside the arrow.
+    assert!(close_to(shot.pixel(476, 146), rgb(WINDOWS[0].1)));
+    // Let go away from the strip, it goes back to its place.
+    to((480, 400));
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    overview.session.settle();
+    assert_eq!(overview.session.window(red).workspace, 1);
+    let place = overview.place(red);
+    let shot = overview.session.screenshot();
+    let (x, y) = place.center();
+    assert!(close_to(shot.pixel(x, y + 40), rgb(WINDOWS[0].1)));
 }

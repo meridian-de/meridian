@@ -49,7 +49,7 @@ pub const BACKGROUND: [u8; 3] = [0xD0, 0xD0, 0xD0];
 pub const RED: [u8; 3] = [0xFF, 0x00, 0x00];
 pub const BLUE: [u8; 3] = [0x00, 0x00, 0xFF];
 pub const SIZE: (i32, i32) = (960, 640);
-const BTN_LEFT: u32 = 0x110;
+pub const BTN_LEFT: u32 = 0x110;
 /// Longer than any test takes: past it, a test is taken to hang, and the
 /// whole test binary aborts instead of hanging indefinitely.
 const HANG: Duration = Duration::from_mins(2);

@@ -25,7 +25,11 @@ use smithay::{
 
 use super::{Assets, Painter, Place};
 use crate::{
-    animation::Pose, settings::Look, shell::output_area, state::Shell, window::Window,
+    animation::Pose,
+    settings::Look,
+    shell::output_area,
+    state::Shell,
+    window::{Window, WindowId},
     workspaces::WorkspaceId,
 };
 
@@ -211,17 +215,19 @@ where
     Ok(())
 }
 
-/// The windows of a workspace as they are at rest on an output, over its
-/// wallpaper, scaled to fill `size`, into `target`.
+/// The windows of a workspace as they are at rest on an output, but those
+/// `hidden`, over its wallpaper, scaled to fill `size`, into `target`.
 ///
 /// # Errors
 /// When the renderer cannot draw into the target.
+#[allow(clippy::too_many_arguments)]
 pub fn workspace<T>(
     renderer: &mut GlesRenderer,
     assets: &Assets,
     shell: &mut Shell,
     output: &Output,
     workspace: WorkspaceId,
+    hidden: &[WindowId],
     size: Size<i32, Physical>,
     target: &mut T,
 ) -> Result<(), GlesError>
@@ -253,7 +259,11 @@ where
         elements: Vec::new(),
     };
     for (window, blocked) in shell.windows.iter_mut().zip(blocked).rev() {
-        if window.on_workspace(workspace) && window.shown() && window.frame().overlaps(area) {
+        if window.on_workspace(workspace)
+            && window.shown()
+            && window.frame().overlaps(area)
+            && !hidden.contains(&window.id)
+        {
             let pose = window.rest_pose();
             painter.window(window, pose, blocked);
         }

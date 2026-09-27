@@ -211,11 +211,11 @@ pub fn output_elements(
     };
     closings_under(&mut painter, None);
     // Minimizing, windows go over the ones left shown, which the focus
-    // passing to them raised; a window dragged in the overview goes over
-    // them all.
-    let dragged = overview.and_then(Overview::dragged);
+    // passing to them raised; a window dragged in the overview, or going
+    // into a workspace's picture, goes over them all.
+    let above = |id| overview.is_some_and(|overview| overview.above(id));
     let mut order: Vec<_> = windows.iter_mut().zip(blocked).rev().collect();
-    order.sort_by_key(|(window, _)| (Some(window.id) != dragged, !window.minimized));
+    order.sort_by_key(|(window, _)| (!above(window.id), !window.minimized));
     for (window, blocked) in order {
         let spread = overview.and_then(|overview| overview.pose(window.id, now, window.pose(now)));
         let offset = workspaces.window_offset(window, now, f64::from(bounds.size.w));

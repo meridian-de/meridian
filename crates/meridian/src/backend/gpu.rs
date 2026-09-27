@@ -300,6 +300,7 @@ impl Gpu {
         shell: &mut Shell,
         output: &Output,
         workspace: WorkspaceId,
+        hidden: &[WindowId],
         size: Size<i32, Physical>,
         texture: &mut Option<GlesTexture>,
     ) -> bool {
@@ -322,6 +323,7 @@ impl Gpu {
             shell,
             output,
             workspace,
+            hidden,
             size,
             texture,
         )
