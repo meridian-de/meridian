@@ -6,6 +6,7 @@ mod clipboard_history;
 mod control_center;
 mod dock;
 mod docks;
+mod emoji_picker;
 mod glass;
 mod launcher;
 mod menu;
@@ -25,8 +26,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::{
-    apps::Apps, clipboard_history::ClipboardHistory, docks::Docks, glass::Glass, panel::Panel,
-    screenshot::Screenshots, wayland::Wayland, window_menu::WindowMenu,
+    apps::Apps, clipboard_history::ClipboardHistory, docks::Docks, emoji_picker::EmojiPicker,
+    glass::Glass, panel::Panel, screenshot::Screenshots, wayland::Wayland, window_menu::WindowMenu,
 };
 
 const LOG_DOMAIN: &str = "meridian-shell";
@@ -81,6 +82,7 @@ struct Started {
     _panel: Rc<Panel>,
     _window_menu: Rc<WindowMenu>,
     _clipboard_history: Rc<ClipboardHistory>,
+    _emoji_picker: Rc<EmojiPicker>,
 }
 
 fn main() -> glib::ExitCode {
@@ -119,6 +121,7 @@ fn main() -> glib::ExitCode {
             _panel: Panel::new(&shell, application),
             _window_menu: WindowMenu::new(&shell, application),
             _clipboard_history: ClipboardHistory::new(&shell, application),
+            _emoji_picker: EmojiPicker::new(&shell, application),
         }));
     });
     application.run()

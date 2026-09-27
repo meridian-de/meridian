@@ -1,0 +1,102 @@
+//! The emoji picker, shown on Super+period, and the emoji picked put on the
+//! clipboard. Searched for an emoji that fonts other than emoji ones draw,
+//! as the picker leaves out what no font has.
+
+use meridian_testing::{Client, KeyAction, Session, wait_until};
+
+const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
+const CARD: [u8; 3] = [0x36, 0x36, 0x3A];
+
+fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
+    pixel
+        .iter()
+        .zip(color)
+        .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
+}
+
+struct Picker {
+    session: Session,
+    _shell: Client,
+}
+
+impl Picker {
+    fn open() -> Self {
+        let session = Session::start();
+        let shell = session.client(session.command(SHELL));
+        let bus = session.session_bus();
+        let connection = bus.connect();
+        wait_until("the shell on the bus", || {
+            bus.has_owner(&connection, "org.meridian.Shell")
+        });
+        let picker = Self {
+            session,
+            _shell: shell,
+        };
+        picker.session.compositor().chord(&["Super_L", "period"]);
+        wait_until("the picker shown", || picker.shown());
+        picker.session.compositor().settle();
+        picker
+    }
+
+    /// Whether the card is in the middle of the display, in its padding.
+    fn shown(&self) -> bool {
+        let screenshot = self.session.compositor().screenshot();
+        let (width, height) = (
+            i32::try_from(screenshot.width).unwrap(),
+            i32::try_from(screenshot.height).unwrap(),
+        );
+        close_to(screenshot.pixel(width / 2 - 195, height / 2), CARD, 8)
+    }
+}
+
+#[test]
+fn an_emoji_found_is_copied_with_enter() {
+    let picker = Picker::open();
+    let compositor = picker.session.compositor();
+    compositor.type_text("snowflake");
+    compositor.settle();
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("the snowflake on the clipboard", || {
+        let mut paste = picker.session.command("wl-paste");
+        paste.arg("--no-newline");
+        paste
+            .output()
+            .is_ok_and(|pasted| pasted.stdout == "\u{2744}\u{fe0f}".as_bytes())
+    });
+    wait_until("the picker closed", || !picker.shown());
+}
+
+#[test]
+fn escape_closes_it() {
+    let picker = Picker::open();
+    picker.session.compositor().key("Escape", KeyAction::Tap);
+    wait_until("the picker closed", || !picker.shown());
+}
+
+#[test]
+fn it_opens_in_the_middle_not_its_corner_first() {
+    let session = Session::start();
+    let _shell = session.client(session.command(SHELL));
+    let bus = session.session_bus();
+    let connection = bus.connect();
+    wait_until("the shell on the bus", || {
+        bus.has_owner(&connection, "org.meridian.Shell")
+    });
+    let compositor = session.compositor();
+    compositor.settle();
+    compositor.chord(&["Super_L", "period"]);
+    let mut first = None;
+    wait_until("the card shown", || {
+        let screenshot = compositor.screenshot();
+        let (width, height) = (
+            i32::try_from(screenshot.width).unwrap(),
+            i32::try_from(screenshot.height).unwrap(),
+        );
+        // Each inside the card where it is, and outside where it is not.
+        let corner = close_to(screenshot.pixel(40, 300), CARD, 8);
+        let middle = close_to(screenshot.pixel(width / 2 + 170, height / 2 + 160), CARD, 8);
+        first = (corner || middle).then_some(middle);
+        first.is_some()
+    });
+    assert_eq!(first, Some(true), "first shown in the top left corner");
+}

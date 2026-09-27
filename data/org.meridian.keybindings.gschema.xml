@@ -45,6 +45,11 @@
       <summary>Show the clipboard history</summary>
       <description>Lists the text copied since the session started, to put any of it back on the clipboard.</description>
     </key>
+    <key name="emoji-picker" type="as">
+      <default><![CDATA[['<Super>period']]]></default>
+      <summary>Pick an emoji</summary>
+      <description>The emoji picked goes on the clipboard, to paste where it is wanted.</description>
+    </key>
     <key name="restore-shortcuts" type="as">
       <default><![CDATA[['<Super>Escape']]]></default>
       <summary>Take the shortcuts back</summary>
