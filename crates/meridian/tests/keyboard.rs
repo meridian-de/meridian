@@ -3,7 +3,7 @@ mod support;
 use std::path::Path;
 
 use meridian::{
-    control::{KeyAction, WindowInfo},
+    control::{KeyAction, LayoutSwitch, Request, Response, WindowInfo},
     settings::{Action, KeyRepeat, KeyboardLayout, Shortcut, parse_accelerator},
 };
 
@@ -377,4 +377,18 @@ fn repeat_follows_the_settings() {
                 delay: 300,
             }
     });
+}
+
+#[test]
+fn the_layouts_are_told_and_switched_on_request() {
+    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "de")]);
+    let layouts = |switch| match session.request(Request::KeyboardLayouts(switch)) {
+        Response::KeyboardLayouts { names, active } => (names.len(), active),
+        other => panic!("not the layouts: {other:?}"),
+    };
+    assert_eq!(layouts(None), (2, 1));
+    assert_eq!(layouts(Some(LayoutSwitch::Number(2))), (2, 2));
+    assert_eq!(typed(&session, &client, "z"), KEY_Y);
+    assert_eq!(layouts(Some(LayoutSwitch::Next)), (2, 1));
+    assert_eq!(layouts(Some(LayoutSwitch::Previous)), (2, 2));
 }

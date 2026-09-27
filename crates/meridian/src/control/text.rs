@@ -6,7 +6,7 @@ use std::{path::PathBuf, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::{KeyAction, PointerAction, Request, Response, Shot, Switch};
+use super::{KeyAction, LayoutSwitch, PointerAction, Request, Response, Shot, Switch};
 use crate::window::WindowId;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -123,6 +123,8 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
             _ => Err("overview takes on, off or toggle".to_owned()),
         },
         "workspaces" => workspaces(arguments),
+        "layers" => single(Request::Layers),
+        "keyboard-layouts" => keyboard_layouts(arguments),
         "move-to-workspace" => {
             let id = window()?;
             let workspace = arguments
@@ -147,6 +149,21 @@ fn workspaces(arguments: &[&str]) -> Result<Line, String> {
             .map_err(|_| format!("no workspace {number}")),
         _ => Err("workspaces takes one workspace number at most".to_owned()),
     }
+}
+
+fn keyboard_layouts(arguments: &[&str]) -> Result<Line, String> {
+    let switch = match arguments {
+        [] => None,
+        ["next"] => Some(LayoutSwitch::Next),
+        ["prev" | "previous"] => Some(LayoutSwitch::Previous),
+        [number] => Some(LayoutSwitch::Number(
+            number
+                .parse()
+                .map_err(|_| format!("no keyboard layout {number}"))?,
+        )),
+        _ => return Err("keyboard-layouts takes next, prev or a number".to_owned()),
+    };
+    Ok(Line::of(Request::KeyboardLayouts(switch)))
 }
 
 fn switch(word: &str) -> Result<Switch, String> {
@@ -262,6 +279,10 @@ pub fn encode(response: &Response) -> Value {
         Response::Workspaces { count, active } => {
             json!({ "ok": true, "count": count, "active": active })
         }
+        Response::Layers(layers) => json!({ "ok": true, "layers": layers }),
+        Response::KeyboardLayouts { names, active } => {
+            json!({ "ok": true, "layouts": names, "active": active })
+        }
         Response::Error(message) => json!({ "ok": false, "error": message }),
     }
 }
@@ -375,6 +396,26 @@ mod tests {
         assert_eq!(
             parse(&split("move-to-workspace 4")).unwrap_err(),
             "move-to-workspace needs a workspace number"
+        );
+    }
+
+    #[test]
+    fn keyboard_layouts_go_by_number_or_in_turn() {
+        assert_eq!(
+            requests("keyboard-layouts"),
+            [Request::KeyboardLayouts(None)]
+        );
+        assert_eq!(
+            requests("keyboard-layouts 2"),
+            [Request::KeyboardLayouts(Some(LayoutSwitch::Number(2)))]
+        );
+        assert_eq!(
+            requests("keyboard-layouts prev"),
+            [Request::KeyboardLayouts(Some(LayoutSwitch::Previous))]
+        );
+        assert_eq!(
+            parse(&split("keyboard-layouts sideways")).unwrap_err(),
+            "no keyboard layout sideways"
         );
     }
 

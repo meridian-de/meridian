@@ -2,7 +2,7 @@ mod support;
 
 use meridian::{
     WindowId,
-    control::{Rect, Request, Switch},
+    control::{LayerInfo, Rect, Request, Response, Switch},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer,
@@ -363,4 +363,28 @@ fn the_overview_hides_the_top_bar_when_asked() {
     assert!(!on_bar(), "the bar hidden");
     overview(Switch::Off);
     assert!(on_bar(), "the bar back");
+}
+
+#[test]
+fn the_layers_are_told_where_they_are() {
+    let session = Session::start();
+    let (width, _) = session.size;
+    let _panel = panel(&session, 32);
+    let Response::Layers(layers) = session.request(Request::Layers) else {
+        panic!("not the layers");
+    };
+    let output = session.outputs()[0].name.clone();
+    assert_eq!(
+        layers,
+        [LayerInfo {
+            namespace: "panel".to_owned(),
+            layer: "top".to_owned(),
+            output,
+            x: 0,
+            y: 0,
+            width,
+            height: 32,
+            keyboard: "none".to_owned(),
+        }]
+    );
 }

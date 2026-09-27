@@ -4,19 +4,21 @@ use std::time::{Duration, Instant};
 
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, InputTime},
+    desktop::layer_map_for_output,
     input::{
-        keyboard::{Keysym, xkb},
+        keyboard::{Keysym, Layout, xkb},
         pointer::AxisFrame,
     },
     reexports::wayland_server::Resource,
     utils::{Physical, Rectangle},
+    wayland::shell::wlr_layer::{KeyboardInteractivity, Layer},
 };
 
 use crate::{
     backend::{Capture, CaptureInto},
     control::{
-        Event, KeyAction, OutputInfo, Place, PointerAction, Rect, Reply, Request, Response,
-        Sandbox, Shot, Switch, WindowChange, WindowInfo,
+        Event, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, Place, PointerAction, Rect, Reply,
+        Request, Response, Sandbox, Shot, Switch, WindowChange, WindowInfo,
     },
     layers::usable_area,
     overview::Overview,
@@ -33,14 +35,7 @@ impl State {
     pub(crate) fn handle_request(&mut self, request: Request, reply: Reply) {
         let window_missing = |id: WindowId| Response::error(format!("no window with id {id}"));
         let response = match request {
-            Request::Windows => Response::Windows(
-                self.shell
-                    .windows
-                    .iter()
-                    .filter(|window| window.mapped)
-                    .map(|window| self.window_info(window))
-                    .collect(),
-            ),
+            Request::Windows => Response::Windows(self.windows_info()),
             Request::Outputs => Response::Outputs(self.outputs_info()),
             Request::Plug => self.plug(),
             Request::Unplug(name) => self.unplug(&name),
@@ -105,6 +100,8 @@ impl State {
             }
             Request::Overview(switch) => self.overview_request(switch),
             Request::Workspaces(number) => self.workspaces_request(number),
+            Request::Layers => Response::Layers(self.layers_info()),
+            Request::KeyboardLayouts(switch) => self.keyboard_layouts_request(switch),
             Request::MoveToWorkspace { window, workspace } => {
                 self.move_to_workspace_request(window, workspace)
             }
@@ -351,6 +348,77 @@ impl State {
             count: self.shell.workspaces.count(),
             active: self.shell.workspaces.active_index() + 1,
         }
+    }
+
+    fn windows_info(&self) -> Vec<WindowInfo> {
+        self.shell
+            .windows
+            .iter()
+            .filter(|window| window.mapped)
+            .map(|window| self.window_info(window))
+            .collect()
+    }
+
+    fn layers_info(&self) -> Vec<LayerInfo> {
+        let mut layers = Vec::new();
+        for output in &self.shell.outputs {
+            let map = layer_map_for_output(output);
+            for layer in map.layers() {
+                let Some(geometry) = map.layer_geometry(layer) else {
+                    continue;
+                };
+                let at = geometry.loc + output.current_location();
+                let state = layer.cached_state();
+                layers.push(LayerInfo {
+                    namespace: layer.namespace().to_owned(),
+                    layer: match layer.layer() {
+                        Layer::Background => "background",
+                        Layer::Bottom => "bottom",
+                        Layer::Top => "top",
+                        Layer::Overlay => "overlay",
+                    }
+                    .to_owned(),
+                    output: output.name(),
+                    x: at.x,
+                    y: at.y,
+                    width: geometry.size.w,
+                    height: geometry.size.h,
+                    keyboard: match state.keyboard_interactivity {
+                        KeyboardInteractivity::None => "none",
+                        KeyboardInteractivity::Exclusive => "exclusive",
+                        KeyboardInteractivity::OnDemand => "on-demand",
+                    }
+                    .to_owned(),
+                });
+            }
+        }
+        layers
+    }
+
+    fn keyboard_layouts_request(&mut self, switch: Option<LayoutSwitch>) -> Response {
+        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+        keyboard.with_xkb_state(self, |mut context| {
+            let count = context.xkb().lock().unwrap().layouts().count();
+            match switch {
+                None => {}
+                Some(LayoutSwitch::Next) => context.cycle_next_layout(),
+                Some(LayoutSwitch::Previous) => context.cycle_prev_layout(),
+                Some(LayoutSwitch::Number(number)) if (1..=count).contains(&number) => {
+                    context.set_layout(Layout(u32::try_from(number - 1).unwrap_or(0)));
+                }
+                Some(LayoutSwitch::Number(number)) => {
+                    return Response::error(format!("no keyboard layout {number}"));
+                }
+            }
+            let xkb = context.xkb().lock().unwrap();
+            Response::KeyboardLayouts {
+                names: xkb
+                    .layouts()
+                    .map(|layout| xkb.layout_name(layout).to_owned())
+                    .collect(),
+                active: xkb.active_layout().0 as usize + 1,
+            }
+        })
     }
 
     fn outputs_info(&self) -> Vec<OutputInfo> {

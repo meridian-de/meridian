@@ -74,6 +74,20 @@ pub enum Request {
     /// Takes an output away, as unplugging its display does.
     Unplug(String),
     Quit,
+    /// Every layer surface: panels, docks, wallpapers and the like.
+    Layers,
+    /// Switches the keyboard layout, if asked, and answers with the
+    /// layouts and the number of the active one.
+    KeyboardLayouts(Option<LayoutSwitch>),
+}
+
+/// Which keyboard layout to switch to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutSwitch {
+    Next,
+    Previous,
+    /// Counted from 1.
+    Number(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +162,12 @@ pub enum Response {
     /// How many workspaces there are, and the number of the one shown.
     Workspaces {
         count: usize,
+        active: usize,
+    },
+    Layers(Vec<LayerInfo>),
+    /// The layouts' names, and the number of the active one.
+    KeyboardLayouts {
+        names: Vec<String>,
         active: usize,
     },
     Error(String),
@@ -283,6 +303,21 @@ pub struct OutputInfo {
     /// Whether the pointer is on it.
     #[serde(default)]
     pub pointer: bool,
+}
+
+/// A layer surface, where it is in the layout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerInfo {
+    pub namespace: String,
+    /// background, bottom, top or overlay.
+    pub layer: String,
+    pub output: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    /// none, exclusive or on-demand.
+    pub keyboard: String,
 }
 
 /// An 8-bit RGBA picture, top row first.
