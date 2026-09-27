@@ -525,22 +525,22 @@ mod shortcuts {
     const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
     const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
     const CLOSE_WINDOW: i32 = 137;
-    const MINIMIZE_WINDOW: i32 = 301;
+    const MINIMIZE_WINDOW: i32 = 411;
     const RESET_SHORTCUT: (i32, i32) = (479, 471);
     const REPLACE_SHORTCUT: (i32, i32) = (537, 471);
     // With the window made tall enough for the System group, below
     // Workspaces.
-    const SYSTEM_HEIGHT: i32 = 1740;
-    const OPEN_TERMINAL: i32 = 1590;
-    const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1001);
+    const SYSTEM_HEIGHT: i32 = 1850;
+    const OPEN_TERMINAL: i32 = 1700;
+    const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1056);
     // Custom shortcuts, below the rest in a window taller still.
-    const TALLER_HEIGHT: i32 = 2800;
-    const ADD_CUSTOM: (i32, i32) = (859, 2551);
-    const FIRST_CUSTOM: i32 = 2611;
-    const SECOND_CUSTOM: i32 = 2666;
+    const TALLER_HEIGHT: i32 = 2910;
+    const ADD_CUSTOM: (i32, i32) = (859, 2661);
+    const FIRST_CUSTOM: i32 = 2721;
+    const SECOND_CUSTOM: i32 = 2776;
     const EDIT_CUSTOM_X: i32 = 805;
     const REMOVE_CUSTOM_X: i32 = 845;
-    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1532);
+    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1587);
 
     fn settings() -> Settings {
         let settings = Settings::standard();

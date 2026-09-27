@@ -35,12 +35,18 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
     }
 }
 
-const ACTIONS: [Action; 39] = [
+const ACTIONS: [Action; 41] = [
     action("close", "Close Window", "windows"),
     action("switch-applications", "Switch Windows", "windows"),
     action(
         "switch-applications-backward",
         "Switch Windows Backwards",
+        "windows",
+    ),
+    action("switch-group", "Switch Windows of an App", "windows"),
+    action(
+        "switch-group-backward",
+        "Switch Windows of an App Backwards",
         "windows",
     ),
     action("minimize", "Minimize Window", "windows"),
@@ -148,6 +154,7 @@ const ACTIONS: [Action; 39] = [
 ];
 
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
+const ABOVE_TAB: &str = "Above_Tab";
 
 const MODIFIERS: gdk::ModifierType = gdk::ModifierType::SHIFT_MASK
     .union(gdk::ModifierType::CONTROL_MASK)
@@ -693,7 +700,7 @@ fn accelerator_of(event: &gdk::KeyEvent, keycode: u32, state: gdk::ModifierType)
 }
 
 fn same_shortcut(a: &str, b: &str) -> bool {
-    match (gtk::accelerator_parse(a), gtk::accelerator_parse(b)) {
+    match (parse(a), parse(b)) {
         (Some((key_a, modifiers_a)), Some((key_b, modifiers_b))) => {
             key_a.to_lower() == key_b.to_lower()
                 && modifiers_a & MODIFIERS == modifiers_b & MODIFIERS
@@ -703,7 +710,7 @@ fn same_shortcut(a: &str, b: &str) -> bool {
 }
 
 fn label_of(accelerator: &str) -> String {
-    gtk::accelerator_parse(accelerator)
+    parse(accelerator)
         .map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers).into())
         .unwrap_or_default()
 }
@@ -712,7 +719,7 @@ fn modifiers_held(accelerator: &str) -> bool {
     let keyboard = gdk::Display::default()
         .and_then(|display| display.default_seat())
         .and_then(|seat| seat.keyboard());
-    match (keyboard, gtk::accelerator_parse(accelerator)) {
+    match (keyboard, parse(accelerator)) {
         (Some(keyboard), Some((_, modifiers))) => {
             keyboard.modifier_state() & MODIFIERS == modifiers & MODIFIERS
         }
@@ -726,14 +733,18 @@ fn modifiers_held(accelerator: &str) -> bool {
 fn shown(accelerators: &[String]) -> String {
     accelerators
         .iter()
+        .map(|accelerator| accelerator.replace(ABOVE_TAB, "grave"))
         .filter(|accelerator| {
             gtk::accelerator_parse(accelerator.as_str())
                 .is_some_and(|(key, _)| !key.name().is_some_and(|name| name.starts_with("KP_")))
         })
         .take(2)
-        .map(String::as_str)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn parse(accelerator: &str) -> Option<(gdk::Key, gdk::ModifierType)> {
+    gtk::accelerator_parse(accelerator.replace(ABOVE_TAB, "grave"))
 }
 
 fn shortcut_label(accelerators: &str) -> adw::ShortcutLabel {
