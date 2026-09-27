@@ -37,6 +37,7 @@ mod snap_layouts;
 mod state;
 mod switcher;
 mod tearing;
+mod theme_fade;
 mod tiling;
 mod titlebar;
 mod toplevels;

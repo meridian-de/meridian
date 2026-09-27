@@ -85,6 +85,7 @@ use crate::{
     settings::{Desktop, Input, Watcher, WindowButton},
     snap_layouts::SnapLayouts,
     switcher::Switcher,
+    theme_fade::ThemeFade,
     tiling::Snapping,
     toplevels::{Dock, Toplevels},
     touch::Finger,
@@ -212,6 +213,8 @@ pub struct Shell {
     pub snap_layouts: Option<SnapLayouts>,
     /// Alt+Tab's row of windows, while its modifiers are held.
     pub switcher: Option<Switcher>,
+    /// The outputs as they were before the look changed, fading away.
+    pub theme_fade: Option<ThemeFade>,
     pub performance: Performance,
     next_window: u32,
 }
@@ -285,6 +288,7 @@ impl Shell {
                 .snapping
                 .as_ref()
                 .is_some_and(|snapping| !snapping.settled(Instant::now()))
+            || self.theme_fade.is_some()
     }
 
     /// Lets go of what has played to its end.
@@ -293,6 +297,7 @@ impl Shell {
         self.closing_menus
             .retain(|closing| !closing.motion.done(now));
         self.overview.take_if(|overview| overview.over(now));
+        self.theme_fade.take_if(|fade| fade.alpha(now).is_none());
         self.snap_layouts.take_if(|layouts| {
             !self
                 .windows
@@ -500,6 +505,7 @@ impl State {
 
     /// Follows settings that changed.
     pub fn apply_desktop(&mut self, desktop: Desktop) {
+        self.fade_restyle(&desktop.look);
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);
         self.load_wallpaper();
         let look = &self.shell.desktop.look;

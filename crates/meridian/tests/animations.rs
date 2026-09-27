@@ -165,3 +165,33 @@ fn a_titlebar_keeps_its_height_as_its_window_is_maximized() {
         top + TITLEBAR + 12
     );
 }
+
+fn titlebar_turning_dark(session: &Session) -> ([u8; 3], [u8; 3]) {
+    let _client = session.open(Solid::new("framed", 0xFF0000).size(320, 180));
+    let window = session.wait_window("framed");
+    session.settle();
+    let spot = (window.x + 40, window.y + TITLEBAR / 2);
+    let light = session.screenshot().pixel(spot.0, spot.1);
+    session.change_settings(|desktop| desktop.look.dark = true);
+    let switched = session.screenshot().pixel(spot.0, spot.1);
+    session.settle();
+    let dark = session.screenshot().pixel(spot.0, spot.1);
+    assert!(light.iter().all(|&channel| channel >= 245), "{light:02x?}");
+    assert!(dark.iter().all(|&channel| channel < 80), "{dark:02x?}");
+    (light, switched)
+}
+
+#[test]
+fn a_new_style_fades_in_over_the_old_one() {
+    let (light, switched) = titlebar_turning_dark(&animated(0.5));
+    assert_eq!(switched, light, "the old style was not held");
+}
+
+#[test]
+fn without_animations_a_new_style_shows_at_once() {
+    let (_, switched) = titlebar_turning_dark(&Session::start());
+    assert!(
+        switched.iter().all(|&channel| channel < 80),
+        "{switched:02x?}"
+    );
+}

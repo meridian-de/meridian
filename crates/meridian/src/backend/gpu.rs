@@ -33,7 +33,7 @@ use smithay::{
     },
     output::Output,
     reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
-    utils::{DeviceFd, Logical, Physical, Point, Rectangle, Size},
+    utils::{DeviceFd, Logical, Physical, Point, Rectangle, Size, Transform},
     wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, get_dmabuf},
 };
 
@@ -440,6 +440,35 @@ impl Gpu {
             &mut elements,
         );
         elements
+    }
+
+    /// An output as `elements` draw it, from scratch, into a texture of its
+    /// logical size at its scale, not turned as the output is: to be drawn
+    /// over it as an element.
+    pub fn output_texture(
+        &mut self,
+        output: &Output,
+        clear: Color32F,
+        elements: &[OutputElement],
+    ) -> Option<GlesTexture> {
+        let scale = output.current_scale().fractional_scale();
+        let size = crate::shell::output_area(output)
+            .size
+            .to_f64()
+            .to_physical(scale)
+            .to_i32_round();
+        let mut texture: GlesTexture = self
+            .renderer
+            .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
+            .inspect_err(|error| tracing::warn!("no texture for a picture of an output: {error}"))
+            .ok()?;
+        let mut target = self.renderer.bind(&mut texture).ok()?;
+        OutputDamageTracker::new(size, scale, Transform::Normal)
+            .render_output(&mut self.renderer, &mut target, 0, elements, clear)
+            .inspect_err(|error| tracing::warn!("could not picture an output: {error}"))
+            .ok()?;
+        drop(target);
+        Some(texture)
     }
 
     /// An output as `elements` draw it, from scratch, into memory, and the

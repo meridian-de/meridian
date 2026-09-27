@@ -57,6 +57,7 @@ use crate::{
     snap_layouts::{self, SnapLayouts},
     state::{Closing, DragIcon, Shell},
     switcher::{self, Switcher},
+    theme_fade::ThemeFade,
     tiling::Snapping,
     wallpaper::Picture,
     window::{CORNER_RADIUS, Window, WindowId},
@@ -158,6 +159,7 @@ pub fn output_elements(
         painter.cursor(&shell.cursor, shell.pointer);
     }
     painter.performance(output, shell.performance.panel.as_ref());
+    painter.theme_fade(output, shell.theme_fade.as_ref());
     if let Some(locked) = &shell.locked {
         painter.lock(output, locked);
         return painter.elements;
@@ -547,6 +549,34 @@ impl Painter<'_> {
             Radii::all(snap_layouts::PANEL_RADIUS),
             1.0,
         )));
+    }
+
+    fn theme_fade(&mut self, output: &Output, fade: Option<&ThemeFade>) {
+        let Some((fade, alpha)) = fade.and_then(|fade| Some((fade, fade.alpha(self.now)?))) else {
+            return;
+        };
+        let Some(picture) = fade
+            .pictures
+            .iter()
+            .find(|picture| &picture.output == output)
+        else {
+            return;
+        };
+        self.elements.push(OutputElement::Texture(
+            TextureRenderElement::from_static_texture(
+                picture.id.clone(),
+                self.renderer.context_id(),
+                self.place.physical(Point::default()),
+                picture.texture.clone(),
+                1,
+                Transform::Normal,
+                Some(alpha),
+                None,
+                Some(output_area(output).size),
+                None,
+                Kind::Unspecified,
+            ),
+        ));
     }
 
     fn performance(&mut self, output: &Output, panel: Option<&performance::Panel>) {
