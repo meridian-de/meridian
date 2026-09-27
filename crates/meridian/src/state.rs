@@ -517,6 +517,7 @@ impl State {
         if config.settings != SettingsSource::Fixed {
             state.follow_settings(config.settings.clone())?;
         }
+        crate::dialogs::restrict_importer(&state.display, &state.xdg_foreign_state);
         start_frame_clock(&handle)?;
         handle
             .insert_source(
@@ -673,6 +674,7 @@ impl State {
             .fold(1.0, f64::max);
         self.shell.cursor.set_scale(scale);
         self.follow_refresh_rates();
+        self.attach_dialogs();
         self.draw_switcher();
         self.draw_overview();
         self.shell.performance.write(now);

@@ -88,8 +88,7 @@ impl State {
                 Response::Done
             }
             Request::Move { window, x, y } => {
-                self.move_to(window, (x, y).into());
-                self.follow_display(window);
+                self.move_as_asked(window, (x, y).into());
                 Response::Done
             }
             Request::Resize {

@@ -9,6 +9,7 @@ mod color_pick;
 pub mod config;
 pub mod control;
 mod cursor;
+mod dialogs;
 mod eis;
 mod glass;
 mod grabs;

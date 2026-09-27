@@ -201,21 +201,19 @@ impl State {
     fn map(&mut self, id: WindowId) {
         let pointer = self.shell.pointer;
         let area = self.output_at(pointer).map(|output| usable_area(&output));
-        let parent = self
-            .shell
-            .window(id)
-            .and_then(Window::parent)
-            .and_then(|surface| self.shell.window_by_surface(&surface))
-            .filter(|parent| parent.mapped)
-            .map(|parent| {
-                (
-                    parent.frame(),
-                    parent.workspace,
-                    parent.above,
-                    parent.sticky,
-                )
-            });
-        let parent_frame = parent.map(|(frame, ..)| frame);
+        let parent = self.shell.window(id).and_then(|window| {
+            let parent = self
+                .shell
+                .window_by_surface(&window.parent()?)
+                .filter(|parent| parent.mapped)?;
+            Some((
+                self.place_over(window, parent),
+                parent.workspace,
+                parent.above,
+                parent.sticky,
+            ))
+        });
+        let over_parent = parent.map(|(over, ..)| over);
         let active = self.current_workspace();
         let Some(window) = self.shell.window_mut(id) else {
             return;
@@ -231,11 +229,8 @@ impl State {
                 window.sticky = sticky;
             }
             let size = window.frame().size;
-            window.location = match (parent_frame, area) {
-                (Some(parent), _) => Point::from((
-                    parent.loc.x + (parent.size.w - size.w) / 2,
-                    parent.loc.y + (parent.size.h - size.h) / 2,
-                )),
+            window.location = match (over_parent, area) {
+                (Some(over), _) => over,
                 (None, Some(area)) => centered_on(size, area),
                 (None, None) => Point::default(),
             };

@@ -135,3 +135,55 @@ fn the_dim_keeps_a_square_client_window_as_round_as_the_others() {
         assert!(undimmed_background(corner), "{corner:02x?}");
     }
 }
+
+fn centred(parent: &WindowInfo, dialog: &WindowInfo) -> bool {
+    let x = parent.x + (parent.width - dialog.width) / 2;
+    let y = parent.y + (parent.height - dialog.height) / 2;
+    dialog.x.abs_diff(x) <= 1 && dialog.y.abs_diff(y) <= 1
+}
+
+#[test]
+fn a_modal_dialog_moves_with_its_parent() {
+    let session = Session::start();
+    let (_client, parent, dialog) = open(&session, Decorations::Server);
+    assert!(centred(&parent, &dialog), "{parent:?} {dialog:?}");
+    session.move_window(parent.id, 100, 150);
+    session.settle();
+    let (parent, dialog) = (session.window(parent.id), session.window(dialog.id));
+    assert_eq!((parent.x, parent.y), (100, 150));
+    assert!(centred(&parent, &dialog), "{parent:?} {dialog:?}");
+}
+
+#[test]
+fn dragging_a_modal_dialog_drags_its_parent() {
+    let session = Session::start();
+    let (_client, parent, dialog) = open(&session, Decorations::Server);
+    let titlebar = (dialog.x + dialog.width / 2, dialog.y + 10);
+    session.drag(titlebar, (titlebar.0 - 120, titlebar.1 + 60));
+    session.settle();
+    let (moved, dialog) = (session.window(parent.id), session.window(dialog.id));
+    assert_eq!((moved.x, moved.y), (parent.x - 120, parent.y + 60));
+    assert!(centred(&moved, &dialog), "{moved:?} {dialog:?}");
+}
+
+#[test]
+fn moving_a_modal_dialog_moves_its_parent_as_far() {
+    let session = Session::start();
+    let (_client, parent, dialog) = open(&session, Decorations::Server);
+    session.move_window(dialog.id, dialog.x + 40, dialog.y - 30);
+    session.settle();
+    let moved = session.window(parent.id);
+    assert_eq!((moved.x, moved.y), (parent.x + 40, parent.y - 30));
+}
+
+#[test]
+fn a_modal_dialog_stays_on_the_display_its_parent_leaves() {
+    let session = Session::start();
+    let (_client, parent, dialog) = open(&session, Decorations::Server);
+    let output = &session.outputs()[0];
+    session.move_window(parent.id, output.width - 100, parent.y);
+    session.settle();
+    let dialog = session.window(dialog.id);
+    assert!(dialog.x + dialog.width <= output.width, "{dialog:?}");
+    assert!(dialog.x >= output.width - 100 - dialog.width, "{dialog:?}");
+}

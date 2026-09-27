@@ -9,7 +9,7 @@ use smithay::{
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
-        wayland_server::protocol::wl_surface::WlSurface,
+        wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, Rectangle, Size},
     wayland::{
@@ -325,9 +325,14 @@ impl Window {
         self.toplevel().parent()
     }
 
-    /// A dialog its parent cannot be used past.
+    /// A dialog its parent cannot be used past: one that says so, or one
+    /// another app made the parent of, as a portal's dialog is, which can
+    /// only have been through xdg-foreign.
     pub fn modal(&self) -> bool {
         self.role_attribute(|data| Some(data.dialog_hint)) == Some(ToplevelDialogHint::Modal)
+            || self
+                .parent()
+                .is_some_and(|parent| parent.client() != self.wl_surface().client())
     }
 
     /// A size for the client's surface, held within what it asked for and

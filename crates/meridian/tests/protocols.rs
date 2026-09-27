@@ -39,6 +39,7 @@ const PRIVILEGED: &[&str] = &[
     "meridian_window_icons_v1",
     "meridian_glass_manager_v1",
     "meridian_hdr_manager_v1",
+    "zxdg_importer_v2",
 ];
 
 #[test]
@@ -158,6 +159,39 @@ fn a_window_belongs_to_another_apps_window_while_it_is_exported() {
     wait_until(
         || session.window(dialog_id).parent == 0,
         "the parent gone with its export",
+    );
+}
+
+#[test]
+fn a_window_another_app_attached_blocks_the_window_it_belongs_to() {
+    let session = Session::start();
+    let [(owner, owner_id), (dialog, dialog_id)] = side_by_side(&session);
+    let exported = handoff::export(&surface(&owner));
+    let _imported = handoff::import(&exported.handle, &surface(&dialog));
+    wait_until(
+        || session.window(dialog_id).parent == owner_id.0,
+        "the importing window getting its parent",
+    );
+    session.settle();
+    let (owner_window, dialog_window) = (session.window(owner_id), session.window(dialog_id));
+    assert!(dialog_window.modal);
+    assert_eq!(
+        (
+            dialog_window.x + dialog_window.width / 2,
+            dialog_window.y + dialog_window.height / 2
+        ),
+        (
+            owner_window.x + owner_window.width / 2,
+            owner_window.y + owner_window.height / 2
+        )
+    );
+    session.focus(owner_id);
+    session.settle();
+    assert!(session.window(dialog_id).focused);
+    drop(exported);
+    wait_until(
+        || !session.window(dialog_id).modal,
+        "the dialog let go with the export",
     );
 }
 
