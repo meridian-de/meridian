@@ -131,6 +131,42 @@ fn a_rule_puts_a_titlebar_on_or_leaves_the_frame_without_one() {
     assert_eq!(bare.height, 150 + 40);
 }
 
+#[test]
+fn a_changed_rule_reaches_the_windows_open() {
+    let session = Session::start();
+    let (client, window) = session.open_window(
+        Solid::new("live", 0xFF0000)
+            .decorations(Decorations::ClientAsked)
+            .size(200, 150)
+            .with_input(),
+    );
+    assert_eq!(told_framed(&client), Some(false));
+    session.change_settings(|desktop| {
+        desktop.window_rules = vec![WindowRule {
+            app_id: "live".to_owned(),
+            titlebar: Some(true),
+            workspace: Some(2),
+            above: true,
+            ..WindowRule::default()
+        }];
+    });
+    session.settle();
+    let ruled = session.window(window.id);
+    assert_eq!(ruled.height, 150 + 40);
+    assert_eq!(ruled.workspace, 2);
+    assert!(ruled.above);
+    assert_eq!(active_workspace(&session), 1);
+    assert_eq!(told_framed(&client), Some(true));
+
+    session.change_settings(|desktop| desktop.window_rules = Vec::new());
+    session.settle();
+    let unruled = session.window(window.id);
+    assert_eq!(unruled.height, 150);
+    assert_eq!(unruled.workspace, 2, "where it went, it stays");
+    assert!(!unruled.above);
+    assert_eq!(told_framed(&client), Some(false));
+}
+
 fn told_framed(client: &Running) -> Option<bool> {
     client
         .heard()

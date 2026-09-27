@@ -523,6 +523,9 @@ impl State {
         if previous.workspaces != self.shell.desktop.workspaces {
             self.tidy_workspaces();
         }
+        if previous.window_rules != self.shell.desktop.window_rules {
+            self.follow_window_rules(&previous.window_rules);
+        }
         let overlay = self.shell.desktop.behaviour.performance_overlay;
         if previous.behaviour.performance_overlay != overlay {
             self.shell.performance.shown = overlay;

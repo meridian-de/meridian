@@ -1,5 +1,6 @@
 //! Window rules, applied as a window opens: the size it is first asked to
-//! take, then, as it maps, its workspace, place, and how it is kept.
+//! take, then, as it maps, its workspace, place, and how it is kept; and to
+//! the windows open when the rules change.
 
 use smithay::{
     reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
@@ -10,7 +11,8 @@ use crate::{
     layers::usable_area,
     settings::{WindowRule, WorkspaceCount},
     state::State,
-    window::WindowId,
+    window::{WindowId, center},
+    workspaces::WorkspaceId,
 };
 
 impl State {
@@ -60,19 +62,23 @@ impl State {
         }
     }
 
+    fn rule_workspace(&mut self, number: usize) -> Option<WorkspaceId> {
+        // Dynamic ones are there to be gone to; those left empty on the way
+        // go again as they tidy up.
+        if self.shell.desktop.workspaces == WorkspaceCount::Dynamic {
+            self.shell.workspaces.grow_to(number);
+        }
+        let ids = self.shell.workspaces.ids();
+        ids.get(number - 1).or(ids.last()).copied()
+    }
+
     pub(crate) fn apply_window_rule(&mut self, id: WindowId) {
         let Some(rule) = self.rule_of(id) else {
             return;
         };
-        let workspace = rule.workspace.and_then(|number| {
-            // Dynamic ones are there to be gone to; those left empty on the
-            // way go again as they tidy up.
-            if self.shell.desktop.workspaces == WorkspaceCount::Dynamic {
-                self.shell.workspaces.grow_to(number);
-            }
-            let ids = self.shell.workspaces.ids();
-            ids.get(number - 1).or(ids.last()).copied()
-        });
+        let workspace = rule
+            .workspace
+            .and_then(|number| self.rule_workspace(number));
         let area = self
             .output_at(self.shell.pointer)
             .map(|output| usable_area(&output));
@@ -95,6 +101,85 @@ impl State {
         }
         if rule.maximized {
             self.set_maximized(id, true);
+        }
+    }
+
+    /// Brings the windows open in line with rules that changed, in what the
+    /// rules say of each differently than before; what the user changed of
+    /// a window since it opened stays otherwise.
+    pub(crate) fn follow_window_rules(&mut self, before: &[WindowRule]) {
+        let placed: Vec<WindowId> = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| window.placed)
+            .map(|window| window.id)
+            .collect();
+        for id in placed {
+            let Some(window) = self.shell.window(id) else {
+                continue;
+            };
+            let dialog = window.parent().is_some();
+            let was = crate::settings::window_rule(before, &window.app_id(), &window.title())
+                .unwrap_or_default();
+            let rule = self.rule_of(id).unwrap_or_default();
+            if rule.titlebar != was.titlebar {
+                self.apply_titlebar_rule(id);
+            }
+            // Dialogs go with their parents, as they open.
+            if !dialog {
+                self.follow_rule(id, &was, &rule);
+            }
+        }
+    }
+
+    fn follow_rule(&mut self, id: WindowId, was: &WindowRule, rule: &WindowRule) {
+        if rule.workspace != was.workspace
+            && let Some(workspace) = rule
+                .workspace
+                .and_then(|number| self.rule_workspace(number))
+        {
+            self.send_to_workspace(id, workspace);
+            if self.focused() == Some(id) {
+                self.focus(self.front());
+            }
+            self.tidy_workspaces();
+        }
+        if rule.maximized != was.maximized {
+            self.set_maximized(id, rule.maximized);
+        }
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        let fitted = window.fitted();
+        let titlebar = window.titlebar_height();
+        let area = self
+            .output_at(center(window.frame()))
+            .map(|output| usable_area(&output));
+        if !fitted
+            && rule.size != was.size
+            && let Some((width, height)) = rule.size
+        {
+            self.resize(id, Size::from((width, height + titlebar)));
+        }
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
+        };
+        if !fitted
+            && rule.position != was.position
+            && let (Some((x, y)), Some(area)) = (rule.position, area)
+        {
+            window.location = area.loc + Point::from((x, y));
+        }
+        if rule.sticky != was.sticky {
+            window.sticky = rule.sticky;
+        }
+        if rule.opacity != was.opacity {
+            window.opacity = rule.opacity.unwrap_or(1.0) as f32;
+        }
+        if rule.above != was.above {
+            window.above = rule.above;
+            self.keep_above_on_top();
         }
     }
 }
