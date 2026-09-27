@@ -7,8 +7,9 @@ use gio::prelude::*;
 use smithay::reexports::calloop::RegistrationToken;
 use tracing::{debug, warn};
 
-const EXPORTED: [&str; 8] = [
+const EXPORTED: [&str; 9] = [
     "WAYLAND_DISPLAY",
+    "DISPLAY",
     "XDG_CURRENT_DESKTOP",
     "XDG_SESSION_DESKTOP",
     "XDG_SESSION_TYPE",

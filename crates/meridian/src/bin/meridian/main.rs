@@ -143,6 +143,7 @@ fn compositor() -> ExitCode {
         startup: cli.startup,
         settings: SettingsSource::Session,
         desktop_session: cli.session,
+        x11: true,
         // A headless run, as tests make, keeps nothing of the user's.
         places: (!cli.headless).then(|| {
             glib::user_state_dir()

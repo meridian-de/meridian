@@ -55,6 +55,7 @@ mod window;
 mod window_menu;
 mod window_rules;
 mod workspaces;
+mod x11;
 
 use std::path::PathBuf;
 
@@ -93,6 +94,9 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     state
         .environment
         .push(("MERIDIAN_SOCKET".into(), control.clone().into()));
+    if config.x11 {
+        state.open_x11();
+    }
     state.session = config
         .desktop_session
         .then(|| DesktopSession::start(&mut state.environment));

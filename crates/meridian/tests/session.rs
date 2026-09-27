@@ -352,9 +352,11 @@ fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
     let display = desktop.wayland_display();
     assert!(
         set.starts_with(&format!(
-            "SetEnvironment WAYLAND_DISPLAY={display} XDG_CURRENT_DESKTOP=meridian \
-             XDG_SESSION_DESKTOP=meridian XDG_SESSION_TYPE=wayland MERIDIAN_SOCKET="
-        )),
+            "SetEnvironment WAYLAND_DISPLAY={display} DISPLAY=:"
+        )) && set.contains(
+            " XDG_CURRENT_DESKTOP=meridian XDG_SESSION_DESKTOP=meridian \
+             XDG_SESSION_TYPE=wayland MERIDIAN_SOCKET="
+        ),
         "{set}"
     );
     assert!(
@@ -372,7 +374,7 @@ fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
     );
     assert_eq!(
         heard.recv_timeout(WAIT).expect("UnsetEnvironment"),
-        "UnsetEnvironment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
+        "UnsetEnvironment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
          XDG_SESSION_TYPE MERIDIAN_SOCKET DESKTOP_SESSION XCURSOR_THEME XCURSOR_SIZE"
     );
 }

@@ -26,6 +26,11 @@ impl Compositor {
         }
     }
 
+    /// The X11 display it holds, as `DISPLAY` names it.
+    pub fn x11_display(&self) -> Option<&str> {
+        self.instance.x11_display()
+    }
+
     /// A connection for a Wayland client.
     pub fn connect(&self) -> UnixStream {
         self.instance.connect().expect("a connection to meridian")

@@ -16,6 +16,7 @@ use crate::{
     control::{self, ControlSocket, Reply, Request, Response, Subscriber},
     settings::Desktop,
     state::State,
+    x11::X11Display,
 };
 
 enum Message {
@@ -31,6 +32,7 @@ enum Message {
 pub struct Instance {
     sender: channel::Sender<Message>,
     thread: Option<JoinHandle<anyhow::Result<()>>>,
+    x11_display: Option<String>,
 }
 
 impl Instance {
@@ -44,6 +46,9 @@ impl Instance {
                 let setup = || -> anyhow::Result<_> {
                     let mut event_loop = EventLoop::try_new().context("creating the event loop")?;
                     let mut state = State::new(&config, &mut event_loop, false)?;
+                    if config.x11 {
+                        state.open_x11();
+                    }
                     if let Some(path) = &config.control_socket {
                         state.control = Some(
                             ControlSocket::listen(path, &event_loop.handle())
@@ -76,7 +81,8 @@ impl Instance {
                 };
                 match setup() {
                     Ok((mut event_loop, mut state, sender)) => {
-                        let _ = started.send(Ok(sender));
+                        let x11 = state.x11.as_ref().map(X11Display::name);
+                        let _ = started.send(Ok((sender, x11)));
                         let ran = event_loop
                             .run(None, &mut state, State::flush)
                             .context("running the event loop");
@@ -90,13 +96,19 @@ impl Instance {
                 }
             })
             .context("starting the compositor thread")?;
-        let sender = starting
+        let (sender, x11_display) = starting
             .recv()
             .context("the compositor thread died starting")??;
         Ok(Self {
             sender,
             thread: Some(thread),
+            x11_display,
         })
+    }
+
+    /// The X11 display it holds, as `DISPLAY` names it.
+    pub fn x11_display(&self) -> Option<&str> {
+        self.x11_display.as_deref()
     }
 
     /// Asks the compositor, and waits for the answer.

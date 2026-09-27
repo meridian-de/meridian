@@ -25,6 +25,9 @@ pub struct Config {
     /// Be the desktop session: name it to D-Bus and systemd, and start the
     /// autostart programs.
     pub desktop_session: bool,
+    /// Hold an X11 display for X11 apps, run by xwayland-satellite once one
+    /// connects.
+    pub x11: bool,
     /// The file where each app's windows were last is kept for the next
     /// start; with none, it lasts while Meridian runs.
     pub places: Option<PathBuf>,
@@ -44,6 +47,7 @@ impl Default for Config {
             settings: SettingsSource::Fixed,
             environment: Vec::new(),
             desktop_session: false,
+            x11: false,
             places: None,
             screen_time: None,
         }

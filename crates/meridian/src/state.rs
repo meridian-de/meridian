@@ -98,6 +98,7 @@ use crate::{
     wallpaper::{self, Picture},
     window::{Window, WindowId},
     workspaces::{WorkspaceList, Workspaces},
+    x11::X11Display,
 };
 
 /// The frame clock's tick while no output has a refresh rate.
@@ -132,6 +133,7 @@ pub struct State {
     pub control: Option<ControlSocket>,
     /// Being the desktop session, when it is.
     pub session: Option<DesktopSession>,
+    pub x11: Option<X11Display>,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
     pub waits: Waits,
@@ -495,6 +497,7 @@ impl State {
             shell_actions: ShellActions::new(&config.environment),
             control: None,
             session: None,
+            x11: None,
             settings: None,
             waits: Waits::default(),
             subscribers: Vec::new(),
@@ -640,6 +643,17 @@ impl State {
             Some(uri) => wallpaper::load(uri, self.pictures.clone()),
             None => self.shell.picture = None,
         }
+    }
+
+    /// Holds an X11 display for X11 apps, named in the environment of what
+    /// is started from now on.
+    pub fn open_x11(&mut self) {
+        let Some(mut x11) = X11Display::open() else {
+            return;
+        };
+        self.environment.push(("DISPLAY".into(), x11.name().into()));
+        x11.watch(&self.loop_handle);
+        self.x11 = Some(x11);
     }
 
     /// Runs a shell command in the session, reaped once it ends.

@@ -51,6 +51,7 @@ pub struct SessionBuilder {
     outputs: usize,
     system_bus: bool,
     pipewire: bool,
+    x11: bool,
     settings: Vec<(String, String, String)>,
 }
 
@@ -78,6 +79,13 @@ impl SessionBuilder {
     #[must_use]
     pub fn pipewire(mut self) -> Self {
         self.pipewire = true;
+        self
+    }
+
+    /// An X11 display for X11 apps, named in the session's environment.
+    #[must_use]
+    pub fn x11(mut self) -> Self {
+        self.x11 = true;
         self
     }
 
@@ -123,6 +131,7 @@ impl SessionBuilder {
             },
             control_socket: Some(root.join("runtime").join(CONTROL_SOCKET)),
             environment,
+            x11: self.x11,
             ..Config::default()
         }));
         let mut session = Session {
@@ -150,6 +159,7 @@ impl Session {
             outputs: 1,
             system_bus: false,
             pipewire: false,
+            x11: false,
             settings: Vec::new(),
         }
     }
@@ -194,11 +204,15 @@ impl Session {
 
     /// The session's environment, as a program in it has it.
     pub fn environment(&self) -> Vec<(&'static str, String)> {
-        environment(
+        let mut environment = environment(
             self.directory(),
             &self.session_bus,
             self.system_bus.as_ref(),
-        )
+        );
+        if let Some(display) = self.compositor.x11_display() {
+            environment.push(("DISPLAY", display.to_owned()));
+        }
+        environment
     }
 
     /// Runs `command` as a client of the session's compositor.
