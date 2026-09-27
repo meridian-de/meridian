@@ -400,10 +400,15 @@ struct Notifier {
 
 impl Notifier {
     fn send(session: &Session, critical: bool) -> Self {
+        Self::send_from(session, "Tester", critical)
+    }
+
+    fn send_from(session: &Session, app: &str, critical: bool) -> Self {
         const NAME: &str = "org.freedesktop.Notifications";
         const PATH: &str = "/org/freedesktop/Notifications";
         let heard = Arc::new(Mutex::new(Vec::new()));
         let address = session.session_bus().address().to_owned();
+        let app = app.to_owned();
         let (sent, sending) = mpsc::channel();
         let hearing = Arc::clone(&heard);
         let thread = thread::spawn(move || {
@@ -429,7 +434,7 @@ impl Notifier {
                             "Notify",
                             Some(
                                 &(
-                                    "Tester",
+                                    app.as_str(),
                                     0u32,
                                     "mail-unread-symbolic",
                                     "Hello",
@@ -1378,8 +1383,9 @@ fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
     wait_until("the notifications served", || {
         bus.has_owner(&connection, "org.freedesktop.Notifications")
     });
+    // From apps of their own, each listed whole.
     let _notifiers: Vec<Notifier> = (0..count)
-        .map(|_| Notifier::send(&session, false))
+        .map(|app| Notifier::send_from(&session, &format!("Tester {app}"), false))
         .collect();
     let compositor = session.compositor();
     // Wherever the banners went, the notifications are listed.
@@ -1539,4 +1545,35 @@ fn an_app_that_sent_one_is_listed_for_its_settings() {
     ]);
     let output = command.output().expect("gsettings runs");
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "'Tester'");
+}
+
+#[test]
+fn an_app_s_notifications_go_together_until_all_are_asked_for() {
+    // Under the newest of three from Tester, below one from Other.
+    const MORE: (i32, i32) = (746, 620);
+    let session = Session::builder().system_bus().size(960, 1000).start();
+    let _shell = session.client(session.command(SHELL));
+    let bus = session.session_bus();
+    let connection = bus.connect();
+    wait_until("the notifications served", || {
+        bus.has_owner(&connection, "org.freedesktop.Notifications")
+    });
+    let _testers: Vec<Notifier> = (0..3).map(|_| Notifier::send(&session, false)).collect();
+    let _other = Notifier::send_from(&session, "Other", false);
+    let compositor = session.compositor();
+    compositor.click(930, 16);
+    let card_bottom = || {
+        let image = compositor.screenshot();
+        (0..1000)
+            .rev()
+            .find(|&y| close_to(image.pixel(760, y), MENU_COLOR, 8))
+    };
+    wait_until("the card", || card_bottom().is_some());
+    compositor.settle();
+    let grouped = card_bottom().expect("a card");
+    compositor.click(MORE.0, MORE.1);
+    // As far as the list grows before it scrolls.
+    wait_until("the rest of Tester's listed", || {
+        card_bottom().is_some_and(|bottom| bottom > grouped + 20)
+    });
 }

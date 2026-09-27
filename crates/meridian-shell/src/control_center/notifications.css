@@ -74,3 +74,14 @@ button.clear-all {
 button.clear-all:hover {
     background-color: alpha(white, 0.16);
 }
+.notification-list button.more {
+    padding: 2px 12px;
+    min-height: 24px;
+    border-radius: 99px;
+    font-size: 12px;
+    color: inherit;
+    background-color: alpha(currentColor, 0.08);
+}
+.notification-list button.more:hover {
+    background-color: alpha(currentColor, 0.14);
+}

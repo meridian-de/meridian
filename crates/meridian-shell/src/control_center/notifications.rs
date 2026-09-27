@@ -9,7 +9,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::PathBuf,
     rc::Rc,
@@ -135,6 +135,7 @@ pub struct Notifications {
     banners_hidden: Cell<bool>,
     notifications: RefCell<Vec<Notification>>,
     listed: RefCell<Vec<Shown>>,
+    expanded: RefCell<HashSet<String>>,
     shown_banners: RefCell<Vec<Shown>>,
     timeouts: RefCell<HashMap<u32, glib::SourceId>>,
 }
@@ -211,6 +212,7 @@ impl Notifications {
             banners_hidden: Cell::new(false),
             notifications: RefCell::default(),
             listed: RefCell::default(),
+            expanded: RefCell::default(),
             shown_banners: RefCell::default(),
             timeouts: RefCell::default(),
         });
@@ -639,23 +641,58 @@ impl Notifications {
     }
 
     fn show_list(self: &Rc<Self>) {
-        for shown in self.listed.take() {
-            self.list.remove(&shown.card);
+        self.listed.take();
+        while let Some(child) = self.list.first_child() {
+            self.list.remove(&child);
         }
         let notifications = self.notifications.borrow().clone();
-        // The newest first.
-        let listed: Vec<Shown> = notifications
-            .iter()
-            .rev()
-            .filter(|notification| !notification.transient)
-            .map(|notification| {
-                let shown = self.card(notification, false);
-                self.list.append(&shown.card);
-                shown
-            })
-            .collect();
+        let mut listed = Vec::new();
+        for (app, group) in by_app(&notifications) {
+            let expanded = self.expanded.borrow().contains(&app);
+            let shown = if expanded { group.len() } else { 1 };
+            for notification in &group[..shown] {
+                let card = self.card(notification, false);
+                self.list.append(&card.card);
+                listed.push(card);
+            }
+            if group.len() > 1 {
+                self.list
+                    .append(&self.expander(&app, group.len() - 1, expanded));
+            }
+        }
+        self.expanded.borrow_mut().retain(|app| {
+            notifications
+                .iter()
+                .any(|notification| &notification.app == app)
+        });
         self.section.set_visible(!listed.is_empty());
         self.listed.replace(listed);
+    }
+
+    fn expander(self: &Rc<Self>, app: &str, more: usize, expanded: bool) -> gtk::Button {
+        let label = if expanded {
+            "Show Less".to_owned()
+        } else {
+            format!("{more} More from {app}")
+        };
+        let button = gtk::Button::builder()
+            .label(label)
+            .halign(gtk::Align::Center)
+            .css_classes(["more"])
+            .build();
+        let (weak, app) = (Rc::downgrade(self), app.to_owned());
+        button.connect_clicked(move |_| {
+            if let Some(notifications) = weak.upgrade() {
+                {
+                    let mut expanded = notifications.expanded.borrow_mut();
+                    if !expanded.remove(&app) {
+                        expanded.insert(app.clone());
+                    }
+                }
+                notifications.show_list();
+            }
+        });
+        button
     }
 
     /// Shows how long ago each came again.
@@ -754,6 +791,21 @@ impl Notifications {
             self.window.set_visible(false);
         }
     }
+}
+
+fn by_app(notifications: &[Notification]) -> Vec<(String, Vec<Notification>)> {
+    let mut groups: Vec<(String, Vec<Notification>)> = Vec::new();
+    for notification in notifications
+        .iter()
+        .rev()
+        .filter(|notification| !notification.transient)
+    {
+        match groups.iter_mut().find(|(app, _)| *app == notification.app) {
+            Some((_, group)) => group.push(notification.clone()),
+            None => groups.push((notification.app.clone(), vec![notification.clone()])),
+        }
+    }
+    groups
 }
 
 fn move_banner(slide: &Slide, showing: bool, done: impl Fn() + 'static) {
@@ -865,4 +917,51 @@ fn icon_of(icon: &str, image: Option<&gdk::Texture>) -> gtk::Image {
     widget.set_pixel_size(ICON_SIZE);
     widget.set_valign(gtk::Align::Start);
     widget
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn from(id: u32, app: &str) -> Notification {
+        Notification {
+            id,
+            app: app.to_owned(),
+            summary: String::new(),
+            body: String::new(),
+            icon: String::new(),
+            image: None,
+            actions: Vec::new(),
+            critical: false,
+            transient: false,
+            resident: false,
+            timeout: -1,
+            time: 0,
+        }
+    }
+
+    #[test]
+    fn an_app_s_notifications_go_together_newest_first() {
+        let passing = Notification {
+            transient: true,
+            ..from(5, "Mail")
+        };
+        let groups = by_app(&[
+            from(1, "Chat"),
+            from(2, "Mail"),
+            from(3, "Chat"),
+            from(4, "Chat"),
+            passing,
+        ]);
+        let ids: Vec<(&str, Vec<u32>)> = groups
+            .iter()
+            .map(|(app, group)| {
+                (
+                    app.as_str(),
+                    group.iter().map(|notification| notification.id).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(ids, [("Chat", vec![4, 3, 1]), ("Mail", vec![2])]);
+    }
 }
