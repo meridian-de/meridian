@@ -4,11 +4,13 @@ use std::collections::BTreeSet;
 
 use meridian::control::{PointerAction, Request, Sandbox as Identity};
 use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 
 use support::{
     BACKGROUND, BLUE, Heard, RED, Session, Solid, assert_color,
     dnd::{self, Dragged, ICON},
     handoff,
+    heard::Shell,
     sandbox::{APP_ID, ENGINE, INSTANCE_ID, Sandbox, globals},
     solid::Running,
     wait_until,
@@ -272,6 +274,78 @@ fn text_dragged_from_one_window_drops_on_another() {
         *heard == Dragged::Dropped("meridian-drag".to_owned())
     });
     dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+}
+
+const TITLEBAR: i32 = 40;
+
+fn toplevel(client: &Running) -> XdgToplevel {
+    match client
+        .heard()
+        .wait_for("a window", |heard| matches!(heard, Heard::Opened { .. }))
+    {
+        Heard::Opened {
+            shell: Shell::Toplevel(toplevel),
+            ..
+        } => toplevel,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn a_window_carried_by_a_drag_follows_the_pointer_and_stays_where_dropped() {
+    let session = Session::start();
+    let [(source, source_id), (target, target_id)] = side_by_side(&session);
+    session.settle();
+    let dropped = dnd::accept(&surface(&target));
+    let from = center(&session, source_id);
+    pointer_to(&session, from);
+    let mark = source.heard().mark();
+    pointer(&session, PointerAction::Press(BTN_LEFT));
+    let Heard::Pressed { serial } = source.heard().wait_since(mark, "the press", |heard| {
+        matches!(heard, Heard::Pressed { .. })
+    }) else {
+        unreachable!()
+    };
+    let window = session.window(source_id);
+    let offset = (from.0 - window.x, from.1 - window.y - TITLEBAR);
+    let dragging = dnd::drag_carrying(
+        &surface(&source),
+        serial,
+        "meridian-drag",
+        &toplevel(&source),
+        offset,
+    );
+    let carried_to = |(x, y): (i32, i32)| (x - offset.0, y - offset.1 - TITLEBAR);
+
+    let to = center(&session, target_id);
+    for step in 1..=8 {
+        let at = (
+            from.0 + (to.0 - from.0) * step / 8,
+            from.1 + (to.1 - from.1) * step / 8,
+        );
+        pointer_to(&session, at);
+        wait_until(
+            || {
+                let window = session.window(source_id);
+                (window.x, window.y) == carried_to(at)
+            },
+            "the window under the pointer",
+        );
+    }
+    // Over the carried window, the drag is over the one beneath.
+    dropped.wait_for("the drag over the target", |heard| {
+        *heard == Dragged::Entered
+    });
+    session.settle();
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    dropped.wait_for("the drop", |heard| {
+        *heard == Dragged::Dropped("meridian-drag".to_owned())
+    });
+    dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+    pointer_to(&session, (40, 40));
+    session.settle();
+    let window = session.window(source_id);
+    assert_eq!((window.x, window.y), carried_to(to), "moved after the drop");
 }
 
 #[test]

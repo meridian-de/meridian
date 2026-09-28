@@ -28,6 +28,14 @@ use wayland_client::{
     },
 };
 
+use wayland_protocols::xdg::{
+    shell::client::xdg_toplevel::XdgToplevel,
+    toplevel_drag::v1::client::{
+        xdg_toplevel_drag_manager_v1::XdgToplevelDragManagerV1,
+        xdg_toplevel_drag_v1::XdgToplevelDragV1,
+    },
+};
+
 use super::{heard::Listener, turns::Turns};
 
 const TEXT: &str = "text/plain;charset=utf-8";
@@ -111,6 +119,29 @@ pub fn drag_offering(
     icon: Option<u32>,
     also: &[&str],
 ) -> Listener<Dragged> {
+    start(surface, serial, text, icon, also, None)
+}
+
+/// As [`drag`], carrying the window of `toplevel` along with the pointer
+/// `offset` into it, over xdg-toplevel-drag.
+pub fn drag_carrying(
+    surface: &WlSurface,
+    serial: u32,
+    text: &str,
+    toplevel: &XdgToplevel,
+    offset: (i32, i32),
+) -> Listener<Dragged> {
+    start(surface, serial, text, None, &[], Some((toplevel, offset)))
+}
+
+fn start(
+    surface: &WlSurface,
+    serial: u32,
+    text: &str,
+    icon: Option<u32>,
+    also: &[&str],
+    carrying: Option<(&XdgToplevel, (i32, i32))>,
+) -> Listener<Dragged> {
     let turns = Turns::of(surface).clone();
     let turn = turns.hold();
     let (connection, queue, globals, device) = beside(surface);
@@ -124,6 +155,14 @@ pub fn drag_offering(
         source.offer((*mime_type).to_owned());
     }
     source.set_actions(DndAction::Copy);
+    if let Some((toplevel, (x, y))) = carrying {
+        let drags: XdgToplevelDragManagerV1 = globals
+            .bind(&handle, 1..=1, ())
+            .expect("xdg_toplevel_drag_manager_v1");
+        drags
+            .get_xdg_toplevel_drag(&source, &handle, ())
+            .attach(toplevel, x, y);
+    }
     let icon = icon.map(|color| {
         let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
@@ -305,6 +344,8 @@ macro_rules! ignore_events {
 }
 
 ignore_events!(
+    XdgToplevelDragManagerV1,
+    XdgToplevelDragV1,
     WlDataDeviceManager,
     WlSeat,
     WlCompositor,

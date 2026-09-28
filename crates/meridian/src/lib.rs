@@ -52,6 +52,7 @@ mod tearing;
 mod theme_fade;
 mod tiling;
 mod titlebar;
+mod toplevel_drag;
 mod toplevels;
 mod touch;
 mod virtual_pointer;

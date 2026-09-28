@@ -242,6 +242,10 @@ impl State {
             self.follow_display(id);
             self.keep_picture_in_picture(id);
         }
+        // A window made for a drag opens under the pointer.
+        if opening {
+            self.carry_window();
+        }
         if opening && let Some(rest) = self.shell.window(id).map(Window::rest_pose) {
             let motion = self.shell.motion(Kind::Open, rest.shrunk(), None);
             if let Some(window) = self.shell.window_mut(id) {
@@ -853,11 +857,13 @@ impl State {
         &self,
         point: Point<f64, Logical>,
     ) -> Option<(WindowId, Option<SurfaceHit>)> {
+        // A window carried by a drag is not what the drag is over.
+        let carried = self.carried_window();
         self.shell
             .windows
             .iter()
             .rev()
-            .filter(|window| self.shell.shows(window))
+            .filter(|window| self.shell.shows(window) && Some(window.id) != carried)
             .find_map(|window| {
                 if let Some(hit) = crate::render::surface_under(window, point) {
                     return Some((window.id, Some(hit)));

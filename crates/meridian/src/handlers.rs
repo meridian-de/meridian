@@ -238,11 +238,13 @@ impl DndGrabHandler for State {
     ) {
         self.shell.drag_icon = None;
         self.drag_over_nothing = None;
+        self.carried = None;
     }
 
     fn cancelled(&mut self, _seat: Seat<Self>, _location: Point<f64, Logical>) {
         self.shell.drag_icon = None;
         self.drag_over_nothing = None;
+        self.carried = None;
     }
 }
 
@@ -267,6 +269,9 @@ impl WaylandDndGrabHandler for State {
         });
         // The drag holds the pointer now, not the menus it came out of.
         self.menu_press = None;
+        if let Some(source) = (&source as &dyn std::any::Any).downcast_ref::<smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource>() {
+            self.carry_with(source);
+        }
         let (source, over_nothing) = RootDrop::new(source);
         self.drag_over_nothing = Some(over_nothing);
         let grab = DnDGrab::new_pointer(&self.display, start, source, seat);

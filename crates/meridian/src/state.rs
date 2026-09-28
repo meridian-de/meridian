@@ -28,7 +28,10 @@ use smithay::{
             generic::Generic,
             timer::{TimeoutAction, Timer},
         },
-        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
+        wayland_protocols::{
+            wp::presentation_time::server::wp_presentation_feedback,
+            xdg::toplevel_drag::v1::server::xdg_toplevel_drag_v1::XdgToplevelDragV1,
+        },
         wayland_server::{
             Display, DisplayHandle,
             backend::{ClientData, ClientId, DisconnectReason},
@@ -136,6 +139,9 @@ pub struct State {
     pub workspace_scroll: f64,
     /// Set, as a drag is let go, to whether that was where no window is.
     pub drag_over_nothing: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Toplevel drags clients made, and the one whose drag is on.
+    pub toplevel_drags: Vec<XdgToplevelDragV1>,
+    pub carried: Option<XdgToplevelDragV1>,
     pub socket_name: Option<OsString>,
     /// Set for everything Meridian runs.
     pub environment: Vec<(OsString, OsString)>,
@@ -551,6 +557,8 @@ impl State {
             hot_corner: HotCorner::default(),
             workspace_scroll: 0.0,
             drag_over_nothing: None,
+            toplevel_drags: Vec::new(),
+            carried: None,
             socket_name,
             environment: config.environment.clone(),
             taken_keys: HashSet::new(),
@@ -572,6 +580,7 @@ impl State {
 
         state.load_wallpaper();
         crate::tearing::create_global(&state.display);
+        crate::toplevel_drag::create_global(&state.display);
         crate::virtual_pointer::create_global(&state.display);
         match config.backend {
             BackendKind::Headless { outputs } | BackendKind::Nested { outputs } => {
@@ -789,6 +798,7 @@ impl State {
     }
 
     pub(crate) fn frame(&mut self) {
+        self.carry_window();
         let now = Instant::now();
         self.last_frame = now;
         let scale = self
