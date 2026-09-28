@@ -592,6 +592,37 @@ impl State {
                     self.gesture(gesture, time);
                 }
             }
+            PointerAction::SwipeBegin { fingers } => {
+                self.gesture(Gesture::SwipeBegin { fingers }, time);
+            }
+            PointerAction::SwipeBy { dx, dy } => {
+                self.gesture(
+                    Gesture::SwipeUpdate {
+                        delta: (dx, dy).into(),
+                    },
+                    time,
+                );
+            }
+            PointerAction::SwipeEnd { cancelled } => {
+                self.gesture(Gesture::SwipeEnd { cancelled }, time);
+            }
+            PointerAction::ScrollFingers { dx, dy } => {
+                let frame = [(Axis::Horizontal, dx), (Axis::Vertical, dy)]
+                    .into_iter()
+                    .filter(|&(_, delta)| delta != 0.0)
+                    .fold(
+                        AxisFrame::new(time).source(AxisSource::Finger),
+                        |frame, (axis, delta)| frame.value(axis, delta),
+                    );
+                self.pointer_scrolled(frame);
+            }
+            PointerAction::ScrollLifted => {
+                let frame = AxisFrame::new(time)
+                    .source(AxisSource::Finger)
+                    .stop(Axis::Horizontal)
+                    .stop(Axis::Vertical);
+                self.pointer_scrolled(frame);
+            }
             PointerAction::Pinch {
                 fingers,
                 scale,

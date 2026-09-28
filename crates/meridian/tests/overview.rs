@@ -1407,3 +1407,148 @@ fn the_card_glides_when_the_strip_goes() {
     let late = at(&overview.session.screenshot());
     assert!(close_to(late, support::BACKGROUND), "{late:02x?}");
 }
+
+fn along_the_row() -> Overview {
+    with_blue_next_door(|config| config.desktop.workspaces = WorkspaceCount::Fixed(3))
+}
+
+fn fingers(overview: &Overview, dx: f64) {
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::ScrollFingers {
+            dx,
+            dy: 0.0,
+        }));
+}
+
+fn lifted(overview: &Overview) {
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::ScrollLifted));
+}
+
+fn blue_at(overview: &Overview, x: i32) -> bool {
+    close_to(
+        overview.session.screenshot().pixel(x, 360),
+        rgb(WINDOWS[2].1),
+    )
+}
+
+#[test]
+fn the_wheel_goes_a_workspace_a_notch_and_the_overview_stays() {
+    let overview = along_the_row();
+    let notch = |dy: f64| {
+        overview
+            .session
+            .request(Request::Pointer(PointerAction::Scroll { dx: 0.0, dy }));
+        overview.session.settle();
+    };
+    notch(1.0);
+    assert_eq!(workspaces(&overview.session), (3, 2));
+    assert!(overview.active());
+    notch(1.0);
+    assert_eq!(workspaces(&overview.session), (3, 3));
+    notch(1.0);
+    assert_eq!(workspaces(&overview.session), (3, 3), "the end of the row");
+    notch(-1.0);
+    assert_eq!(workspaces(&overview.session), (3, 2));
+    assert!(overview.active());
+}
+
+#[test]
+fn the_workspace_shortcuts_go_along_the_row_and_the_overview_stays() {
+    let overview = along_the_row();
+    overview.session.chord(&["Super_L", "Page_Down"]);
+    overview.session.settle();
+    assert_eq!(workspaces(&overview.session), (3, 2));
+    assert!(overview.active(), "still open");
+    overview.session.chord(&["Super_L", "Page_Up"]);
+    overview.session.settle();
+    assert_eq!(workspaces(&overview.session), (3, 1));
+    assert!(overview.active());
+}
+
+#[test]
+fn two_fingers_take_the_row_with_them_and_it_settles_on_the_nearer_workspace() {
+    let overview = along_the_row();
+    assert!(!blue_at(&overview, 700));
+    fingers(&overview, 500.0);
+    assert!(blue_at(&overview, 700), "the row is not following");
+    assert_eq!(workspaces(&overview.session), (3, 1), "nothing settled yet");
+    lifted(&overview);
+    wait_until(
+        || workspaces(&overview.session) == (3, 2),
+        "the second workspace shown",
+    );
+    fingers(&overview, -200.0);
+    lifted(&overview);
+    overview.session.settle();
+    assert_eq!(workspaces(&overview.session), (3, 2), "less than half way");
+    assert!(overview.active());
+}
+
+#[test]
+fn a_flick_takes_the_row_on_though_the_fingers_went_less_than_half_way() {
+    let overview = along_the_row();
+    for _ in 0..3 {
+        fingers(&overview, 120.0);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    lifted(&overview);
+    wait_until(
+        || workspaces(&overview.session) == (3, 2),
+        "the flick taking it on",
+    );
+}
+
+#[test]
+fn the_row_gives_less_past_its_first_workspace_and_comes_back() {
+    let overview = along_the_row();
+    fingers(&overview, -400.0);
+    let shot = overview.session.screenshot();
+    // Without giving less, the card would be 400 in from where it is.
+    assert!(!close_to(shot.pixel(300, 360), BACKDROP), "no give at all");
+    assert!(close_to(shot.pixel(250, 360), BACKDROP), "too much give");
+    lifted(&overview);
+    wait_until(
+        || !close_to(overview.session.screenshot().pixel(140, 360), BACKDROP),
+        "the card back",
+    );
+    assert_eq!(workspaces(&overview.session), (3, 1));
+}
+
+#[test]
+fn three_fingers_swipe_the_row_along_in_the_overview() {
+    let overview = along_the_row();
+    let swipe = |action| overview.session.request(Request::Pointer(action));
+    swipe(PointerAction::SwipeBegin { fingers: 3 });
+    swipe(PointerAction::SwipeBy {
+        dx: -500.0,
+        dy: 0.0,
+    });
+    assert!(blue_at(&overview, 700), "the row is not following");
+    assert_eq!(workspaces(&overview.session), (3, 1));
+    swipe(PointerAction::SwipeEnd { cancelled: false });
+    wait_until(
+        || workspaces(&overview.session) == (3, 2),
+        "the second workspace shown",
+    );
+    assert!(overview.active());
+}
+
+#[test]
+fn a_swipe_cancelled_gets_no_flick() {
+    let overview = along_the_row();
+    let swipe = |action| overview.session.request(Request::Pointer(action));
+    swipe(PointerAction::SwipeBegin { fingers: 3 });
+    for _ in 0..3 {
+        swipe(PointerAction::SwipeBy {
+            dx: -120.0,
+            dy: 0.0,
+        });
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    swipe(PointerAction::SwipeEnd { cancelled: true });
+    overview.session.settle();
+    assert_eq!(workspaces(&overview.session), (3, 1));
+}

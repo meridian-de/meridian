@@ -67,6 +67,8 @@ Input, as if from a device:
   pointer move X Y | move-by DX DY | scroll DX DY
   pointer button left|right|middle|CODE [press|release|click]
   pointer swipe FINGERS DX DY | pinch FINGERS SCALE DEGREES
+  pointer swipe-begin FINGERS | swipe-by DX DY | swipe-end | swipe-cancel
+  pointer scroll-fingers DX DY | scroll-lifted
   key KEYSYM [press|release|tap]
   type TEXT
 

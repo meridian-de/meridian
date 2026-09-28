@@ -255,6 +255,27 @@ fn pointer(arguments: &[&str]) -> Result<Line, String> {
             };
             vec![PointerAction::Swipe { fingers, dx, dy }]
         }
+        ["swipe-begin", fingers] => {
+            let Ok(fingers) = fingers.parse() else {
+                return Err("pointer swipe-begin needs fingers".to_owned());
+            };
+            vec![PointerAction::SwipeBegin { fingers }]
+        }
+        ["swipe-by", dx, dy] => {
+            let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
+                return Err("pointer swipe-by needs dx and dy".to_owned());
+            };
+            vec![PointerAction::SwipeBy { dx, dy }]
+        }
+        ["swipe-end"] => vec![PointerAction::SwipeEnd { cancelled: false }],
+        ["swipe-cancel"] => vec![PointerAction::SwipeEnd { cancelled: true }],
+        ["scroll-fingers", dx, dy] => {
+            let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
+                return Err("pointer scroll-fingers needs dx and dy".to_owned());
+            };
+            vec![PointerAction::ScrollFingers { dx, dy }]
+        }
+        ["scroll-lifted"] => vec![PointerAction::ScrollLifted],
         ["pinch", fingers, scale, rotation] => {
             let (Ok(fingers), Some(scale), Some(rotation)) =
                 (fingers.parse(), number(scale), number(rotation))
@@ -504,6 +525,34 @@ mod tests {
                 scale: 1.5,
                 rotation: 10.0
             })]
+        );
+        assert_eq!(
+            requests("pointer swipe-begin 3"),
+            [Request::Pointer(PointerAction::SwipeBegin { fingers: 3 })]
+        );
+        assert_eq!(
+            requests("pointer swipe-by 12 -4"),
+            [Request::Pointer(PointerAction::SwipeBy {
+                dx: 12.0,
+                dy: -4.0
+            })]
+        );
+        assert_eq!(
+            requests("pointer swipe-cancel"),
+            [Request::Pointer(PointerAction::SwipeEnd {
+                cancelled: true
+            })]
+        );
+        assert_eq!(
+            requests("pointer scroll-fingers 30 0"),
+            [Request::Pointer(PointerAction::ScrollFingers {
+                dx: 30.0,
+                dy: 0.0
+            })]
+        );
+        assert_eq!(
+            requests("pointer scroll-lifted"),
+            [Request::Pointer(PointerAction::ScrollLifted)]
         );
         assert_eq!(
             parse(&split("pointer swipe three 1 1")).unwrap_err(),

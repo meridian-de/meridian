@@ -16,19 +16,20 @@ use std::{
 use glib::prelude::*;
 use smithay::{
     backend::{
-        input::InputTime,
+        input::{AxisSource, InputTime},
         renderer::{element::Id, gles::GlesTexture},
     },
-    input::keyboard::Keysym,
+    input::{keyboard::Keysym, pointer::AxisFrame},
     output::Output,
     utils::{Logical, Point, Rectangle},
 };
 
 use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, placed_pose, strip};
 pub use self::row::CardShown;
-use self::row::View;
+use self::row::{Hold, View, rubber, snap};
 pub(crate) use self::title::draw_title;
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
+use crate::gestures::Gesture;
 use crate::{
     animation::{Kind, Motion, Pose, Ramp},
     layers::usable_area,
@@ -80,6 +81,8 @@ pub struct Overview {
     /// more than one.
     pub strip: Vec<WorkspaceThumbnail>,
     flights: Vec<Flight>,
+    hold: Option<Hold>,
+    swiping: bool,
     waiting: Option<(WorkspaceId, Instant)>,
     riding: Option<Riding>,
     reduced: bool,
@@ -325,7 +328,9 @@ impl Overview {
     }
 
     fn place_at(&self, point: Point<f64, Logical>) -> Option<WindowId> {
+        let now = Instant::now();
         self.shown_places()
+            .filter(|(_, place)| !self.views[place.view].moving(now))
             .find(|(_, place)| place.frame.to_f64().contains(point))
             .map(|(_, place)| place.id)
     }
@@ -456,6 +461,8 @@ impl State {
             views: Vec::new(),
             strip: Vec::new(),
             flights: Vec::new(),
+            hold: None,
+            swiping: false,
             waiting: None,
             riding: None,
             reduced: self.shell.desktop.animations.reduced,
@@ -515,6 +522,104 @@ impl State {
         let selected = overview.selected.take().filter(|&selected| selected != id);
         self.lay_out_overview();
         self.select(selected);
+    }
+
+    pub(crate) fn overview_scroll(&mut self, frame: &AxisFrame) {
+        let touchpad = matches!(
+            frame.source,
+            Some(AxisSource::Finger | AxisSource::Continuous)
+        );
+        if !touchpad {
+            self.scroll_workspaces(frame);
+            return;
+        }
+        self.overview_row_move(frame.axis.0);
+        if frame.stop.0 || frame.stop.1 {
+            self.overview_row_release(false);
+        }
+    }
+
+    pub(crate) fn overview_row_move(&mut self, by: f64) {
+        let now = Instant::now();
+        let Some(output) = self.current_output() else {
+            return;
+        };
+        let Some(overview) = self
+            .shell
+            .overview
+            .as_mut()
+            .filter(|overview| overview.active)
+        else {
+            return;
+        };
+        let Some(view) = overview.views.iter_mut().find(|view| view.output == output) else {
+            return;
+        };
+        if overview
+            .hold
+            .as_ref()
+            .is_none_or(|hold| hold.output != output)
+        {
+            overview.hold = Some(Hold::new(output, view.offset_at(now), view.active_index()));
+        }
+        let Some(hold) = overview.hold.as_mut() else {
+            return;
+        };
+        hold.moved(by / view.pitch(now), now);
+        view.held = Some(rubber(hold.raw, view.ids.len().saturating_sub(1)));
+    }
+
+    pub(crate) fn overview_row_release(&mut self, cancelled: bool) {
+        let now = Instant::now();
+        let speed = self.spread_speed();
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
+        let Some(hold) = overview.hold.take() else {
+            return;
+        };
+        let Some(view) = overview
+            .views
+            .iter_mut()
+            .find(|view| view.output == hold.output)
+        else {
+            return;
+        };
+        let current = view.offset_at(now);
+        let target = snap(
+            hold.raw,
+            if cancelled { 0.0 } else { hold.speed(now) },
+            hold.start,
+            view.ids.len().saturating_sub(1),
+        );
+        view.held = None;
+        view.offset = Ramp::at(current).toward(target as f64, now, speed);
+        if let Some(&workspace) = view.ids.get(target)
+            && workspace != view.active
+        {
+            self.overview_workspace(workspace);
+        }
+    }
+
+    pub(crate) fn overview_gesture(&mut self, gesture: Gesture) -> bool {
+        let Some(overview) = self
+            .shell
+            .overview
+            .as_mut()
+            .filter(|overview| overview.active)
+        else {
+            return false;
+        };
+        match gesture {
+            Gesture::SwipeBegin { fingers: 3 } => overview.swiping = true,
+            Gesture::SwipeUpdate { delta } if overview.swiping => self.overview_row_move(-delta.x),
+            Gesture::SwipeEnd { cancelled } if overview.swiping => {
+                overview.swiping = false;
+                self.overview_row_release(cancelled);
+            }
+            _ => return false,
+        }
+        true
     }
 
     pub(crate) fn overview_sync(&mut self) {

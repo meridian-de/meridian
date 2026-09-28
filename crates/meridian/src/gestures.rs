@@ -48,6 +48,9 @@ pub(crate) enum Gesture {
 impl State {
     pub(crate) fn gesture(&mut self, gesture: Gesture, time: InputTime) {
         self.seat_used();
+        if self.overview_gesture(gesture) {
+            return;
+        }
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let serial = SERIAL_COUNTER.next_serial();
         match gesture {

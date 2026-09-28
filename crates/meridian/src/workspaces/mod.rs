@@ -386,7 +386,11 @@ impl State {
         let Some(&id) = self.current_row().and_then(|row| row.ids().get(index)) else {
             return;
         };
-        self.switch_to_workspace(id);
+        if self.overview_active() && !self.shell.workspaces.is_active(id) {
+            self.overview_workspace(id);
+        } else {
+            self.switch_to_workspace(id);
+        }
     }
 
     pub(crate) fn switch_to_workspace(&mut self, id: WorkspaceId) {

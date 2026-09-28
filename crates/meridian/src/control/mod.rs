@@ -185,6 +185,24 @@ pub enum PointerAction {
         dx: f64,
         dy: f64,
     },
+    /// Fingers on a touchpad taking hold of a swipe, moving it, and letting
+    /// go of it, as they do apart.
+    SwipeBegin {
+        fingers: u32,
+    },
+    SwipeBy {
+        dx: f64,
+        dy: f64,
+    },
+    SwipeEnd {
+        cancelled: bool,
+    },
+    /// Two fingers on a touchpad scrolling by this much, and lifted again.
+    ScrollFingers {
+        dx: f64,
+        dy: f64,
+    },
+    ScrollLifted,
     /// A whole pinch on a touchpad, spreading the fingers to `scale` and
     /// turning them by `rotation` degrees clockwise.
     Pinch {

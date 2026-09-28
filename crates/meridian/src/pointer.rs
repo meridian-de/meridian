@@ -298,15 +298,17 @@ impl State {
             return;
         }
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
-        // The overview's own windows take no scroll; the panels over it do.
+        // The overview's own windows take no scroll, it moves along its
+        // workspaces; the panels over it do take it.
         if self.overview_active() && self.layer_above(pointer.current_location()).is_none() {
+            self.overview_scroll(&frame);
             return;
         }
         pointer.axis(self, frame);
         pointer.frame(self);
     }
 
-    fn scroll_workspaces(&mut self, frame: &AxisFrame) {
+    pub(crate) fn scroll_workspaces(&mut self, frame: &AxisFrame) {
         let (across, down) = frame.axis;
         let amount = match frame.v120 {
             Some((across, down)) => f64::from(if down == 0 { across } else { down }) / 120.0,
