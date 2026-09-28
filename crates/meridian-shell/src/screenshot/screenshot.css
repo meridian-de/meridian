@@ -36,6 +36,10 @@ window.screenshot-tool {
 .screenshot-bar button.screenshot-capture:disabled {
     background-color: alpha(white, 0.3);
 }
+.screenshot-bar button.screenshot-pointer:checked {
+    background-color: alpha(currentColor, 0.2);
+}
+.screenshot-bar button.screenshot-pointer,
 .screenshot-bar button.screenshot-capture,
 .screenshot-bar button.screenshot-close {
     min-width: 32px;

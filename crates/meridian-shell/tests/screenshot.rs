@@ -200,11 +200,25 @@ fn a_window_is_saved_by_clicking_it() {
     shots.session.compositor().click(x, y);
     let (x, y) = shots.middle();
     shots.session.compositor().click(x, y);
+    assert_alone_with_its_shadow(&shots);
+}
+
+fn assert_alone_with_its_shadow(shots: &Shots) {
     let window = shots.session.compositor().window(shots.id);
     let (width, height, pixels) = picture(&shots.saved());
-    assert_eq!((width, height), (window.width, window.height));
-    // All but its rounded corners, where what is behind it shows.
-    assert!(pixels_of(&pixels, GREEN) >= (width * height - 4 * 16 * 16) as usize);
+    assert!(
+        width > window.width && height > window.height,
+        "{width}x{height} for a window {}x{}",
+        window.width,
+        window.height
+    );
+    assert!(pixels_of(&pixels, GREEN) >= (window.width * window.height - 4 * 16 * 16) as usize);
+    assert_eq!(pixels[3], 0, "the top left corner clear");
+    let shadowed = pixels
+        .chunks(4)
+        .filter(|pixel| pixel[..3] == [0, 0, 0] && (1..255).contains(&pixel[3]))
+        .count();
+    assert!(shadowed > 0, "no shadow");
 }
 
 #[test]
@@ -235,10 +249,43 @@ fn shift_print_saves_the_window_in_use_without_the_tool() {
     shots.session.compositor().focus(shots.id);
     shots.session.compositor().settle();
     shots.session.compositor().chord(&["Shift_L", "Print"]);
-    let window = shots.session.compositor().window(shots.id);
-    let (width, height, pixels) = picture(&shots.saved());
-    assert_eq!((width, height), (window.width, window.height));
-    assert!(pixels_of(&pixels, GREEN) >= (width * height - 4 * 16 * 16) as usize);
+    assert_alone_with_its_shadow(&shots);
+}
+
+#[test]
+fn the_pointer_is_in_the_shots_once_asked_for() {
+    let shots = Shots::start();
+    let compositor = shots.session.compositor();
+    let (x, y) = shots.middle();
+    // Around the tip of the pointer, where it would show.
+    let around = |pixels: &[u8], width: i32| {
+        (y..y + 16)
+            .flat_map(|row| (x..x + 8).map(move |column| (row * width + column) as usize * 4))
+            .filter(|&at| pixels[at..at + 3] != [0, 255, 0])
+            .count()
+    };
+    compositor.move_pointer(x, y);
+    compositor.chord(&["Control_L", "Print"]);
+    let saved = shots.saved();
+    let (width, _, pixels) = picture(&saved);
+    assert_eq!(around(&pixels, width), 0, "a pointer never asked for");
+    fs::remove_file(saved).expect("the first shot gone");
+    shots.open();
+    let (button_x, button_y) = shots.mode_button(3);
+    compositor.click(button_x, button_y);
+    wait_until("the pointer kept shown", || {
+        let mut command = shots.session.command("gsettings");
+        command.args(["get", "org.meridian.behaviour", "screenshot-pointer"]);
+        command
+            .output()
+            .is_ok_and(|output| output.stdout.starts_with(b"true"))
+    });
+    compositor.tap("Escape");
+    compositor.move_pointer(x, y);
+    compositor.settle();
+    compositor.chord(&["Control_L", "Print"]);
+    let (width, _, pixels) = picture(&shots.saved());
+    assert!(around(&pixels, width) > 10, "no pointer in the shot");
 }
 
 #[test]

@@ -63,5 +63,10 @@
       <summary>Where screenshots are saved</summary>
       <description>A folder's path; empty for Screenshots in the Pictures folder.</description>
     </key>
+    <key name="screenshot-pointer" type="b">
+      <default>false</default>
+      <summary>Whether screenshots show the pointer</summary>
+      <description>Set from the screenshot tool, for the shots after too.</description>
+    </key>
   </schema>
 </schemalist>

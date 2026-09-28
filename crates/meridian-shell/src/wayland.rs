@@ -408,12 +408,13 @@ impl Wayland {
         self.idle_inhibit.is_some()
     }
 
-    /// A picture of what `output` shows now, without the pointer, copied
-    /// into shared memory; none when the compositor gives no pictures of
-    /// outputs.
+    /// A picture of what `output` shows now, with the pointer when
+    /// `pointer`, copied into shared memory; none when the compositor gives
+    /// no pictures of outputs.
     pub fn picture_output(
         &self,
         output: &WlOutput,
+        pointer: bool,
     ) -> Option<impl Future<Output = Result<gdk::Texture, String>> + use<>> {
         let (manager, shm) = (self.screencopy.as_ref()?, self.shm.as_ref()?);
         let shot = Arc::new(Shot {
@@ -421,7 +422,7 @@ impl Wayland {
             progress: Mutex::default(),
         });
         let handle = self.state.borrow().handle.clone();
-        manager.capture_output(0, output, &handle, Arc::clone(&shot));
+        manager.capture_output(i32::from(pointer), output, &handle, Arc::clone(&shot));
         self.flush();
         Some(futures_util::future::poll_fn(move |context| {
             let mut progress = shot

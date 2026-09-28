@@ -1,7 +1,8 @@
-//! Screenshots: of the whole display, of a window, or of a part of the
-//! display dragged out, all taken of the display as it was the moment the
-//! tool opened, frozen under it. A shot is saved and copied at once, and a
-//! notification of it opens it to be painted on.
+//! Screenshots: of the whole display, or of a part of the display dragged
+//! out, taken of the display as it was the moment the tool opened, frozen
+//! under it, with the pointer or without; or of a window, alone, with its
+//! shadow. A shot is saved and copied at once, and a notification of it
+//! opens it to be painted on.
 
 mod editor;
 
@@ -31,6 +32,7 @@ const ACTION: &str = "screenshot";
 const SCREEN_ACTION: &str = "screenshot-screen";
 const WINDOW_ACTION: &str = "screenshot-window";
 const FOLDER: &str = "screenshot-folder";
+const POINTER: &str = "screenshot-pointer";
 const DIM: f32 = 0.45;
 const LEAST_DRAG: f64 = 4.0;
 /// How far under the top bar the tool's bar hangs, as far as the cards that
@@ -135,63 +137,64 @@ impl Screenshots {
         if self.tool.borrow().is_some() || self.opening.get() {
             return;
         }
-        let focused = window
-            .then(|| {
-                self.wayland
-                    .windows()
-                    .into_iter()
-                    .find(|window| window.activated && !window.minimized)
-                    .and_then(|window| window.frame)
-            })
-            .flatten();
-        if window && focused.is_none() {
+        if window {
+            let focused = self
+                .wayland
+                .windows()
+                .into_iter()
+                .find(|window| window.activated && !window.minimized)
+                .and_then(|window| window.frame);
+            if let Some(frame) = focused {
+                self.keep_window((frame.x + frame.width / 2, frame.y + frame.height / 2));
+            }
             return;
         }
-        let monitor = focused.and_then(|frame| {
-            let (x, y) = (frame.x + frame.width / 2, frame.y + frame.height / 2);
-            gdk::Display::default()?
-                .monitors()
-                .iter::<gdk::Monitor>()
-                .flatten()
-                .find(|monitor| monitor.geometry().contains_point(x, y))
-        });
-        let connector = monitor.as_ref().and_then(gdk::Monitor::connector);
+        let pointer = self.shows_pointer();
         let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
         glib::spawn_future_local(async move {
-            let (monitor, picture) =
-                match freeze(&wayland, connector.map(|connector| connector.to_string())).await {
-                    Ok(frozen) => frozen,
-                    Err(error) => {
-                        glib::g_warning!(crate::LOG_DOMAIN, "no screenshot: {error}");
-                        return;
-                    }
-                };
-            let Some(screenshots) = weak.upgrade() else {
-                return;
-            };
-            let shot = match focused {
-                Some(frame) => {
-                    let area = monitor.geometry();
-                    let left = frame.x.max(area.x());
-                    let top = frame.y.max(area.y());
-                    let right = (frame.x + frame.width).min(area.x() + area.width());
-                    let bottom = (frame.y + frame.height).min(area.y() + area.height());
-                    crop(
-                        &picture,
-                        Area {
-                            x: f64::from(left - area.x()),
-                            y: f64::from(top - area.y()),
-                            width: f64::from((right - left).max(1)),
-                            height: f64::from((bottom - top).max(1)),
-                            radius: 0.0,
-                        },
-                        f64::from(area.width()),
-                    )
+            let frozen = match freeze(&wayland, None).await {
+                Ok((_, frozen)) => frozen,
+                Err(error) => {
+                    glib::g_warning!(crate::LOG_DOMAIN, "no screenshot: {error}");
+                    return;
                 }
-                None => picture,
             };
-            screenshots.keep(&shot);
+            if let Some(screenshots) = weak.upgrade() {
+                screenshots.keep(frozen.picture(pointer));
+            }
         });
+    }
+
+    fn keep_window(self: &Rc<Self>, point: (i32, i32)) {
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            match picture_window(point).await {
+                Ok(shot) => {
+                    if let Some(screenshots) = weak.upgrade() {
+                        screenshots.keep(&shot);
+                    }
+                }
+                Err(error) => glib::g_warning!(crate::LOG_DOMAIN, "no screenshot: {error}"),
+            }
+        });
+    }
+
+    fn shows_pointer(&self) -> bool {
+        self.settings
+            .as_ref()
+            .filter(|settings| motion::has_key(settings, POINTER))
+            .is_some_and(|settings| settings.boolean(POINTER))
+    }
+
+    fn show_pointer(&self, shown: bool) {
+        if let Some(settings) = self
+            .settings
+            .as_ref()
+            .filter(|settings| motion::has_key(settings, POINTER))
+            && let Err(error) = settings.set_boolean(POINTER, shown)
+        {
+            glib::g_warning!(crate::LOG_DOMAIN, "{POINTER} was not kept: {error}");
+        }
     }
 
     /// Opens the tool on the display with `connector`, or on the one the
@@ -208,8 +211,8 @@ impl Screenshots {
             };
             screenshots.opening.set(false);
             match frozen {
-                Ok((monitor, picture)) => {
-                    let tool = Tool::new(&screenshots, &monitor, picture);
+                Ok((monitor, frozen)) => {
+                    let tool = Tool::new(&screenshots, &monitor, frozen);
                     screenshots.tool.replace(Some(tool));
                 }
                 Err(error) => {
@@ -394,10 +397,21 @@ impl Drop for Screenshots {
     }
 }
 
+struct Frozen {
+    bare: gdk::Texture,
+    pointed: gdk::Texture,
+}
+
+impl Frozen {
+    fn picture(&self, pointer: bool) -> &gdk::Texture {
+        if pointer { &self.pointed } else { &self.bare }
+    }
+}
+
 async fn freeze(
     wayland: &Wayland,
     connector: Option<String>,
-) -> Result<(gdk::Monitor, gdk::Texture), String> {
+) -> Result<(gdk::Monitor, Frozen), String> {
     let connector = match connector {
         Some(connector) => connector,
         None => session::pointer_output().await?,
@@ -408,13 +422,43 @@ async fn freeze(
         .flat_map(|monitors| monitors.iter::<gdk::Monitor>().flatten())
         .find(|monitor| monitor.connector().as_deref() == Some(connector.as_str()))
         .ok_or_else(|| format!("no display {connector}"))?;
-    let picture = monitor
+    let output = monitor
         .downcast_ref::<gdk_wayland::WaylandMonitor>()
         .and_then(gdk_wayland::WaylandMonitor::wl_output)
-        .and_then(|output| wayland.picture_output(&output))
-        .ok_or("the compositor gives no pictures of displays")?
-        .await?;
-    Ok((monitor, picture))
+        .ok_or("the display has no output")?;
+    let [bare, pointed] = [false, true].map(|pointer| wayland.picture_output(&output, pointer));
+    let (Some(bare), Some(pointed)) = (bare, pointed) else {
+        return Err("the compositor gives no pictures of displays".to_owned());
+    };
+    let frozen = Frozen {
+        bare: bare.await?,
+        pointed: pointed.await?,
+    };
+    Ok((monitor, frozen))
+}
+
+async fn picture_window((x, y): (i32, i32)) -> Result<gdk::Texture, String> {
+    let path = glib::user_runtime_dir().join(format!("window-shot-{}.png", std::process::id()));
+    let answer = session::ask_meridian(&[
+        "screenshot",
+        "--window-at",
+        &x.to_string(),
+        &y.to_string(),
+        &path.to_string_lossy(),
+    ])
+    .await?;
+    let told: serde_json::Value = serde_json::from_str(&answer)
+        .map_err(|error| format!("meridian answered {answer:?}: {error}"))?;
+    if told["ok"] != true {
+        return Err(told["error"]
+            .as_str()
+            .unwrap_or("no picture of the window")
+            .to_owned());
+    }
+    let shot =
+        gdk::Texture::from_filename(&path).map_err(|error| format!("{}: {error}", path.display()));
+    let _ = std::fs::remove_file(&path);
+    shot
 }
 
 async fn save(shot: &gdk::Texture, path: &Path) -> Result<glib::Bytes, String> {
@@ -449,13 +493,16 @@ async fn save(shot: &gdk::Texture, path: &Path) -> Result<glib::Bytes, String> {
 struct Tool {
     window: gtk::Window,
     bar: gtk::Window,
-    picture: gdk::Texture,
+    area: gdk::Rectangle,
     canvas: Painted,
     state: Rc<Choice>,
     capture: gtk::Button,
 }
 
 struct Choice {
+    frozen: Frozen,
+    pointer: Cell<bool>,
+    pointed_at: Cell<Option<(f64, f64)>>,
     mode: Cell<Mode>,
     selection: Cell<Option<Area>>,
     dragged_from: Cell<Option<(f64, f64)>>,
@@ -464,6 +511,10 @@ struct Choice {
 }
 
 impl Choice {
+    fn picture(&self) -> &gdk::Texture {
+        self.frozen.picture(self.pointer.get())
+    }
+
     fn chosen(&self, width: f64, height: f64) -> Option<Area> {
         match self.mode.get() {
             Mode::Selection => self.selection.get(),
@@ -487,11 +538,7 @@ impl Choice {
 }
 
 impl Tool {
-    fn new(
-        screenshots: &Rc<Screenshots>,
-        monitor: &gdk::Monitor,
-        picture: gdk::Texture,
-    ) -> Rc<Self> {
+    fn new(screenshots: &Rc<Screenshots>, monitor: &gdk::Monitor, frozen: Frozen) -> Rc<Self> {
         let window = gtk::Window::builder()
             .application(&screenshots.application)
             .title("Screenshot")
@@ -510,23 +557,26 @@ impl Tool {
 
         let area = monitor.geometry();
         let state = Rc::new(Choice {
+            frozen,
+            pointer: Cell::new(screenshots.shows_pointer()),
+            pointed_at: Cell::default(),
             mode: Cell::new(Mode::Selection),
             selection: Cell::default(),
             dragged_from: Cell::default(),
             hovered: Cell::default(),
             windows: windows_on(&screenshots.wayland, &area),
         });
-        let drawn = (picture.clone(), Rc::clone(&state));
+        let drawn = Rc::clone(&state);
         let canvas = Painted::new(move |_, snapshot, width, height| {
-            let (picture, state) = &drawn;
-            draw_frozen(snapshot, picture, state, width, height);
+            draw_frozen(snapshot, &drawn, width, height);
         });
         canvas.set_hexpand(true);
         canvas.set_vexpand(true);
 
         window.set_child(Some(&canvas));
 
-        let (bar, modes, capture, close) = tool_bar();
+        let (bar, modes, pointer, capture, close) = tool_bar();
+        pointer.set_active(state.pointer.get());
         bar.set_margin_start(BAR_SHADOW);
         bar.set_margin_end(BAR_SHADOW);
         bar.set_margin_bottom(BAR_SHADOW);
@@ -551,12 +601,12 @@ impl Tool {
         let tool = Rc::new(Self {
             window,
             bar: bar_window,
-            picture,
+            area,
             canvas,
             state,
             capture,
         });
-        tool.follow(screenshots, &modes, &close);
+        tool.follow(screenshots, &modes, &pointer, &close);
         tool.show_capturable();
         tool.window.present();
         // Over the display frozen, mapped after it.
@@ -568,29 +618,10 @@ impl Tool {
         self: &Rc<Self>,
         screenshots: &Rc<Screenshots>,
         modes: &[(Mode, gtk::ToggleButton)],
+        pointer: &gtk::ToggleButton,
         close: &gtk::Button,
     ) {
-        for (mode, button) in modes {
-            let (weak, mode) = (Rc::downgrade(self), *mode);
-            button.connect_toggled(move |button| {
-                if let (true, Some(tool)) = (button.is_active(), weak.upgrade()) {
-                    tool.state.mode.set(mode);
-                    tool.show_capturable();
-                }
-            });
-        }
-        let weak = Rc::downgrade(screenshots);
-        close.connect_clicked(move |_| {
-            if let Some(screenshots) = weak.upgrade() {
-                screenshots.close_tool();
-            }
-        });
-        let (weak, owner) = (Rc::downgrade(self), Rc::downgrade(screenshots));
-        self.capture.connect_clicked(move |_| {
-            if let (Some(tool), Some(screenshots)) = (weak.upgrade(), owner.upgrade()) {
-                tool.take(&screenshots);
-            }
-        });
+        self.follow_bar(screenshots, modes, pointer, close);
 
         let drag = gtk::GestureDrag::new();
         let weak = Rc::downgrade(self);
@@ -640,6 +671,7 @@ impl Tool {
         let motion = gtk::EventControllerMotion::new();
         let hover = |tool: &Weak<Self>, x: f64, y: f64| {
             if let Some(tool) = tool.upgrade() {
+                tool.state.pointed_at.set(Some((x, y)));
                 let hovered = tool.state.window_at(x, y);
                 if tool.state.hovered.replace(hovered) != hovered {
                     tool.show_capturable();
@@ -671,6 +703,44 @@ impl Tool {
         self.window.add_controller(keys);
     }
 
+    fn follow_bar(
+        self: &Rc<Self>,
+        screenshots: &Rc<Screenshots>,
+        modes: &[(Mode, gtk::ToggleButton)],
+        pointer: &gtk::ToggleButton,
+        close: &gtk::Button,
+    ) {
+        for (mode, button) in modes {
+            let (weak, mode) = (Rc::downgrade(self), *mode);
+            button.connect_toggled(move |button| {
+                if let (true, Some(tool)) = (button.is_active(), weak.upgrade()) {
+                    tool.state.mode.set(mode);
+                    tool.show_capturable();
+                }
+            });
+        }
+        let (weak, owner) = (Rc::downgrade(self), Rc::downgrade(screenshots));
+        pointer.connect_toggled(move |button| {
+            if let (Some(tool), Some(screenshots)) = (weak.upgrade(), owner.upgrade()) {
+                tool.state.pointer.set(button.is_active());
+                screenshots.show_pointer(button.is_active());
+                tool.canvas.queue_draw();
+            }
+        });
+        let weak = Rc::downgrade(screenshots);
+        close.connect_clicked(move |_| {
+            if let Some(screenshots) = weak.upgrade() {
+                screenshots.close_tool();
+            }
+        });
+        let (weak, owner) = (Rc::downgrade(self), Rc::downgrade(screenshots));
+        self.capture.connect_clicked(move |_| {
+            if let (Some(tool), Some(screenshots)) = (weak.upgrade(), owner.upgrade()) {
+                tool.take(&screenshots);
+            }
+        });
+    }
+
     fn show_capturable(&self) {
         let chosen = self.state.chosen(
             f64::from(self.canvas.width()),
@@ -688,6 +758,17 @@ impl Tool {
         let Some(area) = self.state.chosen(width, height) else {
             return;
         };
+        if self.state.mode.get() == Mode::Window {
+            let Some((x, y)) = self.state.pointed_at.get() else {
+                return;
+            };
+            screenshots.close_tool();
+            screenshots.keep_window((
+                self.area.x() + x.round() as i32,
+                self.area.y() + y.round() as i32,
+            ));
+            return;
+        }
         let shot = self.cut(area, width);
         screenshots.close_tool();
         match shot {
@@ -697,15 +778,14 @@ impl Tool {
     }
 
     fn cut(&self, area: Area, width: f64) -> Option<gdk::Texture> {
-        let (picture_width, picture_height) = (
-            f64::from(self.picture.width()),
-            f64::from(self.picture.height()),
-        );
-        let (x, y, cut_width, cut_height) = pixels_of(&self.picture, area, width);
+        let picture = self.state.picture();
+        let (picture_width, picture_height) =
+            (f64::from(picture.width()), f64::from(picture.height()));
+        let (x, y, cut_width, cut_height) = pixels_of(picture, area, width);
         let snapshot = gtk::Snapshot::new();
         snapshot.translate(&graphene::Point::new(-x as f32, -y as f32));
         snapshot.append_texture(
-            &self.picture,
+            picture,
             &graphene::Rect::new(0.0, 0.0, picture_width as f32, picture_height as f32),
         );
         let node = snapshot.to_node()?;
@@ -730,23 +810,6 @@ fn pixels_of(picture: &gdk::Texture, area: Area, width: f64) -> (f64, f64, f64, 
     let cut_width = (area.width * scale).round().clamp(1.0, picture_width - x);
     let cut_height = (area.height * scale).round().clamp(1.0, picture_height - y);
     (x, y, cut_width, cut_height)
-}
-
-fn crop(picture: &gdk::Texture, area: Area, width: f64) -> gdk::Texture {
-    let (x, y, cut_width, cut_height) = pixels_of(picture, area, width);
-    let mut downloader = gdk::TextureDownloader::new(picture);
-    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
-    let (bytes, stride) = downloader.download_bytes();
-    let start = y as usize * stride + x as usize * 4;
-    let end = start + (cut_height as usize - 1) * stride + cut_width as usize * 4;
-    gdk::MemoryTexture::new(
-        cut_width as i32,
-        cut_height as i32,
-        gdk::MemoryFormat::R8g8b8a8,
-        &glib::Bytes::from_bytes(&bytes, start..end),
-        stride,
-    )
-    .upcast()
 }
 
 fn windows_on(wayland: &Wayland, area: &gdk::Rectangle) -> Vec<Area> {
@@ -780,15 +843,9 @@ fn windows_on(wayland: &Wayland, area: &gdk::Rectangle) -> Vec<Area> {
         .collect()
 }
 
-fn draw_frozen(
-    snapshot: &gtk::Snapshot,
-    picture: &gdk::Texture,
-    state: &Choice,
-    width: f32,
-    height: f32,
-) {
+fn draw_frozen(snapshot: &gtk::Snapshot, state: &Choice, width: f32, height: f32) {
     let whole = graphene::Rect::new(0.0, 0.0, width, height);
-    snapshot.append_texture(picture, &whole);
+    snapshot.append_texture(state.picture(), &whole);
     let dim = gdk::RGBA::new(0.0, 0.0, 0.0, DIM);
     let Some(chosen) = state.chosen(f64::from(width), f64::from(height)) else {
         snapshot.append_color(&dim, &whole);
@@ -825,6 +882,7 @@ fn top_bar_height(application: &adw::Application, monitor: &gdk::Monitor) -> i32
 fn tool_bar() -> (
     gtk::Box,
     Vec<(Mode, gtk::ToggleButton)>,
+    gtk::ToggleButton,
     gtk::Button,
     gtk::Button,
 ) {
@@ -854,6 +912,11 @@ fn tool_bar() -> (
         bar.append(&button);
         modes.push((mode, button));
     }
+    let pointer = gtk::ToggleButton::builder()
+        .icon_name("input-mouse-symbolic")
+        .tooltip_text("Show Pointer")
+        .css_classes(["screenshot-pointer"])
+        .build();
     let capture = gtk::Button::builder()
         .icon_name("camera-photo-symbolic")
         .tooltip_text("Take Screenshot")
@@ -864,7 +927,8 @@ fn tool_bar() -> (
         .tooltip_text("Close")
         .css_classes(["screenshot-close"])
         .build();
+    bar.append(&pointer);
     bar.append(&capture);
     bar.append(&close);
-    (bar, modes, capture, close)
+    (bar, modes, pointer, capture, close)
 }
