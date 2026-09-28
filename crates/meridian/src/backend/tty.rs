@@ -1,7 +1,11 @@
 //! The displays and input devices of a seat, taken over from a virtual
 //! terminal through the session's seat manager.
 
-use std::{path::PathBuf, time::Instant};
+use std::{
+    os::fd::{AsFd, AsRawFd},
+    path::PathBuf,
+    time::Instant,
+};
 
 use anyhow::{Context, anyhow};
 use smithay::{
@@ -67,6 +71,8 @@ const PLANE_STATE: &[&str] = &[
     "FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H",
 ];
 
+const CLOSEFB: libc::c_ulong = 0xC008_64D0;
+
 pub struct Tty {
     pub gpu: Gpu,
     session: LibSeatSession,
@@ -125,7 +131,13 @@ impl Tty {
         // Lit displays are kept as they are, so one already showing the mode
         // it is given does not go dark for a modeset.
         let (drm, drm_events) = DrmDevice::new(fd.clone(), false).context("opening the GPU")?;
-        let console = console_state(&drm);
+        // Started away from the terminal in front, as a login screen starts
+        // a session, what is shown is another session's, not the console's.
+        let console = if session.is_active() {
+            console_state(&drm)
+        } else {
+            Console::default()
+        };
         let gbm = GbmDevice::new(fd).context("allocating on the GPU")?;
         // SAFETY: the display is only used from this thread, with its context.
         let egl = unsafe { EGLDisplay::new(gbm.clone()) }.context("opening the EGL display")?;
@@ -344,28 +356,73 @@ impl Tty {
 
 impl Drop for Tty {
     fn drop(&mut self) {
-        if self.session.is_active() && !self.console.values.is_empty() {
-            let device = self.outputs.device();
+        if self.session.is_active() {
             for screen in &self.screens {
-                warm(device, screen.crtc, f64::from(night_light::NEUTRAL));
+                warm(
+                    self.outputs.device(),
+                    screen.crtc,
+                    f64::from(night_light::NEUTRAL),
+                );
             }
-            let mut request = AtomicModeReq::new();
-            for &(object, property, value) in &self.console.values {
-                request.add_raw_property(object, property, value);
-            }
-            for &(crtc, property, mode) in &self.console.modes {
-                match mode.map(|mode| device.create_property_blob(&mode)) {
-                    Some(Ok(blob)) => request.add_property(crtc, property, blob),
-                    Some(Err(error)) => warn!("no mode for the console's {crtc:?}: {error}"),
-                    None => request.add_raw_property(crtc.into(), property, 0),
-                }
-            }
-            if let Err(error) = device.atomic_commit(AtomicCommitFlags::ALLOW_MODESET, request) {
-                warn!("the console did not get the displays back: {error}");
+            if !self.hand_back_to_console() {
+                self.leave_frames_shown();
             }
         }
         // Keeps the displays and the device from undoing that as they go.
         self.outputs.pause();
+    }
+}
+
+impl Tty {
+    fn hand_back_to_console(&self) -> bool {
+        if self.console.values.is_empty() {
+            return false;
+        }
+        let device = self.outputs.device();
+        let mut request = AtomicModeReq::new();
+        for &(object, property, value) in &self.console.values {
+            request.add_raw_property(object, property, value);
+        }
+        for &(crtc, property, mode) in &self.console.modes {
+            match mode.map(|mode| device.create_property_blob(&mode)) {
+                Some(Ok(blob)) => request.add_property(crtc, property, blob),
+                Some(Err(error)) => warn!("no mode for the console's {crtc:?}: {error}"),
+                None => request.add_raw_property(crtc.into(), property, 0),
+            }
+        }
+        match device.atomic_commit(AtomicCommitFlags::ALLOW_MODESET, request) {
+            Ok(()) => true,
+            Err(error) => {
+                warn!("the console did not get the displays back: {error}");
+                false
+            }
+        }
+    }
+
+    fn leave_frames_shown(&mut self) {
+        let device = self.outputs.device();
+        for screen in &self.screens {
+            let Some(shown) = device
+                .get_crtc(screen.crtc)
+                .ok()
+                .and_then(|info| info.framebuffer())
+            else {
+                continue;
+            };
+            let mut closing = [u32::from(shown), 0];
+            // SAFETY: CLOSEFB reads a `struct drm_mode_closefb`, two u32s,
+            // from `closing`, on a descriptor open for the device.
+            let closed =
+                unsafe { libc::ioctl(device.as_fd().as_raw_fd(), CLOSEFB, &raw mut closing) };
+            if closed < 0 {
+                warn!(
+                    "the frame on {} goes: {}",
+                    screen.output.name(),
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
+        std::mem::forget(std::mem::take(&mut self.screens));
     }
 }
 
