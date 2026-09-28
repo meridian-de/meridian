@@ -7,10 +7,12 @@ use adw::prelude::*;
 use gtk::gdk;
 
 use super::{
-    Arrival, Dock, GROW_MSEC,
+    Arrival, Dock, GROW_MSEC, Landing, Slot,
     items::{Item, Kind},
 };
 use crate::motion;
+
+const LAND_MSEC: u32 = 250;
 
 impl Dock {
     pub(super) fn open_gaps_for_drags(self: &Rc<Self>) {
@@ -174,6 +176,8 @@ impl Dock {
 
     pub(super) fn carry(self: &Rc<Self>, widget: &gtk::Widget) {
         self.zoom_to(false);
+        self.let_go.set(None);
+        widget.set_opacity(0.0);
         let shown = Rc::new(Cell::new(1.0));
         let animation = self.animate(widget, &shown, false);
         self.carried.replace(Some((
@@ -209,8 +213,9 @@ impl Dock {
             .carried
             .borrow_mut()
             .take_if(|(widget, carried)| !carried.coming && self.item_of(widget).is_some());
-        if let Some((_, carried)) = carried {
+        if let Some((widget, carried)) = carried {
             carried.animation.pause();
+            self.land(&widget);
             self.gap.take();
             for (_, gap) in self.gaps.take() {
                 gap.animation.pause();
@@ -226,6 +231,7 @@ impl Dock {
             return;
         };
         carried.animation.pause();
+        widget.set_opacity(1.0);
         if self.item_of(&widget).is_none() {
             // Gone from the dock: it leaves from where it was left.
             self.carried.replace(Some((
@@ -259,5 +265,56 @@ impl Dock {
             },
         )));
         animation.play();
+    }
+
+    fn land(self: &Rc<Self>, widget: &gtk::Widget) {
+        widget.set_opacity(1.0);
+        let Some(let_go) = self.let_go.take() else {
+            return;
+        };
+        if let Some(landing) = self.landing.take() {
+            landing.animation.pause();
+        }
+        let along = Rc::new(Cell::new(0.0));
+        let animation = self.animate(widget, &along, true);
+        animation.set_duration(motion::at_speed(LAND_MSEC));
+        let weak = Rc::downgrade(self);
+        animation.connect_done(move |_| {
+            if let Some(dock) = weak.upgrade() {
+                dock.landing.take();
+            }
+        });
+        self.landing.replace(Some(Landing {
+            widget: widget.clone(),
+            let_go,
+            from: Cell::new(None),
+            along,
+            animation: animation.clone(),
+        }));
+        animation.play();
+    }
+
+    pub(super) fn landing_offset(&self, slot: &Slot, y: f64) -> (f64, f64) {
+        let landing = self.landing.borrow();
+        let Some(landing) = landing
+            .as_ref()
+            .filter(|landing| landing.widget == slot.widget)
+        else {
+            return (0.0, 0.0);
+        };
+        let (x, y) = landing.from.get().unwrap_or_else(|| {
+            let (width, height) = (
+                f64::from(slot.width) * slot.scale,
+                f64::from(slot.height) * slot.scale,
+            );
+            let from = (
+                landing.let_go.0 - (slot.x + width / 2.0),
+                landing.let_go.1 - (y + height / 2.0),
+            );
+            landing.from.set(Some(from));
+            from
+        });
+        let left = 1.0 - landing.along.get();
+        (x * left, y * left)
     }
 }

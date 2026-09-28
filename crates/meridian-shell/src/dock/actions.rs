@@ -18,11 +18,13 @@ impl Dock {
         // Files come with their names as text too, which is no app.
         drop.set_types(&[gdk::FileList::static_type(), String::static_type()]);
         let dock = Rc::downgrade(self);
-        drop.connect_drop(move |_, value, x, _| {
+        drop.connect_drop(move |_, value, x, y| {
             let Some(dock) = dock.upgrade() else {
                 return false;
             };
             dock.dropped_here.set(true);
+            let (dx, dy) = dock.grab.get();
+            dock.let_go.set(Some((x - dx, y - dy)));
             if let Ok(key) = value.get::<String>() {
                 dock.drop_app(&key, x);
                 dock.dropped();

@@ -857,6 +857,41 @@ fn icons_are_dragged_into_order_and_off_the_dock() {
     });
 }
 
+#[test]
+fn an_icon_dropped_goes_from_the_pointer_into_its_place() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/gnome/desktop/interface",
+        "enable-animations",
+        "true",
+    ));
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    let compositor = dock.session.compositor();
+    dock.gsettings(
+        "org.meridian.dock",
+        "favorite-apps",
+        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_beta, beta) = dock.open(BETA);
+    compositor.move_window(alpha.id, 0, 0);
+    compositor.move_window(beta.id, 0, 0);
+    let alpha_icon = dock.resting_icon(alpha.id);
+    let beta_icon = dock.resting_icon(beta.id);
+    // Let go of over the top of Beta, where Alpha goes down from.
+    compositor.hold_dragged(
+        centre(alpha_icon),
+        (beta_icon.x + beta_icon.width - 4, beta_icon.y + 4),
+    );
+    compositor.release();
+    let mut above = false;
+    wait_until("Alpha in its place", || {
+        let now = dock.icon_of(alpha.id);
+        above |= now.y < alpha_icon.y - 8;
+        (now.y - alpha_icon.y).abs() <= 1 && (now.x - beta_icon.x).abs() <= 2
+    });
+    assert!(above, "Alpha was in its place at once");
+}
+
 fn drag_apart(magnified: bool) {
     let dock = Dock::start();
     let compositor = dock.session.compositor();

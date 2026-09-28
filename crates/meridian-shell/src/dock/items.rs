@@ -281,12 +281,14 @@ impl Dock {
         let drag = gtk::DragSource::builder()
             .actions(gdk::DragAction::MOVE)
             .build();
-        let weak_item = Rc::downgrade(item);
-        drag.connect_prepare(move |_, _, _| {
+        let pressed = Rc::new(Cell::new((0.0, 0.0)));
+        let (weak_item, press) = (Rc::downgrade(item), Rc::clone(&pressed));
+        drag.connect_prepare(move |_, x, y| {
             let item = weak_item.upgrade()?;
             if item.kind != Kind::App || item.app.borrow().is_none() {
                 return None;
             }
+            press.set((x, y));
             Some(gdk::ContentProvider::for_value(&item.key.to_value()))
         });
         let (dock, weak_item) = (Rc::downgrade(self), Rc::downgrade(item));
@@ -341,7 +343,25 @@ impl Dock {
                 hint_removal(drag, &hint);
             }
             gtk::DragIcon::for_drag(drag).set_child(Some(&carried));
-            drag.set_hotspot(width / 2, REMOVE_ROOM + size / 2);
+            // Held where the pointer took it, for it to leave its place
+            // without a jump.
+            let (dx, dy) = item
+                .image
+                .compute_bounds(&item.button)
+                .map_or((0.0, 0.0), |bounds| {
+                    let (x, y) = pressed.get();
+                    let scale = f64::from(size) / f64::from(item.image.pixel_size().max(1));
+                    let half = f64::from(size) / 2.0;
+                    (
+                        ((x - f64::from(bounds.center().x())) * scale).clamp(-half, half),
+                        ((y - f64::from(bounds.center().y())) * scale).clamp(-half, half),
+                    )
+                });
+            dock.grab.set((dx, dy));
+            drag.set_hotspot(
+                width / 2 + dx.round() as i32,
+                REMOVE_ROOM + size / 2 + dy.round() as i32,
+            );
         });
         // Dragged off the dock, a pinned app is unpinned.
         let (dock, weak_item) = (Rc::downgrade(self), Rc::downgrade(item));

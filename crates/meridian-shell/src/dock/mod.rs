@@ -99,6 +99,14 @@ struct Arrival {
     animation: adw::TimedAnimation,
 }
 
+struct Landing {
+    widget: gtk::Widget,
+    let_go: (f64, f64),
+    from: Cell<Option<(f64, f64)>>,
+    along: Rc<Cell<f64>>,
+    animation: adw::TimedAnimation,
+}
+
 struct Wanted {
     key: String,
     app: Option<gio_unix::DesktopAppInfo>,
@@ -144,6 +152,9 @@ pub struct Dock {
     bouncing: RefCell<Option<gtk::TickCallbackId>>,
     dropped_here: Cell<bool>,
     carried: RefCell<Option<(gtk::Widget, Arrival)>>,
+    grab: Cell<(f64, f64)>,
+    let_go: Cell<Option<(f64, f64)>>,
+    landing: RefCell<Option<Landing>>,
     gap: RefCell<Option<gtk::Widget>>,
     gaps: RefCell<HashMap<gtk::Widget, Arrival>>,
     exclusive: Cell<Option<i32>>,
@@ -280,6 +291,9 @@ impl Dock {
             bouncing: RefCell::default(),
             dropped_here: Cell::new(false),
             carried: RefCell::default(),
+            grab: Cell::default(),
+            let_go: Cell::default(),
+            landing: RefCell::default(),
             gap: RefCell::default(),
             gaps: RefCell::default(),
             exclusive: Cell::new(None),
@@ -654,11 +668,10 @@ impl Dock {
                 );
                 continue;
             }
-            let transform = at(
-                slot.x,
-                f64::from(bottom) - f64::from(slot.height) * slot.scale - slot.lift,
-            )
-            .map(|moved| moved.scale(slot.scale as f32, slot.scale as f32));
+            let y = f64::from(bottom) - f64::from(slot.height) * slot.scale - slot.lift;
+            let (dx, dy) = self.landing_offset(slot, y);
+            let transform = at(slot.x + dx, y + dy)
+                .map(|moved| moved.scale(slot.scale as f32, slot.scale as f32));
             slot.widget.allocate(slot.width, slot.height, -1, transform);
             // Buttons do not move their popovers along with them.
             for child in std::iter::successors(slot.widget.first_child(), gtk::Widget::next_sibling)
