@@ -1785,7 +1785,7 @@ fn sized_style(factor: f64) -> String {
 }
 
 fn open_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
-    let context = widget.display().app_launch_context();
+    let context = apps::launch_context(&widget.display());
     if let Err(error) = gio::AppInfo::launch_default_for_uri(uri, Some(&context)) {
         glib::g_warning!(crate::LOG_DOMAIN, "nothing opens {uri}: {error}");
     }

@@ -147,7 +147,7 @@ pub fn open_settings_page(page: &str, display: &gdk::Display) {
         Some("Settings"),
         gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION,
     )
-    .and_then(|settings| settings.launch(&[], Some(&display.app_launch_context())));
+    .and_then(|settings| settings.launch(&[], Some(&launch_context(display))));
     if let Err(error) = started {
         glib::g_warning!(
             crate::LOG_DOMAIN,
@@ -156,9 +156,70 @@ pub fn open_settings_page(page: &str, display: &gdk::Display) {
     }
 }
 
+/// How the shell starts apps on `display`: each in a systemd scope of its
+/// own under app.slice, so what it uses is its own, apart from the shell's
+/// and every other app's.
+pub fn launch_context(display: &gdk::Display) -> gdk::AppLaunchContext {
+    let context = display.app_launch_context();
+    context.connect_launched(|_, app, platform_data| {
+        let pid = glib::VariantDict::new(Some(platform_data))
+            .lookup::<i32>("pid")
+            .ok()
+            .flatten()
+            .and_then(|pid| u32::try_from(pid).ok());
+        if let Some(pid) = pid {
+            let id = app.id().unwrap_or_default();
+            let id = id.trim_end_matches(".desktop").to_owned();
+            glib::spawn_future_local(put_in_scope(id, pid));
+        }
+    });
+    context
+}
+
+async fn put_in_scope(id: String, pid: u32) {
+    let name = format!("app-meridian-{}-{pid}.scope", unit_escape(&id));
+    let properties = vec![
+        ("PIDs", vec![pid].to_variant()),
+        ("Slice", "app.slice".to_variant()),
+        ("CollectMode", "inactive-or-failed".to_variant()),
+    ];
+    let aux: Vec<(String, Vec<(String, glib::Variant)>)> = Vec::new();
+    let arguments = (name.as_str(), "fail", properties, aux).to_variant();
+    let started = match gio::bus_get_future(gio::BusType::Session).await {
+        Ok(bus) => bus
+            .call_future(
+                Some("org.freedesktop.systemd1"),
+                "/org/freedesktop/systemd1",
+                "org.freedesktop.systemd1.Manager",
+                "StartTransientUnit",
+                Some(&arguments),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+            )
+            .await
+            .map(drop),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = started {
+        glib::g_warning!(crate::LOG_DOMAIN, "{id} stays out of a scope: {error}");
+    }
+}
+
+fn unit_escape(name: &str) -> String {
+    name.bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b':' | b'_' | b'.' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("\\x{byte:02x}"),
+        })
+        .collect()
+}
+
 /// Starts `app` on `files`.
 pub fn open_with(app: &gio_unix::DesktopAppInfo, files: &[gio::File], display: &gdk::Display) {
-    if let Err(error) = app.launch(files, Some(&display.app_launch_context())) {
+    if let Err(error) = app.launch(files, Some(&launch_context(display))) {
         glib::g_warning!(
             crate::LOG_DOMAIN,
             "could not open files with {}: {error}",
@@ -168,7 +229,7 @@ pub fn open_with(app: &gio_unix::DesktopAppInfo, files: &[gio::File], display: &
 }
 
 pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool, display: &gdk::Display) {
-    let context = display.app_launch_context();
+    let context = launch_context(display);
     if new_window && offers_new_window(app) {
         app.launch_action("new-window", Some(&context));
     } else if let Err(error) = app.launch(&[], Some(&context)) {

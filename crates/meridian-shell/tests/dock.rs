@@ -12,8 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use glib::prelude::*;
 use meridian_testing::{
-    Client, Image, KeyAction, OutputInfo, Rect, Session, SessionBuilder, Window, WindowId,
+    Client, Image, KeyAction, OutputInfo, Rect, Service, Session, SessionBuilder, Window, WindowId,
     WindowInfo, wait_until,
 };
 
@@ -280,6 +281,64 @@ fn a_pinned_app_starts_from_the_dock_in_the_overview() {
     dock.settle();
     dock.click(dock.dock_centre());
     dock.wait_launched(ALPHA);
+}
+
+const SYSTEMD_XML: &str = r#"<node>
+  <interface name="org.freedesktop.systemd1.Manager">
+    <method name="StartTransientUnit">
+      <arg type="s" direction="in"/>
+      <arg type="s" direction="in"/>
+      <arg type="a(sv)" direction="in"/>
+      <arg type="a(sa(sv))" direction="in"/>
+      <arg type="o" direction="out"/>
+    </method>
+  </interface>
+</node>"#;
+
+type TransientUnit = (
+    String,
+    String,
+    Vec<(String, glib::Variant)>,
+    Vec<(String, Vec<(String, glib::Variant)>)>,
+);
+
+#[test]
+fn an_app_started_from_the_dock_runs_in_a_scope_of_its_own() {
+    let dock = Dock::start();
+    let systemd = Service::builder("org.freedesktop.systemd1")
+        .object("/org/freedesktop/systemd1", SYSTEMD_XML, |_| {
+            let unit = glib::variant::ObjectPath::try_from("/org/freedesktop/systemd1/unit/app")
+                .expect("a path");
+            Ok(Some((unit,).to_variant()))
+        })
+        .start(dock.session.session_bus().address());
+    dock.click(dock.dock_centre());
+    dock.wait_launched(ALPHA);
+    wait_until("a scope asked for", || {
+        !systemd.calls_to("StartTransientUnit").is_empty()
+    });
+    let call = &systemd.calls_to("StartTransientUnit")[0];
+    let (name, _, properties, _): TransientUnit = call.parameters.get().expect("the arguments");
+    let pid = name
+        .strip_prefix("app-meridian-org.example.Alpha-")
+        .and_then(|rest| rest.strip_suffix(".scope"))
+        .and_then(|pid| pid.parse::<u32>().ok());
+    assert!(pid.is_some(), "{name}");
+    let property = |key: &str| {
+        properties
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(
+        property("Slice").and_then(|slice| slice.get::<String>()),
+        Some("app.slice".to_owned())
+    );
+    let pids = property("PIDs").and_then(|pids| pids.get::<Vec<u32>>());
+    assert!(
+        pids.is_some_and(|pids| pids.len() == 1 && pids[0] > 0),
+        "{properties:?}"
+    );
 }
 
 #[test]
