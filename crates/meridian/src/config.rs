@@ -49,6 +49,8 @@ pub struct Config {
     /// The terminal of the login screen the session was started from, gone
     /// to as the session ends, for the displays to go straight to it.
     pub login_vt: Option<i32>,
+    /// Starts black, and comes out once the desktop has drawn.
+    pub fade_in: bool,
 }
 
 impl Default for Config {
@@ -67,6 +69,7 @@ impl Default for Config {
             realtime: false,
             spawner: None,
             login_vt: None,
+            fade_in: false,
             x11: false,
             places: None,
             screen_time: None,

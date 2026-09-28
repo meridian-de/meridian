@@ -294,6 +294,10 @@ impl Tty {
             .is_ok()
     }
 
+    pub fn showing(&self) -> bool {
+        self.session.is_active()
+    }
+
     pub fn awaits_frame(&self) -> bool {
         self.session.is_active() && self.screens.iter().any(|screen| screen.queued)
     }
@@ -590,6 +594,7 @@ impl State {
                 }
                 self.tty_scan();
                 self.tty_take_up_undriven();
+                self.curtain_returning();
             }
         }
     }

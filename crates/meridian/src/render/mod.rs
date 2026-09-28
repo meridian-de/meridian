@@ -53,6 +53,7 @@ use crate::{
     animation::Pose,
     color::{Conversion, management::SurfaceColor},
     cursor::Cursor,
+    curtain::Curtain,
     layers::BELOW,
     lock::Locked,
     overview::{self, Overview},
@@ -160,6 +161,7 @@ pub fn output_elements(
         now,
         elements: Vec::new(),
     };
+    painter.curtain(output, shell.curtain.as_ref());
     if cursor {
         painter.cursor(&shell.cursor, shell.pointer);
     }
@@ -641,6 +643,25 @@ impl Painter<'_> {
             Radii::all(snap_layouts::PANEL_RADIUS),
             1.0,
         )));
+    }
+
+    fn curtain(&mut self, output: &Output, curtain: Option<&Curtain>) {
+        let Some(curtain) = curtain else {
+            return;
+        };
+        let alpha = curtain.alpha(self.now);
+        let size = output_area(output)
+            .size
+            .to_physical_precise_round(self.place.scale);
+        self.elements
+            .push(OutputElement::Solid(SolidColorRenderElement::new(
+                curtain.id.clone(),
+                Rectangle::from_size(size),
+                // Drawn again as it moves.
+                (alpha * 1000.0) as usize,
+                [0.0, 0.0, 0.0, alpha],
+                Kind::Unspecified,
+            )));
     }
 
     fn theme_fade(&mut self, output: &Output, fade: Option<&ThemeFade>) {

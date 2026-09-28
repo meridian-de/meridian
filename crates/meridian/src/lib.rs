@@ -11,6 +11,7 @@ mod content_type;
 pub mod control;
 mod cpu;
 mod cursor;
+mod curtain;
 mod dialogs;
 mod eis;
 mod gestures;
@@ -120,6 +121,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         .run(None, &mut state, State::flush)
         .context("running the event loop");
     if let Some(vt) = config.login_vt {
+        state.go_under_curtain(&mut event_loop);
         state.leave_for(vt, &mut event_loop);
     }
     state.remember_places();

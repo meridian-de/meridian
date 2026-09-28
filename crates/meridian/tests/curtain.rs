@@ -1,0 +1,50 @@
+mod support;
+
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+use meridian::settings::Animations;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
+
+use support::{
+    BACKGROUND, Heard, Session, Solid, assert_color, close_to, solid::Layered, wait_until,
+};
+
+const MIDDLE: (i32, i32) = (480, 400);
+
+#[test]
+fn a_session_starting_comes_out_of_black_once_its_desktop_drew() {
+    let started = Instant::now();
+    let session = Session::configured(|config| {
+        config.fade_in = true;
+        config.desktop.animations = Animations {
+            enabled: true,
+            ..Animations::default()
+        };
+    });
+    thread::sleep(Duration::from_millis(500));
+    assert_color(&session.screenshot(), MIDDLE, [0, 0, 0]);
+
+    let panel = session.open(
+        Solid::new("panel", 0x3060C0)
+            .size(300, 32)
+            .layered(Layered {
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                zone: 32,
+                ..Layered::default()
+            }),
+    );
+    panel
+        .heard()
+        .wait_for("the panel drawn", |heard| *heard == Heard::Drawn);
+    wait_until(
+        || close_to(session.screenshot().pixel(MIDDLE.0, MIDDLE.1), BACKGROUND),
+        "the desktop out of black",
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "it came out as the desktop drew, not once it gave up waiting"
+    );
+}

@@ -95,6 +95,15 @@ impl Backend {
         }
     }
 
+    /// Whether what is drawn is shown: not while the session's terminal is
+    /// away.
+    pub fn showing(&self) -> bool {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => true,
+            Self::Tty(tty) => tty.showing(),
+        }
+    }
+
     /// Whether a display is about to show a frame, and draws the next one
     /// once it has.
     pub fn awaits_frame(&self) -> bool {

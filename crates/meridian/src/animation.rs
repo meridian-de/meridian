@@ -359,7 +359,7 @@ pub(crate) fn ease_out(progress: f64) -> f64 {
     1.0 - (1.0 - progress).powi(3)
 }
 
-fn ease_both(progress: f64) -> f64 {
+pub(crate) fn ease_both(progress: f64) -> f64 {
     if progress < 0.5 {
         4.0 * progress.powi(3)
     } else {

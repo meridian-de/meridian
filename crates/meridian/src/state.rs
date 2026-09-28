@@ -84,6 +84,7 @@ use crate::{
     config::{BackendKind, Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
     cursor::Cursor,
+    curtain::Curtain,
     eis::Eis,
     glass::{self, Glass},
     hdr::{self, Hdr},
@@ -266,6 +267,8 @@ pub struct Shell {
     pub switcher: Option<Switcher>,
     /// The outputs as they were before the look changed, fading away.
     pub theme_fade: Option<ThemeFade>,
+    /// Black over everything, as the session starts, comes back or ends.
+    pub curtain: Option<Curtain>,
     pub performance: Performance,
     pub places: Places,
     pub screen_time: ScreenTime,
@@ -351,6 +354,7 @@ impl Shell {
                 .as_ref()
                 .is_some_and(|snapping| !snapping.settled(Instant::now()))
             || self.theme_fade.is_some()
+            || self.curtain.is_some()
             || self.wallpaper_fade.is_some()
             || self
                 .locked
@@ -370,6 +374,7 @@ impl Shell {
             .retain(|closing| !closing.motion.done(now));
         self.overview.take_if(|overview| overview.over(now));
         self.theme_fade.take_if(|fade| fade.alpha(now).is_none());
+        self.curtain.take_if(|curtain| curtain.gone(now));
         self.wallpaper_fade
             .take_if(|fade| fade.alpha(now).is_none());
         self.snap_layouts.take_if(|layouts| {
@@ -635,6 +640,9 @@ impl State {
                 TimeoutAction::ToDuration(night_light::EVERY)
             })
             .map_err(|error| anyhow::anyhow!("starting night light: {error}"))?;
+        if config.fade_in {
+            state.draw_curtain();
+        }
         Ok(state)
     }
 
@@ -841,6 +849,7 @@ impl State {
         self.attach_dialogs();
         self.draw_switcher();
         self.draw_overview();
+        self.lift_curtain(now);
         self.shell.performance.write(now);
         let started = Instant::now();
         let changed = self.backend.render(&mut self.shell, now);
