@@ -5,7 +5,9 @@
 
 use std::{
     cell::{Cell, RefCell},
+    path::PathBuf,
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 use adw::prelude::*;
@@ -20,6 +22,9 @@ use crate::{
 };
 
 const SERVICE: &str = "meridian-lock";
+/// How long a lock waits for the wallpaper to load before it goes up
+/// without it, fading it in once loaded.
+const WALLPAPER_WAIT: Duration = Duration::from_millis(500);
 
 // The backdrop is for a session without a wallpaper picture. The picture is
 // drawn larger than the window so that its blurred edges, faded to nothing,
@@ -92,7 +97,7 @@ pub struct LockScreen {
     password: gtk::PasswordEntryBuffer,
     interface: Option<gio::Settings>,
     background: Option<gio::Settings>,
-    wallpaper: RefCell<Option<gtk::gdk::Texture>>,
+    wallpaper: RefCell<Option<(PathBuf, gtk::gdk::Texture)>>,
     wallpaper_load: RefCell<Option<glib::JoinHandle<()>>>,
     user: String,
     name: String,
@@ -206,7 +211,17 @@ impl LockScreen {
         self.clock.replace(Some(clock));
         self.media.replace(Some(Media::follow()));
         self.waiting.replace(Some(Waiting::follow()));
-        self.load_wallpaper();
+        // Waits briefly so the wallpaper appears on the first frame instead of the backdrop,
+        // unless it takes long to load.
+        let weak = Rc::downgrade(self);
+        self.load_wallpaper(move || {
+            if let Some(screen) = weak.upgrade() {
+                screen.raise();
+            }
+        });
+    }
+
+    fn raise(self: &Rc<Self>) {
         // The monitor signal fires for every monitor before this returns.
         self.instance.lock();
         self.tick();
@@ -215,16 +230,35 @@ impl LockScreen {
         }
     }
 
-    fn load_wallpaper(self: &Rc<Self>) {
+    fn load_wallpaper(self: &Rc<Self>, ready: impl FnOnce() + 'static) {
         let Some(path) = self
             .wallpaper_uri()
             .and_then(|uri| gio::File::for_uri(&uri).path())
         else {
+            self.wallpaper.take();
+            ready();
             return;
         };
+        if self
+            .wallpaper
+            .borrow()
+            .as_ref()
+            .is_some_and(|(loaded, _)| *loaded == path)
+        {
+            ready();
+            return;
+        }
+        let ready = Rc::new(Cell::new(Some(ready)));
+        let go = move || {
+            if let Some(ready) = ready.take() {
+                ready();
+            }
+        };
+        glib::timeout_add_local_once(WALLPAPER_WAIT, go.clone());
         let weak = Rc::downgrade(self);
         let loading = glib::spawn_future_local(async move {
-            let loaded = gio::spawn_blocking(move || gtk::gdk::Texture::from_filename(path)).await;
+            let file = path.clone();
+            let loaded = gio::spawn_blocking(move || gtk::gdk::Texture::from_filename(file)).await;
             let Some(screen) = weak.upgrade() else {
                 return;
             };
@@ -233,13 +267,14 @@ impl LockScreen {
                     for monitor in screen.monitors.borrow().iter() {
                         show_wallpaper(&monitor.wallpaper, &texture);
                     }
-                    screen.wallpaper.replace(Some(texture));
+                    screen.wallpaper.replace(Some((path, texture)));
                 }
                 Ok(Err(error)) => {
                     glib::g_warning!(crate::LOG_DOMAIN, "no wallpaper on the lock: {error}");
                 }
                 Err(_) => {}
             }
+            go();
         });
         if let Some(earlier) = self.wallpaper_load.replace(Some(loading)) {
             earlier.abort();
@@ -323,7 +358,6 @@ impl LockScreen {
         if let Some(loading) = self.wallpaper_load.take() {
             loading.abort();
         }
-        self.wallpaper.take();
         if let Some(clock) = self.clock.take() {
             clock.remove();
         }
@@ -345,7 +379,7 @@ impl LockScreen {
             .can_target(false)
             .css_classes(["lock-wallpaper"])
             .build();
-        if let Some(texture) = self.wallpaper.borrow().as_ref() {
+        if let Some((_, texture)) = self.wallpaper.borrow().as_ref() {
             show_wallpaper(&wallpaper, texture);
         }
         let (top, clock, date) = self.top();

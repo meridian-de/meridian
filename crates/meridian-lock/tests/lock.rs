@@ -819,12 +819,13 @@ fn the_notifications_waiting_are_counted_while_locked() {
 #[test]
 fn the_lock_shows_the_wallpaper_frosted() {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lock-wallpaper.png");
-    let (width, height) = (64, 64);
+    // As large as a wallpaper, which takes a while to load.
+    let (width, height) = (2560, 1440);
     // Green, but for a black band across the middle that the blur spreads.
     let pixels = (0..width * height)
         .flat_map(|index| {
             let row = index / width;
-            if (28..36).contains(&row) {
+            if (640..800).contains(&row) {
                 [0, 0, 0, 255]
             } else {
                 [40, 200, 60, 255]
@@ -851,9 +852,9 @@ fn the_lock_shows_the_wallpaper_frosted() {
     let (_, height) = size(&locking.session);
     let compositor = locking.session.compositor();
     let green = |[r, g, b]: [u8; 3]| g > r.saturating_add(40) && g > b.saturating_add(40);
-    wait_until("the wallpaper on the lock", || {
-        green(compositor.screenshot().pixel(24, height - 24))
-    });
+    // From the first frame, not faded in over the backdrop.
+    let first = compositor.screenshot().pixel(24, height - 24);
+    assert!(green(first), "{first:?} before the wallpaper");
     compositor.settle();
     let shot = compositor.screenshot();
     // Dimmed below the desktop's.
