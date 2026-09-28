@@ -427,7 +427,11 @@ pub struct ClientState {
 
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
-    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+    fn disconnected(&self, _client_id: ClientId, reason: DisconnectReason) {
+        if let DisconnectReason::ProtocolError(error) = reason {
+            tracing::warn!("client dropped: {error}");
+        }
+    }
 }
 
 impl State {
