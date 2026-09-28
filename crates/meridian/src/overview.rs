@@ -40,6 +40,7 @@ const ROW_GAP: f64 = 56.0;
 const MOST_SCALE: f64 = 0.95;
 const SHORT_BOOST: f64 = 0.5;
 const SPACE_WEIGHT: f64 = 0.1;
+const LEVEL: f64 = 64.0;
 const LIFT: f64 = 1.04;
 /// How far the highlight reaches out around the selected window.
 pub const HIGHLIGHT: f64 = 5.0;
@@ -1020,7 +1021,7 @@ fn lay_out(
         area: area.to_f64(),
     };
     let mut sorted = windows.to_vec();
-    sorted.sort_by(|a, b| center(a.1).y.total_cmp(&center(b.1).y));
+    order_along(&mut sorted, |middle| middle.y);
     let (rows, scale, _) = (1..=sorted.len())
         .map(|wanted| {
             let rows = sizing.split(&sorted, wanted);
@@ -1036,7 +1037,7 @@ fn lay_out(
     let mut top = area.loc.y + (area.size.h - sizing.height(&rows, scale)) / 2.0;
     let mut placed = Vec::new();
     for (index, mut row) in rows.into_iter().enumerate() {
-        row.sort_by(|a, b| center(a.1).x.total_cmp(&center(b.1).x));
+        order_along(&mut row, |middle| middle.x);
         let tallest = sizing.row_height(&row, scale);
         let mut left = area.loc.x + (area.size.w - sizing.row_width(&row, scale)) / 2.0;
         for (id, frame) in row {
@@ -1055,6 +1056,24 @@ fn lay_out(
         top += tallest + ROW_GAP;
     }
     placed
+}
+
+fn order_along(
+    windows: &mut [(WindowId, Rectangle<i32, Logical>)],
+    along: impl Fn(Point<f64, Logical>) -> f64,
+) {
+    let at = |window: &(WindowId, Rectangle<i32, Logical>)| along(center(window.1));
+    windows.sort_by(|a, b| at(a).total_cmp(&at(b)));
+    let mut start = 0;
+    while start < windows.len() {
+        let first = at(&windows[start]);
+        let end = windows[start..]
+            .iter()
+            .position(|window| at(window) - first > LEVEL)
+            .map_or(windows.len(), |run| start + run);
+        windows[start..end].sort_by_key(|&(id, _)| id);
+        start = end;
+    }
 }
 
 pub(crate) fn draw_title(title: &str, font: &str) -> Title {
@@ -1202,6 +1221,30 @@ mod tests {
         for pair in many.windows(2) {
             assert!(!pair[0].overlaps(pair[1]), "{pair:?}");
         }
+    }
+
+    #[test]
+    fn windows_at_one_place_go_in_the_order_they_opened_in() {
+        let order = |stacked: [u32; 3], offset: i32| {
+            let windows: Vec<_> = stacked
+                .iter()
+                .enumerate()
+                .map(|(index, &id)| {
+                    let step = offset * i32::try_from(index).unwrap();
+                    (WindowId(id), frame(step, step, 800, 600))
+                })
+                .collect();
+            let mut placed = lay_out(&windows, frame(0, 0, 1600, 900));
+            placed.sort_by_key(|(_, at, row)| (*row, at.loc.x));
+            placed
+                .into_iter()
+                .map(|(id, _, _)| id.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order([3, 1, 2], 0), [1, 2, 3]);
+        assert_eq!(order([2, 3, 1], 0), [1, 2, 3]);
+        // Cascaded, a little apart.
+        assert_eq!(order([3, 1, 2], 24), [1, 2, 3]);
     }
 
     #[test]
