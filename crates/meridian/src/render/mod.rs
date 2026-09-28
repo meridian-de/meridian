@@ -31,7 +31,10 @@ use smithay::{
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{
-        compositor::{TraversalAction, with_states, with_surface_tree_downward},
+        compositor::{
+            RectangleKind, SurfaceAttributes, TraversalAction, with_states,
+            with_surface_tree_downward,
+        },
         shell::wlr_layer::Layer,
     },
 };
@@ -375,6 +378,58 @@ impl Framing {
 
     fn radius(&self) -> f64 {
         f64::from(CORNER_RADIUS) * self.decor * self.pose.round
+    }
+}
+
+const MOST_CLIENT_RADIUS: i32 = 32;
+
+fn square_corners(surface: &WlSurface, geometry: Rectangle<i32, Logical>) -> Radii {
+    let opaque = with_states(surface, |states| {
+        states
+            .cached_state
+            .get::<SurfaceAttributes>()
+            .current()
+            .opaque_region
+            .clone()
+    });
+    let Some(opaque) = opaque else {
+        return Radii::default();
+    };
+    let covers = |x: i32, y: i32| {
+        opaque.rects.iter().fold(false, |covered, &(kind, rect)| {
+            if rect.contains((x, y)) {
+                matches!(kind, RectangleKind::Add)
+            } else {
+                covered
+            }
+        })
+    };
+    let (left, top) = (geometry.loc.x, geometry.loc.y);
+    let (right, bottom) = (left + geometry.size.w - 1, top + geometry.size.h - 1);
+    // Along the top or bottom edge, from the corner in to where it is opaque.
+    let clear = |x: i32, y: i32, step: i32| {
+        (0..=MOST_CLIENT_RADIUS)
+            .find(|&n| covers(x + n * step, y))
+            .unwrap_or(MOST_CLIENT_RADIUS + 1)
+    };
+    let [top_left, top_right, bottom_right, bottom_left] = [
+        clear(left, top, 1),
+        clear(right, top, -1),
+        clear(right, bottom, -1),
+        clear(left, bottom, 1),
+    ];
+    let own = [top_left, top_right, bottom_right, bottom_left]
+        .into_iter()
+        .filter(|&clear| clear <= MOST_CLIENT_RADIUS)
+        .max()
+        .filter(|&radius| radius > 0)
+        .map_or(f64::from(CORNER_RADIUS), f64::from);
+    let cut = |clear: i32| if clear == 0 { own } else { 0.0 };
+    Radii {
+        top_left: cut(top_left),
+        top_right: cut(top_right),
+        bottom_right: cut(bottom_right),
+        bottom_left: cut(bottom_left),
     }
 }
 
@@ -941,12 +996,17 @@ impl Painter<'_> {
 
         let shape = place.physical_rect(framing.content);
         // A client drawing around its window, its shadow, rounds its own
-        // corners: cutting them would cut its shadow there. Around a frame
-        // of Meridian's, that is not shown anyway.
+        // corners: cutting them would cut its shadow there. Only those it
+        // leaves square are cut. Around a frame of Meridian's, that is not
+        // shown anyway.
         let radii = if window.decorated && framing.titlebar > 0.0 {
             Radii::bottom(framing.radius())
         } else if !window.decorated && framing.surface_offset != Point::default() {
-            Radii::default()
+            let geometry = Rectangle::new(
+                Point::default() - framing.surface_offset,
+                framing.real_content.size,
+            );
+            square_corners(window.wl_surface(), geometry).scaled(framing.decor * framing.pose.round)
         } else {
             Radii::all(framing.radius())
         }

@@ -176,6 +176,26 @@ fn a_client_rounding_its_own_corners_keeps_its_shadow_in_them() {
 }
 
 #[test]
+fn a_client_leaving_its_corners_square_under_its_shadow_has_them_rounded() {
+    const SHADOW: u32 = 0x20_20_20;
+    let session = Session::start();
+    let (_client, window) = session.open_window(
+        Solid::new("square", 0xFF0000)
+            .decorations(Decorations::Client)
+            .size(300, 200)
+            .margin(24)
+            .shadow(SHADOW),
+    );
+    let image = session.screenshot();
+    let (x, y) = (window.x, window.y);
+    for corner in [(x, y), (x + 299, y), (x, y + 199), (x + 299, y + 199)] {
+        assert_color(&image, corner, BACKGROUND);
+    }
+    assert_color(&image, (x + 150, y), RED);
+    assert_color(&image, (x - 2, y + 100), [0x20, 0x20, 0x20]);
+}
+
+#[test]
 fn a_client_side_frame_is_drawn_where_it_is_reported() {
     let session = Session::start();
     // Clear margins around the content, as toolkits leave for shadows.
