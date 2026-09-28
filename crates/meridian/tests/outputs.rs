@@ -8,6 +8,7 @@ use meridian::{
 };
 use smithay::utils::Size;
 use wayland_client::protocol::wl_output::Transform;
+use wayland_protocols::wp::content_type::v1::client::wp_content_type_v1::Type;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
 use support::{
@@ -591,6 +592,15 @@ fn windows_that_do_not_ask_wait_for_the_display() {
     session.fullscreen(video.id, Switch::On);
     session.settle();
     assert!(!tearing(&session));
+}
+
+#[test]
+fn a_window_tells_what_it_shows() {
+    let session = Session::start();
+    let (_client, game) = session.open_window(Solid::new("game", 0x00FF00).content(Type::Game));
+    let (_client, plain) = session.open_window(Solid::new("plain", 0x0000FF));
+    assert_eq!(session.window(game.id).content, "game");
+    assert_eq!(session.window(plain.id).content, "none");
 }
 
 #[test]

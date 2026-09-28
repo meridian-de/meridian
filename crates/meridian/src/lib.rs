@@ -7,6 +7,7 @@ mod capture;
 mod color;
 mod color_pick;
 pub mod config;
+mod content_type;
 pub mod control;
 mod cursor;
 mod dialogs;

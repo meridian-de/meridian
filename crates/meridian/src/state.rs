@@ -41,6 +41,7 @@ use smithay::{
         background_effect::BackgroundEffectState,
         commit_timing::CommitTimingManagerState,
         compositor::{CompositorClientState, CompositorState, SurfaceData},
+        content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         fifo::FifoManagerState,
         input_method::InputMethodManagerState,
@@ -479,6 +480,7 @@ impl State {
         XdgSystemBellState::new::<Self>(&dh);
         BackgroundEffectState::new::<Self>(&dh);
         CommitTimingManagerState::new::<Self>(&dh);
+        ContentTypeState::new::<Self>(&dh);
         InputMethodManagerState::new::<Self, _>(&dh, unsandboxed);
         let backend = match config.backend {
             BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),

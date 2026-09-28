@@ -16,6 +16,7 @@ use smithay::{
 
 use crate::{
     backend::{Capture, CaptureInto},
+    content_type::{self, content_of},
     control::{
         Event, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, Place, PointerAction, Rect, Reply,
         Request, Response, Sandbox, Shot, Switch, WindowChange, WindowInfo,
@@ -277,6 +278,7 @@ impl State {
             minimized: window.minimized,
             maximized: window.maximized(),
             fullscreen: window.fullscreen(),
+            content: content_type::name(content_of(window.wl_surface())).to_owned(),
             above: window.above,
             sticky: window.sticky,
             modal: window.modal(),

@@ -28,6 +28,9 @@ use wayland_protocols::wp::color_management::v1::client::{
     wp_color_management_surface_v1, wp_color_manager_v1, wp_image_description_creator_params_v1,
     wp_image_description_v1,
 };
+use wayland_protocols::wp::content_type::v1::client::{
+    wp_content_type_manager_v1, wp_content_type_v1,
+};
 use wayland_protocols::wp::cursor_shape::v1::client::{
     wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
 };
@@ -140,6 +143,8 @@ pub struct Solid {
     pub layered: Option<Layered>,
     /// Asks to be shown as soon as it is drawn.
     pub tearing: bool,
+    /// What it says it shows.
+    pub content: Option<wp_content_type_v1::Type>,
     /// An icon from the theme, set over xdg-toplevel-icon.
     pub icon_name: Option<String>,
     /// A 16 by 16 icon of this color, 0xRRGGBB.
@@ -258,6 +263,7 @@ impl Solid {
             holding: None,
             layered: None,
             tearing: false,
+            content: None,
             icon_name: None,
             icon_color: None,
             tint: None,
@@ -349,6 +355,11 @@ impl Solid {
 
     pub fn tearing(mut self) -> Self {
         self.tearing = true;
+        self
+    }
+
+    pub fn content(mut self, content: wp_content_type_v1::Type) -> Self {
+        self.content = Some(content);
         self
     }
 
@@ -520,6 +531,7 @@ struct Client {
     decorations: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
     layers: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     tearing: Option<wp_tearing_control_manager_v1::WpTearingControlManagerV1>,
+    content_types: Option<wp_content_type_manager_v1::WpContentTypeManagerV1>,
     dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     inhibitors:
         Option<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1>,
@@ -567,6 +579,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         decorations: globals.bind(&handle, 1..=1, ()).ok(),
         layers: globals.bind(&handle, 1..=4, ()).ok(),
         tearing: globals.bind(&handle, 1..=1, ()).ok(),
+        content_types: globals.bind(&handle, 1..=1, ()).ok(),
         dialogs: globals.bind(&handle, 1..=1, ()).ok(),
         inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         idle_inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
@@ -712,30 +725,8 @@ impl Client {
             decoration.set_mode(mode);
             Some(decoration)
         });
-        if let (Some(space), Some(colors)) = (self.options.color_space, &self.colors)
-            && !child
-        {
-            use wp_color_manager_v1::{Primaries, RenderIntent, TransferFunction};
-            let (tf, primaries) = match space {
-                ColorSpace::Pq => (TransferFunction::St2084Pq, Primaries::Bt2020),
-                ColorSpace::Linear => (TransferFunction::ExtLinear, Primaries::Srgb),
-                ColorSpace::Gamma22 => (TransferFunction::Gamma22, Primaries::Srgb),
-            };
-            let params = colors.create_parametric_creator(handle, ());
-            params.set_tf_named(tf);
-            params.set_primaries_named(primaries);
-            let description = params.create(handle, ());
-            colors
-                .get_surface(&surface, handle, ())
-                .set_image_description(&description, RenderIntent::Perceptual);
-            description.destroy();
-        }
-        if self.options.tearing
-            && !child
-            && let Some(manager) = &self.tearing
-        {
-            let control = manager.get_tearing_control(&surface, handle, ());
-            control.set_presentation_hint(wp_tearing_control_v1::PresentationHint::Async);
+        if !child {
+            self.describe(&surface, handle);
         }
         if self.options.inhibit_shortcuts
             && !child
@@ -781,6 +772,38 @@ impl Client {
             drawn: false,
             closed: false,
         });
+    }
+
+    fn describe(&self, surface: &wl_surface::WlSurface, handle: &QueueHandle<Self>) {
+        if let (Some(space), Some(colors)) = (self.options.color_space, &self.colors) {
+            use wp_color_manager_v1::{Primaries, RenderIntent, TransferFunction};
+            let (tf, primaries) = match space {
+                ColorSpace::Pq => (TransferFunction::St2084Pq, Primaries::Bt2020),
+                ColorSpace::Linear => (TransferFunction::ExtLinear, Primaries::Srgb),
+                ColorSpace::Gamma22 => (TransferFunction::Gamma22, Primaries::Srgb),
+            };
+            let params = colors.create_parametric_creator(handle, ());
+            params.set_tf_named(tf);
+            params.set_primaries_named(primaries);
+            let description = params.create(handle, ());
+            colors
+                .get_surface(surface, handle, ())
+                .set_image_description(&description, RenderIntent::Perceptual);
+            description.destroy();
+        }
+        if self.options.tearing
+            && let Some(manager) = &self.tearing
+        {
+            let control = manager.get_tearing_control(surface, handle, ());
+            control.set_presentation_hint(wp_tearing_control_v1::PresentationHint::Async);
+        }
+        if let Some(content) = self.options.content {
+            self.content_types
+                .as_ref()
+                .expect("wp_content_type_manager_v1")
+                .get_surface_content_type(surface, handle, ())
+                .set_content_type(content);
+        }
     }
 
     fn open_layer(&mut self, handle: &QueueHandle<Self>, layered: Layered) {
@@ -1759,6 +1782,8 @@ ignore_events!(
     wp_image_description_v1::WpImageDescriptionV1,
     wp_tearing_control_manager_v1::WpTearingControlManagerV1,
     wp_tearing_control_v1::WpTearingControlV1,
+    wp_content_type_manager_v1::WpContentTypeManagerV1,
+    wp_content_type_v1::WpContentTypeV1,
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
     xdg_positioner::XdgPositioner,
     wl_compositor::WlCompositor,

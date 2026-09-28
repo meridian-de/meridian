@@ -275,6 +275,9 @@ pub struct WindowInfo {
     pub minimized: bool,
     pub maximized: bool,
     pub fullscreen: bool,
+    /// What it says it shows: none, photo, video or game.
+    #[serde(default)]
+    pub content: String,
     pub above: bool,
     pub sticky: bool,
     pub modal: bool,

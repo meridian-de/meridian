@@ -16,6 +16,7 @@ use std::{
 
 use rustix::io::{FdFlags, fcntl_setfd};
 use support::{RED, Session, Solid, assert_color, close_to, wait_until};
+use wayland_protocols::wp::content_type::v1::client::wp_content_type_v1::Type;
 
 const TITLEBAR: i32 = 40;
 
@@ -230,4 +231,37 @@ fn a_window_closed_takes_its_output_and_leaves_the_rest() {
     wait_until(|| names() == ["WL-1"], "WL-2 went away");
     nested.ask(&["quit"]);
     assert!(nested.ended_well());
+}
+
+#[test]
+fn a_fullscreen_window_of_still_pictures_keeps_the_refresh_rate_steady() {
+    let host = Session::start();
+    let nested = Nested::start(&host, "500x400");
+    host.wait_window("meridian");
+    let following = || nested.ask(&["outputs"])["outputs"][0]["adaptive_sync"] == true;
+    let mut clients = Vec::new();
+    for (app_id, content, follows) in [("pictures", Type::Photo, false), ("game", Type::Game, true)]
+    {
+        clients.push(
+            Solid::new(app_id, 0x0000FF)
+                .content(content)
+                .run(nested.connect()),
+        );
+        let id = nested.ask(&["wait", "window", app_id])["window"]["id"].to_string();
+        nested.ask(&["fullscreen", &id, "on"]);
+        wait_until(
+            || {
+                nested.ask(&["windows"])["windows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|window| window["app_id"] == app_id && window["fullscreen"] == true)
+            },
+            &format!("{app_id} fullscreen"),
+        );
+        nested.ask(&["wait", "idle"]);
+        assert_eq!(following(), follows, "{app_id} fullscreen");
+        nested.ask(&["fullscreen", &id, "off"]);
+        wait_until(|| !following(), &format!("{app_id} back in its frame"));
+    }
 }

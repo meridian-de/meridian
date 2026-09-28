@@ -116,6 +116,7 @@ fn windows_text(windows: &[WindowInfo]) -> String {
                     (window.above, "on top"),
                     (window.sticky, "on every workspace"),
                     (window.modal, "modal"),
+                    (window.content != "none", window.content.as_str()),
                 ]
                 .into_iter()
                 .filter_map(|(on, name)| on.then_some(name))

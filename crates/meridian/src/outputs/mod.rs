@@ -11,6 +11,7 @@ use smithay::{
     output::{Mode, Output, Scale},
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
+        wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type,
         wayland_server::{backend::GlobalId, protocol::wl_output},
     },
     utils::{Logical, Physical, Point, Rectangle, Size, Transform},
@@ -19,6 +20,7 @@ use tracing::info;
 
 use crate::{
     backend::Backend,
+    content_type::content_of,
     settings::displays::{Identity, Kept, kept_in, layout_for},
     shell::output_area,
     state::State,
@@ -250,7 +252,9 @@ impl State {
     /// Lets the refresh rate of each display that is to have it follow
     /// what is drawn: all the time, or, as the settings have it by default,
     /// while a window fills the display, so the desktop itself refreshes at
-    /// a steady rate.
+    /// a steady rate. A window that says it shows still pictures is left
+    /// at the steady rate too: drawn seldom, some panels flicker as their
+    /// refresh rate drops.
     pub(crate) fn follow_refresh_rates(&mut self) {
         let always = self.shell.desktop.variable_refresh_rate_always;
         for index in 0..self.heads.len() {
@@ -260,7 +264,9 @@ impl State {
                 && self.enabled(&output)
                 && (always
                     || self.shell.windows.iter().any(|window| {
-                        window.fullscreen() && window.filling.as_ref() == Some(&output)
+                        window.fullscreen()
+                            && window.filling.as_ref() == Some(&output)
+                            && content_of(window.wl_surface()) != Type::Photo
                     }));
             if on != self.heads[index].refresh_following
                 && self.backend.use_variable_refresh_rate(&output, on)
