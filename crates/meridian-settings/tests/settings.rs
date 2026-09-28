@@ -353,6 +353,26 @@ mod appearance {
     }
 
     #[test]
+    fn the_night_gets_a_picture_of_its_own() {
+        const NIGHT: (i32, i32) = (847, 495);
+        let wallpapers = std::cell::OnceCell::new();
+        let settings = Settings::prepared(builder(), |session| {
+            let _ = wallpapers.set(install_wallpapers(session));
+        })
+        .tall(TALL_HEIGHT);
+        let (day, _, plain) = wallpapers.get().unwrap();
+        wait_until("the tile to show the pair", || {
+            close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
+        });
+        settings.click(TILE_X[0], TILES_Y);
+        settings.wait_value(BACKGROUND, "picture-uri", &quoted(day));
+        settings.click(NIGHT.0, NIGHT.1);
+        settings.click(TILE_X[1], TILES_Y);
+        settings.wait_value(BACKGROUND, "picture-uri-dark", &quoted(plain));
+        assert_eq!(settings.get(BACKGROUND, "picture-uri"), quoted(day));
+    }
+
+    #[test]
     fn a_wallpaper_set_elsewhere_has_a_tile_while_it_is_set() {
         let wallpapers = std::cell::OnceCell::new();
         let settings = Settings::prepared(builder(), |session| {

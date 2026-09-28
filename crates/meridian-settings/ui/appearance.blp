@@ -317,6 +317,29 @@ ScrolledWindow page {
           Adw.PreferencesGroup background_group {
             title: "Background";
 
+            header-suffix: Adw.ToggleGroup wallpaper_time {
+              valign: center;
+              active-name: "both";
+
+              Adw.Toggle {
+                name: "both";
+                label: "Both";
+                tooltip: "A picture chosen is shown day and night";
+              }
+
+              Adw.Toggle {
+                name: "day";
+                label: "Day";
+                tooltip: "A picture chosen is shown in the light style";
+              }
+
+              Adw.Toggle {
+                name: "night";
+                label: "Night";
+                tooltip: "A picture chosen is shown in the dark style";
+              }
+            };
+
             FlowBox wallpapers {
               homogeneous: true;
               selection-mode: none;

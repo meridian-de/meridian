@@ -304,6 +304,7 @@ struct Background {
     grid: gtk::FlowBox,
     add: gtk::FlowBoxChild,
     position: adw::ComboRow,
+    time: adw::ToggleGroup,
     light_preview: Thumb,
     dark_preview: Thumb,
     tiles: RefCell<Vec<Tile>>,
@@ -329,6 +330,7 @@ impl Background {
             grid,
             add,
             position: object(builder, "picture_position"),
+            time: object(builder, "wallpaper_time"),
             light_preview: object(builder, "light_preview"),
             dark_preview: object(builder, "dark_preview"),
             tiles: RefCell::default(),
@@ -355,8 +357,12 @@ impl Background {
                 .find(|tile| tile.child == *child)
                 .map(|tile| tile.wallpaper.clone());
             if let Some(wallpaper) = chosen {
-                background.set_picture(&wallpaper.light, &wallpaper.dark);
+                background.set_wallpaper(&wallpaper);
             }
+        });
+        let this = Rc::downgrade(&background);
+        background.time.connect_active_name_notify(move |_| {
+            this.upgrade().inspect(Background::show_chosen);
         });
         let this = Rc::downgrade(&background);
         background.settings.connect_changed(None, move |_, key| {
@@ -418,6 +424,15 @@ impl Background {
                 )
             })
             .build();
+    }
+
+    fn set_wallpaper(&self, wallpaper: &Wallpaper) {
+        let (light, dark) = self.set();
+        match self.time.active_name().as_deref() {
+            Some("day") => self.set_picture(&wallpaper.light, &dark),
+            Some("night") => self.set_picture(&light, &wallpaper.dark),
+            _ => self.set_picture(&wallpaper.light, &wallpaper.dark),
+        }
     }
 
     fn set(&self) -> (String, String) {
@@ -519,8 +534,15 @@ impl Background {
             .into_iter()
             .filter(|uri| !uri.is_empty())
             .collect();
+        let set = self.set();
+        let time = self.time.active_name();
         for tile in self.tiles.borrow().iter() {
-            if self.is_set(&tile.wallpaper) {
+            let chosen = match time.as_deref() {
+                Some("day") => tile.wallpaper.light == set.0,
+                Some("night") => tile.wallpaper.dark == set.1,
+                _ => self.is_set(&tile.wallpaper),
+            };
+            if chosen {
                 tile.child.add_css_class("chosen");
             } else {
                 tile.child.remove_css_class("chosen");
