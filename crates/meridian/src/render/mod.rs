@@ -197,7 +197,7 @@ pub fn output_elements(
     let selected = overview.and_then(|overview| {
         let id = overview.selected()?;
         let window = windows.iter().find(|window| window.id == id)?;
-        let pose = overview.slid_pose(window, workspaces, output, now)?;
+        let pose = overview.pose(id, now, window.pose(now))?;
         Some((id, pose, f64::from(window.frame().size.w)))
     });
     if let (Some(overview), Some((_, pose, _))) = (overview, selected) {
@@ -227,11 +227,13 @@ pub fn output_elements(
     let mut order: Vec<_> = windows.iter_mut().zip(blocked).rev().collect();
     order.sort_by_key(|(window, _)| (!above(window.id), !lifted(window.id), !window.minimized));
     for (window, blocked) in order {
-        let spread = overview.and_then(|open| open.slid_pose(window, workspaces, output, now));
+        let spread = overview.and_then(|open| open.pose(window.id, now, window.pose(now)));
         let offset = workspaces.window_offset(window, output, now);
         if let (Some(pose), Some(overview)) = (spread, overview) {
             let selected = selected.filter(|_| lifted(window.id));
-            painter.spread_window(window, pose, blocked, overview, selected);
+            if pose.frame.overlaps(output_area(output).to_f64()) {
+                painter.spread_window(window, pose, blocked, overview, selected);
+            }
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {
             let opacity = workspaces.window_opacity(window, now);
             painter.window_on_workspace(window, blocked, output, offset, opacity);
@@ -244,7 +246,7 @@ pub fn output_elements(
     if let Some(overview) = overview {
         let ringed = [
             workspaces.row(&output.name()).map(Row::active),
-            overview.drop_target(shell.pointer),
+            overview.drop_target(shell.pointer, now),
         ];
         painter.overview_backdrop(output, overview, shell, bounds, &ringed);
     }
@@ -855,6 +857,7 @@ impl Painter<'_> {
         let picture =
             (shell.picture.as_ref()).filter(|_| look.wallpaper.picture_uri(look.dark).is_some());
         let glass = shell.desktop.glass.then_some(&self.assets.glass);
+        let cards = overview.cards(output, self.now);
         let backing = wallpaper::backing(
             self.renderer,
             &self.assets.wallpaper,
@@ -863,34 +866,35 @@ impl Painter<'_> {
             &look.wallpaper,
             picture,
             bounds,
+            cards.iter().map(|card| card.index + 1).max().unwrap_or(0),
         )
         .unwrap_or_else(|error| {
             tracing::warn!("cannot draw the wallpaper: {error}");
             None
         });
-        if let Some(backing) = &backing
-            && let Some((frame, radius, alpha)) = overview.card_shown(output, self.now)
-        {
-            let inner = TextureRenderElement::from_static_texture(
-                backing.card.clone(),
-                self.renderer.context_id(),
-                self.place.physical(frame.loc),
-                backing.texture.clone(),
-                1,
-                Transform::Normal,
-                Some(alpha),
-                Some(whole(&backing.texture)),
-                Some(frame.size.to_i32_round()),
-                None,
-                Kind::Unspecified,
-            );
-            self.elements.push(OutputElement::Card(RoundedTexture::new(
-                inner,
-                backing.texture.clone(),
-                &self.assets.shaders,
-                self.place.physical_rect(frame),
-                Radii::all(radius).scaled(self.place.scale.x),
-            )));
+        if let Some(backing) = &backing {
+            for card in cards {
+                let inner = TextureRenderElement::from_static_texture(
+                    backing.cards[card.index].clone(),
+                    self.renderer.context_id(),
+                    self.place.physical(card.frame.loc),
+                    backing.texture.clone(),
+                    1,
+                    Transform::Normal,
+                    Some(card.alpha),
+                    Some(whole(&backing.texture)),
+                    Some(card.frame.size.to_i32_round()),
+                    None,
+                    Kind::Unspecified,
+                );
+                self.elements.push(OutputElement::Card(RoundedTexture::new(
+                    inner,
+                    backing.texture.clone(),
+                    &self.assets.shaders,
+                    self.place.physical_rect(card.frame),
+                    Radii::all(card.radius).scaled(self.place.scale.x),
+                )));
+            }
         }
         let size = output_area(output).size;
         let frosted = backing.and_then(|backing| backing.frosted);
@@ -940,22 +944,28 @@ impl Painter<'_> {
             .iter()
             .filter(|thumbnail| &thumbnail.output == output && thumbnail.texture.is_some())
         {
+            let radius = overview.picture_radius(thumbnail);
             if let Some(texture) = &thumbnail.texture {
-                self.elements.push(OutputElement::Texture(
-                    TextureRenderElement::from_static_texture(
-                        thumbnail.element.clone(),
-                        self.renderer.context_id(),
-                        self.place.physical(thumbnail.frame.loc),
-                        texture.clone(),
-                        1,
-                        Transform::Normal,
-                        Some(shown),
-                        Some(whole(texture)),
-                        Some(thumbnail.frame.size.to_i32_round()),
-                        None,
-                        Kind::Unspecified,
-                    ),
-                ));
+                let inner = TextureRenderElement::from_static_texture(
+                    thumbnail.element.clone(),
+                    self.renderer.context_id(),
+                    self.place.physical(thumbnail.frame.loc),
+                    texture.clone(),
+                    1,
+                    Transform::Normal,
+                    Some(shown),
+                    Some(whole(texture)),
+                    Some(thumbnail.frame.size.to_i32_round()),
+                    None,
+                    Kind::Unspecified,
+                );
+                self.elements.push(OutputElement::Card(RoundedTexture::new(
+                    inner,
+                    texture.clone(),
+                    &self.assets.shaders,
+                    self.place.physical_rect(thumbnail.frame),
+                    Radii::all(radius).scaled(self.place.scale.x),
+                )));
             }
             let Some(ring) = ringed
                 .iter()
@@ -977,7 +987,7 @@ impl Painter<'_> {
                     thumbnail.frame.size + reach.to_size().upscale(2.0),
                 ),
                 color,
-                Radii::all(overview::WORKSPACE_RING),
+                Radii::all(radius + overview::WORKSPACE_RING),
                 shown,
             )));
         }

@@ -5,11 +5,12 @@
 //! changes.
 
 mod layout;
+mod row;
 mod title;
 
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use glib::prelude::*;
@@ -24,10 +25,12 @@ use smithay::{
 };
 
 use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, placed_pose, strip};
+pub use self::row::CardShown;
+use self::row::View;
 pub(crate) use self::title::draw_title;
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
 use crate::{
-    animation::{Kind, Motion, Pose, Ramp, Slide},
+    animation::{Kind, Motion, Pose, Ramp},
     layers::usable_area,
     shell::output_area,
     state::{Shell, State},
@@ -52,6 +55,9 @@ pub const CLOSE_SIZE: f64 = 28.0;
 pub const CLOSE_COLOR: [f32; 4] = [0.08, 0.08, 0.08, 0.85];
 /// Pointer distance threshold that starts a window drag instead of a click.
 const LEAST_DRAG: f64 = 8.0;
+/// How long a window is held over a card at the side before the row slides
+/// over to it.
+const CARRY_WAIT: Duration = Duration::from_millis(600);
 const SHRINK_REACH: f64 = 240.0;
 
 #[derive(Debug)]
@@ -69,20 +75,22 @@ pub struct Overview {
     closer: Option<WindowId>,
     pub close_button: Id,
     pub close_icon: Id,
-    cards: Vec<Card>,
+    views: Vec<View>,
     /// Every workspace on every output, along the top of those that have
     /// more than one.
     pub strip: Vec<WorkspaceThumbnail>,
     flights: Vec<Flight>,
-    leaving: Vec<(WindowId, Pose)>,
+    waiting: Option<(WorkspaceId, Instant)>,
+    riding: Option<Riding>,
     reduced: bool,
     laid: bool,
 }
 
 #[derive(Debug)]
-struct Card {
+struct Riding {
     output: Output,
-    frame: Rectangle<f64, Logical>,
+    offset: f64,
+    moved: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -131,8 +139,10 @@ impl WorkspaceThumbnail {
 struct Place {
     id: WindowId,
     frame: Rectangle<i32, Logical>,
-    output: std::ops::Range<usize>,
+    group: std::ops::Range<usize>,
     row: usize,
+    workspace: WorkspaceId,
+    view: usize,
     motion: Motion,
 }
 
@@ -140,15 +150,11 @@ impl Overview {
     /// Where a window is drawn at `now`, if it is laid out; `here` is how it
     /// is at rest.
     pub fn pose(&self, id: WindowId, now: Instant, here: Pose) -> Option<Pose> {
-        let pose = self
-            .flight_pose(id, now, here)
-            .or_else(|| {
-                self.places
-                    .iter()
-                    .find(|place| place.id == id)
-                    .map(|place| self.zoomed(place.motion.pose(now, here), here, now))
-            })
-            .or_else(|| self.leaving_pose(id))?;
+        let carried = self.dragged() == Some(id);
+        let pose = self.flight_pose(id, now, here).or_else(|| {
+            let place = self.places.iter().find(|place| place.id == id)?;
+            Some(self.place_pose(place, now, here, carried))
+        })?;
         Some(match self.pressed {
             Some(Press {
                 window: Some(dragged),
@@ -160,52 +166,69 @@ impl Overview {
         })
     }
 
+    fn place_pose(&self, place: &Place, now: Instant, here: Pose, carried: bool) -> Pose {
+        let progress = self.progress(now);
+        let view = &self.views[place.view];
+        let shown = carried || place.workspace == view.active;
+        let across = if carried {
+            0.0
+        } else {
+            view.shift(place.workspace, progress, self.reduced, now)
+        };
+        let mut placed = place.motion.pose(now, here);
+        placed.frame.loc.x += across;
+        if self.reduced {
+            Pose {
+                alpha: placed.alpha * progress as f32,
+                ..placed
+            }
+        } else if shown {
+            here.toward(placed, progress, progress)
+        } else {
+            placed
+        }
+    }
+
     /// How far the overview is open at `now`, from 0 as the desktop is to 1
     /// with the windows spread.
     pub fn progress(&self, now: Instant) -> f64 {
         self.shown.value(now)
     }
 
-    fn zoomed(&self, placed: Pose, here: Pose, now: Instant) -> Pose {
-        let progress = self.progress(now);
-        if self.reduced {
-            Pose {
-                alpha: placed.alpha * progress as f32,
-                ..placed
-            }
-        } else {
-            here.toward(placed, progress, progress)
-        }
+    /// The cards of `output`'s row as they are drawn at `now`: the one in the
+    /// middle grows out of the output as the overview opens, or only fades
+    /// in, and the ones at its sides slide in.
+    pub fn cards(&self, output: &Output, now: Instant) -> Vec<CardShown> {
+        self.views
+            .iter()
+            .find(|view| view.output == *output)
+            .map(|view| view.cards(self.progress(now), self.reduced, now))
+            .unwrap_or_default()
     }
 
-    /// The card of the workspace shown on `output` as it is drawn at `now`:
-    /// where it is, how round its corners are and how opaque it is. It
-    /// grows out of the output as the overview opens, or only fades in.
-    pub fn card_shown(
-        &self,
-        output: &Output,
-        now: Instant,
-    ) -> Option<(Rectangle<f64, Logical>, f64, f32)> {
-        let card = self.cards.iter().find(|card| card.output == *output)?;
+    /// How round a picture in the strip is: as round as the card it stands
+    /// for, at its size.
+    pub fn picture_radius(&self, thumbnail: &WorkspaceThumbnail) -> f64 {
+        self.views
+            .iter()
+            .find(|view| view.output == thumbnail.output)
+            .map_or(0.0, |view| {
+                CARD_RADIUS * thumbnail.frame.size.w / view.frame.size.w.max(1.0)
+            })
+    }
+
+    fn peek_at(&self, point: Point<f64, Logical>, now: Instant) -> Option<WorkspaceId> {
         let progress = self.progress(now);
-        if self.reduced {
-            return Some((card.frame, CARD_RADIUS, progress as f32));
-        }
-        let from = output_area(output).to_f64();
-        let mix = |from: f64, to: f64| from + (to - from) * progress;
-        let frame = Rectangle::new(
-            (
-                mix(from.loc.x, card.frame.loc.x),
-                mix(from.loc.y, card.frame.loc.y),
-            )
-                .into(),
-            (
-                mix(from.size.w, card.frame.size.w),
-                mix(from.size.h, card.frame.size.h),
-            )
-                .into(),
-        );
-        Some((frame, CARD_RADIUS * progress, 1.0))
+        self.views.iter().find_map(|view| {
+            let area = output_area(&view.output).to_f64();
+            if !area.contains(point) {
+                return None;
+            }
+            view.cards(progress, self.reduced, now)
+                .into_iter()
+                .find(|card| card.workspace != view.active && card.frame.contains(point))
+                .map(|card| card.workspace)
+        })
     }
 
     fn near_strip(&self, pose: Pose, here: Pose, pointer: Point<f64, Logical>) -> Pose {
@@ -232,32 +255,6 @@ impl Overview {
             ),
             ..pose
         }
-    }
-
-    /// Where a window spread out is drawn on `output` at `now`, sliding
-    /// along with its workspace; none for one of a workspace that slid out.
-    pub fn slid_pose(
-        &self,
-        window: &Window,
-        workspaces: &Workspaces,
-        output: &Output,
-        now: Instant,
-    ) -> Option<Pose> {
-        let mut pose = self.pose(window.id, now, window.pose(now))?;
-        let offset = workspaces.window_offset(window, output, now);
-        if offset.is_none() && self.leaving_pose(window.id).is_some() {
-            return None;
-        }
-        pose.frame.loc.x += offset.unwrap_or_default();
-        pose.alpha *= workspaces.window_opacity(window, now);
-        Some(pose)
-    }
-
-    fn leaving_pose(&self, id: WindowId) -> Option<Pose> {
-        self.leaving
-            .iter()
-            .find(|(leaving, _)| *leaving == id)
-            .map(|&(_, pose)| pose)
     }
 
     fn flight_pose(&self, id: WindowId, now: Instant, here: Pose) -> Option<Pose> {
@@ -295,16 +292,29 @@ impl Overview {
             .is_some_and(|pose| close_button(pose.frame).contains(point))
     }
 
-    /// The windows laid out and where, without the selected one's lift.
-    pub fn places(&self) -> Vec<(WindowId, Rectangle<i32, Logical>)> {
+    fn is_shown(&self, place: &Place) -> bool {
+        self.views[place.view].active == place.workspace
+    }
+
+    fn shown_places(&self) -> impl Iterator<Item = (usize, &Place)> {
         self.places
             .iter()
-            .map(|place| (place.id, place.frame))
+            .enumerate()
+            .filter(|(_, place)| self.is_shown(place))
+    }
+
+    /// The windows of the workspaces shown laid out and where, without the
+    /// selected one's lift.
+    pub fn places(&self) -> Vec<(WindowId, Rectangle<i32, Logical>)> {
+        self.shown_places()
+            .map(|(_, place)| (place.id, place.frame))
             .collect()
     }
 
     pub fn animating(&self, now: Instant) -> bool {
         !self.shown.done(now)
+            || self.waiting.is_some()
+            || self.views.iter().any(|view| view.moving(now))
             || self.places.iter().any(|place| !place.motion.done(now))
             || self.flights.iter().any(|flight| !flight.motion.done(now))
     }
@@ -315,10 +325,9 @@ impl Overview {
     }
 
     fn place_at(&self, point: Point<f64, Logical>) -> Option<WindowId> {
-        self.places
-            .iter()
-            .find(|place| place.frame.to_f64().contains(point))
-            .map(|place| place.id)
+        self.shown_places()
+            .find(|(_, place)| place.frame.to_f64().contains(point))
+            .map(|(_, place)| place.id)
     }
 
     /// The window a button is dragging.
@@ -328,10 +337,12 @@ impl Overview {
             .and_then(|press| press.window)
     }
 
-    /// The workspace a window dragged would be dropped on.
-    pub fn drop_target(&self, pointer: Point<f64, Logical>) -> Option<WorkspaceId> {
+    /// The workspace a window dragged would be dropped on: one in the
+    /// strip, or one whose card peeks in at the side.
+    pub fn drop_target(&self, pointer: Point<f64, Logical>, now: Instant) -> Option<WorkspaceId> {
         self.dragged()?;
         self.workspace_at(pointer)
+            .or_else(|| self.peek_at(pointer, now))
     }
 
     fn workspace_at(&self, point: Point<f64, Logical>) -> Option<WorkspaceId> {
@@ -374,21 +385,21 @@ impl Overview {
 
     fn step(&self, by: isize) -> Option<WindowId> {
         let Some(current) = self.index_of(self.selected) else {
-            return self.places.first().map(|place| place.id);
+            return self.shown_places().next().map(|(_, place)| place.id);
         };
-        let range = &self.places[current].output;
+        let range = &self.places[current].group;
         let next = current.checked_add_signed(by)?;
         range.contains(&next).then(|| self.places[next].id)
     }
 
     fn step_row(&self, by: isize) -> Option<WindowId> {
         let Some(current) = self.index_of(self.selected) else {
-            return self.places.first().map(|place| place.id);
+            return self.shown_places().next().map(|(_, place)| place.id);
         };
         let place = &self.places[current];
         let row = place.row.checked_add_signed(by)?;
         let across = center(place.frame).x;
-        self.places[place.output.clone()]
+        self.places[place.group.clone()]
             .iter()
             .filter(|other| other.row == row)
             .min_by(|a, b| {
@@ -442,10 +453,11 @@ impl State {
             closer: None,
             close_button: Id::new(),
             close_icon: Id::new(),
-            cards: Vec::new(),
+            views: Vec::new(),
             strip: Vec::new(),
             flights: Vec::new(),
-            leaving: Vec::new(),
+            waiting: None,
+            riding: None,
             reduced: self.shell.desktop.animations.reduced,
             laid: false,
         });
@@ -474,7 +486,8 @@ impl State {
         overview.pressed = None;
         overview.title = None;
         overview.flights.clear();
-        overview.leaving.clear();
+        overview.waiting = None;
+        overview.riding = None;
         overview.shown = overview.shown.toward(0.0, now, speed);
         if let Some(chosen) = chosen {
             self.focus(Some(chosen));
@@ -500,6 +513,40 @@ impl State {
         overview.flights.retain(|flight| flight.id != id);
         overview.closer.take_if(|&mut closer| closer == id);
         let selected = overview.selected.take().filter(|&selected| selected != id);
+        self.lay_out_overview();
+        self.select(selected);
+    }
+
+    pub(crate) fn overview_sync(&mut self) {
+        let Some(overview) = self.shell.overview.as_ref() else {
+            return;
+        };
+        let rows: Vec<_> = self
+            .shell
+            .outputs
+            .iter()
+            .filter_map(|output| {
+                self.shell
+                    .workspaces
+                    .row(&output.name())
+                    .map(|row| (output, row))
+            })
+            .collect();
+        let current = rows.len() == overview.views.len()
+            && rows
+                .iter()
+                .zip(&overview.views)
+                .all(|((output, row), view)| {
+                    view.output == **output && view.ids == row.ids() && view.active == row.active()
+                });
+        if current {
+            return;
+        }
+        let selected = self
+            .shell
+            .overview
+            .as_mut()
+            .and_then(|overview| overview.selected.take());
         self.lay_out_overview();
         self.select(selected);
     }
@@ -534,7 +581,6 @@ impl State {
                     && let Some((_, pictured)) = press.from
                 {
                     let pose = placed_pose(pictured);
-                    overview.leaving.retain(|&(leaving, _)| leaving != id);
                     overview.flights.push(Flight {
                         id,
                         motion: Motion::new(
@@ -555,6 +601,12 @@ impl State {
                     flight.motion.shift(by);
                 } else if let Some(index) = overview.index_of(Some(id)) {
                     overview.places[index].motion.shift(by);
+                }
+                // Held over a card at the side, it waits there to slide over.
+                let now = Instant::now();
+                let over = overview.peek_at(point, now);
+                if over != overview.waiting.map(|(workspace, _)| workspace) {
+                    overview.waiting = over.map(|workspace| (workspace, now));
                 }
                 return;
             }
@@ -613,7 +665,12 @@ impl State {
         let Some(press) = overview.pressed else {
             return;
         };
-        let workspace = overview.workspace_at(point);
+        let workspace = overview
+            .workspace_at(point)
+            .or_else(|| overview.peek_at(point, now));
+        let peeking = overview.workspace_at(point).is_none() && workspace.is_some();
+        overview.waiting = None;
+        overview.riding = None;
         // As it shows while it is held.
         let carried = press.window.and_then(|id| {
             let window = self.shell.windows.iter().find(|window| window.id == id)?;
@@ -629,7 +686,7 @@ impl State {
         match (press.window, press.dragged, workspace) {
             (Some(id), Some(_), _) => {
                 let from = press.from.map(|(from, _)| from);
-                self.drop_on_workspace(id, from, workspace, carried);
+                self.drop_on_workspace(id, from, workspace, carried, peeking);
             }
             (_, _, Some(workspace)) => self.overview_workspace(workspace),
             _ => {
@@ -644,37 +701,7 @@ impl State {
             self.close_overview(None);
             return;
         }
-        let Some(row) = self.shell.workspaces.row_of(workspace) else {
-            return;
-        };
-        let (shown, from, to) = (
-            row.active(),
-            row.active_index(),
-            row.index_of(workspace).unwrap_or_default(),
-        );
-        let now = Instant::now();
-        let animations = self.shell.desktop.animations;
-        let slide = animations
-            .enabled
-            .then(|| Slide::new(now, animations.speed, to > from).calmed(animations.reduced));
-        let leaving: Vec<(WindowId, Pose)> = self
-            .shell
-            .overview
-            .as_ref()
-            .map(|overview| {
-                overview
-                    .places
-                    .iter()
-                    .filter_map(|place| {
-                        let window = self.shell.window(place.id)?;
-                        let rest = window.pose(now);
-                        (!window.sticky && window.workspace == shown)
-                            .then(|| (place.id, place.motion.pose(now, rest)))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.activate_workspace(workspace, slide);
+        self.activate_workspace(workspace, None);
         let output = self
             .shell
             .workspaces
@@ -683,26 +710,9 @@ impl State {
         self.focus(output.and_then(|output| self.front_on(&output)));
         if let Some(overview) = self.shell.overview.as_mut() {
             overview.selected = None;
-            overview.leaving = if slide.is_some() { leaving } else { Vec::new() };
+            overview.waiting = None;
         }
         self.lay_out_overview();
-        // In their places already, to slide in with the workspace.
-        if slide.is_some()
-            && let Some(overview) = self.shell.overview.as_mut()
-        {
-            for place in &mut overview.places {
-                let coming = self
-                    .shell
-                    .windows
-                    .iter()
-                    .any(|window| window.id == place.id && window.workspace == workspace);
-                if coming {
-                    let placed = placed_pose(place.frame.to_f64());
-                    place.motion =
-                        Motion::new(Kind::Spread, placed, Some(placed), now, f64::INFINITY);
-                }
-            }
-        }
         self.select(self.focused());
     }
 
@@ -712,6 +722,7 @@ impl State {
         from: Option<WorkspaceId>,
         workspace: Option<WorkspaceId>,
         carried: Option<Pose>,
+        peeking: bool,
     ) {
         let Some(on) = self.shell.window(id).map(|window| window.workspace) else {
             return;
@@ -724,7 +735,6 @@ impl State {
         // Laid out again, it goes to its place from where it was let go.
         if let Some(carried) = carried {
             overview.flights.retain(|flight| flight.id != id);
-            overview.leaving.retain(|&(leaving, _)| leaving != id);
             overview.flights.push(Flight {
                 id,
                 motion: Motion::new(
@@ -753,7 +763,7 @@ impl State {
         }
         let selected = selected.filter(|&selected| selected != id);
         self.spread_again(selected.or_else(|| self.focused()));
-        if let Some(carried) = carried {
+        if let Some(carried) = carried.filter(|_| !peeking) {
             self.fly_into_picture(id, target, carried);
         }
     }
@@ -780,7 +790,6 @@ impl State {
             .find_map(|thumbnail| thumbnail.picture_of(frame))
             .map_or_else(|| from.iconified(first.frame.to_i32_round()), placed_pose);
         overview.flights.retain(|flight| flight.id != id);
-        overview.leaving.retain(|&(leaving, _)| leaving != id);
         overview.flights.push(Flight {
             id,
             motion: Motion::new(Kind::Spread, from, Some(to), now, speed).calmed(reduced),
@@ -796,8 +805,67 @@ impl State {
         self.select(selected);
     }
 
+    fn start_riding(&mut self, workspace: WorkspaceId, now: Instant) {
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
+        if overview.dragged().is_none() {
+            return;
+        }
+        overview.riding = overview
+            .views
+            .iter()
+            .find(|view| view.index(workspace).is_some())
+            .map(|view| Riding {
+                output: view.output.clone(),
+                offset: view.offset_at(now),
+                moved: 0.0,
+            });
+    }
+
+    /// Takes the pointer along with the row as it slides, so that it stays
+    /// over the same spot of the workspace it waited on, and with it the
+    /// window it holds.
+    fn ride(&mut self, now: Instant) {
+        let pointer = self.shell.pointer;
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
+        let Some(riding) = overview.riding.as_mut() else {
+            return;
+        };
+        let Some(view) = overview
+            .views
+            .iter()
+            .find(|view| view.output == riding.output)
+        else {
+            overview.riding = None;
+            return;
+        };
+        let along = -(view.offset_at(now) - riding.offset) * view.pitch(now);
+        let area = output_area(&riding.output).to_f64();
+        let x =
+            (pointer.x + along - riding.moved).clamp(area.loc.x, area.loc.x + area.size.w - 1.0);
+        riding.moved += x - pointer.x;
+        if view.offset.done(now) {
+            overview.riding = None;
+        }
+        if (x - pointer.x).abs() > f64::EPSILON {
+            self.pointer_moved((x, pointer.y).into(), InputTime::now());
+        }
+    }
+
     pub(crate) fn draw_overview(&mut self) {
         let now = Instant::now();
+        let due = self.shell.overview.as_ref().and_then(|overview| {
+            let (workspace, since) = overview.waiting?;
+            (now.duration_since(since) >= CARRY_WAIT).then_some(workspace)
+        });
+        if let Some(workspace) = due {
+            self.start_riding(workspace, now);
+            self.overview_workspace(workspace);
+        }
+        self.ride(now);
         let Some(mut overview) = self.shell.overview.take_if(|overview| overview.active) else {
             return;
         };
@@ -902,76 +970,142 @@ impl State {
         }
     }
 
+    fn card_of(&self, output: &Output, strip: bool) -> Rectangle<f64, Logical> {
+        let size = output_area(output).size;
+        card(
+            usable_area(output),
+            size,
+            strip,
+            self.card_bottom_room(output),
+        )
+    }
+
+    /// How far the cards keep above the foot of `output`, past what layer
+    /// surfaces exclude: a margin, and more where the dock's plate reaches
+    /// higher, so that it stays outside the cards.
+    fn card_bottom_room(&self, output: &Output) -> f64 {
+        let margin = f64::from(layout::MARGIN);
+        let there = smithay::desktop::layer_map_for_output(output)
+            .layers()
+            .any(|layer| layer.namespace() == "dock");
+        if self.shell.dock_reach <= 0 || !there || self.shell.overview_hides("dock") {
+            return margin;
+        }
+        let (area, usable) = (output_area(output), usable_area(output));
+        let excluded = (area.loc.y + area.size.h) - (usable.loc.y + usable.size.h);
+        margin.max(f64::from(self.shell.dock_reach - excluded) + layout::CARD_GAP)
+    }
+
+    pub(crate) fn dock_reach_request(&mut self, reach: i32) -> crate::control::Response {
+        if self.shell.dock_reach != reach {
+            self.shell.dock_reach = reach;
+            if self.overview_active() {
+                self.lay_out_overview();
+            }
+        }
+        crate::control::Response::Done
+    }
+
     fn lay_out_overview(&mut self) {
         let now = Instant::now();
         let speed = self.spread_speed();
         let mut laid = Vec::new();
-        let mut cards = Vec::new();
+        let mut views = Vec::new();
         for output in &self.shell.outputs {
+            let Some(row) = self.shell.workspaces.row(&output.name()) else {
+                continue;
+            };
             let area = output_area(output);
-            let windows: Vec<(WindowId, Rectangle<i32, Logical>)> = self
-                .shell
-                .windows
-                .iter()
-                .filter(|window| {
-                    self.shell.shows(window) && area.to_f64().contains(center(window.frame()))
-                })
-                .map(|window| (window.id, window.frame()))
-                .collect();
-            let strip = self
-                .shell
-                .workspaces
-                .row(&output.name())
-                .is_some_and(|row| row.ids().len() > 1);
-            let frame = card(usable_area(output), area.size, strip);
-            cards.push(Card {
-                output: output.clone(),
+            let frame = self.card_of(output, row.ids().len() > 1);
+            let view = views.len();
+            for &workspace in row.ids() {
+                let shown = workspace == row.active();
+                let windows: Vec<(WindowId, Rectangle<i32, Logical>)> = self
+                    .shell
+                    .windows
+                    .iter()
+                    .filter(|window| {
+                        if window.sticky {
+                            shown
+                                && self.shell.shows(window)
+                                && area.to_f64().contains(center(window.frame()))
+                        } else {
+                            window.workspace == workspace && window.shown()
+                        }
+                    })
+                    .map(|window| (window.id, window.frame()))
+                    .collect();
+                let first = laid.len();
+                let placed = lay_out(&windows, inside(frame));
+                let group = first..first + placed.len();
+                laid.extend(
+                    placed
+                        .into_iter()
+                        .map(|(id, frame, row)| (id, frame, group.clone(), row, workspace, view)),
+                );
+            }
+            views.push(View::new(
+                output.clone(),
+                row.ids().to_vec(),
+                row.active(),
                 frame,
-            });
-            let first = laid.len();
-            let placed = lay_out(&windows, inside(frame));
-            let range = first..first + placed.len();
-            laid.extend(
-                placed
-                    .into_iter()
-                    .map(|(id, frame, row)| (id, frame, range.clone(), row)),
-            );
+            ));
         }
         let Some(mut overview) = self.shell.overview.take() else {
             return;
         };
-        overview.cards = cards;
+        for view in &mut views {
+            if let Some(old) = overview.views.iter().find(|old| old.output == view.output) {
+                view.follows(old, now, speed);
+            }
+        }
+        overview.views = views;
         self.lay_out_strip(&mut overview);
         let old = std::mem::take(&mut overview.places);
-        for (id, frame, output, row) in laid {
+        for (id, frame, group, row, workspace, view) in laid {
             let Some(window) = self.shell.windows.iter().find(|window| window.id == id) else {
                 continue;
             };
             let rest = window.pose(now);
             let to = placed_pose(frame.to_f64());
+            let shown = overview.views[view].active == workspace;
             // Windows there when it opens go from where they are as it
-            // opens, not by a motion of their own.
+            // opens, not by a motion of their own; one let go is where it
+            // was let go, in the card it goes to.
             let from = overview
                 .flight_pose(id, now, rest)
+                .map(|mut pose| {
+                    pose.frame.loc.x -= overview.views[view].shift(
+                        workspace,
+                        overview.progress(now),
+                        overview.reduced,
+                        now,
+                    );
+                    pose
+                })
                 .or_else(|| {
                     old.iter()
                         .find(|place| place.id == id)
                         .map(|place| place.motion.pose(now, rest))
                 })
-                .unwrap_or(if overview.laid { rest } else { to });
+                .unwrap_or(if overview.laid && shown { rest } else { to });
+            // A window in the hand stays where the hand has it.
+            let to = if overview.dragged() == Some(id) {
+                from
+            } else {
+                to
+            };
             overview.places.push(Place {
                 id,
                 frame,
-                output,
+                group,
                 row,
+                workspace,
+                view,
                 motion: Motion::new(Kind::Spread, from, Some(to), now, speed),
             });
         }
         overview.laid = true;
-        let places = &overview.places;
-        overview
-            .flights
-            .retain(|flight| places.iter().all(|place| place.id != flight.id));
         self.shell.overview = Some(overview);
     }
 
@@ -987,7 +1121,12 @@ impl State {
             return;
         }
         let previous = std::mem::replace(&mut overview.selected, id);
+        let held = overview.dragged();
         for (changed, lifted) in [(previous, false), (id, true)] {
+            // A window in the hand stays where the hand has it.
+            if changed.is_some() && changed == held {
+                continue;
+            }
             let Some(index) = overview.index_of(changed) else {
                 continue;
             };

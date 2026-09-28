@@ -1084,3 +1084,326 @@ fn the_desktop_shrinks_into_the_card_as_it_opens() {
     let early = overview.session.screenshot().pixel(480, 40);
     assert!(close_to(early, support::BACKGROUND), "{early:02x?}");
 }
+
+fn with_blue_next_door(configure: impl FnOnce(&mut meridian::config::Config)) -> Overview {
+    let overview = Overview::configured(configure);
+    let blue = overview.window("blue").id;
+    overview.session.request(Request::MoveToWorkspace {
+        window: blue,
+        workspace: 2,
+    });
+    overview.session.request(Request::Workspaces(Some(1)));
+    overview.session.settle();
+    overview.open();
+    overview
+}
+
+const PEEK_AT: (i32, i32) = (945, 360);
+
+#[test]
+fn the_next_workspace_peeks_in_at_the_side_with_its_windows() {
+    let overview = with_blue_next_door(|_| {});
+    let shot = overview.session.screenshot();
+    assert!(close_to(
+        shot.pixel(PEEK_AT.0, PEEK_AT.1),
+        rgb(WINDOWS[2].1)
+    ));
+    // Nothing before the first workspace.
+    assert!(close_to(shot.pixel(20, 360), BACKDROP));
+    assert_eq!(overview.shown(None).places.len(), 2);
+}
+
+#[test]
+fn a_card_at_the_side_clicked_is_shown() {
+    let overview = with_blue_next_door(|_| {});
+    overview.session.click(PEEK_AT.0, PEEK_AT.1);
+    overview.session.settle();
+    assert_eq!(workspaces(&overview.session), (3, 2));
+    let shown = overview.shown(None);
+    assert!(shown.active, "still open");
+    assert_eq!(
+        shown
+            .places
+            .iter()
+            .map(|place| place.id)
+            .collect::<Vec<_>>(),
+        [overview.window("blue").id]
+    );
+    // The first workspace peeks in on the left, its windows with it.
+    let shot = overview.session.screenshot();
+    let peeking = (0..70).any(|x| {
+        (100..600).any(|y| {
+            close_to(shot.pixel(x, y), rgb(WINDOWS[0].1))
+                || close_to(shot.pixel(x, y), rgb(WINDOWS[1].1))
+        })
+    });
+    assert!(peeking, "the first workspace does not peek in");
+}
+
+#[test]
+fn a_window_dropped_on_a_card_at_the_side_goes_there_and_the_view_stays() {
+    let overview = with_blue_next_door(|_| {});
+    let red = overview.window("red").id;
+    let from = overview.place(red).center();
+    overview.session.drag(from, PEEK_AT);
+    overview.session.settle();
+    assert_eq!(overview.session.window(red).workspace, 2);
+    let shown = overview.shown(None);
+    assert!(shown.active, "still open");
+    assert_eq!(workspaces(&overview.session), (3, 1));
+    assert_eq!(
+        shown
+            .places
+            .iter()
+            .map(|place| place.id)
+            .collect::<Vec<_>>(),
+        [overview.window("green").id]
+    );
+    assert_ne!(overview.focused(), "red");
+}
+
+#[test]
+fn a_window_held_over_a_card_at_the_side_slides_the_row_over_to_it() {
+    let overview = with_blue_next_door(|_| {});
+    let red = overview.window("red").id;
+    let from = overview.place(red).center();
+    let pointer = |action| overview.session.request(Request::Pointer(action));
+    let to = |(x, y): (i32, i32)| PointerAction::MoveTo {
+        x: f64::from(x),
+        y: f64::from(y),
+    };
+    pointer(to(from));
+    pointer(PointerAction::Press(BTN_LEFT));
+    pointer(to(PEEK_AT));
+    wait_until(
+        || workspaces(&overview.session) == (3, 2),
+        "the row sliding over",
+    );
+    // Still in hand: let go over the card now in the middle, it goes there.
+    pointer(to((480, 300)));
+    pointer(PointerAction::Release(BTN_LEFT));
+    overview.session.settle();
+    assert_eq!(overview.session.window(red).workspace, 2);
+    assert_eq!(workspaces(&overview.session), (3, 2));
+    assert!(overview.active());
+}
+
+#[test]
+fn the_pointer_rides_along_as_a_held_window_slides_the_row() {
+    let overview = with_blue_next_door(|_| {});
+    let red = overview.window("red").id;
+    let from = overview.place(red).center();
+    // The card in the middle, between the gaps at its sides.
+    let shot = overview.session.screenshot();
+    let shows = |x| !close_to(shot.pixel(x, PEEK_AT.1), BACKDROP);
+    let left = (0..480).rev().find(|&x| !shows(x)).unwrap_or(0) + 1;
+    let right = (480..960).find(|&x| !shows(x)).unwrap_or(960);
+    let pointer = |action| overview.session.request(Request::Pointer(action));
+    let to = |(x, y): (i32, i32)| PointerAction::MoveTo {
+        x: f64::from(x),
+        y: f64::from(y),
+    };
+    pointer(to(from));
+    pointer(PointerAction::Press(BTN_LEFT));
+    pointer(to(PEEK_AT));
+    overview.session.settle();
+    wait_until(
+        || workspaces(&overview.session) == (3, 2),
+        "the row sliding over",
+    );
+    overview.session.settle();
+    // The same spot of the workspace it waited on, one card and a gap
+    // over, in the middle now and well away from the edge.
+    let shift = right - left + 32;
+    let at = (PEEK_AT.0 - shift, PEEK_AT.1);
+    assert!(
+        at.0 > left && at.0 < right,
+        "{at:?} is not in the shown card"
+    );
+    let shot = overview.session.screenshot();
+    assert!(
+        close_to(shot.pixel(at.0, at.1), rgb(WINDOWS[0].1)),
+        "the window held is not under the pointer: {:02x?}",
+        shot.pixel(at.0, at.1)
+    );
+    // Not over the next card, so no second slide.
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert_eq!(workspaces(&overview.session), (3, 2));
+    // Let go where it is: on the workspace now shown.
+    pointer(PointerAction::Release(BTN_LEFT));
+    overview.session.settle();
+    assert_eq!(overview.session.window(red).workspace, 2);
+    assert_eq!(workspaces(&overview.session), (3, 2));
+}
+
+#[test]
+fn the_pointer_and_the_window_held_go_along_with_the_row_step_by_step() {
+    let overview = with_blue_next_door(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            ..Animations::default()
+        };
+    });
+    std::thread::sleep(std::time::Duration::from_millis(2700));
+    let red = overview.window("red").id;
+    let from = overview.place(red).center();
+    let pointer = |action| overview.session.request(Request::Pointer(action));
+    let to = |(x, y): (i32, i32)| PointerAction::MoveTo {
+        x: f64::from(x),
+        y: f64::from(y),
+    };
+    pointer(to(from));
+    pointer(PointerAction::Press(BTN_LEFT));
+    pointer(to(PEEK_AT));
+    // Where the window in hand shows along the row, its middle.
+    let red_at = || {
+        let shot = overview.session.screenshot();
+        let xs: Vec<i32> = (0..960)
+            .filter(|&x| close_to(shot.pixel(x, PEEK_AT.1), rgb(WINDOWS[0].1)))
+            .collect();
+        (!xs.is_empty()).then(|| i32::midpoint(xs[0], xs[xs.len() - 1]))
+    };
+    // The wait is 600 ms and the slide 2.5 s: a while in, it is in between.
+    std::thread::sleep(std::time::Duration::from_millis(1250));
+    let middle = red_at().expect("the window in hand shows");
+    assert!(
+        middle < PEEK_AT.0 - 100 && middle > 350,
+        "the window is {middle} across, not part way from {}",
+        PEEK_AT.0
+    );
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    let end = red_at().expect("the window in hand shows");
+    assert!(end < middle - 100, "{end} after {middle}");
+    assert_eq!(workspaces(&overview.session), (3, 2));
+}
+
+#[test]
+fn a_window_let_go_before_the_wait_is_over_does_not_slide_the_row() {
+    let overview = with_blue_next_door(|_| {});
+    let from = overview.place(overview.window("red").id).center();
+    overview.session.drag(from, (480, 300));
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert_eq!(workspaces(&overview.session), (3, 1));
+}
+
+#[test]
+fn the_pictures_in_the_strip_are_round() {
+    let overview = Overview::start(false);
+    overview.open();
+    let shot = overview.session.screenshot();
+    // The second of two, its corner and a little in from it.
+    assert!(close_to(shot.pixel(488, 24), BACKDROP));
+    assert!(close_to(shot.pixel(498, 34), support::BACKGROUND));
+}
+
+fn dock_layer(session: &Session) -> support::solid::Running {
+    let client = session.open(Solid::new("dock", 0x3060C0).size(300, 120).layered(
+        support::solid::Layered {
+            anchor: wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor::Bottom,
+            ..support::solid::Layered::default()
+        },
+    ));
+    client
+        .heard()
+        .wait_for("the dock drawn", |heard| *heard == support::Heard::Drawn);
+    session.settle();
+    client
+}
+
+fn card_bottom(overview: &Overview) -> i32 {
+    let shot = overview.session.screenshot();
+    (0..shot.height.cast_signed())
+        .rev()
+        .find(|&y| !close_to(shot.pixel(150, y), BACKDROP))
+        .expect("a card")
+        + 1
+}
+
+fn reach(overview: &Overview, pixels: i32) {
+    overview.session.request(Request::DockReach(pixels));
+    overview.session.settle();
+}
+
+#[test]
+fn the_card_keeps_above_the_plate_of_the_dock_that_tells_its_reach() {
+    let overview = Overview::configured(|config| {
+        config.desktop.workspaces = WorkspaceCount::Fixed(1);
+    });
+    let _dock = dock_layer(&overview.session);
+    overview.open();
+    let without = card_bottom(&overview);
+    let height = overview.session.size.1;
+    assert!(without > height - 100, "the card reaches down: {without}");
+
+    reach(&overview, 100);
+    let above = card_bottom(&overview);
+    assert!(
+        above <= height - 100,
+        "the card ends at {above}, the plate starts at {}",
+        height - 100
+    );
+
+    reach(&overview, 0);
+    assert_eq!(card_bottom(&overview), without, "as it was with no reach");
+}
+
+#[test]
+fn a_reach_with_no_dock_on_the_output_changes_nothing() {
+    let overview = Overview::configured(|config| {
+        config.desktop.workspaces = WorkspaceCount::Fixed(1);
+    });
+    overview.open();
+    let without = card_bottom(&overview);
+    reach(&overview, 100);
+    assert_eq!(card_bottom(&overview), without);
+}
+
+#[test]
+fn the_card_glides_when_the_docks_reach_changes() {
+    let overview = Overview::configured(|config| {
+        config.desktop.workspaces = WorkspaceCount::Fixed(1);
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            ..Animations::default()
+        };
+    });
+    let _dock = dock_layer(&overview.session);
+    overview.open();
+    std::thread::sleep(std::time::Duration::from_millis(2700));
+    let height = overview.session.size.1;
+    let without = card_bottom(&overview);
+    overview.session.request(Request::DockReach(100));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let early = card_bottom(&overview);
+    assert!(early > height - 100, "the card jumped: {early}");
+    std::thread::sleep(std::time::Duration::from_millis(2700));
+    let late = card_bottom(&overview);
+    assert!(late <= height - 100 && late < without, "{late}");
+}
+
+#[test]
+fn the_card_glides_when_the_strip_goes() {
+    let overview = Overview::configured(|config| {
+        config.desktop.workspaces = WorkspaceCount::Fixed(2);
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            ..Animations::default()
+        };
+    });
+    overview.open();
+    std::thread::sleep(std::time::Duration::from_millis(2700));
+    let at = |shot: &meridian::control::Image| shot.pixel(480, 100);
+    assert!(close_to(at(&overview.session.screenshot()), BACKDROP));
+    overview
+        .session
+        .change_settings(|desktop| desktop.workspaces = WorkspaceCount::Fixed(1));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let early = at(&overview.session.screenshot());
+    assert!(close_to(early, BACKDROP), "{early:02x?}: the card jumped");
+    std::thread::sleep(std::time::Duration::from_millis(2700));
+    let late = at(&overview.session.screenshot());
+    assert!(close_to(late, support::BACKGROUND), "{late:02x?}");
+}

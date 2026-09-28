@@ -258,6 +258,9 @@ pub struct Shell {
     pub workspaces: Workspaces,
     /// The windows spread out to pick one from, and while they go back.
     pub overview: Option<Overview>,
+    /// How far the dock's plate at rest reaches up from the bottom of its
+    /// output, as the dock tells: none while it is not there.
+    pub dock_reach: i32,
     /// Surfaces with glass, whether or not any of them is glass now.
     pub glazed: Vec<WlSurface>,
     pub cursor: Cursor,

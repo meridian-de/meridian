@@ -128,13 +128,15 @@ impl PartialEq for Painted {
 struct Drawn {
     now: Option<(Painted, Id, GlesTexture)>,
     before: Option<(Id, GlesTexture)>,
-    backing: Option<(Id, Option<(Id, GlesTexture)>)>,
+    backing: Option<Kept>,
 }
+
+type Kept = (Vec<Id>, Option<(Id, GlesTexture)>);
 
 /// An output's wallpaper as the overview shows it.
 pub struct Backing {
-    /// For the wallpaper in a card, new whenever it is painted again.
-    pub card: Id,
+    /// For the wallpaper in each card, new whenever it is painted again.
+    pub cards: Vec<Id>,
     pub texture: GlesTexture,
     /// Blurred, for behind the cards, when asked for.
     pub frosted: Option<(Id, GlesTexture)>,
@@ -231,11 +233,12 @@ pub fn elements(
     Ok(before.into_iter().chain(now).collect())
 }
 
-/// An output's wallpaper for the overview, blurred as well when `frost` is
-/// some; kept until the wallpaper is painted again.
+/// An output's wallpaper for the overview, for `cards` cards, blurred as
+/// well when `frost` is some; kept until the wallpaper is painted again.
 ///
 /// # Errors
 /// When the GPU refuses to paint or blur it.
+#[allow(clippy::too_many_arguments)]
 pub fn backing(
     renderer: &mut GlesRenderer,
     shaders: &WallpaperShaders,
@@ -244,6 +247,7 @@ pub fn backing(
     wallpaper: &Wallpaper,
     picture: Option<&Arc<Picture>>,
     bounds: Rectangle<i32, Logical>,
+    cards: usize,
 ) -> Result<Option<Backing>, GlesError> {
     let Some(painted) = painted(output, wallpaper, picture, bounds) else {
         return Ok(None);
@@ -253,7 +257,8 @@ pub fn backing(
     let Some(texture) = drawn.now.as_ref().map(|(_, _, texture)| texture.clone()) else {
         return Ok(None);
     };
-    let (card, blurred) = drawn.backing.get_or_insert_with(|| (Id::new(), None));
+    let (ids, blurred) = drawn.backing.get_or_insert_with(|| (Vec::new(), None));
+    ids.resize_with(cards.max(ids.len()), Id::new);
     if blurred.is_none()
         && let Some(glass) = frost
     {
@@ -263,7 +268,7 @@ pub fn backing(
         *blurred = None;
     }
     Ok(Some(Backing {
-        card: card.clone(),
+        cards: ids.clone(),
         texture,
         frosted: blurred.clone(),
     }))

@@ -743,6 +743,42 @@ fn a_hidden_dock_comes_out_for_the_overview() {
 }
 
 #[test]
+fn the_overview_keeps_its_card_above_the_dock_that_comes_out_for_it() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, window) = dock.open(ALPHA);
+    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    dock.move_pointer(dock.width / 2, dock.height / 2);
+    wait_until("the dock to hide", || {
+        dock.icon_of(window.id).y >= dock.height
+    });
+
+    compositor.tap("Super_L");
+    wait_until("the overview to open", || compositor.overview_shown());
+    wait_until("the dock to come out", || {
+        let icon = dock.icon_of(window.id);
+        icon.y + icon.height <= dock.height
+    });
+    let icon = dock.resting_icon(window.id);
+    // Along a column clear of the dock, down to where the card ends.
+    let card_bottom = || {
+        let shot = dock.screenshot();
+        (0..dock.height)
+            .rev()
+            .find(|&y| !close_to(shot.pixel(dock.width / 2 - 100, y), 0x0d_0d_0f, 4))
+            .map_or(0, |y| y + 1)
+    };
+    wait_until("the card to keep above the dock", || {
+        card_bottom() <= icon.y - 8
+    });
+    assert!(
+        card_bottom() > dock.height - 300,
+        "the card shrank too far: {}",
+        card_bottom()
+    );
+}
+
+#[test]
 fn a_dodging_dock_hides_only_while_a_window_covers_it() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();

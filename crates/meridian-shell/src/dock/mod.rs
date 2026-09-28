@@ -35,7 +35,7 @@ use crate::{
     apps::{self, Apps},
     glass::Corners,
     launcher::Launcher,
-    menu, motion, room,
+    menu, motion, room, session,
     wayland::{Change, ListenerId, Rect, Window},
 };
 
@@ -137,6 +137,7 @@ pub struct Dock {
     shown_here: RefCell<Vec<u32>>,
     sent: RefCell<HashMap<u32, Rect>>,
     visibility: Cell<Visibility>,
+    told_reach: Cell<Option<i32>>,
     revealed: Cell<bool>,
     pointer_inside: Cell<bool>,
     drag_inside: Cell<bool>,
@@ -290,6 +291,7 @@ impl Dock {
             shown_here: RefCell::default(),
             sent: RefCell::default(),
             visibility: Cell::new(Visibility::Always),
+            told_reach: Cell::new(None),
             revealed: Cell::new(true),
             pointer_inside: Cell::new(false),
             drag_inside: Cell::new(false),
@@ -355,6 +357,15 @@ impl Dock {
                 }
             });
             dock.listeners.borrow_mut().clock = Some((clock, handler));
+        });
+
+        let weak = Rc::downgrade(self);
+        self.window.connect_unmap(move |_| {
+            if let Some(dock) = weak.upgrade()
+                && dock.told_reach.replace(None).is_some()
+            {
+                session::tell_meridian("dock-reach 0");
+            }
         });
 
         let mut listeners = self.listeners.borrow_mut();
@@ -726,11 +737,23 @@ impl Dock {
         self.zoom_animation.replace(Some(animation));
     }
 
+    fn tell_reach(&self, height: i32) {
+        let Some(plate) = self.plate.compute_bounds(&self.window) else {
+            return;
+        };
+        let resting = f64::from(plate.y()) - self.sunk.get();
+        let reach = (f64::from(height) - resting).round().max(0.0) as i32;
+        if self.told_reach.replace(Some(reach)) != Some(reach) {
+            session::tell_meridian(&format!("dock-reach {reach}"));
+        }
+    }
+
     fn settle(&self) {
         let Some(surface) = self.window.surface() else {
             return;
         };
         let (width, height) = (self.window.width(), self.window.height());
+        self.tell_reach(height);
         let exclusive = if self.visibility.get() == Visibility::Always {
             let margin = self
                 .row

@@ -368,6 +368,16 @@ pub struct Ramp {
 }
 
 impl Ramp {
+    /// Resting at `value`.
+    pub fn at(value: f64) -> Self {
+        Self {
+            from: value,
+            to: value,
+            start: Instant::now(),
+            length: Duration::ZERO,
+        }
+    }
+
     /// Going over to `to` from wherever it is at `now`, at `speed` times the
     /// usual pace; at once when `speed` is infinite.
     pub fn toward(self, to: f64, now: Instant, speed: f64) -> Self {

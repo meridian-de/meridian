@@ -104,6 +104,7 @@ impl State {
             Request::Overview(switch) => self.overview_request(switch),
             Request::Workspaces(number) => self.workspaces_request(number),
             Request::Layers => Response::Layers(self.layers_info()),
+            Request::DockReach(reach) => self.dock_reach_request(reach),
             Request::KeyboardLayouts(switch) => self.keyboard_layouts_request(switch),
             Request::MoveToWorkspace { window, workspace } => {
                 self.move_to_workspace_request(window, workspace)

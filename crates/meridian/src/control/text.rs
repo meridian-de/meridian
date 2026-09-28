@@ -110,6 +110,13 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
         "layers" => single(Request::Layers),
         "priority" => single(Request::Priority),
         "color" => single(Request::PickColor),
+        "dock-reach" => match arguments {
+            [pixels] => match pixels.parse::<i32>() {
+                Ok(pixels) if pixels >= 0 => single(Request::DockReach(pixels)),
+                _ => Err(format!("dock-reach takes a number of pixels, not {pixels}")),
+            },
+            _ => Err("dock-reach takes a number of pixels".to_owned()),
+        },
         "keyboard-layouts" => keyboard_layouts(arguments),
         "move-to-workspace" => {
             let id = window()?;

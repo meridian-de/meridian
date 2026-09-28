@@ -377,6 +377,7 @@ impl State {
                 }
             }
         }
+        self.overview_sync();
     }
 
     /// Shows the workspace at `index` of the display the pointer is on,

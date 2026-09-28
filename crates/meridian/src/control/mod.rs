@@ -85,6 +85,10 @@ pub enum Request {
     KeyboardLayouts(Option<LayoutSwitch>),
     /// Answers with the color of the pixel clicked next.
     PickColor,
+    /// How far up from the bottom of its output the dock's plate reaches at
+    /// rest, in logical pixels, headroom for magnified icons left out; 0
+    /// when the dock is gone. The overview leaves room for it.
+    DockReach(i32),
 }
 
 /// Which keyboard layout to switch to.

@@ -28,7 +28,7 @@ pub(super) const WORKSPACE_GAP: i32 = 16;
 pub(super) const STRIP_BELOW: i32 = 32;
 
 const PEEK: f64 = 0.06;
-const CARD_GAP: f64 = 32.0;
+pub(super) const CARD_GAP: f64 = 32.0;
 pub(super) const CARD_RADIUS: f64 = 24.0;
 const CARD_PADDING: i32 = 24;
 
@@ -36,6 +36,7 @@ pub(super) fn card(
     usable: Rectangle<i32, Logical>,
     size: Size<i32, Logical>,
     strip: bool,
+    bottom: f64,
 ) -> Rectangle<f64, Logical> {
     let usable = usable.to_f64();
     let top = if strip {
@@ -46,7 +47,7 @@ pub(super) fn card(
     let (width, height) = (f64::from(size.w.max(1)), f64::from(size.h.max(1)));
     let room = (
         (usable.size.w - 2.0 * (width * PEEK + CARD_GAP)).max(1.0),
-        (usable.size.h - top - f64::from(MARGIN)).max(1.0),
+        (usable.size.h - top - bottom).max(1.0),
     );
     let scale = (room.0 / width).min(room.1 / height);
     let (w, h) = ((width * scale).round(), (height * scale).round());
@@ -437,7 +438,7 @@ mod tests {
     #[test]
     fn a_card_is_the_shape_of_its_output_with_room_beside_it_to_peek_in() {
         let usable = frame(0, 32, 1920, 1048);
-        let card = card(usable, (1920, 1080).into(), false);
+        let card = card(usable, (1920, 1080).into(), false, f64::from(MARGIN));
         let shape = card.size.w / card.size.h;
         assert!((shape - 1920.0 / 1080.0).abs() < 0.01, "{card:?}");
         let room = 1920.0 * PEEK + CARD_GAP;
@@ -456,7 +457,7 @@ mod tests {
     #[test]
     fn a_card_keeps_under_the_strip() {
         let usable = frame(0, 0, 960, 640);
-        let below = |strip| card(usable, (960, 640).into(), strip);
+        let below = |strip| card(usable, (960, 640).into(), strip, f64::from(MARGIN));
         let under = f64::from(STRIP_TOP + WORKSPACE_HEIGHT + STRIP_BELOW);
         assert!(below(true).loc.y >= under, "{:?}", below(true));
         assert!(below(false).loc.y < under, "{:?}", below(false));
