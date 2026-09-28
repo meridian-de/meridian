@@ -4,7 +4,7 @@
 use std::{
     io::BufReader,
     os::unix::net::UnixListener,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
 };
@@ -17,6 +17,7 @@ const PASSWORD: &str = "secret";
 
 struct Dm {
     heard: Arc<Mutex<Vec<Request>>>,
+    release: mpsc::Sender<()>,
 }
 
 impl Dm {
@@ -25,6 +26,7 @@ impl Dm {
         let listener = UnixListener::bind(&path).unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let hearing = Arc::clone(&heard);
+        let (release, released) = mpsc::channel();
         thread::spawn(move || {
             let Ok((stream, _)) = listener.accept() else {
                 return;
@@ -33,6 +35,7 @@ impl Dm {
             let mut input = BufReader::new(stream);
             while let Ok(Some(request)) = protocol::receive::<Request>(&mut input) {
                 hearing.lock().unwrap().push(request.clone());
+                let starting = matches!(request, Request::Start { .. });
                 let reply = match request {
                     Request::Users => Reply::Users {
                         users: vec![
@@ -74,9 +77,17 @@ impl Dm {
                 if protocol::send(&mut output, &reply).is_err() {
                     return;
                 }
+                if starting {
+                    let _ = released.recv();
+                    return;
+                }
             }
         });
-        (Self { heard }, path)
+        (Self { heard, release }, path)
+    }
+
+    fn let_go(&self) {
+        self.release.send(()).unwrap();
     }
 
     fn heard(&self) -> Vec<Request> {
@@ -159,6 +170,10 @@ fn the_right_password_starts_the_desktop_picked_and_a_wrong_one_asks_again() {
     dm.wait_for(&Request::Start {
         session: "meridian".to_owned(),
     });
+    thread::sleep(Duration::from_millis(500));
+    assert!(login.running(), "the login screen stays until let go");
+    assert_ne!(middle(&session), desktop);
+    dm.let_go();
     assert_eq!(login.wait().code(), Some(0), "it said {:?}", login.heard());
     wait_until("the login screen gone", || middle(&session) == desktop);
 }
@@ -196,6 +211,7 @@ fn someone_else_logs_in_to_another_desktop_when_picked() {
     dm.wait_for(&Request::Start {
         session: "another".to_owned(),
     });
+    dm.let_go();
     assert_eq!(login.wait().code(), Some(0), "it said {:?}", login.heard());
 }
 

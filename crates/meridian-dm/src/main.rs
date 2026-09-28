@@ -1,8 +1,10 @@
 //! mdm, Meridian's display manager, run by root as the display-manager
 //! service: the login screen on the first virtual terminal, as the
 //! meridian-greeter user in a compositor of its own; the session of whoever
-//! logs in once the login screen has gone; and the login screen again once
-//! that session ends.
+//! logs in on the second, shown once its compositor has taken the terminal,
+//! the login screen going only then; and the login screen again once that
+//! session ends. The displays go from one compositor to the next without
+//! the console showing in between, at the mode they were in.
 
 use std::{
     env, fs, io,
@@ -19,14 +21,15 @@ use std::{
 use meridian_dm::{
     greeter::{self, Conversation, Login, Offer},
     protocol::SOCKET_VARIABLE,
-    sessions, users,
+    sessions, users, vt,
     worker::{self, Seat, Session, WorkerLogin},
 };
 use zeroize::Zeroizing;
 
 const GREETER: &str = "meridian-greeter";
 const RUNTIME: &str = "/run/meridian-dm";
-const VT: u32 = 1;
+const GREETER_VT: u32 = 1;
+const SESSION_VT: u32 = 2;
 const ICONS: &str = "/var/lib/AccountsService/icons";
 const DATA_DIRS: &str = "/usr/local/share:/usr/share";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
@@ -80,26 +83,43 @@ fn manage() -> Result<(), String> {
             continue;
         };
         missed = 0;
-        let started = greeter::serve(stream, &offer(), || {
+        if let Err(error) = vt::activate(GREETER_VT) {
+            eprintln!("mdm: cannot show the login screen: {error}");
+        }
+        let started = greeter::serve(&stream, &offer(), || {
             WorkerLogin::new(
                 &program,
                 Seat {
                     service: "meridian-login".to_owned(),
                     class: "user".to_owned(),
-                    vt: Some(VT),
+                    vt: Some(SESSION_VT),
                 },
             )
         });
-        let _ = login_screen.wait();
-        match started {
-            Ok(Some(mut session)) => {
-                if let Err(text) = session.go() {
-                    eprintln!("mdm: the session did not start: {text}");
+        let session = match started {
+            Ok(Some(mut session)) => match session.go() {
+                Ok(()) => {
+                    if let Err(error) = vt::hand_over(SESSION_VT, || session.ended()) {
+                        eprintln!("mdm: cannot show the session: {error}");
+                    }
+                    Some(session)
                 }
-                let _ = session.wait();
+                Err(text) => {
+                    eprintln!("mdm: the session did not start: {text}");
+                    None
+                }
+            },
+            Ok(None) => None,
+            Err(error) => {
+                eprintln!("mdm: lost the login screen: {error}");
+                None
             }
-            Ok(None) => {}
-            Err(error) => eprintln!("mdm: lost the login screen: {error}"),
+        };
+        // Closing its connection is what lets the login screen go.
+        drop(stream);
+        let _ = login_screen.wait();
+        if let Some(session) = session {
+            let _ = session.wait();
         }
     }
 }
@@ -127,7 +147,7 @@ fn start_login_screen(program: &Path, command: &str, socket: &Path) -> Result<Se
         Seat {
             service: GREETER.to_owned(),
             class: "greeter".to_owned(),
-            vt: Some(VT),
+            vt: Some(GREETER_VT),
         },
     );
     login

@@ -76,17 +76,19 @@ enum State<L> {
 }
 
 /// Answers the login screen on `stream` until it goes, then none, or until
-/// it starts a session, then that session. `login` makes each login.
+/// it starts a session, then that session. `login` makes each login. The
+/// stream stays open for as long as the caller keeps it, which is how long
+/// the login screen stays.
 ///
 /// # Errors
 /// When the stream fails.
 pub fn serve<L: Login>(
-    stream: UnixStream,
+    stream: &UnixStream,
     offer: &Offer,
     login: impl Fn() -> L,
 ) -> io::Result<Option<L::Session>> {
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream.try_clone()?);
     let mut state = State::Idle;
     let reply = |reply: &Reply| send(&writer, reply);
     loop {
@@ -269,7 +271,7 @@ mod tests {
                     desktop_names: None,
                 }],
             };
-            let mdm = thread::spawn(move || serve(mdm, &offer, || Fake));
+            let mdm = thread::spawn(move || serve(&mdm, &offer, || Fake));
             Self {
                 reader: BufReader::new(screen.try_clone().unwrap()),
                 stream: screen,

@@ -5,4 +5,5 @@ mod pam;
 pub mod protocol;
 pub mod sessions;
 pub mod users;
+pub mod vt;
 pub mod worker;

@@ -1,7 +1,8 @@
 //! The login screen: the lock screen's look on every monitor, run by mdm
 //! in a compositor of its own. Whoever is picked logs in through mdm, which
 //! asks for what PAM wants, and once in, their session starts in the
-//! desktop picked and the login screen goes.
+//! desktop picked. The login screen stays until mdm lets it go, which is
+//! once that session is on the displays.
 
 use std::{
     cell::{Cell, RefCell},
@@ -60,6 +61,7 @@ struct Greeter {
     hint: RefCell<String>,
     monitors: RefCell<Vec<Monitor>>,
     clock: RefCell<Option<glib::SourceId>>,
+    started: Cell<bool>,
     failed: Cell<bool>,
 }
 
@@ -106,6 +108,7 @@ impl Greeter {
             hint: RefCell::default(),
             monitors: RefCell::default(),
             clock: RefCell::default(),
+            started: Cell::new(false),
             failed: Cell::new(false),
         });
         greeter.follow_lock();
@@ -166,8 +169,10 @@ impl Greeter {
                     return;
                 };
                 let Ok(Some(line)) = line else {
-                    eprintln!("meridian-lock: {DM} is gone");
-                    greeter.failed.set(true);
+                    if !greeter.started.get() {
+                        eprintln!("meridian-lock: {DM} is gone");
+                        greeter.failed.set(true);
+                    }
                     greeter.instance.unlock();
                     return;
                 };
@@ -232,7 +237,10 @@ impl Greeter {
                 self.show_status(&text);
                 self.log_in();
             }
-            Reply::Started => self.instance.unlock(),
+            Reply::Started => {
+                self.started.set(true);
+                self.set_waiting(true);
+            }
         }
     }
 
