@@ -571,6 +571,27 @@ fn a_floating_bar_keeps_windows_as_far_below_as_it_floats() {
 }
 
 #[test]
+fn a_bar_floating_no_more_is_as_tall_as_before() {
+    let panel = Panel::start();
+    let solid = panel.usable_top();
+    let set = |style: &str| {
+        let mut command = panel.session.command("gsettings");
+        command.args(["set", "org.meridian.panel", "style", style]);
+        assert!(command.status().expect("gsettings runs").success());
+    };
+    set("floating");
+    wait_until("the bar to float", || panel.usable_top() != solid);
+    for style in ["solid", "scheme"] {
+        set(style);
+        wait_until(&format!("the bar {style} as tall as it was"), || {
+            panel.usable_top() == solid
+        });
+        set("floating");
+        wait_until("the bar to float", || panel.usable_top() != solid);
+    }
+}
+
+#[test]
 fn the_bar_is_black_or_follows_the_style() {
     let panel = Panel::start();
     let (x, y) = (

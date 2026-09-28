@@ -337,6 +337,8 @@ impl Panel {
         } else {
             self.shell.glass.unmake(&self.window);
         }
+        // A window keeps the size it had, and the bar gets shorter too.
+        self.window.set_default_size(1, 1);
         self.fit_zone();
         self.show_workspaces();
         self.show_app();
