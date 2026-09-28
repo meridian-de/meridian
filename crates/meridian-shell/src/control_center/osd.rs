@@ -1,6 +1,6 @@
-//! The pill at the top right, under the bar, that shows what a key just
-//! set: the volume, the brightness or the microphone. It fades out a
-//! moment after the last key, and clicks go through it.
+//! The pill over the dock that shows what a key just set: the volume, the
+//! brightness or the microphone. It fades out a moment after the last key,
+//! and clicks go through it.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -9,7 +9,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
     glass::{Corners, Glass},
-    motion::{self, Fade},
+    motion::{self, Fade, settings_if_installed},
 };
 
 const STYLE: &str = include_str!("osd.css");
@@ -17,6 +17,8 @@ const STYLE: &str = include_str!("osd.css");
 /// other.
 const SHOWN_MSEC: u32 = 1500;
 const FADE_MSEC: u32 = 150;
+const DOCK_ROOM: i32 = 32;
+const DOCK_ICON_SIZE: i32 = 48;
 
 pub struct Osd {
     window: gtk::Window,
@@ -24,6 +26,7 @@ pub struct Osd {
     level: gtk::LevelBar,
     fade: Fade,
     timeout: RefCell<Option<glib::SourceId>>,
+    _dock: Option<gio::Settings>,
 }
 
 impl Osd {
@@ -37,10 +40,10 @@ impl Osd {
         window.init_layer_shell();
         window.set_namespace(Some("osd"));
         window.set_layer(Layer::Overlay);
-        // Over the middle of the bottom, clear of the dock and of the
-        // panels whose room is kept.
+        // Over the middle of the bottom, clear of where the dock is whether
+        // it keeps its room or hides.
         window.set_anchor(Edge::Bottom, true);
-        window.set_exclusive_zone(0);
+        window.set_exclusive_zone(-1);
         window.set_keyboard_mode(KeyboardMode::None);
         let icon = gtk::Image::new();
         let level = gtk::LevelBar::builder()
@@ -72,12 +75,25 @@ impl Osd {
                 surface.set_input_region(Some(&gtk::cairo::Region::create()));
             }
         });
+        let dock = settings_if_installed("org.meridian.dock");
+        let clear_of_dock = {
+            let window = window.clone();
+            move |dock: Option<&gio::Settings>| {
+                let icons = dock.map_or(DOCK_ICON_SIZE, |dock| dock.int("icon-size"));
+                window.set_margin(Edge::Bottom, icons + DOCK_ROOM);
+            }
+        };
+        clear_of_dock(dock.as_ref());
+        if let Some(dock) = &dock {
+            dock.connect_changed(Some("icon-size"), move |dock, _| clear_of_dock(Some(dock)));
+        }
         Rc::new(Self {
             fade: Fade::new(&pill),
             window,
             icon,
             level,
             timeout: RefCell::default(),
+            _dock: dock,
         })
     }
 

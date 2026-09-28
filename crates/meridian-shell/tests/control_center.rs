@@ -1939,3 +1939,36 @@ fn escape_closes_the_menu() {
     center.key("Escape");
     wait_until("the menu to close", || !center.menu_shown());
 }
+
+fn dark_runs(image: &Image, x: i32) -> Vec<(i32, i32)> {
+    let height = i32::try_from(image.height).expect("a height");
+    let mut runs: Vec<(i32, i32)> = Vec::new();
+    for y in 0..height {
+        if !close_to(image.pixel(x, y), MENU_COLOR, 12) {
+            continue;
+        }
+        match runs.last_mut() {
+            Some((_, bottom)) if *bottom == y - 1 => *bottom = y,
+            _ => runs.push((y, y)),
+        }
+    }
+    runs
+}
+
+#[test]
+fn the_level_shows_clear_of_a_large_dock_that_keeps_no_room() {
+    let center = Center::start_with(&[
+        ("org/meridian/dock", "visibility", "'dodge'"),
+        ("org/meridian/dock", "icon-size", "80"),
+    ]);
+    center.key("XF86AudioLowerVolume");
+    // Down a column through the left of the pill and of the dock's plate.
+    let x = 400;
+    wait_until("the level over the dock", || {
+        let runs: Vec<_> = dark_runs(&center.session.compositor().screenshot(), x)
+            .into_iter()
+            .filter(|(top, bottom)| bottom - top > 20)
+            .collect();
+        matches!(runs[..], [(_, pill), (plate, _)] if plate - pill > 8)
+    });
+}
