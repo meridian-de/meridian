@@ -7,5 +7,10 @@
       <summary>How far a volume key turns the volume</summary>
       <description>In percent, for each press of a volume key, and again for each repeat while it is held.</description>
     </key>
+    <key name="louder" type="b">
+      <default>false</default>
+      <summary>Whether the volume goes past 100%</summary>
+      <description>Settings then turns the volume up to 150%, which can distort the sound.</description>
+    </key>
   </schema>
 </schemalist>

@@ -134,7 +134,7 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
         name: "sound",
         title: "Sound",
         icon: "audio-speakers-symbolic",
-        keywords: "volume audio speakers headphones microphone output input",
+        keywords: "volume audio speakers headphones microphone output input apps alerts bell louder",
     },
     SettingsPage {
         name: "notifications",

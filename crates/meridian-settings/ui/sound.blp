@@ -2,6 +2,117 @@ using Gtk 4.0;
 using Adw 1;
 
 Adw.PreferencesPage page {
+  Adw.PreferencesGroup output_group {
+    title: "Output";
+    visible: false;
+
+    Adw.ComboRow output_device {
+      title: "Output Device";
+
+      model: StringList {};
+    }
+
+    Adw.ActionRow {
+      title: "Volume";
+
+      [suffix]
+      Scale output_volume {
+        width-request: 280;
+        valign: center;
+        draw-value: false;
+
+        adjustment: Adjustment {
+          upper: 1;
+          step-increment: 0.05;
+          page-increment: 0.1;
+        };
+      }
+
+      [suffix]
+      ToggleButton output_mute {
+        icon-name: "audio-volume-muted-symbolic";
+        tooltip-text: "Mute";
+        valign: center;
+
+        styles [
+          "flat",
+        ]
+      }
+    }
+
+    Adw.SwitchRow louder {
+      title: "Louder Than 100%";
+      subtitle: "The volume goes up to 150%, which can distort the sound";
+    }
+  }
+
+  Adw.PreferencesGroup input_group {
+    title: "Input";
+    visible: false;
+
+    Adw.ComboRow input_device {
+      title: "Input Device";
+
+      model: StringList {};
+    }
+
+    Adw.ActionRow {
+      title: "Volume";
+
+      [suffix]
+      Scale input_volume {
+        width-request: 280;
+        valign: center;
+        draw-value: false;
+
+        adjustment: Adjustment {
+          upper: 1;
+          step-increment: 0.05;
+          page-increment: 0.1;
+        };
+      }
+
+      [suffix]
+      ToggleButton input_mute {
+        icon-name: "microphone-disabled-symbolic";
+        tooltip-text: "Mute";
+        valign: center;
+
+        styles [
+          "flat",
+        ]
+      }
+    }
+  }
+
+  Adw.PreferencesGroup apps_group {
+    title: "Apps";
+    description: "Each app playing sound, at its own volume";
+    visible: false;
+
+    ListBox apps {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+
+  Adw.PreferencesGroup alerts_group {
+    title: "Alerts";
+
+    Adw.SwitchRow event_sounds {
+      title: "Alert Sounds";
+      subtitle: "For events such as a screenshot taken or a notification";
+    }
+
+    Adw.SwitchRow bell {
+      title: "App Bells";
+      subtitle: "Heard when an app rings, a terminal for one";
+    }
+  }
+
   Adw.PreferencesGroup keys_group {
     title: "Volume Keys";
 

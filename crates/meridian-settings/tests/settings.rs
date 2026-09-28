@@ -1338,9 +1338,147 @@ mod window_rules {
     }
 }
 
+mod sound {
+    use glib::{Variant, prelude::*};
+
+    use super::*;
+
+    const DAEMON: &str = "org.meridian.Daemon";
+    const AUDIO_PATH: &str = "/org/meridian/Audio";
+    const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
+  <method name="SetVolume"><arg type="d" direction="in"/></method>
+  <method name="SetMuted"><arg type="b" direction="in"/></method>
+  <method name="SetDefaultOutput"><arg type="s" direction="in"/></method>
+  <method name="SetInputMuted"><arg type="b" direction="in"/></method>
+  <method name="SetDefaultInput"><arg type="s" direction="in"/></method>
+  <method name="SetInputVolume"><arg type="d" direction="in"/></method>
+  <method name="SetStreamVolume"><arg type="u" direction="in"/><arg type="d" direction="in"/></method>
+  <method name="SetStreamMuted"><arg type="u" direction="in"/><arg type="b" direction="in"/></method>
+  <property name="Available" type="b" access="read"/>
+  <property name="Volume" type="d" access="read"/>
+  <property name="Muted" type="b" access="read"/>
+  <property name="Outputs" type="a(ss)" access="read"/>
+  <property name="DefaultOutput" type="s" access="read"/>
+  <property name="HasInput" type="b" access="read"/>
+  <property name="InputMuted" type="b" access="read"/>
+  <property name="Inputs" type="a(ss)" access="read"/>
+  <property name="DefaultInput" type="s" access="read"/>
+  <property name="InputVolume" type="d" access="read"/>
+  <property name="Streams" type="a(ussdb)" access="read"/>
+</interface></node>"#;
+
+    fn daemon(session: &Session) -> Service {
+        Service::builder(DAEMON)
+            .object_with_properties(
+                AUDIO_PATH,
+                AUDIO_XML,
+                &[
+                    ("Available", true.to_variant()),
+                    ("Volume", 0.5.to_variant()),
+                    ("Muted", false.to_variant()),
+                    (
+                        "Outputs",
+                        vec![("one", "Speakers One"), ("two", "Speakers Two")].to_variant(),
+                    ),
+                    ("DefaultOutput", "one".to_variant()),
+                    ("HasInput", true.to_variant()),
+                    ("InputMuted", false.to_variant()),
+                    (
+                        "Inputs",
+                        vec![("headset", "Headset"), ("microphone", "Microphone")].to_variant(),
+                    ),
+                    ("DefaultInput", "microphone".to_variant()),
+                    ("InputVolume", 0.5.to_variant()),
+                    (
+                        "Streams",
+                        vec![(42u32, "Player", "", 0.5, false)].to_variant(),
+                    ),
+                ],
+                |_, _| Ok(None),
+            )
+            .start(session.session_bus().address())
+    }
+
+    fn open() -> (Settings, Service) {
+        let mut started = None;
+        let settings = Settings::prepared(Session::builder().size(1600, 1100), |session| {
+            started = Some(daemon(session));
+        })
+        .tall(1100);
+        settings.open(Page::Sound);
+        settings.session.compositor().settle();
+        (settings, started.expect("the daemon"))
+    }
+
+    const OUTPUT_DEVICE: i32 = 136;
+    const OUTPUT_VOLUME: (i32, i32) = (780, 191);
+    const OUTPUT_MUTE: (i32, i32) = (848, 191);
+    const LOUDER: (i32, i32) = (843, 247);
+    const INPUT_DEVICE: i32 = 364;
+    const PLAYER_VOLUME: (i32, i32) = (600, 553);
+    const PLAYER_MUTE: (i32, i32) = (848, 553);
+
+    #[track_caller]
+    fn called(daemon: &Service, method: &str) -> Variant {
+        wait_until(&format!("{method} called"), || {
+            !daemon.calls_to(method).is_empty()
+        });
+        daemon.calls_to(method).pop().unwrap().parameters
+    }
+
+    #[test]
+    fn an_output_picked() {
+        let (settings, daemon) = open();
+        settings.pick(OUTPUT_DEVICE, &["Down"]);
+        assert_eq!(called(&daemon, "SetDefaultOutput"), ("two",).to_variant());
+    }
+
+    #[test]
+    fn the_output_turned_up_and_muted() {
+        let (settings, daemon) = open();
+        settings.click(OUTPUT_VOLUME.0, OUTPUT_VOLUME.1);
+        let (volume,): (f64,) = called(&daemon, "SetVolume").get().unwrap();
+        assert!(volume > 0.5, "turned to {volume}");
+        settings.click(OUTPUT_MUTE.0, OUTPUT_MUTE.1);
+        assert_eq!(called(&daemon, "SetMuted"), (true,).to_variant());
+    }
+
+    #[test]
+    fn louder_than_full() {
+        let (settings, _daemon) = open();
+        settings.click(LOUDER.0, LOUDER.1);
+        settings.wait_value("org.meridian.sound", "louder", "true");
+    }
+
+    #[test]
+    fn an_input_picked() {
+        let (settings, daemon) = open();
+        settings.pick(INPUT_DEVICE, &["Up"]);
+        assert_eq!(
+            called(&daemon, "SetDefaultInput"),
+            ("headset",).to_variant()
+        );
+    }
+
+    #[test]
+    fn an_app_turned_down_and_muted() {
+        let (settings, daemon) = open();
+        settings.click(PLAYER_VOLUME.0, PLAYER_VOLUME.1);
+        let (id, volume): (u32, f64) = called(&daemon, "SetStreamVolume").get().unwrap();
+        assert_eq!(id, 42);
+        assert!(volume < 0.5, "turned to {volume}");
+        settings.click(PLAYER_MUTE.0, PLAYER_MUTE.1);
+        assert_eq!(
+            called(&daemon, "SetStreamMuted"),
+            (42u32, true).to_variant()
+        );
+    }
+}
+
 #[test]
 fn the_volume_step() {
-    const MORE_VOLUME_STEP: (i32, i32) = (846, 137);
+    // Under the alerts, with no sound to show.
+    const MORE_VOLUME_STEP: (i32, i32) = (846, 310);
     let settings = Settings::standard();
     settings.open(Page::Sound);
     settings.click(MORE_VOLUME_STEP.0, MORE_VOLUME_STEP.1);
