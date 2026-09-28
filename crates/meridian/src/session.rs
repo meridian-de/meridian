@@ -115,7 +115,7 @@ impl ShellActions {
     /// Meridian's own when it names none.
     pub fn new(environment: &[(OsString, OsString)]) -> Self {
         Self {
-            address: bus_address(environment),
+            address: bus_address(environment, gio::BusType::Session),
             sender: None,
             repeat: None,
         }
@@ -200,11 +200,18 @@ const SYSTEMD: Destination = Destination {
     interface: "org.freedesktop.systemd1.Manager",
 };
 
-pub(crate) fn bus_address(environment: &[(OsString, OsString)]) -> Option<String> {
+pub(crate) fn bus_address(
+    environment: &[(OsString, OsString)],
+    kind: gio::BusType,
+) -> Option<String> {
+    let variable = match kind {
+        gio::BusType::System => "DBUS_SYSTEM_BUS_ADDRESS",
+        _ => "DBUS_SESSION_BUS_ADDRESS",
+    };
     environment
         .iter()
         .rev()
-        .find(|(name, _)| name == "DBUS_SESSION_BUS_ADDRESS")
+        .find(|(name, _)| name == variable)
         .map(|(_, address)| address.to_string_lossy().into_owned())
 }
 
@@ -215,15 +222,26 @@ pub(crate) fn bus(address: Option<&str>) -> Option<gio::DBusConnection> {
     }
 }
 
+pub(crate) fn system_bus(address: Option<&str>) -> Option<gio::DBusConnection> {
+    let Some(address) = address else {
+        return shared(gio::BusType::System);
+    };
+    bus_at(address)
+}
+
 fn session_bus() -> Option<gio::DBusConnection> {
-    match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+    shared(gio::BusType::Session)
+}
+
+fn shared(kind: gio::BusType) -> Option<gio::DBusConnection> {
+    match gio::bus_get_sync(kind, gio::Cancellable::NONE) {
         Ok(bus) => {
             // The bus going away is no reason for the compositor to.
             bus.set_exit_on_close(false);
             Some(bus)
         }
         Err(error) => {
-            warn!("no session bus: {error}");
+            warn!("no {kind:?} bus: {error}");
             None
         }
     }
@@ -237,7 +255,7 @@ fn bus_at(address: &str) -> Option<gio::DBusConnection> {
         None,
         gio::Cancellable::NONE,
     )
-    .inspect_err(|error| warn!("no session bus at {address}: {error}"))
+    .inspect_err(|error| warn!("no bus at {address}: {error}"))
     .ok()
 }
 

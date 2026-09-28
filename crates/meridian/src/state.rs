@@ -98,6 +98,7 @@ use crate::{
     places::Places,
     pointer::HotCorner,
     priority::Priority,
+    realtime,
     render::snapshot::Snapshot,
     screen_time::{self, ScreenTime},
     security::unsandboxed,
@@ -579,12 +580,16 @@ impl State {
             touches: HashMap::new(),
             touchscreens: 0,
             pen: Pen::default(),
-            priority: config
-                .cgroups
-                .clone()
-                .map(|places| Priority::start(places, session::bus_address(&config.environment))),
+            priority: config.cgroups.clone().map(|places| {
+                let bus = session::bus_address(&config.environment, gio::BusType::Session);
+                Priority::start(places, bus)
+            }),
             pictures,
         };
+        if config.realtime {
+            let bus = session::bus_address(&config.environment, gio::BusType::System);
+            realtime::start(&state.loop_handle, bus);
+        }
 
         state.load_wallpaper();
         crate::tearing::create_global(&state.display);

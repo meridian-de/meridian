@@ -152,6 +152,7 @@ fn compositor() -> ExitCode {
         settings: SettingsSource::Session,
         desktop_session: cli.session,
         cgroups: cli.session.then(meridian_dmem::Places::system),
+        realtime: backend == BackendKind::Tty,
         x11: !cli.greeter,
         // A headless run, as tests make, keeps nothing of the user's, and
         // the login screen has no user to keep anything for.

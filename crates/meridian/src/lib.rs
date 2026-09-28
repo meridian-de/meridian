@@ -37,6 +37,7 @@ mod places;
 mod pointer;
 mod priority;
 mod protocols;
+mod realtime;
 mod render;
 mod requests;
 mod root_drop;

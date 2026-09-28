@@ -1311,6 +1311,7 @@ dependencies = [
  "gio-unix",
  "glam",
  "glib",
+ "libc",
  "meridian-displays",
  "meridian-dmem",
  "meridian-testing",

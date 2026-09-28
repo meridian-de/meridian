@@ -40,6 +40,9 @@ pub struct Config {
     /// The cgroups the focused app's unit is prioritized in, for CPU time
     /// and graphics memory as the settings ask; with none, nothing is.
     pub cgroups: Option<meridian_dmem::Places>,
+    /// Run the loop at realtime priority, asked of rtkit on the system bus
+    /// `environment` names, or the system's own.
+    pub realtime: bool,
 }
 
 impl Default for Config {
@@ -55,6 +58,7 @@ impl Default for Config {
             environment: Vec::new(),
             desktop_session: false,
             cgroups: None,
+            realtime: false,
             x11: false,
             places: None,
             screen_time: None,
