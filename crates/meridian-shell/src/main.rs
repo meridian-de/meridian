@@ -15,6 +15,8 @@ mod motion;
 mod overlays;
 mod painted;
 mod panel;
+#[cfg(test)]
+mod probe;
 mod protocols;
 mod question;
 mod room;

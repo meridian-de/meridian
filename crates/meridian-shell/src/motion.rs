@@ -104,7 +104,7 @@ impl Fade {
     /// From wherever it is, easing out over `msec`, or at once for none.
     pub fn to(&self, shown: bool, msec: u32) {
         if let Some(animation) = self.animation.take() {
-            animation.skip();
+            animation.pause();
         }
         let target = if shown { 1.0 } else { 0.0 };
         if msec == 0 {
@@ -230,7 +230,10 @@ fn pose(plate: &gtk::Widget, content: &gtk::Widget, moved: &dyn Fn(f64), shown: 
 
 #[cfg(test)]
 mod tests {
-    use super::timed;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::probe::{in_session, show, spin, spin_until};
 
     #[test]
     fn durations_are_found_among_the_rest() {
@@ -242,5 +245,22 @@ mod tests {
             "transition: opacity 400ms ease, min-width 30ms; margin: 3px"
         );
         assert_eq!(timed("items, 0ms", 2.0), "items, 0ms");
+    }
+
+    #[test]
+    fn a_fade_turned_back_carries_on_from_where_it_was() {
+        in_session(|| {
+            let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let _window = show(&widget);
+            let fade = Fade::new(&widget);
+            fade.to(false, 20_000);
+            spin_until("the fade under way", || widget.opacity() < 0.9);
+            let before = widget.opacity();
+            assert!(before > 0.05 && before < 0.95, "{before}");
+            fade.to(true, 20_000);
+            let after = widget.opacity();
+            assert!((before - after).abs() < 0.01, "{before} then {after}");
+            spin_until("it going on to shown", || widget.opacity() > after);
+        });
     }
 }
