@@ -188,6 +188,15 @@ popover.shell-menu > contents {
     font-weight: normal;
     background: none;
 }
+.control-center .choice-heading {
+    padding: 10px 12px 2px;
+    min-height: 26px;
+    font-size: 12px;
+    font-weight: bold;
+}
+.control-center .choice-heading > label {
+    opacity: 0.6;
+}
 .control-center button.choice:hover {
     background-color: alpha(currentColor, 0.08);
 }

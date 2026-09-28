@@ -70,6 +70,7 @@ const FAR: &str = "/org/freedesktop/NetworkManager/AccessPoint/3";
 const ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/1";
 const OFFICE: &str = "/org/freedesktop/NetworkManager/Settings/2";
 const OFFICE_ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/2";
+const TUNNEL_ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/3";
 const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager">
   <method name="ActivateConnection">
     <arg type="o" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
@@ -122,6 +123,7 @@ const VPN_ACTIVE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkMa
   <property name="Id" type="s" access="read"/>
   <property name="Connection" type="o" access="read"/>
   <property name="State" type="u" access="read"/>
+  <property name="Type" type="s" access="read"/>
 </interface></node>"#;
 
 const ADAPTER: &str = "/org/bluez/hci0";
@@ -325,7 +327,7 @@ fn network_manager(session: &Session, vpn: bool) -> Service {
             let saved = if vpn { vec![path(OFFICE)] } else { Vec::new() };
             Ok(Some((saved,).to_variant()))
         });
-    office(builder).start(session.system_bus().address())
+    tunnel(office(builder)).start(session.system_bus().address())
 }
 
 fn manager_called(call: &Call, properties: &Properties) -> Option<Variant> {
@@ -370,6 +372,19 @@ fn office(builder: ServiceBuilder) -> ServiceBuilder {
                 ("State", 2u32.to_variant()),
             ],
         )
+}
+
+fn tunnel(builder: ServiceBuilder) -> ServiceBuilder {
+    builder.properties(
+        TUNNEL_ACTIVE,
+        VPN_ACTIVE_XML,
+        &[
+            ("Id", "tun0".to_variant()),
+            ("Connection", path("/").to_variant()),
+            ("State", 2u32.to_variant()),
+            ("Type", "tun".to_variant()),
+        ],
+    )
 }
 
 fn bluez(session: &Session) -> Service {
@@ -605,8 +620,13 @@ const BACK: (i32, i32) = (581, 74);
 const PAGE_SWITCH: (i32, i32) = (908, 74);
 const OSD: (i32, i32) = (592, 519);
 
-fn choice(row: i32) -> (i32, i32) {
+const fn choice(row: i32) -> (i32, i32) {
     (640, 120 + 40 * row)
+}
+
+const fn choice_under(headings: i32, row: i32) -> (i32, i32) {
+    let (x, y) = choice(row);
+    (x, y + 38 * headings)
 }
 
 fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
@@ -892,15 +912,14 @@ fn the_power_mode_tile_goes_to_the_next_mode() {
     );
 }
 
-/// Where a VPN set up is on the network's page: after the links and Wi-Fi.
-const VPN_CHOICE: i32 = 4;
+const VPN_CHOICE: (i32, i32) = choice_under(3, 3);
 
 #[test]
 fn a_vpn_set_up_is_brought_up_and_down_from_the_network_page() {
     let center = Center::start_with_vpn();
     center.open_menu();
     center.click_and_settle(NETWORK_PAGE);
-    center.click(choice(VPN_CHOICE));
+    center.click(VPN_CHOICE);
     let activate = wait_called(center.network(), "ActivateConnection");
     let (connection, _, _) = activate
         .parameters
@@ -908,7 +927,7 @@ fn a_vpn_set_up_is_brought_up_and_down_from_the_network_page() {
         .expect("a connection to bring up");
     assert_eq!(connection.as_str(), OFFICE);
     center.session.compositor().settle();
-    center.click(choice(VPN_CHOICE));
+    center.click(VPN_CHOICE);
     let deactivate = wait_called(center.network(), "DeactivateConnection");
     assert_eq!(
         deactivate
@@ -919,6 +938,26 @@ fn a_vpn_set_up_is_brought_up_and_down_from_the_network_page() {
             .as_str(),
         OFFICE_ACTIVE
     );
+}
+
+#[test]
+fn a_tunnel_brought_up_elsewhere_shows_in_the_bar() {
+    let center = Center::start();
+    // Left of the icons the bar shows already, where one more goes.
+    let bar = |image: &Image| {
+        (840..900)
+            .flat_map(|x| (8..24).map(move |y| (x, y)))
+            .map(|(x, y)| image.pixel(x, y))
+            .collect::<Vec<_>>()
+    };
+    let before = bar(&center.screenshot());
+    center
+        .network()
+        .properties(NM)
+        .set("ActiveConnections", paths(&[ACTIVE, TUNNEL_ACTIVE]));
+    wait_until("an icon for the tunnel", || {
+        bar(&center.screenshot()) != before
+    });
 }
 
 const SWITCH_ON: (i32, i32) = (895, 74);
@@ -1024,7 +1063,7 @@ fn wired_is_disconnected_from_the_wifi_page() {
     let center = Center::start();
     center.open_menu();
     center.click_and_settle(NETWORK_PAGE);
-    center.click(choice(1));
+    center.click(choice_under(1, 1));
     assert_eq!(wait_called(center.network(), "Disconnect").path, WIRED);
 }
 
@@ -1041,7 +1080,9 @@ fn wifi_is_switched_off_from_the_page_while_wired() {
     let center = Center::start();
     center.open_menu();
     center.click_and_settle(NETWORK_PAGE);
-    center.click(choice(3));
+    // The switch at the end of the Wi-Fi heading.
+    let (_, y) = choice_under(2, 3);
+    center.click((895, y - 1));
     wait_set(center.network(), "WirelessEnabled", &false.to_variant());
 }
 
@@ -1050,7 +1091,7 @@ fn a_phone_is_brought_up_over_bluetooth_from_the_page() {
     let center = Center::start();
     center.open_menu();
     center.click_and_settle(NETWORK_PAGE);
-    center.click(choice(2));
+    center.click(choice_under(2, 2));
     let activate = wait_called(center.network(), "ActivateConnection");
     let (_, device, _) = activate
         .parameters
@@ -1084,7 +1125,7 @@ fn an_open_network_is_joined_from_the_list() {
     center.open_menu();
     center.click_and_settle(NETWORK_PAGE);
     wait_called(center.network(), "RequestScan");
-    center.click(choice(5));
+    center.click(choice_under(3, 4));
     let join = wait_called(center.network(), "AddAndActivateConnection");
     let (settings, _, point) = join
         .parameters
@@ -1104,7 +1145,7 @@ fn a_secured_network_asks_for_its_password() {
     let compositor = center.session.compositor();
     center.open_menu();
     center.click_and_settle(NETWORK_PAGE);
-    center.click(choice(4));
+    center.click(choice_under(3, 3));
     // The screen dims under the question.
     let before = center.screenshot().pixel(20, 300);
     wait_until("the password to be asked", || {

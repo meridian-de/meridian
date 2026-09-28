@@ -86,6 +86,20 @@ impl Page {
         button
     }
 
+    /// A heading over the choices after it; a switch or the like can go
+    /// at its end.
+    pub fn add_heading(&self, title: &str) -> gtk::Box {
+        let label = gtk::Label::builder()
+            .label(title)
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        let heading = gtk::Box::builder().css_classes(["choice-heading"]).build();
+        heading.append(&label);
+        self.list.append(&heading);
+        heading
+    }
+
     pub fn clear_choices(&self) {
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
