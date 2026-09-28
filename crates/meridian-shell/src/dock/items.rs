@@ -363,10 +363,12 @@ impl Dock {
                 REMOVE_ROOM + size / 2 + dy.round() as i32,
             );
         });
+        let refused = cancel_when_let_go(&drag, item.button.upcast_ref());
         // Dragged off the dock, a pinned app is unpinned.
         let (dock, weak_item) = (Rc::downgrade(self), Rc::downgrade(item));
         drag.connect_drag_end(move |_, _, _| {
             if let (Some(dock), Some(item)) = (dock.upgrade(), weak_item.upgrade())
+                && !refused.replace(false)
                 && !dock.dropped_here.get()
                 && item.pinned.get()
             {
@@ -398,6 +400,25 @@ impl Dock {
         });
         item.button.add_controller(hover);
     }
+}
+
+fn cancel_when_let_go(drag: &gtk::DragSource, widget: &gtk::Widget) -> Rc<Cell<bool>> {
+    let refused = Rc::new(Cell::new(false));
+    let let_go = gtk::EventControllerLegacy::new();
+    let_go.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let (weak_drag, turned_down) = (drag.downgrade(), Rc::clone(&refused));
+    let_go.connect_event(move |_, event| {
+        if event.event_type() == gdk::EventType::ButtonRelease
+            && let Some(drag) = weak_drag.upgrade()
+            && drag.drag().is_some()
+        {
+            turned_down.set(true);
+            drag.drag_cancel();
+        }
+        glib::Propagation::Proceed
+    });
+    widget.add_controller(let_go);
+    refused
 }
 
 /// Shows `hint` while nothing where the drag is would take it, so that a

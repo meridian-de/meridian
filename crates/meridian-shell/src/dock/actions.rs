@@ -182,7 +182,7 @@ impl Dock {
             }
             // An open menu holds the icons where they were, so that it
             // stays by its own.
-            if !dock.menu_open.get() {
+            if !dock.menu_open.get() && !dock.dragging() {
                 dock.pointer_x.set(x - f64::from(dock.window.width()) / 2.0);
                 dock.zoom_to(true);
             }

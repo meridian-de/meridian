@@ -972,6 +972,67 @@ fn icons_do_not_grow_while_one_is_dragged() {
 }
 
 #[test]
+fn icons_grown_shrink_as_a_drag_starts() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/gnome/desktop/interface",
+        "enable-animations",
+        "true",
+    ));
+    let compositor = dock.session.compositor();
+    dock.gsettings(
+        "org.meridian.dock",
+        "favorite-apps",
+        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_beta, beta) = dock.open(BETA);
+    compositor.move_window(alpha.id, 0, 0);
+    compositor.move_window(beta.id, 0, 0);
+    let rest = dock.resting_icon(beta.id);
+    dock.gsettings("org.meridian.dock", "magnification-scale", "2.0");
+    dock.gsettings("org.meridian.dock", "magnification", "true");
+    let (x, y) = centre(dock.resting_icon(alpha.id));
+    compositor.move_pointer(x, y);
+    wait_until("Beta to grow beside the pointer", || {
+        dock.icon_of(beta.id).width > rest.width
+    });
+
+    // Taken up quickly towards Beta, as a flick does.
+    compositor.hold_dragged((x, y), (x, y));
+    for step in 1..=4 {
+        pause(8);
+        compositor.move_pointer(x + 3 * step, y - 5 * step);
+    }
+    wait_until("Beta back to its size at rest", || {
+        dock.icon_of(beta.id).width == rest.width
+    });
+    compositor.release();
+}
+
+#[test]
+fn an_icon_let_go_before_its_drag_starts_stays_in_its_place() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, alpha) = dock.open(ALPHA);
+    compositor.move_window(alpha.id, 0, 0);
+    let icon = dock.resting_icon(alpha.id);
+    let (x, y) = centre(icon);
+
+    // Let go of before the compositor hears of the drag, which it turns
+    // down then.
+    compositor.hold_dragged((x, y), (x, y));
+    compositor.move_pointer(x + 8, y - 20);
+    compositor.move_pointer(x + 16, y - 60);
+    compositor.release();
+    pause(1000);
+    assert_eq!(dock.resting_icon(alpha.id), icon);
+    assert_eq!(
+        dock.setting("org.meridian.dock", "favorite-apps"),
+        format!("['{ALPHA}.desktop']")
+    );
+}
+
+#[test]
 fn the_trash_shows_something_is_in_it_and_a_click_opens_it() {
     let dock = Dock::start();
     install(
