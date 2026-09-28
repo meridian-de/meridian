@@ -41,18 +41,33 @@ const SOURCE: &str = "Audio/Source";
 const DEFAULT_SINK: &str = "default.audio.sink";
 const DEFAULT_SOURCE: &str = "default.audio.source";
 const CONFIGURED_SINK: &str = "default.configured.audio.sink";
+const CONFIGURED_SOURCE: &str = "default.configured.audio.source";
+const PLAYING: &str = "Stream/Output/Audio";
 const RECORDING: &str = "Stream/Input/Audio";
 const VIDEO_SOURCE: &str = "Video/Source";
 const SCREENCAST: &str = "meridian-screencast";
 
-/// A sound output.
+/// A sound output or input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
     pub name: String,
     pub description: String,
 }
 
-/// What the top bar shows of the sound.
+/// An app playing sound.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stream {
+    /// Its node's.
+    pub id: u32,
+    pub app: String,
+    /// An icon name, or none.
+    pub icon: String,
+    /// On the cubic scale.
+    pub volume: f64,
+    pub muted: bool,
+}
+
+/// What the top bar and Settings show of the sound.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sound {
     /// By description.
@@ -61,8 +76,15 @@ pub struct Sound {
     /// Of the default output, on the cubic scale.
     pub volume: f64,
     pub muted: bool,
+    /// By description.
+    pub inputs: Vec<Output>,
+    pub default_input: Option<String>,
+    /// Of the default input, on the cubic scale.
+    pub input_volume: f64,
     /// Whether the default input is muted, when there is one.
     pub input_muted: Option<bool>,
+    /// By app.
+    pub streams: Vec<Stream>,
 }
 
 /// What the top bar shows of apps watching and listening.
@@ -156,10 +178,39 @@ impl Mixer {
         }
     }
 
+    /// Sets the default input's volume and whether it is muted.
+    pub fn set_input_volume(&self, volume: f64, muted: bool) {
+        let graph = self.graph.borrow();
+        if let Some(id) = graph.default_node(SOURCE) {
+            graph.set_volume(id, Some(volume), muted);
+        }
+    }
+
+    /// Sets the volume of the stream with the node `id`, and whether it is
+    /// muted, leaving the volume be for none.
+    pub fn set_stream_volume(&self, id: u32, volume: Option<f64>, muted: bool) {
+        let graph = self.graph.borrow();
+        if graph
+            .nodes
+            .get(&id)
+            .is_some_and(|node| node.facts.media_class == PLAYING)
+        {
+            graph.set_volume(id, volume, muted);
+        }
+    }
+
     pub fn set_default_output(&self, name: &str) {
+        self.set_default(CONFIGURED_SINK, name);
+    }
+
+    pub fn set_default_input(&self, name: &str) {
+        self.set_default(CONFIGURED_SOURCE, name);
+    }
+
+    fn set_default(&self, key: &str, name: &str) {
         if let Some((metadata, _)) = &self.graph.borrow().metadata {
             let value = serde_json::json!({ "name": name }).to_string();
-            metadata.set_property(0, CONFIGURED_SINK, Some("Spa:String:JSON"), Some(&value));
+            metadata.set_property(0, key, Some("Spa:String:JSON"), Some(&value));
         }
     }
 }
@@ -266,6 +317,7 @@ struct NodeFacts {
     device: Option<u32>,
     profile_device: Option<i32>,
     app: Option<String>,
+    app_icon: Option<String>,
     device_api: Option<String>,
     monitor: bool,
 }
@@ -347,11 +399,11 @@ impl Graph {
         route.or_else(|| Some((Target::Node(&node.proxy), node.volume.as_ref()?)))
     }
 
-    fn sound(&self) -> Sound {
-        let mut outputs: Vec<Output> = self
+    fn endpoints(&self, class: &str) -> Vec<Output> {
+        let mut endpoints: Vec<Output> = self
             .nodes
             .values()
-            .filter(|node| node.facts.media_class == SINK)
+            .filter(|node| node.facts.media_class.starts_with(class))
             .filter_map(|node| {
                 let name = node.facts.name.clone()?;
                 let description = node
@@ -362,12 +414,40 @@ impl Graph {
                 Some(Output { name, description })
             })
             .collect();
-        outputs.sort_by(|a, b| a.description.cmp(&b.description));
+        endpoints.sort_by(|a, b| a.description.cmp(&b.description));
+        endpoints
+    }
+
+    fn streams(&self) -> Vec<Stream> {
+        let mut streams: Vec<Stream> = self
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.facts.media_class == PLAYING)
+            .filter_map(|(&id, node)| {
+                let (_, volume) = self.volume(id)?;
+                Some(Stream {
+                    id,
+                    app: node
+                        .facts
+                        .app
+                        .clone()
+                        .or_else(|| node.facts.description.clone())
+                        .or_else(|| node.facts.name.clone())?,
+                    icon: node.facts.app_icon.clone().unwrap_or_default(),
+                    volume: volume.level(),
+                    muted: volume.muted,
+                })
+            })
+            .collect();
+        streams.sort_by(|a, b| a.app.cmp(&b.app).then(a.id.cmp(&b.id)));
+        streams
+    }
+
+    fn sound(&self) -> Sound {
         let mut sound = Sound {
-            input_muted: self
-                .default_node(SOURCE)
-                .and_then(|id| self.volume(id))
-                .map(|(_, volume)| volume.muted),
+            outputs: self.endpoints(SINK),
+            inputs: self.endpoints(SOURCE),
+            streams: self.streams(),
             ..Sound::default()
         };
         if let Some(id) = self.default_node(SINK) {
@@ -377,7 +457,13 @@ impl Graph {
                 sound.muted = volume.muted;
             }
         }
-        sound.outputs = outputs;
+        if let Some(id) = self.default_node(SOURCE) {
+            sound.default_input.clone_from(&self.nodes[&id].facts.name);
+            if let Some((_, volume)) = self.volume(id) {
+                sound.input_volume = volume.level();
+                sound.input_muted = Some(volume.muted);
+            }
+        }
         sound
     }
 
@@ -550,6 +636,7 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
                 device: prop(props, "device.id").and_then(|id| id.parse().ok()),
                 profile_device: prop(props, "card.profile.device").and_then(|id| id.parse().ok()),
                 app: prop(props, "application.name").map(str::to_owned),
+                app_icon: prop(props, "application.icon-name").map(str::to_owned),
                 device_api: prop(props, "device.api").map(str::to_owned),
                 monitor: set("stream.monitor") || set("stream.capture.sink"),
             };

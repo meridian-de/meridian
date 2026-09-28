@@ -242,6 +242,18 @@ impl Session {
             .unwrap();
     }
 
+    fn play(&mut self, app: &str) {
+        let file = self.directory.path().join("silence.wav");
+        fs::write(&file, silence(60)).unwrap();
+        let mut command = self.command("pw-play");
+        command
+            .arg("-P")
+            .arg(format!("{{ application.name={app} }}"))
+            .arg(file);
+        let child = command.spawn().expect("pw-play runs");
+        self.processes.push(Killed(child));
+    }
+
     fn add_video_source(&self, name: &str, properties: &str) {
         self.run(
             "pw-cli",
@@ -290,6 +302,30 @@ impl Session {
             .unwrap_or_else(|| panic!("wpctl said {told:?}"));
         (volume, told.contains("[MUTED]"))
     }
+}
+
+fn silence(seconds: u32) -> Vec<u8> {
+    const RATE: u32 = 8000;
+    let length = RATE * 2 * seconds;
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + length).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&RATE.to_le_bytes());
+    wav.extend_from_slice(&(RATE * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&length.to_le_bytes());
+    wav.resize(wav.len() + length as usize, 0);
+    wav
+}
+
+fn streams(session: &Session) -> Vec<(u32, String, String, f64, bool)> {
+    session.get("Streams").get().unwrap()
 }
 
 fn close(a: f64, b: f64) -> bool {
@@ -354,6 +390,74 @@ fn the_default_input_is_muted() {
     wait_until("the input muted", || {
         session.get("InputMuted") == true.to_variant()
     });
+}
+
+#[test]
+fn the_inputs_are_listed_and_the_default_one_chosen() {
+    let session = Session::with_sound();
+    session.run(
+        "pw-cli",
+        &[
+            "create-node",
+            "adapter",
+            "{ factory.name=support.null-audio-sink node.name=headset \
+             node.description=Headset media.class=Audio/Source/Virtual \
+             object.linger=true audio.position=[MONO] }",
+        ],
+    );
+    wait_until("both inputs", || {
+        session.get("Inputs")
+            == vec![("headset", "Headset"), ("microphone", "Microphone")].to_variant()
+    });
+    session.call("SetDefaultInput", &("headset",).to_variant());
+    wait_until("the headset chosen", || {
+        session.get("DefaultInput") == "headset".to_variant()
+    });
+}
+
+#[test]
+fn the_default_inputs_volume_is_set() {
+    let session = Session::with_sound();
+    wait_until("an input", || session.get("HasInput") == true.to_variant());
+    session.call("SetInputVolume", &(0.3,).to_variant());
+    wait_until("the input's volume set", || {
+        session
+            .get("InputVolume")
+            .get::<f64>()
+            .is_some_and(|volume| close(volume, 0.3))
+    });
+    let told = session.run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SOURCE@"]);
+    assert!(told.contains("0.30"), "wpctl said {told:?}");
+}
+
+#[test]
+fn an_app_playing_is_listed_and_its_volume_set() {
+    let mut session = Session::with_sound();
+    session.play("Player");
+    let mut id = 0;
+    wait_until("the app playing", || {
+        streams(&session)
+            .into_iter()
+            .find(|stream| stream.1 == "Player")
+            .is_some_and(|stream| {
+                id = stream.0;
+                true
+            })
+    });
+    session.call("SetStreamVolume", &(id, 0.4).to_variant());
+    wait_until("the app's volume set", || {
+        streams(&session)
+            .iter()
+            .any(|stream| stream.0 == id && close(stream.3, 0.4))
+    });
+    session.call("SetStreamMuted", &(id, true).to_variant());
+    wait_until("the app muted", || {
+        streams(&session)
+            .iter()
+            .any(|stream| stream.0 == id && stream.4)
+    });
+    session.processes.pop();
+    wait_until("the app gone", || streams(&session).is_empty());
 }
 
 #[test]

@@ -1,5 +1,6 @@
-//! org.meridian.Audio: the sound outputs, the default one's volume and
-//! whether the default input is muted, for the top bar and the volume keys.
+//! org.meridian.Audio: the sound outputs and inputs, the default ones'
+//! volumes, and the apps playing sound with theirs, for the top bar, the
+//! volume keys and Settings.
 //! org.meridian.Privacy: which apps record sound, and whether a camera films
 //! or the screen is shared, for the top bar to show. What changes is
 //! announced by `PropertiesChanged`.
@@ -28,6 +29,14 @@ const INTROSPECTION: &str = r#"
     <method name="SetMuted"><arg name="muted" type="b" direction="in"/></method>
     <method name="SetDefaultOutput"><arg name="name" type="s" direction="in"/></method>
     <method name="SetInputMuted"><arg name="muted" type="b" direction="in"/></method>
+    <method name="SetDefaultInput"><arg name="name" type="s" direction="in"/></method>
+    <method name="SetInputVolume"><arg name="volume" type="d" direction="in"/></method>
+    <method name="SetStreamVolume">
+      <arg name="id" type="u" direction="in"/><arg name="volume" type="d" direction="in"/>
+    </method>
+    <method name="SetStreamMuted">
+      <arg name="id" type="u" direction="in"/><arg name="muted" type="b" direction="in"/>
+    </method>
     <property name="Available" type="b" access="read"/>
     <property name="Volume" type="d" access="read"/>
     <property name="Muted" type="b" access="read"/>
@@ -35,10 +44,14 @@ const INTROSPECTION: &str = r#"
     <property name="DefaultOutput" type="s" access="read"/>
     <property name="HasInput" type="b" access="read"/>
     <property name="InputMuted" type="b" access="read"/>
+    <property name="Inputs" type="a(ss)" access="read"/>
+    <property name="DefaultInput" type="s" access="read"/>
+    <property name="InputVolume" type="d" access="read"/>
+    <property name="Streams" type="a(ussdb)" access="read"/>
   </interface>
 </node>
 "#;
-const PROPERTY_NAMES: [&str; 7] = [
+const PROPERTY_NAMES: [&str; 11] = [
     "Available",
     "Volume",
     "Muted",
@@ -46,6 +59,10 @@ const PROPERTY_NAMES: [&str; 7] = [
     "DefaultOutput",
     "HasInput",
     "InputMuted",
+    "Inputs",
+    "DefaultInput",
+    "InputVolume",
+    "Streams",
 ];
 const PRIVACY_PATH: &str = "/org/meridian/Privacy";
 const PRIVACY: &str = "org.meridian.Privacy";
@@ -68,6 +85,10 @@ enum Set {
     Muted(bool),
     DefaultOutput(String),
     InputMuted(bool),
+    DefaultInput(String),
+    InputVolume(f64),
+    StreamVolume(u32, f64),
+    StreamMuted(u32, bool),
 }
 
 impl DBusMethodCall for Set {
@@ -82,6 +103,14 @@ impl DBusMethodCall for Set {
             "SetMuted" => parameters.get().map(|(muted,)| Self::Muted(muted)),
             "SetDefaultOutput" => parameters.get().map(|(name,)| Self::DefaultOutput(name)),
             "SetInputMuted" => parameters.get().map(|(muted,)| Self::InputMuted(muted)),
+            "SetDefaultInput" => parameters.get().map(|(name,)| Self::DefaultInput(name)),
+            "SetInputVolume" => parameters.get().map(|(volume,)| Self::InputVolume(volume)),
+            "SetStreamVolume" => parameters
+                .get()
+                .map(|(id, volume)| Self::StreamVolume(id, volume)),
+            "SetStreamMuted" => parameters
+                .get()
+                .map(|(id, muted)| Self::StreamMuted(id, muted)),
             _ => None,
         };
         call.ok_or_else(|| bus::invalid_call(method, &parameters))
@@ -181,6 +210,24 @@ impl Shared {
             Set::Muted(muted) => mixer.set_volume(sound.volume, muted),
             Set::InputMuted(muted) => mixer.set_input_muted(muted),
             Set::DefaultOutput(name) => mixer.set_default_output(&name),
+            Set::DefaultInput(name) => mixer.set_default_input(&name),
+            Set::InputVolume(volume) => mixer.set_input_volume(
+                volume.clamp(0.0, MAX_VOLUME),
+                sound.input_muted.unwrap_or(false) && volume <= 0.0,
+            ),
+            Set::StreamVolume(id, volume) => {
+                let muted = sound
+                    .streams
+                    .iter()
+                    .find(|stream| stream.id == id)
+                    .is_some_and(|stream| stream.muted);
+                mixer.set_stream_volume(
+                    id,
+                    Some(volume.clamp(0.0, MAX_VOLUME)),
+                    muted && volume <= 0.0,
+                );
+            }
+            Set::StreamMuted(id, muted) => mixer.set_stream_volume(id, None, muted),
         }
     }
 
@@ -292,6 +339,28 @@ fn value_of(sound: &Sound, name: &str) -> Variant {
         "DefaultOutput" => sound.default_output.as_deref().unwrap_or("").to_variant(),
         "HasInput" => sound.input_muted.is_some().to_variant(),
         "InputMuted" => sound.input_muted.unwrap_or(false).to_variant(),
+        "Inputs" => sound
+            .inputs
+            .iter()
+            .map(|input| (input.name.as_str(), input.description.as_str()))
+            .collect::<Vec<_>>()
+            .to_variant(),
+        "DefaultInput" => sound.default_input.as_deref().unwrap_or("").to_variant(),
+        "InputVolume" => sound.input_volume.to_variant(),
+        "Streams" => sound
+            .streams
+            .iter()
+            .map(|stream| {
+                (
+                    stream.id,
+                    stream.app.as_str(),
+                    stream.icon.as_str(),
+                    stream.volume,
+                    stream.muted,
+                )
+            })
+            .collect::<Vec<_>>()
+            .to_variant(),
         _ => unreachable!("gio only asks for {INTERFACE}'s own properties, not {name}"),
     }
 }
