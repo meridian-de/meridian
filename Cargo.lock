@@ -1361,6 +1361,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-dm"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "meridian-lock"
 version = "0.1.0"
 dependencies = [
