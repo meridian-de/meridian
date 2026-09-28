@@ -629,6 +629,39 @@ fn a_window_dropped_on_another_display_s_workspace_goes_over() {
 }
 
 #[test]
+fn a_window_let_go_over_the_others_comes_before_them() {
+    let overview = Overview::start(false);
+    overview.open();
+    assert_eq!(overview.focused(), "blue");
+    let (red, green) = (overview.window("red").id, overview.window("green").id);
+    overview
+        .session
+        .drag(overview.place(red).center(), overview.place(green).center());
+    overview.session.settle();
+    assert_eq!(overview.focused(), "red");
+    overview.key("Escape");
+    wait_until(|| !overview.active(), "the overview closed");
+    overview.session.settle();
+    // In the middle of where red and green overlap.
+    let (red, green) = (overview.session.window(red), overview.session.window(green));
+    let (left, right) = (
+        red.x.max(green.x),
+        (red.x + red.width).min(green.x + green.width),
+    );
+    let (top, bottom) = (
+        red.y.max(green.y),
+        (red.y + red.height).min(green.y + green.height),
+    );
+    assert!(left < right && top < bottom, "{red:?} and {green:?} apart");
+    let middle = (i32::midpoint(left, right), i32::midpoint(top, bottom));
+    let color = overview.session.screenshot().pixel(middle.0, middle.1);
+    assert!(
+        close_to(color, rgb(WINDOWS[0].1)),
+        "{color:02x?} at {middle:?}"
+    );
+}
+
+#[test]
 fn a_window_dropped_elsewhere_goes_back() {
     let overview = Overview::start(false);
     overview.open();

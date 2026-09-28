@@ -194,9 +194,9 @@ pub fn output_elements(
         let id = overview.selected()?;
         let window = windows.iter().find(|window| window.id == id)?;
         let pose = overview.slid_pose(window, workspaces, output, now)?;
-        Some((pose, f64::from(window.frame().size.w)))
+        Some((id, pose, f64::from(window.frame().size.w)))
     });
-    if let (Some(overview), Some((pose, _))) = (overview, selected) {
+    if let (Some(overview), Some((_, pose, _))) = (overview, selected) {
         painter.overview_title(overview, pose);
     }
     // Topmost first, so each goes right after the window it stays under.
@@ -216,19 +216,20 @@ pub fn output_elements(
     closings_under(&mut painter, None);
     // Minimizing, windows go over the ones left shown, which the focus
     // passing to them raised; a window dragged in the overview, or going
-    // into a workspace's picture, goes over them all.
+    // into a workspace's picture, goes over them all, and the one selected
+    // there over the rest, its highlight right under it.
     let above = |id| overview.is_some_and(|overview| overview.above(id));
+    let lifted = |id| selected.is_some_and(|(selected, _, _)| selected == id);
     let mut order: Vec<_> = windows.iter_mut().zip(blocked).rev().collect();
-    order.sort_by_key(|(window, _)| (!above(window.id), !window.minimized));
+    order.sort_by_key(|(window, _)| (!above(window.id), !lifted(window.id), !window.minimized));
     for (window, blocked) in order {
         let spread = overview.and_then(|open| open.slid_pose(window, workspaces, output, now));
         let offset = workspaces.window_offset(window, output, now);
-        if let Some(pose) = spread {
+        if let (Some(pose), Some(overview)) = (spread, overview) {
             painter.window(window, pose, blocked);
+            painter.overview_highlight(overview, selected.filter(|_| lifted(window.id)));
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {
-            let mut pose = window.pose(now);
-            pose.frame.loc.x += offset;
-            painter.window_on_workspace(window, pose, blocked, output, offset);
+            painter.window_on_workspace(window, blocked, output, offset);
         }
         if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
             painter.snap_preview(snapping);
@@ -240,7 +241,7 @@ pub fn output_elements(
             workspaces.row(&output.name()).map(Row::active),
             overview.drop_target(shell.pointer),
         ];
-        painter.overview_backdrop(output, overview, selected, &ringed);
+        painter.overview_backdrop(output, overview, &ringed);
     }
     painter.layers(output, &BELOW, shell);
     painter.wallpaper(output, shell, bounds);
@@ -442,11 +443,12 @@ impl Painter<'_> {
     fn window_on_workspace(
         &mut self,
         window: &mut Window,
-        pose: Pose,
         blocked: bool,
         output: &Output,
         offset: f64,
     ) {
+        let mut pose = window.pose(self.now);
+        pose.frame.loc.x += offset;
         let start = self.elements.len();
         self.window(window, pose, blocked);
         if offset == 0.0 {
@@ -729,36 +731,39 @@ impl Painter<'_> {
         )));
     }
 
+    fn overview_highlight(&mut self, overview: &Overview, selected: Option<(WindowId, Pose, f64)>) {
+        let Some((_, pose, width)) = selected else {
+            return;
+        };
+        let shown = overview.shown.value(self.now) as f32;
+        let scale = if width > 0.0 {
+            pose.frame.size.w / width
+        } else {
+            1.0
+        };
+        let reach = Point::from((overview::HIGHLIGHT, overview::HIGHLIGHT));
+        let area = Rectangle::new(
+            pose.frame.loc - self.place.origin.to_f64() - reach,
+            pose.frame.size + reach.to_size().upscale(2.0),
+        );
+        let radius = f64::from(CORNER_RADIUS) * scale * pose.round + overview::HIGHLIGHT;
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            overview.highlight.clone(),
+            &self.assets.shaders,
+            area,
+            overview::HIGHLIGHT_COLOR,
+            Radii::all(radius),
+            shown,
+        )));
+    }
+
     fn overview_backdrop(
         &mut self,
         output: &Output,
         overview: &Overview,
-        selected: Option<(Pose, f64)>,
         ringed: &[Option<WorkspaceId>],
     ) {
         let shown = overview.shown.value(self.now) as f32;
-        let origin = self.place.origin.to_f64();
-        if let Some((pose, width)) = selected {
-            let scale = if width > 0.0 {
-                pose.frame.size.w / width
-            } else {
-                1.0
-            };
-            let reach = Point::from((overview::HIGHLIGHT, overview::HIGHLIGHT));
-            let area = Rectangle::new(
-                pose.frame.loc - origin - reach,
-                pose.frame.size + reach.to_size().upscale(2.0),
-            );
-            let radius = f64::from(CORNER_RADIUS) * scale * pose.round + overview::HIGHLIGHT;
-            self.elements.push(OutputElement::Shape(RoundedRect::new(
-                overview.highlight.clone(),
-                &self.assets.shaders,
-                area,
-                overview::HIGHLIGHT_COLOR,
-                Radii::all(radius),
-                shown,
-            )));
-        }
         self.overview_strip(output, overview, ringed, shown);
         let size = output_area(output).size.to_f64();
         self.elements.push(OutputElement::Shape(RoundedRect::new(

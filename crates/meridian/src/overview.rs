@@ -656,6 +656,8 @@ impl State {
             self.tidy_workspaces();
         }
         if target == shown {
+            // Let go over another window, it comes before it.
+            self.focus(Some(id));
             self.spread_again(if from.is_some() { Some(id) } else { selected });
             return;
         }
