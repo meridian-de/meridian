@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     fingerprint::{self, Reader, Scan},
+    look::{self, Feedback, column, label},
     media::Media,
     notifications::Waiting,
     pam,
@@ -25,64 +26,6 @@ const SERVICE: &str = "meridian-lock";
 /// How long a lock waits for the wallpaper to load before it goes up
 /// without it, fading it in once loaded.
 const WALLPAPER_WAIT: Duration = Duration::from_millis(500);
-
-// The backdrop is for a session without a wallpaper picture. The picture is
-// drawn larger than the window so that its blurred edges, faded to nothing,
-// fall outside.
-const STYLE: &str = "
-window.lock-screen {
-    background: radial-gradient(circle at 50% 35%, #3d3846, #1e1e24 70%);
-    color: white;
-}
-.lock-wallpaper {
-    filter: blur(48px) brightness(0.72) saturate(1.3);
-    transform: scale(1.1);
-    opacity: 0;
-    transition: opacity 400ms ease;
-}
-.lock-wallpaper.loaded {
-    opacity: 1;
-}
-.lock-top {
-    margin-top: 72px;
-}
-.lock-bottom {
-    margin-bottom: 56px;
-}
-.lock-clock {
-    font-size: 96px;
-    font-weight: 300;
-    font-feature-settings: \"tnum\";
-    text-shadow: 0 2px 12px alpha(black, 0.25);
-}
-.lock-date {
-    font-size: 20px;
-    font-weight: 500;
-    text-shadow: 0 1px 6px alpha(black, 0.3);
-}
-.lock-entry {
-    min-width: 280px;
-    min-height: 40px;
-    padding: 0 14px;
-    border-radius: 99px;
-    background: alpha(white, 0.14);
-    box-shadow: inset 0 1px alpha(white, 0.2), 0 4px 16px alpha(black, 0.18);
-}
-.lock-entry:focus-within {
-    background: alpha(white, 0.2);
-}
-.lock-media, .lock-notifications {
-    margin-top: 24px;
-    padding: 10px 12px;
-    min-width: 320px;
-    border-radius: 18px;
-    background: alpha(white, 0.12);
-    box-shadow: inset 0 1px alpha(white, 0.18), 0 8px 24px alpha(black, 0.16);
-}
-.lock-media .cover {
-    border-radius: 8px;
-}
-";
 
 pub struct Handlers {
     /// The compositor has covered every output.
@@ -137,15 +80,7 @@ impl LockScreen {
         } else {
             real_name
         };
-        let style = gtk::CssProvider::new();
-        style.load_from_string(STYLE);
-        if let Some(display) = gtk::gdk::Display::default() {
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &style,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-        }
+        look::add_style();
         let screen = Rc::new(Self {
             handlers,
             instance: Instance::new(),
@@ -390,29 +325,14 @@ impl LockScreen {
         name.set_margin_bottom(10);
         bottom.append(&name);
 
-        let entry = gtk::PasswordEntry::new();
-        entry.set_show_peek_icon(true);
-        entry.set_property("placeholder-text", "Password");
-        entry.add_css_class("lock-entry");
-        entry.set_halign(gtk::Align::Center);
-        // Every monitor edits the same text, whichever of them has the
-        // keyboard.
-        if let Some(text) = entry.delegate().and_downcast::<gtk::Text>() {
-            text.set_buffer(&self.password);
-        }
+        let entry = look::password_entry(&self.password);
         bottom.append(&entry);
-
-        // The spinner and the status share a line that is always there, so
-        // the prompt does not jump when either shows up.
-        let feedback = gtk::Stack::new();
-        feedback.set_size_request(-1, 32);
-        feedback.set_margin_top(6);
-        let hint = label(&self.hint.borrow(), "dim-label");
-        let spinner = adw::Spinner::new();
-        let status = label("", "error");
-        feedback.add_child(&hint);
-        feedback.add_child(&spinner);
-        feedback.add_child(&status);
+        let Feedback {
+            stack: feedback,
+            hint,
+            spinner,
+            status,
+        } = Feedback::new(&self.hint.borrow());
         bottom.append(&feedback);
         let content = gtk::CenterBox::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -553,17 +473,9 @@ impl LockScreen {
     }
 
     fn tick(&self) {
-        let Ok(now) = glib::DateTime::now_local() else {
+        let Some((time, date)) = look::time_and_date(self.interface.as_ref()) else {
             return;
         };
-        let twelve_hour = self
-            .interface
-            .as_ref()
-            .is_some_and(|interface| interface.string("clock-format") == "12h");
-        let time = now
-            .format(if twelve_hour { "%-l:%M %p" } else { "%H:%M" })
-            .unwrap_or_default();
-        let date = now.format("%A, %B %-d").unwrap_or_default();
         for monitor in self.monitors.borrow().iter() {
             monitor.clock.set_text(&time);
             monitor.date.set_text(&date);
@@ -571,24 +483,7 @@ impl LockScreen {
     }
 }
 
-fn column(style: &str) -> gtk::Box {
-    gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
-        .halign(gtk::Align::Center)
-        .css_classes([style])
-        .build()
-}
-
 fn show_wallpaper(picture: &gtk::Picture, texture: &gtk::gdk::Texture) {
     picture.set_paintable(Some(texture));
     picture.add_css_class("loaded");
-}
-
-fn label(text: &str, style: &str) -> gtk::Label {
-    let label = gtk::Label::new(Some(text));
-    label.set_justify(gtk::Justification::Center);
-    label.set_wrap(true);
-    label.add_css_class(style);
-    label
 }

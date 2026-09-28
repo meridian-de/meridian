@@ -5,6 +5,7 @@ mod fingerprint;
 mod idle;
 mod locker;
 mod logind;
+mod look;
 mod media;
 mod notifications;
 mod pam;
