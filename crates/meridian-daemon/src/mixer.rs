@@ -17,12 +17,12 @@ use std::{
 use pipewire::{
     context::ContextRc,
     core::{CoreRc, PW_ID_CORE},
-    device::{Device, DeviceListener},
+    device::{Device, DeviceChangeMask, DeviceListener},
     metadata::{Metadata, MetadataListener},
     node::{Node, NodeChangeMask, NodeListener},
     registry::{GlobalObject, RegistryRc},
     spa::{
-        param::ParamType,
+        param::{ParamInfo, ParamInfoFlags, ParamType},
         pod::{
             Object, Pod, Property, PropertyFlags, Value, ValueArray, deserialize::PodDeserializer,
             serialize::PodSerializer,
@@ -561,7 +561,6 @@ fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObjec
                 return;
             };
             let listener = follow_node(&proxy, global.id, Rc::downgrade(graph));
-            proxy.subscribe_params(&[ParamType::Props]);
             graph.borrow_mut().nodes.insert(
                 global.id,
                 NodeEntry {
@@ -578,7 +577,6 @@ fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObjec
                 return;
             };
             let listener = follow_device(&proxy, global.id, Rc::downgrade(graph));
-            proxy.subscribe_params(&[ParamType::Route]);
             graph.borrow_mut().devices.insert(
                 global.id,
                 DeviceEntry {
@@ -601,6 +599,12 @@ fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObjec
     }
 }
 
+fn readable(params: &[ParamInfo], kind: ParamType) -> bool {
+    params
+        .iter()
+        .any(|param| param.id() == kind && param.flags().contains(ParamInfoFlags::READ))
+}
+
 fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListener {
     let params = graph.clone();
     proxy
@@ -619,6 +623,13 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
             if node.running != running {
                 node.running = running;
                 graph.changed.post();
+            }
+            if info.change_mask().contains(NodeChangeMask::PARAMS)
+                && readable(info.params(), ParamType::Props)
+                && let Some(node) = graph.nodes.get(&id)
+            {
+                node.proxy
+                    .enum_params(0, Some(ParamType::Props), 0, u32::MAX);
             }
             // Other changes come without the properties.
             if !info.change_mask().contains(NodeChangeMask::PROPS) {
@@ -665,8 +676,23 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
 }
 
 fn follow_device(proxy: &Device, id: u32, graph: Weak<RefCell<Graph>>) -> DeviceListener {
+    let informed = graph.clone();
     proxy
         .add_listener_local()
+        .info(move |info| {
+            if !info.change_mask().contains(DeviceChangeMask::PARAMS)
+                || !readable(info.params(), ParamType::Route)
+            {
+                return;
+            }
+            if let Some(graph) = informed.upgrade()
+                && let Some(device) = graph.borrow().devices.get(&id)
+            {
+                device
+                    .proxy
+                    .enum_params(0, Some(ParamType::Route), 0, u32::MAX);
+            }
+        })
         .param(move |_seq, kind, _index, _next, pod| {
             if kind != ParamType::Route {
                 return;
