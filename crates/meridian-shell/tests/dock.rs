@@ -1142,6 +1142,26 @@ fn a_settings_page_is_found_and_opened() {
 }
 
 #[test]
+fn settings_opens_from_the_foot_of_show_apps() {
+    let dock = Dock::start();
+    let opened = dock.session.directory().join("settings-opened");
+    install(
+        &dock.session,
+        "org.meridian.Settings",
+        &format!("echo opened >> {}", opened.display()),
+        "",
+    );
+    let apps = ShowApps::from(dock);
+    // The first of the buttons at the foot, right of the user.
+    apps.dock
+        .click((apps.dock.width / 2 + 160, apps.dock.height / 2 + 226));
+    apps.wait_closed();
+    wait_until("Settings opened", || {
+        fs::read_to_string(&opened).is_ok_and(|told| told == "opened\n")
+    });
+}
+
+#[test]
 fn a_click_beside_show_apps_closes_it() {
     let apps = ShowApps::open();
     apps.dock.click((10, apps.dock.usable().y + 10));

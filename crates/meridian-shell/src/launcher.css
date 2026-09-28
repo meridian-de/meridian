@@ -85,3 +85,23 @@ listview.launcher-list > row:selected {
 .launcher-badge {
     opacity: 0.6;
 }
+.launcher-foot {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid alpha(currentColor, 0.08);
+}
+.launcher-user {
+    font-weight: bold;
+}
+button.launcher-session {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 99px;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+}
+button.launcher-session:hover {
+    background-color: alpha(currentColor, 0.08);
+}

@@ -2,8 +2,9 @@
 //! search field over a column of categories beside the list, walked with the
 //! arrow keys and started with Enter or a click. The search also works out
 //! sums, and finds open windows and the pages of Settings, each unless turned
-//! off. It holds the keyboard while it is open, and a click anywhere else but
-//! on the dock closes it.
+//! off. At its foot are the user, and buttons for Settings, locking, logging
+//! out and shutting down. It holds the keyboard while it is open, and a click
+//! anywhere else but on the dock closes it.
 
 use std::{
     cell::{Cell, RefCell},
@@ -31,6 +32,13 @@ const RECENT_COUNT: usize = 12;
 const FADE_MSEC: u32 = 200;
 
 const STYLE: &str = include_str!("launcher.css");
+
+const SESSION_BUTTONS: &[(&str, &str, &str)] = &[
+    ("settings", "emblem-system-symbolic", "Settings"),
+    ("lock", "system-lock-screen-symbolic", "Lock"),
+    ("log-out", "system-log-out-symbolic", "Log Out"),
+    ("power-off", "system-shutdown-symbolic", "Shut Down"),
+];
 
 struct Category {
     name: &'static str,
@@ -297,6 +305,7 @@ pub struct Launcher {
     filter: gtk::CustomFilter,
     sorter: gtk::CustomSorter,
     category_buttons: Vec<gtk::ToggleButton>,
+    session_buttons: Vec<gtk::Button>,
     query: Rc<RefCell<Query>>,
     stale: Cell<bool>,
     fade: Fade,
@@ -381,8 +390,10 @@ impl Launcher {
         scrolled.set_hexpand(true);
         body.append(&categories);
         body.append(&scrolled);
+        let (foot, session_buttons) = foot();
         card.append(&search);
         card.append(&body);
+        card.append(&foot);
         window.set_child(Some(&card));
 
         let launcher = Rc::new(Self {
@@ -402,6 +413,7 @@ impl Launcher {
             filter,
             sorter,
             category_buttons,
+            session_buttons,
             query,
             stale: Cell::new(true),
         });
@@ -429,6 +441,14 @@ impl Launcher {
             button.connect_clicked(move |_| {
                 if let Some(launcher) = weak.upgrade() {
                     launcher.pick(index);
+                }
+            });
+        }
+        for button in &self.session_buttons {
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(launcher) = weak.upgrade() {
+                    launcher.close();
                 }
             });
         }
@@ -789,6 +809,44 @@ fn category_column() -> (gtk::Box, Vec<gtk::ToggleButton>) {
         })
         .collect();
     (column, buttons)
+}
+
+fn foot() -> (gtk::Box, Vec<gtk::Button>) {
+    let real_name = glib::real_name().to_string_lossy().into_owned();
+    let name = if real_name.is_empty() || real_name == "Unknown" {
+        glib::user_name().to_string_lossy().into_owned()
+    } else {
+        real_name
+    };
+    let foot = gtk::Box::builder()
+        .spacing(10)
+        .css_classes(["launcher-foot"])
+        .build();
+    foot.append(&adw::Avatar::new(28, Some(&name), true));
+    foot.append(
+        &gtk::Label::builder()
+            .label(&name)
+            .hexpand(true)
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["launcher-user"])
+            .build(),
+    );
+    let buttons = SESSION_BUTTONS
+        .iter()
+        .map(|&(action, icon, name)| {
+            let button = gtk::Button::builder()
+                .icon_name(icon)
+                .tooltip_text(name)
+                .action_name(format!("app.{action}"))
+                .focusable(false)
+                .css_classes(["launcher-session"])
+                .build();
+            foot.append(&button);
+            button
+        })
+        .collect();
+    (foot, buttons)
 }
 
 fn around(apps: gtk::SortListModel) -> (gtk::FlattenListModel, [gio::ListStore; 3]) {
