@@ -387,6 +387,7 @@ fn label(text: &str, style: &str) -> gtk::Label {
     gtk::Label::builder()
         .label(text)
         .wrap(true)
+        .max_width_chars(36)
         .justify(Justification::Center)
         .css_classes([style])
         .build()

@@ -100,12 +100,16 @@ impl Setup {
     }
 
     fn begin(&self, cookie: &str) -> mpsc::Receiver<Result<(), glib::Error>> {
+        self.begin_saying(cookie, "Acting needs you to prove who you are.")
+    }
+
+    fn begin_saying(&self, cookie: &str, message: &str) -> mpsc::Receiver<Result<(), glib::Error>> {
         let uid = nix::unistd::getuid().as_raw();
         self.ask(
             "BeginAuthentication",
             (
                 "org.example.act",
-                "Acting needs you to prove who you are.",
+                message,
                 "",
                 std::collections::HashMap::<String, String>::new(),
                 cookie,
@@ -286,4 +290,24 @@ fn the_card_is_glass_while_glass_is_on() {
         red < 0xF0 && green < 0xF0 && blue < 0xF0,
         "{red:02x}{green:02x}{blue:02x}"
     );
+}
+
+#[test]
+fn a_long_message_wraps_on_a_narrow_card() {
+    let setup = Setup::start();
+    let _answer = setup.begin_saying(
+        "one",
+        "Authentication is required to change the configuration of the system services \
+         and to install the software packages that were asked for, signed or not.",
+    );
+    setup.wait_dialog();
+    let picture = setup.session.compositor().screenshot();
+    let (width, height) = (picture.width.cast_signed(), picture.height.cast_signed());
+    // Above the card: the screen dimmed.
+    let dimmed = picture.pixel(2, 2);
+    let card = (0..width)
+        .filter(|&x| picture.pixel(x, height / 2) != dimmed)
+        .collect::<Vec<_>>();
+    let (first, last) = (card[0], card[card.len() - 1]);
+    assert!(last - first < 480, "a card {} wide", last - first);
 }
