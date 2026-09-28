@@ -57,6 +57,14 @@ window.lock-screen {
     background: alpha(white, 0.12);
     box-shadow: inset 0 1px alpha(white, 0.18), 0 8px 24px alpha(black, 0.16);
 }
+.lock-curtain {
+    background: black;
+    opacity: 0;
+    transition: opacity 450ms ease-in-out;
+}
+.lock-curtain.drawn {
+    opacity: 1;
+}
 .lock-menu {
     padding: 6px;
     border-radius: 18px;

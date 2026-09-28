@@ -88,6 +88,7 @@ struct Monitor {
     desktops: gtk::Box,
     desktop: gtk::ToggleButton,
     power: gtk::ToggleButton,
+    curtain: gtk::Box,
 }
 
 impl Greeter {
@@ -225,6 +226,7 @@ impl Greeter {
             return;
         }
         if shown {
+            self.draw_curtain(false);
             self.forget_status();
             // Who can log in, and into what, may have changed meanwhile.
             self.send(&Request::Users);
@@ -236,6 +238,16 @@ impl Greeter {
             self.asked.set(false);
             self.answer.delete_text(0, None);
             self.set_waiting(true);
+        }
+    }
+
+    fn draw_curtain(&self, drawn: bool) {
+        for monitor in self.monitors.borrow().iter() {
+            if drawn {
+                monitor.curtain.add_css_class("drawn");
+            } else {
+                monitor.curtain.remove_css_class("drawn");
+            }
         }
     }
 
@@ -323,6 +335,7 @@ impl Greeter {
                 self.send(&Request::Start { session });
             }
             Reply::Refused { text } | Reply::Failed { text } => {
+                self.draw_curtain(false);
                 self.show_status(&text);
                 self.log_in();
             }
@@ -330,6 +343,7 @@ impl Greeter {
                 self.started.set(true);
                 self.talking.set(false);
                 self.set_waiting(true);
+                self.draw_curtain(true);
             }
         }
     }
@@ -455,6 +469,14 @@ impl Greeter {
         let layers = gtk::Overlay::new();
         layers.set_child(Some(&content));
         layers.add_overlay(&corner);
+        let curtain = gtk::Box::builder()
+            .css_classes(["lock-curtain"])
+            .can_target(false)
+            .build();
+        if self.started.get() && !self.shown.get() {
+            curtain.add_css_class("drawn");
+        }
+        layers.add_overlay(&curtain);
         window.set_child(Some(&layers));
 
         let weak = Rc::downgrade(self);
@@ -489,6 +511,7 @@ impl Greeter {
             desktops,
             desktop,
             power,
+            curtain,
         });
         self.show_users();
         self.show_sessions();

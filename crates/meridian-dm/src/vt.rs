@@ -94,16 +94,19 @@ pub fn activate(vt: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Brings `vt` to the front once a compositor has taken it, or once
-/// `gone` says it never will. What was in front stays on the displays
-/// until then: switching to a terminal still in text mode would show the
-/// console in between.
+/// Brings `vt` to the front once a compositor has taken it and it is
+/// `ready`, or once `gone` says it never will be taken. What was in front
+/// stays on the displays until then: switching to a terminal still in text
+/// mode would show the console in between.
 ///
 /// # Errors
 /// When the terminal cannot be switched to.
-pub fn hand_over(vt: u32, mut gone: impl FnMut() -> bool) -> io::Result<()> {
+pub fn hand_over(vt: u32, ready: Instant, mut gone: impl FnMut() -> bool) -> io::Result<()> {
     let deadline = Instant::now() + TAKING;
-    while !taken(vt) && !gone() && Instant::now() < deadline {
+    while Instant::now() < deadline && !gone() {
+        if Instant::now() >= ready && taken(vt) {
+            break;
+        }
         thread::sleep(Duration::from_millis(20));
     }
     activate(vt)

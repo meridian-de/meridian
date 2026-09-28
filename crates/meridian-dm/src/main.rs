@@ -38,6 +38,9 @@ const DATA_DIRS: &str = "/usr/local/share:/usr/share";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
 const TRIES: u32 = 3;
 const LASTING: Duration = Duration::from_secs(10);
+/// How long the login screen takes to fade to black once told a session
+/// started, as its style says, before the session is shown.
+const FADING: Duration = Duration::from_millis(450);
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -202,11 +205,12 @@ impl Login for Returning {
 }
 
 fn show(mut session: Session, user: String, running: &Running) -> Result<(), String> {
+    let faded = Instant::now() + FADING;
     session
         .go()
         .map_err(|text| format!("the session did not start: {text}"))?;
     let vt = session.vt().unwrap_or(SESSION_VT);
-    if let Err(error) = vt::hand_over(vt, || session.ended()) {
+    if let Err(error) = vt::hand_over(vt, faded, || session.ended()) {
         eprintln!("mdm: cannot show the session: {error}");
     }
     if session.ended() {
