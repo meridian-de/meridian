@@ -417,6 +417,13 @@ impl State {
         self.select(selected);
     }
 
+    pub(crate) fn overview_pressed(&self) -> bool {
+        self.shell
+            .overview
+            .as_ref()
+            .is_some_and(|overview| overview.active && overview.pressed.is_some())
+    }
+
     pub(crate) fn overview_active(&self) -> bool {
         self.shell
             .overview

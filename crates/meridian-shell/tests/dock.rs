@@ -271,6 +271,17 @@ fn the_dock_keeps_the_bottom_of_the_display_to_itself() {
 }
 
 #[test]
+fn a_pinned_app_starts_from_the_dock_in_the_overview() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    compositor.tap("Super_L");
+    wait_until("the overview to open", || compositor.overview_shown());
+    dock.settle();
+    dock.click(dock.dock_centre());
+    dock.wait_launched(ALPHA);
+}
+
+#[test]
 fn a_pinned_app_starts_and_its_minimized_window_comes_back_from_its_place() {
     let dock = Dock::start();
     dock.click(dock.dock_centre());

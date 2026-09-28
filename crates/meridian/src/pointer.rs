@@ -198,7 +198,10 @@ impl State {
             self.switcher_button(state == ButtonState::Pressed);
             return;
         }
-        if self.overview_active() {
+        // Panels and the dock over the overview take their own clicks, but
+        // for a window let go over them.
+        let over_layer = self.layer_above(self.shell.pointer).is_some();
+        if self.overview_active() && (!over_layer || self.overview_pressed()) {
             self.overview_button(state == ButtonState::Pressed);
             return;
         }
