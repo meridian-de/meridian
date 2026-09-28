@@ -53,6 +53,11 @@
       <summary>Show how fast frames come</summary>
       <description>The frames a second, how long drawing takes and how long input waits for the screen, in a corner of every display.</description>
     </key>
+    <key name="cpu-for-focused-app" type="b">
+      <default>true</default>
+      <summary>Prioritize CPU for the focused app</summary>
+      <description>While every CPU is busy, the focused app gets most of their time and apps in the background wait longer. Needs the cpu controller handed to the user's systemd, as it is by default.</description>
+    </key>
     <key name="vram-for-focused-app" type="b">
       <default>true</default>
       <summary>Prioritize VRAM for the focused app</summary>

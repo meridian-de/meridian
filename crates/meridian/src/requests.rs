@@ -113,7 +113,7 @@ impl State {
                 Response::Done
             }
             Request::Pen(action) => self.inject_pen(action),
-            Request::Vram => self.vram_request(),
+            Request::Priority => self.priority_request(),
             Request::Key { keysym, action } => self.inject_key(&keysym, action),
             Request::Type(text) => {
                 if self.inject_text(&text) {

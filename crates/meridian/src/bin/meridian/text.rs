@@ -1,7 +1,7 @@
 //! Answers and events as people read them: one line for each window,
 //! display or layer, in columns.
 
-use meridian::control::{LayerInfo, OutputInfo, WindowInfo};
+use meridian::control::{LayerInfo, OutputInfo, Prioritized, WindowInfo};
 use serde_json::Value;
 
 /// What an answer to `request` says, none when it says only that it went;
@@ -21,14 +21,9 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
             &serde_json::from_value::<Vec<OutputInfo>>(outputs).ok()?,
         ));
     }
-    if let Some(vram) = field("vram") {
-        return Some(match vram["kept_for"].as_str() {
-            _ if vram["available"] != true => {
-                "VRAM cannot be prioritized: the system does not support it".to_owned()
-            }
-            Some(unit) => format!("VRAM is prioritized for {unit}"),
-            None => "VRAM is prioritized for no app yet".to_owned(),
-        });
+    if let Some(priority) = field("priority") {
+        let of = |name: &str| serde_json::from_value::<Prioritized>(priority[name].clone()).ok();
+        return Some(priority_text(&[("CPU", of("cpu")?), ("VRAM", of("vram")?)]));
     }
     if let Some(Value::String(color)) = field("color") {
         return Some(color);
@@ -228,6 +223,43 @@ fn columns(rows: Vec<Vec<String>>) -> Vec<String> {
         .collect()
 }
 
+fn priority_text(resources: &[(&str, Prioritized)]) -> String {
+    let apps: Vec<String> = resources
+        .iter()
+        .map(|(_, prioritized)| match prioritized {
+            Prioritized {
+                supported: false, ..
+            } => "not supported on this system".to_owned(),
+            Prioritized { on: false, .. } => "off".to_owned(),
+            Prioritized {
+                unit: Some(unit),
+                app,
+                ..
+            } => app
+                .clone()
+                .filter(|app| !app.is_empty())
+                .unwrap_or_else(|| unit.clone()),
+            Prioritized { unit: None, .. } => "no app yet".to_owned(),
+        })
+        .collect();
+    let wide = apps.iter().map(String::len).max().unwrap_or(0);
+    resources
+        .iter()
+        .zip(&apps)
+        .map(|((name, prioritized), app)| {
+            let unit = prioritized
+                .unit
+                .as_deref()
+                .filter(|_| prioritized.supported && prioritized.on);
+            match unit {
+                Some(unit) => format!("{name:<5}{app:<wide$}  {unit}"),
+                None => format!("{name:<5}{app}"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,24 +299,59 @@ mod tests {
     }
 
     #[test]
-    fn vram_priority_reads_as_a_sentence() {
-        let vram = |available: bool, unit: Option<&str>| {
+    fn priority_reads_as_a_line_for_each_resource() {
+        let priority = |cpu: Prioritized, vram: Prioritized| {
             answer(
-                "vram",
-                &serde_json::json!({ "ok": true, "vram": { "available": available, "kept_for": unit } }),
+                "priority",
+                &serde_json::json!({ "ok": true, "priority": { "cpu": cpu, "vram": vram } }),
             )
         };
+        let for_app = |app: &str, unit: &str| Prioritized {
+            supported: true,
+            on: true,
+            unit: Some(unit.to_owned()),
+            app: Some(app.to_owned()),
+        };
         assert_eq!(
-            vram(true, Some("app-meridian-firefox-12.scope")).as_deref(),
-            Some("VRAM is prioritized for app-meridian-firefox-12.scope")
+            priority(
+                for_app(
+                    "org.mozilla.firefox",
+                    "app-meridian-org.mozilla.firefox-12.scope"
+                ),
+                for_app("", "leyen-1.scope"),
+            )
+            .as_deref(),
+            Some(
+                "CPU  org.mozilla.firefox  app-meridian-org.mozilla.firefox-12.scope\n\
+                 VRAM leyen-1.scope        leyen-1.scope"
+            )
         );
         assert_eq!(
-            vram(true, None).as_deref(),
-            Some("VRAM is prioritized for no app yet")
+            priority(
+                Prioritized {
+                    supported: true,
+                    on: false,
+                    ..for_app(
+                        "org.mozilla.firefox",
+                        "app-meridian-org.mozilla.firefox-12.scope"
+                    )
+                },
+                Prioritized::default(),
+            )
+            .as_deref(),
+            Some("CPU  off\nVRAM not supported on this system")
         );
         assert_eq!(
-            vram(false, None).as_deref(),
-            Some("VRAM cannot be prioritized: the system does not support it")
+            priority(
+                Prioritized {
+                    supported: true,
+                    on: true,
+                    ..Prioritized::default()
+                },
+                Prioritized::default(),
+            )
+            .as_deref(),
+            Some("CPU  no app yet\nVRAM not supported on this system")
         );
     }
 }

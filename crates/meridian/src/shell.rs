@@ -379,7 +379,7 @@ impl State {
         self.shell.focus_order.insert(0, id);
         self.set_activated(id, true);
         self.update_keyboard_focus();
-        self.keep_vram(Some(id));
+        self.prioritize(Some(id));
         if previous != Some(id) {
             self.notify(WindowChange::Focus, id);
         }

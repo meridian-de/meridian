@@ -1,6 +1,6 @@
 //! How windows answer the pointer, what the overview shows, whether frame
-//! rates show and whether VRAM is prioritized for the focused app, which
-//! meridian reads, and where the shell saves screenshots.
+//! rates show and whether CPU and VRAM are prioritized for the focused app,
+//! which meridian reads, and where the shell saves screenshots.
 
 use adw::prelude::*;
 use serde::Deserialize;
@@ -21,6 +21,7 @@ pub fn page() -> gtk::Widget {
                 ("overview-hides-top-bar", "overview_hides_top_bar"),
                 ("overview-hides-dock", "overview_hides_dock"),
                 ("performance-overlay", "performance_overlay"),
+                ("cpu-for-focused-app", "cpu_for_focused_app"),
                 ("vram-for-focused-app", "vram_for_focused_app"),
             ] {
                 behaviour
@@ -36,7 +37,10 @@ pub fn page() -> gtk::Widget {
                     .build();
             }
             follow_screenshot_folder(&builder, &behaviour);
-            show_when_vram_is_kept(object(&builder, "vram_for_focused_app"));
+            show_where_supported(
+                object(&builder, "cpu_for_focused_app"),
+                object(&builder, "vram_for_focused_app"),
+            );
         }
         None => {
             for group in [
@@ -54,21 +58,30 @@ pub fn page() -> gtk::Widget {
 
 #[derive(Deserialize)]
 struct Answer {
-    vram: Vram,
+    priority: Priority,
 }
 
 #[derive(Deserialize)]
-struct Vram {
-    available: bool,
+struct Priority {
+    cpu: Prioritized,
+    vram: Prioritized,
 }
 
-fn show_when_vram_is_kept(row: adw::SwitchRow) {
+#[derive(Deserialize)]
+struct Prioritized {
+    supported: bool,
+}
+
+fn show_where_supported(cpu: adw::SwitchRow, vram: adw::SwitchRow) {
     glib::spawn_future_local(async move {
-        match crate::meridian::ask::<Answer>("vram").await {
-            Ok(answer) => row.set_visible(answer.vram.available),
+        match crate::meridian::ask::<Answer>("priority").await {
+            Ok(answer) => {
+                cpu.set_visible(answer.priority.cpu.supported);
+                vram.set_visible(answer.priority.vram.supported);
+            }
             Err(error) => glib::g_warning!(
                 crate::LOG_DOMAIN,
-                "whether VRAM can be prioritized is not known: {error}"
+                "whether apps can be prioritized is not known: {error}"
             ),
         }
     });

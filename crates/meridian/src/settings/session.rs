@@ -116,7 +116,7 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 12] = [
+const BEHAVIOUR_KEYS: [&str; 13] = [
     "resize-with-right-button",
     "edge-tiling",
     "screen-time",
@@ -127,6 +127,7 @@ const BEHAVIOUR_KEYS: [&str; 12] = [
     "overview-hides-top-bar",
     "overview-hides-dock",
     "performance-overlay",
+    "cpu-for-focused-app",
     "vram-for-focused-app",
     "window-rules",
 ];
@@ -344,6 +345,7 @@ impl Store {
             desktop.behaviour.overview_hides_top_bar = behaviour.boolean("overview-hides-top-bar");
             desktop.behaviour.overview_hides_dock = behaviour.boolean("overview-hides-dock");
             desktop.behaviour.performance_overlay = behaviour.boolean("performance-overlay");
+            desktop.behaviour.cpu_for_focused_app = behaviour.boolean("cpu-for-focused-app");
             desktop.behaviour.vram_for_focused_app = behaviour.boolean("vram-for-focused-app");
             desktop.window_rules =
                 super::rules::read_window_rules(&behaviour.value("window-rules"));

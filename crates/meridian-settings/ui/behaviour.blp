@@ -92,6 +92,12 @@ Adw.PreferencesPage page {
       subtitle: "Frames a second, drawing time and input delay in a corner of every display";
     }
 
+    Adw.SwitchRow cpu_for_focused_app {
+      title: "Prioritize CPU for the Focused App";
+      subtitle: "When the CPU is fully busy, background apps wait longer";
+      visible: false;
+    }
+
     Adw.SwitchRow vram_for_focused_app {
       title: "Prioritize VRAM for the Focused App";
       subtitle: "When VRAM runs out, background apps are moved to system memory first";

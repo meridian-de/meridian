@@ -37,9 +37,9 @@ pub struct Config {
     /// The file screen time is kept in, while the user keeps it; with none,
     /// it lasts while Meridian runs.
     pub screen_time: Option<PathBuf>,
-    /// Where the focused app's unit keeps graphics memory, as the settings
-    /// ask; with none, nothing is kept.
-    pub vram: Option<meridian_dmem::Places>,
+    /// The cgroups the focused app's unit is prioritized in, for CPU time
+    /// and graphics memory as the settings ask; with none, nothing is.
+    pub cgroups: Option<meridian_dmem::Places>,
 }
 
 impl Default for Config {
@@ -54,7 +54,7 @@ impl Default for Config {
             settings: SettingsSource::Fixed,
             environment: Vec::new(),
             desktop_session: false,
-            vram: None,
+            cgroups: None,
             x11: false,
             places: None,
             screen_time: None,

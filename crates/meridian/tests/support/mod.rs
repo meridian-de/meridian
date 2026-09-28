@@ -4,6 +4,7 @@
 
 pub mod alpha;
 pub mod blur;
+pub mod bus;
 pub mod capture;
 pub mod clipboard;
 pub mod color;

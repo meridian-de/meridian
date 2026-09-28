@@ -66,6 +66,13 @@ impl Places {
         !self.regions().is_empty() && self.user_manager(uid).join("dmem.low").exists()
     }
 
+    /// Whether a user's systemd can weigh CPU time between their units: the
+    /// cpu controller is handed to it, as systemd hands it by default.
+    pub fn weighs_cpu(&self, uid: u32) -> bool {
+        fs::read_to_string(self.user_manager(uid).join("cgroup.controllers"))
+            .is_ok_and(|controllers| controllers.split_whitespace().any(|name| name == "cpu"))
+    }
+
     /// The cgroup a process is in, from the root of the tree.
     pub fn cgroup_of(&self, pid: u32) -> Option<String> {
         let listed =
@@ -74,6 +81,15 @@ impl Places {
             .lines()
             .find_map(|line| line.strip_prefix("0::"))
             .map(str::to_owned)
+    }
+
+    /// The unit of a user's app a process runs in, when it has one under
+    /// app.slice: a scope or service of its own, or a slice around those.
+    pub fn app_unit(&self, uid: u32, pid: u32) -> Option<String> {
+        let cgroup = self.cgroup_of(pid)?;
+        let apps = format!("/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/");
+        let unit = cgroup.strip_prefix(&apps)?.split('/').next()?;
+        (!unit.is_empty()).then(|| unit.to_owned())
     }
 }
 
@@ -333,5 +349,23 @@ mod tests {
             Some("/user.slice/user-1000.slice/user@1000.service/app.slice/app-x.scope")
         );
         assert_eq!(places.cgroup_of(43), None);
+        assert_eq!(places.app_unit(1000, 42).as_deref(), Some("app-x.scope"));
+        assert_eq!(places.app_unit(1001, 42), None);
+    }
+
+    #[test]
+    fn cpu_is_weighed_where_the_users_systemd_has_the_controller() {
+        let (_directory, places) = tree();
+        let manager = places.user_manager(1000);
+        fs::create_dir_all(&manager).unwrap();
+        assert!(!places.weighs_cpu(1000));
+        fs::write(
+            manager.join("cgroup.controllers"),
+            "cpuset io memory pids\n",
+        )
+        .unwrap();
+        assert!(!places.weighs_cpu(1000));
+        fs::write(manager.join("cgroup.controllers"), "cpu io memory pids\n").unwrap();
+        assert!(places.weighs_cpu(1000));
     }
 }

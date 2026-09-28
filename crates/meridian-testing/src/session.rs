@@ -53,7 +53,7 @@ pub struct SessionBuilder {
     system_bus: bool,
     pipewire: bool,
     x11: bool,
-    vram: bool,
+    cgroups: bool,
     settings: Vec<(String, String, String)>,
 }
 
@@ -91,11 +91,11 @@ impl SessionBuilder {
         self
     }
 
-    /// A made up cgroup tree where the system lets apps keep graphics
-    /// memory, as with the dmem controller on for them.
+    /// A made up cgroup tree where the system lets the focused app be
+    /// prioritized, for CPU time and graphics memory alike.
     #[must_use]
-    pub fn vram(mut self) -> Self {
-        self.vram = true;
+    pub fn cgroups(mut self) -> Self {
+        self.cgroups = true;
         self
     }
 
@@ -142,7 +142,7 @@ impl SessionBuilder {
             control_socket: Some(root.join("runtime").join(CONTROL_SOCKET)),
             environment,
             x11: self.x11,
-            vram: self.vram.then(|| vram_tree(&root.join("vram"))),
+            cgroups: self.cgroups.then(|| cgroup_tree(&root.join("cgroups"))),
             ..Config::default()
         }));
         let mut session = Session {
@@ -171,7 +171,7 @@ impl Session {
             system_bus: false,
             pipewire: false,
             x11: false,
-            vram: false,
+            cgroups: false,
             settings: Vec::new(),
         }
     }
@@ -357,7 +357,7 @@ fn compile_schemas(target: &Path) {
     assert!(status.success(), "the schemas did not compile");
 }
 
-fn vram_tree(root: &Path) -> Places {
+fn cgroup_tree(root: &Path) -> Places {
     let places = Places {
         cgroups: root.join("cgroup"),
         processes: root.join("proc"),
@@ -369,6 +369,8 @@ fn vram_tree(root: &Path) -> Places {
             fs::write(cgroup.join(file), "").expect("the cgroup tree");
         }
     }
+    fs::write(manager.join("cgroup.controllers"), "cpu memory pids dmem\n")
+        .expect("the cgroup tree");
     fs::write(
         places.cgroups.join("dmem.capacity"),
         "drm/card/vram0 1000\n",

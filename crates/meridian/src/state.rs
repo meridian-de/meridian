@@ -97,10 +97,11 @@ use crate::{
     performance::Performance,
     places::Places,
     pointer::HotCorner,
+    priority::Priority,
     render::snapshot::Snapshot,
     screen_time::{self, ScreenTime},
     security::unsandboxed,
-    session::{DesktopSession, ShellActions},
+    session::{self, DesktopSession, ShellActions},
     settings::{Desktop, Input, Watcher, WindowButton},
     snap_layouts::SnapLayouts,
     switcher::Switcher,
@@ -109,7 +110,6 @@ use crate::{
     tiling::Snapping,
     toplevels::{Dock, Toplevels},
     touch::Finger,
-    vram::Vram,
     wallpaper::{self, Picture},
     window::{Window, WindowId},
     workspaces::{WorkspaceList, Workspaces},
@@ -169,8 +169,9 @@ pub struct State {
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
     pub pen: Pen,
-    /// Graphics memory kept for the focused app, where the system lets it.
-    pub vram: Option<Vram>,
+    /// CPU time and graphics memory prioritized for the focused app, where
+    /// the system lets them be.
+    pub priority: Option<Priority>,
     /// Where pictures are handed back once loaded.
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
 
@@ -578,7 +579,10 @@ impl State {
             touches: HashMap::new(),
             touchscreens: 0,
             pen: Pen::default(),
-            vram: config.vram.clone().and_then(Vram::start),
+            priority: config
+                .cgroups
+                .clone()
+                .map(|places| Priority::start(places, session::bus_address(&config.environment))),
             pictures,
         };
 
@@ -668,10 +672,12 @@ impl State {
             self.shell.screen_time.forget();
         }
         self.count_screen_time();
-        if previous.behaviour.vram_for_focused_app
-            != self.shell.desktop.behaviour.vram_for_focused_app
+        if previous.behaviour.cpu_for_focused_app
+            != self.shell.desktop.behaviour.cpu_for_focused_app
+            || previous.behaviour.vram_for_focused_app
+                != self.shell.desktop.behaviour.vram_for_focused_app
         {
-            self.keep_vram(self.focused());
+            self.prioritize(self.focused());
         }
         let overlay = self.shell.desktop.behaviour.performance_overlay;
         if previous.behaviour.performance_overlay != overlay {

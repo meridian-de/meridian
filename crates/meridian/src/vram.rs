@@ -5,32 +5,27 @@
 //! session keeps all of it next to them, the compositor with it.
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
 };
 
 use meridian_dmem::{Places, Region, keep, turn_on_below};
-use smithay::reexports::wayland_server::Resource;
 use tracing::{info, warn};
-
-use crate::{control::Response, state::State, window::WindowId};
 
 /// What the app in use keeps of each GPU's memory.
 const SHARE: f64 = 0.9;
 
 pub struct Vram {
-    places: Places,
-    uid: u32,
     apps: PathBuf,
     writer: mpsc::Sender<(PathBuf, f64)>,
-    kept_for: Option<PathBuf>,
+    kept_for: Option<String>,
 }
 
 impl Vram {
     /// Keeps graphics memory for the user's apps, where the system lets it.
-    pub fn start(places: Places) -> Option<Self> {
-        let uid = rustix::process::getuid().as_raw();
+    pub fn start(places: &Places, uid: u32) -> Option<Self> {
         if !places.available(uid) {
             info!("VRAM is not prioritized: the dmem controller is off for apps");
             return None;
@@ -53,42 +48,42 @@ impl Vram {
         for slice in [apps.clone(), manager.join("session.slice")] {
             let _ = writer.send((slice, 1.0));
         }
+        // What a Meridian before this one kept for the app it had in use,
+        // as when it ended without taking it back.
+        for unit in fs::read_dir(&apps)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+        {
+            if unit.path().join("dmem.low").exists() {
+                let _ = writer.send((unit.path(), 0.0));
+            }
+        }
         Some(Self {
-            places,
-            uid,
             apps,
             writer,
             kept_for: None,
         })
     }
 
-    fn unit_of(&self, pid: u32) -> Option<PathBuf> {
-        let cgroup = self.places.cgroup_of(pid)?;
-        let apps = format!(
-            "/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/",
-            uid = self.uid
-        );
-        let unit = cgroup.strip_prefix(&apps)?.split('/').next()?;
-        (!unit.is_empty()).then(|| self.apps.join(unit))
-    }
-
-    fn keep_for(&mut self, unit: Option<PathBuf>) {
+    /// Keeps memory for `unit` under app.slice, taking it back from the one
+    /// before.
+    pub fn keep_for(&mut self, unit: Option<String>) {
         if unit == self.kept_for {
             return;
         }
         if let Some(previous) = self.kept_for.take() {
-            let _ = self.writer.send((previous, 0.0));
+            let _ = self.writer.send((self.apps.join(previous), 0.0));
         }
         if let Some(unit) = &unit {
-            let _ = self.writer.send((unit.clone(), SHARE));
+            let _ = self.writer.send((self.apps.join(unit), SHARE));
         }
         self.kept_for = unit;
     }
 
-    /// The name of the unit memory is kept for.
-    pub fn kept_for(&self) -> Option<String> {
-        let unit = self.kept_for.as_ref()?.file_name()?;
-        Some(unit.to_string_lossy().into_owned())
+    /// The unit memory is kept for.
+    pub fn kept_for(&self) -> Option<&str> {
+        self.kept_for.as_deref()
     }
 }
 
@@ -104,35 +99,5 @@ fn write_one(cgroup: &Path, regions: &[Region], share: f64) {
         && cgroup.exists()
     {
         warn!("VRAM not prioritized for {}: {error}", cgroup.display());
-    }
-}
-
-impl State {
-    pub(crate) fn vram_request(&self) -> Response {
-        Response::Vram {
-            available: self.vram.is_some(),
-            kept_for: self.vram.as_ref().and_then(Vram::kept_for),
-        }
-    }
-
-    pub(crate) fn keep_vram(&mut self, focused: Option<WindowId>) {
-        let wanted = self.shell.desktop.behaviour.vram_for_focused_app;
-        let pid = focused
-            .and_then(|id| self.shell.window(id))
-            .and_then(|window| self.display.get_client(window.wl_surface().id()).ok())
-            .and_then(|client| client.get_credentials(&self.display).ok())
-            .and_then(|credentials| u32::try_from(credentials.pid).ok());
-        let Some(vram) = &mut self.vram else {
-            return;
-        };
-        if !wanted {
-            vram.keep_for(None);
-            return;
-        }
-        // Nothing focused, as over the desktop: the app last used keeps it.
-        if let Some(pid) = pid {
-            let unit = vram.unit_of(pid);
-            vram.keep_for(unit);
-        }
     }
 }

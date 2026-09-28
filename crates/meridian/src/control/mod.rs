@@ -40,8 +40,8 @@ pub enum Request {
     Pointer(PointerAction),
     /// A drawing tablet's pen.
     Pen(PenAction),
-    /// Whether the focused app keeps graphics memory, and which does.
-    Vram,
+    /// Which app is prioritized for CPU time and for graphics memory.
+    Priority,
     /// A key, found by its keysym in the keymap, with Shift when it is on the
     /// shifted level.
     Key {
@@ -204,11 +204,9 @@ pub enum Response {
         /// Where each window is laid out, without the selected one's lift.
         places: Vec<Place>,
     },
-    /// Whether the system lets the focused app keep graphics memory, and
-    /// the unit that keeps it.
-    Vram {
-        available: bool,
-        kept_for: Option<String>,
+    Priority {
+        cpu: Prioritized,
+        vram: Prioritized,
     },
     /// How many workspaces there are, and the number of the one shown.
     Workspaces {
@@ -367,6 +365,19 @@ pub struct OutputInfo {
     /// light.
     #[serde(default)]
     pub warmth: u32,
+}
+
+/// How the focused app is prioritized for one resource.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prioritized {
+    /// Whether the system lets it be.
+    pub supported: bool,
+    /// Whether the settings ask for it.
+    pub on: bool,
+    /// The systemd unit prioritized, none before an app in one is focused.
+    pub unit: Option<String>,
+    /// The app ID of the window focused in that unit.
+    pub app: Option<String>,
 }
 
 /// A layer surface, where it is in the layout.

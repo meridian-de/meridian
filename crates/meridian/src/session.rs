@@ -115,11 +115,7 @@ impl ShellActions {
     /// Meridian's own when it names none.
     pub fn new(environment: &[(OsString, OsString)]) -> Self {
         Self {
-            address: environment
-                .iter()
-                .rev()
-                .find(|(name, _)| name == "DBUS_SESSION_BUS_ADDRESS")
-                .map(|(_, address)| address.to_string_lossy().into_owned()),
+            address: bus_address(environment),
             sender: None,
             repeat: None,
         }
@@ -137,11 +133,7 @@ impl ShellActions {
             let started = std::thread::Builder::new()
                 .name("shell actions".to_owned())
                 .spawn(move || {
-                    let bus = match address {
-                        Some(address) => bus_at(&address),
-                        None => session_bus(),
-                    };
-                    let Some(bus) = bus else {
+                    let Some(bus) = bus(address.as_deref()) else {
                         return;
                     };
                     for (action, parameter) in receiver {
@@ -207,6 +199,21 @@ const SYSTEMD: Destination = Destination {
     path: "/org/freedesktop/systemd1",
     interface: "org.freedesktop.systemd1.Manager",
 };
+
+pub(crate) fn bus_address(environment: &[(OsString, OsString)]) -> Option<String> {
+    environment
+        .iter()
+        .rev()
+        .find(|(name, _)| name == "DBUS_SESSION_BUS_ADDRESS")
+        .map(|(_, address)| address.to_string_lossy().into_owned())
+}
+
+pub(crate) fn bus(address: Option<&str>) -> Option<gio::DBusConnection> {
+    match address {
+        Some(address) => bus_at(address),
+        None => session_bus(),
+    }
+}
 
 fn session_bus() -> Option<gio::DBusConnection> {
     match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
