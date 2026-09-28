@@ -538,6 +538,38 @@ fn a_workspace_clicked_is_shown_and_the_overview_stays() {
 }
 
 #[test]
+fn a_workspace_clicked_slides_in_with_its_windows_spread() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.1;
+    });
+    overview.open();
+    std::thread::sleep(std::time::Duration::from_millis(2700));
+    let red = overview.place(overview.window("red").id);
+    let (x, y) = in_strip(1, (480, 320));
+    overview.session.click(x, y);
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let shot = overview.session.screenshot();
+    let row = red.y + red.height / 2;
+    let reds: Vec<i32> = (0..960)
+        .filter(|&x| close_to(shot.pixel(x, row), rgb(WINDOWS[0].1)))
+        .collect();
+    let left = reds.first().copied().expect("red on its way out");
+    // Out to the left, as large as it was laid out, not back to its size.
+    assert!(
+        left < red.x - 40,
+        "red from {left}, laid out from {}",
+        red.x
+    );
+    assert!(reds.len() <= usize::try_from(red.width).unwrap() + 2);
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    overview.session.settle();
+    let shot = overview.session.screenshot();
+    assert!((0..960).all(|x| !close_to(shot.pixel(x, row), rgb(WINDOWS[0].1))));
+    assert!(overview.active());
+}
+
+#[test]
 fn super_and_the_wheel_go_between_workspaces_and_the_overview_stays() {
     let overview = Overview::start(false);
     overview.open();

@@ -192,7 +192,7 @@ pub fn output_elements(
     let selected = overview.and_then(|overview| {
         let id = overview.selected()?;
         let window = windows.iter().find(|window| window.id == id)?;
-        let pose = overview.pose(id, now, window.pose(now))?;
+        let pose = overview.slid_pose(window, workspaces, output, now)?;
         Some((pose, f64::from(window.frame().size.w)))
     });
     if let (Some(overview), Some((pose, _))) = (overview, selected) {
@@ -220,7 +220,7 @@ pub fn output_elements(
     let mut order: Vec<_> = windows.iter_mut().zip(blocked).rev().collect();
     order.sort_by_key(|(window, _)| (!above(window.id), !window.minimized));
     for (window, blocked) in order {
-        let spread = overview.and_then(|overview| overview.pose(window.id, now, window.pose(now)));
+        let spread = overview.and_then(|open| open.slid_pose(window, workspaces, output, now));
         let offset = workspaces.window_offset(window, output, now);
         if let Some(pose) = spread {
             painter.window(window, pose, blocked);

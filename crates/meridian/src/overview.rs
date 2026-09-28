@@ -24,7 +24,7 @@ use smithay::{
 };
 
 use crate::{
-    animation::{Kind, Motion, Pose, Ramp},
+    animation::{Kind, Motion, Pose, Ramp, Slide},
     layers::usable_area,
     shell::output_area,
     state::{Shell, State},
@@ -84,6 +84,7 @@ pub struct Overview {
     /// Every workspace on every output.
     pub strip: Vec<WorkspaceThumbnail>,
     flights: Vec<Flight>,
+    leaving: Vec<(WindowId, Pose)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -149,12 +150,15 @@ impl Overview {
     /// Where a window is drawn at `now`, if it is laid out; `here` is how it
     /// is at rest.
     pub fn pose(&self, id: WindowId, now: Instant, here: Pose) -> Option<Pose> {
-        let pose = self.flight_pose(id, now, here).or_else(|| {
-            self.places
-                .iter()
-                .find(|place| place.id == id)
-                .map(|place| place.motion.pose(now, here))
-        })?;
+        let pose = self
+            .flight_pose(id, now, here)
+            .or_else(|| {
+                self.places
+                    .iter()
+                    .find(|place| place.id == id)
+                    .map(|place| place.motion.pose(now, here))
+            })
+            .or_else(|| self.leaving_pose(id))?;
         Some(match self.pressed {
             Some(Press {
                 window: Some(dragged),
@@ -190,6 +194,31 @@ impl Overview {
             ),
             ..pose
         }
+    }
+
+    /// Where a window spread out is drawn on `output` at `now`, sliding
+    /// along with its workspace; none for one of a workspace that slid out.
+    pub fn slid_pose(
+        &self,
+        window: &Window,
+        workspaces: &Workspaces,
+        output: &Output,
+        now: Instant,
+    ) -> Option<Pose> {
+        let mut pose = self.pose(window.id, now, window.pose(now))?;
+        let offset = workspaces.window_offset(window, output, now);
+        if offset.is_none() && self.leaving_pose(window.id).is_some() {
+            return None;
+        }
+        pose.frame.loc.x += offset.unwrap_or_default();
+        Some(pose)
+    }
+
+    fn leaving_pose(&self, id: WindowId) -> Option<Pose> {
+        self.leaving
+            .iter()
+            .find(|(leaving, _)| *leaving == id)
+            .map(|&(_, pose)| pose)
     }
 
     fn flight_pose(&self, id: WindowId, now: Instant, here: Pose) -> Option<Pose> {
@@ -355,6 +384,7 @@ impl State {
             highlight: Id::new(),
             strip: Vec::new(),
             flights: Vec::new(),
+            leaving: Vec::new(),
         });
         self.lay_out_overview();
         self.select(self.focused());
@@ -385,6 +415,7 @@ impl State {
         overview.pressed = None;
         overview.title = None;
         overview.flights.clear();
+        overview.leaving.clear();
         overview.shown = overview.shown.toward(0.0, now, speed);
         for place in &mut overview.places {
             if let Some((_, rest)) = rests.iter().find(|(id, _)| *id == place.id) {
@@ -447,6 +478,7 @@ impl State {
                     && let Some((_, pictured)) = press.from
                 {
                     let pose = placed_pose(pictured);
+                    overview.leaving.retain(|&(leaving, _)| leaving != id);
                     overview.flights.push(Flight {
                         id,
                         motion: Motion::new(
@@ -525,14 +557,66 @@ impl State {
             self.close_overview(None);
             return;
         }
-        self.activate_workspace(workspace, None);
+        let Some(row) = self.shell.workspaces.row_of(workspace) else {
+            return;
+        };
+        let (shown, from, to) = (
+            row.active(),
+            row.active_index(),
+            row.index_of(workspace).unwrap_or_default(),
+        );
+        let now = Instant::now();
+        let animations = self.shell.desktop.animations;
+        let slide = animations
+            .enabled
+            .then(|| Slide::new(now, animations.speed, to > from));
+        let leaving: Vec<(WindowId, Pose)> = self
+            .shell
+            .overview
+            .as_ref()
+            .map(|overview| {
+                overview
+                    .places
+                    .iter()
+                    .filter_map(|place| {
+                        let window = self.shell.window(place.id)?;
+                        let rest = window.pose(now);
+                        (!window.sticky && window.workspace == shown)
+                            .then(|| (place.id, place.motion.pose(now, rest)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.activate_workspace(workspace, slide);
         let output = self
             .shell
             .workspaces
             .output_of(workspace)
             .map(str::to_owned);
         self.focus(output.and_then(|output| self.front_on(&output)));
-        self.spread_again(self.focused());
+        if let Some(overview) = self.shell.overview.as_mut() {
+            overview.selected = None;
+            overview.leaving = if slide.is_some() { leaving } else { Vec::new() };
+        }
+        self.lay_out_overview();
+        // In their places already, to slide in with the workspace.
+        if slide.is_some()
+            && let Some(overview) = self.shell.overview.as_mut()
+        {
+            for place in &mut overview.places {
+                let coming = self
+                    .shell
+                    .windows
+                    .iter()
+                    .any(|window| window.id == place.id && window.workspace == workspace);
+                if coming {
+                    let placed = placed_pose(place.frame.to_f64());
+                    place.motion =
+                        Motion::new(Kind::Spread, placed, Some(placed), now, f64::INFINITY);
+                }
+            }
+        }
+        self.select(self.focused());
     }
 
     fn drop_on_workspace(
@@ -553,6 +637,7 @@ impl State {
         // Laid out again, it goes to its place from where it was let go.
         if let Some(carried) = carried {
             overview.flights.retain(|flight| flight.id != id);
+            overview.leaving.retain(|&(leaving, _)| leaving != id);
             overview.flights.push(Flight {
                 id,
                 motion: Motion::new(
@@ -605,6 +690,7 @@ impl State {
             .find_map(|thumbnail| thumbnail.picture_of(frame))
             .map_or_else(|| from.iconified(first.frame.to_i32_round()), placed_pose);
         overview.flights.retain(|flight| flight.id != id);
+        overview.leaving.retain(|&(leaving, _)| leaving != id);
         overview.flights.push(Flight {
             id,
             motion: Motion::new(Kind::Spread, from, Some(to), now, speed),
