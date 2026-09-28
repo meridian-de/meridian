@@ -167,6 +167,11 @@ impl Tty {
         libinput
             .udev_assign_seat(&seat)
             .map_err(|()| anyhow!("reading the input devices of {seat}"))?;
+        // A context made while the session is away has none of the devices, and
+        // a resume only takes them up after a suspend.
+        if !session.is_active() {
+            libinput.suspend();
+        }
 
         insert(
             handle,
