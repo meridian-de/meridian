@@ -122,19 +122,26 @@ impl PartialEq for Painted {
     }
 }
 
+#[derive(Debug, Default)]
+struct Drawn {
+    now: Option<(Painted, Id, GlesTexture)>,
+    before: Option<(Id, GlesTexture)>,
+}
+
 /// An output's wallpaper as painted for its size and place in a layout
-/// spanning `bounds`.
-pub fn element(
+/// spanning `bounds`, and over it, while `fading` is some, the wallpaper
+/// as it was that much.
+pub fn elements(
     renderer: &mut GlesRenderer,
     shaders: &WallpaperShaders,
     output: &Output,
     wallpaper: &Wallpaper,
     picture: Option<&Arc<Picture>>,
     bounds: Rectangle<i32, Logical>,
-) -> Result<Option<TextureRenderElement<GlesTexture>>, GlesError> {
-    type Cache = RefCell<Option<(Painted, Id, GlesTexture)>>;
+    fading: Option<f32>,
+) -> Result<Vec<TextureRenderElement<GlesTexture>>, GlesError> {
     let Some(size) = output.current_mode().map(|mode| mode.size) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let area = crate::shell::output_area(output);
     let painted = Painted {
@@ -144,33 +151,50 @@ pub fn element(
         bounds,
         size,
     };
-    output.user_data().insert_if_missing(Cache::default);
-    let cache = output.user_data().get::<Cache>().expect("inserted above");
-    let mut cache = cache.borrow_mut();
-    if cache.as_ref().is_none_or(|(drawn, _, _)| *drawn != painted) {
+    output
+        .user_data()
+        .insert_if_missing(RefCell::<Drawn>::default);
+    let drawn = output
+        .user_data()
+        .get::<RefCell<Drawn>>()
+        .expect("inserted above");
+    let mut drawn = drawn.borrow_mut();
+    if drawn.now.as_ref().is_none_or(|(now, _, _)| *now != painted) {
         let texture = paint(renderer, shaders, &painted)?;
         // A new id, for the whole output to be drawn again.
-        *cache = Some((painted, Id::new(), texture));
+        let before = drawn.now.replace((painted, Id::new(), texture));
+        drawn.before = before.map(|(_, id, texture)| (id, texture));
     }
-    let Some((_, id, texture)) = cache.as_ref() else {
-        return Ok(None);
+    if fading.is_none() {
+        drawn.before = None;
+    }
+    let element = |id: &Id, texture: &GlesTexture, alpha: Option<f32>| {
+        TextureRenderElement::from_static_texture(
+            id.clone(),
+            renderer.context_id(),
+            (0.0, 0.0),
+            texture.clone(),
+            1,
+            Transform::Normal,
+            alpha,
+            Some(super::whole(texture)),
+            Some(area.size),
+            alpha
+                .is_none()
+                .then(|| vec![Rectangle::from_size(texture.size())]),
+            Kind::Unspecified,
+        )
     };
-    let (id, texture) = (id.clone(), texture.clone());
-    let opaque = Rectangle::from_size(texture.size());
-    let whole = Some(super::whole(&texture));
-    Ok(Some(TextureRenderElement::from_static_texture(
-        id,
-        renderer.context_id(),
-        (0.0, 0.0),
-        texture,
-        1,
-        Transform::Normal,
-        None,
-        whole,
-        Some(area.size),
-        Some(vec![opaque]),
-        Kind::Unspecified,
-    )))
+    let before = drawn
+        .before
+        .as_ref()
+        .zip(fading)
+        .map(|((id, texture), alpha)| element(id, texture, Some(alpha)));
+    let now = drawn
+        .now
+        .as_ref()
+        .map(|(_, id, texture)| element(id, texture, None));
+    Ok(before.into_iter().chain(now).collect())
 }
 
 fn paint(

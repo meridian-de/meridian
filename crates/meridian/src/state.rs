@@ -232,6 +232,8 @@ pub struct Shell {
     /// wanted, which replaces it once loaded.
     pub picture: Option<Arc<Picture>>,
     pub picture_uri: Option<String>,
+    /// The wallpaper as it was, fading into the one it changed to.
+    pub wallpaper_fade: Option<wallpaper::Fade>,
     pub desktop: Desktop,
     pub workspaces: Workspaces,
     /// The windows spread out to pick one from, and while they go back.
@@ -329,6 +331,12 @@ impl Shell {
                 .as_ref()
                 .is_some_and(|snapping| !snapping.settled(Instant::now()))
             || self.theme_fade.is_some()
+            || self.wallpaper_fade.is_some()
+    }
+
+    /// Fades the wallpaper as drawn into the one it is changing to.
+    pub fn fade_wallpaper(&mut self) {
+        self.wallpaper_fade = wallpaper::Fade::new(Instant::now(), self.desktop.animations);
     }
 
     /// Lets go of what has played to its end.
@@ -338,6 +346,8 @@ impl Shell {
             .retain(|closing| !closing.motion.done(now));
         self.overview.take_if(|overview| overview.over(now));
         self.theme_fade.take_if(|fade| fade.alpha(now).is_none());
+        self.wallpaper_fade
+            .take_if(|fade| fade.alpha(now).is_none());
         self.snap_layouts.take_if(|layouts| {
             !self
                 .windows
@@ -433,6 +443,7 @@ impl State {
                     && state.shell.picture_uri.as_ref() == Some(&uri)
                 {
                     state.shell.picture = picture;
+                    state.shell.fade_wallpaper();
                 }
             })
             .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
@@ -591,6 +602,9 @@ impl State {
     pub fn apply_desktop(&mut self, desktop: Desktop) {
         self.fade_restyle(&desktop.look);
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);
+        if previous.look.wallpaper != self.shell.desktop.look.wallpaper {
+            self.shell.fade_wallpaper();
+        }
         self.load_wallpaper();
         let look = &self.shell.desktop.look;
         self.shell

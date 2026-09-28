@@ -243,3 +243,21 @@ fn a_spanned_picture_stretches_across_the_layout() {
     desk.shows(&Shot::Output(outputs[0].name.clone()), &[(middle, RED)], 8);
     desk.shows(&Shot::Output(outputs[1].name.clone()), &[(middle, BLUE)], 8);
 }
+
+#[test]
+fn a_changed_picture_fades_in_over_the_one_before() {
+    let desk = Desk::on(Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.1;
+    }));
+    let blue = desk.picture("blue.png", 10, 10, |_, _| [0x00, 0x00, 0xFF, 0xFF]);
+    desk.show(&desk.red(), Placement::Zoomed);
+    desk.screen_shows(&[((10, 10), RED)]);
+    desk.show(&blue, Placement::Zoomed);
+    let between = || {
+        let [r, _, b] = desk.session.shot(Shot::Screen).pixel(10, 10);
+        r > 0x30 && b > 0x30
+    };
+    wait_until(between, "red and blue at once");
+    desk.screen_shows(&[((10, 10), BLUE)]);
+}

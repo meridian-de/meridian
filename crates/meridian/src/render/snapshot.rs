@@ -268,7 +268,7 @@ where
             painter.window(window, pose, blocked);
         }
     }
-    painter.wallpaper(output, &shell.desktop.look, shell.picture.as_ref(), bounds);
+    painter.wallpaper(output, shell, bounds);
     let elements = painter.elements;
     let mut framebuffer = renderer.bind(target)?;
     let mut frame = renderer.render(&mut framebuffer, size, Transform::Normal)?;

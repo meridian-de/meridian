@@ -8,7 +8,7 @@ pub mod snapshot;
 pub mod titlebar;
 pub mod wallpaper;
 
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 
 use anyhow::Context;
 use smithay::{
@@ -62,7 +62,6 @@ use crate::{
     switcher::{self, Switcher},
     theme_fade::ThemeFade,
     tiling::Snapping,
-    wallpaper::Picture,
     window::{CORNER_RADIUS, Window, WindowId},
     workspaces::{Row, WorkspaceId},
 };
@@ -242,7 +241,7 @@ pub fn output_elements(
         painter.overview_backdrop(output, overview, selected, &ringed);
     }
     painter.layers(output, &BELOW, shell);
-    painter.wallpaper(output, &shell.desktop.look, shell.picture.as_ref(), bounds);
+    painter.wallpaper(output, shell, bounds);
     painter.elements
 }
 
@@ -803,25 +802,24 @@ impl Painter<'_> {
         }
     }
 
-    fn wallpaper(
-        &mut self,
-        output: &Output,
-        look: &Look,
-        picture: Option<&Arc<Picture>>,
-        bounds: Rectangle<i32, Logical>,
-    ) {
+    fn wallpaper(&mut self, output: &Output, shell: &Shell, bounds: Rectangle<i32, Logical>) {
+        let look = &shell.desktop.look;
         let wallpaper = &look.wallpaper;
-        let picture = picture.filter(|_| wallpaper.picture_uri(look.dark).is_some());
-        match wallpaper::element(
+        let picture =
+            (shell.picture.as_ref()).filter(|_| wallpaper.picture_uri(look.dark).is_some());
+        let fading = shell.wallpaper_fade.and_then(|fade| fade.alpha(self.now));
+        match wallpaper::elements(
             self.renderer,
             &self.assets.wallpaper,
             output,
             wallpaper,
             picture,
             bounds,
+            fading,
         ) {
-            Ok(Some(element)) => self.elements.push(OutputElement::Texture(element)),
-            Ok(None) => {}
+            Ok(elements) => self
+                .elements
+                .extend(elements.into_iter().map(OutputElement::Texture)),
             Err(error) => tracing::warn!("cannot draw the wallpaper: {error}"),
         }
     }
