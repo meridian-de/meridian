@@ -1722,3 +1722,24 @@ fn a_pinned_app_dragged_off_the_dock_says_it_would_be_removed() {
         format!("['{ALPHA}.desktop']")
     );
 }
+
+#[test]
+fn an_app_dragged_from_show_apps_to_the_dock_is_pinned() {
+    let dock = full_screen();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    compositor.type_text("beta");
+    dock.settle();
+    let (x, y) = dock.dock_centre();
+    compositor.hold_dragged(FIRST_FOUND, (x + 16, y));
+    wait_until("the apps out of the way", || !grid_shown(&dock));
+    compositor.move_pointer(x + 18, y);
+    dock.settle();
+    compositor.release();
+    wait_until("Beta pinned", || {
+        dock.setting("org.meridian.dock", "favorite-apps")
+            == format!("['{ALPHA}.desktop', '{BETA}.desktop']")
+    });
+    dock.settle();
+    assert!(!grid_shown(&dock));
+}

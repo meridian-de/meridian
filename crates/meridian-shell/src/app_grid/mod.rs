@@ -34,6 +34,7 @@ const ROOM_ABOVE: i32 = 132;
 const ROOM_BELOW: i32 = 150;
 const FOLDER_COLUMNS: u32 = 4;
 const FADE_MSEC: u32 = 220;
+const DOCK_REACH: f64 = 120.0;
 
 #[derive(Clone)]
 enum Tile {
@@ -66,6 +67,7 @@ pub struct AppGrid {
     stale: Cell<bool>,
     size: Cell<(usize, usize)>,
     hiding: RefCell<Option<glib::SourceId>>,
+    aside: Cell<bool>,
     folders: Option<gio::Settings>,
 }
 
@@ -160,6 +162,7 @@ impl AppGrid {
             stale: Cell::new(true),
             size: Cell::new((0, 0)),
             hiding: RefCell::default(),
+            aside: Cell::new(false),
             folders: folders::settings(),
         });
         shell.glass.make(&backdrop, Corners::Radius(0), 6);
@@ -236,6 +239,17 @@ impl AppGrid {
             grid.close();
         });
         self.root.add_controller(clicks);
+
+        let dragging = gtk::DropControllerMotion::new();
+        let weak = Rc::downgrade(self);
+        dragging.connect_motion(move |motion, _, y| {
+            if let Some(grid) = weak.upgrade()
+                && y > f64::from(grid.root.height()) - DOCK_REACH
+            {
+                grid.step_aside(motion.drop().and_then(|drop| drop.drag()));
+            }
+        });
+        self.root.add_controller(dragging);
     }
 
     fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
@@ -294,6 +308,11 @@ impl AppGrid {
         if let Some(hiding) = self.hiding.take() {
             hiding.remove();
         }
+        if self.aside.replace(false)
+            && let Some(surface) = self.window.surface()
+        {
+            surface.set_input_region(None);
+        }
         let size = monitor.map_or((6, 4), |monitor| {
             let area = monitor.geometry();
             fitting(area.width(), area.height())
@@ -319,6 +338,33 @@ impl AppGrid {
             glib::ControlFlow::Break
         });
         self.fade.to(true, FADE_MSEC);
+    }
+
+    fn step_aside(self: &Rc<Self>, drag: Option<gdk::Drag>) {
+        if self.aside.replace(true) {
+            return;
+        }
+        self.fade.to(false, FADE_MSEC);
+        if let Some(surface) = self.window.surface() {
+            surface.set_input_region(Some(&gtk::cairo::Region::create()));
+        }
+        let Some(drag) = drag else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        let gone = move || {
+            if let Some(grid) = weak.upgrade()
+                && grid.aside.replace(false)
+            {
+                if let Some(surface) = grid.window.surface() {
+                    surface.set_input_region(None);
+                }
+                grid.window.set_visible(false);
+            }
+        };
+        let (done, cancelled) = (gone.clone(), gone);
+        drag.connect_dnd_finished(move |_| done());
+        drag.connect_cancel(move |_, _| cancelled());
     }
 
     pub fn close(self: &Rc<Self>) {
