@@ -293,6 +293,30 @@ fn autostart(exported: &[(String, String)]) {
     for (name, value) in exported {
         context.setenv(name, value);
     }
+    if let Some(bus) = session_bus() {
+        context.connect_launched(move |_, app, platform_data| {
+            let pid = glib::VariantDict::new(Some(platform_data))
+                .lookup::<i32>("pid")
+                .ok()
+                .flatten()
+                .and_then(|pid| u32::try_from(pid).ok());
+            let entry = app.downcast_ref::<gio_unix::DesktopAppInfo>();
+            // Meridian's own programs run with it in the login session,
+            // which keeps VRAM for them outright.
+            if entry.is_some_and(|entry| entry.boolean(SESSION_PART)) {
+                return;
+            }
+            let id = app.id().or_else(|| {
+                entry?
+                    .filename()?
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into())
+            });
+            if let (Some(pid), Some(id)) = (pid, id) {
+                put_in_scope(&bus, id.trim_end_matches(".desktop"), pid);
+            }
+        });
+    }
     let directories = std::iter::once(glib::user_config_dir())
         .chain(glib::system_config_dirs())
         .map(|directory| directory.join("autostart"));
@@ -318,6 +342,35 @@ fn autostart(exported: &[(String, String)]) {
             }
         }
     }
+}
+
+const SESSION_PART: &str = "X-Meridian-Session";
+
+fn put_in_scope(bus: &gio::DBusConnection, id: &str, pid: u32) {
+    let name = format!("app-meridian-{}-{pid}.scope", unit_escape(id));
+    let properties = vec![
+        ("PIDs", vec![pid].to_variant()),
+        ("Slice", "app.slice".to_variant()),
+        ("CollectMode", "inactive-or-failed".to_variant()),
+    ];
+    let aux: Vec<(String, Vec<(String, glib::Variant)>)> = Vec::new();
+    call(
+        bus,
+        SYSTEMD,
+        "StartTransientUnit",
+        &(name.as_str(), "fail", properties, aux).to_variant(),
+    );
+}
+
+fn unit_escape(name: &str) -> String {
+    name.bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b':' | b'_' | b'.' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("\\x{byte:02x}"),
+        })
+        .collect()
 }
 
 fn launch(path: &std::path::Path, desktops: &[&str], context: &gio::AppLaunchContext) {

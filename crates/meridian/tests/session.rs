@@ -228,6 +228,46 @@ fn the_autostart_programs_for_this_desktop_start() {
 }
 
 #[test]
+fn an_autostart_program_runs_in_a_scope_of_its_own_and_meridians_own_in_the_session() {
+    let (tx, rx) = mpsc::channel();
+    // Started in this order, by name.
+    let entries = [
+        (
+            "first",
+            "meridian-part",
+            entry("true", "X-Meridian-Session=true"),
+        ),
+        ("first", "org.example.Starter", entry("true", "")),
+    ];
+    let entries: Vec<(&str, &str, &str)> = entries
+        .iter()
+        .map(|(dir, file, entry)| (*dir, *file, entry.as_str()))
+        .collect();
+    let _desktop = Desktop::start(&entries, |_, bus| {
+        tx.send(fake_systemd(&bus.address)).unwrap();
+    });
+    let heard = rx.recv().unwrap();
+    let mut scopes = Vec::new();
+    while let Ok(call) = heard.recv_timeout(WAIT) {
+        if call.starts_with("StartTransientUnit") {
+            let last = call.contains("org.example.Starter");
+            scopes.push(call);
+            if last {
+                break;
+            }
+        }
+    }
+    let [scope] = scopes.as_slice() else {
+        panic!("scopes asked for: {scopes:?}");
+    };
+    let pid = scope
+        .strip_prefix("StartTransientUnit app-meridian-org.example.Starter-")
+        .and_then(|rest| rest.strip_suffix(".scope fail"))
+        .expect(scope);
+    assert!(pid.parse::<u32>().is_ok(), "{scope}");
+}
+
+#[test]
 fn what_the_bus_starts_finds_the_session() {
     let (tx, rx) = mpsc::channel();
     let desktop = Desktop::start(&[], |root, bus| {
@@ -281,6 +321,9 @@ const SYSTEMD: &str = r#"<node><interface name="org.freedesktop.systemd1.Manager
 <arg type="o" direction="out"/></method>
 <method name="StopUnit"><arg type="s" direction="in"/><arg type="s" direction="in"/>
 <arg type="o" direction="out"/></method>
+<method name="StartTransientUnit"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="a(sv)" direction="in"/><arg type="a(sa(sv))" direction="in"/>
+<arg type="o" direction="out"/></method>
 </interface></node>"#;
 
 fn fake_systemd(address: &str) -> mpsc::Receiver<String> {
@@ -305,7 +348,16 @@ fn fake_systemd(address: &str) -> mpsc::Receiver<String> {
                 let calls = told.clone();
                 bus.register_object("/org/freedesktop/systemd1", &interface)
                     .method_call(move |_, _, _, _, method, arguments, invocation| {
-                        if let Some((unit, mode)) = arguments.get::<(String, String)>() {
+                        let unit_and_mode = (method == "StartTransientUnit")
+                            .then(|| {
+                                Some((
+                                    arguments.try_child_value(0)?.get::<String>()?,
+                                    arguments.try_child_value(1)?.get::<String>()?,
+                                ))
+                            })
+                            .flatten()
+                            .or_else(|| arguments.get::<(String, String)>());
+                        if let Some((unit, mode)) = unit_and_mode {
                             let _ = calls.send(format!("{method} {unit} {mode}"));
                             let job = glib::variant::ObjectPath::try_from(
                                 "/org/freedesktop/systemd1/job/1",

@@ -4,3 +4,4 @@ Name=Meridian Shell
 Exec=@bindir@/meridian-shell
 OnlyShowIn=meridian;
 NoDisplay=true
+X-Meridian-Session=true

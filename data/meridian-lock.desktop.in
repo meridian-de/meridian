@@ -4,3 +4,4 @@ Name=Meridian Screen Lock
 Exec=@bindir@/meridian-lock --daemon
 OnlyShowIn=meridian;
 NoDisplay=true
+X-Meridian-Session=true

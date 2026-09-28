@@ -4,3 +4,4 @@ Name=Meridian Authentication Agent
 Exec=@libexecdir@/meridian-polkit-agent
 OnlyShowIn=meridian;
 NoDisplay=true
+X-Meridian-Session=true
