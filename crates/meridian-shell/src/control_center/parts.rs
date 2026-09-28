@@ -172,11 +172,6 @@ impl Tile {
             switch.set_active(active);
         }
     }
-
-    pub fn set_title(&self, title: &str) {
-        self.title.set_text(title);
-        self.page.title.set_text(title);
-    }
 }
 
 /// A label asks for no more than a character, so a long name is cut short

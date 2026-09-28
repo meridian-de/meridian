@@ -892,33 +892,23 @@ fn the_power_mode_tile_goes_to_the_next_mode() {
     );
 }
 
-const VPN_TOGGLE: (i32, i32) = (593, 207);
+/// Where a VPN set up is on the network's page: after the links and Wi-Fi.
+const VPN_CHOICE: i32 = 4;
 
 #[test]
-fn a_vpn_set_up_is_brought_up_and_down_from_its_tile() {
+fn a_vpn_set_up_is_brought_up_and_down_from_the_network_page() {
     let center = Center::start_with_vpn();
     center.open_menu();
-    center.click(VPN_TOGGLE);
+    center.click_and_settle(NETWORK_PAGE);
+    center.click(choice(VPN_CHOICE));
     let activate = wait_called(center.network(), "ActivateConnection");
     let (connection, _, _) = activate
         .parameters
         .get::<(ObjectPath, ObjectPath, ObjectPath)>()
         .expect("a connection to bring up");
     assert_eq!(connection.as_str(), OFFICE);
-    // On as NetworkManager tells, not only as clicked: on a while.
-    let mut on_since = None;
-    wait_until("the tile to stay on", || {
-        if center.shows(VPN_TOGGLE, ACCENT) {
-            on_since
-                .get_or_insert_with(std::time::Instant::now)
-                .elapsed()
-                > Duration::from_millis(500)
-        } else {
-            on_since = None;
-            false
-        }
-    });
-    center.click(VPN_TOGGLE);
+    center.session.compositor().settle();
+    center.click(choice(VPN_CHOICE));
     let deactivate = wait_called(center.network(), "DeactivateConnection");
     assert_eq!(
         deactivate

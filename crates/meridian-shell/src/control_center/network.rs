@@ -2,10 +2,9 @@
 //! over D-Bus: one tile, for a link other than Wi-Fi (a cable, a phone's
 //! over USB or Bluetooth, a mobile modem) while it is the one in use or
 //! there is no Wi-Fi device, and for Wi-Fi otherwise, whose page has every
-//! such link, Wi-Fi switched on and off while the tile is for a link, and
-//! the networks in reach to join; and an icon for the connection in use.
-//! Once a VPN is set up, a tile of its own turns it on and off, its page
-//! listing each, with an icon in the bar while one is up. What
+//! such link, Wi-Fi switched on and off while the tile is for a link, the
+//! VPNs set up, and the networks in reach to join; and an icon for the
+//! connection in use, with another while a VPN is up. What
 //! `NetworkManager` says is read in the background, once for any
 //! number of changes close together.
 
@@ -117,10 +116,6 @@ impl Vpn {
     fn up(&self) -> bool {
         matches!(self.active, Some((_, CONNECTION_ACTIVATED)))
     }
-
-    fn coming_up(&self) -> bool {
-        matches!(self.active, Some((_, CONNECTION_ACTIVATING)))
-    }
 }
 
 fn rank(state: u32) -> u8 {
@@ -154,7 +149,6 @@ pub struct Network {
     center: Weak<ControlCenter>,
     tile: Tile,
     indicator: gtk::Image,
-    vpn_tile: Tile,
     vpn_indicator: gtk::Image,
     connection: RefCell<Option<gio::DBusConnection>>,
     snapshot: RefCell<Snapshot>,
@@ -172,7 +166,6 @@ impl Network {
             center: Rc::downgrade(center),
             tile: center.add_tile("network-wireless-symbolic", "Wi-Fi"),
             indicator: center.add_indicator(),
-            vpn_tile: center.add_tile("network-vpn-symbolic", "VPN"),
             vpn_indicator: center.add_indicator(),
             connection: RefCell::default(),
             snapshot: RefCell::default(),
@@ -193,25 +186,7 @@ impl Network {
                 }
             }
         });
-        network.vpn_tile.widget.set_visible(false);
-        let weak = Rc::downgrade(&network);
-        network.vpn_tile.connect_switched(move |on| {
-            if let Some(network) = weak.upgrade() {
-                let vpns = network.snapshot.borrow().vpns.clone();
-                if on {
-                    if let Some(first) = vpns.first() {
-                        network.set_vpn_on(first, true);
-                    }
-                } else {
-                    if network.vpn_asked.get().0 {
-                        network.vpn_asked.set((true, true));
-                    }
-                    for vpn in vpns.iter().filter(|vpn| vpn.active.is_some()) {
-                        network.set_vpn_on(vpn, false);
-                    }
-                }
-            }
-        });
+        network.tile.page.title.set_text("Network");
         // Opening the list looks for networks again.
         let weak = Rc::downgrade(&network);
         network.tile.opener.connect_clicked(move |_| {
@@ -344,7 +319,9 @@ impl Network {
         self.tile
             .widget
             .set_visible(wifi || !snapshot.links.is_empty());
-        self.tile.set_title(link_shown.map_or("Wi-Fi", Link::title));
+        self.tile
+            .title
+            .set_text(link_shown.map_or("Wi-Fi", Link::title));
         self.tile
             .set_active(link_shown.map_or(snapshot.wifi_on, Link::on));
         let active = snapshot
@@ -358,7 +335,11 @@ impl Network {
         } else {
             active.map_or("Not Connected", |point| point.ssid.as_str())
         };
-        self.tile.subtitle.set_text(subtitle);
+        if snapshot.vpns.iter().any(Vpn::up) {
+            self.tile.subtitle.set_text(&format!("{subtitle} · VPN"));
+        } else {
+            self.tile.subtitle.set_text(subtitle);
+        }
         self.tile
             .icon
             .set_icon_name(Some(if let Some(link) = link_shown {
@@ -396,6 +377,7 @@ impl Network {
                 }
             });
         }
+        self.show_vpns(&snapshot.vpns);
         if snapshot.wifi_on {
             for point in &snapshot.points {
                 let choice = page.add_choice(
@@ -427,37 +409,41 @@ impl Network {
             self.indicator.set_icon_name(Some(icon));
         }
         self.indicator.set_visible(icon.is_some());
-        self.show_vpns(&snapshot.vpns);
         self.snapshot.replace(snapshot);
     }
 
     fn show_vpns(self: &Rc<Self>, vpns: &[Vpn]) {
-        let tile = &self.vpn_tile;
-        tile.widget.set_visible(!vpns.is_empty());
-        let up = vpns.iter().find(|vpn| vpn.up());
-        let coming_up = vpns.iter().find(|vpn| vpn.coming_up());
-        tile.set_active(up.or(coming_up).is_some());
-        tile.subtitle.set_text(match (up, coming_up) {
-            (Some(vpn), _) => &vpn.name,
-            (None, Some(_)) => "Connecting",
-            (None, None) => "Off",
-        });
-        tile.page.clear_choices();
         for vpn in vpns {
-            let on = vpn.active.is_some();
-            let choice = tile
-                .page
-                .add_choice(Some("network-vpn-symbolic"), &vpn.name, on);
-            let (weak, vpn) = (Rc::downgrade(self), vpn.clone());
+            let choice = self.tile.page.add_choice(
+                Some("network-vpn-symbolic"),
+                &vpn.name,
+                vpn.active.is_some(),
+            );
+            let (weak, path) = (Rc::downgrade(self), vpn.path.clone());
             choice.connect_clicked(move |_| {
                 if let Some(network) = weak.upgrade() {
-                    network.set_vpn_on(&vpn, !on);
+                    network.switch_vpn(&path);
                 }
             });
         }
         self.vpn_indicator
             .set_icon_name(Some("network-vpn-symbolic"));
-        self.vpn_indicator.set_visible(up.is_some());
+        self.vpn_indicator.set_visible(vpns.iter().any(Vpn::up));
+    }
+
+    fn switch_vpn(self: &Rc<Self>, path: &str) {
+        let vpn = (self.snapshot.borrow().vpns.iter())
+            .find(|vpn| vpn.path == path)
+            .cloned();
+        let Some(vpn) = vpn else {
+            return;
+        };
+        let asked = self.vpn_asked.get().0;
+        if vpn.active.is_none() && asked {
+            self.vpn_asked.set((true, true));
+        } else {
+            self.set_vpn_on(&vpn, vpn.active.is_none());
+        }
     }
 
     fn set_vpn_on(self: &Rc<Self>, vpn: &Vpn, on: bool) {
