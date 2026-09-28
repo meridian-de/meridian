@@ -28,7 +28,7 @@ use smithay::{
     },
 };
 
-use super::OutputElement;
+use super::{OutputElement, bounded::Bounded};
 use crate::glass::{Contrast, Glass, glass_of};
 
 const SAMPLED: &str = include_str!("shaders/sampled.glsl");
@@ -214,8 +214,13 @@ pub fn frost(
         backdrop
             .ids
             .resize_with(placed.len().max(backdrop.ids.len()), Id::new);
+        // Bounded with its surface, as while its workspace slides.
+        let bounds = match &elements[index] {
+            OutputElement::Bounded(bounded) => Some(bounded.bounds()),
+            _ => None,
+        };
         let panes = placed.iter().zip(&backdrop.ids).map(|(shape, id)| {
-            OutputElement::Glass(GlassElement {
+            let pane = OutputElement::Glass(GlassElement {
                 id: id.clone(),
                 commit: backdrop.commit,
                 program: shaders.pane.clone(),
@@ -223,7 +228,11 @@ pub fn frost(
                 area: backdrop.area,
                 shape: *shape,
                 contrast: glass.contrast,
-            })
+            });
+            match bounds {
+                Some(bounds) => OutputElement::Bounded(Bounded::new(pane, bounds)),
+                None => pane,
+            }
         });
         let at = index + 1;
         elements.splice(at..at, panes.collect::<Vec<_>>());

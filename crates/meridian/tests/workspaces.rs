@@ -2,7 +2,7 @@ mod support;
 
 use meridian::{
     config::BackendKind,
-    control::{KeyAction, PointerAction, Request, Response, Shot, WindowInfo},
+    control::{Image, KeyAction, PointerAction, Request, Response, Shot, WindowInfo},
     settings::WorkspaceCount,
 };
 use smithay::utils::Size;
@@ -232,6 +232,36 @@ fn switching_with_animations_slides_over_to_the_other_workspace() {
     session.key("Super_L", KeyAction::Release);
     session.settle();
     assert!(shows(&session, &first, rgb(RED)));
+}
+
+#[test]
+fn a_window_past_the_edge_stays_on_its_workspace_as_it_slides_away() {
+    let session = Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.25;
+    });
+    let (width, _) = session.size;
+    let (_first, first) = open(&session, "first", RED);
+    // Two thirds of it past the right edge.
+    session.move_window(first.id, width - 100, first.y);
+    session.settle();
+    let y = first.y + first.height / 2;
+    let red_along = |image: &Image| {
+        (0..width)
+            .filter(|&x| close_to(image.pixel(x, y), rgb(RED)))
+            .count()
+    };
+    assert_eq!(red_along(&session.screenshot()), 100);
+    session.chord(&["Super_L", "Page_Down"]);
+    let mut sliding = 0;
+    for _ in 0..40 {
+        let red = red_along(&session.screenshot());
+        assert!(red <= 100, "{red} red pixels across, sliding away");
+        if (1..100).contains(&red) {
+            sliding += 1;
+        }
+    }
+    assert!(sliding > 0, "the slide was not seen");
 }
 
 fn listed(name: &str, active: bool) -> Workspace {

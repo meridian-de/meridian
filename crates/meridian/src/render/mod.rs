@@ -1,5 +1,6 @@
 //! What an output shows, as render elements, topmost first.
 
+pub mod bounded;
 pub mod glass;
 pub mod lamp;
 pub mod rounded;
@@ -40,6 +41,7 @@ use smithay::{
 };
 
 use self::{
+    bounded::Bounded,
     glass::{GlassElement, GlassShaders},
     lamp::{LampElement, LampShader},
     rounded::{Radii, RoundedRect, RoundedSurface, Shaders},
@@ -85,6 +87,7 @@ smithay::backend::renderer::element::render_elements! {
     Solid = SolidColorRenderElement,
     Glass = GlassElement,
     Lamp = LampElement,
+    Bounded = Bounded,
 }
 
 /// What drawing windows takes besides the renderer.
@@ -225,7 +228,7 @@ pub fn output_elements(
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {
             let mut pose = window.pose(now);
             pose.frame.loc.x += offset;
-            painter.window(window, pose, blocked);
+            painter.window_on_workspace(window, pose, blocked, output, offset);
         }
         if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
             painter.snap_preview(snapping);
@@ -436,6 +439,30 @@ fn square_corners(surface: &WlSurface, geometry: Rectangle<i32, Logical>) -> Rad
 }
 
 impl Painter<'_> {
+    fn window_on_workspace(
+        &mut self,
+        window: &mut Window,
+        pose: Pose,
+        blocked: bool,
+        output: &Output,
+        offset: f64,
+    ) {
+        let start = self.elements.len();
+        self.window(window, pose, blocked);
+        if offset == 0.0 {
+            return;
+        }
+        let area = output_area(output).to_f64();
+        let slid = Rectangle::new(area.loc + Point::from((offset, 0.0)), area.size);
+        let bounds = self.place.physical_rect(slid).to_i32_round();
+        let drawn = self.elements.split_off(start);
+        self.elements.extend(
+            drawn
+                .into_iter()
+                .map(|element| OutputElement::Bounded(Bounded::new(element, bounds))),
+        );
+    }
+
     fn window(&mut self, window: &mut Window, pose: Pose, blocked: bool) {
         let pose = Pose {
             alpha: pose.alpha * window.opacity,
