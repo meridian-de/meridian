@@ -603,6 +603,25 @@ fn a_long_window_title_is_cut_short_in_the_menu() {
 }
 
 #[test]
+fn a_menu_opens_with_no_item_lit() {
+    let dock = Dock::start();
+    let (_window, window) = dock.open(ALPHA);
+    let (x, y) = centre(dock.resting_icon(window.id));
+    dock.session.compositor().right_click(x, y);
+    wait_until("the menu to open", || dock.card_width() > 0);
+    pause(400);
+    dock.settle();
+    let image = dock.screenshot();
+    // An item lit is a row a tenth lighter than the card; a separator is a
+    // line of about the same.
+    let lit = (dock.usable().y..dock.usable_bottom())
+        .flat_map(|y| (0..dock.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| close_to(image.pixel(x, y), 0x4a_4a_4d, 2))
+        .count();
+    assert!(lit < 1000, "{lit} pixels lit");
+}
+
+#[test]
 fn a_hidden_dock_gives_its_room_back_and_comes_out_at_the_edge() {
     let dock = Dock::start();
     let (_alpha, window) = dock.open(ALPHA);
