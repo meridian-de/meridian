@@ -514,6 +514,39 @@ fn the_workspaces_show_along_the_top() {
 }
 
 #[test]
+fn a_window_on_another_workspace_plays_on_in_its_picture() {
+    let overview = Overview::start(false);
+    // Never settled: it keeps drawing.
+    let _client = overview
+        .session
+        .open(Solid::new("video", 0xE0_A020).size(400, 300).playing());
+    let video = overview.session.wait_window("video");
+    overview.session.request(Request::MoveToWorkspace {
+        window: video.id,
+        workspace: 2,
+    });
+    overview.session.request(Request::Workspaces(Some(1)));
+    overview.key("Super_L");
+    wait_until(|| overview.active(), "the overview open");
+    let (count, _) = workspaces(&overview.session);
+    let (x, y) = in_strip_of(count, 1, overview.session.window(video.id).center());
+    // Looked at out of step with the frames, which the colors change with.
+    let mut looks = 0_u64;
+    let mut played = |color| {
+        wait_until(
+            || {
+                looks += 1;
+                std::thread::sleep(std::time::Duration::from_millis(looks % 4 * 7));
+                close_to(overview.session.screenshot().pixel(x, y), rgb(color))
+            },
+            "the picture to play",
+        );
+    };
+    played(0x1F_5FDF);
+    played(0xE0_A020);
+}
+
+#[test]
 fn a_workspace_clicked_is_shown_and_the_overview_stays() {
     let overview = Overview::start(false);
     overview.open();

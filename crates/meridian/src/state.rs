@@ -867,6 +867,11 @@ impl State {
                     .send_frame(output, time, Some(Duration::ZERO), on_output);
             }
         }
+        let pictured = self
+            .shell
+            .overview
+            .as_ref()
+            .is_some_and(|overview| overview.active);
         for output in &self.shell.outputs {
             let mut feedback = OutputPresentationFeedback::new(output);
             let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
@@ -875,7 +880,7 @@ impl State {
                 .shell
                 .windows
                 .iter()
-                .filter(|window| self.shell.shows(window))
+                .filter(|window| self.shell.shows(window) || pictured && window.shown())
             {
                 window
                     .surface
