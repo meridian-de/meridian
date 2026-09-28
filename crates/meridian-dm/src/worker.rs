@@ -8,7 +8,10 @@ use std::{
     ffi::{CStr, CString},
     fs::OpenOptions,
     io::{self, BufReader, Write},
-    os::unix::{fs::OpenOptionsExt, process::CommandExt},
+    os::{
+        fd::AsFd,
+        unix::{fs::OpenOptionsExt, process::CommandExt},
+    },
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Stdio},
 };
@@ -82,7 +85,10 @@ pub fn run(arguments: &[String]) -> ExitCode {
     };
     match work(&seat, user) {
         Ok(status) if status.success() => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::FAILURE,
+        Ok(status) => {
+            eprintln!("mdm: the session of {user} ended: {status}");
+            ExitCode::FAILURE
+        }
         Err(text) => {
             eprintln!("mdm: {text}");
             ExitCode::FAILURE
@@ -185,6 +191,9 @@ fn spawn(
     if let Some(terminal) = terminal {
         shell.stdin(Stdio::from(terminal));
     }
+    // Standard output is the worker's to mdm; what the session prints goes
+    // to the log with its errors.
+    shell.stdout(Stdio::from(io::stderr().as_fd().try_clone_to_owned()?));
     let (uid, gid, groups) = (account.uid, account.gid, account.groups.clone());
     // SAFETY: only calls that are safe between fork and exec.
     unsafe {
