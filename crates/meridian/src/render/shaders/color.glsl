@@ -40,8 +40,9 @@ vec3 light(vec3 e) {
         // BT.1886, from the display's black and white.
         float white = pow(high, 1.0 / 2.4);
         float black = pow(low, 1.0 / 2.4);
-        float gain = pow(white - black, 2.4);
-        float lift = black / (white - black);
+        float span = max(white - black, 1e-5);
+        float gain = pow(span, 2.4);
+        float lift = black / span;
         return gain * pow(max(e + lift, 0.0), vec3(2.4));
     }
     vec3 linear;
