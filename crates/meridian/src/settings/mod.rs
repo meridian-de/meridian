@@ -31,6 +31,9 @@ pub struct Desktop {
     /// again as they change.
     pub live_previews: bool,
     pub behaviour: Behaviour,
+    /// The shell is made of glass, and so is what the overview shows behind
+    /// its cards: the wallpaper, blurred.
+    pub glass: bool,
     /// Applied to windows as they open, in order.
     pub window_rules: Vec<WindowRule>,
     pub night_light: NightLight,

@@ -93,7 +93,9 @@ impl Pose {
         }
     }
 
-    fn toward(self, to: Self, along: f64, faded: f64) -> Self {
+    /// This much of the way to `to`, in place and in opacity by their own
+    /// measures.
+    pub fn toward(self, to: Self, along: f64, faded: f64) -> Self {
         let frame = Rectangle::new(
             (
                 mix(self.frame.loc.x, to.frame.loc.x, along),

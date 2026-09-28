@@ -19,6 +19,7 @@ use smithay::{
     utils::{Buffer, Logical, Physical, Rectangle, Size, Transform},
 };
 
+use super::glass::GlassShaders;
 use crate::{
     settings::{Placement, Shading, Wallpaper},
     wallpaper::Picture,
@@ -127,6 +128,57 @@ impl PartialEq for Painted {
 struct Drawn {
     now: Option<(Painted, Id, GlesTexture)>,
     before: Option<(Id, GlesTexture)>,
+    backing: Option<(Id, Option<(Id, GlesTexture)>)>,
+}
+
+/// An output's wallpaper as the overview shows it.
+pub struct Backing {
+    /// For the wallpaper in a card, new whenever it is painted again.
+    pub card: Id,
+    pub texture: GlesTexture,
+    /// Blurred, for behind the cards, when asked for.
+    pub frosted: Option<(Id, GlesTexture)>,
+}
+
+fn refresh(
+    renderer: &mut GlesRenderer,
+    shaders: &WallpaperShaders,
+    drawn: &mut Drawn,
+    painted: Painted,
+) -> Result<(), GlesError> {
+    if drawn.now.as_ref().is_none_or(|(now, _, _)| *now != painted) {
+        let texture = paint(renderer, shaders, &painted)?;
+        // A new id, for the whole output to be drawn again.
+        let before = drawn.now.replace((painted, Id::new(), texture));
+        drawn.before = before.map(|(_, id, texture)| (id, texture));
+        drawn.backing = None;
+    }
+    Ok(())
+}
+
+fn painted(
+    output: &Output,
+    wallpaper: &Wallpaper,
+    picture: Option<&Arc<Picture>>,
+    bounds: Rectangle<i32, Logical>,
+) -> Option<Painted> {
+    Some(Painted {
+        wallpaper: wallpaper.clone(),
+        picture: picture.cloned(),
+        area: crate::shell::output_area(output),
+        bounds,
+        size: output.current_mode()?.size,
+    })
+}
+
+fn drawn_of(output: &Output) -> &RefCell<Drawn> {
+    output
+        .user_data()
+        .insert_if_missing(RefCell::<Drawn>::default);
+    output
+        .user_data()
+        .get::<RefCell<Drawn>>()
+        .expect("inserted above")
 }
 
 /// An output's wallpaper as painted for its size and place in a layout
@@ -141,31 +193,12 @@ pub fn elements(
     bounds: Rectangle<i32, Logical>,
     fading: Option<f32>,
 ) -> Result<Vec<TextureRenderElement<GlesTexture>>, GlesError> {
-    let Some(size) = output.current_mode().map(|mode| mode.size) else {
+    let Some(painted) = painted(output, wallpaper, picture, bounds) else {
         return Ok(Vec::new());
     };
-    let area = crate::shell::output_area(output);
-    let painted = Painted {
-        wallpaper: wallpaper.clone(),
-        picture: picture.cloned(),
-        area,
-        bounds,
-        size,
-    };
-    output
-        .user_data()
-        .insert_if_missing(RefCell::<Drawn>::default);
-    let drawn = output
-        .user_data()
-        .get::<RefCell<Drawn>>()
-        .expect("inserted above");
-    let mut drawn = drawn.borrow_mut();
-    if drawn.now.as_ref().is_none_or(|(now, _, _)| *now != painted) {
-        let texture = paint(renderer, shaders, &painted)?;
-        // A new id, for the whole output to be drawn again.
-        let before = drawn.now.replace((painted, Id::new(), texture));
-        drawn.before = before.map(|(_, id, texture)| (id, texture));
-    }
+    let area = painted.area;
+    let mut drawn = drawn_of(output).borrow_mut();
+    refresh(renderer, shaders, &mut drawn, painted)?;
     if fading.is_none() {
         drawn.before = None;
     }
@@ -196,6 +229,44 @@ pub fn elements(
         .as_ref()
         .map(|(_, id, texture)| element(id, texture, None));
     Ok(before.into_iter().chain(now).collect())
+}
+
+/// An output's wallpaper for the overview, blurred as well when `frost` is
+/// some; kept until the wallpaper is painted again.
+///
+/// # Errors
+/// When the GPU refuses to paint or blur it.
+pub fn backing(
+    renderer: &mut GlesRenderer,
+    shaders: &WallpaperShaders,
+    frost: Option<&GlassShaders>,
+    output: &Output,
+    wallpaper: &Wallpaper,
+    picture: Option<&Arc<Picture>>,
+    bounds: Rectangle<i32, Logical>,
+) -> Result<Option<Backing>, GlesError> {
+    let Some(painted) = painted(output, wallpaper, picture, bounds) else {
+        return Ok(None);
+    };
+    let mut drawn = drawn_of(output).borrow_mut();
+    refresh(renderer, shaders, &mut drawn, painted)?;
+    let Some(texture) = drawn.now.as_ref().map(|(_, _, texture)| texture.clone()) else {
+        return Ok(None);
+    };
+    let (card, blurred) = drawn.backing.get_or_insert_with(|| (Id::new(), None));
+    if blurred.is_none()
+        && let Some(glass) = frost
+    {
+        *blurred = Some((Id::new(), super::glass::frosted(renderer, glass, &texture)?));
+    }
+    if frost.is_none() {
+        *blurred = None;
+    }
+    Ok(Some(Backing {
+        card: card.clone(),
+        texture,
+        frosted: blurred.clone(),
+    }))
 }
 
 fn paint(

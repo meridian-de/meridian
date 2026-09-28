@@ -27,6 +27,51 @@ pub(super) const WORKSPACE_HEIGHT: i32 = 72;
 pub(super) const WORKSPACE_GAP: i32 = 16;
 pub(super) const STRIP_BELOW: i32 = 32;
 
+const PEEK: f64 = 0.06;
+const CARD_GAP: f64 = 32.0;
+pub(super) const CARD_RADIUS: f64 = 24.0;
+const CARD_PADDING: i32 = 24;
+
+pub(super) fn card(
+    usable: Rectangle<i32, Logical>,
+    size: Size<i32, Logical>,
+    strip: bool,
+) -> Rectangle<f64, Logical> {
+    let usable = usable.to_f64();
+    let top = if strip {
+        f64::from(STRIP_TOP + WORKSPACE_HEIGHT + STRIP_BELOW)
+    } else {
+        f64::from(MARGIN)
+    };
+    let (width, height) = (f64::from(size.w.max(1)), f64::from(size.h.max(1)));
+    let room = (
+        (usable.size.w - 2.0 * (width * PEEK + CARD_GAP)).max(1.0),
+        (usable.size.h - top - f64::from(MARGIN)).max(1.0),
+    );
+    let scale = (room.0 / width).min(room.1 / height);
+    let (w, h) = ((width * scale).round(), (height * scale).round());
+    Rectangle::new(
+        (
+            (usable.loc.x + (usable.size.w - w) / 2.0).round(),
+            (usable.loc.y + top + (room.1 - h) / 2.0).round(),
+        )
+            .into(),
+        (w, h).into(),
+    )
+}
+
+pub(super) fn inside(card: Rectangle<f64, Logical>) -> Rectangle<i32, Logical> {
+    let card = card.to_i32_round::<i32>();
+    Rectangle::new(
+        card.loc + Point::from((CARD_PADDING, CARD_PADDING)),
+        (
+            (card.size.w - 2 * CARD_PADDING).max(1),
+            (card.size.h - 2 * CARD_PADDING).max(1),
+        )
+            .into(),
+    )
+}
+
 pub(super) fn strip(
     usable: Rectangle<i32, Logical>,
     size: Size<i32, Logical>,
@@ -387,5 +432,42 @@ mod tests {
         let rows: std::collections::HashSet<usize> =
             placed.iter().map(|(_, _, row)| *row).collect();
         assert!(rows.len() > 1);
+    }
+
+    #[test]
+    fn a_card_is_the_shape_of_its_output_with_room_beside_it_to_peek_in() {
+        let usable = frame(0, 32, 1920, 1048);
+        let card = card(usable, (1920, 1080).into(), false);
+        let shape = card.size.w / card.size.h;
+        assert!((shape - 1920.0 / 1080.0).abs() < 0.01, "{card:?}");
+        let room = 1920.0 * PEEK + CARD_GAP;
+        assert!(card.loc.x >= room - 1.0, "{card:?}");
+        assert!(
+            1920.0 - (card.loc.x + card.size.w) >= room - 1.0,
+            "{card:?}"
+        );
+        assert!(card.loc.y >= f64::from(32 + MARGIN) - 1.0, "{card:?}");
+        assert!(
+            card.loc.y + card.size.h <= f64::from(1080 - MARGIN) + 1.0,
+            "{card:?}"
+        );
+    }
+
+    #[test]
+    fn a_card_keeps_under_the_strip() {
+        let usable = frame(0, 0, 960, 640);
+        let below = |strip| card(usable, (960, 640).into(), strip);
+        let under = f64::from(STRIP_TOP + WORKSPACE_HEIGHT + STRIP_BELOW);
+        assert!(below(true).loc.y >= under, "{:?}", below(true));
+        assert!(below(false).loc.y < under, "{:?}", below(false));
+        assert!(below(false).size.w > below(true).size.w);
+    }
+
+    #[test]
+    fn windows_spread_inside_the_card_short_of_its_edge() {
+        let card = Rectangle::new((100.0, 60.0).into(), (700.0, 450.0).into());
+        let area = inside(card);
+        assert!(card.to_i32_round::<i32>().contains_rect(area));
+        assert_eq!(area.loc, (100 + CARD_PADDING, 60 + CARD_PADDING).into());
     }
 }

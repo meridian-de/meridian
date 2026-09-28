@@ -44,7 +44,7 @@ use self::{
     bounded::Bounded,
     glass::{GlassElement, GlassShaders},
     lamp::{LampElement, LampShader},
-    rounded::{Radii, RoundedRect, RoundedSurface, Shaders},
+    rounded::{Radii, RoundedRect, RoundedSurface, RoundedTexture, Shaders},
     shadow::Shadows,
     titlebar::{ButtonIcon, ICON_SIZE, TitlebarShader, TitlebarShape},
     wallpaper::WallpaperShaders,
@@ -83,6 +83,7 @@ smithay::backend::renderer::element::render_elements! {
     Buffer = MemoryRenderBufferRenderElement<GlesRenderer>,
     Texture = TextureRenderElement<GlesTexture>,
     Shape = RoundedRect,
+    Card = RoundedTexture,
     Titlebar = TitlebarShape,
     Icon = ButtonIcon,
     Solid = SolidColorRenderElement,
@@ -245,7 +246,7 @@ pub fn output_elements(
             workspaces.row(&output.name()).map(Row::active),
             overview.drop_target(shell.pointer),
         ];
-        painter.overview_backdrop(output, overview, &ringed);
+        painter.overview_backdrop(output, overview, shell, bounds, &ringed);
     }
     painter.layers(output, &BELOW, shell);
     painter.wallpaper(output, shell, bounds);
@@ -844,19 +845,85 @@ impl Painter<'_> {
         &mut self,
         output: &Output,
         overview: &Overview,
+        shell: &Shell,
+        bounds: Rectangle<i32, Logical>,
         ringed: &[Option<WorkspaceId>],
     ) {
-        let shown = overview.shown.value(self.now) as f32;
+        let shown = overview.progress(self.now) as f32;
         self.overview_strip(output, overview, ringed, shown);
-        let size = output_area(output).size.to_f64();
+        let look = &shell.desktop.look;
+        let picture =
+            (shell.picture.as_ref()).filter(|_| look.wallpaper.picture_uri(look.dark).is_some());
+        let glass = shell.desktop.glass.then_some(&self.assets.glass);
+        let backing = wallpaper::backing(
+            self.renderer,
+            &self.assets.wallpaper,
+            glass,
+            output,
+            &look.wallpaper,
+            picture,
+            bounds,
+        )
+        .unwrap_or_else(|error| {
+            tracing::warn!("cannot draw the wallpaper: {error}");
+            None
+        });
+        if let Some(backing) = &backing
+            && let Some((frame, radius, alpha)) = overview.card_shown(output, self.now)
+        {
+            let inner = TextureRenderElement::from_static_texture(
+                backing.card.clone(),
+                self.renderer.context_id(),
+                self.place.physical(frame.loc),
+                backing.texture.clone(),
+                1,
+                Transform::Normal,
+                Some(alpha),
+                Some(whole(&backing.texture)),
+                Some(frame.size.to_i32_round()),
+                None,
+                Kind::Unspecified,
+            );
+            self.elements.push(OutputElement::Card(RoundedTexture::new(
+                inner,
+                backing.texture.clone(),
+                &self.assets.shaders,
+                self.place.physical_rect(frame),
+                Radii::all(radius).scaled(self.place.scale.x),
+            )));
+        }
+        let size = output_area(output).size;
+        let frosted = backing.and_then(|backing| backing.frosted);
+        let (color, alpha) = if frosted.is_some() {
+            (overview::DIM_COLOR, shown)
+        } else {
+            (overview::BACKDROP_COLOR, shown)
+        };
         self.elements.push(OutputElement::Shape(RoundedRect::new(
             overview.dim.clone(),
             &self.assets.shaders,
-            Rectangle::from_size(size),
-            overview::DIM_COLOR,
+            Rectangle::from_size(size.to_f64()),
+            color,
             Radii::default(),
-            shown,
+            alpha,
         )));
+        if let Some((id, texture)) = frosted {
+            self.elements.push(OutputElement::Texture(
+                TextureRenderElement::from_static_texture(
+                    id,
+                    self.renderer.context_id(),
+                    self.place.physical(output_area(output).loc.to_f64()),
+                    texture.clone(),
+                    1,
+                    Transform::Normal,
+                    Some(shown),
+                    Some(whole(&texture)),
+                    Some(size),
+                    None,
+                    Kind::Unspecified,
+                ),
+            ));
+        }
     }
 
     fn overview_strip(

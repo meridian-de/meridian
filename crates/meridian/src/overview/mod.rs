@@ -23,9 +23,7 @@ use smithay::{
     utils::{Logical, Point, Rectangle},
 };
 
-use self::layout::{
-    MARGIN, STRIP_BELOW, STRIP_TOP, WORKSPACE_HEIGHT, lay_out, lift, placed_pose, strip,
-};
+use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, placed_pose, strip};
 pub(crate) use self::title::draw_title;
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
 use crate::{
@@ -41,8 +39,10 @@ use crate::{
 pub const HIGHLIGHT: f64 = 5.0;
 /// Premultiplied: white, faint.
 pub const HIGHLIGHT_COLOR: [f32; 4] = [0.3, 0.3, 0.3, 0.3];
-/// Premultiplied black over the outputs.
+/// Premultiplied black over the wallpaper blurred behind the cards.
 pub const DIM_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.4];
+/// Behind the cards, when the wallpaper is not shown there.
+pub const BACKDROP_COLOR: [f32; 4] = [0.05, 0.05, 0.06, 1.0];
 /// How far the ring reaches out around the workspace shown, and the one a
 /// window would be dropped on.
 pub const WORKSPACE_RING: f64 = 3.0;
@@ -69,10 +69,20 @@ pub struct Overview {
     closer: Option<WindowId>,
     pub close_button: Id,
     pub close_icon: Id,
-    /// Every workspace on every output.
+    cards: Vec<Card>,
+    /// Every workspace on every output, along the top of those that have
+    /// more than one.
     pub strip: Vec<WorkspaceThumbnail>,
     flights: Vec<Flight>,
     leaving: Vec<(WindowId, Pose)>,
+    reduced: bool,
+    laid: bool,
+}
+
+#[derive(Debug)]
+struct Card {
+    output: Output,
+    frame: Rectangle<f64, Logical>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -136,7 +146,7 @@ impl Overview {
                 self.places
                     .iter()
                     .find(|place| place.id == id)
-                    .map(|place| place.motion.pose(now, here))
+                    .map(|place| self.zoomed(place.motion.pose(now, here), here, now))
             })
             .or_else(|| self.leaving_pose(id))?;
         Some(match self.pressed {
@@ -148,6 +158,54 @@ impl Overview {
             }) if dragged == id => self.near_strip(pose, here, pointer),
             _ => pose,
         })
+    }
+
+    /// How far the overview is open at `now`, from 0 as the desktop is to 1
+    /// with the windows spread.
+    pub fn progress(&self, now: Instant) -> f64 {
+        self.shown.value(now)
+    }
+
+    fn zoomed(&self, placed: Pose, here: Pose, now: Instant) -> Pose {
+        let progress = self.progress(now);
+        if self.reduced {
+            Pose {
+                alpha: placed.alpha * progress as f32,
+                ..placed
+            }
+        } else {
+            here.toward(placed, progress, progress)
+        }
+    }
+
+    /// The card of the workspace shown on `output` as it is drawn at `now`:
+    /// where it is, how round its corners are and how opaque it is. It
+    /// grows out of the output as the overview opens, or only fades in.
+    pub fn card_shown(
+        &self,
+        output: &Output,
+        now: Instant,
+    ) -> Option<(Rectangle<f64, Logical>, f64, f32)> {
+        let card = self.cards.iter().find(|card| card.output == *output)?;
+        let progress = self.progress(now);
+        if self.reduced {
+            return Some((card.frame, CARD_RADIUS, progress as f32));
+        }
+        let from = output_area(output).to_f64();
+        let mix = |from: f64, to: f64| from + (to - from) * progress;
+        let frame = Rectangle::new(
+            (
+                mix(from.loc.x, card.frame.loc.x),
+                mix(from.loc.y, card.frame.loc.y),
+            )
+                .into(),
+            (
+                mix(from.size.w, card.frame.size.w),
+                mix(from.size.h, card.frame.size.h),
+            )
+                .into(),
+        );
+        Some((frame, CARD_RADIUS * progress, 1.0))
     }
 
     fn near_strip(&self, pose: Pose, here: Pose, pointer: Point<f64, Logical>) -> Pose {
@@ -384,9 +442,12 @@ impl State {
             closer: None,
             close_button: Id::new(),
             close_icon: Id::new(),
+            cards: Vec::new(),
             strip: Vec::new(),
             flights: Vec::new(),
             leaving: Vec::new(),
+            reduced: self.shell.desktop.animations.reduced,
+            laid: false,
         });
         self.lay_out_overview();
         self.select(self.focused());
@@ -400,13 +461,6 @@ impl State {
     pub fn close_overview(&mut self, chosen: Option<WindowId>) {
         let now = Instant::now();
         let speed = self.overview_speed();
-        let reduced = self.shell.desktop.animations.reduced;
-        let rests: Vec<(WindowId, Pose)> = self
-            .shell
-            .windows
-            .iter()
-            .map(|window| (window.id, window.pose(now)))
-            .collect();
         let Some(overview) = self
             .shell
             .overview
@@ -422,12 +476,6 @@ impl State {
         overview.flights.clear();
         overview.leaving.clear();
         overview.shown = overview.shown.toward(0.0, now, speed);
-        for place in &mut overview.places {
-            if let Some((_, rest)) = rests.iter().find(|(id, _)| *id == place.id) {
-                let from = place.motion.pose(now, *rest);
-                place.motion = Motion::new(Kind::Spread, from, None, now, speed).calmed(reduced);
-            }
-        }
         if let Some(chosen) = chosen {
             self.focus(Some(chosen));
         }
@@ -788,6 +836,9 @@ impl State {
                 continue;
             };
             let ids = row.ids();
+            if ids.len() < 2 {
+                continue;
+            }
             let frames = strip(usable_area(output), output_area(output).size, ids.len());
             for (&workspace, frame) in ids.iter().zip(frames) {
                 let kept = old.iter().position(|thumbnail| {
@@ -834,6 +885,14 @@ impl State {
         }
     }
 
+    fn spread_speed(&self) -> f64 {
+        if self.shell.desktop.animations.reduced {
+            f64::INFINITY
+        } else {
+            self.overview_speed()
+        }
+    }
+
     fn overview_speed(&self) -> f64 {
         let animations = self.shell.desktop.animations;
         if animations.enabled {
@@ -845,9 +904,9 @@ impl State {
 
     fn lay_out_overview(&mut self) {
         let now = Instant::now();
-        let speed = self.overview_speed();
-        let reduced = self.shell.desktop.animations.reduced;
+        let speed = self.spread_speed();
         let mut laid = Vec::new();
+        let mut cards = Vec::new();
         for output in &self.shell.outputs {
             let area = output_area(output);
             let windows: Vec<(WindowId, Rectangle<i32, Logical>)> = self
@@ -859,18 +918,18 @@ impl State {
                 })
                 .map(|window| (window.id, window.frame()))
                 .collect();
-            let usable = usable_area(output);
-            let top = STRIP_TOP + WORKSPACE_HEIGHT + STRIP_BELOW;
-            let inset = Rectangle::new(
-                usable.loc + Point::from((MARGIN, top)),
-                (
-                    (usable.size.w - 2 * MARGIN).max(1),
-                    (usable.size.h - top - MARGIN).max(1),
-                )
-                    .into(),
-            );
+            let strip = self
+                .shell
+                .workspaces
+                .row(&output.name())
+                .is_some_and(|row| row.ids().len() > 1);
+            let frame = card(usable_area(output), area.size, strip);
+            cards.push(Card {
+                output: output.clone(),
+                frame,
+            });
             let first = laid.len();
-            let placed = lay_out(&windows, inset);
+            let placed = lay_out(&windows, inside(frame));
             let range = first..first + placed.len();
             laid.extend(
                 placed
@@ -881,6 +940,7 @@ impl State {
         let Some(mut overview) = self.shell.overview.take() else {
             return;
         };
+        overview.cards = cards;
         self.lay_out_strip(&mut overview);
         let old = std::mem::take(&mut overview.places);
         for (id, frame, output, row) in laid {
@@ -888,6 +948,9 @@ impl State {
                 continue;
             };
             let rest = window.pose(now);
+            let to = placed_pose(frame.to_f64());
+            // Windows there when it opens go from where they are as it
+            // opens, not by a motion of their own.
             let from = overview
                 .flight_pose(id, now, rest)
                 .or_else(|| {
@@ -895,16 +958,16 @@ impl State {
                         .find(|place| place.id == id)
                         .map(|place| place.motion.pose(now, rest))
                 })
-                .unwrap_or(rest);
-            let to = placed_pose(frame.to_f64());
+                .unwrap_or(if overview.laid { rest } else { to });
             overview.places.push(Place {
                 id,
                 frame,
                 output,
                 row,
-                motion: Motion::new(Kind::Spread, from, Some(to), now, speed).calmed(reduced),
+                motion: Motion::new(Kind::Spread, from, Some(to), now, speed),
             });
         }
+        overview.laid = true;
         let places = &overview.places;
         overview
             .flights
@@ -914,8 +977,7 @@ impl State {
 
     fn select(&mut self, id: Option<WindowId>) {
         let now = Instant::now();
-        let speed = self.overview_speed();
-        let reduced = self.shell.desktop.animations.reduced;
+        let speed = self.spread_speed();
         let look = self.shell.desktop.look.clone();
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
@@ -944,8 +1006,7 @@ impl State {
             } else {
                 place.frame.to_f64()
             };
-            place.motion = Motion::new(Kind::Spread, from, Some(placed_pose(frame)), now, speed)
-                .calmed(reduced);
+            place.motion = Motion::new(Kind::Spread, from, Some(placed_pose(frame)), now, speed);
         }
         overview.title = id
             .and_then(|id| self.shell.windows.iter().find(|window| window.id == id))

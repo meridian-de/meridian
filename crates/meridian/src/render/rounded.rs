@@ -1,5 +1,5 @@
 //! Shapes with rounded corners: client surfaces cut to a window's corners,
-//! and rectangles of one color, both smooth at the edge.
+//! textures, and rectangles of one color, all smooth at the edge.
 
 use glam::{Affine2, Mat3, Vec2};
 use smithay::{
@@ -8,10 +8,11 @@ use smithay::{
         element::{
             Element, Id, Kind, RenderElement, UnderlyingStorage,
             surface::{WaylandSurfaceRenderElement, WaylandSurfaceTexture},
+            texture::TextureRenderElement,
         },
         gles::{
-            GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, Uniform,
-            UniformName, UniformType, UniformValue,
+            GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture,
+            Uniform, UniformName, UniformType, UniformValue,
         },
         utils::{CommitCounter, DamageSet, OpaqueRegions},
     },
@@ -375,6 +376,125 @@ fn texture_to_shape(
         (f64::from(dst.loc.y) - shape.loc.y) as f32,
     );
     Mat3::from(Affine2::from_translation(offset) * to_texture.inverse())
+}
+
+/// A texture drawn only inside a rounded shape: where it is drawn.
+#[derive(Debug)]
+pub struct RoundedTexture {
+    inner: TextureRenderElement<GlesTexture>,
+    texture: GlesTexture,
+    program: GlesTexProgram,
+    shape: Rectangle<f64, Physical>,
+    radii: Radii,
+}
+
+impl RoundedTexture {
+    pub fn new(
+        inner: TextureRenderElement<GlesTexture>,
+        texture: GlesTexture,
+        shaders: &Shaders,
+        shape: Rectangle<f64, Physical>,
+        radii: Radii,
+    ) -> Self {
+        Self {
+            inner,
+            texture,
+            program: shaders.texture.clone(),
+            shape,
+            radii,
+        }
+    }
+}
+
+impl Element for RoundedTexture {
+    fn id(&self) -> &Id {
+        self.inner.id()
+    }
+
+    fn current_commit(&self) -> CommitCounter {
+        self.inner.current_commit()
+    }
+
+    fn src(&self) -> Rectangle<f64, Buffer> {
+        self.inner.src()
+    }
+
+    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
+        self.inner.geometry(scale)
+    }
+
+    fn transform(&self) -> Transform {
+        self.inner.transform()
+    }
+
+    fn damage_since(
+        &self,
+        scale: Scale<f64>,
+        commit: Option<CommitCounter>,
+    ) -> DamageSet<i32, Physical> {
+        self.inner.damage_since(scale, commit)
+    }
+
+    fn alpha(&self) -> f32 {
+        self.inner.alpha()
+    }
+
+    fn kind(&self) -> Kind {
+        self.inner.kind()
+    }
+}
+
+impl RenderElement<GlesRenderer> for RoundedTexture {
+    fn draw(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        src: Rectangle<f64, Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&UserDataMap>,
+    ) -> Result<(), GlesError> {
+        let to_shape =
+            texture_to_shape(src, dst, self.texture.size(), self.transform(), self.shape);
+        let uniforms = vec![
+            Uniform::new(
+                "to_shape",
+                UniformValue::Matrix3x3 {
+                    matrices: vec![to_shape.to_cols_array()],
+                    transpose: false,
+                },
+            ),
+            Uniform::new(
+                "from_shape",
+                UniformValue::Matrix3x3 {
+                    matrices: vec![to_shape.inverse().to_cols_array()],
+                    transpose: false,
+                },
+            ),
+            Uniform::new(
+                "shape_size",
+                (self.shape.size.w as f32, self.shape.size.h as f32),
+            ),
+            Uniform::new("radii", self.radii.uniform()),
+            Uniform::new("shadowed", 0.0_f32),
+        ];
+        frame.override_default_tex_program(self.program.clone(), uniforms);
+        let drawn = RenderElement::<GlesRenderer>::draw(
+            &self.inner,
+            frame,
+            src,
+            dst,
+            damage,
+            opaque_regions,
+            cache,
+        );
+        frame.clear_tex_program_override();
+        drawn
+    }
+
+    fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+        None
+    }
 }
 
 /// A rectangle of one color, with rounded corners.

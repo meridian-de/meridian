@@ -405,6 +405,70 @@ impl Backdrop {
     }
 }
 
+const BACKDROP_FROST: u32 = 5;
+
+/// A picture blurred as glass blurs what is behind it, at half its size,
+/// for what shows behind the overview's cards.
+///
+/// # Errors
+/// When the GPU refuses a texture or a pass.
+pub fn frosted(
+    renderer: &mut GlesRenderer,
+    shaders: &GlassShaders,
+    picture: &GlesTexture,
+) -> Result<GlesTexture, GlesError> {
+    let mut levels = Vec::new();
+    let mut size = picture.size();
+    for _ in 0..BACKDROP_FROST {
+        size = ((size.w + 1) / 2, (size.h + 1) / 2).into();
+        levels.push(
+            renderer.create_buffer(Fourcc::Abgr16161616f, (size.w.max(1), size.h.max(1)).into())?,
+        );
+    }
+    let mut from = picture.clone();
+    for (index, level) in levels.iter_mut().enumerate() {
+        let program = if index == 0 {
+            &shaders.first
+        } else {
+            &shaders.down
+        };
+        pass(renderer, program, &from, level)?;
+        from = level.clone();
+    }
+    let doubled = levels.len() - 1;
+    for level in levels[..doubled].iter_mut().rev() {
+        pass(renderer, &shaders.up, &from, level)?;
+        from = level.clone();
+    }
+    let size = from.size();
+    let mut encoded: GlesTexture =
+        renderer.create_buffer(Fourcc::Abgr8888, (size.w.max(1), size.h.max(1)).into())?;
+    let whole = Rectangle::from_size(Size::<i32, Physical>::from((size.w, size.h)));
+    let mut target = renderer.bind(&mut encoded)?;
+    let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
+    frame.clear(Color32F::TRANSPARENT, &[whole])?;
+    frame.render_texture_from_to(
+        &from,
+        Rectangle::from_size(size.to_f64()),
+        whole,
+        &[whole],
+        &[],
+        Transform::Normal,
+        1.0,
+        Some(&shaders.pane),
+        &[
+            Uniform::new("blur_size", (size.w as f32, size.h as f32)),
+            Uniform::new("shape_origin", (0.0_f32, 0.0_f32)),
+            Uniform::new("shape_size", (size.w as f32, size.h as f32)),
+            Uniform::new("radius", 0.0_f32),
+            Uniform::new("contrast", 0.0_f32),
+        ],
+    )?;
+    let _ = frame.finish()?;
+    drop(target);
+    Ok(encoded)
+}
+
 fn pass(
     renderer: &mut GlesRenderer,
     program: &GlesTexProgram,

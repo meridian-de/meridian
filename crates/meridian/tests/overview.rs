@@ -3,7 +3,7 @@ mod support;
 use meridian::{
     WindowId,
     control::{KeyAction, Place, PointerAction, Request, Response, Switch, WindowInfo},
-    settings::Animations,
+    settings::{Animations, WorkspaceCount},
 };
 
 use support::{BTN_LEFT, Decorations, Session, Solid, close_to, solid::Running, wait_until};
@@ -299,7 +299,7 @@ fn the_selected_window_has_its_title_under_it() {
     let shot = overview.session.screenshot();
     let x = place.x + place.width / 2;
     let bottom = place.y + place.height;
-    let backdrop = shot.pixel(2, bottom + 10);
+    let backdrop = support::BACKGROUND;
     let pill = (bottom..bottom + 40)
         .find(|&y| darker(shot.pixel(x - 20, y), backdrop, 40))
         .expect("no title under the selected window");
@@ -961,4 +961,126 @@ fn with_reduced_motion_the_windows_fade_in_at_their_places_in_the_overview() {
         "{:02x?} is not the green window fading in at its place",
         [red, green, blue]
     );
+}
+
+const BACKDROP: [u8; 3] = [13, 13, 15];
+
+fn card_of(shot: &meridian::control::Image) -> (i32, i32, i32, i32) {
+    let (width, height) = (shot.width.cast_signed(), shot.height.cast_signed());
+    let shows = |x, y| !close_to(shot.pixel(x, y), BACKDROP);
+    let across = |y: i32| {
+        let xs: Vec<i32> = (0..width).filter(|&x| shows(x, y)).collect();
+        (xs[0], xs[xs.len() - 1] + 1)
+    };
+    let down = |x: i32| {
+        let ys: Vec<i32> = (0..height).filter(|&y| shows(x, y)).collect();
+        (ys[0], ys[ys.len() - 1] + 1)
+    };
+    let (left, right) = across(height / 2);
+    // The strip is above the card, apart from it.
+    let (top, bottom) = down(width / 2 + 40);
+    (left, top, right, bottom)
+}
+
+#[test]
+fn the_windows_are_spread_inside_a_card_of_the_wallpaper() {
+    let overview = Overview::configured(|config| {
+        config.desktop.workspaces = WorkspaceCount::Fixed(1);
+    });
+    overview.open();
+    let shot = overview.session.screenshot();
+    let (left, top, right, bottom) = card_of(&shot);
+    let (width, height) = overview.session.size;
+    assert!(left > 40 && right < width - 40, "{left}..{right}");
+    assert!(top > 20 && bottom < height - 20, "{top}..{bottom}");
+    for place in overview.shown(None).places {
+        assert!(
+            place.x >= left
+                && place.y >= top
+                && place.x + place.width <= right
+                && place.y + place.height <= bottom,
+            "{place:?} is not inside the card {left},{top} to {right},{bottom}"
+        );
+    }
+    assert!(close_to(
+        shot.pixel(left + 30, top + 30),
+        support::BACKGROUND
+    ));
+}
+
+#[test]
+fn the_card_is_round_at_its_corners() {
+    let overview = Overview::configured(|config| {
+        config.desktop.workspaces = WorkspaceCount::Fixed(1);
+    });
+    overview.open();
+    let shot = overview.session.screenshot();
+    let (left, top, _, _) = card_of(&shot);
+    assert!(close_to(shot.pixel(left + 1, top + 1), BACKDROP));
+    assert!(close_to(
+        shot.pixel(left + 30, top + 30),
+        support::BACKGROUND
+    ));
+}
+
+#[test]
+fn the_strip_shows_only_with_more_than_one_workspace() {
+    let picture_at = |workspaces: WorkspaceCount| {
+        let overview = Overview::configured(|config| config.desktop.workspaces = workspaces);
+        overview.open();
+        let shot = overview.session.screenshot();
+        // Between the two pictures the strip would have, in the middle.
+        (
+            shot.pixel(480, 60),
+            overview
+                .shown(None)
+                .places
+                .iter()
+                .map(|place| place.y)
+                .min(),
+        )
+    };
+    let (alone, alone_top) = picture_at(WorkspaceCount::Fixed(1));
+    let (several, several_top) = picture_at(WorkspaceCount::Fixed(2));
+    assert!(close_to(alone, support::BACKGROUND), "{alone:02x?}");
+    assert!(close_to(several, BACKDROP), "{several:02x?}");
+    assert!(alone_top < several_top);
+}
+
+#[test]
+fn glass_shows_the_wallpaper_blurred_and_dimmed_behind_the_card() {
+    let behind = |glass: bool| {
+        let overview = Overview::configured(|config| {
+            config.desktop.workspaces = WorkspaceCount::Fixed(1);
+            config.desktop.glass = glass;
+        });
+        overview.open();
+        overview.session.screenshot().pixel(10, 320)
+    };
+    assert!(close_to(behind(false), BACKDROP));
+    let dimmed = f64::from(support::BACKGROUND[0]) * 0.6;
+    let frosted = behind(true);
+    assert!(
+        frosted
+            .iter()
+            .all(|&channel| (f64::from(channel) - dimmed).abs() <= 4.0),
+        "{frosted:02x?} is not the wallpaper dimmed to {dimmed}"
+    );
+}
+
+#[test]
+fn the_desktop_shrinks_into_the_card_as_it_opens() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            ..Animations::default()
+        };
+    });
+    overview.session.key("Super_L", KeyAction::Tap);
+    wait_until(|| overview.active(), "the overview open");
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    // Above the card, which is still nearly as large as the output.
+    let early = overview.session.screenshot().pixel(480, 40);
+    assert!(close_to(early, support::BACKGROUND), "{early:02x?}");
 }
