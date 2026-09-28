@@ -382,6 +382,8 @@ fn autostart(exported: &[(String, String)]) {
 
 const SESSION_PART: &str = "X-Meridian-Session";
 
+const PROCESS_GONE: &str = "org.freedesktop.DBus.Error.UnixProcessIdUnknown";
+
 fn put_in_scope(bus: &gio::DBusConnection, id: &str, pid: u32) {
     let name = format!("app-meridian-{}-{pid}.scope", unit_escape(id));
     let properties = vec![
@@ -390,12 +392,25 @@ fn put_in_scope(bus: &gio::DBusConnection, id: &str, pid: u32) {
         ("CollectMode", "inactive-or-failed".to_variant()),
     ];
     let aux: Vec<(String, Vec<(String, glib::Variant)>)> = Vec::new();
-    call(
-        bus,
-        SYSTEMD,
+    let arguments = (name.as_str(), "fail", properties, aux).to_variant();
+    if let Err(error) = bus.call_sync(
+        Some(SYSTEMD.name),
+        SYSTEMD.path,
+        SYSTEMD.interface,
         "StartTransientUnit",
-        &(name.as_str(), "fail", properties, aux).to_variant(),
-    );
+        Some(&arguments),
+        None,
+        gio::DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+    ) {
+        // A program that ran and ended at once is gone before its pid can be moved.
+        if gio::DBusError::remote_error(&error).as_deref() == Some(PROCESS_GONE) {
+            debug!("{id} ended before it could be put in a scope");
+        } else {
+            warn!("{}.StartTransientUnit failed: {error}", SYSTEMD.interface);
+        }
+    }
 }
 
 fn unit_escape(name: &str) -> String {
