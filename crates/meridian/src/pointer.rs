@@ -24,7 +24,7 @@ use crate::{
     render::SurfaceHit,
     shell::output_area,
     state::State,
-    tiling::{self, Snap, Snapping, TILED, along_edges},
+    tiling::{self, Snap, Snapping, along_edges},
     window::{Window, WindowId},
 };
 
@@ -513,9 +513,9 @@ impl State {
     }
 
     pub(crate) fn start_resize(&mut self, id: WindowId, edges: Edges, button: u32, serial: Serial) {
-        if self.shell.window(id).is_none_or(Window::fills) {
+        let Some(window) = self.shell.window(id).filter(|window| !window.fills()) else {
             return;
-        }
+        };
         let mut edges = edges;
         let mut neighbours = Vec::new();
         if let Some(following) = self.tiles_following(id, edges) {
@@ -523,17 +523,19 @@ impl State {
                 .iter()
                 .find(|&&(other, ..)| other == id)
                 .map(|&(_, edges, _)| edges);
-            match kept {
-                Some(kept) => {
-                    edges = kept;
-                    neighbours = following
-                        .into_iter()
-                        .filter(|&(other, ..)| other != id)
-                        .collect();
+            if let Some(kept) = kept {
+                edges = kept;
+                neighbours = following
+                    .into_iter()
+                    .filter(|&(other, ..)| other != id)
+                    .collect();
+            } else {
+                // Resized on its own, a tile keeps its edges against the
+                // output's there.
+                edges = window.tile.map_or(edges, |tile| tile.inner(edges));
+                if edges == Edges::default() {
+                    return;
                 }
-                // Resized on its own, a tiled window is left where it is, as
-                // it is.
-                None => self.leave_tile_as_it_is(id),
             }
         }
         for &(neighbour, edges, grabbed) in &neighbours {
@@ -562,21 +564,6 @@ impl State {
         };
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         pointer.set_grab(self, grab, serial, Focus::Clear);
-    }
-
-    fn leave_tile_as_it_is(&mut self, id: WindowId) {
-        let Some(window) = self.shell.window_mut(id) else {
-            return;
-        };
-        if window.tile.take().is_some() {
-            window.filling = None;
-            window.restore = None;
-            window.toplevel().with_pending_state(|state| {
-                for tiled in TILED {
-                    state.states.unset(tiled);
-                }
-            });
-        }
     }
 
     fn tiles_following(&self, id: WindowId, edges: Edges) -> Option<Vec<Following>> {
@@ -668,7 +655,7 @@ impl State {
                 .shell
                 .window(id)
                 .is_some_and(|window| !window.picture_in_picture);
-        let snap = tiles.then(|| self.snap_at(point)).flatten();
+        let snap = tiles.then(|| self.snap_at(id, point)).flatten();
         let Some((output, snap)) = snap else {
             self.shell.snapping = None;
             return;
@@ -697,7 +684,7 @@ impl State {
         }
     }
 
-    fn snap_at(&self, point: Point<f64, Logical>) -> Option<(Output, Snap)> {
+    fn snap_at(&self, dragged: WindowId, point: Point<f64, Logical>) -> Option<(Output, Snap)> {
         let on = |point: Point<f64, Logical>| {
             self.shell
                 .outputs
@@ -705,7 +692,23 @@ impl State {
                 .find(|output| output_area(output).to_f64().contains(point))
         };
         let output = on(point)?;
-        let snap = tiling::snap_at(point, output_area(output), |beyond| on(beyond).is_some())?;
+        let snap = match tiling::snap_at(point, output_area(output), |beyond| on(beyond).is_some())?
+        {
+            Snap::Tile(tile) => Snap::Tile(
+                tile.beside(
+                    self.shell
+                        .windows
+                        .iter()
+                        .filter(|other| {
+                            other.id != dragged
+                                && other.filling.as_ref() == Some(output)
+                                && self.shell.shows(other)
+                        })
+                        .filter_map(|other| other.tile),
+                ),
+            ),
+            Snap::Maximize => Snap::Maximize,
+        };
         Some((
             output.clone(),
             snap.kept_apart(self.shell.desktop.behaviour.tile_gaps),

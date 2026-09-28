@@ -48,6 +48,10 @@ impl Cut {
         Self { at, of }
     }
 
+    fn share(self) -> f64 {
+        f64::from(self.at) / f64::from(self.of.max(1))
+    }
+
     fn along(self, length: i32) -> i32 {
         let along = i64::from(length) * i64::from(self.at) / i64::from(self.of.max(1));
         i32::try_from(along).unwrap_or(length)
@@ -171,6 +175,54 @@ impl Tile {
             right,
             top,
             bottom,
+        }
+    }
+
+    /// Cut back so as not to cover those of `others` it would share an
+    /// edge with: from the side of one reaching across all of it, as far as
+    /// that one's edge. One covering all of it, it covers as it is.
+    #[must_use]
+    pub fn beside(mut self, others: impl IntoIterator<Item = Self>) -> Self {
+        for other in others {
+            let overlaps = self.left.share() < other.right.share()
+                && other.left.share() < self.right.share()
+                && self.top.share() < other.bottom.share()
+                && other.top.share() < self.bottom.share();
+            if !overlaps {
+                continue;
+            }
+            let across = other.left.share() <= self.left.share()
+                && other.right.share() >= self.right.share();
+            let down = other.top.share() <= self.top.share()
+                && other.bottom.share() >= self.bottom.share();
+            let mut cut = self;
+            if across && !down {
+                if other.top.share() > self.top.share() {
+                    cut.bottom = other.top;
+                } else {
+                    cut.top = other.bottom;
+                }
+            } else if down && !across {
+                if other.left.share() > self.left.share() {
+                    cut.right = other.left;
+                } else {
+                    cut.left = other.right;
+                }
+            }
+            if cut.left.share() < cut.right.share() && cut.top.share() < cut.bottom.share() {
+                self = cut;
+            }
+        }
+        self
+    }
+
+    /// Of `edges`, those not against the output's, which it is resized by.
+    pub fn inner(self, edges: Edges) -> Edges {
+        Edges {
+            left: edges.left && self.left.share() > 0.0,
+            right: edges.right && self.right.share() < 1.0,
+            top: edges.top && self.top.share() > 0.0,
+            bottom: edges.bottom && self.bottom.share() < 1.0,
         }
     }
 

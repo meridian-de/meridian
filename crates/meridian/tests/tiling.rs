@@ -248,6 +248,72 @@ fn windows_tiled_side_by_side_resize_together() {
     );
 }
 
+#[test]
+fn dropped_at_a_side_a_window_takes_the_room_a_quarter_there_leaves() {
+    let session = Session::start();
+    let (_quarter_client, quarter, grip) = open(&session);
+    session.drag(grip, (20, 0));
+    session.settle();
+    assert_eq!(frame(&session.window(quarter.id)), tile((0, 3), (0, 3)));
+    let (_client, window) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(window.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (0, HEIGHT / 2));
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 3), (3, 6)));
+}
+
+#[test]
+fn dropped_at_a_side_a_window_takes_the_room_a_wider_half_leaves() {
+    let session = Session::start();
+    let (_right_client, right, grip) = open(&session);
+    session.drag(grip, (WIDTH - 1, HEIGHT / 2));
+    session.settle();
+    let (x, y, width, height) = tile((3, 6), (0, 6));
+    session.drag((x - 3, HEIGHT / 2), (x - 63, HEIGHT / 2));
+    session.settle();
+    assert_eq!(
+        frame(&session.window(right.id)),
+        (x - 60, y, width + 60, height)
+    );
+    let (_client, window) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(window.id, 100, 300);
+    session.settle();
+    session.drag((250, 320), (0, HEIGHT / 2));
+    session.settle();
+    let (left_x, left_y, left_width, left_height) = tile((0, 3), (0, 6));
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (left_x, left_y, left_width - 60, left_height)
+    );
+}
+
+#[test]
+fn a_tile_resized_keeps_its_edges_against_the_screen() {
+    let session = Session::start();
+    let (_client, window, grip) = open(&session);
+    session.drag(grip, (0, HEIGHT / 2));
+    session.settle();
+    let (x, y, width, height) = tile((0, 3), (0, 6));
+    assert_eq!(frame(&session.window(window.id)), (x, y, width, height));
+
+    session.drag(
+        (x + width + 3, y + height - 3),
+        (x + width + 63, y + height - 63),
+    );
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x, y, width + 60, height)
+    );
+    session.drag((x - 3, HEIGHT / 2), (x + 57, HEIGHT / 2));
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x, y, width + 60, height)
+    );
+}
+
 fn main_and_two_beside(session: &Session) -> Vec<(Running, WindowInfo)> {
     let (client, main, grip) = open(session);
     session.drag(grip, (0, 300));
