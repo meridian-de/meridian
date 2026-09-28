@@ -163,6 +163,11 @@ fn compositor() -> ExitCode {
         realtime: backend == BackendKind::Tty,
         // Itself, as it is running, should the file be replaced meanwhile.
         spawner: (backend == BackendKind::Tty).then(|| "/proc/self/exe".into()),
+        // mdm's, which the login screen stays on.
+        login_vt: std::env::var("MERIDIAN_DM_LOGIN_VT")
+            .ok()
+            .and_then(|vt| vt.parse().ok())
+            .filter(|_| backend == BackendKind::Tty),
         x11: !cli.greeter,
         // A headless run, as tests make, keeps nothing of the user's, and
         // the login screen has no user to keep anything for.

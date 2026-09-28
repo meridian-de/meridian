@@ -119,6 +119,9 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     let ran = event_loop
         .run(None, &mut state, State::flush)
         .context("running the event loop");
+    if let Some(vt) = config.login_vt {
+        state.leave_for(vt, &mut event_loop);
+    }
     state.remember_places();
     state.keep_screen_time();
     if let Some(session) = state.session.take() {

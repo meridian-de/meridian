@@ -4,7 +4,7 @@
 use std::{
     os::fd::{AsFd, AsRawFd},
     path::PathBuf,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, anyhow};
@@ -30,7 +30,7 @@ use smithay::{
     input::keyboard::LedState,
     output::{Mode, Output, PhysicalProperties},
     reexports::{
-        calloop::LoopHandle,
+        calloop::{EventLoop, LoopHandle},
         drm::control::{
             AtomicCommitFlags, Device as _, ModeTypeFlags, PropertyValueSet, RawResourceHandle,
             atomic::AtomicModeReq, connector, crtc, property,
@@ -70,6 +70,8 @@ const CRTC_STATE: &[&str] = &["ACTIVE", "VRR_ENABLED"];
 const PLANE_STATE: &[&str] = &[
     "FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H",
 ];
+
+const LEAVING: Duration = Duration::from_secs(1);
 
 const CLOSEFB: libc::c_ulong = 0xC008_64D0;
 
@@ -356,7 +358,8 @@ impl Tty {
 
 impl Drop for Tty {
     fn drop(&mut self) {
-        if self.session.is_active() {
+        let active = self.session.is_active();
+        if active {
             for screen in &self.screens {
                 warm(
                     self.outputs.device(),
@@ -364,9 +367,11 @@ impl Drop for Tty {
                     f64::from(night_light::NEUTRAL),
                 );
             }
-            if !self.hand_back_to_console() {
-                self.leave_frames_shown();
-            }
+        }
+        // Away, the frames shown may still be ours, whoever has the displays
+        // not having shown one of theirs yet.
+        if !(active && self.hand_back_to_console()) {
+            self.leave_frames_shown();
         }
         // Keeps the displays and the device from undoing that as they go.
         self.outputs.pause();
@@ -414,12 +419,10 @@ impl Tty {
             // from `closing`, on a descriptor open for the device.
             let closed =
                 unsafe { libc::ioctl(device.as_fd().as_raw_fd(), CLOSEFB, &raw mut closing) };
-            if closed < 0 {
-                warn!(
-                    "the frame on {} goes: {}",
-                    screen.output.name(),
-                    std::io::Error::last_os_error()
-                );
+            let error = std::io::Error::last_os_error();
+            // ENOENT: someone else's frame is shown there.
+            if closed < 0 && error.raw_os_error() != Some(libc::ENOENT) {
+                warn!("the frame on {} goes: {error}", screen.output.name());
             }
         }
         std::mem::forget(std::mem::take(&mut self.screens));
@@ -461,6 +464,30 @@ impl Screen {
 }
 
 impl State {
+    /// Goes to the terminal `vt`, and waits a while at most for it to be in
+    /// front, so that the displays go straight from this session to what is
+    /// there, such as a waiting login screen, bypassing the console.
+    pub fn leave_for(&mut self, vt: i32, event_loop: &mut EventLoop<'static, State>) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        if !tty.session.is_active() {
+            return;
+        }
+        tty.change_vt(vt);
+        let deadline = Instant::now() + LEAVING;
+        while self.tty().is_some_and(|tty| tty.session.is_active()) {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                warn!("virtual terminal {vt} did not come to the front");
+                return;
+            };
+            if let Err(error) = event_loop.dispatch(Some(left), self) {
+                warn!("cannot wait for virtual terminal {vt}: {error}");
+                return;
+            }
+        }
+    }
+
     fn tty(&mut self) -> Option<&mut Tty> {
         match &mut self.backend {
             Backend::Tty(tty) => Some(tty),

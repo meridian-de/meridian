@@ -46,6 +46,9 @@ pub struct Config {
     /// Meridian, run again to start what Meridian runs, before the loop's
     /// realtime priority limits the process; with none, Meridian starts it.
     pub spawner: Option<PathBuf>,
+    /// The terminal of the login screen the session was started from, gone
+    /// to as the session ends, for the displays to go straight to it.
+    pub login_vt: Option<i32>,
 }
 
 impl Default for Config {
@@ -63,6 +66,7 @@ impl Default for Config {
             cgroups: None,
             realtime: false,
             spawner: None,
+            login_vt: None,
             x11: false,
             places: None,
             screen_time: None,
