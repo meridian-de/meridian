@@ -261,3 +261,20 @@ fn a_changed_picture_fades_in_over_the_one_before() {
     wait_until(between, "red and blue at once");
     desk.screen_shows(&[((10, 10), BLUE)]);
 }
+
+#[test]
+fn a_wallpaper_of_its_own_stays_over_the_settings() {
+    let neutral = [0x1E, 0x1E, 0x24];
+    let desk = Desk::on(Session::configured(|config| {
+        config.wallpaper = Some(Wallpaper {
+            primary: rgba(neutral),
+            secondary: rgba(neutral),
+            ..Wallpaper::default()
+        });
+    }));
+    let (width, height) = (desk.width, desk.height);
+    desk.screen_shows(&[((0, 0), neutral)]);
+    desk.show(&desk.red(), Placement::Zoomed);
+    desk.session.settle();
+    desk.screen_shows(&[((0, 0), neutral), ((width / 2, height / 2), neutral)]);
+}

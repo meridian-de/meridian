@@ -35,6 +35,7 @@ pub fn run() -> glib::ExitCode {
     let started = Rc::clone(&greeter);
     application.connect_activate(move |application| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+        add_slate_accent();
         match Greeter::start(application) {
             Ok(greeter) => {
                 started.replace(Some(greeter));
@@ -46,6 +47,23 @@ pub fn run() -> glib::ExitCode {
     match greeter.take() {
         Some(greeter) if !greeter.failed.get() => status,
         _ => glib::ExitCode::FAILURE,
+    }
+}
+
+fn add_slate_accent() {
+    let style = gtk::CssProvider::new();
+    style.load_from_string(
+        ":root {
+             --accent-bg-color: #6f8396;
+             --accent-fg-color: white;
+         }",
+    );
+    if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &style,
+            gtk::STYLE_PROVIDER_PRIORITY_USER,
+        );
     }
 }
 

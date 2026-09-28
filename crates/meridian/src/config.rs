@@ -2,7 +2,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use smithay::utils::{Physical, Size};
 
-use crate::settings::Desktop;
+use crate::settings::{Desktop, Wallpaper};
 
 /// How Meridian is started: where it draws, and what it runs.
 #[derive(Debug, Clone)]
@@ -23,6 +23,8 @@ pub struct Config {
     /// elsewhere.
     pub desktop: Desktop,
     pub settings: SettingsSource,
+    /// What shows where no window is, in place of the settings' wallpaper.
+    pub wallpaper: Option<Wallpaper>,
     /// Set for everything Meridian runs, on top of its own environment.
     pub environment: Vec<(OsString, OsString)>,
     /// Be the desktop session: name it to D-Bus and systemd, and start the
@@ -63,6 +65,7 @@ impl Default for Config {
             ends_with_startup: false,
             desktop: Desktop::default(),
             settings: SettingsSource::Fixed,
+            wallpaper: None,
             environment: Vec::new(),
             desktop_session: false,
             cgroups: None,

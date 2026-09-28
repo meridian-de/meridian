@@ -11,6 +11,7 @@ use clap::{CommandFactory, Parser};
 use meridian::{
     Config,
     config::{BackendKind, SettingsSource},
+    settings::Wallpaper,
 };
 use smithay::utils::{Physical, Size};
 use tracing_subscriber::EnvFilter;
@@ -132,6 +133,15 @@ fn log() {
         .init();
 }
 
+fn login_wallpaper() -> Wallpaper {
+    let backdrop = [30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, 1.0];
+    Wallpaper {
+        primary: backdrop,
+        secondary: backdrop,
+        ..Wallpaper::default()
+    }
+}
+
 fn compositor() -> ExitCode {
     log();
     let cli = Cli::parse();
@@ -158,6 +168,7 @@ fn compositor() -> ExitCode {
         startup: cli.startup,
         ends_with_startup: cli.greeter,
         settings: SettingsSource::Session,
+        wallpaper: cli.greeter.then(login_wallpaper),
         desktop_session: cli.session,
         cgroups: cli.session.then(meridian_dmem::Places::system),
         realtime: backend == BackendKind::Tty,

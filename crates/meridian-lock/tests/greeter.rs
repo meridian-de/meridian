@@ -299,3 +299,37 @@ fn away_from_the_front_a_login_is_given_up_and_begins_afresh_once_back() {
         "what was typed before going away went with it"
     );
 }
+
+fn shows(session: &Session, color: [u8; 3]) -> bool {
+    let shot = session.compositor().screenshot();
+    (0..shot.height.cast_signed()).any(|y| {
+        (0..shot.width.cast_signed()).any(|x| {
+            let pixel = shot.pixel(x, y);
+            pixel.iter().zip(color).all(|(&a, b)| a.abs_diff(b) <= 6)
+        })
+    })
+}
+
+#[test]
+fn the_login_screen_wears_the_slate_accent() {
+    const SLATE: [u8; 3] = [0x6f, 0x83, 0x96];
+    const BLUE: [u8; 3] = [0x35, 0x84, 0xe4];
+    let session = Session::builder().start();
+    session.compositor().settle();
+    let desktop = middle(&session);
+    let (dm, socket) = Dm::start(&session);
+    let _login = greeter(&session, &socket);
+    dm.wait_for(&log_in_as_ada());
+    wait_until("the login screen", || middle(&session) != desktop);
+    let compositor = session.compositor();
+    compositor.settle();
+
+    // The desktop picked is the one thing on it the accent colors.
+    compositor.click(DESKTOP.0, DESKTOP.1);
+    thread::sleep(Duration::from_millis(800));
+    assert!(
+        shows(&session, SLATE),
+        "the desktop picked is in the accent"
+    );
+    assert!(!shows(&session, BLUE));
+}

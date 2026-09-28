@@ -103,7 +103,7 @@ use crate::{
     screen_time::{self, ScreenTime},
     security::unsandboxed,
     session::{self, DesktopSession, ShellActions},
-    settings::{Desktop, Input, Watcher, WindowButton},
+    settings::{Desktop, Input, Wallpaper, Watcher, WindowButton},
     snap_layouts::SnapLayouts,
     spawner::{self, Program, Spawner, Started},
     switcher::Switcher,
@@ -148,6 +148,8 @@ pub struct State {
     pub socket_name: Option<OsString>,
     /// Set for everything Meridian runs.
     pub environment: Vec<(OsString, OsString)>,
+    /// Kept over the wallpaper the settings ask for.
+    pub own_wallpaper: Option<Wallpaper>,
     /// Keys whose press a shortcut took, so their release is kept too.
     pub taken_keys: HashSet<Keycode>,
     pub super_tap: SuperTap,
@@ -573,6 +575,7 @@ impl State {
             carried: None,
             socket_name,
             environment: config.environment.clone(),
+            own_wallpaper: config.wallpaper.clone(),
             taken_keys: HashSet::new(),
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
@@ -663,7 +666,10 @@ impl State {
     }
 
     /// Follows settings that changed.
-    pub fn apply_desktop(&mut self, desktop: Desktop) {
+    pub fn apply_desktop(&mut self, mut desktop: Desktop) {
+        if let Some(wallpaper) = &self.own_wallpaper {
+            desktop.look.wallpaper.clone_from(wallpaper);
+        }
         self.fade_restyle(&desktop.look);
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);
         if previous.look.wallpaper != self.shell.desktop.look.wallpaper {
