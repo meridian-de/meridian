@@ -505,7 +505,30 @@ impl State {
                     warm(tty.outputs.device(), screen.crtc, tty.warmth);
                 }
                 self.tty_scan();
+                self.tty_take_up_undriven();
             }
+        }
+    }
+
+    fn tty_take_up_undriven(&mut self) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        let undriven: Vec<(connector::Info, crtc::Handle)> = tty
+            .scanner
+            .crtcs()
+            .filter(|&(_, crtc)| !tty.screens.iter().any(|screen| screen.crtc == crtc))
+            .map(|(connector, crtc)| (connector.clone(), crtc))
+            .collect();
+        let plugged: Vec<Output> = undriven
+            .iter()
+            .filter_map(|(connector, crtc)| tty.connect(connector, *crtc))
+            .collect();
+        for output in &plugged {
+            self.output_plugged(output);
+        }
+        if !plugged.is_empty() {
+            self.restore_layout();
         }
     }
 
