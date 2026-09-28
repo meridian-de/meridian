@@ -211,6 +211,8 @@ pub struct Layered {
     pub margin: i32,
     /// Opens a popup when pressed on.
     pub popup: bool,
+    /// The popup holds the pointer, as menus do.
+    pub menu: bool,
 }
 
 impl Default for Layered {
@@ -222,6 +224,7 @@ impl Default for Layered {
             zone: 0,
             margin: 0,
             popup: false,
+            menu: false,
         }
     }
 }
@@ -835,7 +838,7 @@ impl Client {
         });
     }
 
-    fn open_popup(&mut self, handle: &QueueHandle<Self>) {
+    fn open_popup(&mut self, handle: &QueueHandle<Self>, serial: u32) {
         let Some(Role::Layer(layer)) = self.windows.first().map(|window| &window.role) else {
             return;
         };
@@ -851,6 +854,12 @@ impl Client {
         let popup = xdg.get_popup(None, &positioner, handle, index);
         positioner.destroy();
         layer.get_popup(&popup);
+        if let (Some(seat), true) = (
+            &self.seat,
+            self.options.layered.is_some_and(|layered| layered.menu),
+        ) {
+            popup.grab(seat, serial);
+        }
         surface.commit();
         self.windows.push(Window {
             surface,
@@ -1500,7 +1509,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
             client.hear(Heard::Pressed { serial });
             let popup = client.options.layered.is_some_and(|layered| layered.popup);
             if popup && client.windows.len() == 1 {
-                client.open_popup(handle);
+                client.open_popup(handle, serial);
             }
         }
     }

@@ -1829,3 +1829,11 @@ fn a_notification_dismissed_from_the_list_slides_aside_and_closes_up() {
     assert!(aside, "the card went without moving");
     notifier.wait_heard(DISMISSED);
 }
+
+#[test]
+fn escape_closes_the_menu() {
+    let center = Center::start();
+    center.open_menu();
+    center.key("Escape");
+    wait_until("the menu to close", || !center.menu_shown());
+}

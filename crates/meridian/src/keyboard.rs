@@ -34,6 +34,7 @@ enum Taken {
     Overview(Keysym),
     Switcher(Keysym),
     GiveUpColorPick,
+    CloseMenus,
     Release,
 }
 
@@ -58,6 +59,11 @@ impl State {
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         let serial = SERIAL_COUNTER.next_serial();
         let pressed = state == KeyState::Pressed;
+        let keyless_menus = self
+            .popup_grab
+            .as_ref()
+            .is_some_and(|grab| !grab.has_ended())
+            && !keyboard.is_grabbed();
         let taken = keyboard.input(
             self,
             code,
@@ -66,6 +72,10 @@ impl State {
             time,
             |meridian, modifiers, keysym| {
                 meridian.follow_super(pressed, &keysym);
+                if pressed && keyless_menus && keysym.modified_syms().contains(&Keysym::Escape) {
+                    meridian.taken_keys.insert(code);
+                    return FilterResult::Intercept(Taken::CloseMenus);
+                }
                 match meridian.take_key(code, pressed, modifiers, &keysym) {
                     Some(taken) => FilterResult::Intercept(taken),
                     None => FilterResult::Forward,
@@ -84,6 +94,7 @@ impl State {
                 self.run_action(action, held);
             }
             Some(Taken::GiveUpColorPick) => self.give_up_color_pick(time),
+            Some(Taken::CloseMenus) => self.release_menus(time),
             Some(Taken::Overview(keysym)) => self.overview_key(keysym),
             Some(Taken::Switcher(keysym)) => self.switcher_key(keysym),
             Some(Taken::Release) | None => {}

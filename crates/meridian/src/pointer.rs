@@ -264,7 +264,7 @@ impl State {
         }
     }
 
-    fn release_menus(&mut self, time: InputTime) {
+    pub(crate) fn release_menus(&mut self, time: InputTime) {
         let Some(mut grab) = self.popup_grab.take() else {
             return;
         };

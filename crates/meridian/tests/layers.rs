@@ -2,7 +2,7 @@ mod support;
 
 use meridian::{
     WindowId,
-    control::{LayerInfo, Rect, Request, Response, Switch},
+    control::{KeyAction, LayerInfo, Rect, Request, Response, Switch},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer,
@@ -210,6 +210,40 @@ fn a_panel_that_does_not_ask_never_gets_keys() {
     session.settle();
     typed(&session, "a", &victim);
     assert!(!heard_text(&panel));
+}
+
+#[test]
+fn escape_closes_the_menu_of_a_panel_that_does_not_ask_for_keys() {
+    let session = Session::start();
+    let panel = layer(
+        &session,
+        "panel",
+        40,
+        Layered {
+            anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+            popup: true,
+            menu: true,
+            ..Layered::default()
+        },
+    );
+    let (victim, _) = window(&session, "victim");
+    session.click(18, 20);
+    panel
+        .heard()
+        .wait_for("the popup", |heard| *heard == Heard::PopupShown);
+    session.settle();
+    let mark = victim.heard().mark();
+    session.key("Escape", KeyAction::Tap);
+    wait_until(
+        || session.screenshot().pixel(60, 80)[..3] != [0xF0, 0xF0, 0xF0],
+        "the popup to close",
+    );
+    let heard: Vec<Heard> = victim.heard().heard().into_iter().skip(mark).collect();
+    assert!(
+        !heard.iter().any(|heard| matches!(heard, Heard::Key { .. })),
+        "the window heard the Escape: {heard:?}"
+    );
+    typed(&session, "a", &victim);
 }
 
 #[test]
