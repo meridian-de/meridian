@@ -162,8 +162,7 @@ pub fn output_elements(
     }
     painter.performance(output, shell.performance.panel.as_ref());
     painter.theme_fade(output, shell.theme_fade.as_ref());
-    if let Some(locked) = &shell.locked {
-        painter.lock(output, locked);
+    if painter.lock(output, shell.locked.as_ref()) {
         return painter.elements;
     }
     if let Some(icon) = &shell.drag_icon {
@@ -848,7 +847,11 @@ impl Painter<'_> {
         }
     }
 
-    fn lock(&mut self, output: &Output, locked: &Locked) {
+    fn lock(&mut self, output: &Output, locked: Option<&Locked>) -> bool {
+        let Some(locked) = locked else {
+            return false;
+        };
+        let shown = locked.shown(self.now);
         let size = output_area(output)
             .size
             .to_physical_precise_round(self.place.scale);
@@ -859,7 +862,7 @@ impl Painter<'_> {
                     surface,
                     Point::default(),
                     self.place.scale,
-                    1.0,
+                    shown,
                     Kind::Unspecified,
                 );
             self.elements.extend(surfaces.into_iter().map(|element| {
@@ -875,10 +878,12 @@ impl Painter<'_> {
             .push(OutputElement::Solid(SolidColorRenderElement::new(
                 locked.cover.clone(),
                 Rectangle::from_size(size),
-                usize::from(locked.abandoned()),
-                locked.cover_color(),
+                // Drawn again as it fades in, and once left behind.
+                (shown * 1000.0) as usize * 2 + usize::from(locked.abandoned()),
+                locked.cover_color().map(|channel| channel * shown),
                 Kind::Unspecified,
             )));
+        shown >= 1.0
     }
 
     fn cursor(&mut self, cursor: &Cursor, pointer: Point<f64, Logical>) {

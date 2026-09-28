@@ -1,6 +1,7 @@
 //! Changing the style, accent or icons without every app changing on its own
 //! time: each output is pictured as it was, the picture is held over it
-//! while the apps draw themselves anew, then fades away.
+//! while the apps draw themselves anew, then fades away. The lock leaves
+//! the same way once unlocked.
 
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use crate::{animation::ease_out, render::glass::Panes, settings::Look, state::St
 /// Long enough for apps told of the change to have drawn once or twice.
 const HOLD: Duration = Duration::from_millis(250);
 const FADE: Duration = Duration::from_millis(300);
+const UNLOCK_FADE: Duration = Duration::from_millis(350);
 
 #[derive(Debug)]
 pub struct ThemeFade {
@@ -51,12 +53,7 @@ fn restyled(before: &Look, after: &Look) -> bool {
 }
 
 impl State {
-    pub(crate) fn fade_restyle(&mut self, after: &Look) {
-        let animations = self.shell.desktop.animations;
-        if !animations.enabled || !restyled(&self.shell.desktop.look, after) {
-            return;
-        }
-        let now = Instant::now();
+    fn picture_outputs(&mut self, now: Instant) -> Vec<Picture> {
         let outputs = self.shell.outputs.clone();
         let mut pictures = Vec::new();
         for output in outputs {
@@ -73,6 +70,31 @@ impl State {
                 });
             }
         }
+        pictures
+    }
+
+    pub(crate) fn fade_unlock(&mut self) {
+        let animations = self.shell.desktop.animations;
+        if !animations.enabled {
+            return;
+        }
+        let now = Instant::now();
+        let pictures = self.picture_outputs(now);
+        self.shell.theme_fade = Some(ThemeFade {
+            started: now,
+            hold: Duration::ZERO,
+            fade: UNLOCK_FADE.div_f64(animations.speed.max(0.01)),
+            pictures,
+        });
+    }
+
+    pub(crate) fn fade_restyle(&mut self, after: &Look) {
+        let animations = self.shell.desktop.animations;
+        if !animations.enabled || !restyled(&self.shell.desktop.look, after) {
+            return;
+        }
+        let now = Instant::now();
+        let pictures = self.picture_outputs(now);
         let speed = animations.speed.max(0.01);
         self.shell.theme_fade = Some(ThemeFade {
             started: now,

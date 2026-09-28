@@ -232,3 +232,44 @@ fn a_window_is_not_captured_while_the_session_is_locked() {
             *heard == support::capture::Captured::Ready(shot.id())
         });
 }
+
+#[test]
+fn the_lock_fades_in_before_it_holds_the_session_and_out_once_unlocked() {
+    let session = Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.25;
+    });
+    let middle = || {
+        let shot = session.screenshot();
+        shot.pixel(shot.width.cast_signed() / 2, shot.height.cast_signed() / 2)
+    };
+    let desktop = middle();
+    let between = |pixel: [u8; 3]| !close_to(pixel, desktop) && !close_to(pixel, rgb(AMBER));
+
+    let locker = Locker::lock(session.connect(), AMBER);
+    let mut faded_in = false;
+    wait_until(
+        || {
+            faded_in |= between(middle());
+            locker.heard().heard().contains(&Locking::Locked)
+        },
+        "the session locked",
+    );
+    assert!(faded_in, "the lock was there at once");
+    assert!(
+        covered(&session.screenshot(), rgb(AMBER)),
+        "locked before covered"
+    );
+
+    locker.unlock();
+    let mut faded_out = false;
+    wait_until(
+        || {
+            let pixel = middle();
+            faded_out |= between(pixel);
+            close_to(pixel, desktop)
+        },
+        "the desktop back",
+    );
+    assert!(faded_out, "the lock went at once");
+}

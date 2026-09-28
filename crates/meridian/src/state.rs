@@ -332,6 +332,10 @@ impl Shell {
                 .is_some_and(|snapping| !snapping.settled(Instant::now()))
             || self.theme_fade.is_some()
             || self.wallpaper_fade.is_some()
+            || self
+                .locked
+                .as_ref()
+                .is_some_and(|locked| locked.coming(Instant::now()))
     }
 
     /// Fades the wallpaper as drawn into the one it is changing to.
