@@ -1,7 +1,7 @@
 //! The bar across the top of the display: the workspaces and the focused
 //! window, whose app's menu it opens, on the left; the clock in the
-//! middle, and beside it what apps listen to or watch; the keyboard layout, the tray and the Control Center on the
-//! right.
+//! middle, and beside it what apps listen to or watch; the tray, the
+//! keyboard layout and the Control Center on the right.
 
 mod layout;
 mod privacy;
@@ -117,8 +117,8 @@ impl Panel {
         let keyboard_layout = KeyboardLayout::new(shell);
         let tray = Tray::new(shell);
         let end = gtk::Box::builder().css_classes(["panel-island"]).build();
-        end.append(&keyboard_layout.widget);
         end.append(&tray.widget);
+        end.append(&keyboard_layout.widget);
         end.append(&control_center.button);
 
         let bar = gtk::CenterBox::builder()

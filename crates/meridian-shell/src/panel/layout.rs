@@ -1,6 +1,6 @@
-//! The keyboard layout in use, on the bar before the tray while there is
-//! more than one: its language, short, and a menu of them all to switch
-//! to.
+//! The keyboard layout in use, on the bar after the tray while there is
+//! more than one: its language, short, on a key, and a menu of them all to
+//! switch to.
 
 use std::{cell::RefCell, rc::Rc};
 

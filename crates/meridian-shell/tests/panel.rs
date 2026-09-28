@@ -943,6 +943,41 @@ fn with_two_layouts() -> Panel {
 }
 
 #[test]
+fn the_keyboard_layout_goes_after_the_tray() {
+    let panel = with_two_layouts();
+    let _app = tray_app(&panel, &["Open"]);
+    let mut icon = None;
+    wait_until("the icon in the bar", || {
+        icon = panel.red_icon(0..panel.usable_top());
+        icon.is_some()
+    });
+    panel.session.compositor().settle();
+    let (x, _) = icon.expect("the icon");
+    let name = layout_name(&panel);
+    assert!(!name.is_empty() && name.iter().all(|&(left, _)| left > x + 8));
+}
+
+#[test]
+fn the_layout_menu_reads_at_the_size_of_other_menus() {
+    let panel = with_two_layouts();
+    let name = layout_name(&panel);
+    let (x, y) = name[name.len() / 2];
+    panel.session.compositor().click(x, y);
+    // The rows the first choice's name inks, "English (US)" from the
+    // parenthesis down past the g: a small key's letters ink far fewer.
+    let inked = || {
+        let image = panel.screenshot();
+        (55..100)
+            .filter(|&y| (841..922).any(|x| image.pixel(x, y)[0] > 0xC0))
+            .count()
+    };
+    wait_until("the menu open", || inked() > 0);
+    panel.session.compositor().settle();
+    let rows = inked();
+    assert!(rows >= 11, "{rows} rows");
+}
+
+#[test]
 fn a_single_keyboard_layout_is_not_shown() {
     let panel = Panel::start();
     std::thread::sleep(std::time::Duration::from_millis(500));
