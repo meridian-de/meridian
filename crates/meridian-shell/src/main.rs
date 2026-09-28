@@ -12,6 +12,7 @@ mod glass;
 mod launcher;
 mod menu;
 mod motion;
+mod overlays;
 mod painted;
 mod panel;
 mod protocols;
@@ -35,6 +36,7 @@ use crate::{
     dock::Dock,
     emoji_picker::EmojiPicker,
     glass::Glass,
+    overlays::Overlays,
     panel::Panel,
     schedule::{Keys, Schedule},
     screenshot::Screenshots,
@@ -50,6 +52,7 @@ pub struct Shell {
     pub glass: Rc<Glass>,
     pub apps: Rc<Apps>,
     pub screenshots: Rc<Screenshots>,
+    pub overlays: Overlays,
     _style: Option<gio::Settings>,
 }
 
@@ -142,6 +145,7 @@ fn main() -> glib::ExitCode {
             glass,
             wayland,
             apps: Apps::new(),
+            overlays: Overlays::default(),
             _style: style,
         });
         started.replace(Some(Started {

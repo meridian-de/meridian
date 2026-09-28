@@ -20,6 +20,7 @@ use crate::{
     Shell, apps, calculator,
     glass::Corners,
     motion::{self, Fade},
+    overlays,
     wayland::Rect,
 };
 
@@ -30,6 +31,9 @@ const LIST_HEIGHT: i32 = 380;
 const ICON_SIZE: i32 = 40;
 const RECENT_COUNT: usize = 12;
 const FADE_MSEC: u32 = 200;
+const CLOSE_MSEC: u32 = 120;
+/// Its name among the overlays, one open at a time.
+pub const OVERLAY: &str = "apps";
 
 const STYLE: &str = include_str!("launcher.css");
 
@@ -349,6 +353,7 @@ pub struct Launcher {
     query: Rc<RefCell<Query>>,
     stale: Cell<bool>,
     fade: Fade,
+    hiding: Rc<RefCell<Option<glib::SourceId>>>,
 }
 
 fn id_of(item: &glib::Object) -> String {
@@ -456,6 +461,7 @@ impl Launcher {
             session_buttons,
             query,
             stale: Cell::new(true),
+            hiding: Rc::default(),
         });
         shell.glass.make(&launcher.card, Corners::Radius(24), 4);
         launcher.connect(shell);
@@ -542,13 +548,13 @@ impl Launcher {
     }
 
     pub fn shown(&self) -> bool {
-        self.window.is_visible()
+        self.window.is_visible() && self.hiding.borrow().is_none()
     }
 
     /// Opens it on `monitor`, or closes it when it is open. Clicks on
     /// `spared`, in the monitor's own coordinates, reach what is under it:
     /// the dock.
-    pub fn toggle(&self, monitor: Option<&gdk::Monitor>, spared: Rect) {
+    pub fn toggle(self: &Rc<Self>, monitor: Option<&gdk::Monitor>, spared: Rect) {
         if self.shown() {
             self.close();
         } else {
@@ -556,12 +562,22 @@ impl Launcher {
         }
     }
 
-    fn open(&self, monitor: Option<&gdk::Monitor>, spared: Rect) {
+    fn open(self: &Rc<Self>, monitor: Option<&gdk::Monitor>, spared: Rect) {
+        if let Some(hiding) = self.hiding.take() {
+            hiding.remove();
+        }
+        let weak = Rc::downgrade(self);
+        self.shell.overlays.opening(OVERLAY, move || {
+            if let Some(launcher) = weak.upgrade() {
+                launcher.close();
+            }
+        });
         self.fill();
         self.window.set_monitor(monitor);
         self.search.set_text("");
         self.pick(ALL);
         self.window.present();
+        overlays::hold(&self.window);
         // The dock stays under the pointer, so its icons do not shrink as
         // the card opens and grow again as it closes.
         if let (Some(monitor), Some(surface)) = (monitor, self.window.surface()) {
@@ -589,10 +605,24 @@ impl Launcher {
         self.fade.to(true, FADE_MSEC);
     }
 
+    /// Fades it away.
     pub fn close(&self) {
+        if !self.shown() {
+            return;
+        }
+        self.shell.overlays.closed(OVERLAY);
         self.card.remove_css_class("shown");
-        self.fade.to(false, 0);
-        self.window.set_visible(false);
+        self.fade.to(false, CLOSE_MSEC);
+        overlays::let_through(&self.window);
+        let (window, hiding) = (self.window.clone(), Rc::clone(&self.hiding));
+        let timeout = glib::timeout_add_local_once(
+            std::time::Duration::from_millis(u64::from(motion::at_speed(CLOSE_MSEC))),
+            move || {
+                hiding.take();
+                window.set_visible(false);
+            },
+        );
+        self.hiding.replace(Some(timeout));
     }
 
     fn fill(&self) {

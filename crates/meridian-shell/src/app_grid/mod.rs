@@ -19,8 +19,9 @@ use self::folders::Folder;
 use crate::{
     Shell,
     glass::Corners,
-    launcher::{Searchable, remember_started, shared_category},
+    launcher::{self, Searchable, remember_started, shared_category},
     motion::{self, Fade},
+    overlays,
 };
 
 const STYLE: &str = include_str!("app_grid.css");
@@ -43,6 +44,7 @@ enum Tile {
 }
 
 pub struct AppGrid {
+    shell: Rc<Shell>,
     settings: Option<gio::Settings>,
     window: gtk::Window,
     root: gtk::Overlay,
@@ -164,6 +166,7 @@ impl AppGrid {
             hiding: RefCell::default(),
             aside: Cell::new(false),
             folders: folders::settings(),
+            shell: Rc::clone(shell),
         });
         shell.glass.make(&backdrop, Corners::Radius(0), 6);
         shell.glass.make(&grid.folder_card, Corners::Radius(28), 6);
@@ -308,6 +311,12 @@ impl AppGrid {
         if let Some(hiding) = self.hiding.take() {
             hiding.remove();
         }
+        let weak = Rc::downgrade(self);
+        self.shell.overlays.opening(launcher::OVERLAY, move || {
+            if let Some(grid) = weak.upgrade() {
+                grid.close();
+            }
+        });
         if self.aside.replace(false)
             && let Some(surface) = self.window.surface()
         {
@@ -331,6 +340,7 @@ impl AppGrid {
         self.close_folder_now();
         self.content.remove_css_class("shown");
         self.window.present();
+        overlays::hold(&self.window);
         self.search.grab_focus();
         // Once drawn as it starts, so that it comes in from there.
         self.content.add_tick_callback(|content, _| {
@@ -360,6 +370,7 @@ impl AppGrid {
                     surface.set_input_region(None);
                 }
                 grid.window.set_visible(false);
+                grid.shell.overlays.closed(launcher::OVERLAY);
             }
         };
         let (done, cancelled) = (gone.clone(), gone);
@@ -371,6 +382,8 @@ impl AppGrid {
         if !self.shown() {
             return;
         }
+        self.shell.overlays.closed(launcher::OVERLAY);
+        overlays::let_through(&self.window);
         self.content.remove_css_class("shown");
         self.fade.to(false, FADE_MSEC);
         let weak = Rc::downgrade(self);

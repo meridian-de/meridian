@@ -55,6 +55,12 @@ impl EmojiPicker {
 
     fn show(self: &Rc<Self>, connector: Option<&str>) {
         self.close();
+        let weak = Rc::downgrade(self);
+        self.shell.overlays.opening(ACTION, move || {
+            if let Some(picker) = weak.upgrade() {
+                picker.close();
+            }
+        });
         let monitor = gdk::Display::default().and_then(|display| {
             display
                 .monitors()
@@ -136,6 +142,7 @@ impl EmojiPicker {
 
     fn close(&self) {
         if let Some(layer) = self.shown.take() {
+            self.shell.overlays.closed(ACTION);
             layer.destroy();
         }
     }

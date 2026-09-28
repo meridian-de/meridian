@@ -18,7 +18,7 @@ use crate::{
     Shell,
     glass::Corners,
     motion::{self, Fade},
-    session,
+    overlays, session,
     wayland::Change,
 };
 
@@ -28,7 +28,8 @@ const KEPT: usize = 25;
 const WIDTH: i32 = 480;
 const LIST_HEIGHT: i32 = 420;
 const SHOWN_CHARS: usize = 300;
-const FADE_MSEC: u32 = 160;
+const FADE_MSEC: u32 = 200;
+const CLOSE_MSEC: u32 = 120;
 
 pub struct ClipboardHistory {
     shell: Rc<Shell>,
@@ -38,6 +39,7 @@ pub struct ClipboardHistory {
     list: gtk::ListBox,
     empty: gtk::Label,
     fade: Fade,
+    hiding: Rc<RefCell<Option<glib::SourceId>>>,
 }
 
 impl ClipboardHistory {
@@ -104,6 +106,7 @@ impl ClipboardHistory {
             shell: Rc::clone(shell),
             entries: RefCell::default(),
             fade: Fade::new(&card),
+            hiding: Rc::default(),
             window,
             card,
             list,
@@ -256,8 +259,12 @@ impl ClipboardHistory {
         self.empty.set_visible(empty);
     }
 
+    fn shown(&self) -> bool {
+        self.window.is_visible() && self.hiding.borrow().is_none()
+    }
+
     fn toggle(self: &Rc<Self>) {
-        if self.window.is_visible() {
+        if self.shown() {
             self.close();
             return;
         }
@@ -270,7 +277,16 @@ impl ClipboardHistory {
         });
     }
 
-    fn open(&self, connector: Option<&str>) {
+    fn open(self: &Rc<Self>, connector: Option<&str>) {
+        if let Some(hiding) = self.hiding.take() {
+            hiding.remove();
+        }
+        let weak = Rc::downgrade(self);
+        self.shell.overlays.opening(ACTION, move || {
+            if let Some(history) = weak.upgrade() {
+                history.close();
+            }
+        });
         let monitor = gdk::Display::default().and_then(|display| {
             display
                 .monitors()
@@ -281,6 +297,7 @@ impl ClipboardHistory {
         self.window.set_monitor(monitor.as_ref());
         self.show_entries();
         self.window.present();
+        overlays::hold(&self.window);
         if let Some(first) = self.list.row_at_index(0) {
             first.grab_focus();
         }
@@ -293,8 +310,21 @@ impl ClipboardHistory {
     }
 
     fn close(&self) {
+        if !self.shown() {
+            return;
+        }
+        self.shell.overlays.closed(ACTION);
         self.card.remove_css_class("shown");
-        self.fade.to(false, 0);
-        self.window.set_visible(false);
+        self.fade.to(false, CLOSE_MSEC);
+        overlays::let_through(&self.window);
+        let (window, hiding) = (self.window.clone(), Rc::clone(&self.hiding));
+        let timeout = glib::timeout_add_local_once(
+            std::time::Duration::from_millis(u64::from(motion::at_speed(CLOSE_MSEC))),
+            move || {
+                hiding.take();
+                window.set_visible(false);
+            },
+        );
+        self.hiding.replace(Some(timeout));
     }
 }

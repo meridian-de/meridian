@@ -118,3 +118,12 @@ fn escape_closes_it() {
     history.keys(&["Escape"]);
     wait_until("the history closed", || !history.shown());
 }
+
+#[test]
+fn the_emoji_picker_opening_closes_it() {
+    let history = History::start();
+    history.copy("something");
+    history.open();
+    history.session.compositor().chord(&["Super_L", "period"]);
+    wait_until("the history closed", || !history.shown());
+}
