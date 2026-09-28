@@ -1,0 +1,17 @@
+[Unit]
+Description=VRAM prioritized for the focused app
+# The kernel counts graphics memory in cgroups from 6.14 (amdgpu from 6.15).
+ConditionPathExists=/sys/fs/cgroup/dmem.capacity
+
+[Service]
+ExecStart=@libexecdir@/meridian-dmem
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/sys/fs/cgroup
+
+[Install]
+WantedBy=multi-user.target

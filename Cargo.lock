@@ -1373,6 +1373,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-dmem"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.5",
+ "tempfile",
+]
+
+[[package]]
 name = "meridian-lock"
 version = "0.1.0"
 dependencies = [

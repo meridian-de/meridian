@@ -30,7 +30,7 @@ tmpfilesdir := destdir + prefix + "/lib/tmpfiles.d"
 sysconfdir := destdir + "/etc"
 release := "target/release"
 programs := "mdm meridian meridian-lock meridian-settings meridian-shell"
-helpers := "meridian-daemon meridian-polkit-agent xdg-desktop-portal-meridian"
+helpers := "meridian-daemon meridian-dmem meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
 
@@ -70,6 +70,8 @@ install:
     install -Dm644 data/meridian-dm.tmpfiles {{tmpfilesdir}}/meridian-dm.conf
     mkdir -p {{systemunitdir}}
     {{paths}} data/meridian-dm.service.in > {{systemunitdir}}/meridian-dm.service
+    # Root's part of prioritizing VRAM for the focused app.
+    {{paths}} data/meridian-dmem.service.in > {{systemunitdir}}/meridian-dmem.service
     # Brightness over DDC/CI: the displays' I²C buses, for the session's user.
     install -Dm644 data/60-meridian-i2c.rules {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules
     install -Dm644 data/meridian-i2c.conf {{sysconfdir}}/modules-load.d/meridian-i2c.conf
@@ -89,16 +91,21 @@ install:
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
     [ -n "{{destdir}}" ] || { systemd-sysusers meridian-dm.conf && systemd-tmpfiles --create meridian-dm.conf && systemctl daemon-reload; } || true
+    # Root's part of prioritizing VRAM for the focused app, restarted onto the
+    # build just installed; on a kernel without the dmem controller it is
+    # enabled but does not start.
+    [ -n "{{destdir}}" ] || { systemctl enable meridian-dmem.service && systemctl restart meridian-dmem.service; } || true
     [ -n "{{destdir}}" ] || { modprobe i2c-dev && udevadm control --reload && udevadm trigger --subsystem-match=i2c-dev; } || true
     @echo "installed to {{prefix}}"
 
 uninstall:
+    systemctl disable --now meridian-dmem.service || true
     for program in {{programs}}; do rm -f {{bindir}}/$program; done
     for program in {{helpers}}; do rm -f {{libexecdir}}/$program; done
     rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml
     rm -f {{datadir}}/xdg-desktop-portal/portals/meridian.portal {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter
-    rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service
+    rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop
     rm -f {{userunitdir}}/meridian-session.target

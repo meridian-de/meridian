@@ -1,0 +1,337 @@
+//! Graphics memory kept for a cgroup over the dmem controller: what a
+//! cgroup has in `dmem.low` of a GPU's memory is evicted to system memory
+//! only once nothing unprotected is left there, and only as far as its
+//! parents keep that much too.
+//!
+//! The controller has to be turned on in each cgroup down from the root
+//! before its children have the files. Root turns it on down to each user's
+//! slice, which gives their systemd the files; the session turns it on from
+//! there down to app.slice, where each app has a unit of its own. Root must
+//! not turn it on inside a user's systemd: that cgroup is made empty and
+//! its process put in after, which the kernel refuses once the controller
+//! is on for children, and the user's systemd fails to start.
+
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+/// Where cgroups and processes are found: the system's own, or a made up
+/// tree to try things on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Places {
+    pub cgroups: PathBuf,
+    pub processes: PathBuf,
+}
+
+impl Places {
+    pub fn system() -> Self {
+        Self {
+            cgroups: "/sys/fs/cgroup".into(),
+            processes: "/proc".into(),
+        }
+    }
+
+    /// The GPU memory the controller keeps count of: a line of
+    /// `dmem.capacity` for each device's region, as `drm/DEVICE/REGION
+    /// BYTES`. Some drivers list regions of none.
+    pub fn regions(&self) -> Vec<Region> {
+        let capacity = fs::read_to_string(self.cgroups.join("dmem.capacity")).unwrap_or_default();
+        capacity
+            .lines()
+            .filter_map(|line| {
+                let (name, bytes) = line.split_once(' ')?;
+                let bytes = bytes.trim().parse().ok()?;
+                (name.starts_with("drm/") && bytes > 0).then(|| Region {
+                    name: name.to_owned(),
+                    bytes,
+                })
+            })
+            .collect()
+    }
+
+    /// The cgroup of a user's systemd, which it hands its units' cgroups.
+    pub fn user_manager(&self, uid: u32) -> PathBuf {
+        self.cgroups
+            .join("user.slice")
+            .join(format!("user-{uid}.slice"))
+            .join(format!("user@{uid}.service"))
+    }
+
+    /// Whether graphics memory can be kept for a user's apps: the kernel
+    /// counts some, and root turned the controller on down to the user's
+    /// systemd, which is to turn it on for its units.
+    pub fn available(&self, uid: u32) -> bool {
+        !self.regions().is_empty() && self.user_manager(uid).join("dmem.low").exists()
+    }
+
+    /// The cgroup a process is in, from the root of the tree.
+    pub fn cgroup_of(&self, pid: u32) -> Option<String> {
+        let listed =
+            fs::read_to_string(self.processes.join(pid.to_string()).join("cgroup")).ok()?;
+        listed
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .map(str::to_owned)
+    }
+}
+
+/// A GPU's memory, as the controller names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Region {
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// Turns the controller on for the cgroups under `cgroup`.
+///
+/// # Errors
+/// When the controller is not on in `cgroup` itself, or the file is not
+/// ours to write.
+pub fn turn_on_below(cgroup: &Path) -> io::Result<()> {
+    write(&cgroup.join("cgroup.subtree_control"), "+dmem")
+}
+
+/// Keeps `share` of each region for `cgroup`, 0 keeping nothing.
+///
+/// # Errors
+/// When `cgroup` has no such file, as it has not while the controller is
+/// off in its parent, or it is not ours to write.
+pub fn keep(cgroup: &Path, regions: &[Region], share: f64) -> io::Result<()> {
+    let file = cgroup.join("dmem.low");
+    for region in regions {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "a share of a size in bytes, well within both"
+        )]
+        let bytes = (region.bytes as f64 * share.clamp(0.0, 1.0)) as u64;
+        write(&file, &format!("{} {bytes}", region.name))?;
+    }
+    Ok(())
+}
+
+/// What a login session holds outright of a region: a tenth of it, up to
+/// 512 MiB. The compositor runs there, and every frame shown goes through
+/// it, a game's too; what it uses is far less, and only what is used is
+/// held.
+pub fn held_for_session(region: &Region) -> u64 {
+    (region.bytes / 10).min(512 << 20)
+}
+
+/// Root's part, for every user there is: the controller on down to each
+/// user's slice, never inside their systemd, and all of each region kept for their slice, their
+/// systemd and their login sessions, next to the system's services. Each
+/// login session also holds [`held_for_session`] outright, as far as its
+/// parents hold that much for all of theirs. Answers with the users'
+/// slices, to follow for systemds and sessions to come.
+///
+/// # Errors
+/// When the controller cannot be turned on for the users.
+pub fn set_up_users(places: &Places, regions: &[Region]) -> io::Result<Vec<PathBuf>> {
+    let users = places.cgroups.join("user.slice");
+    turn_on_below(&places.cgroups)?;
+    turn_on_below(&users)?;
+    keep(&users, regions, 1.0)?;
+    let mut slices = Vec::new();
+    let mut all_sessions = 0;
+    for slice in children(&users, "user-", ".slice") {
+        let (Ok(()), Ok(())) = (turn_on_below(&slice), keep(&slice, regions, 1.0)) else {
+            continue;
+        };
+        for manager in children(&slice, "user@", ".service") {
+            // Gone meanwhile, when the user logs out.
+            let _ = keep(&manager, regions, 1.0);
+        }
+        let sessions = children(&slice, "session-", ".scope");
+        for session in &sessions {
+            let _ = keep(session, regions, 1.0).and_then(|()| hold(session, regions, 1));
+        }
+        let _ = hold(&slice, regions, sessions.len());
+        all_sessions += sessions.len();
+        slices.push(slice);
+    }
+    hold(&users, regions, all_sessions)?;
+    Ok(slices)
+}
+
+fn hold(cgroup: &Path, regions: &[Region], sessions: usize) -> io::Result<()> {
+    let file = cgroup.join("dmem.min");
+    for region in regions {
+        let bytes = held_for_session(region).saturating_mul(sessions as u64);
+        write(&file, &format!("{} {bytes}", region.name))?;
+    }
+    Ok(())
+}
+
+fn children(parent: &Path, prefix: &str, suffix: &str) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(prefix) && name.ends_with(suffix) && entry.path().is_dir()
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+fn write(file: &Path, line: &str) -> io::Result<()> {
+    fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(file)?
+        .write_all(line.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree() -> (tempfile::TempDir, Places) {
+        let directory = tempfile::tempdir().unwrap();
+        let places = Places {
+            cgroups: directory.path().join("cgroup"),
+            processes: directory.path().join("proc"),
+        };
+        fs::create_dir_all(&places.cgroups).unwrap();
+        (directory, places)
+    }
+
+    #[test]
+    fn only_drm_regions_with_memory_count() {
+        let (_directory, places) = tree();
+        fs::write(
+            places.cgroups.join("dmem.capacity"),
+            "drm/0000:03:00.0/vram0 8589934592\ndrm/0000:03:00.0/stolen 0\nttm/system 100\n",
+        )
+        .unwrap();
+        assert_eq!(
+            places.regions(),
+            [Region {
+                name: "drm/0000:03:00.0/vram0".to_owned(),
+                bytes: 8_589_934_592
+            }]
+        );
+    }
+
+    #[test]
+    fn apps_have_memory_kept_only_once_root_turned_the_controller_on_for_them() {
+        let (_directory, places) = tree();
+        fs::write(
+            places.cgroups.join("dmem.capacity"),
+            "drm/card/vram0 1024\n",
+        )
+        .unwrap();
+        let manager = places.user_manager(1000);
+        fs::create_dir_all(&manager).unwrap();
+        assert!(!places.available(1000));
+        fs::write(manager.join("dmem.low"), "").unwrap();
+        assert!(places.available(1000));
+        assert!(!places.available(1001));
+    }
+
+    #[test]
+    fn a_share_of_each_region_is_kept() {
+        let (_directory, places) = tree();
+        fs::write(places.cgroups.join("dmem.low"), "").unwrap();
+        let regions = [Region {
+            name: "drm/card/vram0".to_owned(),
+            bytes: 1000,
+        }];
+        keep(&places.cgroups, &regions, 0.9).unwrap();
+        assert_eq!(
+            fs::read_to_string(places.cgroups.join("dmem.low")).unwrap(),
+            "drm/card/vram0 900"
+        );
+    }
+
+    #[test]
+    fn root_turns_the_controller_on_down_to_each_users_slice_and_not_inside_it() {
+        let (_directory, places) = tree();
+        let manager = places.user_manager(1000);
+        let session = manager.with_file_name("session-3.scope");
+        let files = ["cgroup.subtree_control", "dmem.low", "dmem.min"];
+        for cgroup in [
+            places.cgroups.clone(),
+            places.cgroups.join("user.slice"),
+            manager.parent().unwrap().to_owned(),
+            manager.clone(),
+            session.clone(),
+        ] {
+            fs::create_dir_all(&cgroup).unwrap();
+            for file in files {
+                fs::write(cgroup.join(file), "").unwrap();
+            }
+        }
+        let regions = [Region {
+            name: "drm/card/vram0".to_owned(),
+            bytes: 1000,
+        }];
+        let slices = set_up_users(&places, &regions).unwrap();
+        assert_eq!(slices, [manager.parent().unwrap()]);
+        let read = |cgroup: &Path, file: &str| fs::read_to_string(cgroup.join(file)).unwrap();
+        for cgroup in [
+            &places.cgroups,
+            &places.cgroups.join("user.slice"),
+            manager.parent().unwrap(),
+        ] {
+            assert_eq!(
+                read(cgroup, "cgroup.subtree_control"),
+                "+dmem",
+                "{cgroup:?}"
+            );
+        }
+        // The user's systemd is put in its cgroup after the cgroup is made,
+        // which the kernel refuses once the controller is on below it.
+        assert_eq!(read(&manager, "cgroup.subtree_control"), "");
+        for cgroup in [&places.cgroups.join("user.slice"), &manager, &session] {
+            assert_eq!(
+                read(cgroup, "dmem.low"),
+                "drm/card/vram0 1000",
+                "{cgroup:?}"
+            );
+        }
+        assert_eq!(read(&session, "cgroup.subtree_control"), "");
+        // Held outright: the session, and its parents for it.
+        for cgroup in [
+            &session,
+            manager.parent().unwrap(),
+            &places.cgroups.join("user.slice"),
+        ] {
+            assert_eq!(read(cgroup, "dmem.min"), "drm/card/vram0 100", "{cgroup:?}");
+        }
+        assert_eq!(read(&manager, "dmem.min"), "");
+    }
+
+    #[test]
+    fn a_session_holds_a_tenth_of_a_region_up_to_512_mib() {
+        let region = |bytes| Region {
+            name: "drm/card/vram0".to_owned(),
+            bytes,
+        };
+        assert_eq!(held_for_session(&region(4 << 30)), 429_496_729);
+        assert_eq!(held_for_session(&region(16 << 30)), 512 << 20);
+    }
+
+    #[test]
+    fn a_process_is_found_in_its_cgroup() {
+        let (_directory, places) = tree();
+        fs::create_dir_all(places.processes.join("42")).unwrap();
+        fs::write(
+            places.processes.join("42/cgroup"),
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-x.scope\n",
+        )
+        .unwrap();
+        assert_eq!(
+            places.cgroup_of(42).as_deref(),
+            Some("/user.slice/user-1000.slice/user@1000.service/app.slice/app-x.scope")
+        );
+        assert_eq!(places.cgroup_of(43), None);
+    }
+}
