@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use crate::{
     greeter::{Conversation, Login},
     pam::Pam,
-    protocol::{self, Reply},
+    protocol::{self, LOGIN_VT_VARIABLE, Reply},
     sessions::Desktop,
     users,
 };
@@ -364,6 +364,7 @@ impl Drop for Worker {
 pub struct WorkerLogin {
     program: std::path::PathBuf,
     seat: Seat,
+    login_vt: Option<u32>,
     worker: Option<Worker>,
 }
 
@@ -372,8 +373,16 @@ impl WorkerLogin {
         Self {
             program: program.to_owned(),
             seat,
+            login_vt: None,
             worker: None,
         }
+    }
+
+    /// Tells the sessions it starts that the login screen is on `vt`.
+    #[must_use]
+    pub fn with_login_screen_on(mut self, vt: u32) -> Self {
+        self.login_vt = Some(vt);
+        self
     }
 
     /// Opens the session of the user authenticated, to run `command` with
@@ -442,6 +451,9 @@ impl Login for WorkerLogin {
         if let Some(names) = &desktop.desktop_names {
             let names: Vec<&str> = names.split(';').filter(|name| !name.is_empty()).collect();
             environment.push(("XDG_CURRENT_DESKTOP".to_owned(), names.join(":")));
+        }
+        if let Some(vt) = self.login_vt {
+            environment.push((LOGIN_VT_VARIABLE.to_owned(), vt.to_string()));
         }
         self.open(&desktop.exec, environment)
     }

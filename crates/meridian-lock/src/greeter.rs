@@ -1,15 +1,17 @@
 //! The login screen: the lock screen's look on every monitor, run by mdm
 //! in a compositor of its own. Whoever is picked logs in through mdm, which
 //! asks for what PAM wants, and once in, their session starts in the
-//! desktop picked. The login screen stays until mdm lets it go, which is
-//! once that session is on the displays.
+//! desktop picked. The login screen stays on its terminal through the
+//! session, for the next login once it is in front again.
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
 use adw::prelude::*;
+use gio::DBusSignalFlags;
 use gtk4_session_lock::Instance;
 use meridian_dm::protocol::{self, Reply, Request, Session, User};
 
@@ -20,6 +22,7 @@ const DEFAULT_SESSION: &str = "meridian";
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
 
 /// Runs the login screen until a session starts from it; failure when mdm
 /// cannot be reached or the compositor refuses the lock.
@@ -62,6 +65,12 @@ struct Greeter {
     monitors: RefCell<Vec<Monitor>>,
     clock: RefCell<Option<glib::SourceId>>,
     started: Cell<bool>,
+    /// Its terminal is in front. A login goes on only while it is, so that
+    /// none waits in the background on a password or a finger meant for
+    /// the session in front.
+    shown: Cell<bool>,
+    talking: Cell<bool>,
+    front: RefCell<Option<gio::SignalSubscription>>,
     failed: Cell<bool>,
 }
 
@@ -109,9 +118,13 @@ impl Greeter {
             monitors: RefCell::default(),
             clock: RefCell::default(),
             started: Cell::new(false),
+            shown: Cell::new(true),
+            talking: Cell::new(false),
+            front: RefCell::default(),
             failed: Cell::new(false),
         });
         greeter.follow_lock();
+        greeter.follow_front();
         greeter.listen(input, connection);
         greeter.send(&Request::Users);
         greeter.send(&Request::Sessions);
@@ -148,6 +161,82 @@ impl Greeter {
                 greeter.end();
             }
         });
+    }
+
+    fn follow_front(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let bus = match gio::bus_get_future(gio::BusType::System).await {
+                Ok(bus) => bus,
+                Err(error) => {
+                    eprintln!(
+                        "meridian-lock: no system bus to hear if the login screen is in front on: {error}"
+                    );
+                    return;
+                }
+            };
+            // "auto" is the caller's own session.
+            let path = match bus
+                .call_future(
+                    Some(LOGIND),
+                    LOGIND_PATH,
+                    LOGIND_MANAGER,
+                    "GetSession",
+                    Some(&("auto",).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    -1,
+                )
+                .await
+            {
+                Ok(reply) => reply.child_value(0).str().map(str::to_owned),
+                Err(error) => {
+                    eprintln!("meridian-lock: logind has no session for the login screen: {error}");
+                    return;
+                }
+            };
+            let (Some(greeter), Some(path)) = (weak.upgrade(), path) else {
+                return;
+            };
+            let weak = Rc::downgrade(&greeter);
+            let subscription = bus.subscribe_to_signal(
+                Some(LOGIND),
+                Some("org.freedesktop.DBus.Properties"),
+                Some("PropertiesChanged"),
+                Some(&path),
+                Some(LOGIND_SESSION),
+                DBusSignalFlags::NONE,
+                move |signal| {
+                    let active = signal
+                        .parameters
+                        .get::<(String, HashMap<String, glib::Variant>, Vec<String>)>()
+                        .and_then(|(_, changed, _)| changed.get("Active")?.get::<bool>());
+                    if let (Some(greeter), Some(active)) = (weak.upgrade(), active) {
+                        greeter.set_shown(active);
+                    }
+                },
+            );
+            greeter.front.replace(Some(subscription));
+        });
+    }
+
+    fn set_shown(self: &Rc<Self>, shown: bool) {
+        if self.shown.replace(shown) == shown {
+            return;
+        }
+        if shown {
+            self.forget_status();
+            // Who can log in, and into what, may have changed meanwhile.
+            self.send(&Request::Users);
+            self.send(&Request::Sessions);
+        } else {
+            if self.talking.replace(false) {
+                self.send(&Request::Cancel);
+            }
+            self.asked.set(false);
+            self.answer.delete_text(0, None);
+            self.set_waiting(true);
+        }
     }
 
     fn end(&self) {
@@ -239,12 +328,16 @@ impl Greeter {
             }
             Reply::Started => {
                 self.started.set(true);
+                self.talking.set(false);
                 self.set_waiting(true);
             }
         }
     }
 
     fn log_in(&self) {
+        if !self.shown.get() {
+            return;
+        }
         let Some(user) = self
             .users
             .borrow()
@@ -255,6 +348,7 @@ impl Greeter {
             return;
         };
         self.asked.set(false);
+        self.talking.set(true);
         self.set_waiting(true);
         self.send(&Request::LogIn { user });
     }

@@ -8,6 +8,9 @@ use zeroize::Zeroizing;
 
 /// Where the login screen finds mdm's socket.
 pub const SOCKET_VARIABLE: &str = "MERIDIAN_DM_SOCKET";
+/// Where a session finds the terminal the login screen is on, to go back
+/// to as it ends.
+pub const LOGIN_VT_VARIABLE: &str = "MERIDIAN_DM_LOGIN_VT";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

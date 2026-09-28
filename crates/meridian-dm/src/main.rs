@@ -1,10 +1,11 @@
 //! mdm, Meridian's display manager, run by root as the display-manager
 //! service: the login screen on the first virtual terminal, as the
 //! meridian-greeter user in a compositor of its own; the session of whoever
-//! logs in on the second, shown once its compositor has taken the terminal,
-//! the login screen going only then; and the login screen again once that
-//! session ends. The displays go from one compositor to the next without
-//! the console showing in between, at the mode they were in.
+//! logs in on the first terminal free, shown once its compositor has taken
+//! it. The login screen stays on its terminal meanwhile, for the next
+//! login, and is in front again as a session ends. The displays go from one
+//! compositor to the next without the console showing in between, at the
+//! mode they were in.
 
 use std::{
     env, fs, io,
@@ -14,14 +15,16 @@ use std::{
     },
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
 };
 
 use meridian_dm::{
     greeter::{self, Conversation, Login, Offer},
-    protocol::SOCKET_VARIABLE,
-    sessions, users, vt,
+    protocol::{self, Reply, SOCKET_VARIABLE},
+    sessions::{self, Desktop},
+    users, vt,
     worker::{self, Seat, Session, WorkerLogin},
 };
 use zeroize::Zeroizing;
@@ -64,6 +67,7 @@ fn manage() -> Result<(), String> {
     fs::create_dir_all(runtime).map_err(|error| format!("cannot make {RUNTIME}: {error}"))?;
     let socket = runtime.join("greeter");
     let command = greeter_command(&program);
+    let running = Running::default();
     let mut missed = 0;
     loop {
         let _ = fs::remove_file(&socket);
@@ -72,6 +76,11 @@ fn manage() -> Result<(), String> {
         std::os::unix::fs::chown(&socket, Some(greeter.uid), Some(greeter.gid))
             .and_then(|()| fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)))
             .map_err(|error| format!("cannot hand {} over: {error}", socket.display()))?;
+        // Under a session, one coming up again waits to be gone to rather
+        // than taking the session's place.
+        while !lock(&running).is_empty() && !vt::active().is_ok_and(|vt| vt == GREETER_VT) {
+            thread::sleep(Duration::from_millis(500));
+        }
         // In front before the login screen's session opens, which is then
         // the active one, and gets the displays at once.
         if let Err(error) = vt::activate(GREETER_VT) {
@@ -82,67 +91,143 @@ fn manage() -> Result<(), String> {
         let Some(stream) = reached(&listener, &mut login_screen)
             .map_err(|error| format!("cannot hear the login screen: {error}"))?
         else {
-            missed += 1;
-            if missed == TRIES {
-                return Err("the login screen does not come up".to_owned());
-            }
-            thread::sleep(Duration::from_secs(2));
+            miss(&mut missed, &running, "the login screen does not come up")?;
             continue;
         };
-        let started = greeter::serve(&stream, &offer(), || {
-            WorkerLogin::new(
-                &program,
-                Seat {
-                    service: "meridian-login".to_owned(),
-                    class: "user".to_owned(),
-                    vt: Some(vt::free().unwrap_or_else(|error| {
-                        eprintln!("mdm: no free terminal found, so tty{SESSION_VT}: {error}");
-                        SESSION_VT
-                    })),
-                },
-            )
-        });
-        let session = match started {
-            Ok(Some(mut session)) => match session.go() {
-                Ok(()) => {
-                    if let Some(vt) = session.vt()
-                        && let Err(error) = vt::hand_over(vt, || session.ended())
-                    {
-                        eprintln!("mdm: cannot show the session: {error}");
+        let mut logged_in = false;
+        loop {
+            let started = greeter::serve(&stream, &offer(), || Returning {
+                login: WorkerLogin::new(
+                    &program,
+                    Seat {
+                        service: "meridian-login".to_owned(),
+                        class: "user".to_owned(),
+                        vt: Some(vt::free().unwrap_or_else(|error| {
+                            eprintln!("mdm: no free terminal found, so tty{SESSION_VT}: {error}");
+                            SESSION_VT
+                        })),
+                    },
+                )
+                .with_login_screen_on(GREETER_VT),
+                user: None,
+                running: Arc::clone(&running),
+            });
+            match started {
+                Ok(Some(Opened::Started(session, user))) => {
+                    logged_in = true;
+                    if let Err(text) = show(session, user, &running) {
+                        eprintln!("mdm: {text}");
+                        // The login screen, told the session started, asks
+                        // for a login again.
+                        let _ = protocol::send(&mut &stream, &Reply::Failed { text });
                     }
-                    Some(session)
                 }
-                Err(text) => {
-                    eprintln!("mdm: the session did not start: {text}");
-                    None
+                Ok(Some(Opened::Back)) => logged_in = true,
+                Ok(None) => break,
+                Err(error) => {
+                    eprintln!("mdm: lost the login screen: {error}");
+                    break;
                 }
-            },
-            Ok(None) => None,
-            Err(error) => {
-                eprintln!("mdm: lost the login screen: {error}");
-                None
             }
-        };
-        // Closing its connection is what lets the login screen go, once the
-        // session is in front.
+        }
         drop(stream);
         let _ = login_screen.wait();
-        let logged_in = session.is_some();
-        if let Some(session) = session {
-            let _ = session.wait();
-        }
         // One that ends on its own at once would otherwise come up again and
         // again, taking the display back and forth from the console.
         if logged_in || began.elapsed() >= LASTING {
             missed = 0;
         } else {
-            missed += 1;
-            if missed == TRIES {
-                return Err("the login screen keeps ending".to_owned());
-            }
-            thread::sleep(Duration::from_secs(2));
+            miss(&mut missed, &running, "the login screen keeps ending")?;
         }
     }
+}
+
+fn miss(missed: &mut u32, running: &Running, why: &str) -> Result<(), String> {
+    *missed += 1;
+    if *missed >= TRIES {
+        if lock(running).is_empty() {
+            return Err(why.to_owned());
+        }
+        eprintln!("mdm: {why}, so it waits for the sessions to end");
+        while !lock(running).is_empty() {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+    thread::sleep(Duration::from_secs(2));
+    Ok(())
+}
+
+type Running = Arc<Mutex<Vec<(String, u32)>>>;
+
+fn lock(running: &Running) -> MutexGuard<'_, Vec<(String, u32)>> {
+    running.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Returning {
+    login: WorkerLogin,
+    user: Option<String>,
+    running: Running,
+}
+
+enum Opened {
+    Started(Session, String),
+    Back,
+}
+
+impl Login for Returning {
+    type Session = Opened;
+
+    fn authenticate(
+        &mut self,
+        user: &str,
+        conversation: &mut dyn Conversation,
+    ) -> Result<(), String> {
+        self.login.authenticate(user, conversation)?;
+        self.user = Some(user.to_owned());
+        Ok(())
+    }
+
+    fn start(&mut self, desktop: &Desktop) -> Result<Opened, String> {
+        let user = self.user.clone().ok_or("no one is logged in")?;
+        let theirs = lock(&self.running)
+            .iter()
+            .find(|(running, _)| *running == user)
+            .map(|&(_, vt)| vt);
+        if let Some(vt) = theirs {
+            vt::activate(vt).map_err(|error| format!("cannot go back to the session: {error}"))?;
+            return Ok(Opened::Back);
+        }
+        Ok(Opened::Started(self.login.start(desktop)?, user))
+    }
+}
+
+fn show(mut session: Session, user: String, running: &Running) -> Result<(), String> {
+    session
+        .go()
+        .map_err(|text| format!("the session did not start: {text}"))?;
+    let vt = session.vt().unwrap_or(SESSION_VT);
+    if let Err(error) = vt::hand_over(vt, || session.ended()) {
+        eprintln!("mdm: cannot show the session: {error}");
+    }
+    if session.ended() {
+        let _ = vt::activate(GREETER_VT);
+        let status = session
+            .wait()
+            .map_or_else(|error| error.to_string(), |status| status.to_string());
+        return Err(format!("the session of {user} ended at once: {status}"));
+    }
+    lock(running).push((user, vt));
+    let running = Arc::clone(running);
+    thread::spawn(move || {
+        let _ = session.wait();
+        lock(&running).retain(|&(_, on)| on != vt);
+        if vt::active().is_ok_and(|active| active == vt)
+            && let Err(error) = vt::activate(GREETER_VT)
+        {
+            eprintln!("mdm: cannot show the login screen: {error}");
+        }
+    });
+    Ok(())
 }
 
 fn greeter_command(program: &Path) -> String {

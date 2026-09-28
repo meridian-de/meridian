@@ -2,6 +2,7 @@
 //! knows one password.
 
 use std::{
+    collections::HashMap,
     io::BufReader,
     os::unix::net::UnixListener,
     sync::{Arc, Mutex, mpsc},
@@ -9,8 +10,9 @@ use std::{
     time::Duration,
 };
 
+use glib::{prelude::*, variant::ObjectPath};
 use meridian_dm::protocol::{self, Reply, Request, Session as Desktop, User};
-use meridian_testing::{Client, Session, wait_until};
+use meridian_testing::{Client, Service, Session, wait_until};
 
 const LOCK: &str = env!("CARGO_BIN_EXE_meridian-lock");
 const PASSWORD: &str = "secret";
@@ -228,4 +230,72 @@ fn the_login_screen_goes_and_fails_once_mdm_does() {
     drop(stream);
     assert_eq!(login.wait().code(), Some(1), "it said {:?}", login.heard());
     wait_until("the login screen gone", || middle(&session) == desktop);
+}
+
+const LOGIND: &str = "org.freedesktop.login1";
+const LOGIND_PATH: &str = "/org/freedesktop/login1";
+const SESSION_PATH: &str = "/org/freedesktop/login1/session/c1";
+const SESSION: &str = "org.freedesktop.login1.Session";
+const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
+  <method name="GetSession"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+</interface></node>"#;
+const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.login1.Session">
+</interface></node>"#;
+
+fn set_active(logind: &Service, active: bool) {
+    let changed = HashMap::from([("Active".to_owned(), active.to_variant())]);
+    logind.emit(
+        SESSION_PATH,
+        "org.freedesktop.DBus.Properties",
+        "PropertiesChanged",
+        Some(&(SESSION, changed, Vec::<String>::new()).to_variant()),
+    );
+}
+
+#[test]
+fn away_from_the_front_a_login_is_given_up_and_begins_afresh_once_back() {
+    let session = Session::builder().system_bus().start();
+    session.compositor().settle();
+    let desktop = middle(&session);
+    let logind = Service::builder(LOGIND)
+        .object(LOGIND_PATH, MANAGER_XML, |call| {
+            Ok((call.method == "GetSession")
+                .then(|| (ObjectPath::try_from(SESSION_PATH).unwrap(),).to_variant()))
+        })
+        .object(SESSION_PATH, SESSION_XML, |_| Ok(None))
+        .start(session.system_bus().address());
+    let (dm, socket) = Dm::start(&session);
+    let _login = greeter(&session, &socket);
+    dm.wait_for(&log_in_as_ada());
+    wait_until("the login screen asking for its session", || {
+        !logind.calls_to("GetSession").is_empty()
+    });
+    wait_until("the login screen", || middle(&session) != desktop);
+    let compositor = session.compositor();
+    compositor.settle();
+    compositor.type_text("sec");
+    thread::sleep(Duration::from_millis(300));
+
+    set_active(&logind, false);
+    dm.wait_for(&Request::Cancel);
+    set_active(&logind, true);
+    wait_until("a login begun afresh", || {
+        dm.heard()
+            .iter()
+            .filter(|request| **request == log_in_as_ada())
+            .count()
+            == 2
+    });
+    compositor.settle();
+    compositor.type_text("ret");
+    compositor.tap("Return");
+    dm.wait_for(&Request::Answer {
+        text: "ret".to_owned(),
+    });
+    assert!(
+        !dm.heard().contains(&Request::Answer {
+            text: PASSWORD.to_owned()
+        }),
+        "what was typed before going away went with it"
+    );
 }
