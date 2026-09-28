@@ -747,11 +747,27 @@ impl State {
     }
 
     pub fn add_client(&mut self, stream: UnixStream) {
-        if let Err(error) = self
+        match self
             .display
             .insert_client(stream, Arc::new(ClientState::default()))
         {
-            tracing::warn!("client refused: {error}");
+            Ok(client) => {
+                if let (Some(x11), Ok(credentials)) =
+                    (&mut self.x11, client.get_credentials(&self.display))
+                {
+                    x11.connected(&client, credentials.pid);
+                    // It takes the clipboard's device a moment after it
+                    // connects, and nothing tells when.
+                    for msec in [100, 500, 2000] {
+                        let timer = Timer::from_duration(Duration::from_millis(msec));
+                        let _ = self.loop_handle.insert_source(timer, |_, (), state| {
+                            state.show_selection_to_x11();
+                            TimeoutAction::Drop
+                        });
+                    }
+                }
+            }
+            Err(error) => tracing::warn!("client refused: {error}"),
         }
     }
 

@@ -18,8 +18,11 @@ use std::{
     process::Command,
 };
 
-use smithay::reexports::calloop::{
-    Interest, LoopHandle, Mode, PostAction, RegistrationToken, channel, generic::Generic,
+use smithay::reexports::{
+    calloop::{
+        Interest, LoopHandle, Mode, PostAction, RegistrationToken, channel, generic::Generic,
+    },
+    wayland_server::Client,
 };
 use tracing::{info, warn};
 
@@ -37,6 +40,9 @@ pub struct X11Display {
     socket: PathBuf,
     watching: [Option<RegistrationToken>; 2],
     ended: Option<channel::Sender<()>>,
+    satellite_pid: Option<u32>,
+    /// The satellite's connection, once it has made it.
+    pub satellite: Option<Client>,
 }
 
 impl X11Display {
@@ -70,6 +76,8 @@ impl X11Display {
                 socket,
                 watching: [None, None],
                 ended: None,
+                satellite_pid: None,
+                satellite: None,
             }),
             Err(error) => {
                 let _ = fs::remove_file(&socket);
@@ -90,6 +98,8 @@ impl X11Display {
         let inserted = handle.insert_source(endings, |_, (), state: &mut State| {
             let handle = state.loop_handle.clone();
             if let Some(x11) = &mut state.x11 {
+                x11.satellite_pid = None;
+                x11.satellite = None;
                 x11.wait_for_clients(&handle);
             }
         });
@@ -128,7 +138,7 @@ impl X11Display {
         }
     }
 
-    fn start_satellite(&self, environment: &[(std::ffi::OsString, std::ffi::OsString)]) {
+    fn start_satellite(&mut self, environment: &[(std::ffi::OsString, std::ffi::OsString)]) {
         let fds = self.listeners.each_ref().map(AsRawFd::as_raw_fd);
         let mut command = Command::new(SATELLITE);
         command.arg(self.name());
@@ -151,6 +161,7 @@ impl X11Display {
         match command.spawn() {
             Ok(mut child) => {
                 info!("started {SATELLITE} for X11 apps on {}", self.name());
+                self.satellite_pid = Some(child.id());
                 std::thread::spawn(move || {
                     match child.wait() {
                         Ok(status) if !status.success() => warn!("{SATELLITE} ended: {status}"),
@@ -163,6 +174,19 @@ impl X11Display {
                 });
             }
             Err(error) => warn!("cannot start {SATELLITE}: {error}"),
+        }
+    }
+}
+
+impl X11Display {
+    /// Keeps `client` as the satellite's connection when it is the
+    /// satellite's, as `pid` tells.
+    pub fn connected(&mut self, client: &Client, pid: i32) {
+        if self
+            .satellite_pid
+            .is_some_and(|satellite| i32::try_from(satellite) == Ok(pid))
+        {
+            self.satellite = Some(client.clone());
         }
     }
 }
