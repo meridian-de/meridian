@@ -3,7 +3,12 @@
 //! `nss_wrapper` giving ada a home of the test's own and `uid_wrapper`
 //! letting the worker be root.
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    sync::{Mutex, MutexGuard},
+};
 
 use meridian_dm::{
     greeter::{Conversation, Login},
@@ -22,8 +27,11 @@ const WRAPPERS: [&str; 3] = [
 ];
 const PAM_MATRIX: &str = "/usr/lib64/pam_wrapper/pam_matrix.so";
 
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 struct Setup {
     directory: TempDir,
+    _turn: MutexGuard<'static, ()>,
 }
 
 impl Setup {
@@ -36,6 +44,9 @@ impl Setup {
             eprintln!("pam_wrapper, nss_wrapper or uid_wrapper is not installed; skipped");
             return None;
         }
+        let turn = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let home = root.join("home");
@@ -79,7 +90,10 @@ impl Setup {
         )
         .unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        Some(Self { directory })
+        Some(Self {
+            directory,
+            _turn: turn,
+        })
     }
 
     fn login(&self) -> WorkerLogin {
