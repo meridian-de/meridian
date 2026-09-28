@@ -10,6 +10,8 @@ uniform float contrast;
 
 //_COVERAGE_
 
+//_DITHER_
+
 const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 // How much more colourful what shows through glass with a contrast is made.
 const float SATURATION = 1.6;
@@ -64,5 +66,5 @@ void main() {
         color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
 #endif
 
-    gl_FragColor = color;
+    gl_FragColor = dithered(color);
 }

@@ -25,6 +25,7 @@ use crate::{
 };
 
 const SAMPLED: &str = include_str!("shaders/sampled.glsl");
+const DITHER: &str = include_str!("shaders/dither.glsl");
 
 #[derive(Debug)]
 pub struct WallpaperShaders {
@@ -41,7 +42,7 @@ impl WallpaperShaders {
         let sampled = |source: &str| source.replace("//_SAMPLED_", SAMPLED);
         Ok(Self {
             colors: renderer.compile_custom_pixel_shader(
-                include_str!("shaders/wallpaper_colors.frag"),
+                include_str!("shaders/wallpaper_colors.frag").replace("//_DITHER_", DITHER),
                 &[
                     UniformName::new("primary", UniformType::_4f),
                     UniformName::new("secondary", UniformType::_4f),

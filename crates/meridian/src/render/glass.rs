@@ -33,6 +33,7 @@ use crate::glass::{Contrast, Glass, glass_of};
 
 const SAMPLED: &str = include_str!("shaders/sampled.glsl");
 const COVERAGE: &str = include_str!("shaders/coverage.glsl");
+const DITHER: &str = include_str!("shaders/dither.glsl");
 /// What is behind is drawn this much further out than the blur reaches, so
 /// that glass growing a little, as a dock does while its icons grow, keeps
 /// what it has.
@@ -54,6 +55,7 @@ impl GlassShaders {
             source
                 .replace("//_SAMPLED_", SAMPLED)
                 .replace("//_COVERAGE_", COVERAGE)
+                .replace("//_DITHER_", DITHER)
         };
         let texel = [UniformName::new("texel", UniformType::_2f)];
         Ok(Self {

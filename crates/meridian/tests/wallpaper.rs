@@ -278,3 +278,31 @@ fn a_wallpaper_of_its_own_stays_over_the_settings() {
     desk.session.settle();
     desk.screen_shows(&[((0, 0), neutral), ((width / 2, height / 2), neutral)]);
 }
+
+#[test]
+fn a_gradient_of_one_color_between_two_steps_is_dithered_across_both() {
+    let desk = Desk::new();
+    let between = 100.5 / 255.0;
+    desk.set(|wallpaper| {
+        wallpaper.primary = [between, between, between, 1.0];
+        wallpaper.secondary = wallpaper.primary;
+        wallpaper.shading = Shading::Vertical;
+    });
+    desk.screen_shows(&[((0, 0), [100, 100, 100])]);
+    let mut seen = std::collections::BTreeSet::new();
+    wait_until(
+        || {
+            let shot = desk.session.shot(Shot::Screen);
+            seen = (0..desk.height)
+                .flat_map(|y| (0..desk.width).map(move |x| (x, y)))
+                .map(|(x, y)| shot.pixel(x, y)[0])
+                .collect();
+            seen.contains(&100) && seen.contains(&101)
+        },
+        "both steps around the colour",
+    );
+    assert!(
+        seen.iter().all(|value| (100..=101).contains(value)),
+        "{seen:?}"
+    );
+}
