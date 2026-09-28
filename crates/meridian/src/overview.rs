@@ -9,6 +9,7 @@ use std::{
     time::Instant,
 };
 
+use glib::prelude::*;
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -389,6 +390,8 @@ impl State {
         self.lay_out_overview();
         self.select(self.focused());
         self.repoint(InputTime::now());
+        self.shell_actions
+            .activate_with("overview", Some(true.to_variant()));
     }
 
     /// Closes it, giving the keyboard to the window chosen, if any; the
@@ -427,6 +430,8 @@ impl State {
             self.focus(Some(chosen));
         }
         self.repoint(InputTime::now());
+        self.shell_actions
+            .activate_with("overview", Some(false.to_variant()));
     }
 
     pub(crate) fn overview_forget(&mut self, id: WindowId) {

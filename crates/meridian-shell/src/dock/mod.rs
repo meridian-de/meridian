@@ -141,6 +141,7 @@ pub struct Dock {
     pointer_inside: Cell<bool>,
     drag_inside: Cell<bool>,
     menu_open: Cell<bool>,
+    in_overview: Cell<bool>,
     hide_timeout: RefCell<Option<glib::SourceId>>,
     sunk: Cell<f64>,
     slide: RefCell<Option<adw::TimedAnimation>>,
@@ -201,6 +202,19 @@ impl Dock {
             }
         });
         application.add_action(&show_apps);
+        let overview = gio::SimpleAction::new("overview", Some(glib::VariantTy::BOOLEAN));
+        let weak = Rc::downgrade(&dock);
+        overview.connect_activate(move |_, open| {
+            if let (Some(dock), Some(open)) = (weak.upgrade(), open.and_then(bool::from_variant)) {
+                dock.in_overview.set(open);
+                if open {
+                    dock.reveal(true);
+                } else if dock.visibility.get() != Visibility::Always {
+                    dock.keep_clear();
+                }
+            }
+        });
+        application.add_action(&overview);
         dock
     }
 
@@ -280,6 +294,7 @@ impl Dock {
             pointer_inside: Cell::new(false),
             drag_inside: Cell::new(false),
             menu_open: Cell::new(false),
+            in_overview: Cell::new(false),
             hide_timeout: RefCell::default(),
             sunk: Cell::new(0.0),
             slide: RefCell::default(),
@@ -1559,6 +1574,7 @@ impl Dock {
                 let held = dock.pointer_inside.get()
                     || dock.drag_inside.get()
                     || dock.menu_open.get()
+                    || dock.in_overview.get()
                     || dock.dragging();
                 if hide && !held {
                     dock.reveal(false);

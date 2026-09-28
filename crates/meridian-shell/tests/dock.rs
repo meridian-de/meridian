@@ -659,6 +659,30 @@ fn a_hidden_dock_gives_its_room_back_and_comes_out_at_the_edge() {
 }
 
 #[test]
+fn a_hidden_dock_comes_out_for_the_overview() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, window) = dock.open(ALPHA);
+    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    dock.move_pointer(dock.width / 2, dock.height / 2);
+    let hidden = || dock.icon_of(window.id).y >= dock.height;
+    wait_until("the dock to hide", hidden);
+
+    compositor.tap("Super_L");
+    wait_until("the overview to open", || compositor.overview_shown());
+    wait_until("the dock to come out", || {
+        let icon = dock.icon_of(window.id);
+        icon.y + icon.height <= dock.height
+    });
+    pause(1000);
+    assert!(!hidden(), "the dock hid again in the overview");
+
+    compositor.tap("Super_L");
+    wait_until("the overview to close", || !compositor.overview_shown());
+    wait_until("the dock to hide again", hidden);
+}
+
+#[test]
 fn a_dodging_dock_hides_only_while_a_window_covers_it() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
