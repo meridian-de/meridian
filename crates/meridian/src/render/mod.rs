@@ -395,7 +395,7 @@ fn square_corners(surface: &WlSurface, geometry: Rectangle<i32, Logical>) -> Rad
             .clone()
     });
     let Some(opaque) = opaque else {
-        return Radii::default();
+        return Radii::all(f64::from(CORNER_RADIUS));
     };
     let covers = |x: i32, y: i32| {
         opaque.rects.iter().fold(false, |covered, &(kind, rect)| {
@@ -1004,11 +1004,12 @@ impl Painter<'_> {
         let shape = place.physical_rect(framing.content);
         // A client drawing around its window, its shadow, rounds its own
         // corners: cutting them would cut its shadow there. Only those it
-        // leaves square are cut. Around a frame of Meridian's, that is not
-        // shown anyway.
+        // leaves square are cut, its shadow bent round them. Around a frame
+        // of Meridian's, that is not shown anyway.
+        let shadowed = !window.decorated && framing.surface_offset != Point::default();
         let radii = if window.decorated && framing.titlebar > 0.0 {
             Radii::bottom(framing.radius())
-        } else if !window.decorated && framing.surface_offset != Point::default() {
+        } else if shadowed {
             let geometry = Rectangle::new(
                 Point::default() - framing.surface_offset,
                 framing.real_content.size,
@@ -1028,13 +1029,23 @@ impl Painter<'_> {
         let shaders = &self.assets.shaders;
         let in_place = moved == Point::default() && stretch == Scale::from(1.0);
         let conversions = conversions(window.wl_surface());
+        let own = Id::from_wayland_resource(window.wl_surface());
         let surfaces = surfaces.into_iter().map(|element| {
             let conversion = conversions
                 .iter()
                 .find(|(id, _)| id == element.id())
                 .map(|&(_, conversion)| conversion);
+            let window_shadow = shadowed && *element.id() == own;
             posed(
-                RoundedSurface::new(element, shaders, shape, radii, in_place, conversion),
+                RoundedSurface::new(
+                    element,
+                    shaders,
+                    shape,
+                    radii,
+                    in_place,
+                    window_shadow,
+                    conversion,
+                ),
                 real_origin,
                 stretch,
                 moved,

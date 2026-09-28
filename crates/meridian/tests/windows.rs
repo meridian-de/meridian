@@ -2,7 +2,7 @@ mod support;
 
 use meridian::control::{Request, Switch};
 
-use support::{BACKGROUND, BLUE, Decorations, RED, Session, Solid, assert_color, frame};
+use support::{BACKGROUND, BLUE, Decorations, RED, Session, Solid, assert_color, close_to, frame};
 
 #[test]
 fn a_new_window_is_focused_and_drawn() {
@@ -189,10 +189,38 @@ fn a_client_leaving_its_corners_square_under_its_shadow_has_them_rounded() {
     let image = session.screenshot();
     let (x, y) = (window.x, window.y);
     for corner in [(x, y), (x + 299, y), (x, y + 199), (x + 299, y + 199)] {
-        assert_color(&image, corner, BACKGROUND);
+        assert_color(&image, corner, [0x20, 0x20, 0x20]);
+    }
+    for beyond in [(x - 20, y - 20), (x + 319, y + 219)] {
+        assert_color(&image, beyond, BACKGROUND);
     }
     assert_color(&image, (x + 150, y), RED);
     assert_color(&image, (x - 2, y + 100), [0x20, 0x20, 0x20]);
+    assert_color(&image, (x - 20, y + 100), [0x20, 0x20, 0x20]);
+}
+
+#[test]
+fn a_client_shadowing_itself_without_an_opaque_region_is_rounded() {
+    const SHADOW: u32 = 0x20_20_20;
+    let session = Session::start();
+    let (_client, window) = session.open_window(
+        Solid::new("unmarked", 0xFF0000)
+            .decorations(Decorations::Client)
+            .size(300, 200)
+            .margin(24)
+            .shadow(SHADOW)
+            .tint(0xFEFF_0000),
+    );
+    let image = session.screenshot();
+    let (x, y) = (window.x, window.y);
+    for corner in [(x, y), (x + 299, y), (x, y + 199), (x + 299, y + 199)] {
+        let color = image.pixel(corner.0, corner.1);
+        assert!(
+            close_to(color, [0x20, 0x20, 0x20]),
+            "{color:02x?} at {corner:?}"
+        );
+    }
+    assert!(close_to(image.pixel(x + 150, y + 100), RED));
 }
 
 #[test]

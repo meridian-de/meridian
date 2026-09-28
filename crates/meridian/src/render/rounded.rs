@@ -46,8 +46,10 @@ impl Shaders {
         ];
         let rounded = [
             UniformName::new("to_shape", UniformType::Matrix3x3),
+            UniformName::new("from_shape", UniformType::Matrix3x3),
             shape[0].clone(),
             shape[1].clone(),
+            UniformName::new("shadowed", UniformType::_1f),
         ];
         let source = with_coverage(include_str!("shaders/rounded_texture.frag"));
         let texture = renderer.compile_custom_texture_shader(&source, &rounded)?;
@@ -173,6 +175,7 @@ pub struct RoundedSurface {
     shape: Rectangle<f64, Physical>,
     radii: Radii,
     in_place: bool,
+    shadowed: bool,
 }
 
 impl RoundedSurface {
@@ -182,6 +185,7 @@ impl RoundedSurface {
         shape: Rectangle<f64, Physical>,
         radii: Radii,
         in_place: bool,
+        shadowed: bool,
         conversion: Option<Conversion>,
     ) -> Self {
         let program = if conversion.is_some() {
@@ -196,6 +200,7 @@ impl RoundedSurface {
             shape,
             radii,
             in_place,
+            shadowed,
         }
     }
 
@@ -292,10 +297,18 @@ impl RenderElement<GlesRenderer> for RoundedSurface {
                 },
             ),
             Uniform::new(
+                "from_shape",
+                UniformValue::Matrix3x3 {
+                    matrices: vec![to_shape.inverse().to_cols_array()],
+                    transpose: false,
+                },
+            ),
+            Uniform::new(
                 "shape_size",
                 (self.shape.size.w as f32, self.shape.size.h as f32),
             ),
             Uniform::new("radii", self.radii.uniform()),
+            Uniform::new("shadowed", if self.shadowed { 1.0_f32 } else { 0.0 }),
         ];
         if let Some(conversion) = &self.conversion {
             let [low, high, reference] = conversion.source;
