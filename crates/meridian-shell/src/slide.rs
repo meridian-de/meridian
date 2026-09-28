@@ -73,6 +73,12 @@ impl Slide {
 
     /// Draws the child `x` right and `y` down from where it is laid out.
     pub fn set_offset(&self, x: f64, y: f64) {
+        // Asked for less motion, the child only fades where it is.
+        let (x, y) = if crate::motion::reduced() {
+            (0.0, 0.0)
+        } else {
+            (x, y)
+        };
         let (was_x, was_y) = self.imp().offset.replace((x, y));
         if (was_x - x).abs() > f64::EPSILON || (was_y - y).abs() > f64::EPSILON {
             self.queue_allocate();

@@ -104,3 +104,18 @@ editablelabel.app-grid-folder-title:hover {
     padding: 0;
     background: none;
 }
+@media (prefers-reduced-motion: reduce) {
+    .app-grid-content,
+    .app-grid-content.shown,
+    .app-grid-content.shown.behind {
+        transform: none;
+        transition: opacity 200ms ease-out;
+    }
+    button.app-grid-tile {
+        transition: background-color 150ms ease;
+    }
+    button.app-grid-tile.drop-target,
+    button.app-grid-tile:active {
+        transform: none;
+    }
+}

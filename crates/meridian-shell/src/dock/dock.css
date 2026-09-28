@@ -112,3 +112,8 @@ separator.dock-separator {
     margin: 10px 5px;
     background-color: alpha(white, 0.2);
 }
+@media (prefers-reduced-motion: reduce) {
+    .dock-dot {
+        transition: opacity 200ms ease;
+    }
+}

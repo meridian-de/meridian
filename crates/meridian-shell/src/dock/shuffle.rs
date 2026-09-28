@@ -155,7 +155,7 @@ impl Dock {
             widget,
             shown.get(),
             if up { 1.0 } else { 0.0 },
-            motion::at_speed(GROW_MSEC),
+            motion::travel(GROW_MSEC),
             adw::CallbackAnimationTarget::new(move |along| {
                 value.set(along);
                 if let Some(dock) = weak.upgrade() {
@@ -277,7 +277,7 @@ impl Dock {
         }
         let along = Rc::new(Cell::new(0.0));
         let animation = self.animate(widget, &along, true);
-        animation.set_duration(motion::at_speed(LAND_MSEC));
+        animation.set_duration(motion::travel(LAND_MSEC));
         let weak = Rc::downgrade(self);
         animation.connect_done(move |_| {
             if let Some(dock) = weak.upgrade() {

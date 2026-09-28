@@ -205,3 +205,11 @@ button.tray-item:active {
 .panel-privacy image {
     -gtk-icon-size: 14px;
 }
+@media (prefers-reduced-motion: reduce) {
+    .workspaces > button.workspace {
+        transition: none;
+    }
+    .workspace-dot {
+        transition: background-color 250ms ease;
+    }
+}

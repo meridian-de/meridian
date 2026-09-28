@@ -40,6 +40,20 @@ pub fn at_speed(msec: u32) -> u32 {
     scaled(msec, speed())
 }
 
+/// Whether the user asked for less motion: what the interface asks of GTK,
+/// which the portal fills in.
+pub fn reduced() -> bool {
+    gtk::Settings::default().is_some_and(|settings| {
+        settings.gtk_interface_reduced_motion() == gtk::ReducedMotion::Reduce
+    })
+}
+
+/// How long something that moves or grows takes: it jumps under reduced
+/// motion.
+pub fn travel(msec: u32) -> u32 {
+    if reduced() { 0 } else { at_speed(msec) }
+}
+
 fn scaled(msec: u32, speed: f64) -> u32 {
     (f64::from(msec) / speed.max(0.01)).round() as u32
 }
@@ -52,6 +66,7 @@ pub fn add_timed_style(css: &'static str) {
     };
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&timed(css, speed()));
+    follow_reduced_motion(&provider);
     gtk::style_context_add_provider_for_display(
         &display,
         &provider,
@@ -61,6 +76,21 @@ pub fn add_timed_style(css: &'static str) {
         settings.connect_changed(Some("animation-speed"), move |_, _| {
             provider.load_from_string(&timed(css, speed()));
         });
+    }
+}
+
+fn follow_reduced_motion(provider: &gtk::CssProvider) {
+    let set = |provider: &gtk::CssProvider| {
+        provider.set_prefers_reduced_motion(if reduced() {
+            gtk::ReducedMotion::Reduce
+        } else {
+            gtk::ReducedMotion::NoPreference
+        });
+    };
+    set(provider);
+    if let Some(settings) = gtk::Settings::default() {
+        let provider = provider.clone();
+        settings.connect_gtk_interface_reduced_motion_notify(move |_| set(&provider));
     }
 }
 
@@ -225,7 +255,8 @@ fn pose(plate: &gtk::Widget, content: &gtk::Widget, moved: &dyn Fn(f64), shown: 
     let plate_in = ease(shown / PLATE_IN);
     plate.set_opacity(plate_in);
     content.set_opacity(ease((shown - CONTENT_FROM) / (1.0 - CONTENT_FROM)));
-    moved(plate_in);
+    // Fading only, the card stays where it comes to rest.
+    moved(if reduced() { 1.0 } else { plate_in });
 }
 
 #[cfg(test)]
@@ -315,6 +346,116 @@ mod tests {
                 .set_gtk_enable_animations(false);
             unfold.to(false, 600, counted());
             assert_eq!(done.get(), 2, "no animations");
+        });
+    }
+
+    fn ask_for_less_motion(reduced: bool) {
+        gtk::Settings::default()
+            .expect("settings")
+            .set_gtk_interface_reduced_motion(if reduced {
+                gtk::ReducedMotion::Reduce
+            } else {
+                gtk::ReducedMotion::NoPreference
+            });
+    }
+
+    fn least_shown_unfolding() -> f64 {
+        let (plate, content) = (
+            gtk::Box::new(gtk::Orientation::Vertical, 0),
+            gtk::Box::new(gtk::Orientation::Vertical, 0),
+        );
+        plate.append(&content);
+        let least = Rc::new(Cell::new(1.0_f64));
+        let seen = Rc::clone(&least);
+        let unfold = Unfold::moving(&plate, &content, move |shown| {
+            seen.set(seen.get().min(shown));
+        });
+        let _window = show(&plate);
+        unfold.set(false);
+        unfold.to(true, 30_000, || ());
+        spin_until("the card fading in", || plate.opacity() > 0.0);
+        assert!(plate.opacity() < 1.0, "the card fades in");
+        least.get()
+    }
+
+    #[test]
+    fn a_card_unfolding_moves_unless_less_motion_is_asked_for() {
+        in_session(|| {
+            assert!(least_shown_unfolding() < 0.5, "it moves in");
+            ask_for_less_motion(true);
+            assert!(
+                (least_shown_unfolding() - 1.0).abs() < 1e-9,
+                "it stays in place"
+            );
+        });
+    }
+
+    #[test]
+    fn styles_take_the_ask_for_less_motion_as_it_changes() {
+        in_session(|| {
+            add_timed_style(
+                ".probe { min-width: 11px; }
+                 @media (prefers-reduced-motion: reduce) { .probe { min-width: 77px; } }",
+            );
+            let probe = gtk::Box::builder().css_classes(["probe"]).build();
+            let _window = show(&probe);
+            let width = || probe.measure(gtk::Orientation::Horizontal, -1).0;
+            assert_eq!(width(), 11);
+            ask_for_less_motion(true);
+            spin_until("the wider style", || width() == 77);
+            ask_for_less_motion(false);
+            spin_until("the narrower style", || width() == 11);
+        });
+    }
+
+    #[test]
+    fn what_travels_jumps_when_less_motion_is_asked_for() {
+        in_session(|| {
+            assert!(travel(250) > 0);
+            ask_for_less_motion(true);
+            assert_eq!(travel(250), 0);
+        });
+    }
+
+    #[test]
+    fn a_slide_keeps_its_child_in_place_when_less_motion_is_asked_for() {
+        in_session(|| {
+            let child = gtk::Label::new(Some("moved"));
+            let slide = crate::slide::Slide::new(&child);
+            let _window = show(&slide);
+            let left = || {
+                child
+                    .compute_bounds(&slide)
+                    .map_or(f32::NAN, |bounds| bounds.x())
+            };
+            slide.set_offset(30.0, 0.0);
+            spin_until("the child moved", || (left() - 30.0).abs() < 0.5);
+            ask_for_less_motion(true);
+            slide.set_offset(30.0, 0.0);
+            spin_until("the child in place", || left().abs() < 0.5);
+        });
+    }
+
+    #[test]
+    fn an_animation_of_no_length_ends_at_its_end() {
+        in_session(|| {
+            let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let _window = show(&widget);
+            let value = Rc::new(Cell::new(0.0));
+            let done = Rc::new(Cell::new(false));
+            let seen = Rc::clone(&value);
+            let animation = adw::TimedAnimation::new(
+                &widget,
+                0.0,
+                1.0,
+                0,
+                adw::CallbackAnimationTarget::new(move |along| seen.set(along)),
+            );
+            let finished = Rc::clone(&done);
+            animation.connect_done(move |_| finished.set(true));
+            animation.play();
+            spin_until("the animation done", || done.get());
+            assert!((value.get() - 1.0).abs() < 1e-9);
         });
     }
 }

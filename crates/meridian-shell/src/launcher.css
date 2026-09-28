@@ -103,3 +103,9 @@ button.launcher-session {
 button.launcher-session:hover {
     background-color: alpha(currentColor, 0.08);
 }
+@media (prefers-reduced-motion: reduce) {
+    .launcher-card {
+        transform: none;
+        transition: none;
+    }
+}

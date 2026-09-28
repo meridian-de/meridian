@@ -1070,6 +1070,7 @@ impl Dock {
         let (value, faded) = (Rc::clone(&shown), widget.clone());
         let (wait, grow) = (motion::at_speed(wait), motion::at_speed(GROW_MSEC));
         let length = wait + grow;
+        let calm = motion::reduced();
         let animation = adw::TimedAnimation::new(
             widget,
             0.0,
@@ -1085,7 +1086,14 @@ impl Dock {
                 } else {
                     (time / f64::from(wait)).min(1.0)
                 };
-                value.set(along);
+                // Asked for less motion, the room is there, or gone, at once,
+                // and only the icon fades.
+                let room = match (calm, coming, time >= f64::from(wait)) {
+                    (false, _, _) => along,
+                    (true, true, _) | (true, false, true) => to,
+                    (true, false, false) => from,
+                };
+                value.set(room);
                 faded.set_opacity(along * (1.0 - emptied));
                 if let Some(dock) = weak.upgrade() {
                     dock.row.queue_allocate();
@@ -1608,7 +1616,7 @@ impl Dock {
             &self.window,
             self.sunk.get(),
             target,
-            motion::at_speed(if shown { SHOW_MSEC } else { HIDE_MSEC }),
+            motion::travel(if shown { SHOW_MSEC } else { HIDE_MSEC }),
             adw::CallbackAnimationTarget::new(move |sunk| {
                 if let Some(dock) = weak.upgrade() {
                     dock.sunk.set(sunk);

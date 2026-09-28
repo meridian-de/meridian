@@ -11,6 +11,12 @@ const IN_SESSION: &str = "MERIDIAN_SHELL_PROBE";
 /// Runs `body` on a main thread with a display and animations, or, outside
 /// the session, runs the calling test there and fails with what it said.
 pub fn in_session(body: impl FnOnce()) {
+    in_session_with(&[], body);
+}
+
+/// As [`in_session`], the session's settings set as `settings` say: a
+/// path, key and value each.
+pub fn in_session_with(settings: &[(&str, &str, &str)], body: impl FnOnce()) {
     if std::env::var_os(IN_SESSION).is_some() {
         gtk::init().expect("a display");
         adw::init().expect("libadwaita");
@@ -21,7 +27,12 @@ pub fn in_session(body: impl FnOnce()) {
         return;
     }
     let test = std::thread::current().name().unwrap_or_default().to_owned();
-    let session = Session::start();
+    let session = settings
+        .iter()
+        .fold(Session::builder(), |builder, (path, key, value)| {
+            builder.setting(path, key, value)
+        })
+        .start();
     let mut command: Command = session.command(std::env::current_exe().expect("the test binary"));
     command
         .args(["--exact", &test, "--nocapture", "--test-threads=1"])
