@@ -118,6 +118,8 @@ pub struct State {
     pub signal: LoopSignal,
     pub loop_handle: LoopHandle<'static, State>,
     pub started: Instant,
+    last_frame: Instant,
+    early_frame: bool,
     pub backend: Backend,
     pub shell: Shell,
     pub seat: Seat<State>,
@@ -499,6 +501,8 @@ impl State {
             signal: event_loop.get_signal(),
             loop_handle: handle.clone(),
             started: Instant::now(),
+            last_frame: Instant::now(),
+            early_frame: false,
             shell: Shell {
                 places: Places::load(config.places.clone()),
                 screen_time: ScreenTime::load(config.screen_time.clone()),
@@ -704,6 +708,7 @@ impl State {
 
     pub(crate) fn frame(&mut self) {
         let now = Instant::now();
+        self.last_frame = now;
         let scale = self
             .shell
             .outputs
@@ -748,6 +753,26 @@ impl State {
         self.publish_workspaces();
         self.eis_windows_changed();
         self.resolve_waits();
+    }
+
+    pub(crate) fn frame_early(&mut self) {
+        if self.early_frame || !matches!(self.backend, Backend::Tty(_)) {
+            return;
+        }
+        self.early_frame = true;
+        self.loop_handle.insert_idle(|state| {
+            state.early_frame = false;
+            let period = state
+                .shell
+                .outputs
+                .iter()
+                .filter_map(refresh_period)
+                .min()
+                .unwrap_or(FRAME);
+            if !state.backend.awaits_frame() && state.last_frame.elapsed() >= period / 2 {
+                state.frame();
+            }
+        });
     }
 
     fn tell_drawn(&self, live: bool) {
