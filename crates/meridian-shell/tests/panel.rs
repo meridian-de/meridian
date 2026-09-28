@@ -55,7 +55,7 @@ const MENU_XML: &str = r#"<node><interface name="com.canonical.dbusmenu">
 struct Panel {
     session: Session,
     logind: Service,
-    _shell: Client,
+    shell: Client,
 }
 
 impl Panel {
@@ -105,7 +105,7 @@ impl Panel {
         let panel = Self {
             session,
             logind,
-            _shell: shell,
+            shell,
         };
         wait_until("the panel to take room", || panel.usable_top() > 0);
         let bus = panel.session.session_bus();
@@ -249,26 +249,25 @@ fn tray_app(panel: &Panel, labels: &[&str]) -> Service {
 }
 
 fn tray_app_calling_it(panel: &Panel, name: &str, id: &str, labels: &[&str]) -> Service {
+    let entries: Vec<_> = (1..)
+        .zip(labels)
+        .map(|(id, label)| menu_entry(id, Some(label), &[]))
+        .collect();
+    tray_app_with_menu(panel, name, id, &entries)
+}
+
+fn menu_entry(id: i32, label: Option<&str>, children: &[glib::Variant]) -> glib::Variant {
+    let properties = glib::VariantDict::new(None);
+    match label {
+        Some(label) => properties.insert("label", label),
+        None => properties.insert("children-display", "submenu"),
+    }
+    glib::Variant::tuple_from_iter([id.to_variant(), properties.end(), children.to_variant()])
+}
+
+fn tray_app_with_menu(panel: &Panel, name: &str, id: &str, entries: &[glib::Variant]) -> Service {
     let pixels: Vec<u8> = [0xFF, 0xFF, 0, 0].repeat(16 * 16);
-    let entry = |id: i32, label: Option<&str>, children: Vec<glib::Variant>| {
-        let properties = glib::VariantDict::new(None);
-        match label {
-            Some(label) => properties.insert("label", label),
-            None => properties.insert("children-display", "submenu"),
-        }
-        glib::Variant::tuple_from_iter([id.to_variant(), properties.end(), children.to_variant()])
-    };
-    let layout = glib::Variant::tuple_from_iter([
-        1u32.to_variant(),
-        entry(
-            0,
-            None,
-            (1..)
-                .zip(labels)
-                .map(|(id, label)| entry(id, Some(label), Vec::new()))
-                .collect(),
-        ),
-    ]);
+    let layout = glib::Variant::tuple_from_iter([1u32.to_variant(), menu_entry(0, None, entries)]);
     let app = Service::builder(name)
         .object_with_properties(
             ITEM_PATH,
@@ -675,6 +674,51 @@ fn tray_icons_show_in_the_bar_with_their_menus_on_a_card() {
         })
     });
     wait_until("the menu to close", || panel.card_top(x).is_none());
+}
+
+#[test]
+fn a_tray_menu_opens_its_submenus() {
+    let panel = Panel::start();
+    let app = tray_app_with_menu(
+        &panel,
+        TRAY_APP,
+        TRAY_ID,
+        &[
+            menu_entry(1, Some("Open"), &[]),
+            menu_entry(2, Some("More"), &[menu_entry(3, Some("Deeper"), &[])]),
+        ],
+    );
+    let compositor = panel.session.compositor();
+    let bar = 0..panel.usable_top();
+    let mut icon = None;
+    wait_until("the icon in the bar", || {
+        icon = panel.red_icon(bar.clone());
+        icon.is_some()
+    });
+    let (x, y) = icon.expect("the icon");
+    compositor.right_click(x, y);
+    wait_until("the menu to open", || panel.card_top(x).is_some());
+    compositor.settle();
+    let lines = panel.card_lines(x);
+    compositor.click(panel.card_middle(lines[1]), lines[1]);
+    compositor.settle();
+    wait_until("the submenu", || panel.card_lines(x).len() == 2);
+    let lines = panel.card_lines(x);
+    compositor.click(panel.card_middle(lines[1]), lines[1]);
+    wait_until("the app to hear Deeper chosen", || {
+        app.calls_to("Event").iter().any(|call| {
+            call.parameters
+                .get::<(i32, String, glib::Variant, u32)>()
+                .is_some_and(|(id, event, _, _)| id == 3 && event == "clicked")
+        })
+    });
+    let complaints: Vec<String> = panel
+        .shell
+        .heard()
+        .into_iter()
+        .filter(|line| line.contains("CRITICAL"))
+        .collect();
+    assert!(complaints.is_empty(), "GTK complained: {complaints:?}");
 }
 
 #[test]
