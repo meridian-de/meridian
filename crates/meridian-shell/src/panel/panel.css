@@ -48,6 +48,9 @@ window.panel.floating .panel-island.glass {
     box-shadow: none;
     transition: background-color 150ms ease;
 }
+.panel-keyboard-layout label {
+    font-size: 80%;
+}
 .panel-bar menubutton > button:hover,
 .panel-bar .workspaces:hover {
     background-color: alpha(currentColor, 0.17);
