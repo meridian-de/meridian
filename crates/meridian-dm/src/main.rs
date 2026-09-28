@@ -72,6 +72,11 @@ fn manage() -> Result<(), String> {
         std::os::unix::fs::chown(&socket, Some(greeter.uid), Some(greeter.gid))
             .and_then(|()| fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)))
             .map_err(|error| format!("cannot hand {} over: {error}", socket.display()))?;
+        // In front before the login screen's session opens, which is then
+        // the active one, and gets the displays at once.
+        if let Err(error) = vt::activate(VT) {
+            eprintln!("mdm: cannot show the login screen: {error}");
+        }
         let began = Instant::now();
         let mut login_screen = start_login_screen(&program, &command, &socket)?;
         let Some(stream) = reached(&listener, &mut login_screen)
@@ -84,9 +89,6 @@ fn manage() -> Result<(), String> {
             thread::sleep(Duration::from_secs(2));
             continue;
         };
-        if let Err(error) = vt::activate(VT) {
-            eprintln!("mdm: cannot show the login screen: {error}");
-        }
         let started = greeter::serve(&stream, &offer(), || {
             WorkerLogin::new(
                 &program,
