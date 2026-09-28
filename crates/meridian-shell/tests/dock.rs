@@ -5,6 +5,7 @@
 
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::Command,
     thread,
@@ -1005,6 +1006,58 @@ fn a_click_on_a_folder_shows_the_newest_first_and_opens_it() {
     let (left, top) = seen[seen.len() - 1].expect("the grid's card");
     dock.click((left + 12 + 41, top + 69));
     dock.wait_launched("viewer");
+}
+
+#[test]
+fn a_file_dropped_on_an_app_opens_with_it() {
+    let stack = Stack::start();
+    let dock = &stack.dock;
+    let opened = dock.session.directory().join("opened");
+    let script = dock.session.directory().join("bin/opener");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", opened.display()),
+    )
+    .expect("the opener");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("the opener runs");
+    fs::write(
+        dock.session
+            .directory()
+            .join("data/applications/org.example.Opener.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Opener\nExec={} %U\n\
+             Icon=application-x-executable\n",
+            script.display()
+        ),
+    )
+    .expect("the opener installed");
+    dock.gsettings(
+        "org.meridian.dock",
+        "favorite-apps",
+        "['org.example.Opener.desktop']",
+    );
+    pause(1000);
+    dock.settle();
+    let (left, _) = dock.plate_ends();
+    let opener_icon = (left + 30, dock.dock_centre().1);
+
+    let (x, y) = stack.icon();
+    dock.click((x, y));
+    dock.settle();
+    let image = dock.screenshot();
+    let top = (dock.usable().y..dock.height)
+        .find(|&row| close_to(image.pixel(x, row), CARD, 8))
+        .expect("the grid's card");
+    let mut card_left = x;
+    while close_to(image.pixel(card_left - 1, top + 36), CARD, 8) {
+        card_left -= 1;
+    }
+    dock.session
+        .compositor()
+        .drag((card_left + 12 + 41, top + 69), opener_icon);
+    wait_until("the file opened with the app", || {
+        fs::read_to_string(&opened).is_ok_and(|args| args.contains("notes.txt"))
+    });
 }
 
 #[test]

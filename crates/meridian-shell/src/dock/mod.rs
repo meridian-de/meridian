@@ -455,6 +455,26 @@ impl Dock {
             .collect()
     }
 
+    fn app_at(&self, x: f64) -> Option<Rc<Item>> {
+        self.lay_out(self.row.width())
+            .slots
+            .iter()
+            .filter(|slot| {
+                !slot.separator
+                    && (slot.x..slot.x + f64::from(slot.width) * slot.scale).contains(&x)
+            })
+            .find_map(|slot| self.item_of(&slot.widget))
+            .filter(|item| item.kind == Kind::App && item.app.borrow().is_some())
+    }
+
+    fn open_with(self: &Rc<Self>, item: &Rc<Item>, files: &[gio::File]) {
+        let Some(app) = item.app.borrow().clone() else {
+            return;
+        };
+        self.hop(item);
+        apps::open_with(&app, files, &WidgetExt::display(&self.window));
+    }
+
     fn item_of(&self, widget: &gtk::Widget) -> Option<Rc<Item>> {
         self.all_items()
             .into_iter()

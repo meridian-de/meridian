@@ -324,6 +324,12 @@ fn file_cell(file: &gio::File, info: &gio::FileInfo) -> gtk::Button {
             &gdk::FileList::from_array(std::slice::from_ref(&file)).to_value(),
         ))
     });
+    // Out of the way of where it goes, the dock itself too.
+    drag.connect_drag_begin(|drag, _| {
+        if let Some(cell) = drag.widget() {
+            close_popover(&cell);
+        }
+    });
     cell.add_controller(drag);
     cell
 }

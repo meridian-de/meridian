@@ -156,6 +156,17 @@ pub fn open_settings_page(page: &str, display: &gdk::Display) {
     }
 }
 
+/// Starts `app` on `files`.
+pub fn open_with(app: &gio_unix::DesktopAppInfo, files: &[gio::File], display: &gdk::Display) {
+    if let Err(error) = app.launch(files, Some(&display.app_launch_context())) {
+        glib::g_warning!(
+            crate::LOG_DOMAIN,
+            "could not open files with {}: {error}",
+            app.id().unwrap_or_default()
+        );
+    }
+}
+
 pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool, display: &gdk::Display) {
     let context = display.app_launch_context();
     if new_window && offers_new_window(app) {

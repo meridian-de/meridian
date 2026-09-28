@@ -32,6 +32,11 @@ button.dock-item:checked {
     background: none;
     box-shadow: none;
 }
+/* The app files dragged over it would open with. */
+button.dock-item.drop-target {
+    border-radius: 16px;
+    background-color: alpha(white, 0.2);
+}
 .dock-dot {
     border-radius: 99px;
     background-color: white;

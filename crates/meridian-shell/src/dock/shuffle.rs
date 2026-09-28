@@ -4,8 +4,12 @@
 use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
+use gtk::gdk;
 
-use super::{Arrival, Dock, GROW_MSEC, items::Kind};
+use super::{
+    Arrival, Dock, GROW_MSEC,
+    items::{Item, Kind},
+};
 use crate::motion;
 
 impl Dock {
@@ -14,19 +18,40 @@ impl Dock {
         let weak = Rc::downgrade(self);
         motion.connect_motion(move |motion, x, _| {
             if let Some(dock) = weak.upgrade() {
-                let app = motion
-                    .drop()
-                    .is_some_and(|drop| drop.formats().contains_type(String::static_type()));
+                let formats = motion.drop().map(|drop| drop.formats());
+                let has = |kind: glib::Type| {
+                    formats
+                        .as_ref()
+                        .is_some_and(|formats| formats.contains_type(kind))
+                };
+                // Files come with their names as text too, which is no app.
+                let files = has(gdk::FileList::static_type());
+                let app = has(String::static_type()) && !files;
                 dock.open_gap(if app { dock.gap_at(x) } else { None });
+                dock.mark_drop_target(files.then(|| dock.app_at(x)).flatten().as_deref());
             }
         });
         let weak = Rc::downgrade(self);
         motion.connect_leave(move |_| {
             if let Some(dock) = weak.upgrade() {
                 dock.open_gap(None);
+                dock.mark_drop_target(None);
             }
         });
         self.row.add_controller(motion);
+    }
+
+    pub(super) fn mark_drop_target(&self, target: Option<&Item>) {
+        for item in self.all_items() {
+            let marked = target.is_some_and(|target| target.key == item.key);
+            if marked != item.button.has_css_class("drop-target") {
+                if marked {
+                    item.button.add_css_class("drop-target");
+                } else {
+                    item.button.remove_css_class("drop-target");
+                }
+            }
+        }
     }
 
     fn gap_at(&self, x: f64) -> Option<gtk::Widget> {

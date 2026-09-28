@@ -15,7 +15,8 @@ impl Dock {
             glib::Type::INVALID,
             gdk::DragAction::MOVE | gdk::DragAction::COPY,
         );
-        drop.set_types(&[String::static_type(), gdk::FileList::static_type()]);
+        // Files come with their names as text too, which is no app.
+        drop.set_types(&[gdk::FileList::static_type(), String::static_type()]);
         let dock = Rc::downgrade(self);
         drop.connect_drop(move |_, value, x, _| {
             let Some(dock) = dock.upgrade() else {
@@ -30,6 +31,12 @@ impl Dock {
             // Folders dropped from a file manager join the applets, desktop
             // files the apps when they are installed ones.
             if let Ok(files) = value.get::<gdk::FileList>() {
+                dock.mark_drop_target(None);
+                // On an app's icon, the app opens them.
+                if let Some(item) = dock.app_at(x) {
+                    dock.open_with(&item, &files.files());
+                    return true;
+                }
                 for file in files.files() {
                     if file.query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
                         == gio::FileType::Directory
