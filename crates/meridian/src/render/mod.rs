@@ -13,7 +13,7 @@ use std::{sync::Arc, time::Instant};
 use anyhow::Context;
 use smithay::{
     backend::renderer::{
-        Renderer,
+        Renderer, Texture,
         element::{
             AsRenderElements, Element, Id, Kind,
             memory::MemoryRenderBufferRenderElement,
@@ -381,6 +381,10 @@ impl Framing {
     }
 }
 
+fn whole(texture: &GlesTexture) -> Rectangle<f64, Logical> {
+    Rectangle::from_size(texture.size().to_logical(1, Transform::Normal).to_f64())
+}
+
 const MOST_CLIENT_RADIUS: i32 = 32;
 
 fn square_corners(surface: &WlSurface, geometry: Rectangle<i32, Logical>) -> Radii {
@@ -542,7 +546,7 @@ impl Painter<'_> {
                     1,
                     Transform::Normal,
                     None,
-                    None,
+                    Some(whole(texture)),
                     Some(thumbnail.frame.size.to_i32_round()),
                     None,
                     Kind::Unspecified,
@@ -626,7 +630,7 @@ impl Painter<'_> {
                 1,
                 Transform::Normal,
                 Some(alpha),
-                None,
+                Some(whole(&picture.texture)),
                 Some(output_area(output).size),
                 None,
                 Kind::Unspecified,
@@ -766,7 +770,7 @@ impl Painter<'_> {
                         1,
                         Transform::Normal,
                         Some(shown),
-                        None,
+                        Some(whole(texture)),
                         Some(thumbnail.frame.size.to_i32_round()),
                         None,
                         Kind::Unspecified,

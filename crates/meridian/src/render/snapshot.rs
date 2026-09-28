@@ -23,7 +23,7 @@ use smithay::{
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
-use super::{Assets, Painter, Place};
+use super::{Assets, Painter, Place, whole};
 use crate::{
     animation::Pose,
     settings::Look,
@@ -143,7 +143,7 @@ impl Snapshot {
             1,
             Transform::Normal,
             Some(pose.alpha),
-            None,
+            Some(whole(&self.texture)),
             Some(area.size.to_i32_round()),
             None,
             Kind::Unspecified,

@@ -157,6 +157,7 @@ pub fn element(
     };
     let (id, texture) = (id.clone(), texture.clone());
     let opaque = Rectangle::from_size(texture.size());
+    let whole = Some(super::whole(&texture));
     Ok(Some(TextureRenderElement::from_static_texture(
         id,
         renderer.context_id(),
@@ -165,7 +166,7 @@ pub fn element(
         1,
         Transform::Normal,
         None,
-        None,
+        whole,
         Some(area.size),
         Some(vec![opaque]),
         Kind::Unspecified,

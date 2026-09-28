@@ -127,6 +127,44 @@ fn they_play_at_the_speed_set() {
 }
 
 #[test]
+fn a_window_closing_shrinks_about_its_middle() {
+    let session = animated(0.25);
+    let _client = session.open(Solid::new("closed", 0xFF0000).size(320, 220));
+    let window = session.wait_window("closed");
+    session.settle();
+    session.request(Request::Close(window.id));
+    thread::sleep(Duration::from_millis(250));
+    let shot = session.screenshot();
+    let (width, height) = session.size;
+    let red: Vec<(i32, i32)> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let [r, g, _] = shot.pixel(x, y);
+            i32::from(r) - i32::from(g) > 30
+        })
+        .collect();
+    let left = red
+        .iter()
+        .map(|&(x, _)| x)
+        .min()
+        .expect("the window closing");
+    let right = red
+        .iter()
+        .map(|&(x, _)| x)
+        .max()
+        .expect("the window closing");
+    let bottom = red
+        .iter()
+        .map(|&(_, y)| y)
+        .max()
+        .expect("the window closing");
+    let (window_right, window_bottom) = (window.x + window.width - 1, window.y + window.height - 1);
+    assert!(left > window.x && right < window_right, "{left}..{right}");
+    assert!(bottom < window_bottom, "down to {bottom}");
+    assert!((left.midpoint(right) - window.x.midpoint(window_right)).abs() <= 1);
+}
+
+#[test]
 fn a_window_whose_client_quits_on_close_is_seen_closing() {
     let session = animated(0.25);
     let client = session.open(Solid::new("closed", 0xFF0000).size(320, 220));
