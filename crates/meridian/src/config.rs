@@ -16,6 +16,9 @@ pub struct Config {
     pub control_socket: Option<PathBuf>,
     /// A shell command run once the compositor is up.
     pub startup: Option<String>,
+    /// Quit once the startup command ends, as the login screen's compositor
+    /// does.
+    pub ends_with_startup: bool,
     /// The desktop settings to start with, and to keep unless they come from
     /// elsewhere.
     pub desktop: Desktop,
@@ -43,6 +46,7 @@ impl Default for Config {
             output_size: None,
             control_socket: None,
             startup: None,
+            ends_with_startup: false,
             desktop: Desktop::default(),
             settings: SettingsSource::Fixed,
             environment: Vec::new(),

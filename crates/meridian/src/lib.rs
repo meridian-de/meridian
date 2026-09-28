@@ -103,8 +103,10 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     state.session = config
         .desktop_session
         .then(|| DesktopSession::start(&mut state.environment));
-    if let Some(command) = &config.startup {
-        state.spawn(command);
+    match &config.startup {
+        Some(command) if config.ends_with_startup => state.spawn_to_end(command),
+        Some(command) => state.spawn(command),
+        None => {}
     }
     let ran = event_loop
         .run(None, &mut state, State::flush)

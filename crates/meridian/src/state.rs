@@ -705,18 +705,42 @@ impl State {
 
     /// Runs a shell command in the session, reaped once it ends.
     pub fn spawn(&self, command: &str) {
+        if let Some(mut child) = self.run_command(command) {
+            std::thread::spawn(move || child.wait());
+        }
+    }
+
+    /// Runs a shell command in the session, and quits once it ends, or at
+    /// once when it cannot run.
+    pub fn spawn_to_end(&self, command: &str) {
+        let Some(mut child) = self.run_command(command) else {
+            self.signal.stop();
+            return;
+        };
+        let (ended, heard) = smithay::reexports::calloop::channel::channel::<()>();
+        let inserted = self.loop_handle.insert_source(heard, |_, (), state| {
+            state.signal.stop();
+        });
+        if inserted.is_err() {
+            tracing::warn!("cannot follow {command}: quitting");
+            self.signal.stop();
+            return;
+        }
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            let _ = ended.send(());
+        });
+    }
+
+    fn run_command(&self, command: &str) -> Option<std::process::Child> {
         let environment = self.environment.iter().map(|(name, value)| (name, value));
-        match Command::new("/bin/sh")
+        Command::new("/bin/sh")
             .arg("-c")
             .arg(command)
             .envs(environment)
             .spawn()
-        {
-            Ok(mut child) => {
-                std::thread::spawn(move || child.wait());
-            }
-            Err(error) => tracing::warn!("could not run {command}: {error}"),
-        }
+            .inspect_err(|error| tracing::warn!("could not run {command}: {error}"))
+            .ok()
     }
 
     pub fn add_client(&mut self, stream: UnixStream) {

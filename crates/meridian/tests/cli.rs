@@ -309,3 +309,51 @@ fn the_commands_are_told_and_the_version_given() {
         );
     }
 }
+
+#[test]
+fn the_login_screen_s_compositor_ends_with_its_startup_command() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("control.sock");
+    let written = directory.path().join("startup.env");
+    let gone = directory.path().join("gone");
+    let mut meridian = Running(
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(["--headless", "--greeter", "--control"])
+            .arg(&control)
+            .arg("--startup")
+            .arg(format!(
+                "echo \"${{DISPLAY:-none}}\" > {}; while [ ! -e {} ]; do sleep 0.05; done",
+                written.display(),
+                gone.display()
+            ))
+            .env("XDG_RUNTIME_DIR", directory.path())
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("meridian runs"),
+    );
+    wait_for(&written);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        std::fs::read_to_string(&written).unwrap().trim(),
+        "none",
+        "no X11 display for the login screen"
+    );
+    assert!(meridian.0.try_wait().unwrap().is_none());
+
+    std::fs::write(&gone, "").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = meridian.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "still running once its command ended"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "{status}");
+}

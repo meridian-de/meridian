@@ -71,6 +71,10 @@ struct Cli {
     /// systemd.
     #[arg(long)]
     session: bool,
+    /// Be the login screen's compositor: nothing of a session's, no X11,
+    /// and gone once the startup command is.
+    #[arg(long, conflicts_with = "session", requires = "startup")]
+    greeter: bool,
 }
 
 fn parse_size(text: &str) -> Result<Size<i32, Physical>, String> {
@@ -141,16 +145,18 @@ fn compositor() -> ExitCode {
         output_size: cli.output_size,
         control_socket: cli.control,
         startup: cli.startup,
+        ends_with_startup: cli.greeter,
         settings: SettingsSource::Session,
         desktop_session: cli.session,
-        x11: true,
-        // A headless run, as tests make, keeps nothing of the user's.
-        places: (!cli.headless).then(|| {
+        x11: !cli.greeter,
+        // A headless run, as tests make, keeps nothing of the user's, and
+        // the login screen has no user to keep anything for.
+        places: (!cli.headless && !cli.greeter).then(|| {
             glib::user_state_dir()
                 .join("meridian")
                 .join("window-places")
         }),
-        screen_time: (!cli.headless)
+        screen_time: (!cli.headless && !cli.greeter)
             .then(|| glib::user_state_dir().join("meridian").join("screen-time")),
         ..Config::default()
     };
