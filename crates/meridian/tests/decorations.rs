@@ -1,12 +1,14 @@
 mod support;
 
 use meridian::{
-    control::{Image, Switch, WindowInfo},
+    control::{Image, Shot, Switch, WindowInfo},
     settings::{ButtonLayout, TileGaps},
 };
 
 use support::{
-    BACKGROUND, Decorations, RED, Session, Solid, assert_color, close_to, solid::Running,
+    BACKGROUND, Decorations, RED, Session, Solid, assert_color, close_to,
+    displays::{self, Ask, Outcome},
+    solid::Running,
 };
 
 const TITLEBAR: i32 = 40;
@@ -230,4 +232,28 @@ fn titlebar_buttons_take_their_icons_from_the_icon_theme() {
     }
     assert_ne!(adwaita, breeze);
     assert_ne!(adwaita, none, "the theme's icon is its own glyph");
+}
+
+#[test]
+fn the_outline_of_a_frame_is_one_pixel_of_the_output_when_it_is_scaled() {
+    let session = Session::start();
+    let name = session.outputs()[0].name.clone();
+    let scaled = Ask {
+        scale: Some(2.0),
+        ..Ask::default()
+    };
+    assert_eq!(
+        displays::configure(session.connect(), &name, &scaled, false),
+        Outcome::Succeeded
+    );
+    let (_client, window) = open(&session, Decorations::Server);
+    session.settle();
+    let image = session.shot(Shot::Output(name));
+    let x = 2 * (window.x + window.width / 2);
+    let below = 2 * (window.y + window.height);
+    let (line, next) = (image.pixel(x, below)[0], image.pixel(x, below + 1)[0]);
+    assert!(
+        line + 6 <= next,
+        "the first pixel out of the frame is its outline, {line} then {next}"
+    );
 }

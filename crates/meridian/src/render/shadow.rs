@@ -1,7 +1,10 @@
 //! Drop shadows of server-side frames: the frame's outline blurred, baked
-//! on the GPU once for each look and cut into the corners and one pixel wide
-//! edges that every window stretches to its own size. Nothing is drawn under
-//! the window, so a translucent one shows no dark slab.
+//! on the GPU once for each look and each scale outputs are at, and cut into
+//! the corners and one pixel wide edges that every window stretches to its
+//! own size. Nothing is drawn under the window, so a translucent one shows no
+//! dark slab.
+
+use std::{cell::RefCell, collections::HashMap};
 
 use smithay::{
     backend::{
@@ -21,6 +24,12 @@ use smithay::{
 use crate::window::CORNER_RADIUS;
 
 const COVERAGE: &str = include_str!("shaders/coverage.glsl");
+/// The largest scale a shadow is baked at, which the blur's reach in the
+/// shader is sized for: the widest look's three deviations at this scale.
+const MOST_BAKED_SCALE: i32 = 3;
+/// How many pixels the shader's blur takes in either side of a pixel at
+/// most.
+const MOST_REACH: i32 = 64;
 
 struct Layer {
     spread: f64,
@@ -70,7 +79,12 @@ fn reach(layer: &Layer) -> i32 {
     (3.0 * layer.deviation).ceil() as i32
 }
 
-/// How a shadow image, square, is laid out.
+fn baked_scale(scale: f64) -> i32 {
+    (scale.ceil() as i32).clamp(1, MOST_BAKED_SCALE)
+}
+
+/// How a shadow image, square, is laid out, in logical pixels: it is baked
+/// at a whole number of pixels to each.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Baked {
     pub size: i32,
@@ -108,14 +122,17 @@ impl Baked {
         renderer: &mut GlesRenderer,
         program: &GlesPixelProgram,
         look: &Look,
+        scale: i32,
     ) -> Result<GlesTexture, GlesError> {
+        let side = self.size * scale;
+        let scale = f64::from(scale);
         let mut texture: GlesTexture =
-            renderer.create_buffer(Fourcc::Abgr8888, (self.size, self.size).into())?;
-        let whole = Rectangle::<i32, Physical>::from_size((self.size, self.size).into());
+            renderer.create_buffer(Fourcc::Abgr8888, (side, side).into())?;
+        let whole = Rectangle::<i32, Physical>::from_size((side, side).into());
         let layer = |layer: &Layer| {
             (
-                layer.spread as f32,
-                layer.deviation as f32,
+                (layer.spread * scale) as f32,
+                (layer.deviation * scale) as f32,
                 layer.alpha as f32,
             )
         };
@@ -130,10 +147,10 @@ impl Baked {
             None,
             1.0,
             &[
-                Uniform::new("image", self.size as f32),
-                Uniform::new("margin", self.margin as f32),
-                Uniform::new("frame", self.frame() as f32),
-                Uniform::new("radius", CORNER_RADIUS as f32),
+                Uniform::new("image", side as f32),
+                Uniform::new("margin", (f64::from(self.margin) * scale) as f32),
+                Uniform::new("frame", (f64::from(self.frame()) * scale) as f32),
+                Uniform::new("radius", (f64::from(CORNER_RADIUS) * scale) as f32),
                 Uniform::new("first", layer(&look.layers[0])),
                 Uniform::new("second", layer(&look.layers[1])),
                 Uniform::new("outline", look.outline as f32),
@@ -220,8 +237,10 @@ pub struct Slice {
 /// The shadows of focused and other windows, on the GPU.
 #[derive(Debug)]
 pub struct Shadows {
-    active: (Baked, GlesTexture),
-    inactive: (Baked, GlesTexture),
+    program: GlesPixelProgram,
+    active: Baked,
+    inactive: Baked,
+    textures: RefCell<HashMap<(bool, i32), GlesTexture>>,
 }
 
 /// The ids a window's shadow is drawn with, one for each piece, kept from
@@ -234,7 +253,9 @@ impl Shadows {
     pub fn new(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
         let float = |name: &'static str| UniformName::new(name, UniformType::_1f);
         let program = renderer.compile_custom_pixel_shader(
-            include_str!("shaders/shadow.frag").replace("//_COVERAGE_", COVERAGE),
+            include_str!("shaders/shadow.frag")
+                .replace("//_COVERAGE_", COVERAGE)
+                .replace("MOST_REACH_VALUE", &MOST_REACH.to_string()),
             &[
                 float("image"),
                 float("margin"),
@@ -245,20 +266,49 @@ impl Shadows {
                 float("outline"),
             ],
         )?;
-        let mut bake = |look: &Look| {
-            let baked = Baked::measure(look);
-            let texture = baked.bake(renderer, &program, look)?;
-            Ok::<_, GlesError>((baked, texture))
-        };
+        let (active, inactive) = (Baked::measure(&ACTIVE), Baked::measure(&INACTIVE));
+        let textures = HashMap::from([
+            ((true, 1), active.bake(renderer, &program, &ACTIVE, 1)?),
+            ((false, 1), inactive.bake(renderer, &program, &INACTIVE, 1)?),
+        ]);
         Ok(Self {
-            active: bake(&ACTIVE)?,
-            inactive: bake(&INACTIVE)?,
+            program,
+            active,
+            inactive,
+            textures: RefCell::new(textures),
         })
     }
 
     /// How far past a frame its shadow can reach.
     pub fn margin(&self) -> i32 {
-        self.active.0.margin.max(self.inactive.0.margin)
+        self.active.margin.max(self.inactive.margin)
+    }
+
+    fn texture(
+        &self,
+        renderer: &mut GlesRenderer,
+        active: bool,
+        scale: i32,
+    ) -> Option<GlesTexture> {
+        let mut textures = self.textures.borrow_mut();
+        if let Some(texture) = textures.get(&(active, scale)) {
+            return Some(texture.clone());
+        }
+        let (baked, look) = if active {
+            (&self.active, &ACTIVE)
+        } else {
+            (&self.inactive, &INACTIVE)
+        };
+        match baked.bake(renderer, &self.program, look, scale) {
+            Ok(texture) => {
+                textures.insert((active, scale), texture.clone());
+                Some(texture)
+            }
+            Err(error) => {
+                tracing::warn!("cannot bake a shadow at scale {scale}: {error}");
+                None
+            }
+        }
     }
 
     /// The pieces of a shadow around a frame, as a picture of it scaled by
@@ -267,7 +317,7 @@ impl Shadows {
     #[allow(clippy::too_many_arguments)]
     pub fn elements(
         &self,
-        renderer: &GlesRenderer,
+        renderer: &mut GlesRenderer,
         ids: &SliceIds,
         active: bool,
         frame: Rectangle<f64, Logical>,
@@ -275,8 +325,12 @@ impl Shadows {
         output: (Point<i32, Logical>, Scale<f64>),
         alpha: f32,
     ) -> Vec<TextureRenderElement<GlesTexture>> {
-        let (baked, texture) = if active { &self.active } else { &self.inactive };
         let (origin, output_scale) = output;
+        let bake = baked_scale(output_scale.x.max(output_scale.y));
+        let Some(texture) = self.texture(renderer, active, bake) else {
+            return Vec::new();
+        };
+        let baked = if active { &self.active } else { &self.inactive };
         let size = (frame.size.to_f64().downscale(scale)).to_i32_round();
         baked
             .slices(size.w, size.h)
@@ -296,7 +350,7 @@ impl Shadows {
                     renderer.context_id(),
                     location.to_f64().to_physical(output_scale),
                     texture.clone(),
-                    1,
+                    bake,
                     Transform::Normal,
                     Some(alpha),
                     Some(Rectangle::new(
@@ -321,58 +375,74 @@ mod tests {
     use super::*;
     use crate::backend::gpu::{Gpu, read};
 
-    fn baked(look: &Look) -> (Baked, Vec<u8>) {
+    fn baked(look: &Look, scale: i32) -> (Baked, i32, Vec<u8>) {
         let mut gpu = Gpu::any().expect("a GPU");
+        let shadows = Shadows::new(&mut gpu.renderer).expect("the shadows bake");
+        let active = std::ptr::eq(look, &ACTIVE);
+        let mut texture = shadows
+            .texture(&mut gpu.renderer, active, scale)
+            .expect("the shadow bakes");
         let baked = Baked::measure(look);
-        let shaders = Shadows::new(&mut gpu.renderer).expect("the shadows bake");
-        let mut texture = if std::ptr::eq(look, &ACTIVE) {
-            shaders.active.1
-        } else {
-            shaders.inactive.1
-        };
+        let side = baked.size * scale;
         let target = gpu.renderer.bind(&mut texture).unwrap();
         let image = read(
             &mut gpu.renderer,
             &target,
-            Rectangle::from_size((baked.size, baked.size).into()),
+            Rectangle::from_size((side, side).into()),
         )
         .expect("the shadow reads back");
         let alpha = image.pixels.chunks_exact(4).map(|pixel| pixel[3]).collect();
-        (baked, alpha)
+        (baked, side, alpha)
     }
 
-    fn at((baked, alpha): &(Baked, Vec<u8>), x: i32, y: i32) -> u8 {
-        alpha[(y * baked.size + x) as usize]
+    fn at((_, side, alpha): &(Baked, i32, Vec<u8>), x: i32, y: i32) -> u8 {
+        alpha[(y * side + x) as usize]
     }
 
     #[test]
     fn the_shadow_is_clear_under_the_frame_and_fades_outwards() {
-        let shadow = baked(&ACTIVE);
-        let (size, margin) = (shadow.0.size, shadow.0.margin);
-        let middle = size / 2;
-        assert_eq!(at(&shadow, middle, middle), 0);
-        let below = size - margin;
-        let darkness: Vec<u8> = (0..margin)
-            .map(|down| at(&shadow, middle, below + down))
-            .collect();
-        assert!(darkness[0] > 0, "{darkness:?}");
-        assert!(
-            darkness.windows(2).all(|pair| pair[0] >= pair[1]),
-            "{darkness:?}"
-        );
-        assert!(*darkness.last().unwrap() <= 1, "{darkness:?}");
+        for scale in 1..=MOST_BAKED_SCALE {
+            let shadow = baked(&ACTIVE, scale);
+            let (side, margin) = (shadow.1, shadow.0.margin * scale);
+            let middle = side / 2;
+            assert_eq!(at(&shadow, middle, middle), 0);
+            let below = side - margin;
+            let darkness: Vec<u8> = (0..margin)
+                .map(|down| at(&shadow, middle, below + down))
+                .collect();
+            assert!(darkness[0] > 0, "{darkness:?}");
+            assert!(
+                darkness.windows(2).all(|pair| pair[0] >= pair[1]),
+                "at {scale}: {darkness:?}"
+            );
+            assert!(*darkness.last().unwrap() <= 1, "at {scale}: {darkness:?}");
+        }
     }
 
     #[test]
     fn a_focused_window_casts_the_deeper_shadow() {
-        let just_below = |shadow: &(Baked, Vec<u8>)| {
-            at(
-                shadow,
-                shadow.0.size / 2,
-                shadow.0.size - shadow.0.margin + 2,
-            )
+        let just_below = |shadow: &(Baked, i32, Vec<u8>)| {
+            at(shadow, shadow.1 / 2, shadow.1 - shadow.0.margin + 2)
         };
-        assert!(just_below(&baked(&ACTIVE)) > just_below(&baked(&INACTIVE)));
+        assert!(just_below(&baked(&ACTIVE, 1)) > just_below(&baked(&INACTIVE, 1)));
+    }
+
+    #[test]
+    fn the_blur_reaches_as_far_as_the_widest_look_at_the_largest_scale_needs() {
+        for look in [&ACTIVE, &INACTIVE] {
+            for layer in &look.layers {
+                let most = (3.0 * layer.deviation * f64::from(MOST_BAKED_SCALE)).ceil() as i32;
+                assert!(most <= MOST_REACH, "{most}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shadow_is_baked_at_the_next_whole_scale_up() {
+        assert_eq!(baked_scale(1.0), 1);
+        assert_eq!(baked_scale(1.25), 2);
+        assert_eq!(baked_scale(2.0), 2);
+        assert_eq!(baked_scale(5.0), MOST_BAKED_SCALE);
     }
 
     #[test]

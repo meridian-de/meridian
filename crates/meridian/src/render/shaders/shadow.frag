@@ -7,7 +7,7 @@ uniform float alpha;
 uniform float tint;
 #endif
 
-// The square image, and the frame in its middle, in pixels.
+// The square image, and the frame in its middle, in pixels of the image.
 uniform float image;
 uniform float margin;
 uniform float frame;
@@ -46,18 +46,22 @@ float shape(vec2 p, vec3 layer) {
     return coverage(p - vec2(margin - layer.x), vec2(side), vec4(bent));
 }
 
+// Pixels either side of a pixel that the blur takes in at most: three
+// deviations of the widest look, at the largest scale it is baked at.
+const int MOST_REACH = MOST_REACH_VALUE;
+
 float blurred(vec2 p, vec3 layer) {
-    float reach = ceil(3.0 * layer.y);
+    float reach = min(ceil(3.0 * layer.y), float(MOST_REACH));
     float sum = 0.0;
-    for (int j = -24; j <= 24; j++) {
-        float down = float(j);
-        if (abs(down) > reach)
-            continue;
+    for (int j = 0; j <= 2 * MOST_REACH; j++) {
+        float down = float(j) - reach;
+        if (down > reach)
+            break;
         float across_weight = weight(down, layer.y);
-        for (int k = -24; k <= 24; k++) {
-            float across = float(k);
-            if (abs(across) > reach)
-                continue;
+        for (int k = 0; k <= 2 * MOST_REACH; k++) {
+            float across = float(k) - reach;
+            if (across > reach)
+                break;
             sum += shape(p + vec2(across, down), layer) * weight(across, layer.y) * across_weight;
         }
     }
