@@ -37,7 +37,7 @@ use self::{
         Page, STEP, Tile, circle_button, set_class, slider, slider_button, slider_card, titled,
     },
 };
-use crate::{Shell, glass::Corners, motion, slide::Slide};
+use crate::{Shell, glass::Corners, menu, motion, slide::Slide};
 
 const STYLE: &str = include_str!("control_center.css");
 const KEY_ACTIONS: &[&str] = &[
@@ -307,6 +307,7 @@ impl ControlCenter {
         self.network.replace(Some(Network::new(self)));
         self.bluetooth.replace(Some(Bluetooth::new(self)));
         self.connect_services();
+        menu::glass_tooltips(&self.shell, self.frame.upcast_ref());
     }
 
     fn build(self: &Rc<Self>, brightness_row: &gtk::Box, sound_row: &gtk::Box) {

@@ -1,7 +1,10 @@
 //! The shell's menus and cards that come out of it: of glass while glass
 //! is on, sliding a little out of what they come from as they fade in.
 
-use std::rc::Rc;
+use std::{
+    cell::OnceCell,
+    rc::{Rc, Weak},
+};
 
 use adw::prelude::*;
 
@@ -67,6 +70,42 @@ pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<
     show.set_easing(adw::Easing::EaseOutCubic);
     popover.connect_map(move |_| show.play());
     Some(card)
+}
+
+/// Shows the tooltips of `widget` and of those in it on glass, as the
+/// menus are. Buttons count as having one, since theirs can come later.
+pub fn glass_tooltips(shell: &Rc<Shell>, widget: &gtk::Widget) {
+    if widget.has_tooltip() || widget.is::<gtk::Button>() {
+        let shell = Rc::downgrade(shell);
+        let label = OnceCell::new();
+        // Ahead of the default handler, which would show the text itself.
+        widget.connect_query_tooltip(move |widget, _, _, _, tooltip| {
+            let Some(text) = widget.tooltip_text() else {
+                return false;
+            };
+            let label = label.get_or_init(|| tooltip_label(&shell));
+            label.set_text(&text);
+            tooltip.set_custom(Some(label));
+            true
+        });
+    }
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        glass_tooltips(shell, &widget);
+        child = widget.next_sibling();
+    }
+}
+
+fn tooltip_label(shell: &Weak<Shell>) -> gtk::Label {
+    let label = gtk::Label::new(None);
+    let shell = shell.clone();
+    label.connect_map(move |label| {
+        if let (Some(shell), Some(tooltip)) = (shell.upgrade(), label.native()) {
+            tooltip.add_css_class("shell-tooltip");
+            shell.glass.make(&tooltip, Corners::Pill, 4);
+        }
+    });
+    label
 }
 
 /// Keeps the labels in `widget` to `chars`, ending in an ellipsis.

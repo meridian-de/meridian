@@ -40,3 +40,12 @@ popover.card-menu.menu > contents > scrolledwindow > viewport > stack > box {
     margin: 4px 6px;
     background-color: alpha(currentColor, 0.12);
 }
+tooltip.shell-tooltip {
+    border-radius: 99px;
+}
+tooltip.shell-tooltip.glass {
+    background-color: var(--glass-background);
+    color: var(--glass-foreground);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shine);
+}
