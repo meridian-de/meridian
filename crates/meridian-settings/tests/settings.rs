@@ -219,6 +219,7 @@ mod appearance {
     const MINIMIZE_EFFECT: i32 = 1817;
     const GLASS_SWITCH: (i32, i32) = (840, 1935);
     const SHELL_DARK_SWITCH: (i32, i32) = (840, 1990);
+    const LAUNCHER: i32 = 2045;
 
     const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
     const BLUE: [u8; 4] = [0x30, 0x30, 0xA0, 0xFF];
@@ -530,6 +531,15 @@ mod appearance {
         let settings = settings();
         settings.click(GLASS_SWITCH.0, GLASS_SWITCH.1);
         settings.wait_value("org.meridian.appearance", "glass", "true");
+    }
+
+    #[test]
+    fn show_apps_full_screen() {
+        let settings = settings();
+        settings.pick(LAUNCHER, &["End"]);
+        settings.wait_value("org.meridian.appearance", "launcher", "'full-screen'");
+        settings.pick(LAUNCHER, &["Home"]);
+        settings.wait_value("org.meridian.appearance", "launcher", "'menu'");
     }
 
     #[test]

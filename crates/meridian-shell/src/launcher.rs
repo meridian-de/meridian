@@ -116,7 +116,7 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
         name: "appearance",
         title: "Appearance",
         icon: "preferences-desktop-appearance-symbolic",
-        keywords: "dark light style accent colour color wallpaper background theme icons cursor fonts text glass animations",
+        keywords: "dark light style accent colour color wallpaper background theme icons cursor fonts text glass animations show apps launcher full screen",
     },
     SettingsPage {
         name: "network",
@@ -235,10 +235,58 @@ enum Found {
     Page(&'static str),
 }
 
-struct Searchable {
+pub(crate) struct Searchable {
     name: String,
     haystack: String,
     categories: String,
+}
+
+impl Searchable {
+    pub(crate) fn of(app: &gio_unix::DesktopAppInfo) -> Option<(String, Self)> {
+        let id = gio::prelude::AppInfoExt::id(app)?.to_string();
+        let mut haystack = String::new();
+        for part in [
+            app.generic_name().map(|text| text.to_string()),
+            gio::prelude::AppInfoExt::description(app).map(|text| text.to_string()),
+            Some(
+                gio::prelude::AppInfoExt::executable(app)
+                    .display()
+                    .to_string(),
+            ),
+            Some(id.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(app.keywords().iter().map(ToString::to_string))
+        {
+            haystack.push_str(&part.to_lowercase());
+            haystack.push('\n');
+        }
+        Some((
+            id,
+            Self {
+                name: gio::prelude::AppInfoExt::name(app).to_lowercase(),
+                haystack,
+                categories: format!(";{};", app.categories().unwrap_or_default()),
+            },
+        ))
+    }
+
+    pub(crate) fn in_category(&self, category: &str) -> bool {
+        self.categories.contains(&format!(";{category};"))
+    }
+
+    pub(crate) fn rank(&self, text: &str) -> Option<u8> {
+        if self.name.starts_with(text) {
+            Some(0)
+        } else if self.name.contains(text) {
+            Some(1)
+        } else if self.haystack.contains(text) {
+            Some(2)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Default)]
@@ -251,18 +299,10 @@ struct Query {
 
 impl Query {
     fn rank(&self, id: &str) -> u8 {
-        let Some(app) = self.apps.get(id) else {
-            return 3;
-        };
-        if app.name.starts_with(&self.text) {
-            0
-        } else if app.name.contains(&self.text) {
-            1
-        } else if app.haystack.contains(&self.text) {
-            2
-        } else {
-            3
-        }
+        self.apps
+            .get(id)
+            .and_then(|app| app.rank(&self.text))
+            .unwrap_or(3)
     }
 
     fn place_in_recent(&self, id: &str) -> usize {
@@ -584,38 +624,7 @@ impl Launcher {
             .filter_map(|app| app.downcast().ok())
             .collect();
         let mut query = self.query.borrow_mut();
-        query.apps = apps
-            .iter()
-            .filter_map(|app| {
-                let id = gio::prelude::AppInfoExt::id(app)?.to_string();
-                let mut haystack = String::new();
-                for part in [
-                    app.generic_name().map(|text| text.to_string()),
-                    gio::prelude::AppInfoExt::description(app).map(|text| text.to_string()),
-                    Some(
-                        gio::prelude::AppInfoExt::executable(app)
-                            .display()
-                            .to_string(),
-                    ),
-                    Some(id.clone()),
-                ]
-                .into_iter()
-                .flatten()
-                .chain(app.keywords().iter().map(ToString::to_string))
-                {
-                    haystack.push_str(&part.to_lowercase());
-                    haystack.push('\n');
-                }
-                Some((
-                    id,
-                    Searchable {
-                        name: gio::prelude::AppInfoExt::name(app).to_lowercase(),
-                        haystack,
-                        categories: format!(";{};", app.categories().unwrap_or_default()),
-                    },
-                ))
-            })
-            .collect();
+        query.apps = apps.iter().filter_map(Searchable::of).collect();
         drop(query);
         self.store.remove_all();
         self.store.extend_from_slice(&apps);
@@ -765,26 +774,35 @@ impl Launcher {
             return;
         };
         crate::apps::launch(&app, false, &WidgetExt::display(&self.window));
-        if let (Some(settings), Some(id)) = (&self.settings, gio::prelude::AppInfoExt::id(&app)) {
-            let mut last = self.recent();
-            last.retain(|kept| *kept != id);
-            last.insert(0, id.to_string());
-            last.truncate(RECENT_COUNT);
-            let last: Vec<&str> = last.iter().map(String::as_str).collect();
-            let _ = settings.set_strv("launcher-recent", last);
+        if let Some(settings) = &self.settings {
+            remember_started(settings, &app);
         }
         self.close();
     }
 
     fn recent(&self) -> Vec<String> {
-        self.settings.as_ref().map_or_else(Vec::new, |settings| {
-            settings
-                .strv("launcher-recent")
-                .iter()
-                .map(ToString::to_string)
-                .collect()
-        })
+        self.settings.as_ref().map_or_else(Vec::new, recent)
     }
+}
+
+fn recent(settings: &gio::Settings) -> Vec<String> {
+    settings
+        .strv("launcher-recent")
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+pub(crate) fn remember_started(settings: &gio::Settings, app: &gio_unix::DesktopAppInfo) {
+    let Some(id) = gio::prelude::AppInfoExt::id(app) else {
+        return;
+    };
+    let mut last = recent(settings);
+    last.retain(|kept| *kept != id);
+    last.insert(0, id.to_string());
+    last.truncate(RECENT_COUNT);
+    let last: Vec<&str> = last.iter().map(String::as_str).collect();
+    let _ = settings.set_strv("launcher-recent", last);
 }
 
 fn category_column() -> (gtk::Box, Vec<gtk::ToggleButton>) {

@@ -100,6 +100,13 @@ fn bind_style(
             vec!["scale".to_variant(), "magic-lamp".to_variant()],
             None,
         );
+        bind_choices(
+            &object(builder, "launcher"),
+            appearance,
+            "launcher",
+            vec!["menu".to_variant(), "full-screen".to_variant()],
+            None,
+        );
         for row in [&speed, &effect] {
             animations
                 .bind_property("active", row, "sensitive")

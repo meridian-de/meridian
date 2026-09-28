@@ -1478,3 +1478,82 @@ fn a_window_of_no_installed_app_shows_the_icon_it_set() {
         close_to(dock.screenshot().pixel(x, y - 4), 0x30_c0_60, 8)
     });
 }
+
+fn full_screen() -> Dock {
+    Dock::start_with(
+        Dock::builder()
+            .setting("org/meridian/appearance", "launcher", "'full-screen'")
+            .setting(
+                "org/gnome/desktop/app-folders",
+                "folder-children",
+                "['Tools']",
+            )
+            .setting(
+                "org/gnome/desktop/app-folders/folders/Tools",
+                "name",
+                "'Tools'",
+            )
+            .setting(
+                "org/gnome/desktop/app-folders/folders/Tools",
+                "apps",
+                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+            ),
+    )
+}
+
+fn grid_shown(dock: &Dock) -> bool {
+    dock.screenshot().pixel(40, dock.height / 2)[0] < 120
+}
+
+fn open_grid(dock: &Dock) {
+    dock.settle();
+    dock.session.compositor().chord(&["Super_L", "a"]);
+    wait_until("the apps full screen", || grid_shown(dock));
+    dock.settle();
+}
+
+fn folder_open(dock: &Dock) -> bool {
+    dock.screenshot().pixel(640, 360)[0] < 55
+}
+
+const TOOLS: (i32, i32) = (177, 195);
+const TOOLS_ALPHA: (i32, i32) = (577, 405);
+
+#[test]
+fn full_screen_show_apps_finds_an_app_and_starts_it() {
+    let dock = full_screen();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    compositor.type_text("beta");
+    dock.settle();
+    compositor.key("Return", KeyAction::Tap);
+    dock.wait_launched(BETA);
+    wait_until("the apps gone", || !grid_shown(&dock));
+    assert_eq!(dock.launches(ALPHA), 0);
+}
+
+#[test]
+fn a_folder_opens_over_the_icons_and_starts_what_is_in_it() {
+    let dock = full_screen();
+    open_grid(&dock);
+    dock.click(TOOLS);
+    wait_until("the folder open", || folder_open(&dock));
+    dock.settle();
+    dock.click(TOOLS_ALPHA);
+    dock.wait_launched(ALPHA);
+    wait_until("the apps gone", || !grid_shown(&dock));
+}
+
+#[test]
+fn escape_closes_the_folder_then_the_icons() {
+    let dock = full_screen();
+    open_grid(&dock);
+    dock.click(TOOLS);
+    wait_until("the folder open", || folder_open(&dock));
+    let compositor = dock.session.compositor();
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the folder closed", || !folder_open(&dock));
+    assert!(grid_shown(&dock));
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the apps gone", || !grid_shown(&dock));
+}

@@ -1,0 +1,679 @@
+//! Show Apps full screen: the installed apps as pages of icons over the
+//! desktop, frosted, with the folders kept in `org.gnome.desktop.app-folders`
+//! first among them. Typing searches all the apps and Enter starts the first
+//! found; the arrow keys, the scroll wheel and a swipe turn the pages. A
+//! click on nothing, or Escape, closes an open folder and then the whole.
+
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+};
+
+use adw::prelude::*;
+use gtk::gdk;
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+use crate::{
+    Shell,
+    glass::Corners,
+    launcher::{Searchable, remember_started},
+    motion::{self, Fade},
+};
+
+const STYLE: &str = include_str!("app_grid.css");
+const ICON_SIZE: i32 = 72;
+const PREVIEW_SIZE: i32 = 18;
+const PREVIEWED: usize = 9;
+const TILE_WIDTH: i32 = 136;
+const TILE_HEIGHT: i32 = 124;
+const MARGIN_X: i32 = 96;
+const ROOM_ABOVE: i32 = 132;
+const ROOM_BELOW: i32 = 150;
+const FOLDER_COLUMNS: u32 = 4;
+const FADE_MSEC: u32 = 220;
+const FOLDERS: &str = "org.gnome.desktop.app-folders";
+const FOLDER: &str = "org.gnome.desktop.app-folders.folder";
+
+struct Folder {
+    name: String,
+    apps: Vec<gio_unix::DesktopAppInfo>,
+}
+
+enum Tile {
+    App(gio_unix::DesktopAppInfo),
+    Folder(Rc<Folder>),
+}
+
+pub struct AppGrid {
+    settings: Option<gio::Settings>,
+    window: gtk::Window,
+    root: gtk::Overlay,
+    content: gtk::Box,
+    search: gtk::SearchEntry,
+    shown_part: gtk::Stack,
+    carousel: adw::Carousel,
+    dots: adw::CarouselIndicatorDots,
+    found_page: gtk::Box,
+    folder_layer: gtk::Box,
+    folder_card: gtk::Box,
+    folder_title: gtk::Label,
+    folder_tiles: gtk::FlowBox,
+    folder_shown: Rc<Cell<bool>>,
+    fade: Fade,
+    apps: RefCell<Vec<(gio_unix::DesktopAppInfo, Searchable)>>,
+    found: RefCell<Vec<gio_unix::DesktopAppInfo>>,
+    /// Apps were installed or removed, or folders changed, since the pages
+    /// were made.
+    stale: Cell<bool>,
+    size: Cell<(usize, usize)>,
+    hiding: RefCell<Option<glib::SourceId>>,
+    folders: Option<gio::Settings>,
+}
+
+impl AppGrid {
+    pub fn new(
+        shell: &Rc<Shell>,
+        application: &adw::Application,
+        settings: Option<&gio::Settings>,
+    ) -> Rc<Self> {
+        motion::add_timed_style(STYLE);
+        let window = gtk::Window::builder()
+            .application(application)
+            .title("Apps")
+            .css_classes(["app-grid"])
+            .build();
+        window.init_layer_shell();
+        window.set_namespace(Some("app-grid"));
+        window.set_layer(Layer::Overlay);
+        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+            window.set_anchor(edge, true);
+        }
+        window.set_exclusive_zone(-1);
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+
+        let backdrop = gtk::Box::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .css_classes(["app-grid-backdrop"])
+            .build();
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text("Search")
+            .search_delay(0)
+            .halign(gtk::Align::Center)
+            .css_classes(["app-grid-search"])
+            .build();
+        let carousel = adw::Carousel::builder()
+            .allow_scroll_wheel(true)
+            .allow_mouse_drag(true)
+            .vexpand(true)
+            .build();
+        let dots = adw::CarouselIndicatorDots::builder()
+            .carousel(&carousel)
+            .css_classes(["app-grid-dots"])
+            .build();
+        let found_page = gtk::Box::builder()
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .build();
+        let shown_part = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .vexpand(true)
+            .build();
+        shown_part.add_named(&carousel, Some("pages"));
+        shown_part.add_named(&found_page, Some("found"));
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["app-grid-content"])
+            .build();
+        content.append(&search);
+        content.append(&shown_part);
+        content.append(&dots);
+
+        let (folder_layer, folder_card, folder_title, folder_tiles) = folder_parts();
+
+        let root = gtk::Overlay::new();
+        root.set_child(Some(&backdrop));
+        root.add_overlay(&content);
+        root.add_overlay(&folder_layer);
+        root.set_opacity(0.0);
+        window.set_child(Some(&root));
+
+        let grid = Rc::new(Self {
+            settings: settings.cloned(),
+            fade: Fade::new(&root),
+            window,
+            root,
+            content,
+            search,
+            shown_part,
+            carousel,
+            dots,
+            found_page,
+            folder_layer,
+            folder_card,
+            folder_title,
+            folder_tiles,
+            folder_shown: Rc::default(),
+            apps: RefCell::default(),
+            found: RefCell::default(),
+            stale: Cell::new(true),
+            size: Cell::new((0, 0)),
+            hiding: RefCell::default(),
+            folders: motion::settings_if_installed(FOLDERS),
+        });
+        shell.glass.make(&backdrop, Corners::Radius(0), 6);
+        shell.glass.make(&grid.folder_card, Corners::Radius(28), 6);
+        grid.connect(shell);
+        grid
+    }
+
+    fn connect(self: &Rc<Self>, shell: &Rc<Shell>) {
+        let weak = Rc::downgrade(self);
+        shell.apps.connect_changed(move || {
+            if let Some(grid) = weak.upgrade() {
+                grid.stale.set(true);
+            }
+        });
+        if let Some(folders) = &self.folders {
+            let weak = Rc::downgrade(self);
+            folders.connect_changed(None, move |_, _| {
+                if let Some(grid) = weak.upgrade() {
+                    grid.stale.set(true);
+                }
+            });
+        }
+        let weak = Rc::downgrade(self);
+        self.search.connect_search_changed(move |search| {
+            if let Some(grid) = weak.upgrade() {
+                grid.find(&search.text().to_lowercase());
+            }
+        });
+
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let Some(grid) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            grid.key(key)
+        });
+        self.window.add_controller(keys);
+
+        let clicks = gtk::GestureClick::builder().button(0).build();
+        let weak = Rc::downgrade(self);
+        clicks.connect_released(move |_, _, x, y| {
+            let Some(grid) = weak.upgrade() else {
+                return;
+            };
+            let Some(picked) = grid.root.pick(x, y, gtk::PickFlags::DEFAULT) else {
+                return;
+            };
+            let on =
+                |kind: glib::Type| picked.is::<gtk::Button>() || picked.ancestor(kind).is_some();
+            if on(gtk::Button::static_type()) || on(gtk::SearchEntry::static_type()) {
+                return;
+            }
+            if grid.folder_shown.get() {
+                if !picked.is_ancestor(&grid.folder_card) && picked != grid.folder_card {
+                    grid.close_folder();
+                }
+                return;
+            }
+            grid.close();
+        });
+        self.root.add_controller(clicks);
+    }
+
+    fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
+        let searching = !self.search.text().is_empty();
+        let folder_open = self.folder_shown.get();
+        match key {
+            gdk::Key::Escape if folder_open => self.close_folder(),
+            gdk::Key::Escape => self.close(),
+            gdk::Key::Return | gdk::Key::KP_Enter if searching => {
+                let first = self.found.borrow().first().cloned();
+                if let Some(app) = first {
+                    self.start(&app);
+                }
+            }
+            gdk::Key::Left | gdk::Key::Page_Up if !searching && !folder_open => {
+                self.turn_page(false);
+            }
+            gdk::Key::Right | gdk::Key::Page_Down if !searching && !folder_open => {
+                self.turn_page(true);
+            }
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    }
+
+    fn turn_page(&self, forward: bool) {
+        let pages = self.carousel.n_pages();
+        if pages == 0 {
+            return;
+        }
+        let now = self.carousel.position().round().max(0.0) as u32;
+        let next = if forward {
+            (now + 1).min(pages - 1)
+        } else {
+            now.saturating_sub(1)
+        };
+        self.carousel.scroll_to(&self.carousel.nth_page(next), true);
+    }
+
+    pub fn shown(&self) -> bool {
+        self.window.is_visible() && self.hiding.borrow().is_none()
+    }
+
+    pub fn toggle(self: &Rc<Self>, monitor: Option<&gdk::Monitor>) {
+        if self.shown() {
+            self.close();
+        } else {
+            self.open(monitor);
+        }
+    }
+
+    fn open(self: &Rc<Self>, monitor: Option<&gdk::Monitor>) {
+        if let Some(hiding) = self.hiding.take() {
+            hiding.remove();
+        }
+        let size = monitor.map_or((6, 4), |monitor| {
+            let area = monitor.geometry();
+            fitting(area.width(), area.height())
+        });
+        let resized = self.size.replace(size) != size;
+        if self.stale.replace(false) || resized {
+            self.list_apps();
+            self.make_pages();
+        }
+        self.window.set_monitor(monitor);
+        self.search.set_text("");
+        self.shown_part.set_visible_child_name("pages");
+        if self.carousel.n_pages() > 0 {
+            self.carousel.scroll_to(&self.carousel.nth_page(0), false);
+        }
+        self.close_folder_now();
+        self.content.remove_css_class("shown");
+        self.window.present();
+        self.search.grab_focus();
+        // Once drawn as it starts, so that it comes in from there.
+        self.content.add_tick_callback(|content, _| {
+            content.add_css_class("shown");
+            glib::ControlFlow::Break
+        });
+        self.fade.to(true, FADE_MSEC);
+    }
+
+    pub fn close(self: &Rc<Self>) {
+        if !self.shown() {
+            return;
+        }
+        self.content.remove_css_class("shown");
+        self.fade.to(false, FADE_MSEC);
+        let weak = Rc::downgrade(self);
+        let hiding = glib::timeout_add_local_once(
+            std::time::Duration::from_millis(u64::from(motion::at_speed(FADE_MSEC))),
+            move || {
+                if let Some(grid) = weak.upgrade() {
+                    grid.hiding.take();
+                    grid.window.set_visible(false);
+                }
+            },
+        );
+        self.hiding.replace(Some(hiding));
+    }
+
+    fn list_apps(&self) {
+        let mut apps: Vec<(gio_unix::DesktopAppInfo, Searchable)> = gio::AppInfo::all()
+            .into_iter()
+            .filter(gio::prelude::AppInfoExt::should_show)
+            .filter_map(|app| app.downcast::<gio_unix::DesktopAppInfo>().ok())
+            .filter_map(|app| Searchable::of(&app).map(|(_, searchable)| (app, searchable)))
+            .collect();
+        apps.sort_by_key(|(app, _)| gio::prelude::AppInfoExt::name(app).to_lowercase());
+        self.apps.replace(apps);
+    }
+
+    fn tiles(&self) -> Vec<Tile> {
+        let apps = self.apps.borrow();
+        let mut folders = self
+            .folders
+            .as_ref()
+            .map(|settings| folders(settings, &apps))
+            .unwrap_or_default();
+        folders.sort_by_key(|folder| folder.name.to_lowercase());
+        let in_folder =
+            |app: &gio_unix::DesktopAppInfo| folders.iter().any(|folder| folder.apps.contains(app));
+        let loose: Vec<Tile> = apps
+            .iter()
+            .filter(|(app, _)| !in_folder(app))
+            .map(|(app, _)| Tile::App(app.clone()))
+            .collect();
+        folders
+            .into_iter()
+            .map(|folder| Tile::Folder(Rc::new(folder)))
+            .chain(loose)
+            .collect()
+    }
+
+    fn make_pages(self: &Rc<Self>) {
+        while self.carousel.n_pages() > 0 {
+            self.carousel.remove(&self.carousel.nth_page(0));
+        }
+        let (columns, rows) = self.size.get();
+        let tiles = self.tiles();
+        for chunk in tiles.chunks(columns * rows) {
+            let (page, grid) = page(columns, rows);
+            for (index, tile) in chunk.iter().enumerate() {
+                place(&grid, &self.tile(tile), index, columns);
+            }
+            self.carousel.append(&page);
+        }
+        // Kept in place when there is one page, so that it stays where it is.
+        self.dots.set_opacity(if self.carousel.n_pages() > 1 {
+            1.0
+        } else {
+            0.0
+        });
+    }
+
+    fn tile(self: &Rc<Self>, tile: &Tile) -> gtk::Button {
+        let (icon, name): (gtk::Widget, String) = match tile {
+            Tile::App(app) => (app_icon(app).upcast(), app_name(app)),
+            Tile::Folder(folder) => (folder_icon(folder).upcast(), folder.name.clone()),
+        };
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .valign(gtk::Align::Center)
+            .build();
+        content.append(&icon);
+        content.append(
+            &gtk::Label::builder()
+                .label(&name)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .max_width_chars(14)
+                .build(),
+        );
+        let button = gtk::Button::builder()
+            .child(&content)
+            .tooltip_text(&name)
+            .focusable(false)
+            .width_request(TILE_WIDTH - 12)
+            .height_request(TILE_HEIGHT - 12)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .css_classes(["app-grid-tile"])
+            .build();
+        let weak = Rc::downgrade(self);
+        match tile {
+            Tile::App(app) => {
+                let app = app.clone();
+                button.connect_clicked(move |_| {
+                    if let Some(grid) = weak.upgrade() {
+                        grid.start(&app);
+                    }
+                });
+            }
+            Tile::Folder(folder) => {
+                let folder = Rc::clone(folder);
+                button.connect_clicked(move |_| {
+                    if let Some(grid) = weak.upgrade() {
+                        grid.open_folder(&folder);
+                    }
+                });
+            }
+        }
+        button
+    }
+
+    fn open_folder(self: &Rc<Self>, folder: &Folder) {
+        self.folder_title.set_text(&folder.name);
+        self.folder_tiles.remove_all();
+        for app in &folder.apps {
+            self.folder_tiles
+                .append(&self.tile(&Tile::App(app.clone())));
+        }
+        self.folder_tiles
+            .set_min_children_per_line(folder.apps.len().clamp(1, FOLDER_COLUMNS as usize) as u32);
+        self.folder_shown.set(true);
+        self.folder_layer.set_visible(true);
+        self.content.add_css_class("behind");
+        self.folder_card.add_tick_callback(|card, _| {
+            card.add_css_class("open");
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn close_folder(&self) {
+        self.folder_shown.set(false);
+        self.content.remove_css_class("behind");
+        self.folder_card.remove_css_class("open");
+        let layer = self.folder_layer.clone();
+        let shown = Rc::clone(&self.folder_shown);
+        glib::timeout_add_local_once(
+            std::time::Duration::from_millis(u64::from(motion::at_speed(FADE_MSEC))),
+            move || {
+                // Unless opened again meanwhile.
+                if !shown.get() {
+                    layer.set_visible(false);
+                }
+            },
+        );
+    }
+
+    fn close_folder_now(&self) {
+        self.folder_shown.set(false);
+        self.content.remove_css_class("behind");
+        self.folder_card.remove_css_class("open");
+        self.folder_layer.set_visible(false);
+    }
+
+    fn find(self: &Rc<Self>, text: &str) {
+        if text.trim().is_empty() {
+            self.found.borrow_mut().clear();
+            self.shown_part.set_visible_child_name("pages");
+            return;
+        }
+        let (columns, rows) = self.size.get();
+        let mut found: Vec<(u8, gio_unix::DesktopAppInfo)> = self
+            .apps
+            .borrow()
+            .iter()
+            .filter_map(|(app, searchable)| Some((searchable.rank(text)?, app.clone())))
+            .collect();
+        // Already by name, which the sort keeps among equals.
+        found.sort_by_key(|(rank, _)| *rank);
+        found.truncate(columns * rows);
+        let found: Vec<gio_unix::DesktopAppInfo> = found.into_iter().map(|(_, app)| app).collect();
+        while let Some(child) = self.found_page.first_child() {
+            self.found_page.remove(&child);
+        }
+        let (page, grid) = page(columns, rows);
+        for (index, app) in found.iter().enumerate() {
+            let tile = self.tile(&Tile::App(app.clone()));
+            // What Enter starts.
+            if index == 0 {
+                tile.add_css_class("first");
+            }
+            place(&grid, &tile, index, columns);
+        }
+        self.found_page.append(&page);
+        self.found.replace(found);
+        self.shown_part.set_visible_child_name("found");
+    }
+
+    fn start(self: &Rc<Self>, app: &gio_unix::DesktopAppInfo) {
+        crate::apps::launch(app, false, &WidgetExt::display(&self.window));
+        if let Some(settings) = &self.settings {
+            remember_started(settings, app);
+        }
+        self.close();
+    }
+}
+
+fn folder_parts() -> (gtk::Box, gtk::Box, gtk::Label, gtk::FlowBox) {
+    let title = gtk::Label::builder()
+        .css_classes(["app-grid-folder-title"])
+        .build();
+    let tiles = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .max_children_per_line(FOLDER_COLUMNS)
+        .min_children_per_line(1)
+        .homogeneous(true)
+        .build();
+    let scrolled = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(TILE_HEIGHT * 3)
+        .child(&tiles)
+        .build();
+    let card = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .hexpand(true)
+        .css_classes(["app-grid-folder"])
+        .build();
+    card.append(&title);
+    card.append(&scrolled);
+    let layer = gtk::Box::builder().visible(false).build();
+    layer.append(&card);
+    (layer, card, title, tiles)
+}
+
+fn int(count: usize) -> i32 {
+    i32::try_from(count).unwrap_or(i32::MAX)
+}
+
+fn place(grid: &gtk::Grid, widget: &impl IsA<gtk::Widget>, index: usize, columns: usize) {
+    grid.attach(widget, int(index % columns), int(index / columns), 1, 1);
+}
+
+fn fitting(width: i32, height: i32) -> (usize, usize) {
+    let columns = ((width - 2 * MARGIN_X) / TILE_WIDTH).clamp(3, 8);
+    let rows = ((height - ROOM_ABOVE - ROOM_BELOW) / TILE_HEIGHT).clamp(2, 6);
+    (columns as usize, rows as usize)
+}
+
+fn page(columns: usize, rows: usize) -> (gtk::Box, gtk::Grid) {
+    let page = gtk::Box::builder()
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .width_request(int(columns) * TILE_WIDTH)
+        .height_request(int(rows) * TILE_HEIGHT)
+        .build();
+    let grid = gtk::Grid::builder()
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Start)
+        .build();
+    for column in 0..columns {
+        let spacer = gtk::Box::builder().width_request(TILE_WIDTH).build();
+        grid.attach(&spacer, int(column), int(rows), 1, 1);
+    }
+    for row in 0..rows {
+        let spacer = gtk::Box::builder().height_request(TILE_HEIGHT).build();
+        grid.attach(&spacer, int(columns), int(row), 1, 1);
+    }
+    page.append(&grid);
+    (page, grid)
+}
+
+fn app_name(app: &gio_unix::DesktopAppInfo) -> String {
+    gio::prelude::AppInfoExt::name(app).to_string()
+}
+
+fn app_icon(app: &gio_unix::DesktopAppInfo) -> gtk::Image {
+    let image = gtk::Image::builder().pixel_size(ICON_SIZE).build();
+    match gio::prelude::AppInfoExt::icon(app) {
+        Some(icon) => image.set_from_gicon(&icon),
+        None => image.set_icon_name(Some("application-x-executable")),
+    }
+    image
+}
+
+fn folder_icon(folder: &Folder) -> gtk::Box {
+    let grid = gtk::Grid::builder()
+        .row_spacing(4)
+        .column_spacing(4)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .hexpand(true)
+        .build();
+    for (index, app) in folder.apps.iter().take(PREVIEWED).enumerate() {
+        let image = app_icon(app);
+        image.set_pixel_size(PREVIEW_SIZE);
+        place(&grid, &image, index, 3);
+    }
+    let icon = gtk::Box::builder()
+        .width_request(ICON_SIZE)
+        .height_request(ICON_SIZE)
+        .halign(gtk::Align::Center)
+        .css_classes(["app-grid-folder-icon"])
+        .build();
+    icon.append(&grid);
+    icon
+}
+
+fn folders(
+    settings: &gio::Settings,
+    apps: &[(gio_unix::DesktopAppInfo, Searchable)],
+) -> Vec<Folder> {
+    let installed = gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup(FOLDER, true))
+        .is_some();
+    if !installed {
+        return Vec::new();
+    }
+    settings
+        .strv("folder-children")
+        .iter()
+        .filter_map(|child| {
+            let folder = gio::Settings::with_path(
+                FOLDER,
+                &format!("/org/gnome/desktop/app-folders/folders/{child}/"),
+            );
+            let listed = folder.strv("apps");
+            let categories = folder.strv("categories");
+            let excluded = folder.strv("excluded-apps");
+            let held: Vec<gio_unix::DesktopAppInfo> = apps
+                .iter()
+                .filter(|(app, searchable)| {
+                    let id = gio::prelude::AppInfoExt::id(app).unwrap_or_default();
+                    !excluded.iter().any(|kept| *kept == id)
+                        && (listed.iter().any(|kept| *kept == id)
+                            || categories
+                                .iter()
+                                .any(|category| searchable.in_category(category)))
+                })
+                .map(|(app, _)| app.clone())
+                .collect();
+            (!held.is_empty()).then(|| Folder {
+                name: folder_name(&folder),
+                apps: held,
+            })
+        })
+        .collect()
+}
+
+fn folder_name(folder: &gio::Settings) -> String {
+    let name = folder.string("name").to_string();
+    if !name.ends_with(".directory") {
+        return name;
+    }
+    let directories: Vec<PathBuf> = std::iter::once(glib::user_data_dir())
+        .chain(glib::system_data_dirs())
+        .map(|directory| directory.join("desktop-directories"))
+        .collect();
+    let directories: Vec<&std::path::Path> = directories.iter().map(PathBuf::as_path).collect();
+    let file = glib::KeyFile::new();
+    file.load_from_dirs(&name, &directories, glib::KeyFileFlags::NONE)
+        .ok()
+        .and_then(|_| file.locale_string("Desktop Entry", "Name", None).ok())
+        .map_or_else(
+            || name.trim_end_matches(".directory").to_owned(),
+            |name| name.to_string(),
+        )
+}

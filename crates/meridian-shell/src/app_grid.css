@@ -1,0 +1,94 @@
+window.app-grid {
+    background: none;
+}
+.app-grid-backdrop {
+    background-color: alpha(#101014, 0.74);
+}
+.app-grid-backdrop.glass {
+    background-color: alpha(#101014, 0.32);
+}
+.app-grid-content {
+    color: white;
+    opacity: 0;
+    transform: scale(1.06);
+    transition: transform 280ms cubic-bezier(0.2, 0, 0, 1), opacity 200ms ease-out;
+}
+.app-grid-content.shown {
+    opacity: 1;
+    transform: none;
+}
+.app-grid-content.shown.behind {
+    opacity: 0.3;
+    transform: scale(0.97);
+}
+entry.app-grid-search {
+    min-width: 280px;
+    min-height: 36px;
+    margin: 48px 0 24px;
+    padding: 0 12px;
+    border-radius: 99px;
+    background-color: alpha(white, 0.14);
+    color: white;
+    border: none;
+    box-shadow: inset 0 0 0 1px alpha(white, 0.14);
+    outline: none;
+}
+entry.app-grid-search:focus-within {
+    background-color: alpha(white, 0.2);
+}
+button.app-grid-tile {
+    padding: 6px;
+    border-radius: 20px;
+    background: none;
+    box-shadow: none;
+    color: white;
+    transition: background-color 150ms ease, transform 150ms ease;
+}
+button.app-grid-tile:hover {
+    background-color: alpha(white, 0.1);
+}
+button.app-grid-tile.first {
+    background-color: alpha(white, 0.14);
+}
+button.app-grid-tile:active {
+    transform: scale(0.94);
+}
+button.app-grid-tile label {
+    text-shadow: 0 1px 3px alpha(black, 0.5);
+}
+.app-grid-folder-icon {
+    border-radius: 20px;
+    background-color: alpha(white, 0.2);
+    box-shadow: inset 0 1px alpha(white, 0.2);
+}
+.app-grid-dots {
+    margin-bottom: 110px;
+    color: white;
+}
+.app-grid-folder {
+    padding: 20px 24px 24px;
+    border-radius: 28px;
+    background-color: alpha(#2a2a30, 0.94);
+    color: white;
+    box-shadow: 0 16px 48px alpha(black, 0.35);
+    opacity: 0;
+    transform: scale(0.86);
+    transition: transform 280ms cubic-bezier(0.2, 0, 0, 1), opacity 180ms ease-out;
+}
+.app-grid-folder.glass {
+    background-color: var(--glass-background);
+    box-shadow: var(--glass-shine), 0 16px 48px alpha(black, 0.3);
+}
+.app-grid-folder.open {
+    opacity: 1;
+    transform: none;
+}
+.app-grid-folder-title {
+    margin-bottom: 14px;
+    font-size: 1.4em;
+    font-weight: bold;
+}
+.app-grid-folder flowbox > flowboxchild {
+    padding: 0;
+    background: none;
+}

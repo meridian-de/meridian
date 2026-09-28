@@ -1,5 +1,6 @@
 //! meridian-shell: the dock and the top bar of the Meridian session.
 
+mod app_grid;
 mod apps;
 mod calculator;
 mod clipboard_history;

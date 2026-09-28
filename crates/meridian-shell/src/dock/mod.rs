@@ -31,6 +31,7 @@ use self::{
 };
 use crate::{
     Shell,
+    app_grid::AppGrid,
     apps::{self, Apps},
     glass::Corners,
     launcher::Launcher,
@@ -109,6 +110,7 @@ pub struct Dock {
     shell: Rc<Shell>,
     settings: Option<gio::Settings>,
     launcher: Rc<Launcher>,
+    app_grid: Rc<AppGrid>,
     window: gtk::Window,
     row: DockRow,
     plate: gtk::Box,
@@ -172,7 +174,13 @@ impl Dock {
         }
         motion::add_timed_style(STYLE);
         let launcher = Launcher::new(shell, application, settings.as_ref());
-        let dock = Self::new(shell, application, settings.as_ref(), &launcher);
+        let app_grid = AppGrid::new(shell, application, settings.as_ref());
+        let dock = Self::new(
+            shell,
+            application,
+            settings.as_ref(),
+            (&launcher, &app_grid),
+        );
         let show_apps = gio::SimpleAction::new("show-apps", None);
         let weak = Rc::downgrade(&dock);
         show_apps.connect_activate(move |_, _| {
@@ -188,7 +196,7 @@ impl Dock {
         shell: &Rc<Shell>,
         application: &adw::Application,
         settings: Option<&gio::Settings>,
-        launcher: &Rc<Launcher>,
+        launchers: (&Rc<Launcher>, &Rc<AppGrid>),
     ) -> Rc<Self> {
         let window = gtk::Window::builder()
             .application(application)
@@ -236,7 +244,8 @@ impl Dock {
         let dock = Rc::new(Self {
             shell: Rc::clone(shell),
             settings: settings.cloned(),
-            launcher: Rc::clone(launcher),
+            launcher: Rc::clone(launchers.0),
+            app_grid: Rc::clone(launchers.1),
             window,
             row,
             plate,
@@ -1163,6 +1172,7 @@ impl Dock {
         if self.launcher.shown() {
             self.launcher.close();
         }
+        self.app_grid.close();
         let windows = self.windows_of(item);
         let wayland = &self.shell.wayland;
         if item.kind == Kind::Minimized {
@@ -1226,7 +1236,17 @@ impl Dock {
             .as_ref()
             .map(|monitor| self.spared_area(monitor))
             .unwrap_or_default();
-        self.launcher.toggle(monitor.as_ref(), spared);
+        let full_screen = motion::appearance().is_some_and(|appearance| {
+            motion::has_key(&appearance, "launcher")
+                && appearance.string("launcher") == "full-screen"
+        });
+        if full_screen {
+            self.launcher.close();
+            self.app_grid.toggle(monitor.as_ref());
+        } else {
+            self.app_grid.close();
+            self.launcher.toggle(monitor.as_ref(), spared);
+        }
     }
 
     fn spared_area(&self, monitor: &gdk::Monitor) -> Rect {

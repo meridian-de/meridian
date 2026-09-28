@@ -38,6 +38,15 @@
       <summary>When the scheduled dark style ends</summary>
       <description>In minutes after midnight, local time; before dark-style-from, it ends the next day.</description>
     </key>
+    <key name="launcher" type="s">
+      <choices>
+        <choice value="menu"/>
+        <choice value="full-screen"/>
+      </choices>
+      <default>'menu'</default>
+      <summary>How Show Apps looks</summary>
+      <description>"menu" is a card in the middle of the display, the categories beside a list; "full-screen" covers the display with pages of app icons and their folders.</description>
+    </key>
     <key name="shell-dark" type="b">
       <default>false</default>
       <summary>Whether the shell is always dark</summary>
