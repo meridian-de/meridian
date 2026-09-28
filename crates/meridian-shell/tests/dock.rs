@@ -21,6 +21,7 @@ const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const ALPHA: &str = "org.example.Alpha";
 const BETA: &str = "org.example.Beta";
 const CARD: u32 = 0x36_36_3a;
+const PICKED: u32 = 0x35_47_5f;
 
 fn centre(rect: Rect) -> (i32, i32) {
     (rect.x + rect.width / 2, rect.y + rect.height / 2)
@@ -1250,6 +1251,28 @@ fn an_app_is_found_by_typing_and_started_with_enter() {
         apps.dock.setting("org.meridian.dock", "launcher-recent"),
         format!("['{BETA}.desktop']")
     );
+}
+
+#[test]
+fn a_category_is_picked_from_the_icons_down_the_right() {
+    let dock = Dock::start();
+    let game = "org.example.Game";
+    install(
+        &dock.session,
+        game,
+        &mark(&dock.session, game),
+        "Categories=Game;\n",
+    );
+    let apps = ShowApps::from(dock);
+    // Beside the icon of All, the first, at the top right of the card.
+    let all = (apps.dock.width / 2 + 300, apps.dock.height / 2 - 185);
+    let all_picked = || close_to(apps.dock.screenshot().pixel(all.0, all.1), PICKED, 8);
+    assert!(all_picked());
+    let compositor = apps.dock.session.compositor();
+    compositor.key("Tab", KeyAction::Tap);
+    wait_until("another category picked", || !all_picked());
+    apps.dock.click(all);
+    wait_until("All picked again", all_picked);
 }
 
 #[test]

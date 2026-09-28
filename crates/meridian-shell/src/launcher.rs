@@ -1,6 +1,6 @@
 //! Show Apps: the installed apps in a card in the middle of the display, a
-//! search field over a column of categories beside the list, walked with the
-//! arrow keys and started with Enter or a click. The search also works out
+//! search field over the list, and the categories as icons down its right.
+//! The list is walked with the arrow keys and started with Enter or a click. The search also works out
 //! sums, and finds open windows and the pages of Settings, each unless turned
 //! off. At its foot are the user, and buttons for Settings, locking, logging
 //! out and shutting down. It holds the keyboard while it is open, and a click
@@ -430,8 +430,8 @@ impl Launcher {
             .build();
         let body = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         scrolled.set_hexpand(true);
-        body.append(&categories);
         body.append(&scrolled);
+        body.append(&categories);
         let (foot, session_buttons) = foot();
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
         inside.append(&search);
@@ -851,20 +851,19 @@ pub(crate) fn remember_started(settings: &gio::Settings, app: &gio_unix::Desktop
 fn category_column() -> (gtk::Box, Vec<gtk::ToggleButton>) {
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(2)
+        .spacing(4)
         .css_classes(["launcher-categories"])
         .build();
     let buttons = CATEGORIES
         .iter()
         .map(|category| {
-            let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-            content.append(&gtk::Image::from_icon_name(category.icon));
-            content.append(&gtk::Label::new(Some(category.name)));
             let button = gtk::ToggleButton::builder()
-                .child(&content)
+                .icon_name(category.icon)
+                .tooltip_text(category.name)
                 .css_classes(["launcher-category"])
                 .focusable(false)
                 .build();
+            button.update_property(&[gtk::accessible::Property::Label(category.name)]);
             column.append(&button);
             button
         })
