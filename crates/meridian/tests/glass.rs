@@ -189,3 +189,33 @@ fn glass_without_contrast_leaves_it_be() {
         rgb(BLUE)
     ));
 }
+
+#[test]
+fn black_meeting_white_blurs_to_the_light_between_them() {
+    let session = Session::configured(|config| config.output_size = Some(Size::from((800, 500))));
+    let mut clients = Vec::new();
+    for (name, color, x) in [("black", 0x00_0000, 0), ("white", 0xFF_FFFF, 400)] {
+        let (client, window) = session.open_window(
+            Solid::new(name, color)
+                .decorations(Decorations::Client)
+                .size(400, 500),
+        );
+        session.move_window(window.id, x, 0);
+        clients.push(client);
+    }
+    let (_glass, window) = session.open_window(
+        Solid::new("glass", 0)
+            .tint(0)
+            .glass(30)
+            .decorations(Decorations::Client)
+            .size(300, 200),
+    );
+    session.move_window(window.id, 300, 150);
+    session.settle();
+    // Half the light, encoded, is well above half the value.
+    let middle = session.screenshot().pixel(400, 250);
+    assert!(
+        middle.iter().all(|&channel| (160..=205).contains(&channel)),
+        "{middle:?}"
+    );
+}

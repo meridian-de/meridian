@@ -42,6 +42,7 @@ const SLACK: i32 = 32;
 /// The programs glass is drawn with, compiled once per renderer.
 #[derive(Debug, Clone)]
 pub struct GlassShaders {
+    first: GlesTexProgram,
     down: GlesTexProgram,
     up: GlesTexProgram,
     pane: GlesTexProgram,
@@ -58,11 +59,12 @@ impl GlassShaders {
                 .replace("//_DITHER_", DITHER)
         };
         let texel = [UniformName::new("texel", UniformType::_2f)];
+        let down = |defines: &str| {
+            source(include_str!("shaders/blur_down.frag")).replace("//_FIRST_", defines)
+        };
         Ok(Self {
-            down: renderer.compile_custom_texture_shader(
-                source(include_str!("shaders/blur_down.frag")),
-                &texel,
-            )?,
+            first: renderer.compile_custom_texture_shader(down("#define FIRST"), &texel)?,
+            down: renderer.compile_custom_texture_shader(down(""), &texel)?,
             up: renderer.compile_custom_texture_shader(
                 source(include_str!("shaders/blur_up.frag")),
                 &texel,
@@ -325,20 +327,20 @@ impl Backdrop {
         frost: u32,
         scale: Scale<f64>,
     ) -> Result<Self, GlesError> {
-        let mut texture = |size: Size<i32, Physical>| {
-            renderer.create_buffer(Fourcc::Abgr8888, (size.w.max(1), size.h.max(1)).into())
+        let mut texture = |format: Fourcc, size: Size<i32, Physical>| {
+            renderer.create_buffer(format, (size.w.max(1), size.h.max(1)).into())
         };
         let mut steps = Vec::new();
         let mut step = area.size;
         for _ in 0..=frost {
-            steps.push(texture(step)?);
+            steps.push(texture(Fourcc::Abgr16161616f, step)?);
             step = ((step.w + 1) / 2, (step.h + 1) / 2).into();
         }
         Ok(Self {
             area,
             frost,
             damage: OutputDamageTracker::new(area.size, scale, Transform::Normal),
-            behind: texture(area.size)?,
+            behind: texture(Fourcc::Abgr8888, area.size)?,
             drawn: false,
             steps,
             commit: CommitCounter::default(),
@@ -385,8 +387,13 @@ impl Backdrop {
         shaders: &GlassShaders,
     ) -> Result<(), GlesError> {
         let mut from = self.behind.clone();
-        for step in &mut self.steps[1..] {
-            pass(renderer, &shaders.down, &from, step)?;
+        for (index, step) in self.steps[1..].iter_mut().enumerate() {
+            let program = if index == 0 {
+                &shaders.first
+            } else {
+                &shaders.down
+            };
+            pass(renderer, program, &from, step)?;
             from = step.clone();
         }
         let doubled = self.steps.len() - 1;

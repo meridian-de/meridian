@@ -36,8 +36,8 @@ float rolled_off(float value, float brightest) {
 // through. Dark glass scales each colour as a whole, so that it keeps its
 // hue; light glass lets in white, as much as each needs, as frosting lit
 // from the front does.
-vec3 through_glass(vec3 encoded, bool light) {
-    vec3 color = pow(max(encoded, 0.0), vec3(2.2));
+vec3 through_glass(vec3 linear, bool light) {
+    vec3 color = max(linear, 0.0);
     float grey = dot(color, LUMINANCE);
     color = grey + SATURATION * (color - grey);
     float luminance = clamp(dot(color, LUMINANCE), 0.0, 1.0);
@@ -49,7 +49,7 @@ vec3 through_glass(vec3 encoded, bool light) {
         float toned = rolled_off(luminance, pow(BRIGHTEST_UNDER_DARK, 2.2));
         color = luminance > 1e-6 ? color * toned / luminance : vec3(toned);
     }
-    return pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
+    return clamp(color, 0.0, 1.0);
 }
 
 void main() {
@@ -59,6 +59,9 @@ void main() {
     if (contrast > 0.5 && color.a > 0.0) {
         color = vec4(through_glass(color.rgb / color.a, contrast > 1.5) * color.a, color.a);
     }
+    // The blur is of light, and the output takes it encoded.
+    if (color.a > 0.0)
+        color = vec4(pow(color.rgb / color.a, vec3(1.0 / 2.2)) * color.a, color.a);
     color = color * alpha * coverage(p, shape_size, vec4(radius));
 
 #if defined(DEBUG_FLAGS)
