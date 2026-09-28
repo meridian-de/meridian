@@ -360,6 +360,36 @@ fn a_window_clicked_is_focused() {
 }
 
 #[test]
+fn the_window_under_the_pointer_closes_from_its_button() {
+    let overview = Overview::start(false);
+    overview.open();
+    let red = overview.window("red").id;
+    let place = overview.place(red);
+    let (x, y) = place.center();
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(x),
+            y: f64::from(y),
+        }));
+    overview.session.settle();
+    // Its top right corner, where the button is.
+    let corner = (place.x + place.width, place.y);
+    overview.session.click(corner.0, corner.1);
+    wait_until(
+        || {
+            overview
+                .session
+                .windows()
+                .iter()
+                .all(|window| window.id != red)
+        },
+        "red closed",
+    );
+    assert!(overview.active());
+}
+
+#[test]
 fn a_click_beside_the_windows_goes_back() {
     let overview = Overview::start(false);
     overview.open();

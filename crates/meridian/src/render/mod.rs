@@ -24,7 +24,7 @@ use smithay::{
             utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
         },
         gles::{GlesRenderer, GlesTexture},
-        utils::RendererSurfaceStateUserData,
+        utils::{CommitCounter, RendererSurfaceStateUserData},
     },
     desktop::{PopupManager, WindowSurfaceType, layer_map_for_output},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
@@ -226,8 +226,8 @@ pub fn output_elements(
         let spread = overview.and_then(|open| open.slid_pose(window, workspaces, output, now));
         let offset = workspaces.window_offset(window, output, now);
         if let (Some(pose), Some(overview)) = (spread, overview) {
-            painter.window(window, pose, blocked);
-            painter.overview_highlight(overview, selected.filter(|_| lifted(window.id)));
+            let selected = selected.filter(|_| lifted(window.id));
+            painter.spread_window(window, pose, blocked, overview, selected);
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {
             painter.window_on_workspace(window, blocked, output, offset);
         }
@@ -733,6 +733,57 @@ impl Painter<'_> {
             Rectangle::new(at - self.place.origin.to_f64(), size),
             overview::TITLE_PILL,
             Radii::all(size.h / 2.0),
+            alpha,
+        )));
+    }
+
+    fn spread_window(
+        &mut self,
+        window: &mut Window,
+        pose: Pose,
+        blocked: bool,
+        overview: &Overview,
+        selected: Option<(WindowId, Pose, f64)>,
+    ) {
+        if overview.closer() == Some(window.id) {
+            self.overview_close_button(overview, pose);
+        }
+        self.window(window, pose, blocked);
+        self.overview_highlight(overview, selected);
+    }
+
+    fn overview_close_button(&mut self, overview: &Overview, pose: Pose) {
+        let alpha = overview.shown.value(self.now) as f32;
+        let area = overview::close_button(pose.frame);
+        let origin = self.place.origin.to_f64();
+        let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
+        let icon = self.assets.titlebar.icon(
+            self.renderer,
+            &self.look.icon_theme,
+            "window-close-symbolic",
+            pixels,
+        );
+        if let Some(texture) = icon {
+            let inset = (overview::CLOSE_SIZE - ICON_SIZE) / 2.0;
+            self.elements.push(OutputElement::Icon(ButtonIcon::new(
+                overview.close_icon.clone(),
+                CommitCounter::default(),
+                &self.assets.titlebar,
+                texture,
+                Rectangle::new(
+                    area.loc - origin + Point::from((inset, inset)),
+                    (ICON_SIZE, ICON_SIZE).into(),
+                ),
+                [1.0; 4],
+                alpha,
+            )));
+        }
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            overview.close_button.clone(),
+            &self.assets.shaders,
+            Rectangle::new(area.loc - origin, area.size),
+            overview::CLOSE_COLOR,
+            Radii::all(overview::CLOSE_SIZE / 2.0),
             alpha,
         )));
     }

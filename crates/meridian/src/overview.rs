@@ -66,6 +66,10 @@ const STRIP_BELOW: i32 = 32;
 /// How far the ring reaches out around the workspace shown, and the one a
 /// window would be dropped on.
 pub const WORKSPACE_RING: f64 = 3.0;
+/// The button closing the window the pointer is over, on its top right
+/// corner: how wide, and its color, premultiplied.
+pub const CLOSE_SIZE: f64 = 28.0;
+pub const CLOSE_COLOR: [f32; 4] = [0.08, 0.08, 0.08, 0.85];
 /// Pointer distance threshold that starts a window drag instead of a click.
 const LEAST_DRAG: f64 = 8.0;
 const SHRINK_REACH: f64 = 240.0;
@@ -82,6 +86,9 @@ pub struct Overview {
     pub title: Option<Title>,
     pub dim: Id,
     pub highlight: Id,
+    closer: Option<WindowId>,
+    pub close_button: Id,
+    pub close_icon: Id,
     /// Every workspace on every output.
     pub strip: Vec<WorkspaceThumbnail>,
     flights: Vec<Flight>,
@@ -94,6 +101,7 @@ struct Press {
     window: Option<WindowId>,
     from: Option<(WorkspaceId, Rectangle<f64, Logical>)>,
     dragged: Option<Point<f64, Logical>>,
+    closing: Option<WindowId>,
 }
 
 #[derive(Debug)]
@@ -237,6 +245,24 @@ impl Overview {
 
     pub fn selected(&self) -> Option<WindowId> {
         self.selected.filter(|_| self.active)
+    }
+
+    /// The window whose close button shows: the pointer is over it, and
+    /// it is not being dragged.
+    pub fn closer(&self) -> Option<WindowId> {
+        self.closer
+            .filter(|_| self.active && self.dragged().is_none())
+    }
+
+    fn on_close_button(
+        &self,
+        id: WindowId,
+        here: Pose,
+        now: Instant,
+        point: Point<f64, Logical>,
+    ) -> bool {
+        self.pose(id, now, here)
+            .is_some_and(|pose| close_button(pose.frame).contains(point))
     }
 
     /// The windows laid out and where, without the selected one's lift.
@@ -383,6 +409,9 @@ impl State {
             title: None,
             dim: Id::new(),
             highlight: Id::new(),
+            closer: None,
+            close_button: Id::new(),
+            close_icon: Id::new(),
             strip: Vec::new(),
             flights: Vec::new(),
             leaving: Vec::new(),
@@ -448,6 +477,7 @@ impl State {
         }
         overview.places.retain(|place| place.id != id);
         overview.flights.retain(|flight| flight.id != id);
+        overview.closer.take_if(|&mut closer| closer == id);
         let selected = overview.selected.take().filter(|&selected| selected != id);
         self.lay_out_overview();
         self.select(selected);
@@ -508,7 +538,17 @@ impl State {
                 return;
             }
         }
-        if let Some(hovered) = overview.place_at(point) {
+        let now = Instant::now();
+        let hovered = overview.place_at(point);
+        let kept = overview.closer.filter(|&id| {
+            self.shell
+                .windows
+                .iter()
+                .find(|window| window.id == id)
+                .is_some_and(|window| overview.on_close_button(id, window.pose(now), now, point))
+        });
+        overview.closer = kept.or(hovered);
+        if let Some(hovered) = hovered {
             self.select(Some(hovered));
         }
     }
@@ -524,13 +564,28 @@ impl State {
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
+        let on_close_button = |overview: &Overview, id: WindowId| {
+            self.shell
+                .windows
+                .iter()
+                .find(|window| window.id == id)
+                .is_some_and(|window| overview.on_close_button(id, window.pose(now), now, point))
+        };
         if pressed {
+            let closing = overview
+                .closer()
+                .filter(|&id| on_close_button(overview, id));
             let pictured = overview.pictured_at(&self.shell.windows, &self.shell.workspaces, point);
             overview.pressed = Some(Press {
                 at: point,
-                window: overview.place_at(point).or(pictured.map(|(id, _, _)| id)),
+                window: if closing.is_some() {
+                    None
+                } else {
+                    overview.place_at(point).or(pictured.map(|(id, _, _)| id))
+                },
                 from: pictured.map(|(_, workspace, at)| (workspace, at)),
                 dragged: None,
+                closing,
             });
             return;
         }
@@ -544,6 +599,12 @@ impl State {
             overview.pose(id, now, window.pose(now))
         });
         overview.pressed = None;
+        if let Some(id) = press.closing {
+            if on_close_button(overview, id) {
+                self.close(id);
+            }
+            return;
+        }
         match (press.window, press.dragged, workspace) {
             (Some(id), Some(_), _) => {
                 let from = press.from.map(|(from, _)| from);
@@ -997,6 +1058,17 @@ fn placed_pose(frame: Rectangle<f64, Logical>) -> Pose {
         round: 1.0,
         whole: true,
     }
+}
+
+/// The selected window's frame: larger, but with its highlight short of
+/// halfway to the windows beside it, however large it is.
+/// Where the close button of a window shown in `frame` is.
+pub fn close_button(frame: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
+    let middle = Point::from((frame.loc.x + frame.size.w, frame.loc.y));
+    Rectangle::new(
+        middle - Point::from((CLOSE_SIZE / 2.0, CLOSE_SIZE / 2.0)),
+        (CLOSE_SIZE, CLOSE_SIZE).into(),
+    )
 }
 
 fn lift(frame: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
