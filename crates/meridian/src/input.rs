@@ -7,7 +7,7 @@ use smithay::{
         InputBackend, InputEvent, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
         PointerMotionEvent, TouchEvent,
     },
-    input::pointer::AxisFrame,
+    input::{pointer::AxisFrame, tablet::TabletDescriptor},
     utils::{Logical, Point},
 };
 
@@ -16,15 +16,21 @@ use crate::{eis::DETENT, gestures::Gesture, shell::output_area, state::State};
 impl State {
     pub(crate) fn process_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
         match event {
-            InputEvent::DeviceAdded { device }
-                if device.has_capability(DeviceCapability::Touch) =>
-            {
-                self.add_touchscreen();
+            InputEvent::DeviceAdded { device } => {
+                if device.has_capability(DeviceCapability::Touch) {
+                    self.add_touchscreen();
+                }
+                if device.has_capability(DeviceCapability::TabletTool) {
+                    self.add_tablet(&TabletDescriptor::from(&device));
+                }
             }
-            InputEvent::DeviceRemoved { device }
-                if device.has_capability(DeviceCapability::Touch) =>
-            {
-                self.remove_touchscreen();
+            InputEvent::DeviceRemoved { device } => {
+                if device.has_capability(DeviceCapability::Touch) {
+                    self.remove_touchscreen();
+                }
+                if device.has_capability(DeviceCapability::TabletTool) {
+                    self.remove_tablet(&TabletDescriptor::from(&device));
+                }
             }
             InputEvent::Keyboard { event } => {
                 self.key(event.key_code(), event.state(), event.time());
@@ -90,6 +96,10 @@ impl State {
                 let cancelled = event.cancelled();
                 self.gesture(Gesture::HoldEnd { cancelled }, event.time());
             }
+            event @ (InputEvent::TabletToolProximity { .. }
+            | InputEvent::TabletToolAxis { .. }
+            | InputEvent::TabletToolTip { .. }
+            | InputEvent::TabletToolButton { .. }) => self.pen_input(event),
             _ => {}
         }
     }

@@ -153,7 +153,7 @@ impl State {
         }
     }
 
-    fn finger_at(&mut self, at: Point<f64, Logical>) -> Finger {
+    pub(crate) fn finger_at(&mut self, at: Point<f64, Logical>) -> Finger {
         if self.locked() {
             let hit = self.lock_surface_under(at);
             if hit.is_some() {

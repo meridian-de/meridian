@@ -47,6 +47,7 @@ mod shell;
 mod snap_layouts;
 mod state;
 mod switcher;
+mod tablet;
 mod tearing;
 mod theme_fade;
 mod tiling;

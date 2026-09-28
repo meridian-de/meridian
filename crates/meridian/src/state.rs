@@ -64,6 +64,7 @@ use smithay::{
         },
         shm::ShmState,
         socket::ListeningSocketSource,
+        tablet_manager::TabletManagerState,
         text_input::TextInputManagerState,
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
@@ -100,6 +101,7 @@ use crate::{
     settings::{Desktop, Input, Watcher, WindowButton},
     snap_layouts::SnapLayouts,
     switcher::Switcher,
+    tablet::Pen,
     theme_fade::ThemeFade,
     tiling::Snapping,
     toplevels::{Dock, Toplevels},
@@ -159,6 +161,7 @@ pub struct State {
     pub touches: HashMap<u32, Finger>,
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
+    pub pen: Pen,
     /// Where pictures are handed back once loaded.
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
 
@@ -481,6 +484,7 @@ impl State {
         BackgroundEffectState::new::<Self>(&dh);
         CommitTimingManagerState::new::<Self>(&dh);
         ContentTypeState::new::<Self>(&dh);
+        TabletManagerState::new::<Self>(&dh);
         InputMethodManagerState::new::<Self, _>(&dh, unsandboxed);
         let backend = match config.backend {
             BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),
@@ -562,6 +566,7 @@ impl State {
             layer_focus: None,
             touches: HashMap::new(),
             touchscreens: 0,
+            pen: Pen::default(),
             pictures,
         };
 

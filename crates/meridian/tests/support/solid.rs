@@ -57,6 +57,9 @@ use wayland_protocols::wp::relative_pointer::zv1::client::{
     zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
 };
 use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1;
+use wayland_protocols::wp::tablet::zv2::client::{
+    zwp_tablet_manager_v2, zwp_tablet_pad_v2, zwp_tablet_seat_v2, zwp_tablet_tool_v2, zwp_tablet_v2,
+};
 use wayland_protocols::wp::tearing_control::v1::client::{
     wp_tearing_control_manager_v1, wp_tearing_control_v1,
 };
@@ -75,7 +78,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 pub use super::heard::Running;
 use super::{
     glass::{meridian_glass_manager_v1, meridian_glass_v1},
-    heard::{Gesturing, Heard, Pointing, Shell, Touching},
+    heard::{Gesturing, Heard, Penning, Pointing, Shell, Touching},
     turns::Turns,
 };
 
@@ -130,6 +133,8 @@ pub struct Solid {
     pub inhibit_idle: bool,
     /// Tells the test what the pointer does over it.
     pub pointer: bool,
+    /// Takes drawing tablets, and tells the test what their pens do over it.
+    pub pen: bool,
     /// Tells the test how the pointer moves, over relative-pointer.
     pub relative: bool,
     /// Tells the test of touchpad gestures, over pointer-gestures.
@@ -257,6 +262,7 @@ impl Solid {
             inhibit_shortcuts: false,
             inhibit_idle: false,
             pointer: false,
+            pen: false,
             relative: false,
             gestures: false,
             text_field: false,
@@ -414,6 +420,12 @@ impl Solid {
     pub fn hearing_pointer(mut self) -> Self {
         self.input = true;
         self.pointer = true;
+        self
+    }
+
+    pub fn hearing_pen(mut self) -> Self {
+        self.input = true;
+        self.pen = true;
         self
     }
 
@@ -628,6 +640,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
     if client.options.presentation {
         client.presentation = Some(globals.bind(&handle, 1..=2, ()).expect("wp_presentation"));
     }
+    client.take_tablets(&globals, &handle);
     if client.options.scales {
         client.listen_for_scales(&globals, &handle);
     }
@@ -1558,6 +1571,51 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
     }
 }
 
+impl Dispatch<zwp_tablet_seat_v2::ZwpTabletSeatV2, ()> for Client {
+    fn event(
+        _: &mut Self,
+        _: &zwp_tablet_seat_v2::ZwpTabletSeatV2,
+        _: zwp_tablet_seat_v2::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+
+    wayland_client::event_created_child!(Client, zwp_tablet_seat_v2::ZwpTabletSeatV2, [
+        zwp_tablet_seat_v2::EVT_TABLET_ADDED_OPCODE => (zwp_tablet_v2::ZwpTabletV2, ()),
+        zwp_tablet_seat_v2::EVT_TOOL_ADDED_OPCODE => (zwp_tablet_tool_v2::ZwpTabletToolV2, ()),
+        zwp_tablet_seat_v2::EVT_PAD_ADDED_OPCODE => (zwp_tablet_pad_v2::ZwpTabletPadV2, ()),
+    ]);
+}
+
+impl Dispatch<zwp_tablet_tool_v2::ZwpTabletToolV2, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zwp_tablet_tool_v2::ZwpTabletToolV2,
+        event: zwp_tablet_tool_v2::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use zwp_tablet_tool_v2::Event;
+        let penning = match event {
+            Event::ProximityIn { .. } => Penning::In,
+            Event::ProximityOut => Penning::Out,
+            Event::Down { .. } => Penning::Down,
+            Event::Up => Penning::Up,
+            Event::Motion { x, y } => Penning::Motion(x, y),
+            Event::Pressure { pressure } => Penning::Pressure(pressure),
+            Event::Button { button, state, .. } => Penning::Button {
+                button,
+                pressed: state == WEnum::Value(zwp_tablet_tool_v2::ButtonState::Pressed),
+            },
+            _ => return,
+        };
+        client.hear(Heard::Pen(penning));
+    }
+}
+
 fn pointing(event: &wl_pointer::Event) -> Option<Pointing> {
     let vertical =
         |axis: &WEnum<wl_pointer::Axis>| *axis == WEnum::Value(wl_pointer::Axis::VerticalScroll);
@@ -1621,6 +1679,16 @@ macro_rules! ignore_events {
 }
 
 impl Client {
+    fn take_tablets(&self, globals: &GlobalList, handle: &QueueHandle<Self>) {
+        if !self.options.pen {
+            return;
+        }
+        let tablets: zwp_tablet_manager_v2::ZwpTabletManagerV2 = globals
+            .bind(handle, 1..=1, ())
+            .expect("zwp_tablet_manager_v2");
+        tablets.get_tablet_seat(self.seat.as_ref().expect("wl_seat"), handle, ());
+    }
+
     fn hold(
         &mut self,
         pointer: &wl_pointer::WlPointer,
@@ -1772,6 +1840,9 @@ impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for Cl
 }
 
 ignore_events!(
+    zwp_tablet_manager_v2::ZwpTabletManagerV2,
+    zwp_tablet_v2::ZwpTabletV2,
+    zwp_tablet_pad_v2::ZwpTabletPadV2,
     zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
     zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,

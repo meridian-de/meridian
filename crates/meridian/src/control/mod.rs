@@ -38,6 +38,8 @@ pub enum Request {
     },
     Screenshot(Shot),
     Pointer(PointerAction),
+    /// A drawing tablet's pen.
+    Pen(PenAction),
     /// A key, found by its keysym in the keymap, with Shift when it is on the
     /// shifted level.
     Key {
@@ -128,6 +130,28 @@ pub enum KeyAction {
     Release,
     /// Pressed and released.
     Tap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PenAction {
+    /// Brought near the tablet, over this point.
+    Near {
+        x: f64,
+        y: f64,
+    },
+    MoveTo {
+        x: f64,
+        y: f64,
+        pressure: f64,
+    },
+    /// Its tip down on the tablet, or lifted.
+    Tip(bool),
+    Button {
+        button: u32,
+        pressed: bool,
+    },
+    /// Taken away from the tablet.
+    Away,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

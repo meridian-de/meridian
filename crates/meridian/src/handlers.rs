@@ -605,6 +605,14 @@ impl smithay::wayland::xdg_system_bell::XdgSystemBellHandler for State {
 
 impl smithay::input::tablet::TabletSeatHandler for State {
     type ToolFocus = WlSurface;
+
+    fn tablet_tool_image(
+        &mut self,
+        _: &smithay::backend::input::TabletToolDescriptor,
+        image: CursorImageStatus,
+    ) {
+        self.shell.cursor.set(image);
+    }
 }
 
 smithay::delegate_dispatch2!(State);

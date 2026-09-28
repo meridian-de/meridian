@@ -121,6 +121,8 @@ pub enum Heard {
     /// Whether its window holds the pointer, locked or confined.
     Held(bool),
     Touch(Touching),
+    /// What a drawing tablet's pen did over its windows, over tablet-v2.
+    Pen(Penning),
     /// What it last drew was shown, as presentation-time tells it, on an
     /// output showing a frame every `refresh` nanoseconds.
     Presented {
@@ -145,6 +147,22 @@ pub enum Gesturing {
     PinchBegin { fingers: u32 },
     PinchUpdate { scale: f64, rotation: f64 },
     PinchEnd { cancelled: bool },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Penning {
+    In,
+    Out,
+    Down,
+    Up,
+    /// Where it moved to, in the surface.
+    Motion(f64, f64),
+    /// How hard it presses, from 0 to 65535.
+    Pressure(u32),
+    Button {
+        button: u32,
+        pressed: bool,
+    },
 }
 
 /// Touch on its windows, positions in the surface the finger came down on.
