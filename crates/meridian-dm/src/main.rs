@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use meridian_dm::{
@@ -34,6 +34,7 @@ const ICONS: &str = "/var/lib/AccountsService/icons";
 const DATA_DIRS: &str = "/usr/local/share:/usr/share";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
 const TRIES: u32 = 3;
+const LASTING: Duration = Duration::from_secs(10);
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -71,6 +72,7 @@ fn manage() -> Result<(), String> {
         std::os::unix::fs::chown(&socket, Some(greeter.uid), Some(greeter.gid))
             .and_then(|()| fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)))
             .map_err(|error| format!("cannot hand {} over: {error}", socket.display()))?;
+        let began = Instant::now();
         let mut login_screen = start_login_screen(&program, &command, &socket)?;
         let Some(stream) = reached(&listener, &mut login_screen)
             .map_err(|error| format!("cannot hear the login screen: {error}"))?
@@ -82,7 +84,6 @@ fn manage() -> Result<(), String> {
             thread::sleep(Duration::from_secs(2));
             continue;
         };
-        missed = 0;
         if let Err(error) = vt::activate(GREETER_VT) {
             eprintln!("mdm: cannot show the login screen: {error}");
         }
@@ -118,8 +119,20 @@ fn manage() -> Result<(), String> {
         // Closing its connection is what lets the login screen go.
         drop(stream);
         let _ = login_screen.wait();
+        let logged_in = session.is_some();
         if let Some(session) = session {
             let _ = session.wait();
+        }
+        // One that ends on its own at once would otherwise come up again and
+        // again, taking the display back and forth from the console.
+        if logged_in || began.elapsed() >= LASTING {
+            missed = 0;
+        } else {
+            missed += 1;
+            if missed == TRIES {
+                return Err("the login screen keeps ending".to_owned());
+            }
+            thread::sleep(Duration::from_secs(2));
         }
     }
 }
