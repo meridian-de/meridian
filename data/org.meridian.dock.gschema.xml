@@ -45,6 +45,11 @@
       <summary>The apps started last from Show Apps</summary>
       <description>Desktop file ids, the last one first.</description>
     </key>
+    <key name="launcher-usage" type="a{su}">
+      <default>{}</default>
+      <summary>How often each app was started from Show Apps or the overview</summary>
+      <description>Desktop file ids and the number of times each was started, which order the apps a search finds alike.</description>
+    </key>
     <key name="launcher-calculator" type="b">
       <default>true</default>
       <summary>Whether Show Apps works out sums typed into its search</summary>

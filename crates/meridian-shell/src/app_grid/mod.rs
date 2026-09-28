@@ -19,9 +19,10 @@ use self::folders::Folder;
 use crate::{
     Shell,
     glass::Corners,
-    launcher::{self, Searchable, remember_started, shared_category},
+    launcher::{self, shared_category},
     motion::{self, Unfold},
     overlays,
+    search::{Searchable, remember_started},
 };
 
 const STYLE: &str = include_str!("app_grid.css");

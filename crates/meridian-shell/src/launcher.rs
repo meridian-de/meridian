@@ -21,6 +21,7 @@ use crate::{
     glass::Corners,
     motion::{self, Unfold},
     overlays,
+    search::{NOT_FOUND, SETTINGS_PAGES, Searchable, finds, recent, remember_started},
     wayland::Rect,
 };
 
@@ -29,7 +30,6 @@ const RECENT: usize = 1;
 const WIDTH: i32 = 660;
 const LIST_HEIGHT: i32 = 380;
 const ICON_SIZE: i32 = 40;
-const RECENT_COUNT: usize = 12;
 /// Its name among the overlays, one open at a time.
 pub const OVERLAY: &str = "apps";
 
@@ -106,124 +106,6 @@ const CATEGORIES: &[Category] = &[
     },
 ];
 
-struct SettingsPage {
-    name: &'static str,
-    title: &'static str,
-    icon: &'static str,
-    keywords: &'static str,
-}
-
-const SETTINGS_PAGES: &[SettingsPage] = &[
-    SettingsPage {
-        name: "appearance",
-        title: "Appearance",
-        icon: "preferences-desktop-appearance-symbolic",
-        keywords: "dark light style accent colour color wallpaper background theme icons cursor fonts text glass animations show apps launcher full screen",
-    },
-    SettingsPage {
-        name: "network",
-        title: "Network & Bluetooth",
-        icon: "network-wireless-symbolic",
-        keywords: "wifi wi-fi wireless ethernet wired internet connection password vpn wireguard openvpn bluetooth devices pair headphones",
-    },
-    SettingsPage {
-        name: "displays",
-        title: "Displays",
-        icon: "video-display-symbolic",
-        keywords: "monitors screens resolution scale refresh rate brightness arrangement night light warm",
-    },
-    SettingsPage {
-        name: "sound",
-        title: "Sound",
-        icon: "audio-speakers-symbolic",
-        keywords: "volume audio speakers headphones microphone output input apps alerts bell louder",
-    },
-    SettingsPage {
-        name: "notifications",
-        title: "Notifications",
-        icon: "preferences-system-notifications-symbolic",
-        keywords: "do not disturb banners alerts sounds apps lock screen",
-    },
-    SettingsPage {
-        name: "panel",
-        title: "Panel",
-        icon: "go-top-symbolic",
-        keywords: "top bar clock date tray",
-    },
-    SettingsPage {
-        name: "dock",
-        title: "Dock",
-        icon: "user-bookmarks-symbolic",
-        keywords: "icons auto-hide magnification show apps launcher downloads trash folders",
-    },
-    SettingsPage {
-        name: "keyboard",
-        title: "Keyboard",
-        icon: "input-keyboard-symbolic",
-        keywords: "layouts input sources language repeat compose",
-    },
-    SettingsPage {
-        name: "shortcuts",
-        title: "Keyboard Shortcuts",
-        icon: "preferences-desktop-keyboard-shortcuts-symbolic",
-        keywords: "keys bindings hotkeys",
-    },
-    SettingsPage {
-        name: "mouse",
-        title: "Mouse & Touchpad",
-        icon: "input-mouse-symbolic",
-        keywords: "pointer speed scrolling tap click",
-    },
-    SettingsPage {
-        name: "multitasking",
-        title: "Multitasking",
-        icon: "preferences-desktop-multitasking-symbolic",
-        keywords: "workspaces switcher alt tab",
-    },
-    SettingsPage {
-        name: "behaviour",
-        title: "Behaviour",
-        icon: "preferences-system-symbolic",
-        keywords: "windows tiling snap layouts overview hot corner screenshots frame rate",
-    },
-    SettingsPage {
-        name: "window-rules",
-        title: "Window Rules",
-        icon: "focus-windows-symbolic",
-        keywords: "apps windows workspace size position opacity always on top",
-    },
-    SettingsPage {
-        name: "power",
-        title: "Power",
-        icon: "power-profile-balanced-symbolic",
-        keywords: "energy mode performance balanced saver battery percentage screen lock blank idle password",
-    },
-    SettingsPage {
-        name: "screen-time",
-        title: "Screen Time",
-        icon: "preferences-system-time-symbolic",
-        keywords: "usage apps hours week",
-    },
-    SettingsPage {
-        name: "default-apps",
-        title: "Default Apps",
-        icon: "application-x-addon-symbolic",
-        keywords: "browser web mail calendar music video photos files editor terminal open with",
-    },
-    SettingsPage {
-        name: "date-time",
-        title: "Date & Time",
-        icon: "preferences-system-time-symbolic",
-        keywords: "clock time zone timezone network ntp calendar day",
-    },
-    SettingsPage {
-        name: "autostart",
-        title: "Autostart",
-        icon: "system-run-symbolic",
-        keywords: "startup login start apps programs",
-    },
-];
-
 struct Hit {
     found: Found,
     title: String,
@@ -235,60 +117,6 @@ enum Found {
     Sum(String),
     Window(u32),
     Page(&'static str),
-}
-
-pub(crate) struct Searchable {
-    name: String,
-    haystack: String,
-    categories: String,
-}
-
-impl Searchable {
-    pub(crate) fn of(app: &gio_unix::DesktopAppInfo) -> Option<(String, Self)> {
-        let id = gio::prelude::AppInfoExt::id(app)?.to_string();
-        let mut haystack = String::new();
-        for part in [
-            app.generic_name().map(|text| text.to_string()),
-            gio::prelude::AppInfoExt::description(app).map(|text| text.to_string()),
-            Some(
-                gio::prelude::AppInfoExt::executable(app)
-                    .display()
-                    .to_string(),
-            ),
-            Some(id.clone()),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(app.keywords().iter().map(ToString::to_string))
-        {
-            haystack.push_str(&part.to_lowercase());
-            haystack.push('\n');
-        }
-        Some((
-            id,
-            Self {
-                name: gio::prelude::AppInfoExt::name(app).to_lowercase(),
-                haystack,
-                categories: format!(";{};", app.categories().unwrap_or_default()),
-            },
-        ))
-    }
-
-    pub(crate) fn in_category(&self, category: &str) -> bool {
-        self.categories.contains(&format!(";{category};"))
-    }
-
-    pub(crate) fn rank(&self, text: &str) -> Option<u8> {
-        if self.name.starts_with(text) {
-            Some(0)
-        } else if self.name.contains(text) {
-            Some(1)
-        } else if self.haystack.contains(text) {
-            Some(2)
-        } else {
-            None
-        }
-    }
 }
 
 #[derive(Default)]
@@ -304,7 +132,7 @@ impl Query {
         self.apps
             .get(id)
             .and_then(|app| app.rank(&self.text))
-            .unwrap_or(3)
+            .unwrap_or(NOT_FOUND)
     }
 
     fn place_in_recent(&self, id: &str) -> usize {
@@ -315,7 +143,7 @@ impl Query {
     }
 
     fn shows(&self, id: &str) -> bool {
-        if !self.text.is_empty() && self.rank(id) > 2 {
+        if !self.text.is_empty() && self.rank(id) >= NOT_FOUND {
             return false;
         }
         match self.category {
@@ -690,9 +518,7 @@ impl Launcher {
     }
 
     fn finds(&self, key: &str) -> bool {
-        self.settings
-            .as_ref()
-            .is_none_or(|settings| !motion::has_key(settings, key) || settings.boolean(key))
+        finds(self.settings.as_ref(), key)
     }
 
     fn find(&self) {
@@ -755,9 +581,7 @@ impl Launcher {
             &self.pages,
             pages
                 .iter()
-                .filter(|page| {
-                    page.title.to_lowercase().contains(&text) || page.keywords.contains(&text)
-                })
+                .filter(|page| page.matches(&text))
                 .map(|page| Hit {
                     found: Found::Page(page.name),
                     title: page.title.to_owned(),
@@ -821,26 +645,6 @@ pub(crate) fn shared_category(first: &Searchable, second: &Searchable) -> Option
                 .any(|member| first.in_category(member) && second.in_category(member))
         })
         .map(|category| category.name)
-}
-
-fn recent(settings: &gio::Settings) -> Vec<String> {
-    settings
-        .strv("launcher-recent")
-        .iter()
-        .map(ToString::to_string)
-        .collect()
-}
-
-pub(crate) fn remember_started(settings: &gio::Settings, app: &gio_unix::DesktopAppInfo) {
-    let Some(id) = gio::prelude::AppInfoExt::id(app) else {
-        return;
-    };
-    let mut last = recent(settings);
-    last.retain(|kept| *kept != id);
-    last.insert(0, id.to_string());
-    last.truncate(RECENT_COUNT);
-    let last: Vec<&str> = last.iter().map(String::as_str).collect();
-    let _ = settings.set_strv("launcher-recent", last);
 }
 
 fn category_column() -> (gtk::Box, Vec<gtk::ToggleButton>) {

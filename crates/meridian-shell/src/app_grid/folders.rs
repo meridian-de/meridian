@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use adw::prelude::*;
 
-use crate::launcher::Searchable;
+use crate::search::Searchable;
 
 const FOLDERS: &str = "org.gnome.desktop.app-folders";
 const FOLDER: &str = "org.gnome.desktop.app-folders.folder";

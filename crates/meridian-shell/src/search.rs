@@ -1,0 +1,358 @@
+//! What Show Apps and the search in the overview find, and in which order:
+//! apps by their names and keywords, the pages of Settings, and how often and
+//! how lately each app was started.
+
+use std::{cmp::Reverse, collections::HashMap};
+
+use gio::prelude::*;
+
+use crate::motion;
+
+/// How many of the apps started last are kept.
+const RECENT_COUNT: usize = 12;
+/// How many apps have their starts counted.
+const USAGE_KEPT: usize = 200;
+pub(crate) const NOT_FOUND: u8 = 4;
+
+pub(crate) struct SettingsPage {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub icon: &'static str,
+    keywords: &'static str,
+}
+
+pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
+    SettingsPage {
+        name: "appearance",
+        title: "Appearance",
+        icon: "preferences-desktop-appearance-symbolic",
+        keywords: "dark light style accent colour color wallpaper background theme icons cursor fonts text glass animations show apps launcher full screen",
+    },
+    SettingsPage {
+        name: "network",
+        title: "Network & Bluetooth",
+        icon: "network-wireless-symbolic",
+        keywords: "wifi wi-fi wireless ethernet wired internet connection password vpn wireguard openvpn bluetooth devices pair headphones",
+    },
+    SettingsPage {
+        name: "displays",
+        title: "Displays",
+        icon: "video-display-symbolic",
+        keywords: "monitors screens resolution scale refresh rate brightness arrangement night light warm",
+    },
+    SettingsPage {
+        name: "sound",
+        title: "Sound",
+        icon: "audio-speakers-symbolic",
+        keywords: "volume audio speakers headphones microphone output input apps alerts bell louder",
+    },
+    SettingsPage {
+        name: "notifications",
+        title: "Notifications",
+        icon: "preferences-system-notifications-symbolic",
+        keywords: "do not disturb banners alerts sounds apps lock screen",
+    },
+    SettingsPage {
+        name: "panel",
+        title: "Panel",
+        icon: "go-top-symbolic",
+        keywords: "top bar clock date tray",
+    },
+    SettingsPage {
+        name: "dock",
+        title: "Dock",
+        icon: "user-bookmarks-symbolic",
+        keywords: "icons auto-hide magnification show apps launcher downloads trash folders",
+    },
+    SettingsPage {
+        name: "keyboard",
+        title: "Keyboard",
+        icon: "input-keyboard-symbolic",
+        keywords: "layouts input sources language repeat compose",
+    },
+    SettingsPage {
+        name: "shortcuts",
+        title: "Keyboard Shortcuts",
+        icon: "preferences-desktop-keyboard-shortcuts-symbolic",
+        keywords: "keys bindings hotkeys",
+    },
+    SettingsPage {
+        name: "mouse",
+        title: "Mouse & Touchpad",
+        icon: "input-mouse-symbolic",
+        keywords: "pointer speed scrolling tap click",
+    },
+    SettingsPage {
+        name: "multitasking",
+        title: "Multitasking",
+        icon: "preferences-desktop-multitasking-symbolic",
+        keywords: "workspaces switcher alt tab",
+    },
+    SettingsPage {
+        name: "behaviour",
+        title: "Behaviour",
+        icon: "preferences-system-symbolic",
+        keywords: "windows tiling snap layouts overview hot corner screenshots frame rate",
+    },
+    SettingsPage {
+        name: "window-rules",
+        title: "Window Rules",
+        icon: "focus-windows-symbolic",
+        keywords: "apps windows workspace size position opacity always on top",
+    },
+    SettingsPage {
+        name: "power",
+        title: "Power",
+        icon: "power-profile-balanced-symbolic",
+        keywords: "energy mode performance balanced saver battery percentage screen lock blank idle password",
+    },
+    SettingsPage {
+        name: "screen-time",
+        title: "Screen Time",
+        icon: "preferences-system-time-symbolic",
+        keywords: "usage apps hours week",
+    },
+    SettingsPage {
+        name: "default-apps",
+        title: "Default Apps",
+        icon: "application-x-addon-symbolic",
+        keywords: "browser web mail calendar music video photos files editor terminal open with",
+    },
+    SettingsPage {
+        name: "date-time",
+        title: "Date & Time",
+        icon: "preferences-system-time-symbolic",
+        keywords: "clock time zone timezone network ntp calendar day",
+    },
+    SettingsPage {
+        name: "autostart",
+        title: "Autostart",
+        icon: "system-run-symbolic",
+        keywords: "startup login start apps programs",
+    },
+];
+
+pub(crate) struct Searchable {
+    pub(crate) name: String,
+    haystack: String,
+    pub(crate) categories: String,
+}
+
+impl Searchable {
+    pub(crate) fn of(app: &gio_unix::DesktopAppInfo) -> Option<(String, Self)> {
+        let id = gio::prelude::AppInfoExt::id(app)?.to_string();
+        let mut haystack = String::new();
+        for part in [
+            app.generic_name().map(|text| text.to_string()),
+            gio::prelude::AppInfoExt::description(app).map(|text| text.to_string()),
+            Some(
+                gio::prelude::AppInfoExt::executable(app)
+                    .display()
+                    .to_string(),
+            ),
+            Some(id.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(app.keywords().iter().map(ToString::to_string))
+        {
+            haystack.push_str(&part.to_lowercase());
+            haystack.push('\n');
+        }
+        Some((
+            id,
+            Self {
+                name: gio::prelude::AppInfoExt::name(app).to_lowercase(),
+                haystack,
+                categories: format!(";{};", app.categories().unwrap_or_default()),
+            },
+        ))
+    }
+
+    pub(crate) fn in_category(&self, category: &str) -> bool {
+        self.categories.contains(&format!(";{category};"))
+    }
+
+    pub(crate) fn rank(&self, text: &str) -> Option<u8> {
+        if self.name.starts_with(text) {
+            Some(0)
+        } else if self
+            .name
+            .split(|character: char| !character.is_alphanumeric())
+            .any(|word| word.starts_with(text))
+        {
+            Some(1)
+        } else if self.name.contains(text) {
+            Some(2)
+        } else if self.haystack.contains(text) {
+            Some(3)
+        } else {
+            None
+        }
+    }
+}
+
+impl SettingsPage {
+    pub(crate) fn matches(&self, text: &str) -> bool {
+        self.title.to_lowercase().contains(text) || self.keywords.contains(text)
+    }
+}
+
+pub(crate) fn finds(settings: Option<&gio::Settings>, key: &str) -> bool {
+    settings.is_none_or(|settings| !motion::has_key(settings, key) || settings.boolean(key))
+}
+
+pub(crate) fn recent(settings: &gio::Settings) -> Vec<String> {
+    settings
+        .strv("launcher-recent")
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn counted(settings: &gio::Settings) -> HashMap<String, u32> {
+    if !motion::has_key(settings, "launcher-usage") {
+        return HashMap::new();
+    }
+    settings
+        .value("launcher-usage")
+        .get::<HashMap<String, u32>>()
+        .unwrap_or_default()
+}
+
+pub(crate) fn remember_started(settings: &gio::Settings, app: &gio_unix::DesktopAppInfo) {
+    let Some(id) = gio::prelude::AppInfoExt::id(app) else {
+        return;
+    };
+    let mut last = recent(settings);
+    last.retain(|kept| *kept != id);
+    last.insert(0, id.to_string());
+    last.truncate(RECENT_COUNT);
+    let last: Vec<&str> = last.iter().map(String::as_str).collect();
+    let _ = settings.set_strv("launcher-recent", last);
+    if motion::has_key(settings, "launcher-usage") {
+        let mut starts = counted(settings);
+        *starts.entry(id.to_string()).or_default() += 1;
+        if starts.len() > USAGE_KEPT {
+            let mut counts: Vec<u32> = starts.values().copied().collect();
+            counts.sort_unstable();
+            let lowest_kept = counts[counts.len() - USAGE_KEPT];
+            starts.retain(|kept, count| *count >= lowest_kept || *kept == id);
+        }
+        let _ = settings.set_value("launcher-usage", &starts.to_variant());
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Usage {
+    starts: HashMap<String, u32>,
+    recent: Vec<String>,
+}
+
+impl Usage {
+    pub(crate) fn read(settings: Option<&gio::Settings>) -> Self {
+        settings.map_or_else(Self::default, |settings| Self {
+            starts: counted(settings),
+            recent: recent(settings),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of(starts: &[(&str, u32)], recent: &[&str]) -> Self {
+        Self {
+            starts: starts
+                .iter()
+                .map(|&(id, count)| (id.to_owned(), count))
+                .collect(),
+            recent: recent.iter().map(|&id| id.to_owned()).collect(),
+        }
+    }
+
+    fn order(&self, id: &str) -> (Reverse<u32>, usize) {
+        (
+            Reverse(self.starts.get(id).copied().unwrap_or_default()),
+            self.recent
+                .iter()
+                .position(|kept| kept == id)
+                .unwrap_or(self.recent.len()),
+        )
+    }
+}
+
+pub(crate) fn find_apps<'a>(
+    apps: impl IntoIterator<Item = (&'a str, &'a Searchable)>,
+    text: &str,
+    usage: &Usage,
+) -> Vec<&'a str> {
+    let mut found: Vec<_> = apps
+        .into_iter()
+        .filter_map(|(id, app)| Some((app.rank(text)?, usage.order(id), &app.name, id)))
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, _, _, id)| id).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Searchable, Usage, find_apps};
+
+    fn app(name: &str, keywords: &str) -> Searchable {
+        Searchable {
+            name: name.to_lowercase(),
+            haystack: keywords.to_lowercase(),
+            categories: String::new(),
+        }
+    }
+
+    fn found<'a>(apps: &'a [(&'a str, Searchable)], text: &str, usage: &Usage) -> Vec<&'a str> {
+        find_apps(apps.iter().map(|(id, app)| (*id, app)), text, usage)
+    }
+
+    #[test]
+    fn a_name_starting_so_comes_before_a_word_of_it_before_the_rest() {
+        let apps = [
+            ("keywords", app("Zed", "terminal emulator")),
+            ("holds", app("Gnometerminus", "")),
+            ("word", app("Black Terminal", "")),
+            ("starts", app("Terminal", "")),
+        ];
+        assert_eq!(
+            found(&apps, "term", &Usage::default()),
+            ["starts", "word", "holds", "keywords"]
+        );
+        assert!(found(&apps, "nothing", &Usage::default()).is_empty());
+    }
+
+    #[test]
+    fn apps_found_alike_go_by_starts_then_by_how_lately_then_by_name() {
+        let apps = [
+            ("plain", app("Files", "")),
+            ("often", app("Firefox", "")),
+            ("lately", app("Fish", "")),
+            ("also", app("Filezilla", "")),
+        ];
+        let usage = Usage::of(
+            &[("often", 9), ("lately", 1), ("also", 1)],
+            &["lately", "also"],
+        );
+        assert_eq!(
+            found(&apps, "fi", &usage),
+            ["often", "lately", "also", "plain"]
+        );
+        assert_eq!(
+            found(&apps, "fi", &Usage::default()),
+            ["plain", "also", "often", "lately"],
+            "by name with nothing started"
+        );
+    }
+
+    #[test]
+    fn a_better_match_beats_more_starts() {
+        let apps = [
+            ("often", app("Code Editor", "")),
+            ("starts", app("Editor", "")),
+        ];
+        let usage = Usage::of(&[("often", 50)], &["often"]);
+        assert_eq!(found(&apps, "edit", &usage), ["starts", "often"]);
+    }
+}
