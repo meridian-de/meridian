@@ -1444,12 +1444,15 @@ fn a_click_on_the_banner_does_what_it_offers() {
 
 #[test]
 fn a_banner_fades_out_as_it_goes() {
-    let center =
-        Center::start_with(&[("org/gnome/desktop/interface", "enable-animations", "true")]);
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        // Slow enough to be seen between screenshots of a busy machine.
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
     let notifier = Notifier::send(&center.session, false);
     wait_until("a banner", || center.banner_shown());
     // Past its way in.
-    thread::sleep(Duration::from_millis(400));
+    thread::sleep(Duration::from_secs(1));
     let backdrop = center.screenshot().pixel(BANNER.0, 500);
     center.click(BANNER_CLICK);
     let far = |pixel: [u8; 3], from: [u8; 3]| {
@@ -1522,8 +1525,14 @@ fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
             .find(|&y| close_to(image.pixel(x, y), MENU_COLOR, 8))
     };
     wait_until("the card", || card_bottom().is_some());
-    compositor.settle();
-    let bottom = card_bottom().expect("a card");
+    // Come to rest, with the card and its rows all the way in.
+    let mut last = None;
+    wait_until("the card at rest", || {
+        compositor.settle();
+        let now = card_bottom();
+        std::mem::replace(&mut last, now) == now
+    });
+    let bottom = last.expect("a card");
     let image = compositor.screenshot();
     let list_bottom = (0..bottom)
         .rev()
