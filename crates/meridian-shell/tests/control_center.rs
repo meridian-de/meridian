@@ -1801,3 +1801,31 @@ fn the_dark_style_comes_on_for_its_hours_and_goes_as_they_end() {
     assert!(command.status().expect("gsettings runs").success());
     wait_until("the light style", || scheme() == "'default'");
 }
+
+#[test]
+fn a_notification_dismissed_from_the_list_slides_aside_and_closes_up() {
+    // Across the listed card, from the menu at its left.
+    const ROW: i32 = 545;
+    const BACKDROP: [u8; 3] = [0xD0, 0xD0, 0xD0];
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        // Slow enough to be seen between screenshots of a busy machine.
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    let notifier = Notifier::send(&center.session, true);
+    wait_until("a banner", || center.banner_shown());
+    center.open_menu();
+    center.session.compositor().settle();
+    let left_edge =
+        |image: &Image| (556..700).find(|&x| !close_to(image.pixel(x, ROW), MENU_COLOR, 3));
+    let listed = left_edge(&center.screenshot()).expect("the listed card");
+    center.click(LISTED_DISMISS);
+    let mut aside = false;
+    wait_until("the menu to close up over the card", || {
+        let image = center.screenshot();
+        aside |= left_edge(&image).is_some_and(|edge| edge > listed + 4);
+        close_to(image.pixel(760, ROW), BACKDROP, 3)
+    });
+    assert!(aside, "the card went without moving");
+    notifier.wait_heard(DISMISSED);
+}

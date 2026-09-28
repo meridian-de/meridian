@@ -64,6 +64,11 @@ const BANNER_IN_MSEC: u32 = 200;
 const BANNER_OUT_MSEC: u32 = 150;
 const ICON_SIZE: i32 = 32;
 const LIST_HEIGHT: i32 = 320;
+const ROW_SPACING: i32 = 8;
+const ROW_IN_MSEC: u32 = 250;
+const ROW_OUT_MSEC: u32 = 150;
+const ROW_CLOSE_MSEC: u32 = 200;
+const ROW_SHIFT: f64 = 48.0;
 
 #[derive(Clone, Copy)]
 enum Reason {
@@ -129,6 +134,30 @@ struct Shown {
     when: gtk::Label,
 }
 
+enum Row {
+    Notification(Box<Notification>),
+    More(String, String),
+}
+
+impl Row {
+    fn stays_for(&self, other: &Row) -> bool {
+        match (self, other) {
+            (Row::Notification(shown), Row::Notification(other)) => {
+                shown.id == other.id && shown.time == other.time
+            }
+            (Row::More(app, _), Row::More(other, _)) => app == other,
+            _ => false,
+        }
+    }
+}
+
+struct Listed {
+    row: Row,
+    revealer: gtk::Revealer,
+    slide: Slide,
+    when: Option<gtk::Label>,
+}
+
 pub struct Notifications {
     glass: Rc<Glass>,
     activated: Box<dyn Fn()>,
@@ -144,7 +173,7 @@ pub struct Notifications {
     last_id: Cell<u32>,
     banners_hidden: Cell<bool>,
     notifications: RefCell<Vec<Notification>>,
-    listed: RefCell<Vec<Shown>>,
+    rows: RefCell<Vec<Listed>>,
     expanded: RefCell<HashSet<String>>,
     shown_banners: RefCell<Vec<Shown>>,
     timeouts: RefCell<HashMap<u32, glib::SourceId>>,
@@ -175,7 +204,10 @@ impl Notifications {
             .build();
         heading.append(&clear);
         section.append(&heading);
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let list = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["notification-rows"])
+            .build();
         section.append(
             &gtk::ScrolledWindow::builder()
                 .hscrollbar_policy(gtk::PolicyType::Never)
@@ -223,7 +255,7 @@ impl Notifications {
             last_id: Cell::new(0),
             banners_hidden: Cell::new(false),
             notifications: RefCell::default(),
-            listed: RefCell::default(),
+            rows: RefCell::default(),
             expanded: RefCell::default(),
             shown_banners: RefCell::default(),
             timeouts: RefCell::default(),
@@ -707,41 +739,157 @@ impl Notifications {
     }
 
     fn show_list(self: &Rc<Self>) {
-        self.listed.take();
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
-        }
         let notifications = self.notifications.borrow().clone();
-        let mut listed = Vec::new();
+        let mut wanted = Vec::new();
         for (app, group) in by_app(&notifications) {
             let expanded = self.expanded.borrow().contains(&app);
             let shown = if expanded { group.len() } else { 1 };
             for notification in &group[..shown] {
-                let card = self.card(notification, false);
-                self.list.append(&card.card);
-                listed.push(card);
+                wanted.push(Row::Notification(Box::new(notification.clone())));
             }
             if group.len() > 1 {
-                self.list
-                    .append(&self.expander(&app, group.len() - 1, expanded));
+                let label = more_label(&app, group.len() - 1, expanded);
+                wanted.push(Row::More(app, label));
             }
+        }
+        let (kept, gone): (Vec<Listed>, Vec<Listed>) = self
+            .rows
+            .take()
+            .into_iter()
+            .partition(|listed| wanted.iter().any(|row| listed.row.stays_for(row)));
+        for listed in gone {
+            self.leave(listed);
+        }
+        // Rows kept in the order they were need not move, which would take
+        // those going along to the end.
+        let kept_order: Vec<&Row> = kept.iter().map(|listed| &listed.row).collect();
+        let wanted_order: Vec<&Row> = wanted
+            .iter()
+            .filter(|row| kept.iter().any(|listed| listed.row.stays_for(row)))
+            .collect();
+        let moving = kept_order
+            .iter()
+            .zip(&wanted_order)
+            .any(|(kept, wanted)| !kept.stays_for(wanted));
+        let mut kept = kept;
+        let mut rows = Vec::new();
+        let mut previous: Option<gtk::Widget> = None;
+        for row in wanted {
+            let listed = if let Some(at) = kept.iter().position(|listed| listed.row.stays_for(&row))
+            {
+                let listed = kept.remove(at);
+                if moving {
+                    self.list
+                        .reorder_child_after(&listed.revealer, previous.as_ref());
+                }
+                if let (Row::More(_, label), Some(button)) = (
+                    &row,
+                    listed.slide.first_child().and_downcast::<gtk::Button>(),
+                ) {
+                    button.set_label(label);
+                }
+                Listed { row, ..listed }
+            } else {
+                let listed = self.arrive(row);
+                self.list
+                    .insert_child_after(&listed.revealer, previous.as_ref());
+                listed.revealer.set_reveal_child(true);
+                motion::Fade::new(&listed.slide).to(true, ROW_IN_MSEC);
+                listed
+            };
+            previous = Some(listed.revealer.clone().upcast());
+            rows.push(listed);
         }
         self.expanded.borrow_mut().retain(|app| {
             notifications
                 .iter()
                 .any(|notification| &notification.app == app)
         });
-        self.section.set_visible(!listed.is_empty());
-        self.listed.replace(listed);
+        self.rows.replace(rows);
+        self.section.set_visible(self.list.first_child().is_some());
         self.emit(LOCK_SCREEN, "Changed", None);
     }
 
-    fn expander(self: &Rc<Self>, app: &str, more: usize, expanded: bool) -> gtk::Button {
-        let label = if expanded {
-            "Show Less".to_owned()
-        } else {
-            format!("{more} More from {app}")
+    fn arrive(self: &Rc<Self>, row: Row) -> Listed {
+        let (content, when): (gtk::Widget, _) = match &row {
+            Row::Notification(notification) => {
+                let shown = self.card(notification, false);
+                (shown.card.upcast(), Some(shown.when))
+            }
+            Row::More(app, label) => (self.expander(app, label).upcast(), None),
         };
+        let slide = Slide::new(&content);
+        // Above each, inside what closes up, so none is left between.
+        slide.set_margin_top(ROW_SPACING);
+        slide.set_opacity(0.0);
+        let revealer = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideDown)
+            .transition_duration(motion::at_speed(ROW_IN_MSEC))
+            .child(&slide)
+            .build();
+        Listed {
+            row,
+            revealer,
+            slide,
+            when,
+        }
+    }
+
+    fn leave(self: &Rc<Self>, listed: Listed) {
+        let Listed {
+            revealer, slide, ..
+        } = listed;
+        let target = adw::CallbackAnimationTarget::new(glib::clone!(
+            #[weak]
+            slide,
+            move |shown| {
+                slide.set_offset(ROW_SHIFT * (1.0 - shown), 0.0);
+                slide.set_opacity(shown);
+            }
+        ));
+        let animation = adw::TimedAnimation::new(
+            &slide,
+            slide.opacity(),
+            0.0,
+            motion::at_speed(ROW_OUT_MSEC),
+            target,
+        );
+        animation.set_easing(adw::Easing::EaseInCubic);
+        let weak = Rc::downgrade(self);
+        animation.connect_done(move |_| {
+            let Some(notifications) = weak.upgrade() else {
+                return;
+            };
+            let gone = glib::clone!(
+                #[weak]
+                notifications,
+                #[weak]
+                revealer,
+                move || {
+                    if revealer.parent().is_some() {
+                        notifications.list.remove(&revealer);
+                    }
+                    notifications
+                        .section
+                        .set_visible(notifications.list.first_child().is_some());
+                }
+            );
+            revealer.set_transition_duration(motion::at_speed(ROW_CLOSE_MSEC));
+            revealer.set_reveal_child(false);
+            if revealer.is_child_revealed() {
+                revealer.connect_child_revealed_notify(move |revealer| {
+                    if !revealer.is_child_revealed() {
+                        gone();
+                    }
+                });
+            } else {
+                gone();
+            }
+        });
+        animation.play();
+    }
+
+    fn expander(self: &Rc<Self>, app: &str, label: &str) -> gtk::Button {
         let button = gtk::Button::builder()
             .label(label)
             .halign(gtk::Align::Center)
@@ -764,13 +912,9 @@ impl Notifications {
 
     /// Shows how long ago each came again.
     pub fn refresh_times(&self) {
-        let notifications = self.notifications.borrow();
-        for shown in self.listed.borrow().iter() {
-            if let Some(notification) = notifications
-                .iter()
-                .find(|notification| notification.id == shown.id)
-            {
-                shown.when.set_text(&ago(notification.time));
+        for listed in self.rows.borrow().iter() {
+            if let (Row::Notification(shown), Some(when)) = (&listed.row, &listed.when) {
+                when.set_text(&ago(shown.time));
             }
         }
     }
@@ -889,6 +1033,14 @@ fn by_app(notifications: &[Notification]) -> Vec<(String, Vec<Notification>)> {
         }
     }
     groups
+}
+
+fn more_label(app: &str, more: usize, expanded: bool) -> String {
+    if expanded {
+        "Show Less".to_owned()
+    } else {
+        format!("{more} More from {app}")
+    }
 }
 
 fn move_banner(slide: &Slide, showing: bool, done: impl Fn() + 'static) {

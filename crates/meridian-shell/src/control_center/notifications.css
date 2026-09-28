@@ -13,6 +13,12 @@ window.banners {
 scrolledwindow.notification-list {
     border-radius: 24px;
 }
+/* Each row keeps the space above it, the first's out of sight. Never
+   shorter than that space, or the last row closing up takes it below none. */
+.notification-rows {
+    margin-top: -8px;
+    min-height: 8px;
+}
 .control-center .notification {
     background-color: alpha(currentColor, 0.1);
     color: inherit;
