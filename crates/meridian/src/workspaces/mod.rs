@@ -67,6 +67,14 @@ impl Row {
         }
     }
 
+    fn opacity(&self, id: WorkspaceId, now: Instant) -> f32 {
+        match self.leaving {
+            Some((leaving, slide)) if id == leaving => slide.opacities(now).0,
+            Some((_, slide)) if id == self.active => slide.opacities(now).1,
+            _ => 1.0,
+        }
+    }
+
     fn activate(&mut self, index: usize, slide: Option<Slide>) {
         let Some(&id) = self.order.get(index) else {
             return;
@@ -210,6 +218,16 @@ impl Workspaces {
         let width = f64::from(output_area(output).size.w);
         row.offset(window.workspace, now, width)
             .filter(|&offset| offset == 0.0 || row.output == output.name())
+    }
+
+    /// How opaque a window is drawn at `now`, as its workspace fades in or
+    /// out.
+    pub fn window_opacity(&self, window: &Window, now: Instant) -> f32 {
+        if window.sticky {
+            return 1.0;
+        }
+        self.row_of(window.workspace)
+            .map_or(1.0, |row| row.opacity(window.workspace, now))
     }
 
     pub fn sliding(&self) -> bool {
@@ -386,9 +404,9 @@ impl State {
         }
         self.close_overview(None);
         let animations = self.shell.desktop.animations;
-        let slide = animations
-            .enabled
-            .then(|| Slide::new(Instant::now(), animations.speed, index > from));
+        let slide = animations.enabled.then(|| {
+            Slide::new(Instant::now(), animations.speed, index > from).calmed(animations.reduced)
+        });
         self.activate_workspace(id, slide);
     }
 

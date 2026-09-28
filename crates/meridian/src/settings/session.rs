@@ -31,6 +31,7 @@ const KEYBOARD: &str = "org.gnome.desktop.peripherals.keyboard";
 const MOUSE: &str = "org.gnome.desktop.peripherals.mouse";
 const TOUCHPAD: &str = "org.gnome.desktop.peripherals.touchpad";
 const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
+const A11Y: &str = "org.gnome.desktop.a11y.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
 const DISPLAYS: &str = "org.meridian.displays";
 const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
@@ -101,6 +102,7 @@ impl Drop for Watcher {
 struct Store {
     wm: Option<gio::Settings>,
     interface: Option<gio::Settings>,
+    a11y: Option<gio::Settings>,
     background: Option<gio::Settings>,
     input_sources: Option<gio::Settings>,
     keyboard: Option<gio::Settings>,
@@ -133,6 +135,7 @@ const BEHAVIOUR_KEYS: [&str; 13] = [
 ];
 
 impl Store {
+    #[allow(clippy::too_many_lines)]
     fn open(source: &SettingsSource) -> Self {
         let (schemas, backend) = match source {
             SettingsSource::Keyfile { file, schemas } => (
@@ -182,6 +185,7 @@ impl Store {
                     "cursor-size",
                 ],
             ),
+            a11y: open(A11Y, &["reduced-motion"]),
             background: open(
                 BACKGROUND,
                 &[
@@ -240,6 +244,7 @@ impl Store {
         for settings in [
             &self.wm,
             &self.interface,
+            &self.a11y,
             &self.background,
             &self.input_sources,
             &self.keyboard,
@@ -282,6 +287,9 @@ impl Store {
                 look.accent = accent_color(&interface.string("accent-color"));
             }
             desktop.animations.enabled = interface.boolean("enable-animations");
+        }
+        if let Some(a11y) = &self.a11y {
+            desktop.animations.reduced = reduces_motion(&a11y.value("reduced-motion"));
         }
         if let Some(background) = &self.background {
             let wallpaper = &mut look.wallpaper;
@@ -446,6 +454,13 @@ fn read_layouts(value: &glib::Variant) -> Vec<Layout> {
     })
 }
 
+fn reduces_motion(value: &glib::Variant) -> bool {
+    value
+        .get::<bool>()
+        .or_else(|| value.str().map(|named| named == "reduce"))
+        .unwrap_or(false)
+}
+
 fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
@@ -469,6 +484,25 @@ mod tests {
         let file = directory.path().join("keyfile");
         std::fs::write(&file, keyfile).unwrap();
         Store::open(&SettingsSource::Keyfile { file, schemas }).read()
+    }
+
+    #[test]
+    fn reduced_motion_is_read_as_a_name_or_a_flag() {
+        assert!(!read("").animations.reduced);
+        assert!(
+            read("[org/gnome/desktop/a11y/interface]\nreduced-motion='reduce'\n")
+                .animations
+                .reduced
+        );
+        assert!(
+            !read("[org/gnome/desktop/a11y/interface]\nreduced-motion='no-preference'\n")
+                .animations
+                .reduced
+        );
+        assert!(reduces_motion(&true.to_variant()));
+        assert!(!reduces_motion(&false.to_variant()));
+        assert!(reduces_motion(&"reduce".to_variant()));
+        assert!(!reduces_motion(&"no-preference".to_variant()));
     }
 
     #[test]

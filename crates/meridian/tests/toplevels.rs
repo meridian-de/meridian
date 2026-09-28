@@ -496,6 +496,7 @@ fn slowed(minimize: MinimizeEffect) -> Session {
             enabled: true,
             speed: 0.25,
             minimize,
+            ..Animations::default()
         };
     })
 }

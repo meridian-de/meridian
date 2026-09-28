@@ -263,6 +263,8 @@ pub struct Animations {
     /// How many times faster than usual they play.
     pub speed: f64,
     pub minimize: MinimizeEffect,
+    /// Asked for less motion: windows stay where they are, and only fade.
+    pub reduced: bool,
 }
 
 impl Default for Animations {
@@ -271,6 +273,7 @@ impl Default for Animations {
             enabled: true,
             speed: 1.0,
             minimize: MinimizeEffect::Scale,
+            reduced: false,
         }
     }
 }

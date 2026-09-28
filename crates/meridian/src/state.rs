@@ -335,6 +335,7 @@ impl Shell {
                 Instant::now(),
                 self.desktop.animations.speed,
             )
+            .calmed(self.desktop.animations.reduced)
         })
     }
 

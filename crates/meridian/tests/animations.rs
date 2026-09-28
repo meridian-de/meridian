@@ -259,3 +259,65 @@ fn without_animations_a_new_style_shows_at_once() {
         "{switched:02x?}"
     );
 }
+
+fn calm() -> Session {
+    Session::configured(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.25,
+            reduced: true,
+            ..Animations::default()
+        };
+    })
+}
+
+#[test]
+fn with_reduced_motion_a_window_minimizing_fades_where_it_is() {
+    let session = calm();
+    let _client = session.open(Solid::new("faded", 0xFF0000).size(320, 220));
+    let window = session.wait_window("faded");
+    session.settle();
+    session.request(Request::Minimize(window.id, Switch::On));
+    thread::sleep(Duration::from_millis(300));
+    let shot = session.screenshot();
+    for (x, y) in [
+        (window.x + 3, window.y + window.height / 2),
+        (window.x + window.width - 4, window.y + window.height / 2),
+        (window.x + window.width / 2, window.y + window.height - 4),
+    ] {
+        let color = shot.pixel(x, y);
+        assert!(
+            color != BACKGROUND && color != [0xFF, 0, 0],
+            "{color:02x?} at ({x}, {y}) is not the window half faded"
+        );
+    }
+    session.settle();
+    assert_eq!(
+        session
+            .screenshot()
+            .pixel(window.x + window.width / 2, window.y + window.height / 2),
+        BACKGROUND
+    );
+}
+
+#[test]
+fn with_reduced_motion_a_window_opens_in_place_by_fading_in() {
+    let session = Session::configured(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            reduced: true,
+            ..Animations::default()
+        };
+    });
+    let _client = session.open(Solid::new("opened", 0xFF0000).size(320, 220));
+    let window = session.wait_window("opened");
+    // Opening at its full size, not grown from a smaller one.
+    let color = session
+        .screenshot()
+        .pixel(window.x + 3, window.y + window.height / 2);
+    assert!(
+        color != BACKGROUND && color != [0xFF, 0, 0],
+        "{color:02x?} at the window's edge is not the window half faded in"
+    );
+}

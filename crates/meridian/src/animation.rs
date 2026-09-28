@@ -149,6 +149,7 @@ pub struct Motion {
     from: Pose,
     to: Option<Pose>,
     shifting: Option<Shifting>,
+    calm: bool,
     start: Instant,
     length: Duration,
 }
@@ -179,9 +180,18 @@ impl Motion {
             from,
             to,
             shifting: None,
+            calm: false,
             start,
             length: kind.length().div_f64(speed.max(0.01)),
         }
+    }
+
+    /// Only fades when `reduced`, in the place the window goes to, or comes
+    /// from.
+    #[must_use]
+    pub fn calmed(mut self, reduced: bool) -> Self {
+        self.calm = reduced;
+        self
     }
 
     fn end(&self, now: Instant, here: Pose) -> Pose {
@@ -244,6 +254,7 @@ impl Motion {
             to,
             // The icon it comes out of goes on moving where it was.
             shifting: self.shifting.filter(|_| kind == Kind::Unbend),
+            calm: self.calm,
             start: now.checked_sub(left).unwrap_or(now),
             length: self.length,
         };
@@ -258,6 +269,9 @@ impl Motion {
     /// How far a window bending into its icon is, from 0 as it is to 1 in
     /// the icon, when it is.
     pub fn bent(&self, now: Instant) -> Option<f64> {
+        if self.calm {
+            return None;
+        }
         match self.kind {
             Kind::Bend => Some(self.progress(now)),
             Kind::Unbend => Some(1.0 - self.progress(now)),
@@ -272,10 +286,33 @@ impl Motion {
         (now.duration_since(self.start).as_secs_f64() / self.length.as_secs_f64()).min(1.0)
     }
 
+    fn faded(&self, to: Pose, progress: f64) -> Pose {
+        let faded = ease_out(progress);
+        let alpha = |from: f32, to: f32| mix(f64::from(from), f64::from(to), faded) as f32;
+        match self.kind {
+            Kind::Close | Kind::Minimize | Kind::Bend => Pose {
+                alpha: alpha(self.from.alpha, to.alpha),
+                ..self.from
+            },
+            Kind::Open | Kind::Restore | Kind::Unbend => Pose {
+                alpha: alpha(self.from.alpha, to.alpha),
+                ..to
+            },
+            Kind::Spread => Pose {
+                alpha: alpha(0.0, to.alpha),
+                ..to
+            },
+            Kind::Reshape => Pose { whole: false, ..to },
+        }
+    }
+
     /// How the window shows at `now`, given where it is.
     pub fn pose(&self, now: Instant, here: Pose) -> Pose {
         let to = self.end(now, here);
         let progress = self.progress(now);
+        if self.calm {
+            return self.faded(to, progress);
+        }
         let (along, faded) = match self.kind {
             Kind::Open | Kind::Close | Kind::Spread => (ease_out(progress), ease_out(progress)),
             // Picking up speed on the way down, and fading only once there.
@@ -372,6 +409,7 @@ pub struct Slide {
     start: Instant,
     length: Duration,
     direction: f64,
+    calm: bool,
 }
 
 impl Slide {
@@ -382,7 +420,15 @@ impl Slide {
             start,
             length: Duration::from_millis(250).div_f64(speed.max(0.01)),
             direction: if rightwards { -1.0 } else { 1.0 },
+            calm: false,
         }
+    }
+
+    /// Fades one over to the other when `reduced`, in the same time.
+    #[must_use]
+    pub fn calmed(mut self, reduced: bool) -> Self {
+        self.calm = reduced;
+        self
     }
 
     pub fn done(&self, now: Instant) -> bool {
@@ -392,10 +438,26 @@ impl Slide {
     /// How far across the workspace leaving is at `now`, and the one
     /// coming in, with the layout this wide.
     pub fn offsets(&self, now: Instant, width: f64) -> (f64, f64) {
-        let progress =
-            (now.duration_since(self.start).as_secs_f64() / self.length.as_secs_f64()).min(1.0);
-        let leaving = ease_out(progress) * width * self.direction;
+        if self.calm {
+            return (0.0, 0.0);
+        }
+        let leaving = self.along(now) * width * self.direction;
         (leaving, leaving - self.direction * width)
+    }
+
+    /// How opaque the workspace leaving is at `now`, and the one coming in.
+    pub fn opacities(&self, now: Instant) -> (f32, f32) {
+        if !self.calm {
+            return (1.0, 1.0);
+        }
+        let coming = self.along(now);
+        ((1.0 - coming) as f32, coming as f32)
+    }
+
+    fn along(&self, now: Instant) -> f64 {
+        ease_out(
+            (now.duration_since(self.start).as_secs_f64() / self.length.as_secs_f64()).min(1.0),
+        )
     }
 }
 
@@ -516,6 +578,49 @@ mod tests {
             );
             assert_eq!(motion.pose(end, here).frame, moved.frame);
         }
+    }
+
+    #[test]
+    fn a_calm_motion_keeps_the_window_where_it_is_and_only_fades_it() {
+        let start = Instant::now();
+        let here = pose(100, 100, 400, 300);
+        let docked = here.docked(Rectangle::from_size((1000, 800).into()));
+        let halfway = start + Duration::from_millis(200);
+        let leaving = Motion::new(Kind::Minimize, here, Some(docked), start, 1.0).calmed(true);
+        let pose = leaving.pose(halfway, here);
+        assert_eq!(pose.frame, here.frame);
+        assert!(pose.alpha > 0.1 && pose.alpha < 0.9, "{}", pose.alpha);
+        assert!(leaving.bent(halfway).is_none());
+        let end = start + Duration::from_millis(400);
+        assert!(leaving.pose(end, here).alpha <= 0.0);
+
+        let coming = Motion::new(Kind::Restore, docked, None, start, 1.0).calmed(true);
+        let pose = coming.pose(halfway, here);
+        assert_eq!(pose.frame, here.frame);
+        assert!(pose.alpha > 0.1 && pose.alpha < 0.9, "{}", pose.alpha);
+        assert_eq!(coming.pose(end, here), here);
+
+        let opening = Motion::new(Kind::Open, here.shrunk(), None, start, 1.0).calmed(true);
+        assert_eq!(opening.pose(start, here).frame, here.frame);
+        assert!(opening.pose(start, here).alpha <= 0.0);
+    }
+
+    #[test]
+    fn a_calm_slide_fades_one_workspace_out_and_the_other_in_where_they_are() {
+        let start = Instant::now();
+        let slide = Slide::new(start, 1.0, true).calmed(true);
+        let halfway = start + Duration::from_millis(125);
+        assert_eq!(slide.offsets(halfway, 1000.0), (0.0, 0.0));
+        let (leaving, coming) = slide.opacities(halfway);
+        assert!((leaving + coming - 1.0).abs() < 1e-6);
+        assert!(leaving > 0.0 && coming > 0.0);
+        assert_eq!(slide.opacities(start), (1.0, 0.0));
+        assert_eq!(
+            slide.opacities(start + Duration::from_millis(250)),
+            (0.0, 1.0)
+        );
+        let sliding = Slide::new(start, 1.0, true);
+        assert_eq!(sliding.opacities(halfway), (1.0, 1.0));
     }
 
     #[test]

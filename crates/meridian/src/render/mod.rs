@@ -135,6 +135,7 @@ impl Place {
 }
 
 /// What an output shows, the cursor too when `cursor`.
+#[allow(clippy::too_many_lines)]
 pub fn output_elements(
     renderer: &mut GlesRenderer,
     assets: &Assets,
@@ -231,7 +232,8 @@ pub fn output_elements(
             let selected = selected.filter(|_| lifted(window.id));
             painter.spread_window(window, pose, blocked, overview, selected);
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {
-            painter.window_on_workspace(window, blocked, output, offset);
+            let opacity = workspaces.window_opacity(window, now);
+            painter.window_on_workspace(window, blocked, output, offset, opacity);
         }
         if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
             painter.snap_preview(snapping);
@@ -448,9 +450,11 @@ impl Painter<'_> {
         blocked: bool,
         output: &Output,
         offset: f64,
+        opacity: f32,
     ) {
         let mut pose = window.pose(self.now);
         pose.frame.loc.x += offset;
+        pose.alpha *= opacity;
         let start = self.elements.len();
         self.window(window, pose, blocked);
         if offset == 0.0 {

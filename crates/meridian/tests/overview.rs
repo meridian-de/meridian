@@ -3,6 +3,7 @@ mod support;
 use meridian::{
     WindowId,
     control::{KeyAction, Place, PointerAction, Request, Response, Switch, WindowInfo},
+    settings::Animations,
 };
 
 use support::{BTN_LEFT, Decorations, Session, Solid, close_to, solid::Running, wait_until};
@@ -938,4 +939,26 @@ fn a_window_taken_from_the_picture_of_the_workspace_shown_follows_the_pointer() 
     let shot = overview.session.screenshot();
     let (x, y) = place.center();
     assert!(close_to(shot.pixel(x, y + 40), rgb(WINDOWS[0].1)));
+}
+
+#[test]
+fn with_reduced_motion_the_windows_fade_in_at_their_places_in_the_overview() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            reduced: true,
+            ..Animations::default()
+        };
+    });
+    overview.session.key("Super_L", KeyAction::Tap);
+    wait_until(|| overview.active(), "the overview open");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let (x, y) = overview.place(overview.window("green").id).center();
+    let [red, green, blue] = overview.session.screenshot().pixel(x, y);
+    assert!(
+        green > red.saturating_add(8) && green > blue,
+        "{:02x?} is not the green window fading in at its place",
+        [red, green, blue]
+    );
 }

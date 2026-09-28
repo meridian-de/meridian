@@ -509,7 +509,10 @@ impl State {
 
     fn lamp(&mut self, id: WindowId) -> Option<Lamp> {
         let animations = self.shell.desktop.animations;
-        if !animations.enabled || animations.minimize != MinimizeEffect::MagicLamp {
+        if !animations.enabled
+            || animations.reduced
+            || animations.minimize != MinimizeEffect::MagicLamp
+        {
             return None;
         }
         let window = self.shell.window(id)?;

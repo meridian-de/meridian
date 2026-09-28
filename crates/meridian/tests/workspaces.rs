@@ -264,6 +264,36 @@ fn a_window_past_the_edge_stays_on_its_workspace_as_it_slides_away() {
     assert!(sliding > 0, "the slide was not seen");
 }
 
+#[test]
+fn with_reduced_motion_workspaces_fade_over_in_place() {
+    let session = Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.25;
+        config.desktop.animations.reduced = true;
+    });
+    let (_first, first) = open(&session, "first", RED);
+    workspaces(&session, Some(2));
+    session.settle();
+    assert!(shows(&session, &first, BACKGROUND));
+    session.chord(&["Super_L", "Page_Up"]);
+    let (x, y) = first.center();
+    let mut faded = 0;
+    for _ in 0..40 {
+        let [red, green, _] = session.screenshot().pixel(x, y);
+        // Red over the background, neither one nor the other, and not a
+        // shadow, which is gray.
+        if red > green.saturating_add(20) && green > 0x50 && green < 0xC8 {
+            faded += 1;
+        }
+    }
+    assert!(
+        faded >= 5,
+        "the window was half faded in place {faded} times"
+    );
+    session.settle();
+    assert!(shows(&session, &first, rgb(RED)));
+}
+
 fn listed(name: &str, active: bool) -> Workspace {
     let index: u32 = name.parse().unwrap();
     Workspace {

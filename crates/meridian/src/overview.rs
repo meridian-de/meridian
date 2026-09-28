@@ -220,6 +220,7 @@ impl Overview {
             return None;
         }
         pose.frame.loc.x += offset.unwrap_or_default();
+        pose.alpha *= workspaces.window_opacity(window, now);
         Some(pose)
     }
 
@@ -428,6 +429,7 @@ impl State {
     pub fn close_overview(&mut self, chosen: Option<WindowId>) {
         let now = Instant::now();
         let speed = self.overview_speed();
+        let reduced = self.shell.desktop.animations.reduced;
         let rests: Vec<(WindowId, Pose)> = self
             .shell
             .windows
@@ -452,7 +454,7 @@ impl State {
         for place in &mut overview.places {
             if let Some((_, rest)) = rests.iter().find(|(id, _)| *id == place.id) {
                 let from = place.motion.pose(now, *rest);
-                place.motion = Motion::new(Kind::Spread, from, None, now, speed);
+                place.motion = Motion::new(Kind::Spread, from, None, now, speed).calmed(reduced);
             }
         }
         if let Some(chosen) = chosen {
@@ -635,7 +637,7 @@ impl State {
         let animations = self.shell.desktop.animations;
         let slide = animations
             .enabled
-            .then(|| Slide::new(now, animations.speed, to > from));
+            .then(|| Slide::new(now, animations.speed, to > from).calmed(animations.reduced));
         let leaving: Vec<(WindowId, Pose)> = self
             .shell
             .overview
@@ -740,6 +742,7 @@ impl State {
     fn fly_into_picture(&mut self, id: WindowId, workspace: WorkspaceId, from: Pose) {
         let now = Instant::now();
         let speed = self.overview_speed();
+        let reduced = self.shell.desktop.animations.reduced;
         let Some(window) = self.shell.windows.iter().find(|window| window.id == id) else {
             return;
         };
@@ -761,7 +764,7 @@ impl State {
         overview.leaving.retain(|&(leaving, _)| leaving != id);
         overview.flights.push(Flight {
             id,
-            motion: Motion::new(Kind::Spread, from, Some(to), now, speed),
+            motion: Motion::new(Kind::Spread, from, Some(to), now, speed).calmed(reduced),
             carried: false,
         });
     }
@@ -872,6 +875,7 @@ impl State {
     fn lay_out_overview(&mut self) {
         let now = Instant::now();
         let speed = self.overview_speed();
+        let reduced = self.shell.desktop.animations.reduced;
         let mut laid = Vec::new();
         for output in &self.shell.outputs {
             let area = output_area(output);
@@ -927,7 +931,7 @@ impl State {
                 frame,
                 output,
                 row,
-                motion: Motion::new(Kind::Spread, from, Some(to), now, speed),
+                motion: Motion::new(Kind::Spread, from, Some(to), now, speed).calmed(reduced),
             });
         }
         let places = &overview.places;
@@ -940,6 +944,7 @@ impl State {
     fn select(&mut self, id: Option<WindowId>) {
         let now = Instant::now();
         let speed = self.overview_speed();
+        let reduced = self.shell.desktop.animations.reduced;
         let look = self.shell.desktop.look.clone();
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
@@ -968,7 +973,8 @@ impl State {
             } else {
                 place.frame.to_f64()
             };
-            place.motion = Motion::new(Kind::Spread, from, Some(placed_pose(frame)), now, speed);
+            place.motion = Motion::new(Kind::Spread, from, Some(placed_pose(frame)), now, speed)
+                .calmed(reduced);
         }
         overview.title = id
             .and_then(|id| self.shell.windows.iter().find(|window| window.id == id))
