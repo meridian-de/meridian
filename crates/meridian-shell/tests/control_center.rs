@@ -2071,3 +2071,21 @@ fn the_level_shows_clear_of_a_large_dock_that_keeps_no_room() {
         matches!(runs[..], [(_, pill), (plate, _)] if plate - pill > 8)
     });
 }
+
+#[test]
+fn a_tile_lights_up_whole_under_the_pointer() {
+    let center = Center::start();
+    center.open_menu();
+    // Left of its round icon, and right of its title.
+    let (left, right) = ((570, 150), (700, 150));
+    let resting = center.screenshot().pixel(left.0, left.1);
+    center
+        .session
+        .compositor()
+        .move_pointer(NETWORK_PAGE.0, NETWORK_PAGE.1);
+    wait_until("the whole tile lit", || {
+        let image = center.screenshot();
+        let lit = image.pixel(left.0, left.1);
+        lit != resting && close_to(lit, image.pixel(right.0, right.1), 2)
+    });
+}

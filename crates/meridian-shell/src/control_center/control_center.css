@@ -51,6 +51,7 @@ popover.shell-menu > contents {
     min-height: 60px;
     border-radius: 99px;
     background-color: alpha(currentColor, 0.1);
+    transition: background-color 150ms ease;
 }
 .control-center .tile > button.opener {
     min-height: 0;
@@ -58,9 +59,9 @@ popover.shell-menu > contents {
     border-radius: 0 99px 99px 0;
     background: none;
 }
-.control-center .tile > button.opener:hover,
+.control-center .tile:hover,
 .control-center button.wide-tile:hover {
-    background-color: alpha(currentColor, 0.05);
+    background-color: alpha(currentColor, 0.16);
 }
 .control-center .tile-icon {
     min-width: 40px;
