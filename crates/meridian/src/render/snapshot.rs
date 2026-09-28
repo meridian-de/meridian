@@ -115,6 +115,11 @@ impl Snapshot {
         self.pose
     }
 
+    /// The element it is drawn as.
+    pub fn id(&self) -> &Id {
+        &self.id
+    }
+
     pub(super) fn area(&self) -> Rectangle<i32, Logical> {
         self.area
     }

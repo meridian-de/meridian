@@ -81,7 +81,7 @@ use crate::{
     control::{ControlSocket, Reply, Subscriber},
     cursor::Cursor,
     eis::Eis,
-    glass,
+    glass::{self, Glass},
     hdr::{self, Hdr},
     idle::Idle,
     keyboard::SuperTap,
@@ -274,6 +274,9 @@ pub struct DragIcon {
 pub struct ClosingMenu {
     pub snapshot: Snapshot,
     pub motion: Motion,
+    /// Its surface's glass, which fades with it, and where the surface is
+    /// in the snapshot.
+    pub glass: Option<(Glass, Point<i32, Logical>)>,
 }
 
 /// A window that is gone, as it showed last.

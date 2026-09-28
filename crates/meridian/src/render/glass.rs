@@ -22,8 +22,10 @@ use smithay::{
         },
     },
     output::Output,
-    reexports::wayland_server::{Resource, backend::ObjectId, protocol::wl_surface::WlSurface},
-    utils::{Buffer, Physical, Point, Rectangle, Scale, Size, Transform, user_data::UserDataMap},
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    utils::{
+        Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform, user_data::UserDataMap,
+    },
 };
 
 use super::OutputElement;
@@ -77,10 +79,23 @@ impl GlassShaders {
     }
 }
 
-/// What an output keeps of the glass on it from frame to frame, by surface.
+/// What an output keeps of the glass on it from frame to frame, by the
+/// element it is under.
 #[derive(Debug, Default)]
 pub struct Panes {
-    backdrops: HashMap<ObjectId, Backdrop>,
+    backdrops: HashMap<Id, Backdrop>,
+}
+
+/// The glass of a surface that is gone, on a picture of it: a menu that
+/// fades as it closes.
+pub struct Pictured<'a> {
+    /// The picture's element.
+    pub id: &'a Id,
+    pub glass: &'a Glass,
+    /// Where the surface is in the picture, and the picture's size, both
+    /// as it was taken.
+    pub surface: Point<i32, Logical>,
+    pub size: Size<f64, Logical>,
 }
 
 #[derive(Debug)]
@@ -106,7 +121,6 @@ struct Placed {
 
 struct Found {
     index: usize,
-    key: ObjectId,
     glass: Glass,
     placed: Vec<Placed>,
 }
@@ -115,13 +129,16 @@ fn reach(frost: u32) -> i32 {
     2 << frost
 }
 
-/// Puts the blur of what is behind each glass surface among the elements
-/// right under it, bottom first, so that glass over glass shows it blurred.
+/// Puts the blur of what is behind each glass surface, and each picture of
+/// one, among the elements right under it, bottom first, so that glass over
+/// glass shows it blurred.
+#[allow(clippy::too_many_arguments)]
 pub fn frost(
     renderer: &mut GlesRenderer,
     shaders: &GlassShaders,
     output: &Output,
     glazed: &[WlSurface],
+    pictured: &[Pictured<'_>],
     clear: Color32F,
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
@@ -135,19 +152,24 @@ pub fn frost(
         .iter()
         .filter(|surface| surface.is_alive())
         .filter_map(|surface| find(surface, elements, scale))
+        .chain(
+            pictured
+                .iter()
+                .filter_map(|pictured| find_pictured(pictured, elements, scale)),
+        )
         .collect();
     found.sort_by_key(|found| std::cmp::Reverse(found.index));
     panes
         .backdrops
-        .retain(|key, _| found.iter().any(|found| found.key == *key));
+        .retain(|key, _| found.iter().any(|found| elements[found.index].id() == key));
 
     for Found {
         index,
-        key,
         glass,
         placed,
     } in found
     {
+        let key = elements[index].id().clone();
         let Some(bounds) = placed
             .iter()
             .map(|shape| shape.rect.to_i32_up::<i32>())
@@ -212,27 +234,63 @@ fn find(surface: &WlSurface, elements: &[OutputElement], scale: Scale<f64>) -> O
     let glass = glass_of(surface)?;
     let id = Id::from_wayland_resource(surface);
     let index = elements.iter().position(|element| *element.id() == id)?;
-    let element = &elements[index];
     let view = with_renderer_surface_state(surface, |state| state.view()).flatten()?;
-    if view.dst.w <= 0 || view.dst.h <= 0 {
+    place(
+        index,
+        &elements[index],
+        glass,
+        Point::default(),
+        view.dst.to_f64(),
+        scale,
+    )
+}
+
+fn find_pictured(
+    pictured: &Pictured<'_>,
+    elements: &[OutputElement],
+    scale: Scale<f64>,
+) -> Option<Found> {
+    let index = elements
+        .iter()
+        .position(|element| element.id() == pictured.id)?;
+    place(
+        index,
+        &elements[index],
+        pictured.glass.clone(),
+        pictured.surface,
+        pictured.size,
+        scale,
+    )
+}
+
+fn place(
+    index: usize,
+    element: &OutputElement,
+    glass: Glass,
+    surface: Point<i32, Logical>,
+    size: Size<f64, Logical>,
+    scale: Scale<f64>,
+) -> Option<Found> {
+    if size.w <= 0.0 || size.h <= 0.0 {
         return None;
     }
     let geometry = element.geometry(scale).to_f64();
-    let stretch = (
-        geometry.size.w / f64::from(view.dst.w),
-        geometry.size.h / f64::from(view.dst.h),
-    );
+    let stretch = (geometry.size.w / size.w, geometry.size.h / size.h);
     let alpha = element.alpha();
     let placed = glass
         .shapes
         .iter()
         .map(|shape| {
             let rect = shape.rect.to_f64();
+            let (x, y) = (
+                f64::from(surface.x) + rect.loc.x,
+                f64::from(surface.y) + rect.loc.y,
+            );
             Placed {
                 rect: Rectangle::new(
                     (
-                        geometry.loc.x + rect.loc.x * stretch.0,
-                        geometry.loc.y + rect.loc.y * stretch.1,
+                        geometry.loc.x + x * stretch.0,
+                        geometry.loc.y + y * stretch.1,
                     )
                         .into(),
                     (rect.size.w * stretch.0, rect.size.h * stretch.1).into(),
@@ -244,7 +302,6 @@ fn find(surface: &WlSurface, elements: &[OutputElement], scale: Scale<f64>) -> O
         .collect();
     Some(Found {
         index,
-        key: surface.id(),
         glass,
         placed,
     })

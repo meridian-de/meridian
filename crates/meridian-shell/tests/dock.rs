@@ -1399,6 +1399,56 @@ fn the_plate_is_glass() {
 }
 
 #[test]
+fn a_menu_keeps_its_glass_as_it_fades_away() {
+    let dock = Dock::start_with(
+        Dock::builder()
+            .setting("org/meridian/appearance", "glass", "true")
+            .setting("org/gnome/desktop/interface", "enable-animations", "true"),
+    );
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    let compositor = dock.session.compositor();
+    let (red_window, red) = dock.open(ALPHA);
+    let icon = dock.resting_icon(red.id);
+    compositor.resize_window(red.id, 400, 600);
+    red_window.paint(0xe0_20_20);
+    let (x, icon_y) = centre(icon);
+    compositor.move_window(red.id, x - 400, dock.height - 700);
+    dock.settle();
+    compositor.right_click(x, icon_y);
+    wait_until("the menu to open", || dock.card_width() > 0);
+    pause(1000);
+    let spill = |image: &Image, y: i32| {
+        let [red, green, _] = image.pixel(x + 4, y);
+        i32::from(red) - i32::from(green)
+    };
+    let tint = |image: &Image, y: i32| i32::from(image.pixel(x - 30, y)[1]) - 0x20;
+    // A row well inside the card, where the red spills past the edge.
+    let open = dock.screenshot();
+    let rows: Vec<i32> = (icon.y - 300..icon.y)
+        .filter(|&y| spill(&open, y) > 30 && tint(&open, y) > 40)
+        .collect();
+    let y = *rows
+        .get(rows.len() / 2)
+        .expect("the red blurred into the card");
+
+    compositor.key("Escape", KeyAction::Tap);
+    let mut fading = 0;
+    for _ in 0..20 {
+        let image = dock.screenshot();
+        if tint(&image, y) <= 20 {
+            break;
+        }
+        fading += 1;
+        assert!(
+            spill(&image, y) > 8,
+            "the card fades without its glass: {:?} past the edge",
+            image.pixel(x + 4, y)
+        );
+    }
+    assert!(fading > 0, "the menu was gone before it was seen fading");
+}
+
+#[test]
 fn the_plate_follows_the_dark_style() {
     let dock = glass();
     let x = dock.width / 2;

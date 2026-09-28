@@ -6,7 +6,7 @@ use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     desktop::{
         LayerSurface, PopupKind, WindowSurfaceType, find_popup_root_surface,
-        get_popup_toplevel_coords, layer_map_for_output,
+        get_popup_toplevel_coords, layer_map_for_output, utils::bbox_from_surface_tree,
     },
     output::Output,
     reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface},
@@ -26,6 +26,7 @@ use tracing::warn;
 
 use crate::{
     animation::{Kind, Pose},
+    glass::glass_of,
     render::SurfaceHit,
     shell::output_area,
     state::{ClosingMenu, Shell, State},
@@ -163,10 +164,16 @@ impl State {
             alpha: 0.0,
             ..from
         };
+        let glass = glass_of(popup.wl_surface()).map(|glass| {
+            let drawn = bbox_from_surface_tree(popup.wl_surface(), origin);
+            (glass, origin - drawn.loc)
+        });
         if let Some(motion) = self.shell.motion(Kind::Close, from, Some(to)) {
-            self.shell
-                .closing_menus
-                .push(ClosingMenu { snapshot, motion });
+            self.shell.closing_menus.push(ClosingMenu {
+                snapshot,
+                motion,
+                glass,
+            });
         }
     }
 

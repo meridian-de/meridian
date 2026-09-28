@@ -42,7 +42,7 @@ use crate::{
     control::Image,
     render::{
         self, Assets, OutputElement,
-        glass::{self, Panes},
+        glass::{self, Panes, Pictured},
         snapshot::{self, Snapshot},
     },
     state::Shell,
@@ -432,11 +432,25 @@ impl Gpu {
     ) -> Vec<OutputElement> {
         let mut elements =
             render::output_elements(&mut self.renderer, &self.assets, output, shell, now, cursor);
+        let pictured: Vec<Pictured<'_>> = shell
+            .closing_menus
+            .iter()
+            .filter_map(|closing| {
+                let (glass, surface) = closing.glass.as_ref()?;
+                Some(Pictured {
+                    id: closing.snapshot.id(),
+                    glass,
+                    surface: *surface,
+                    size: closing.snapshot.pose().frame.size,
+                })
+            })
+            .collect();
         glass::frost(
             &mut self.renderer,
             &self.assets.glass,
             output,
             &shell.glazed,
+            &pictured,
             shell.desktop.look.wallpaper.primary.into(),
             panes,
             &mut elements,
