@@ -351,7 +351,7 @@ pub struct Launcher {
     query: Rc<RefCell<Query>>,
     stale: Cell<bool>,
     unfold: Unfold,
-    hiding: Rc<RefCell<Option<glib::SourceId>>>,
+    closing: Rc<Cell<bool>>,
 }
 
 fn id_of(item: &glib::Object) -> String {
@@ -462,7 +462,7 @@ impl Launcher {
             session_buttons,
             query,
             stale: Cell::new(true),
-            hiding: Rc::default(),
+            closing: Rc::default(),
         });
         shell.glass.make(&launcher.card, Corners::Radius(24), 4);
         launcher.connect(shell);
@@ -549,7 +549,7 @@ impl Launcher {
     }
 
     pub fn shown(&self) -> bool {
-        self.window.is_visible() && self.hiding.borrow().is_none()
+        self.window.is_visible() && !self.closing.get()
     }
 
     /// Opens it on `monitor`, or closes it when it is open. Clicks on
@@ -564,9 +564,8 @@ impl Launcher {
     }
 
     fn open(self: &Rc<Self>, monitor: Option<&gdk::Monitor>, spared: Rect) {
-        if let Some(hiding) = self.hiding.take() {
-            hiding.remove();
-        }
+        self.unfold.stop();
+        self.closing.set(false);
         let weak = Rc::downgrade(self);
         self.shell.overlays.opening(OVERLAY, move || {
             if let Some(launcher) = weak.upgrade() {
@@ -613,17 +612,13 @@ impl Launcher {
         }
         self.shell.overlays.closed(OVERLAY);
         self.card.remove_css_class("shown");
-        self.unfold.to(false, motion::FOLD_MSEC, || ());
         overlays::let_through(&self.window);
-        let (window, hiding) = (self.window.clone(), Rc::clone(&self.hiding));
-        let timeout = glib::timeout_add_local_once(
-            std::time::Duration::from_millis(u64::from(motion::at_speed(motion::FOLD_MSEC))),
-            move || {
-                hiding.take();
-                window.set_visible(false);
-            },
-        );
-        self.hiding.replace(Some(timeout));
+        self.closing.set(true);
+        let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
+        self.unfold.to(false, motion::FOLD_MSEC, move || {
+            closing.set(false);
+            window.set_visible(false);
+        });
     }
 
     fn fill(&self) {

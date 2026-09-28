@@ -5,7 +5,7 @@
 //! and Escape or a click anywhere else closes it.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     rc::{Rc, Weak},
 };
@@ -37,7 +37,7 @@ pub struct ClipboardHistory {
     list: gtk::ListBox,
     empty: gtk::Label,
     unfold: Unfold,
-    hiding: Rc<RefCell<Option<glib::SourceId>>>,
+    closing: Rc<Cell<bool>>,
 }
 
 impl ClipboardHistory {
@@ -107,7 +107,7 @@ impl ClipboardHistory {
             shell: Rc::clone(shell),
             entries: RefCell::default(),
             unfold,
-            hiding: Rc::default(),
+            closing: Rc::default(),
             window,
             card,
             list,
@@ -261,7 +261,7 @@ impl ClipboardHistory {
     }
 
     fn shown(&self) -> bool {
-        self.window.is_visible() && self.hiding.borrow().is_none()
+        self.window.is_visible() && !self.closing.get()
     }
 
     fn toggle(self: &Rc<Self>) {
@@ -279,9 +279,8 @@ impl ClipboardHistory {
     }
 
     fn open(self: &Rc<Self>, connector: Option<&str>) {
-        if let Some(hiding) = self.hiding.take() {
-            hiding.remove();
-        }
+        self.unfold.stop();
+        self.closing.set(false);
         let weak = Rc::downgrade(self);
         self.shell.overlays.opening(ACTION, move || {
             if let Some(history) = weak.upgrade() {
@@ -316,16 +315,12 @@ impl ClipboardHistory {
         }
         self.shell.overlays.closed(ACTION);
         self.card.remove_css_class("shown");
-        self.unfold.to(false, motion::FOLD_MSEC, || ());
         overlays::let_through(&self.window);
-        let (window, hiding) = (self.window.clone(), Rc::clone(&self.hiding));
-        let timeout = glib::timeout_add_local_once(
-            std::time::Duration::from_millis(u64::from(motion::at_speed(motion::FOLD_MSEC))),
-            move || {
-                hiding.take();
-                window.set_visible(false);
-            },
-        );
-        self.hiding.replace(Some(timeout));
+        self.closing.set(true);
+        let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
+        self.unfold.to(false, motion::FOLD_MSEC, move || {
+            closing.set(false);
+            window.set_visible(false);
+        });
     }
 }

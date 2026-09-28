@@ -263,4 +263,58 @@ mod tests {
             spin_until("it going on to shown", || widget.opacity() > after);
         });
     }
+
+    fn card() -> (gtk::Box, gtk::Box, Unfold) {
+        let (plate, content) = (
+            gtk::Box::new(gtk::Orientation::Vertical, 0),
+            gtk::Box::new(gtk::Orientation::Vertical, 0),
+        );
+        plate.append(&content);
+        let unfold = Unfold::new(&plate, &content);
+        (plate, content, unfold)
+    }
+
+    #[test]
+    fn a_fold_is_done_when_it_ends_and_not_when_turned_back() {
+        in_session(|| {
+            let (plate, _content, unfold) = card();
+            let _window = show(&plate);
+            let done = Rc::new(Cell::new(0));
+            let counted = || {
+                let done = Rc::clone(&done);
+                move || done.set(done.get() + 1)
+            };
+            unfold.to(false, 60_000, counted());
+            spin(Duration::from_millis(100));
+            assert_eq!(done.get(), 0, "still folding");
+            let back = Rc::new(Cell::new(false));
+            let turned = Rc::clone(&back);
+            unfold.to(true, 600, move || turned.set(true));
+            spin_until("it back in", || back.get());
+            assert_eq!(done.get(), 0, "turned back before it ended");
+            unfold.to(false, 200, counted());
+            spin_until("it folded", || done.get() == 1);
+        });
+    }
+
+    #[test]
+    fn a_fold_is_done_at_once_without_animations_or_length() {
+        in_session(|| {
+            let (plate, _content, unfold) = card();
+            let _window = show(&plate);
+            let done = Rc::new(Cell::new(0));
+            let counted = || {
+                let done = Rc::clone(&done);
+                move || done.set(done.get() + 1)
+            };
+            unfold.to(false, 0, counted());
+            assert_eq!(done.get(), 1, "no length");
+            unfold.to(true, 0, || ());
+            gtk::Settings::default()
+                .unwrap()
+                .set_gtk_enable_animations(false);
+            unfold.to(false, 600, counted());
+            assert_eq!(done.get(), 2, "no animations");
+        });
+    }
 }

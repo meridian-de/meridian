@@ -68,7 +68,7 @@ pub struct AppGrid {
     /// were made.
     stale: Cell<bool>,
     size: Cell<(usize, usize)>,
-    hiding: RefCell<Option<glib::SourceId>>,
+    closing: Rc<Cell<bool>>,
     aside: Cell<bool>,
     folders: Option<gio::Settings>,
 }
@@ -164,7 +164,7 @@ impl AppGrid {
             found: RefCell::default(),
             stale: Cell::new(true),
             size: Cell::new((0, 0)),
-            hiding: RefCell::default(),
+            closing: Rc::default(),
             aside: Cell::new(false),
             folders: folders::settings(),
             shell: Rc::clone(shell),
@@ -297,7 +297,7 @@ impl AppGrid {
     }
 
     pub fn shown(&self) -> bool {
-        self.window.is_visible() && self.hiding.borrow().is_none()
+        self.window.is_visible() && !self.closing.get()
     }
 
     pub fn toggle(self: &Rc<Self>, monitor: Option<&gdk::Monitor>) {
@@ -309,9 +309,8 @@ impl AppGrid {
     }
 
     fn open(self: &Rc<Self>, monitor: Option<&gdk::Monitor>) {
-        if let Some(hiding) = self.hiding.take() {
-            hiding.remove();
-        }
+        self.unfold.stop();
+        self.closing.set(false);
         let weak = Rc::downgrade(self);
         self.shell.overlays.opening(launcher::OVERLAY, move || {
             if let Some(grid) = weak.upgrade() {
@@ -386,18 +385,12 @@ impl AppGrid {
         self.shell.overlays.closed(launcher::OVERLAY);
         overlays::let_through(&self.window);
         self.content.remove_css_class("shown");
-        self.unfold.to(false, motion::FOLD_MSEC, || ());
-        let weak = Rc::downgrade(self);
-        let hiding = glib::timeout_add_local_once(
-            std::time::Duration::from_millis(u64::from(motion::at_speed(motion::FOLD_MSEC))),
-            move || {
-                if let Some(grid) = weak.upgrade() {
-                    grid.hiding.take();
-                    grid.window.set_visible(false);
-                }
-            },
-        );
-        self.hiding.replace(Some(hiding));
+        self.closing.set(true);
+        let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
+        self.unfold.to(false, motion::FOLD_MSEC, move || {
+            closing.set(false);
+            window.set_visible(false);
+        });
     }
 
     fn list_apps(&self) {
