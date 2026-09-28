@@ -31,7 +31,7 @@ enum Taken {
     Quit,
     SwitchVt(i32),
     Shortcut(Action, Modifiers),
-    Overview(Keysym),
+    Overview(Keysym, Option<char>),
     Switcher(Keysym),
     GiveUpColorPick,
     CloseMenus,
@@ -95,7 +95,7 @@ impl State {
             }
             Some(Taken::GiveUpColorPick) => self.give_up_color_pick(time),
             Some(Taken::CloseMenus) => self.release_menus(time),
-            Some(Taken::Overview(keysym)) => self.overview_key(keysym),
+            Some(Taken::Overview(keysym, typed)) => self.overview_key(keysym, typed),
             Some(Taken::Switcher(keysym)) => self.switcher_key(keysym),
             Some(Taken::Release) | None => {}
         }
@@ -185,7 +185,11 @@ impl State {
                     } else if self.switcher_open() {
                         Some(Taken::Switcher(keysym))
                     } else {
-                        self.overview_active().then_some(Taken::Overview(keysym))
+                        let typed = (!held.ctrl && !held.alt && !held.logo)
+                            .then(|| keysym.key_char())
+                            .flatten();
+                        self.overview_active()
+                            .then_some(Taken::Overview(keysym, typed))
                     }
                 })
         };
@@ -288,6 +292,10 @@ impl State {
     }
 
     fn repeat_shell_action(&mut self, action: ShellAction) {
+        self.repeat_action(action.name(), None);
+    }
+
+    pub(crate) fn repeat_action(&mut self, name: &'static str, parameter: Option<glib::Variant>) {
         let repeat = self.shell.desktop.input.repeat;
         if repeat.rate <= 0 {
             return;
@@ -297,13 +305,13 @@ impl State {
         let token = self.loop_handle.insert_source(
             Timer::from_duration(delay),
             move |_, (), state: &mut State| {
-                state.shell_actions.activate(action.name());
+                state.shell_actions.activate_with(name, parameter.clone());
                 TimeoutAction::ToDuration(interval)
             },
         );
         match token {
             Ok(token) => self.shell_actions.repeat = Some(token),
-            Err(error) => warn!("cannot repeat {}: {error}", action.name()),
+            Err(error) => warn!("cannot repeat {name}: {error}"),
         }
     }
 

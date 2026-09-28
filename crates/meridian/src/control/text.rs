@@ -6,7 +6,9 @@ use std::{path::PathBuf, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::{KeyAction, LayoutSwitch, PointerAction, Request, Response, Shot, Switch};
+use super::{
+    KeyAction, LayoutSwitch, PointerAction, Request, Response, SearchSignal, Shot, Switch,
+};
 use crate::window::WindowId;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -105,6 +107,12 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
             [] => single(Request::Overview(None)),
             [word] => single(Request::Overview(Some(switch(word)?))),
             _ => Err("overview takes on, off or toggle".to_owned()),
+        },
+        "overview-search" => match arguments {
+            ["filled"] => single(Request::OverviewSearch(SearchSignal::Filled)),
+            ["emptied"] => single(Request::OverviewSearch(SearchSignal::Emptied)),
+            ["ended"] => single(Request::OverviewSearch(SearchSignal::Ended)),
+            _ => Err("overview-search takes filled, emptied or ended".to_owned()),
         },
         "workspaces" => workspaces(arguments),
         "layers" => single(Request::Layers),

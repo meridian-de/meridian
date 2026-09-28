@@ -102,6 +102,7 @@ impl State {
                 Response::Done
             }
             Request::Overview(switch) => self.overview_request(switch),
+            Request::OverviewSearch(signal) => self.overview_search_signal(signal),
             Request::Workspaces(number) => self.workspaces_request(number),
             Request::Layers => Response::Layers(self.layers_info()),
             Request::DockReach(reach) => self.dock_reach_request(reach),

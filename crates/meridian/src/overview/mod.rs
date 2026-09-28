@@ -6,6 +6,7 @@
 
 mod layout;
 mod row;
+mod search;
 mod title;
 
 use std::{
@@ -27,6 +28,7 @@ use smithay::{
 use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, placed_pose, strip};
 pub use self::row::CardShown;
 use self::row::View;
+use self::search::Search;
 pub(crate) use self::title::draw_title;
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
 use crate::gestures::{Hold, rubber, snap};
@@ -87,6 +89,7 @@ pub struct Overview {
     riding: Option<Riding>,
     reduced: bool,
     laid: bool,
+    search: Search,
 }
 
 #[derive(Debug)]
@@ -158,6 +161,10 @@ impl Overview {
             let place = self.places.iter().find(|place| place.id == id)?;
             Some(self.place_pose(place, now, here, carried))
         })?;
+        let pose = Pose {
+            alpha: pose.alpha * self.cover(now) as f32,
+            ..pose
+        };
         Some(match self.pressed {
             Some(Press {
                 window: Some(dragged),
@@ -316,6 +323,7 @@ impl Overview {
 
     pub fn animating(&self, now: Instant) -> bool {
         !self.shown.done(now)
+            || self.search.moving(now)
             || self.held.is_some()
             || self.waiting.is_some()
             || self.views.iter().any(|view| view.moving(now))
@@ -479,6 +487,7 @@ impl State {
             riding: None,
             reduced: self.shell.desktop.animations.reduced,
             laid: false,
+            search: Search::default(),
         });
         self.lay_out_overview();
         self.select(self.focused());
@@ -510,6 +519,8 @@ impl State {
         overview.flights.clear();
         overview.waiting = None;
         overview.riding = None;
+        let searching = overview.search.active;
+        overview.search.withdraw(now, speed);
         overview.shown = overview.shown.toward(0.0, now, speed);
         if let Some(chosen) = chosen {
             self.focus(Some(chosen));
@@ -517,6 +528,9 @@ impl State {
         self.repoint(InputTime::now());
         self.shell_actions
             .activate_with("overview", Some(false.to_variant()));
+        if searching {
+            self.shell_actions.activate("overview-search-end");
+        }
     }
 
     pub(crate) fn overview_forget(&mut self, id: WindowId) {
@@ -574,6 +588,9 @@ impl State {
     }
 
     pub(crate) fn overview_scroll(&mut self, frame: &AxisFrame) {
+        if self.shell.overview.as_ref().is_some_and(Overview::filled) {
+            return;
+        }
         let touchpad = matches!(
             frame.source,
             Some(AxisSource::Finger | AxisSource::Continuous)
@@ -702,6 +719,10 @@ impl State {
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
+        if overview.filled() {
+            overview.closer = None;
+            return;
+        }
         if let Some(press) = overview.pressed.as_mut()
             && let Some(id) = press.window
         {
@@ -770,6 +791,13 @@ impl State {
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
+        if overview.filled() {
+            overview.pressed = None;
+            if !pressed {
+                self.end_overview_search();
+            }
+            return;
+        }
         let on_close_button = |overview: &Overview, id: WindowId| {
             self.shell
                 .windows
@@ -1064,7 +1092,10 @@ impl State {
         }
     }
 
-    pub(crate) fn overview_key(&mut self, keysym: Keysym) {
+    pub(crate) fn overview_key(&mut self, keysym: Keysym, typed: Option<char>) {
+        if self.overview_search_key(keysym, typed) {
+            return;
+        }
         let Some(overview) = self.shell.overview.as_ref() else {
             return;
         };

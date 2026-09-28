@@ -53,6 +53,8 @@ pub enum Request {
     /// Opens or closes the overview, if asked, and answers with where it has
     /// the windows.
     Overview(Option<Switch>),
+    /// What the shell tells of the search it shows over the overview.
+    OverviewSearch(SearchSignal),
     /// Shows the workspace of this number, counted from 1, if one is given,
     /// and answers with how many there are and which is shown.
     Workspaces(Option<usize>),
@@ -98,6 +100,17 @@ pub enum LayoutSwitch {
     Previous,
     /// Counted from 1.
     Number(usize),
+}
+
+/// How the search over the overview stands, as the shell has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchSignal {
+    /// It has text, so results show in place of the windows.
+    Filled,
+    /// Its text is gone and its field with it, so the windows show again.
+    Emptied,
+    /// The field is gone.
+    Ended,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

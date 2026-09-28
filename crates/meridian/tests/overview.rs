@@ -2,8 +2,10 @@ mod support;
 
 use meridian::{
     WindowId,
-    control::{KeyAction, Place, PointerAction, Request, Response, Switch, WindowInfo},
-    settings::{Animations, WorkspaceCount},
+    control::{
+        KeyAction, Place, PointerAction, Request, Response, SearchSignal, Switch, WindowInfo,
+    },
+    settings::{Animations, KeyRepeat, WorkspaceCount},
 };
 
 use support::{BTN_LEFT, Decorations, Session, Solid, close_to, solid::Running, wait_until};
@@ -1682,4 +1684,277 @@ fn three_fingers_across_take_the_workspaces_with_them_and_settle_on_one() {
     overview.session.settle();
     assert_eq!(workspaces(&overview.session), (3, 2), "short of half way");
     assert!(close_to(pixel(480, 350), rgb(WINDOWS[2].1)));
+}
+
+const SHELL_XML: &str = r#"<node><interface name="org.gtk.Actions">
+  <method name="Activate">
+    <arg type="s" direction="in"/><arg type="av" direction="in"/>
+    <arg type="a{sv}" direction="in"/>
+  </method>
+</interface></node>"#;
+
+struct Searching {
+    overview: Overview,
+    shell: meridian_testing::Service,
+    _bus: support::bus::Bus,
+    _directory: tempfile::TempDir,
+}
+
+impl Searching {
+    fn start() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let bus = support::bus::Bus::start(directory.path());
+        let shell = meridian_testing::Service::builder("org.meridian.Shell")
+            .object("/org/meridian/Shell", SHELL_XML, |_| Ok(None))
+            .start(&bus.address);
+        let address = bus.address.clone();
+        let overview = Overview::configured(|config| {
+            config
+                .environment
+                .push(("DBUS_SESSION_BUS_ADDRESS".into(), address.into()));
+        });
+        Self {
+            overview,
+            shell,
+            _bus: bus,
+            _directory: directory,
+        }
+    }
+
+    fn output(&self) -> String {
+        self.overview.session.outputs()[0].name.clone()
+    }
+
+    fn told(&self) -> Vec<(String, String)> {
+        self.shell
+            .calls_to("Activate")
+            .iter()
+            .map(|call| {
+                let (action, parameters, _) = call
+                    .parameters
+                    .get::<(
+                        String,
+                        Vec<glib::Variant>,
+                        std::collections::HashMap<String, glib::Variant>,
+                    )>()
+                    .expect("an action");
+                let text = parameters
+                    .first()
+                    .and_then(glib::Variant::get::<String>)
+                    .unwrap_or_default();
+                (action, text)
+            })
+            .filter(|(action, _)| action.starts_with("overview-search"))
+            .collect()
+    }
+
+    fn told_are(&self, wanted: &[(&str, &str)]) {
+        wait_until(
+            || self.told().len() >= wanted.len(),
+            "the shell told the keys",
+        );
+        let wanted: Vec<(String, String)> = wanted
+            .iter()
+            .map(|(action, text)| ((*action).to_owned(), (*text).to_owned()))
+            .collect();
+        assert_eq!(self.told(), wanted);
+    }
+
+    fn signal(&self, signal: SearchSignal) {
+        self.overview
+            .session
+            .request(Request::OverviewSearch(signal));
+        self.overview.session.settle();
+    }
+
+    fn shown_at_red(&self) -> bool {
+        let (x, y) = self.overview.place(self.overview.window("red").id).center();
+        close_to(
+            self.overview.session.screenshot().pixel(x, y),
+            rgb(WINDOWS[0].1),
+        )
+    }
+}
+
+#[test]
+fn typing_in_the_overview_goes_to_the_shell_in_order() {
+    let searching = Searching::start();
+    searching.overview.open();
+    searching.overview.session.type_text("fi ");
+    searching.overview.key("BackSpace");
+    searching.overview.key("Return");
+    searching.told_are(&[
+        ("overview-search-begin", &searching.output()),
+        ("overview-search-key", "f"),
+        ("overview-search-key", "i"),
+        ("overview-search-key", " "),
+        ("overview-search-key", "BackSpace"),
+        ("overview-search-key", "Return"),
+    ]);
+    assert!(
+        searching.overview.active(),
+        "the shell decides what Return does"
+    );
+}
+
+#[test]
+fn space_and_keys_without_text_do_not_begin_a_search() {
+    let searching = Searching::start();
+    searching.overview.open();
+    searching.overview.key("Left");
+    searching.overview.key("BackSpace");
+    searching.overview.key("Return");
+    wait_until(|| !searching.overview.active(), "Return closing it");
+    assert!(searching.told().is_empty(), "{:?}", searching.told());
+}
+
+#[test]
+fn shortcut_keys_are_not_typed() {
+    let searching = Searching::start();
+    searching.overview.open();
+    searching.overview.session.chord(&["Control_L", "f"]);
+    searching.overview.session.settle();
+    assert!(searching.told().is_empty(), "{:?}", searching.told());
+}
+
+#[test]
+fn the_windows_fade_out_for_results_and_back() {
+    let searching = Searching::start();
+    searching.overview.open();
+    assert!(searching.shown_at_red());
+    searching.overview.session.type_text("r");
+    searching.signal(SearchSignal::Filled);
+    assert!(!searching.shown_at_red(), "the results take their place");
+    assert!(searching.overview.active());
+    searching.signal(SearchSignal::Emptied);
+    assert!(searching.shown_at_red());
+}
+
+#[test]
+fn escape_ends_the_search_before_it_closes_the_overview() {
+    let searching = Searching::start();
+    searching.overview.open();
+    searching.overview.session.type_text("r");
+    searching.signal(SearchSignal::Filled);
+    searching.overview.key("Escape");
+    searching.told_are(&[
+        ("overview-search-begin", &searching.output()),
+        ("overview-search-key", "r"),
+        ("overview-search-key", "Escape"),
+    ]);
+    assert!(searching.overview.active());
+    searching.overview.session.settle();
+    assert!(searching.shown_at_red(), "the windows are back at once");
+    searching.overview.key("Escape");
+    wait_until(
+        || !searching.overview.active(),
+        "the second Escape closing it",
+    );
+}
+
+#[test]
+fn a_click_beside_the_results_ends_the_search() {
+    let searching = Searching::start();
+    searching.overview.open();
+    searching.overview.session.type_text("r");
+    searching.signal(SearchSignal::Filled);
+    searching
+        .overview
+        .session
+        .click(2, searching.overview.session.size.1 / 2);
+    searching.told_are(&[
+        ("overview-search-begin", &searching.output()),
+        ("overview-search-key", "r"),
+        ("overview-search-key", "Escape"),
+    ]);
+    assert!(searching.overview.active());
+}
+
+#[test]
+fn closing_the_overview_ends_the_search_and_brings_the_windows_back() {
+    let searching = Searching::start();
+    searching.overview.open();
+    searching.overview.session.type_text("r");
+    searching.signal(SearchSignal::Filled);
+    searching.overview.key("Super_L");
+    wait_until(|| !searching.overview.active(), "Super closing it");
+    searching.told_are(&[
+        ("overview-search-begin", &searching.output()),
+        ("overview-search-key", "r"),
+        ("overview-search-end", ""),
+    ]);
+    searching.overview.session.settle();
+    let blue = searching.overview.window("blue");
+    let shot = searching.overview.session.screenshot();
+    assert!(close_to(
+        shot.pixel(blue.x + 20, blue.y + blue.height - 20),
+        rgb(WINDOWS[2].1)
+    ));
+}
+
+#[test]
+fn a_key_held_goes_on_being_told_to_the_shell_until_it_is_let_go() {
+    let searching = Searching::start();
+    searching
+        .overview
+        .session
+        .change_settings(|desktop| desktop.input.repeat = KeyRepeat::from_session(true, 50, 100));
+    searching.overview.open();
+    searching.overview.session.type_text("a");
+    searching
+        .overview
+        .session
+        .key("BackSpace", KeyAction::Press);
+    let backspaces = || {
+        searching
+            .told()
+            .iter()
+            .filter(|(_, key)| key == "BackSpace")
+            .count()
+    };
+    wait_until(|| backspaces() >= 4, "BackSpace repeating");
+    searching
+        .overview
+        .session
+        .key("BackSpace", KeyAction::Release);
+    searching.overview.session.settle();
+    let held = backspaces();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(backspaces(), held, "no more once it is let go");
+}
+
+#[test]
+fn once_the_search_is_emptied_the_keys_are_the_overviews_again() {
+    let searching = Searching::start();
+    searching.overview.open();
+    searching.overview.session.type_text("r");
+    searching.signal(SearchSignal::Filled);
+    searching.signal(SearchSignal::Emptied);
+    assert!(searching.shown_at_red(), "the windows are fully back");
+    let blue = searching.overview.window("blue").id;
+    assert_eq!(searching.overview.shown(None).selected, Some(blue));
+    searching.overview.key("Left");
+    let chosen = searching.overview.shown(None).selected;
+    assert!(
+        chosen.is_some() && chosen != Some(blue),
+        "an arrow selects a window"
+    );
+
+    // Typing begins a search as the first key did.
+    searching.overview.session.type_text("g");
+    searching.told_are(&[
+        ("overview-search-begin", &searching.output()),
+        ("overview-search-key", "r"),
+        ("overview-search-begin", &searching.output()),
+        ("overview-search-key", "g"),
+    ]);
+    searching.signal(SearchSignal::Filled);
+    assert!(!searching.shown_at_red());
+    searching.signal(SearchSignal::Emptied);
+    searching.overview.key("Escape");
+    wait_until(
+        || !searching.overview.active(),
+        "one Escape closing the overview",
+    );
+    assert_eq!(searching.told().len(), 4, "Left and Escape were not told");
 }

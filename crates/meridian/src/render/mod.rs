@@ -742,7 +742,7 @@ impl Painter<'_> {
             frame.loc.x + (frame.size.w - f64::from(title.size.w)) / 2.0,
             frame.loc.y + frame.size.h + overview::TITLE_BELOW,
         ));
-        let alpha = overview.progress(self.now) as f32;
+        let alpha = overview.content(self.now) as f32;
         let text = at + Point::from((overview::TITLE_PAD_X, overview::TITLE_PAD_Y));
         if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
             self.renderer,
@@ -782,7 +782,7 @@ impl Painter<'_> {
     }
 
     fn overview_close_button(&mut self, overview: &Overview, pose: Pose) {
-        let alpha = overview.progress(self.now) as f32;
+        let alpha = overview.content(self.now) as f32;
         let area = overview::close_button(pose.frame);
         let origin = self.place.origin.to_f64();
         let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
@@ -821,7 +821,7 @@ impl Painter<'_> {
         let Some((_, pose, width)) = selected else {
             return;
         };
-        let shown = overview.progress(self.now) as f32;
+        let shown = overview.content(self.now) as f32;
         let scale = if width > 0.0 {
             pose.frame.size.w / width
         } else {
@@ -852,7 +852,7 @@ impl Painter<'_> {
         ringed: &[Option<WorkspaceId>],
     ) {
         let shown = overview.progress(self.now) as f32;
-        self.overview_strip(output, overview, ringed, shown);
+        self.overview_strip(output, overview, ringed, overview.content(self.now) as f32);
         let look = &shell.desktop.look;
         let picture =
             (shell.picture.as_ref()).filter(|_| look.wallpaper.picture_uri(look.dark).is_some());
@@ -881,7 +881,7 @@ impl Painter<'_> {
                     backing.texture.clone(),
                     1,
                     Transform::Normal,
-                    Some(card.alpha),
+                    Some(card.alpha * overview.cover(self.now) as f32),
                     Some(whole(&backing.texture)),
                     Some(card.frame.size.to_i32_round()),
                     None,
