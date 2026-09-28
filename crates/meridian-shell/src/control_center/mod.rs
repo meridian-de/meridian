@@ -6,7 +6,8 @@
 //! brightness and the volume come from meridian-daemon, the power mode from
 //! power-profiles-daemon and the battery from `UPower`, all over D-Bus; each
 //! part is left out while its service is missing. A tile or a button can
-//! open a page of its own, which slides in over the card.
+//! open a page of its own in place of the card: what is shown fades out,
+//! the card takes the page's size, and the page fades in.
 
 pub(crate) mod alerts;
 mod bluetooth;
@@ -56,8 +57,10 @@ const KEY_HOLD_USEC: i64 = 1_000_000;
 const OPEN_MSEC: u32 = 200;
 const CLOSE_MSEC: u32 = 150;
 const MENU_FADE_MSEC: u32 = 200;
-const PAGE_MSEC: u32 = 250;
-const PAGE_SHIFT: f64 = 24.0;
+const PAGE_OUT_MSEC: u32 = 90;
+const PAGE_RESIZE_MSEC: u32 = 160;
+const PAGE_IN_MSEC: u32 = 160;
+const PAGE_SHIFT: f64 = 12.0;
 const SLIDE: f64 = 8.0;
 
 const PROFILES: &[(&str, &str, &str)] = &[
@@ -172,7 +175,7 @@ pub struct ControlCenter {
     key_volume: RefCell<KeyStep>,
     key_brightness: RefCell<KeyStep>,
     animation: RefCell<Option<adw::TimedAnimation>>,
-    page_shift: RefCell<Option<adw::TimedAnimation>>,
+    page_switch: RefCell<Option<adw::TimedAnimation>>,
     after_close: RefCell<Option<Box<dyn FnOnce()>>>,
     starting: RefCell<Vec<glib::JoinHandle<()>>>,
     media: RefCell<Option<Rc<Media>>>,
@@ -276,7 +279,7 @@ impl ControlCenter {
             key_volume: RefCell::default(),
             key_brightness: RefCell::default(),
             animation: RefCell::default(),
-            page_shift: RefCell::default(),
+            page_switch: RefCell::default(),
             after_close: RefCell::default(),
             starting: RefCell::default(),
             media: RefCell::default(),
@@ -699,40 +702,56 @@ impl ControlCenter {
     }
 
     fn switch_page(&self, page: &Slide, from: f64) {
-        if let Some(shift) = self.page_shift.take() {
-            shift.skip();
+        if let Some(switch) = self.page_switch.take() {
+            switch.skip();
         }
-        let moving = from != 0.0;
-        let msec = motion::at_speed(PAGE_MSEC);
-        self.pages.set_transition_type(if moving {
-            gtk::StackTransitionType::Crossfade
-        } else {
-            gtk::StackTransitionType::None
-        });
-        self.pages.set_transition_duration(msec);
-        self.pages.set_visible_child(page);
-        if !moving {
+        let (out, resize, fade_in) = (
+            motion::at_speed(PAGE_OUT_MSEC),
+            motion::at_speed(PAGE_RESIZE_MSEC),
+            motion::at_speed(PAGE_IN_MSEC),
+        );
+        let shown = self.pages.visible_child().and_downcast::<Slide>();
+        if from == 0.0 || shown.as_ref().is_none_or(|shown| shown == page) {
+            self.pages
+                .set_transition_type(gtk::StackTransitionType::None);
+            self.pages.set_visible_child(page);
             page.set_offset(0.0, 0.0);
             page.set_opacity(1.0);
             return;
         }
-        let slide = page.clone();
-        let shift = adw::TimedAnimation::new(
+        let shown = shown.expect("checked above");
+        // Both hidden while the card changes size, so neither shows through
+        // the other.
+        self.pages
+            .set_transition_type(gtk::StackTransitionType::Crossfade);
+        self.pages.set_transition_duration(resize);
+        let total = f64::from(out + resize + fade_in).max(1.0);
+        let (out_end, in_start) = (f64::from(out) / total, f64::from(out + resize) / total);
+        let (pages, page) = (self.pages.clone(), page.clone());
+        let switch = adw::TimedAnimation::new(
             &self.pages,
-            from,
             0.0,
-            msec,
-            adw::CallbackAnimationTarget::new(move |x| {
-                slide.set_offset(x, 0.0);
-                // Coming in once the other is mostly gone, rather than the
-                // two showing through each other.
-                let along = 1.0 - x / from;
-                slide.set_opacity(((along - 0.3) / 0.7).clamp(0.0, 1.0));
+            1.0,
+            out + resize + fade_in,
+            adw::CallbackAnimationTarget::new(move |along| {
+                if along < out_end {
+                    shown.set_opacity(1.0 - along / out_end);
+                    return;
+                }
+                shown.set_opacity(0.0);
+                if pages.visible_child().as_ref() != Some(page.upcast_ref()) {
+                    page.set_opacity(0.0);
+                    pages.set_visible_child(&page);
+                }
+                let coming = ((along - in_start) / (1.0 - in_start).max(f64::EPSILON)).max(0.0);
+                let eased = 1.0 - (1.0 - coming).powi(3);
+                page.set_opacity(eased);
+                page.set_offset(from * (1.0 - eased), 0.0);
             }),
         );
-        shift.set_easing(adw::Easing::EaseOutCubic);
-        shift.play();
-        self.page_shift.replace(Some(shift));
+        switch.set_easing(adw::Easing::Linear);
+        switch.play();
+        self.page_switch.replace(Some(switch));
     }
 
     /// Fades the card out.

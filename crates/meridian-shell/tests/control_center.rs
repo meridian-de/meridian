@@ -759,8 +759,8 @@ impl Center {
 
     fn click_and_settle(&self, place: (i32, i32)) {
         self.click(place);
-        // A page slides in over this long, at most.
-        thread::sleep(Duration::from_millis(300));
+        // A page comes in over this long, at most.
+        thread::sleep(Duration::from_millis(450));
         self.session.compositor().settle();
     }
 
@@ -919,6 +919,27 @@ fn a_vpn_set_up_is_brought_up_and_down_from_the_network_page() {
             .as_str(),
         OFFICE_ACTIVE
     );
+}
+
+const SWITCH_ON: (i32, i32) = (895, 74);
+
+#[test]
+fn a_page_comes_in_once_the_card_is_gone() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    center.open_menu();
+    center.click(NETWORK_PAGE);
+    let bare =
+        |image: &Image, place: (i32, i32)| close_to(image.pixel(place.0, place.1), MENU_COLOR, 12);
+    let mut both_gone = false;
+    wait_until("the page's switch", || {
+        let image = center.screenshot();
+        both_gone |= bare(&image, NETWORK_TOGGLE) && bare(&image, SWITCH_ON);
+        close_to(image.pixel(SWITCH_ON.0, SWITCH_ON.1), ACCENT, 8)
+    });
+    assert!(both_gone, "the tile showed through the page");
 }
 
 #[test]
