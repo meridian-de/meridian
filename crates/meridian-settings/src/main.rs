@@ -11,6 +11,7 @@ mod default_apps;
 mod displays;
 mod dock;
 mod keyboard;
+mod meridian;
 mod mouse;
 mod multitasking;
 mod network;

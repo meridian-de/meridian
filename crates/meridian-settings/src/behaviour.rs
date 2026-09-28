@@ -1,8 +1,9 @@
-//! How windows answer the pointer, what the overview shows and whether
-//! frame rates show, which meridian reads, and where the shell saves
-//! screenshots.
+//! How windows answer the pointer, what the overview shows, whether frame
+//! rates show and whether VRAM is prioritized for the focused app, which
+//! meridian reads, and where the shell saves screenshots.
 
 use adw::prelude::*;
+use serde::Deserialize;
 
 use crate::rows::{builder, installed_settings, object, write};
 
@@ -20,6 +21,7 @@ pub fn page() -> gtk::Widget {
                 ("overview-hides-top-bar", "overview_hides_top_bar"),
                 ("overview-hides-dock", "overview_hides_dock"),
                 ("performance-overlay", "performance_overlay"),
+                ("vram-for-focused-app", "vram_for_focused_app"),
             ] {
                 behaviour
                     .bind(key, &object::<adw::SwitchRow>(&builder, row), "active")
@@ -34,6 +36,7 @@ pub fn page() -> gtk::Widget {
                     .build();
             }
             follow_screenshot_folder(&builder, &behaviour);
+            show_when_vram_is_kept(object(&builder, "vram_for_focused_app"));
         }
         None => {
             for group in [
@@ -47,6 +50,28 @@ pub fn page() -> gtk::Widget {
         }
     }
     object(&builder, "page")
+}
+
+#[derive(Deserialize)]
+struct Answer {
+    vram: Vram,
+}
+
+#[derive(Deserialize)]
+struct Vram {
+    available: bool,
+}
+
+fn show_when_vram_is_kept(row: adw::SwitchRow) {
+    glib::spawn_future_local(async move {
+        match crate::meridian::ask::<Answer>("vram").await {
+            Ok(answer) => row.set_visible(answer.vram.available),
+            Err(error) => glib::g_warning!(
+                crate::LOG_DOMAIN,
+                "whether VRAM can be prioritized is not known: {error}"
+            ),
+        }
+    });
 }
 
 fn follow_screenshot_folder(builder: &gtk::Builder, behaviour: &gio::Settings) {

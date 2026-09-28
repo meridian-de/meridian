@@ -1249,6 +1249,27 @@ mod behaviour {
         settings.wait_value(BEHAVIOUR, "performance-overlay", "true");
     }
 
+    /// Where the VRAM row is, below the frame rates.
+    const VRAM: i32 = 876;
+
+    #[test]
+    fn vram_not_prioritized_for_the_focused_app() {
+        let settings = Settings::start(Session::builder().size(1600, 1100).vram()).tall(1060);
+        settings.open(Page::Behaviour);
+        settings.click(SWITCH_X, VRAM);
+        settings.wait_value(BEHAVIOUR, "vram-for-focused-app", "false");
+    }
+
+    #[test]
+    fn no_vram_row_where_the_system_does_not_support_it() {
+        let settings = Settings::start(Session::builder().size(1600, 1100)).tall(1060);
+        settings.open(Page::Behaviour);
+        settings.session.compositor().settle();
+        settings.click(SWITCH_X, VRAM);
+        settings.session.compositor().settle();
+        assert_eq!(settings.get(BEHAVIOUR, "vram-for-focused-app"), "true");
+    }
+
     #[test]
     fn screenshots_back_in_the_pictures() {
         const RESET_FOLDER: (i32, i32) = (846, 703);

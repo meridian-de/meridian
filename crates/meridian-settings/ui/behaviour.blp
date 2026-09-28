@@ -91,5 +91,11 @@ Adw.PreferencesPage page {
       title: "Frame Rate and Delays";
       subtitle: "Frames a second, drawing time and input delay in a corner of every display";
     }
+
+    Adw.SwitchRow vram_for_focused_app {
+      title: "Prioritize VRAM for the Focused App";
+      subtitle: "When VRAM runs out, background apps are moved to system memory first";
+      visible: false;
+    }
   }
 }

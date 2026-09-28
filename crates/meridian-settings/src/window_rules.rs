@@ -2,12 +2,7 @@
 //! follows from `window-rules` as each window opens. A rule can take the
 //! app of a window open, which meridian lists on its control socket.
 
-use std::{
-    cell::RefCell,
-    io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
 use glib::{Variant, VariantDict};
@@ -463,21 +458,9 @@ struct Listed {
 }
 
 async fn open_windows() -> Result<Vec<OpenWindow>, String> {
-    let socket = std::env::var_os("MERIDIAN_SOCKET")
-        .ok_or_else(|| "MERIDIAN_SOCKET is not set".to_owned())?;
-    let answer = gio::spawn_blocking(move || {
-        let mut stream = UnixStream::connect(&socket)?;
-        stream.write_all(b"windows\n")?;
-        let mut answer = String::new();
-        BufReader::new(stream).read_line(&mut answer)?;
-        Ok::<_, std::io::Error>(answer)
-    })
-    .await
-    .map_err(|_| "the question was lost".to_owned())?
-    .map_err(|error| format!("meridian did not answer: {error}"))?;
-    serde_json::from_str::<Listed>(&answer)
+    crate::meridian::ask::<Listed>("windows")
+        .await
         .map(|listed| listed.windows)
-        .map_err(|error| format!("meridian's answer was not understood: {error}"))
 }
 
 #[cfg(test)]
