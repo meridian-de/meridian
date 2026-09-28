@@ -1,8 +1,9 @@
 window.banners {
     background: none;
 }
+/* Room around the cards for all of their shadows. */
 .banners {
-    margin: 8px 12px;
+    margin: 8px 12px 16px;
 }
 .notification {
     padding: 12px 10px 12px 14px;
@@ -33,7 +34,7 @@ scrolledwindow.notification-list {
     background-color: var(--glass-background);
     color: var(--glass-foreground);
     border-color: var(--glass-border);
-    box-shadow: var(--glass-shine), 0 4px 16px alpha(black, 0.25);
+    box-shadow: var(--glass-shine), 0 2px 8px alpha(black, 0.22);
 }
 .notification .app,
 .notification .when {
