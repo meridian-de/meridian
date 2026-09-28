@@ -27,6 +27,8 @@ Commands, for the compositor of this session, answering as text or, with
   layers                every layer surface: panels, docks, wallpapers
   color                 the colour of the pixel clicked next, as #rrggbb;
                         Escape or another button gives up
+  vram                  whether VRAM is prioritized for the focused app,
+                        and the systemd unit it is prioritized for
   keyboard-layouts [next|prev|NUMBER]
                         the layouts and the active one, or switch
   subscribe [EVENT...]  go on printing what happens, a line each: window
@@ -38,7 +40,7 @@ Commands, for the compositor of this session, answering as text or, with
   help, -h, --help      this help
   -v, -V, --version     the version";
 
-const REQUESTS: [&str; 7] = [
+const REQUESTS: [&str; 8] = [
     "windows",
     "workspaces",
     "outputs",
@@ -46,6 +48,7 @@ const REQUESTS: [&str; 7] = [
     "color",
     "keyboard-layouts",
     "subscribe",
+    "vram",
 ];
 
 /// A Wayland compositor.
@@ -148,6 +151,7 @@ fn compositor() -> ExitCode {
         ends_with_startup: cli.greeter,
         settings: SettingsSource::Session,
         desktop_session: cli.session,
+        vram: cli.session.then(meridian_dmem::Places::system),
         x11: !cli.greeter,
         // A headless run, as tests make, keeps nothing of the user's, and
         // the login screen has no user to keep anything for.

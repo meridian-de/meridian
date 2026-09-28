@@ -109,6 +109,7 @@ use crate::{
     tiling::Snapping,
     toplevels::{Dock, Toplevels},
     touch::Finger,
+    vram::Vram,
     wallpaper::{self, Picture},
     window::{Window, WindowId},
     workspaces::{WorkspaceList, Workspaces},
@@ -168,6 +169,8 @@ pub struct State {
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
     pub pen: Pen,
+    /// Graphics memory kept for the focused app, where the system lets it.
+    pub vram: Option<Vram>,
     /// Where pictures are handed back once loaded.
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
 
@@ -575,6 +578,7 @@ impl State {
             touches: HashMap::new(),
             touchscreens: 0,
             pen: Pen::default(),
+            vram: config.vram.clone().and_then(Vram::start),
             pictures,
         };
 
@@ -664,6 +668,11 @@ impl State {
             self.shell.screen_time.forget();
         }
         self.count_screen_time();
+        if previous.behaviour.vram_for_focused_app
+            != self.shell.desktop.behaviour.vram_for_focused_app
+        {
+            self.keep_vram(self.focused());
+        }
         let overlay = self.shell.desktop.behaviour.performance_overlay;
         if previous.behaviour.performance_overlay != overlay {
             self.shell.performance.shown = overlay;

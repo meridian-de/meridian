@@ -21,6 +21,15 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
             &serde_json::from_value::<Vec<OutputInfo>>(outputs).ok()?,
         ));
     }
+    if let Some(vram) = field("vram") {
+        return Some(match vram["kept_for"].as_str() {
+            _ if vram["available"] != true => {
+                "VRAM cannot be prioritized: the system does not support it".to_owned()
+            }
+            Some(unit) => format!("VRAM is prioritized for {unit}"),
+            None => "VRAM is prioritized for no app yet".to_owned(),
+        });
+    }
     if let Some(Value::String(color)) = field("color") {
         return Some(color);
     }
@@ -254,6 +263,28 @@ mod tests {
                 &serde_json::json!({ "ok": true, "layouts": ["English (US)", "German"], "active": 2 })
             ),
             Some("  1  English (US)\n* 2  German".to_owned())
+        );
+    }
+
+    #[test]
+    fn vram_priority_reads_as_a_sentence() {
+        let vram = |available: bool, unit: Option<&str>| {
+            answer(
+                "vram",
+                &serde_json::json!({ "ok": true, "vram": { "available": available, "kept_for": unit } }),
+            )
+        };
+        assert_eq!(
+            vram(true, Some("app-meridian-firefox-12.scope")).as_deref(),
+            Some("VRAM is prioritized for app-meridian-firefox-12.scope")
+        );
+        assert_eq!(
+            vram(true, None).as_deref(),
+            Some("VRAM is prioritized for no app yet")
+        );
+        assert_eq!(
+            vram(false, None).as_deref(),
+            Some("VRAM cannot be prioritized: the system does not support it")
         );
     }
 }

@@ -84,6 +84,9 @@ pub struct Behaviour {
     pub overview_hides_dock: bool,
     /// How fast frames come, in a corner of every output.
     pub performance_overlay: bool,
+    /// The focused app keeps most of the graphics memory, where the system
+    /// lets it.
+    pub vram_for_focused_app: bool,
 }
 
 impl Default for Behaviour {
@@ -98,6 +101,7 @@ impl Default for Behaviour {
             overview_hides_top_bar: false,
             overview_hides_dock: false,
             performance_overlay: false,
+            vram_for_focused_app: true,
         }
     }
 }

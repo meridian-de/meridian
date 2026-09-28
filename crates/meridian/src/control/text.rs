@@ -108,6 +108,7 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
         },
         "workspaces" => workspaces(arguments),
         "layers" => single(Request::Layers),
+        "vram" => single(Request::Vram),
         "color" => single(Request::PickColor),
         "keyboard-layouts" => keyboard_layouts(arguments),
         "move-to-workspace" => {
@@ -308,6 +309,10 @@ pub fn encode(response: &Response) -> Value {
             json!({ "ok": true, "count": count, "active": active })
         }
         Response::Layers(layers) => json!({ "ok": true, "layers": layers }),
+        Response::Vram {
+            available,
+            kept_for,
+        } => json!({ "ok": true, "vram": { "available": available, "kept_for": kept_for } }),
         Response::KeyboardLayouts { names, active } => {
             json!({ "ok": true, "layouts": names, "active": active })
         }

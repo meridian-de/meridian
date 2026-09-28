@@ -40,6 +40,8 @@ pub enum Request {
     Pointer(PointerAction),
     /// A drawing tablet's pen.
     Pen(PenAction),
+    /// Whether the focused app keeps graphics memory, and which does.
+    Vram,
     /// A key, found by its keysym in the keymap, with Shift when it is on the
     /// shifted level.
     Key {
@@ -201,6 +203,12 @@ pub enum Response {
         selected: Option<WindowId>,
         /// Where each window is laid out, without the selected one's lift.
         places: Vec<Place>,
+    },
+    /// Whether the system lets the focused app keep graphics memory, and
+    /// the unit that keeps it.
+    Vram {
+        available: bool,
+        kept_for: Option<String>,
     },
     /// How many workspaces there are, and the number of the one shown.
     Workspaces {

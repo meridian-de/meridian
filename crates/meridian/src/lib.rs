@@ -56,6 +56,7 @@ mod toplevel_drag;
 mod toplevels;
 mod touch;
 mod virtual_pointer;
+mod vram;
 mod wallpaper;
 mod window;
 mod window_menu;

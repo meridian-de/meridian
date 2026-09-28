@@ -23,7 +23,7 @@ use smithay::{
 };
 
 use crate::{
-    control::PenAction,
+    control::{PenAction, Response},
     pointer::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT},
     render::SurfaceHit,
     state::State,
@@ -114,7 +114,7 @@ impl State {
         }
     }
 
-    pub(crate) fn inject_pen(&mut self, action: PenAction) {
+    pub(crate) fn inject_pen(&mut self, action: PenAction) -> Response {
         let (tablet, tool) = made_up();
         let time = InputTime::now();
         match action {
@@ -142,6 +142,7 @@ impl State {
             }
             PenAction::Away => self.pen_away(&tool, time),
         }
+        Response::Done
     }
 
     fn pen_at<B: InputBackend>(

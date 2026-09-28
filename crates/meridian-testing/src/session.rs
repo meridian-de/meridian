@@ -11,6 +11,7 @@ use meridian::{
     Config,
     config::{BackendKind, SettingsSource},
 };
+use meridian_dmem::Places;
 use tempfile::TempDir;
 
 use crate::{Bus, Client, Compositor, Killed, socket::WaylandSocket, wait_until};
@@ -52,6 +53,7 @@ pub struct SessionBuilder {
     system_bus: bool,
     pipewire: bool,
     x11: bool,
+    vram: bool,
     settings: Vec<(String, String, String)>,
 }
 
@@ -86,6 +88,14 @@ impl SessionBuilder {
     #[must_use]
     pub fn x11(mut self) -> Self {
         self.x11 = true;
+        self
+    }
+
+    /// A made up cgroup tree where the system lets apps keep graphics
+    /// memory, as with the dmem controller on for them.
+    #[must_use]
+    pub fn vram(mut self) -> Self {
+        self.vram = true;
         self
     }
 
@@ -132,6 +142,7 @@ impl SessionBuilder {
             control_socket: Some(root.join("runtime").join(CONTROL_SOCKET)),
             environment,
             x11: self.x11,
+            vram: self.vram.then(|| vram_tree(&root.join("vram"))),
             ..Config::default()
         }));
         let mut session = Session {
@@ -160,6 +171,7 @@ impl Session {
             system_bus: false,
             pipewire: false,
             x11: false,
+            vram: false,
             settings: Vec::new(),
         }
     }
@@ -343,4 +355,24 @@ fn compile_schemas(target: &Path) {
         .status()
         .expect("glib-compile-schemas runs");
     assert!(status.success(), "the schemas did not compile");
+}
+
+fn vram_tree(root: &Path) -> Places {
+    let places = Places {
+        cgroups: root.join("cgroup"),
+        processes: root.join("proc"),
+    };
+    let manager = places.user_manager(rustix::process::getuid().as_raw());
+    for cgroup in [manager.clone(), manager.join("app.slice")] {
+        fs::create_dir_all(&cgroup).expect("the cgroup tree");
+        for file in ["dmem.low", "cgroup.subtree_control"] {
+            fs::write(cgroup.join(file), "").expect("the cgroup tree");
+        }
+    }
+    fs::write(
+        places.cgroups.join("dmem.capacity"),
+        "drm/card/vram0 1000\n",
+    )
+    .expect("the cgroup tree");
+    places
 }
