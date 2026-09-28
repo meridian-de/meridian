@@ -43,6 +43,11 @@ pub struct X11Display {
     satellite_pid: Option<u32>,
     /// The satellite's connection, once it has made it.
     pub satellite: Option<Client>,
+    active: Option<channel::Sender<Option<u32>>>,
+    /// The process with the X11 window in front, as the satellite last
+    /// named it: every X11 window comes through the satellite's one
+    /// connection, which tells nothing of whose it is.
+    pub active_pid: Option<u32>,
 }
 
 impl X11Display {
@@ -78,6 +83,8 @@ impl X11Display {
                 ended: None,
                 satellite_pid: None,
                 satellite: None,
+                active: None,
+                active_pid: None,
             }),
             Err(error) => {
                 let _ = fs::remove_file(&socket);
@@ -100,12 +107,26 @@ impl X11Display {
             if let Some(x11) = &mut state.x11 {
                 x11.satellite_pid = None;
                 x11.satellite = None;
+                x11.active_pid = None;
                 x11.wait_for_clients(&handle);
             }
         });
         if let Err(error) = inserted {
             warn!("cannot follow {SATELLITE}: {error}");
             return;
+        }
+        let (active, named) = channel::channel();
+        let inserted = handle.insert_source(named, |event, (), state: &mut State| {
+            if let channel::Event::Msg(pid) = event
+                && let Some(x11) = &mut state.x11
+            {
+                x11.active_pid = pid;
+                state.prioritize(state.focused());
+            }
+        });
+        match inserted {
+            Ok(_) => self.active = Some(active),
+            Err(error) => warn!("X11 apps are not prioritized: {error}"),
         }
         self.ended = Some(ended);
         self.wait_for_clients(handle);
@@ -187,8 +208,88 @@ impl X11Display {
             .is_some_and(|satellite| i32::try_from(satellite) == Ok(pid))
         {
             self.satellite = Some(client.clone());
+            self.follow_active();
         }
     }
+
+    fn follow_active(&self) {
+        let Some(told) = self.active.clone() else {
+            return;
+        };
+        let name = self.name();
+        let followed = std::thread::Builder::new()
+            .name("x11-active".to_owned())
+            .spawn(move || {
+                // Ends with the X server, as the satellite ending takes it.
+                if let Err(error) = follow(&name, &told) {
+                    info!("stopped following the X11 window in front: {error}");
+                }
+            });
+        if let Err(error) = followed {
+            warn!("X11 apps are not prioritized: {error}");
+        }
+    }
+}
+
+fn follow(
+    name: &str,
+    told: &channel::Sender<Option<u32>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use x11rb::{
+        connection::Connection,
+        protocol::{
+            Event,
+            xproto::{ChangeWindowAttributesAux, ConnectionExt, EventMask},
+        },
+    };
+    let (connection, screen) = x11rb::connect(Some(name))?;
+    let root = connection.setup().roots[screen].root;
+    let active = connection
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")?
+        .reply()?
+        .atom;
+    let watched = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+    connection
+        .change_window_attributes(root, &watched)?
+        .check()?;
+    loop {
+        if told.send(active_pid(&connection, root, active)).is_err() {
+            return Ok(());
+        }
+        while !matches!(
+            connection.wait_for_event()?,
+            Event::PropertyNotify(changed) if changed.atom == active
+        ) {}
+    }
+}
+
+fn active_pid(
+    connection: &x11rb::rust_connection::RustConnection,
+    root: u32,
+    active: u32,
+) -> Option<u32> {
+    use x11rb::protocol::{
+        res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
+        xproto::{AtomEnum, ConnectionExt as _},
+    };
+    let window = connection
+        .get_property(false, root, active, AtomEnum::WINDOW, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?
+        .value32()?
+        .next()
+        .filter(|&window| window != 0)?;
+    let spec = ClientIdSpec {
+        client: window,
+        mask: ClientIdMask::LOCAL_CLIENT_PID,
+    };
+    let ids = connection
+        .res_query_client_ids(&[spec])
+        .ok()?
+        .reply()
+        .ok()?;
+    ids.ids.first()?.value.first().copied()
 }
 
 impl Drop for X11Display {
