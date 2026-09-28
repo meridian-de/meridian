@@ -128,8 +128,8 @@ fn work(seat: &Seat, user: &str) -> Result<ExitStatus, String> {
             return Err(text);
         }
     };
-    // The session opens only once the login screen's has closed: the two
-    // are on the same terminal.
+    // The session opens only once mdm lets it go, the login screen told it
+    // started.
     let Some(Order::Go) = order() else {
         return Err("the session was never let go".to_owned());
     };
@@ -392,7 +392,10 @@ impl WorkerLogin {
             environment,
         })?;
         match worker.hear()? {
-            Reply::Started => Ok(Session { worker }),
+            Reply::Started => Ok(Session {
+                worker,
+                vt: self.seat.vt,
+            }),
             Reply::Failed { text } => Err(text),
             other => Err(format!("the login said {other:?}")),
         }
@@ -447,9 +450,15 @@ impl Login for WorkerLogin {
 /// A session opened, waiting to be let go.
 pub struct Session {
     worker: Worker,
+    vt: Option<u32>,
 }
 
 impl Session {
+    /// The terminal it is on, if any.
+    pub fn vt(&self) -> Option<u32> {
+        self.vt
+    }
+
     /// Starts what runs in the session.
     ///
     /// # Errors
