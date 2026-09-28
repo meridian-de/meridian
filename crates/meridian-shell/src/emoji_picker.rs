@@ -1,9 +1,14 @@
 //! The emoji picker: GTK's emoji chooser, with its search, its categories
 //! and the emoji picked last, in the middle of the display the pointer is
 //! on. Enter in the search picks the first emoji found. The emoji picked
-//! goes on the clipboard, to paste where it is wanted.
+//! goes on the clipboard, to paste where it is wanted. The one chooser is
+//! kept from one opening to the next: a new one fills itself in bit by bit
+//! after it shows, a category first and the emoji picked last after.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use adw::prelude::*;
 use gtk::gdk;
@@ -21,15 +26,43 @@ const HEIGHT: i32 = 420;
 pub struct EmojiPicker {
     shell: Rc<Shell>,
     application: adw::Application,
+    chooser: gtk::EmojiChooser,
+    picks_on_enter: Cell<bool>,
     shown: RefCell<Option<gtk::Window>>,
 }
 
 impl EmojiPicker {
     pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
+        let chooser = gtk::EmojiChooser::new();
+        chooser.set_position(gtk::PositionType::Bottom);
+        let wayland = Rc::clone(&shell.wayland);
+        chooser.connect_emoji_picked(move |_, emoji| wayland.copy(emoji));
+        if let Some(card) = menu::dress(shell, chooser.upcast_ref(), Opens::Downward) {
+            card.set_height_request(HEIGHT);
+        }
         let picker = Rc::new(Self {
             shell: Rc::clone(shell),
             application: application.clone(),
+            chooser,
+            picks_on_enter: Cell::new(false),
             shown: RefCell::default(),
+        });
+        let weak = Rc::downgrade(&picker);
+        // Gone once closed, after the emoji picked is copied.
+        picker.chooser.connect_closed(move |_| {
+            let Some(picker) = weak.upgrade() else {
+                return;
+            };
+            let closing = picker.shown.borrow().clone();
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(picker) = weak.upgrade()
+                    && closing.is_some()
+                    && *picker.shown.borrow() == closing
+                {
+                    picker.close();
+                }
+            });
         });
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&picker);
@@ -89,9 +122,8 @@ impl EmojiPicker {
         let under = gtk::Box::new(gtk::Orientation::Vertical, 0);
         layer.set_child(Some(&under));
 
-        let chooser = gtk::EmojiChooser::new();
+        let chooser = &self.chooser;
         chooser.set_parent(&under);
-        chooser.set_position(gtk::PositionType::Bottom);
         let area = monitor.geometry();
         chooser.set_pointing_to(Some(&gdk::Rectangle::new(
             area.width() / 2,
@@ -99,30 +131,11 @@ impl EmojiPicker {
             1,
             1,
         )));
-        let wayland = Rc::clone(&self.shell.wayland);
-        chooser.connect_emoji_picked(move |_, emoji| wayland.copy(emoji));
-        let weak = Rc::downgrade(self);
-        let closing = layer.clone();
-        // Gone once closed, after the emoji picked is copied.
-        chooser.connect_closed(move |_| {
-            let (weak, closing) = (weak.clone(), closing.clone());
-            glib::idle_add_local_once(move || {
-                if let Some(picker) = weak.upgrade() {
-                    let shown = picker.shown.borrow().clone();
-                    if shown.as_ref() == Some(&closing) {
-                        picker.close();
-                    }
-                }
-            });
-        });
-        if let Some(card) = menu::dress(&self.shell, chooser.upcast_ref(), Opens::Downward) {
-            card.set_height_request(HEIGHT);
-        }
         self.shown.replace(Some(layer.clone()));
         layer.present();
         // Popped up in a layer not sized yet, it would stay in its corner.
         if let Some(surface) = layer.surface() {
-            let (chooser, handler) = (chooser.downgrade(), Rc::new(RefCell::new(None)));
+            let (weak, handler) = (Rc::downgrade(self), Rc::new(RefCell::new(None)));
             let once = Rc::clone(&handler);
             let id = surface.connect_layout(move |surface, width, _| {
                 if width <= 0 {
@@ -131,9 +144,13 @@ impl EmojiPicker {
                 if let Some(id) = once.take() {
                     surface.disconnect(id);
                 }
-                if let Some(chooser) = chooser.upgrade() {
-                    chooser.popup();
-                    pick_first_on_enter(&chooser);
+                if let Some(picker) = weak.upgrade() {
+                    picker.chooser.popup();
+                    if !picker.picks_on_enter.get() {
+                        picker
+                            .picks_on_enter
+                            .set(pick_first_on_enter(&picker.chooser));
+                    }
                 }
             });
             handler.replace(Some(id));
@@ -143,14 +160,16 @@ impl EmojiPicker {
     fn close(&self) {
         if let Some(layer) = self.shown.take() {
             self.shell.overlays.closed(ACTION);
+            self.chooser.popdown();
+            self.chooser.unparent();
             layer.destroy();
         }
     }
 }
 
-fn pick_first_on_enter(chooser: &gtk::EmojiChooser) {
+fn pick_first_on_enter(chooser: &gtk::EmojiChooser) -> bool {
     let Some(search) = first_of::<gtk::SearchEntry>(chooser.upcast_ref()) else {
-        return;
+        return false;
     };
     // So that Enter right after typing picks from what was typed.
     search.set_search_delay(0);
@@ -163,6 +182,7 @@ fn pick_first_on_enter(chooser: &gtk::EmojiChooser) {
             first.activate();
         }
     });
+    true
 }
 
 fn first_of<W: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<W> {

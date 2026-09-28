@@ -100,3 +100,69 @@ fn it_opens_in_the_middle_not_its_corner_first() {
     });
     assert_eq!(first, Some(true), "first shown in the top left corner");
 }
+
+#[test]
+fn it_opens_filled_in_rather_than_filling_in_as_it_shows() {
+    // Left of the ring of the magnifier of "No Results Found", in the
+    // middle of the card.
+    const NOTHING_FOUND: (i32, i32) = (440, 310);
+    let session = Session::builder()
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .start();
+    let _shell = session.client(session.command(SHELL));
+    let bus = session.session_bus();
+    let connection = bus.connect();
+    wait_until("the shell on the bus", || {
+        bus.has_owner(&connection, "org.meridian.Shell")
+    });
+    let compositor = session.compositor();
+    compositor.settle();
+    compositor.chord(&["Super_L", "period"]);
+    let mut frames = 0;
+    let mut empty = 0;
+    wait_until("the picker shown a while", || {
+        let screenshot = compositor.screenshot();
+        // In the card's padding, as in Picker::shown.
+        if close_to(screenshot.pixel(285, 320), CARD, 8) {
+            frames += 1;
+            let gray = |[red, green, blue]: [u8; 3]| {
+                red > 0x60 && red.abs_diff(green) < 6 && green.abs_diff(blue) < 6
+            };
+            empty += usize::from(
+                (0..30).any(|dx| gray(screenshot.pixel(NOTHING_FOUND.0 + dx, NOTHING_FOUND.1))),
+            );
+        }
+        frames >= 10
+    });
+    assert_eq!(empty, 0, "{empty} of {frames} frames found nothing");
+}
+
+#[test]
+fn the_emoji_picked_last_are_there_from_the_first_frame() {
+    // Top left in the list, over the categories, while the search is empty.
+    const RECENT: (i32, i32) = (318, 199);
+    let picker = Picker::open();
+    let compositor = picker.session.compositor();
+    compositor.type_text("snowflake");
+    compositor.settle();
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("the picker closed", || !picker.shown());
+    compositor.chord(&["Super_L", "period"]);
+    let mut first = None;
+    wait_until("the picker shown again", || {
+        let screenshot = compositor.screenshot();
+        if !close_to(screenshot.pixel(480, 320), CARD, 8) {
+            return false;
+        }
+        // Somewhere on the snowflake's white.
+        let snowflake = (-8..=8).any(|dx| {
+            (-8..=8).any(|dy| {
+                let pixel = screenshot.pixel(RECENT.0 + dx, RECENT.1 + dy);
+                pixel.iter().all(|&channel| channel > 0xC0)
+            })
+        });
+        first = Some(snowflake);
+        true
+    });
+    assert_eq!(first, Some(true), "the snowflake came after the categories");
+}
