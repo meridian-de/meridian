@@ -53,6 +53,7 @@ impl Locker {
         let (on_locked, on_ended) = (Rc::downgrade(&locker), Rc::downgrade(&locker));
         let screen = LockScreen::new(
             settings_if_installed("org.gnome.desktop.interface"),
+            settings_if_installed("org.gnome.desktop.background"),
             screen::Handlers {
                 locked: Box::new(move || with(&on_locked, Self::on_locked)),
                 ended: Box::new(move |failed| with(&on_ended, |locker| locker.on_ended(failed))),

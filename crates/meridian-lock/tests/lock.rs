@@ -12,7 +12,8 @@ use std::{
 
 use glib::{prelude::*, variant::Handle};
 use meridian_testing::{
-    Client, KeyAction, Locker, Locking, Reply, Service, Session, SessionBuilder, Window, wait_until,
+    Client, Image, KeyAction, Locker, Locking, Reply, Service, Session, SessionBuilder, Window,
+    wait_until,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
@@ -739,7 +740,7 @@ fn player(locking: &Setup) -> Service {
         .start(locking.session.session_bus().address())
 }
 
-const PLAY_PAUSE: (i32, i32) = (576, 265);
+const PLAY_PAUSE: (i32, i32) = (576, 300);
 
 #[test]
 fn what_is_playing_can_be_paused_while_locked() {
@@ -811,6 +812,61 @@ fn the_notifications_waiting_are_counted_while_locked() {
         .push(("Chat".to_owned(), String::new(), 3));
     server.emit(NOTIFICATIONS_PATH, NOTIFICATIONS, "Changed", None);
     wait_until("the count on the lock", || card_rows(&locking) > none + 20);
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
+
+#[test]
+fn the_lock_shows_the_wallpaper_frosted() {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lock-wallpaper.png");
+    let (width, height) = (64, 64);
+    // Green, but for a black band across the middle that the blur spreads.
+    let pixels = (0..width * height)
+        .flat_map(|index| {
+            let row = index / width;
+            if (28..36).contains(&row) {
+                [0, 0, 0, 255]
+            } else {
+                [40, 200, 60, 255]
+            }
+        })
+        .collect();
+    Image {
+        width,
+        height,
+        pixels,
+    }
+    .write_png(&path)
+    .unwrap();
+    let uri = format!("'file://{}'", path.display());
+    let Some(locking) = Setup::start(
+        Session::builder()
+            .setting("org/gnome/desktop/background", "picture-uri", &uri)
+            .setting("org/gnome/desktop/background", "picture-options", "'zoom'"),
+    ) else {
+        return;
+    };
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    let (_, height) = size(&locking.session);
+    let compositor = locking.session.compositor();
+    let green = |[r, g, b]: [u8; 3]| g > r.saturating_add(40) && g > b.saturating_add(40);
+    wait_until("the wallpaper on the lock", || {
+        green(compositor.screenshot().pixel(24, height - 24))
+    });
+    compositor.settle();
+    let shot = compositor.screenshot();
+    // Dimmed below the desktop's.
+    assert!(shot.pixel(24, height - 24)[1] < 200);
+    // No hard edge where the band starts: the rows above it darken bit by
+    // bit.
+    let column: Vec<u8> = (0..height).map(|y| shot.pixel(24, y)[1]).collect();
+    let steepest = column
+        .windows(2)
+        .map(|pair| pair[0].abs_diff(pair[1]))
+        .max()
+        .unwrap();
+    assert!(steepest < 30, "a step of {steepest} in {column:?}");
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }

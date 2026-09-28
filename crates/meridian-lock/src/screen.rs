@@ -1,6 +1,7 @@
-//! The lock itself: a window on every monitor with the time, the user and a
-//! password field that all of them share, so whichever the compositor gives
-//! the keyboard to takes the typing.
+//! The lock itself: a window on every monitor over the wallpaper, frosted,
+//! with the time, what is playing and the notifications waiting at the top,
+//! and at the bottom the user and a password field that all of them share,
+//! so whichever the compositor gives the keyboard to takes the typing.
 
 use std::{
     cell::{Cell, RefCell},
@@ -20,30 +21,58 @@ use crate::{
 
 const SERVICE: &str = "meridian-lock";
 
-// No wallpaper to sit on yet, so the lock paints its own dark backdrop.
+// The backdrop is for a session without a wallpaper picture. The picture is
+// drawn larger than the window so that its blurred edges, faded to nothing,
+// fall outside.
 const STYLE: &str = "
 window.lock-screen {
     background: radial-gradient(circle at 50% 35%, #3d3846, #1e1e24 70%);
     color: white;
 }
+.lock-wallpaper {
+    filter: blur(48px) brightness(0.72) saturate(1.3);
+    transform: scale(1.1);
+    opacity: 0;
+    transition: opacity 400ms ease;
+}
+.lock-wallpaper.loaded {
+    opacity: 1;
+}
+.lock-top {
+    margin-top: 72px;
+}
+.lock-bottom {
+    margin-bottom: 56px;
+}
 .lock-clock {
-    font-size: 88px;
+    font-size: 96px;
     font-weight: 300;
     font-feature-settings: \"tnum\";
+    text-shadow: 0 2px 12px alpha(black, 0.25);
 }
 .lock-date {
     font-size: 20px;
     font-weight: 500;
+    text-shadow: 0 1px 6px alpha(black, 0.3);
 }
 .lock-entry {
     min-width: 280px;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 99px;
+    background: alpha(white, 0.14);
+    box-shadow: inset 0 1px alpha(white, 0.2), 0 4px 16px alpha(black, 0.18);
+}
+.lock-entry:focus-within {
+    background: alpha(white, 0.2);
 }
 .lock-media, .lock-notifications {
     margin-top: 24px;
     padding: 10px 12px;
     min-width: 320px;
     border-radius: 18px;
-    background: alpha(white, 0.08);
+    background: alpha(white, 0.12);
+    box-shadow: inset 0 1px alpha(white, 0.18), 0 8px 24px alpha(black, 0.16);
 }
 .lock-media .cover {
     border-radius: 8px;
@@ -62,6 +91,9 @@ pub struct LockScreen {
     instance: Instance,
     password: gtk::PasswordEntryBuffer,
     interface: Option<gio::Settings>,
+    background: Option<gio::Settings>,
+    wallpaper: RefCell<Option<gtk::gdk::Texture>>,
+    wallpaper_load: RefCell<Option<glib::JoinHandle<()>>>,
     user: String,
     name: String,
     monitors: RefCell<Vec<Monitor>>,
@@ -77,6 +109,7 @@ pub struct LockScreen {
 
 struct Monitor {
     window: gtk::Window,
+    wallpaper: gtk::Picture,
     clock: gtk::Label,
     date: gtk::Label,
     entry: gtk::PasswordEntry,
@@ -87,7 +120,11 @@ struct Monitor {
 }
 
 impl LockScreen {
-    pub fn new(interface: Option<gio::Settings>, handlers: Handlers) -> Rc<Self> {
+    pub fn new(
+        interface: Option<gio::Settings>,
+        background: Option<gio::Settings>,
+        handlers: Handlers,
+    ) -> Rc<Self> {
         let user = glib::user_name().to_string_lossy().into_owned();
         let real_name = glib::real_name().to_string_lossy().into_owned();
         let name = if real_name.is_empty() || real_name == "Unknown" {
@@ -109,6 +146,9 @@ impl LockScreen {
             instance: Instance::new(),
             password: gtk::PasswordEntryBuffer::new(),
             interface,
+            background,
+            wallpaper: RefCell::default(),
+            wallpaper_load: RefCell::default(),
             user,
             name,
             monitors: RefCell::default(),
@@ -166,12 +206,62 @@ impl LockScreen {
         self.clock.replace(Some(clock));
         self.media.replace(Some(Media::follow()));
         self.waiting.replace(Some(Waiting::follow()));
+        self.load_wallpaper();
         // The monitor signal fires for every monitor before this returns.
         self.instance.lock();
         self.tick();
         if self.active.get() {
             self.reader.replace(Some(self.read_fingers()));
         }
+    }
+
+    fn load_wallpaper(self: &Rc<Self>) {
+        let Some(path) = self
+            .wallpaper_uri()
+            .and_then(|uri| gio::File::for_uri(&uri).path())
+        else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        let loading = glib::spawn_future_local(async move {
+            let loaded = gio::spawn_blocking(move || gtk::gdk::Texture::from_filename(path)).await;
+            let Some(screen) = weak.upgrade() else {
+                return;
+            };
+            match loaded {
+                Ok(Ok(texture)) => {
+                    for monitor in screen.monitors.borrow().iter() {
+                        show_wallpaper(&monitor.wallpaper, &texture);
+                    }
+                    screen.wallpaper.replace(Some(texture));
+                }
+                Ok(Err(error)) => {
+                    glib::g_warning!(crate::LOG_DOMAIN, "no wallpaper on the lock: {error}");
+                }
+                Err(_) => {}
+            }
+        });
+        if let Some(earlier) = self.wallpaper_load.replace(Some(loading)) {
+            earlier.abort();
+        }
+    }
+
+    fn wallpaper_uri(&self) -> Option<String> {
+        let background = self.background.as_ref()?;
+        if background.string("picture-options") == "none" {
+            return None;
+        }
+        let dark = self
+            .interface
+            .as_ref()
+            .is_some_and(|interface| interface.string("color-scheme") == "prefer-dark");
+        let dark_picture = background.string("picture-uri-dark");
+        let uri = if dark && !dark_picture.is_empty() {
+            dark_picture
+        } else {
+            background.string("picture-uri")
+        };
+        (!uri.is_empty()).then(|| uri.into())
     }
 
     fn read_fingers(self: &Rc<Self>) -> Rc<Reader> {
@@ -230,6 +320,10 @@ impl LockScreen {
         self.media.take();
         self.waiting.take();
         self.hint.take();
+        if let Some(loading) = self.wallpaper_load.take() {
+            loading.abort();
+        }
+        self.wallpaper.take();
         if let Some(clock) = self.clock.take() {
             clock.remove();
         }
@@ -246,27 +340,21 @@ impl LockScreen {
         }
         let window = gtk::Window::new();
         window.add_css_class("lock-screen");
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        content.set_valign(gtk::Align::Center);
-        content.set_halign(gtk::Align::Center);
-
-        let clock = label("", "lock-clock");
-        let date = label("", "lock-date");
-        content.append(&clock);
-        content.append(&date);
-        if let Some(media) = self.media.borrow().as_ref() {
-            content.append(&media.card());
+        let wallpaper = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .can_target(false)
+            .css_classes(["lock-wallpaper"])
+            .build();
+        if let Some(texture) = self.wallpaper.borrow().as_ref() {
+            show_wallpaper(&wallpaper, texture);
         }
-        if let Some(waiting) = self.waiting.borrow().as_ref() {
-            content.append(&waiting.card());
-        }
-
-        let avatar = adw::Avatar::new(96, Some(&self.name), true);
-        avatar.set_margin_top(64);
-        content.append(&avatar);
-        let name = label(&self.name, "title-2");
-        name.set_margin_bottom(12);
-        content.append(&name);
+        let (top, clock, date) = self.top();
+        let bottom = column("lock-bottom");
+        let avatar = adw::Avatar::new(72, Some(&self.name), true);
+        bottom.append(&avatar);
+        let name = label(&self.name, "title-3");
+        name.set_margin_bottom(10);
+        bottom.append(&name);
 
         let entry = gtk::PasswordEntry::new();
         entry.set_show_peek_icon(true);
@@ -278,7 +366,7 @@ impl LockScreen {
         if let Some(text) = entry.delegate().and_downcast::<gtk::Text>() {
             text.set_buffer(&self.password);
         }
-        content.append(&entry);
+        bottom.append(&entry);
 
         // The spinner and the status share a line that is always there, so
         // the prompt does not jump when either shows up.
@@ -291,8 +379,16 @@ impl LockScreen {
         feedback.add_child(&hint);
         feedback.add_child(&spinner);
         feedback.add_child(&status);
-        content.append(&feedback);
-        window.set_child(Some(&content));
+        bottom.append(&feedback);
+        let content = gtk::CenterBox::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .start_widget(&top)
+            .end_widget(&bottom)
+            .build();
+        let layers = gtk::Overlay::new();
+        layers.set_child(Some(&wallpaper));
+        layers.add_overlay(&content);
+        window.set_child(Some(&layers));
 
         let weak = Rc::downgrade(self);
         entry.connect_activate(move |_| {
@@ -325,6 +421,7 @@ impl LockScreen {
 
         self.monitors.borrow_mut().push(Monitor {
             window: window.clone(),
+            wallpaper,
             clock,
             date,
             entry,
@@ -336,6 +433,21 @@ impl LockScreen {
         self.set_checking(self.checking.get());
         self.tick();
         self.instance.assign_window_to_monitor(&window, monitor);
+    }
+
+    fn top(&self) -> (gtk::Box, gtk::Label, gtk::Label) {
+        let top = column("lock-top");
+        let clock = label("", "lock-clock");
+        let date = label("", "lock-date");
+        top.append(&clock);
+        top.append(&date);
+        if let Some(media) = self.media.borrow().as_ref() {
+            top.append(&media.card());
+        }
+        if let Some(waiting) = self.waiting.borrow().as_ref() {
+            top.append(&waiting.card());
+        }
+        (top, clock, date)
     }
 
     fn submit(self: &Rc<Self>) {
@@ -423,6 +535,20 @@ impl LockScreen {
             monitor.date.set_text(&date);
         }
     }
+}
+
+fn column(style: &str) -> gtk::Box {
+    gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .halign(gtk::Align::Center)
+        .css_classes([style])
+        .build()
+}
+
+fn show_wallpaper(picture: &gtk::Picture, texture: &gtk::gdk::Texture) {
+    picture.set_paintable(Some(texture));
+    picture.add_css_class("loaded");
 }
 
 fn label(text: &str, style: &str) -> gtk::Label {
