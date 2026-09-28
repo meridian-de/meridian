@@ -19,7 +19,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use crate::{
     Shell, apps, calculator,
     glass::Corners,
-    motion::{self, Fade},
+    motion::{self, Unfold},
     overlays,
     wayland::Rect,
 };
@@ -30,8 +30,6 @@ const WIDTH: i32 = 660;
 const LIST_HEIGHT: i32 = 380;
 const ICON_SIZE: i32 = 40;
 const RECENT_COUNT: usize = 12;
-const FADE_MSEC: u32 = 200;
-const CLOSE_MSEC: u32 = 120;
 /// Its name among the overlays, one open at a time.
 pub const OVERLAY: &str = "apps";
 
@@ -352,7 +350,7 @@ pub struct Launcher {
     session_buttons: Vec<gtk::Button>,
     query: Rc<RefCell<Query>>,
     stale: Cell<bool>,
-    fade: Fade,
+    unfold: Unfold,
     hiding: Rc<RefCell<Option<glib::SourceId>>>,
 }
 
@@ -429,22 +427,25 @@ impl Launcher {
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .width_request(WIDTH)
-            .opacity(0.0)
             .build();
         let body = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         scrolled.set_hexpand(true);
         body.append(&categories);
         body.append(&scrolled);
         let (foot, session_buttons) = foot();
-        card.append(&search);
-        card.append(&body);
-        card.append(&foot);
+        let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        inside.append(&search);
+        inside.append(&body);
+        inside.append(&foot);
+        card.append(&inside);
         window.set_child(Some(&card));
+        let unfold = Unfold::new(&card, &inside);
+        unfold.set(false);
 
         let launcher = Rc::new(Self {
             shell: Rc::clone(shell),
             settings: settings.cloned(),
-            fade: Fade::new(&card),
+            unfold,
             window,
             card,
             search,
@@ -602,7 +603,7 @@ impl Launcher {
             card.add_css_class("shown");
             glib::ControlFlow::Break
         });
-        self.fade.to(true, FADE_MSEC);
+        self.unfold.to(true, motion::UNFOLD_MSEC, || ());
     }
 
     /// Fades it away.
@@ -612,11 +613,11 @@ impl Launcher {
         }
         self.shell.overlays.closed(OVERLAY);
         self.card.remove_css_class("shown");
-        self.fade.to(false, CLOSE_MSEC);
+        self.unfold.to(false, motion::FOLD_MSEC, || ());
         overlays::let_through(&self.window);
         let (window, hiding) = (self.window.clone(), Rc::clone(&self.hiding));
         let timeout = glib::timeout_add_local_once(
-            std::time::Duration::from_millis(u64::from(motion::at_speed(CLOSE_MSEC))),
+            std::time::Duration::from_millis(u64::from(motion::at_speed(motion::FOLD_MSEC))),
             move || {
                 hiding.take();
                 window.set_visible(false);

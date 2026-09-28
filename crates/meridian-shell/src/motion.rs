@@ -2,7 +2,10 @@
 //! `org.meridian.appearance`: the durations here are at speed 1.
 
 use gtk::gdk;
-use std::cell::RefCell;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use adw::prelude::*;
 
@@ -120,6 +123,109 @@ impl Fade {
         animation.play();
         self.animation.replace(Some(animation));
     }
+}
+
+/// How long a card takes to come in, and to go.
+pub const UNFOLD_MSEC: u32 = 320;
+pub const FOLD_MSEC: u32 = 240;
+const PLATE_IN: f64 = 0.6;
+const CONTENT_FROM: f64 = 0.35;
+
+/// How the shell's cards come and go: the card first, with its glass and
+/// shadow, then what is on it; going, what is on it first, then the card.
+/// One value from 0, gone, to 1, shown, moves both, so that turning back
+/// half way goes back the way it came.
+pub struct Unfold {
+    plate: gtk::Widget,
+    content: gtk::Widget,
+    moved: Rc<dyn Fn(f64)>,
+    shown: Rc<Cell<f64>>,
+    animation: RefCell<Option<adw::TimedAnimation>>,
+}
+
+impl Unfold {
+    pub fn new(plate: &impl IsA<gtk::Widget>, content: &impl IsA<gtk::Widget>) -> Self {
+        Self::moving(plate, content, |_| ())
+    }
+
+    /// With `moved` told how far in the card is as it comes and goes.
+    pub fn moving(
+        plate: &impl IsA<gtk::Widget>,
+        content: &impl IsA<gtk::Widget>,
+        moved: impl Fn(f64) + 'static,
+    ) -> Self {
+        Self {
+            plate: plate.clone().upcast(),
+            content: content.clone().upcast(),
+            moved: Rc::new(moved),
+            shown: Rc::new(Cell::new(1.0)),
+            animation: RefCell::default(),
+        }
+    }
+
+    /// Puts it at once where it is before it comes, or once it has.
+    pub fn set(&self, shown: bool) {
+        self.stop();
+        self.show_at(if shown { 1.0 } else { 0.0 });
+    }
+
+    /// Comes in, or goes, over `msec` of the whole way, then runs `done`.
+    pub fn to(&self, shown: bool, msec: u32, done: impl FnOnce() + 'static) {
+        self.stop();
+        let target = if shown { 1.0 } else { 0.0 };
+        let from = self.shown.get();
+        let length = (f64::from(at_speed(msec)) * (target - from).abs()).round() as u32;
+        if length == 0 {
+            self.show_at(target);
+            done();
+            return;
+        }
+        let (plate, content, moved, value) = (
+            self.plate.clone(),
+            self.content.clone(),
+            Rc::clone(&self.moved),
+            Rc::clone(&self.shown),
+        );
+        let animation = adw::TimedAnimation::new(
+            &self.plate,
+            from,
+            target,
+            length,
+            adw::CallbackAnimationTarget::new(move |shown| {
+                value.set(shown);
+                pose(&plate, &content, moved.as_ref(), shown);
+            }),
+        );
+        animation.set_easing(adw::Easing::Linear);
+        let done = RefCell::new(Some(done));
+        animation.connect_done(move |_| {
+            if let Some(done) = done.take() {
+                done();
+            }
+        });
+        animation.play();
+        self.animation.replace(Some(animation));
+    }
+
+    /// Stops where it is.
+    pub fn stop(&self) {
+        if let Some(animation) = self.animation.take() {
+            animation.pause();
+        }
+    }
+
+    fn show_at(&self, shown: f64) {
+        self.shown.set(shown);
+        pose(&self.plate, &self.content, self.moved.as_ref(), shown);
+    }
+}
+
+fn pose(plate: &gtk::Widget, content: &gtk::Widget, moved: &dyn Fn(f64), shown: f64) {
+    let ease = |part: f64| adw::Easing::EaseOutCubic.ease(part.clamp(0.0, 1.0));
+    let plate_in = ease(shown / PLATE_IN);
+    plate.set_opacity(plate_in);
+    content.set_opacity(ease((shown - CONTENT_FROM) / (1.0 - CONTENT_FROM)));
+    moved(plate_in);
 }
 
 #[cfg(test)]

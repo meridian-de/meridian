@@ -943,6 +943,46 @@ fn a_page_comes_in_once_the_card_is_gone() {
 }
 
 #[test]
+fn the_card_comes_before_what_is_on_it_and_goes_after() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    let behind = center.screenshot().pixel(MENU.0, MENU.1);
+    // Beside the network switch's symbol.
+    let switch = (NETWORK_TOGGLE.0 - 13, NETWORK_TOGGLE.1 + 2);
+    // The card shows once it stands out from what is behind it; a tile is
+    // not there while its switch looks like the bare card beside it.
+    let bare_card = |image: &Image| {
+        let card = image.pixel(MENU.0, MENU.1);
+        let tile = image.pixel(switch.0, switch.1);
+        card.iter()
+            .zip(behind)
+            .any(|(&now, was)| now.abs_diff(was) > 40)
+            && close_to(tile, card, 6)
+    };
+    center.click(STATUS);
+    let mut seen_bare = false;
+    wait_until("the menu to open", || {
+        let image = center.screenshot();
+        seen_bare |= bare_card(&image);
+        close_to(image.pixel(switch.0, switch.1), ACCENT, 8)
+    });
+    assert!(seen_bare, "the tiles came in with the card");
+    center.session.compositor().settle();
+
+    // Closed from within, as its buttons close it.
+    center.click(SCREENSHOT);
+    let mut seen_bare = false;
+    wait_until("the menu to close", || {
+        let image = center.screenshot();
+        seen_bare |= bare_card(&image);
+        close_to(image.pixel(MENU.0, MENU.1), behind, 4)
+    });
+    assert!(seen_bare, "the card went with the tiles");
+}
+
+#[test]
 fn a_long_network_name_leaves_the_menu_its_width() {
     let center = Center::start();
     center.open_menu();

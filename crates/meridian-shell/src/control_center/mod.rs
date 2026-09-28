@@ -54,8 +54,6 @@ const KEY_ACTIONS: &[&str] = &[
 ];
 const BRIGHTNESS_OSD: &str = "brightness-osd";
 const KEY_HOLD_USEC: i64 = 1_000_000;
-const OPEN_MSEC: u32 = 200;
-const CLOSE_MSEC: u32 = 150;
 const MENU_FADE_MSEC: u32 = 200;
 const PAGE_OUT_MSEC: u32 = 90;
 const PAGE_RESIZE_MSEC: u32 = 160;
@@ -174,7 +172,7 @@ pub struct ControlCenter {
     following: Cell<bool>,
     key_volume: RefCell<KeyStep>,
     key_brightness: RefCell<KeyStep>,
-    animation: RefCell<Option<adw::TimedAnimation>>,
+    unfold: motion::Unfold,
     page_switch: RefCell<Option<adw::TimedAnimation>>,
     after_close: RefCell<Option<Box<dyn FnOnce()>>>,
     starting: RefCell<Vec<glib::JoinHandle<()>>>,
@@ -193,10 +191,7 @@ impl ControlCenter {
         motion::add_timed_style(STYLE);
         let (display, brightness_row) = slider_card("Display");
         let (sound, sound_row) = slider_card("Sound");
-        let card = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["control-center"])
-            .build();
+        let (card, slide, pages, unfold) = card_parts();
         let center = Rc::new(Self {
             shell: Rc::clone(shell),
             application: application.clone(),
@@ -210,13 +205,9 @@ impl ControlCenter {
                 .has_arrow(false)
                 .build(),
             frame: gtk::Box::new(gtk::Orientation::Vertical, 0),
-            slide: Slide::new(&card),
+            slide,
             card,
-            pages: gtk::Stack::builder()
-                .hhomogeneous(true)
-                .vhomogeneous(false)
-                .interpolate_size(true)
-                .build(),
+            pages,
             indicators: gtk::Box::new(gtk::Orientation::Horizontal, 8),
             last_indicator: RefCell::default(),
             battery_indicator: gtk::Box::builder().spacing(4).visible(false).build(),
@@ -278,7 +269,7 @@ impl ControlCenter {
             following: Cell::new(false),
             key_volume: RefCell::default(),
             key_brightness: RefCell::default(),
-            animation: RefCell::default(),
+            unfold,
             page_switch: RefCell::default(),
             after_close: RefCell::default(),
             starting: RefCell::default(),
@@ -761,10 +752,10 @@ impl ControlCenter {
         self.page_switch.replace(Some(switch));
     }
 
-    /// Fades the card out.
+    /// Fades what is on the card out, then the card.
     pub fn close(self: &Rc<Self>) {
         if self.popover.is_visible() {
-            self.animate(false);
+            self.fold();
         }
     }
 
@@ -772,7 +763,7 @@ impl ControlCenter {
     pub fn close_then(self: &Rc<Self>, then: impl FnOnce() + 'static) {
         if self.popover.is_visible() {
             self.after_close.replace(Some(Box::new(then)));
-            self.animate(false);
+            self.fold();
         } else {
             then();
         }
@@ -797,8 +788,8 @@ impl ControlCenter {
                 notifications.refresh_times();
                 notifications.hide_banners(true);
             }
-            center.card.set_opacity(0.0);
-            center.animate(true);
+            center.unfold.set(false);
+            center.unfold.to(true, motion::UNFOLD_MSEC, || ());
         });
         // Opened again, it starts on the card.
         let weak = Rc::downgrade(self);
@@ -806,9 +797,7 @@ impl ControlCenter {
             let Some(center) = weak.upgrade() else {
                 return;
             };
-            if let Some(animation) = center.animation.take() {
-                animation.pause();
-            }
+            center.unfold.stop();
             center.show_card(false);
             if let Some(notifications) = center.notifications.borrow().as_ref() {
                 notifications.hide_banners(false);
@@ -820,37 +809,10 @@ impl ControlCenter {
         });
     }
 
-    fn animate(self: &Rc<Self>, opening: bool) {
-        if let Some(animation) = self.animation.take() {
-            animation.pause();
-        }
-        let (slide, card) = (self.slide.clone(), self.card.clone());
-        let target = adw::CallbackAnimationTarget::new(move |shown| {
-            card.set_opacity(shown);
-            slide.set_offset(0.0, SLIDE * (shown - 1.0));
-        });
-        let animation = adw::TimedAnimation::builder()
-            .widget(&self.card)
-            .value_from(self.card.opacity())
-            .value_to(if opening { 1.0 } else { 0.0 })
-            .duration(motion::at_speed(if opening {
-                OPEN_MSEC
-            } else {
-                CLOSE_MSEC
-            }))
-            .easing(if opening {
-                adw::Easing::EaseOutCubic
-            } else {
-                adw::Easing::EaseInCubic
-            })
-            .target(&target)
-            .build();
-        if !opening {
-            let popover = self.popover.clone();
-            animation.connect_done(move |_| popover.popdown());
-        }
-        animation.play();
-        self.animation.replace(Some(animation));
+    fn fold(&self) {
+        let popover = self.popover.clone();
+        self.unfold
+            .to(false, motion::FOLD_MSEC, move || popover.popdown());
     }
 
     fn follow_settings(self: &Rc<Self>) {
@@ -1344,6 +1306,24 @@ impl Drop for ControlCenter {
             inhibitor.destroy();
         }
     }
+}
+
+fn card_parts() -> (gtk::Box, Slide, gtk::Stack, motion::Unfold) {
+    let card = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .css_classes(["control-center"])
+        .build();
+    let slide = Slide::new(&card);
+    let pages = gtk::Stack::builder()
+        .hhomogeneous(true)
+        .vhomogeneous(false)
+        .interpolate_size(true)
+        .build();
+    let unfold = motion::Unfold::moving(&card, &pages, {
+        let slide = slide.clone();
+        move |shown| slide.set_offset(0.0, SLIDE * (shown - 1.0))
+    });
+    (card, slide, pages, unfold)
 }
 
 #[cfg(test)]

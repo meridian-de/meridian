@@ -17,7 +17,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use crate::{
     Shell,
     glass::Corners,
-    motion::{self, Fade},
+    motion::{self, Unfold},
     overlays, session,
     wayland::Change,
 };
@@ -28,8 +28,6 @@ const KEPT: usize = 25;
 const WIDTH: i32 = 480;
 const LIST_HEIGHT: i32 = 420;
 const SHOWN_CHARS: usize = 300;
-const FADE_MSEC: u32 = 200;
-const CLOSE_MSEC: u32 = 120;
 
 pub struct ClipboardHistory {
     shell: Rc<Shell>,
@@ -38,7 +36,7 @@ pub struct ClipboardHistory {
     card: gtk::Box,
     list: gtk::ListBox,
     empty: gtk::Label,
-    fade: Fade,
+    unfold: Unfold,
     hiding: Rc<RefCell<Option<glib::SourceId>>>,
 }
 
@@ -95,17 +93,20 @@ impl ClipboardHistory {
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .width_request(WIDTH)
-            .opacity(0.0)
             .build();
-        card.append(&header);
-        card.append(&scrolled);
-        card.append(&empty);
+        let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        inside.append(&header);
+        inside.append(&scrolled);
+        inside.append(&empty);
+        card.append(&inside);
         window.set_child(Some(&card));
+        let unfold = Unfold::new(&card, &inside);
+        unfold.set(false);
 
         let history = Rc::new(Self {
             shell: Rc::clone(shell),
             entries: RefCell::default(),
-            fade: Fade::new(&card),
+            unfold,
             hiding: Rc::default(),
             window,
             card,
@@ -306,7 +307,7 @@ impl ClipboardHistory {
             card.add_css_class("shown");
             glib::ControlFlow::Break
         });
-        self.fade.to(true, FADE_MSEC);
+        self.unfold.to(true, motion::UNFOLD_MSEC, || ());
     }
 
     fn close(&self) {
@@ -315,11 +316,11 @@ impl ClipboardHistory {
         }
         self.shell.overlays.closed(ACTION);
         self.card.remove_css_class("shown");
-        self.fade.to(false, CLOSE_MSEC);
+        self.unfold.to(false, motion::FOLD_MSEC, || ());
         overlays::let_through(&self.window);
         let (window, hiding) = (self.window.clone(), Rc::clone(&self.hiding));
         let timeout = glib::timeout_add_local_once(
-            std::time::Duration::from_millis(u64::from(motion::at_speed(CLOSE_MSEC))),
+            std::time::Duration::from_millis(u64::from(motion::at_speed(motion::FOLD_MSEC))),
             move || {
                 hiding.take();
                 window.set_visible(false);

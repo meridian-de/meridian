@@ -1,5 +1,6 @@
 //! The shell's menus and cards that come out of it: of glass while glass
-//! is on, sliding a little out of what they come from as they fade in.
+//! is on, sliding a little out of what they come from as they fade in, the
+//! card first and then what is on it.
 
 use std::{
     cell::OnceCell,
@@ -12,7 +13,6 @@ use crate::{Shell, glass::Corners, motion, slide::Slide};
 
 const STYLE: &str = include_str!("menu.css");
 const SHIFT: f64 = 8.0;
-const SHOW_MSEC: u32 = 200;
 const RADIUS: i32 = 36;
 
 pub fn load_style() {
@@ -52,23 +52,33 @@ pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<
             -SHIFT
         }
     };
-    let target = adw::CallbackAnimationTarget::new(glib::clone!(
+    // What is on the card: the child it slides, or the menu's pages.
+    let content = card
+        .downcast_ref::<gtk::ScrolledWindow>()
+        .and_then(gtk::ScrolledWindow::child)
+        .or_else(|| card.first_child())
+        .unwrap_or_else(|| card.clone());
+    let moved = glib::clone!(
         #[weak]
         card,
         #[weak]
         popover,
-        move |shown| {
+        move |shown: f64| {
             let offset = shift * (1.0 - shown);
             match card.downcast_ref::<Slide>() {
                 Some(slide) => slide.set_offset(0.0, offset),
                 None => popover.set_offset(0, offset.round() as i32),
             }
-            card.set_opacity(shown);
         }
-    ));
-    let show = adw::TimedAnimation::new(&card, 0.0, 1.0, motion::at_speed(SHOW_MSEC), target);
-    show.set_easing(adw::Easing::EaseOutCubic);
-    popover.connect_map(move |_| show.play());
+    );
+    // The popover as a whole comes in first, its shadow with the card.
+    let unfold = Rc::new(motion::Unfold::moving(popover, &content, moved));
+    let showing = Rc::clone(&unfold);
+    popover.connect_map(move |_| {
+        showing.set(false);
+        showing.to(true, motion::UNFOLD_MSEC, || ());
+    });
+    popover.connect_unmap(move |_| unfold.stop());
     Some(card)
 }
 

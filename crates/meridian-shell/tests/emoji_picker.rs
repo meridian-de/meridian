@@ -148,20 +148,26 @@ fn the_emoji_picked_last_are_there_from_the_first_frame() {
     compositor.key("Return", KeyAction::Tap);
     wait_until("the picker closed", || !picker.shown());
     compositor.chord(&["Super_L", "period"]);
+    // The card comes in before what is on it: the first frame with an
+    // emoji there has to have the snowflake's white, even faded in part,
+    // rather than the colors of another's.
     let mut first = None;
-    wait_until("the picker shown again", || {
+    wait_until("the list shown again", || {
         let screenshot = compositor.screenshot();
         if !close_to(screenshot.pixel(480, 320), CARD, 8) {
             return false;
         }
-        // Somewhere on the snowflake's white.
-        let snowflake = (-8..=8).any(|dx| {
-            (-8..=8).any(|dy| {
-                let pixel = screenshot.pixel(RECENT.0 + dx, RECENT.1 + dy);
-                pixel.iter().all(|&channel| channel > 0xC0)
-            })
-        });
-        first = Some(snowflake);
+        let drawn: Vec<[u8; 3]> = (-8..=8)
+            .flat_map(|dx| (-8..=8).map(move |dy| (dx, dy)))
+            .map(|(dx, dy)| screenshot.pixel(RECENT.0 + dx, RECENT.1 + dy))
+            .filter(|pixel| pixel.iter().any(|&channel| channel > 0x60))
+            .collect();
+        if drawn.is_empty() {
+            return false;
+        }
+        first = Some(drawn.iter().any(|&[red, green, blue]| {
+            blue.saturating_add(8) >= red && blue.saturating_add(8) >= green
+        }));
         true
     });
     assert_eq!(first, Some(true), "the snowflake came after the categories");

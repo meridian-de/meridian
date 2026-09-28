@@ -20,7 +20,7 @@ use crate::{
     Shell,
     glass::Corners,
     launcher::{self, Searchable, remember_started, shared_category},
-    motion::{self, Fade},
+    motion::{self, Unfold},
     overlays,
 };
 
@@ -61,7 +61,7 @@ pub struct AppGrid {
     open_folder: RefCell<Option<Rc<Folder>>>,
     shown_folders: RefCell<Vec<Rc<Folder>>>,
     folder_shown: Rc<Cell<bool>>,
-    fade: Fade,
+    unfold: Unfold,
     apps: RefCell<Vec<(gio_unix::DesktopAppInfo, Searchable)>>,
     found: RefCell<Vec<gio_unix::DesktopAppInfo>>,
     /// Apps were installed or removed, or folders changed, since the pages
@@ -138,12 +138,13 @@ impl AppGrid {
         root.set_child(Some(&backdrop));
         root.add_overlay(&content);
         root.add_overlay(&folder_layer);
-        root.set_opacity(0.0);
         window.set_child(Some(&root));
+        let unfold = Unfold::new(&root, &content);
+        unfold.set(false);
 
         let grid = Rc::new(Self {
             settings: settings.cloned(),
-            fade: Fade::new(&root),
+            unfold,
             window,
             root,
             content,
@@ -347,14 +348,14 @@ impl AppGrid {
             content.add_css_class("shown");
             glib::ControlFlow::Break
         });
-        self.fade.to(true, FADE_MSEC);
+        self.unfold.to(true, motion::UNFOLD_MSEC, || ());
     }
 
     fn step_aside(self: &Rc<Self>, drag: Option<gdk::Drag>) {
         if self.aside.replace(true) {
             return;
         }
-        self.fade.to(false, FADE_MSEC);
+        self.unfold.to(false, motion::FOLD_MSEC, || ());
         if let Some(surface) = self.window.surface() {
             surface.set_input_region(Some(&gtk::cairo::Region::create()));
         }
@@ -385,10 +386,10 @@ impl AppGrid {
         self.shell.overlays.closed(launcher::OVERLAY);
         overlays::let_through(&self.window);
         self.content.remove_css_class("shown");
-        self.fade.to(false, FADE_MSEC);
+        self.unfold.to(false, motion::FOLD_MSEC, || ());
         let weak = Rc::downgrade(self);
         let hiding = glib::timeout_add_local_once(
-            std::time::Duration::from_millis(u64::from(motion::at_speed(FADE_MSEC))),
+            std::time::Duration::from_millis(u64::from(motion::at_speed(motion::FOLD_MSEC))),
             move || {
                 if let Some(grid) = weak.upgrade() {
                     grid.hiding.take();

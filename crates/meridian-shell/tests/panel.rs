@@ -470,6 +470,65 @@ fn restart_asks_first() {
 }
 
 #[test]
+fn a_question_left_goes_before_its_card() {
+    let panel = Panel::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    let compositor = panel.session.compositor();
+    let before = panel.screenshot();
+    panel.ask("restart");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let asked = panel.screenshot();
+    let (width, height) = (
+        i32::try_from(asked.width).expect("a width"),
+        i32::try_from(asked.height).expect("a height"),
+    );
+    let around: Vec<(i32, i32)> = (height / 2 - 100..height / 2 + 100)
+        .flat_map(|y| (width / 2 - 150..width / 2 + 150).map(move |x| (x, y)))
+        .collect();
+    let bright = |[red, green, blue]: [u8; 3]| red.min(green).min(blue) > 0xD0;
+    let words: Vec<(i32, i32)> = around
+        .iter()
+        .copied()
+        .filter(|&(x, y)| bright(asked.pixel(x, y)))
+        .collect();
+    let card = *around
+        .iter()
+        .find(|&&(x, y)| {
+            asked.pixel(x, y) == [0x36, 0x36, 0x3A]
+                && before.pixel(x, y).iter().any(|&channel| channel > 0x80)
+        })
+        .expect("the card");
+    assert!(!words.is_empty(), "no words on the card");
+    let behind = before.pixel(card.0, card.1);
+
+    compositor.key("Escape", KeyAction::Tap);
+    let mut bare = false;
+    wait_until("the question to go", || {
+        let image = panel.screenshot();
+        let shown = image.pixel(card.0, card.1);
+        let card_shows = shown
+            .iter()
+            .zip(behind)
+            .any(|(&now, was)| now.abs_diff(was) > 40);
+        bare |= card_shows
+            && words.iter().all(|&(x, y)| {
+                image
+                    .pixel(x, y)
+                    .iter()
+                    .zip(shown)
+                    .all(|(&word, card)| word.abs_diff(card) < 24)
+            });
+        shown
+            .iter()
+            .zip(behind)
+            .all(|(&now, was)| now.abs_diff(was) < 4)
+    });
+    assert!(bare, "the words went with the card");
+}
+
+#[test]
 fn log_out_ends_the_session() {
     let panel = Panel::start();
     panel.answer("log-out", "Return");
