@@ -365,6 +365,12 @@ impl Shell {
             window.motion.take_if(|motion| motion.done(now));
             if window
                 .motion
+                .is_none_or(|motion| motion.reshaping(now).is_none())
+            {
+                window.reshaped = None;
+            }
+            if window
+                .motion
                 .is_none_or(|motion| motion.bent(now).is_none())
             {
                 window.lamp = None;

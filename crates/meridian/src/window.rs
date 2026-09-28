@@ -24,7 +24,7 @@ use crate::{
     animation::{Fade, Motion, Pose},
     control::Image,
     grabs::Edges,
-    render::{lamp::Lamp, shadow::SliceIds},
+    render::{lamp::Lamp, shadow::SliceIds, snapshot::Reshaped},
     tiling::Tile,
     titlebar::{self, Titlebar},
     workspaces::WorkspaceId,
@@ -104,6 +104,9 @@ pub struct Window {
     pub icon: Option<(WlSurface, Rectangle<i32, Logical>)>,
     /// A picture of it bending into that icon or out of it, while it does.
     pub lamp: Option<Lamp>,
+    /// A picture of it as it was before it was reshaped, fading out over
+    /// what its client draws at the new size while the reshape plays.
+    pub reshaped: Option<Reshaped>,
 }
 
 /// What the parts Meridian draws around a window are known by from frame to
@@ -161,6 +164,7 @@ impl Window {
             preview: None,
             icon: None,
             lamp: None,
+            reshaped: None,
         }
     }
 

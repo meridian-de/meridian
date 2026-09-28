@@ -476,6 +476,12 @@ impl Painter<'_> {
             self.elements.push(OutputElement::Lamp(element));
             return;
         }
+        let reshaping = window.motion.and_then(|motion| motion.reshaping(self.now));
+        if let (Some(before), Some(share)) = (&window.reshaped, reshaping) {
+            let elements = before.elements(self.renderer, self.place, pose, share as f32);
+            self.elements
+                .extend(elements.into_iter().map(OutputElement::Texture));
+        }
         let framing = Framing::new(window, pose);
         if blocked {
             self.dim(window, &framing);

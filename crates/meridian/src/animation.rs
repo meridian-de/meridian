@@ -202,6 +202,11 @@ impl Motion {
         true
     }
 
+    /// How much of the window as it was still shows over it, reshaped.
+    pub fn reshaping(&self, now: Instant) -> Option<f64> {
+        (self.kind == Kind::Reshape).then(|| 1.0 - ease_gently(self.progress(now)))
+    }
+
     /// How far a window bending into its icon is, from 0 as it is to 1 in
     /// the icon, when it is.
     pub fn bent(&self, now: Instant) -> Option<f64> {

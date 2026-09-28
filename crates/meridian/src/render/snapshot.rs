@@ -1,5 +1,5 @@
 //! A window or a menu as it last showed, drawn into a texture, for what
-//! plays once it is gone.
+//! plays as it changes or once it is gone.
 
 use std::time::Instant;
 
@@ -153,6 +153,86 @@ impl Snapshot {
             None,
             Kind::Unspecified,
         )
+    }
+}
+
+/// A window as it showed before it was reshaped, drawn as the window is while
+/// it reshapes: its titlebar keeps its height, and only what is under it
+/// stretches.
+#[derive(Debug)]
+pub struct Reshaped {
+    snapshot: Snapshot,
+    titlebar: i32,
+    under: Id,
+}
+
+impl Reshaped {
+    pub fn new(snapshot: Snapshot, titlebar: i32) -> Self {
+        Self {
+            snapshot,
+            titlebar,
+            under: Id::new(),
+        }
+    }
+
+    pub(super) fn elements(
+        &self,
+        renderer: &GlesRenderer,
+        place: Place,
+        pose: Pose,
+        share: f32,
+    ) -> [TextureRenderElement<GlesTexture>; 2] {
+        let snapshot = &self.snapshot;
+        let from = snapshot.pose.frame.size;
+        let area = snapshot.area.to_f64();
+        let titlebar = f64::from(self.titlebar);
+        let stretch = |to: f64, from: f64| {
+            if from > 0.0 {
+                (to / from).max(0.0)
+            } else {
+                1.0
+            }
+        };
+        let wide = stretch(pose.frame.size.w, from.w);
+        let high = stretch(pose.frame.size.h - titlebar, from.h - titlebar);
+        // From the top of the area down to the foot of the titlebar.
+        let top = titlebar - area.loc.y;
+        let x = pose.frame.loc.x + area.loc.x * wide;
+        let width = area.size.w * wide;
+        let texture = whole(&snapshot.texture);
+        let texels = texture.size.h / area.size.h;
+        let part = |id: &Id, loc: Point<f64, Logical>, size: Size<f64, Logical>, src| {
+            TextureRenderElement::from_static_texture(
+                id.clone(),
+                renderer.context_id(),
+                place.physical(loc),
+                snapshot.texture.clone(),
+                1,
+                Transform::Normal,
+                Some(pose.alpha * share),
+                Some(src),
+                Some(size.to_i32_round()),
+                None,
+                Kind::Unspecified,
+            )
+        };
+        [
+            part(
+                &snapshot.id,
+                (x, pose.frame.loc.y + area.loc.y).into(),
+                (width, top).into(),
+                Rectangle::from_size((texture.size.w, top * texels).into()),
+            ),
+            part(
+                &self.under,
+                (x, pose.frame.loc.y + titlebar).into(),
+                (width, (area.size.h - top) * high).into(),
+                Rectangle::new(
+                    (0.0, top * texels).into(),
+                    (texture.size.w, texture.size.h - top * texels).into(),
+                ),
+            ),
+        ]
     }
 }
 

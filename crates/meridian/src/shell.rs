@@ -26,6 +26,7 @@ use crate::{
     layers::{self, usable_area},
     render::SurfaceHit,
     render::lamp::Lamp,
+    render::snapshot::Reshaped,
     settings::{MinimizeEffect, TileGaps, WindowButton},
     state::{Closing, State},
     tiling::{TILED, Tile},
@@ -582,9 +583,15 @@ impl State {
             return;
         };
         let from = window.pose(Instant::now());
+        let titlebar = window.titlebar_height();
         let motion = self.shell.motion(Kind::Reshape, from, None);
+        // Taken before the client is asked for the new size, as it shows.
+        let before = motion
+            .and_then(|_| self.backend.gpu_mut().snapshot(&mut self.shell, id))
+            .map(|snapshot| Reshaped::new(snapshot, titlebar));
         if let Some(window) = self.shell.window_mut(id) {
             window.motion = motion;
+            window.reshaped = before;
         }
     }
 

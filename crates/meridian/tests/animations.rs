@@ -7,6 +7,7 @@ use meridian::{
     settings::Animations,
 };
 
+use meridian_testing::Window;
 use support::{BACKGROUND, Decorations, Session, Solid};
 
 const TITLEBAR: i32 = 40;
@@ -202,6 +203,31 @@ fn a_titlebar_keeps_its_height_as_its_window_is_maximized() {
         "titlebar stretched down to {}",
         top + TITLEBAR + 12
     );
+}
+
+#[test]
+fn a_window_maximized_shows_as_it_was_while_its_client_catches_up() {
+    let session = meridian_testing::Session::builder()
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .setting("org/meridian/appearance", "animation-speed", "0.25")
+        .start();
+    let compositor = session.compositor();
+    let window = Window::open(compositor, "reshaped");
+    window.paint(0xFF0000);
+    // Past the way it opens.
+    thread::sleep(Duration::from_millis(1200));
+    compositor.settle();
+    let info = compositor.wait_window("reshaped");
+    let middle = (info.x + info.width / 2, info.y + info.height / 2);
+    compositor.maximize(info.id, true);
+    // What the client draws at its new size.
+    window.paint(0x0000FF);
+    let [red, _, blue] = compositor.screenshot().pixel(middle.0, middle.1);
+    assert!(red > 180 && blue < 90, "{:?}", [red, blue]);
+    thread::sleep(Duration::from_millis(1200));
+    compositor.settle();
+    let [red, _, blue] = compositor.screenshot().pixel(middle.0, middle.1);
+    assert!(red < 10 && blue > 245, "{:?}", [red, blue]);
 }
 
 fn titlebar_turning_dark(session: &Session) -> ([u8; 3], [u8; 3]) {
