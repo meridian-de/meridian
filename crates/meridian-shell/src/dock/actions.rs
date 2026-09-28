@@ -219,5 +219,26 @@ impl Dock {
             dock.window.queue_draw();
         });
         self.window.add_controller(motion);
+
+        // Brought out by something dragged to the edge, as by the pointer.
+        let drags = gtk::DropControllerMotion::new();
+        let dock = Rc::downgrade(self);
+        drags.connect_enter(move |_, _, _| {
+            let Some(dock) = dock.upgrade() else {
+                return;
+            };
+            dock.drag_inside.set(true);
+            if dock.visibility.get() != Visibility::Always {
+                dock.reveal(true);
+            }
+        });
+        let dock = Rc::downgrade(self);
+        drags.connect_leave(move |_| {
+            if let Some(dock) = dock.upgrade() {
+                dock.drag_inside.set(false);
+                dock.hide_soon();
+            }
+        });
+        self.window.add_controller(drags);
     }
 }

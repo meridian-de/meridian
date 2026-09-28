@@ -665,6 +665,44 @@ fn a_dodging_dock_hides_only_while_a_window_covers_it() {
 }
 
 #[test]
+fn a_dock_out_over_a_window_stays_while_an_icon_is_dragged() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_beta, still) = dock.open(BETA);
+    let (_alpha, window) = dock.open(ALPHA);
+    compositor.move_window(still.id, 0, 0);
+    compositor.move_window(window.id, 0, 0);
+    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    wait_until("the dock to give its room back", || {
+        dock.usable_bottom() == dock.height
+    });
+    // By the icon not dragged, which keeps its place.
+    let shown = || {
+        let icon = dock.icon_of(still.id);
+        icon.y + icon.height <= dock.height
+    };
+    let hidden = || dock.icon_of(still.id).y >= dock.height;
+    wait_until("the dock out with nothing over it", shown);
+    compositor.move_window(
+        window.id,
+        (dock.width - window.width) / 2,
+        dock.height - window.height,
+    );
+    wait_until("the dock to get out of the window's way", hidden);
+
+    dock.move_pointer(dock.width / 2, dock.height - 1);
+    wait_until("the dock to come out at the edge", shown);
+    dock.settle();
+    let icon = centre(dock.icon_of(window.id));
+    compositor.hold_dragged(icon, (icon.0, dock.height / 2));
+    pause(1000);
+    assert!(shown(), "the dock hid under the icon dragged");
+    compositor.release();
+    dock.move_pointer(dock.width - 1, 0);
+    wait_until("the dock to hide once the drag is over", hidden);
+}
+
+#[test]
 fn a_dodging_dock_hides_only_for_the_window_in_use() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();

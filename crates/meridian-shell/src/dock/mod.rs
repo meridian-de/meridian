@@ -131,6 +131,7 @@ pub struct Dock {
     visibility: Cell<Visibility>,
     revealed: Cell<bool>,
     pointer_inside: Cell<bool>,
+    drag_inside: Cell<bool>,
     menu_open: Cell<bool>,
     hide_timeout: RefCell<Option<glib::SourceId>>,
     sunk: Cell<f64>,
@@ -266,6 +267,7 @@ impl Dock {
             visibility: Cell::new(Visibility::Always),
             revealed: Cell::new(true),
             pointer_inside: Cell::new(false),
+            drag_inside: Cell::new(false),
             menu_open: Cell::new(false),
             hide_timeout: RefCell::default(),
             sunk: Cell::new(0.0),
@@ -1539,7 +1541,13 @@ impl Dock {
                     Visibility::Dodge => dock.covered(),
                     Visibility::Always => false,
                 };
-                if hide && !dock.pointer_inside.get() && !dock.menu_open.get() {
+                // An icon dragged from the dock leaves it for the drag,
+                // which may yet come back to it.
+                let held = dock.pointer_inside.get()
+                    || dock.drag_inside.get()
+                    || dock.menu_open.get()
+                    || dock.dragging();
+                if hide && !held {
                     dock.reveal(false);
                 }
             },

@@ -354,6 +354,7 @@ impl Dock {
             }
             if let Some(dock) = dock.upgrade() {
                 dock.put_back();
+                dock.hide_soon();
             }
         });
         item.button.add_controller(drag);
