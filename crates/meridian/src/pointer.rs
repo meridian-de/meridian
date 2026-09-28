@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use smithay::{
     backend::input::{ButtonState, InputTime},
-    desktop::{PopupGrab, PopupUngrabStrategy},
+    desktop::{PopupGrab, PopupPointerGrab, PopupUngrabStrategy},
     input::pointer::{
         AxisFrame, ButtonEvent, Focus, GrabStartData, MotionEvent, RelativeMotionEvent,
     },
@@ -236,7 +236,14 @@ impl State {
                     return;
                 }
             }
-            ButtonState::Pressed => {}
+            ButtonState::Pressed => {
+                // A drag out of a menu is asked for by the press it starts
+                // with, which the menus' hold on the pointer must answer to.
+                if let Some(grab) = self.popup_grab.as_ref().filter(|grab| !grab.has_ended()) {
+                    pointer.set_grab(self, PopupPointerGrab::new(grab), serial, Focus::Keep);
+                    self.menu_press = Some(serial);
+                }
+            }
         }
         pointer.button(self, &event);
         pointer.frame(self);
@@ -270,7 +277,8 @@ impl State {
         };
         grab.ungrab(PopupUngrabStrategy::All);
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
-        if pointer.has_grab(grab.serial()) {
+        let press = self.menu_press.take();
+        if pointer.has_grab(grab.serial()) || press.is_some_and(|press| pointer.has_grab(press)) {
             pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
         }
         self.update_keyboard_focus();

@@ -199,6 +199,9 @@ pub struct State {
     /// The menus holding the pointer, and the keyboard when their window
     /// takes it, until they close.
     pub popup_grab: Option<PopupGrab<State>>,
+    /// The press in the menus their hold on the pointer answers to since,
+    /// for a drag out of them.
+    pub menu_press: Option<smithay::utils::Serial>,
 }
 
 /// The windows and outputs, apart from the rest so that rendering can borrow
@@ -495,6 +498,7 @@ impl State {
             _virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
             popup_grab: None,
+            menu_press: None,
             seat_state,
             seat,
             display: dh,

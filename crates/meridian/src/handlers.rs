@@ -233,6 +233,8 @@ impl WaylandDndGrabHandler for State {
             surface,
             offset: Point::default(),
         });
+        // The drag holds the pointer now, not the menus it came out of.
+        self.menu_press = None;
         let (source, over_nothing) = RootDrop::new(source);
         self.drag_over_nothing = Some(over_nothing);
         let grab = DnDGrab::new_pointer(&self.display, start, source, seat);
