@@ -28,6 +28,8 @@ const STYLE: &str = include_str!("screenshot.css");
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const ACTION: &str = "screenshot";
+const SCREEN_ACTION: &str = "screenshot-screen";
+const WINDOW_ACTION: &str = "screenshot-window";
 const FOLDER: &str = "screenshot-folder";
 const DIM: f32 = 0.45;
 const LEAST_DRAG: f64 = 4.0;
@@ -116,7 +118,80 @@ impl Screenshots {
             }
         });
         application.add_action(&action);
+        for (name, window) in [(SCREEN_ACTION, false), (WINDOW_ACTION, true)] {
+            let action = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(&screenshots);
+            action.connect_activate(move |_, _| {
+                if let Some(screenshots) = weak.upgrade() {
+                    screenshots.shoot(window);
+                }
+            });
+            application.add_action(&action);
+        }
         screenshots
+    }
+
+    fn shoot(self: &Rc<Self>, window: bool) {
+        if self.tool.borrow().is_some() || self.opening.get() {
+            return;
+        }
+        let focused = window
+            .then(|| {
+                self.wayland
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.activated && !window.minimized)
+                    .and_then(|window| window.frame)
+            })
+            .flatten();
+        if window && focused.is_none() {
+            return;
+        }
+        let monitor = focused.and_then(|frame| {
+            let (x, y) = (frame.x + frame.width / 2, frame.y + frame.height / 2);
+            gdk::Display::default()?
+                .monitors()
+                .iter::<gdk::Monitor>()
+                .flatten()
+                .find(|monitor| monitor.geometry().contains_point(x, y))
+        });
+        let connector = monitor.as_ref().and_then(gdk::Monitor::connector);
+        let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
+        glib::spawn_future_local(async move {
+            let (monitor, picture) =
+                match freeze(&wayland, connector.map(|connector| connector.to_string())).await {
+                    Ok(frozen) => frozen,
+                    Err(error) => {
+                        glib::g_warning!(crate::LOG_DOMAIN, "no screenshot: {error}");
+                        return;
+                    }
+                };
+            let Some(screenshots) = weak.upgrade() else {
+                return;
+            };
+            let shot = match focused {
+                Some(frame) => {
+                    let area = monitor.geometry();
+                    let left = frame.x.max(area.x());
+                    let top = frame.y.max(area.y());
+                    let right = (frame.x + frame.width).min(area.x() + area.width());
+                    let bottom = (frame.y + frame.height).min(area.y() + area.height());
+                    crop(
+                        &picture,
+                        Area {
+                            x: f64::from(left - area.x()),
+                            y: f64::from(top - area.y()),
+                            width: f64::from((right - left).max(1)),
+                            height: f64::from((bottom - top).max(1)),
+                            radius: 0.0,
+                        },
+                        f64::from(area.width()),
+                    )
+                }
+                None => picture,
+            };
+            screenshots.keep(&shot);
+        });
     }
 
     /// Opens the tool on the display with `connector`, or on the one the
@@ -313,7 +388,9 @@ impl Screenshots {
 
 impl Drop for Screenshots {
     fn drop(&mut self) {
-        self.application.remove_action(ACTION);
+        for action in [ACTION, SCREEN_ACTION, WINDOW_ACTION] {
+            self.application.remove_action(action);
+        }
     }
 }
 
@@ -620,15 +697,11 @@ impl Tool {
     }
 
     fn cut(&self, area: Area, width: f64) -> Option<gdk::Texture> {
-        let scale = f64::from(self.picture.width()) / width.max(1.0);
         let (picture_width, picture_height) = (
             f64::from(self.picture.width()),
             f64::from(self.picture.height()),
         );
-        let x = (area.x * scale).round().clamp(0.0, picture_width - 1.0);
-        let y = (area.y * scale).round().clamp(0.0, picture_height - 1.0);
-        let cut_width = (area.width * scale).round().clamp(1.0, picture_width - x);
-        let cut_height = (area.height * scale).round().clamp(1.0, picture_height - y);
+        let (x, y, cut_width, cut_height) = pixels_of(&self.picture, area, width);
         let snapshot = gtk::Snapshot::new();
         snapshot.translate(&graphene::Point::new(-x as f32, -y as f32));
         snapshot.append_texture(
@@ -647,6 +720,33 @@ impl Tool {
             )),
         ))
     }
+}
+
+fn pixels_of(picture: &gdk::Texture, area: Area, width: f64) -> (f64, f64, f64, f64) {
+    let scale = f64::from(picture.width()) / width.max(1.0);
+    let (picture_width, picture_height) = (f64::from(picture.width()), f64::from(picture.height()));
+    let x = (area.x * scale).round().clamp(0.0, picture_width - 1.0);
+    let y = (area.y * scale).round().clamp(0.0, picture_height - 1.0);
+    let cut_width = (area.width * scale).round().clamp(1.0, picture_width - x);
+    let cut_height = (area.height * scale).round().clamp(1.0, picture_height - y);
+    (x, y, cut_width, cut_height)
+}
+
+fn crop(picture: &gdk::Texture, area: Area, width: f64) -> gdk::Texture {
+    let (x, y, cut_width, cut_height) = pixels_of(picture, area, width);
+    let mut downloader = gdk::TextureDownloader::new(picture);
+    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (bytes, stride) = downloader.download_bytes();
+    let start = y as usize * stride + x as usize * 4;
+    let end = start + (cut_height as usize - 1) * stride + cut_width as usize * 4;
+    gdk::MemoryTexture::new(
+        cut_width as i32,
+        cut_height as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_bytes(&bytes, start..end),
+        stride,
+    )
+    .upcast()
 }
 
 fn windows_on(wayland: &Wayland, area: &gdk::Rectangle) -> Vec<Area> {

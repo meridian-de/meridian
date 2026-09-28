@@ -788,13 +788,13 @@ mod shortcuts {
     const OPEN_TERMINAL: i32 = 1865;
     const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1139);
     // Custom shortcuts, below the rest in a window taller still.
-    const TALLER_HEIGHT: i32 = 3240;
-    const ADD_CUSTOM: (i32, i32) = (859, 3046);
-    const FIRST_CUSTOM: i32 = 3106;
-    const SECOND_CUSTOM: i32 = 3161;
+    const TALLER_HEIGHT: i32 = 3350;
+    const ADD_CUSTOM: (i32, i32) = (859, 3156);
+    const FIRST_CUSTOM: i32 = 3216;
+    const SECOND_CUSTOM: i32 = 3271;
     const EDIT_CUSTOM_X: i32 = 805;
     const REMOVE_CUSTOM_X: i32 = 845;
-    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1752);
+    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1807);
 
     fn settings() -> Settings {
         let settings = Settings::standard();

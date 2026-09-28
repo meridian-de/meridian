@@ -35,7 +35,7 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
     }
 }
 
-const ACTIONS: [Action; 48] = [
+const ACTIONS: [Action; 50] = [
     action("close", "Close Window", "windows"),
     action("switch-applications", "Switch Windows", "windows"),
     action(
@@ -149,6 +149,16 @@ const ACTIONS: [Action; 48] = [
     },
     meridian("show-apps", "Show the Apps", "system"),
     meridian("screenshot", "Take a Screenshot", "system"),
+    meridian(
+        "screenshot-screen",
+        "Take a Screenshot of the Screen",
+        "system",
+    ),
+    meridian(
+        "screenshot-window",
+        "Take a Screenshot of a Window",
+        "system",
+    ),
     meridian("clipboard-history", "Show the Clipboard History", "system"),
     meridian("emoji-picker", "Pick an Emoji", "system"),
     meridian("pick-color", "Pick a Colour on the Screen", "system"),

@@ -221,6 +221,27 @@ fn the_screen_is_saved_whole() {
 }
 
 #[test]
+fn control_print_saves_the_screen_without_the_tool() {
+    let shots = Shots::start();
+    shots.session.compositor().chord(&["Control_L", "Print"]);
+    let screen = shots.session.compositor().outputs()[0].clone();
+    let (width, height, _) = picture(&shots.saved());
+    assert_eq!((width, height), (screen.width, screen.height));
+}
+
+#[test]
+fn shift_print_saves_the_window_in_use_without_the_tool() {
+    let shots = Shots::start();
+    shots.session.compositor().focus(shots.id);
+    shots.session.compositor().settle();
+    shots.session.compositor().chord(&["Shift_L", "Print"]);
+    let window = shots.session.compositor().window(shots.id);
+    let (width, height, pixels) = picture(&shots.saved());
+    assert_eq!((width, height), (window.width, window.height));
+    assert!(pixels_of(&pixels, GREEN) >= (width * height - 4 * 16 * 16) as usize);
+}
+
+#[test]
 fn a_shot_saved_is_on_the_clipboard_too() {
     let shots = Shots::start();
     shots.open();

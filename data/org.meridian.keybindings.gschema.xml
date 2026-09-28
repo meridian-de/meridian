@@ -44,6 +44,16 @@
       <summary>Take a screenshot</summary>
       <description>Opens the screenshot tool on the display the pointer is on.</description>
     </key>
+    <key name="screenshot-screen" type="as">
+      <default><![CDATA[['<Control>Print']]]></default>
+      <summary>Take a screenshot of the screen</summary>
+      <description>Saves and copies the display the pointer is on, without the screenshot tool.</description>
+    </key>
+    <key name="screenshot-window" type="as">
+      <default><![CDATA[['<Shift>Print']]]></default>
+      <summary>Take a screenshot of a window</summary>
+      <description>Saves and copies the window in use, without the screenshot tool.</description>
+    </key>
     <key name="clipboard-history" type="as">
       <default><![CDATA[['<Super>v']]]></default>
       <summary>Show the clipboard history</summary>
