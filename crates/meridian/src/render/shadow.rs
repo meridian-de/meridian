@@ -10,11 +10,11 @@ use smithay::{
     backend::{
         allocator::Fourcc,
         renderer::{
-            Bind, Color32F, Frame, Offscreen, Renderer,
+            Bind, Color32F, Frame, Offscreen, Renderer, Texture,
             element::{Id, Kind, texture::TextureRenderElement},
             gles::{
-                GlesError, GlesPixelProgram, GlesRenderer, GlesTexture, Uniform, UniformName,
-                UniformType,
+                GlesError, GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
+                UniformName, UniformType,
             },
         },
     },
@@ -24,6 +24,8 @@ use smithay::{
 use crate::window::CORNER_RADIUS;
 
 const COVERAGE: &str = include_str!("shaders/coverage.glsl");
+const GAUSS: &str = include_str!("shaders/gauss.glsl");
+const SAMPLED: &str = include_str!("shaders/sampled.glsl");
 /// The largest scale a shadow is baked at, which the blur's reach in the
 /// shader is sized for: the widest look's three deviations at this scale.
 const MOST_BAKED_SCALE: i32 = 3;
@@ -120,15 +122,12 @@ impl Baked {
     fn bake(
         &self,
         renderer: &mut GlesRenderer,
-        program: &GlesPixelProgram,
+        programs: &Programs,
         look: &Look,
         scale: i32,
     ) -> Result<GlesTexture, GlesError> {
         let side = self.size * scale;
         let scale = f64::from(scale);
-        let mut texture: GlesTexture =
-            renderer.create_buffer(Fourcc::Abgr8888, (side, side).into())?;
-        let whole = Rectangle::<i32, Physical>::from_size((side, side).into());
         let layer = |layer: &Layer| {
             (
                 (layer.spread * scale) as f32,
@@ -136,29 +135,51 @@ impl Baked {
                 layer.alpha as f32,
             )
         };
-        let mut target = renderer.bind(&mut texture)?;
-        let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
-        frame.clear(Color32F::TRANSPARENT, &[whole])?;
-        frame.render_pixel_shader_to(
-            program,
-            Rectangle::from_size((1.0, 1.0).into()),
-            whole,
-            Size::from((1, 1)),
-            None,
-            1.0,
+        let (first, second) = (layer(&look.layers[0]), layer(&look.layers[1]));
+        let mut placed = vec![
+            Uniform::new("image", side as f32),
+            Uniform::new("margin", (f64::from(self.margin) * scale) as f32),
+            Uniform::new("frame", (f64::from(self.frame()) * scale) as f32),
+            Uniform::new("radius", (f64::from(CORNER_RADIUS) * scale) as f32),
+            Uniform::new("first", first),
+            Uniform::new("second", second),
+        ];
+        // Half floats hold each layer's shape and blur, for what is left of
+        // them to be no coarser than the byte the shadow ends as.
+        let mut texture = |format| renderer.create_buffer(format, (side, side).into());
+        let mut shape: GlesTexture = texture(Fourcc::Abgr16161616f)?;
+        let mut across: GlesTexture = texture(Fourcc::Abgr16161616f)?;
+        let mut baked: GlesTexture = texture(Fourcc::Abgr8888)?;
+        let whole = Rectangle::<i32, Physical>::from_size((side, side).into());
+        {
+            let mut target = renderer.bind(&mut shape)?;
+            let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
+            frame.clear(Color32F::TRANSPARENT, &[whole])?;
+            frame.render_pixel_shader_to(
+                &programs.shape,
+                Rectangle::from_size((1.0, 1.0).into()),
+                whole,
+                Size::from((1, 1)),
+                None,
+                1.0,
+                &placed,
+            )?;
+            let _ = frame.finish()?;
+        }
+        pass(
+            renderer,
+            &programs.blur,
+            &shape,
+            &mut across,
             &[
                 Uniform::new("image", side as f32),
-                Uniform::new("margin", (f64::from(self.margin) * scale) as f32),
-                Uniform::new("frame", (f64::from(self.frame()) * scale) as f32),
-                Uniform::new("radius", (f64::from(CORNER_RADIUS) * scale) as f32),
-                Uniform::new("first", layer(&look.layers[0])),
-                Uniform::new("second", layer(&look.layers[1])),
-                Uniform::new("outline", look.outline as f32),
+                Uniform::new("deviation", (first.1, second.1)),
+                Uniform::new("axis", (1.0_f32, 0.0_f32)),
             ],
         )?;
-        let _ = frame.finish()?;
-        drop(target);
-        Ok(texture)
+        placed.push(Uniform::new("outline", look.outline as f32));
+        pass(renderer, &programs.compose, &across, &mut baked, &placed)?;
+        Ok(baked)
     }
 
     /// Where each of the eight pieces is taken from and drawn to, around a
@@ -234,10 +255,45 @@ pub struct Slice {
     pub dest: Rectangle<i32, Logical>,
 }
 
+fn pass(
+    renderer: &mut GlesRenderer,
+    program: &GlesTexProgram,
+    from: &GlesTexture,
+    into: &mut GlesTexture,
+    uniforms: &[Uniform<'_>],
+) -> Result<(), GlesError> {
+    let source = from.size();
+    let size = into.size();
+    let whole = Rectangle::<i32, Physical>::from_size((size.w, size.h).into());
+    let mut target = renderer.bind(into)?;
+    let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
+    frame.clear(Color32F::TRANSPARENT, &[whole])?;
+    frame.render_texture_from_to(
+        from,
+        Rectangle::from_size(source.to_f64()),
+        whole,
+        &[whole],
+        &[],
+        Transform::Normal,
+        1.0,
+        Some(program),
+        uniforms,
+    )?;
+    let _ = frame.finish()?;
+    Ok(())
+}
+
+#[derive(Debug)]
+struct Programs {
+    shape: GlesPixelProgram,
+    blur: GlesTexProgram,
+    compose: GlesTexProgram,
+}
+
 /// The shadows of focused and other windows, on the GPU.
 #[derive(Debug)]
 pub struct Shadows {
-    program: GlesPixelProgram,
+    programs: Programs,
     active: Baked,
     inactive: Baked,
     textures: RefCell<HashMap<(bool, i32), GlesTexture>>,
@@ -252,27 +308,47 @@ impl Shadows {
     /// When the renderer cannot take the images.
     pub fn new(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
         let float = |name: &'static str| UniformName::new(name, UniformType::_1f);
-        let program = renderer.compile_custom_pixel_shader(
-            include_str!("shaders/shadow.frag")
+        let vec2 = |name: &'static str| UniformName::new(name, UniformType::_2f);
+        let vec3 = |name: &'static str| UniformName::new(name, UniformType::_3f);
+        let source = |source: &str| {
+            source
+                .replace("//_SAMPLED_", SAMPLED)
                 .replace("//_COVERAGE_", COVERAGE)
-                .replace("MOST_REACH_VALUE", &MOST_REACH.to_string()),
-            &[
-                float("image"),
-                float("margin"),
-                float("frame"),
-                float("radius"),
-                UniformName::new("first", UniformType::_3f),
-                UniformName::new("second", UniformType::_3f),
-                float("outline"),
-            ],
-        )?;
+                .replace("//_GAUSS_", GAUSS)
+                .replace("MOST_REACH_VALUE", &MOST_REACH.to_string())
+        };
+        let placed = [
+            float("image"),
+            float("margin"),
+            float("frame"),
+            float("radius"),
+            vec3("first"),
+            vec3("second"),
+        ];
+        let programs = Programs {
+            shape: renderer.compile_custom_pixel_shader(
+                source(include_str!("shaders/shadow_shape.frag")),
+                &placed,
+            )?,
+            blur: renderer.compile_custom_texture_shader(
+                source(include_str!("shaders/shadow_blur.frag")),
+                &[float("image"), vec2("deviation"), vec2("axis")],
+            )?,
+            compose: renderer.compile_custom_texture_shader(
+                source(include_str!("shaders/shadow.frag")),
+                &[&placed[..], &[float("outline")]].concat(),
+            )?,
+        };
         let (active, inactive) = (Baked::measure(&ACTIVE), Baked::measure(&INACTIVE));
         let textures = HashMap::from([
-            ((true, 1), active.bake(renderer, &program, &ACTIVE, 1)?),
-            ((false, 1), inactive.bake(renderer, &program, &INACTIVE, 1)?),
+            ((true, 1), active.bake(renderer, &programs, &ACTIVE, 1)?),
+            (
+                (false, 1),
+                inactive.bake(renderer, &programs, &INACTIVE, 1)?,
+            ),
         ]);
         Ok(Self {
-            program,
+            programs,
             active,
             inactive,
             textures: RefCell::new(textures),
@@ -299,7 +375,7 @@ impl Shadows {
         } else {
             (&self.inactive, &INACTIVE)
         };
-        match baked.bake(renderer, &self.program, look, scale) {
+        match baked.bake(renderer, &self.programs, look, scale) {
             Ok(texture) => {
                 textures.insert((active, scale), texture.clone());
                 Some(texture)
