@@ -101,6 +101,7 @@ impl LockScreen {
             waiting: RefCell::default(),
             hint: RefCell::default(),
         });
+        screen.follow_wallpaper_settings();
         let weak = Rc::downgrade(&screen);
         screen.instance.connect_monitor(move |_, monitor| {
             if let Some(screen) = weak.upgrade() {
@@ -126,6 +127,31 @@ impl LockScreen {
             }
         });
         screen
+    }
+
+    fn follow_wallpaper_settings(self: &Rc<Self>) {
+        let watched = [
+            (&self.interface, &["color-scheme"][..]),
+            (
+                &self.background,
+                &["picture-uri", "picture-uri-dark", "picture-options"][..],
+            ),
+        ];
+        for (settings, keys) in watched {
+            let Some(settings) = settings else {
+                continue;
+            };
+            for key in keys {
+                let weak = Rc::downgrade(self);
+                settings.connect_changed(Some(key), move |_, _| {
+                    if let Some(screen) = weak.upgrade()
+                        && screen.active.get()
+                    {
+                        screen.load_wallpaper(|| {});
+                    }
+                });
+            }
+        }
     }
 
     /// Does nothing while a lock is already up or being asked for.
@@ -171,6 +197,15 @@ impl LockScreen {
             .and_then(|uri| gio::File::for_uri(&uri).path())
         else {
             self.wallpaper.take();
+            if let Some(earlier) = self.wallpaper_load.take() {
+                earlier.abort();
+            }
+            for monitor in self.monitors.borrow().iter() {
+                monitor
+                    .wallpaper
+                    .set_paintable(None::<&gtk::gdk::Paintable>);
+                monitor.wallpaper.remove_css_class("loaded");
+            }
             ready();
             return;
         };

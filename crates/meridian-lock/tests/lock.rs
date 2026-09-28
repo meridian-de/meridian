@@ -871,3 +871,55 @@ fn the_lock_shows_the_wallpaper_frosted() {
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }
+
+#[test]
+fn the_wallpaper_follows_the_style_as_it_changes() {
+    let solid = |name: &str, pixel: [u8; 4]| {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        Image {
+            width: 64,
+            height: 64,
+            pixels: vec![pixel; 64 * 64].into_iter().flatten().collect(),
+        }
+        .write_png(&path)
+        .unwrap();
+        format!("'file://{}'", path.display())
+    };
+    let light = solid("lock-light.png", [40, 200, 60, 255]);
+    let dark = solid("lock-dark.png", [200, 40, 60, 255]);
+    let Some(locking) = Setup::start(
+        Session::builder()
+            .setting("org/gnome/desktop/background", "picture-uri", &light)
+            .setting("org/gnome/desktop/background", "picture-uri-dark", &dark)
+            .setting("org/gnome/desktop/background", "picture-options", "'zoom'"),
+    ) else {
+        return;
+    };
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    let (width, height) = size(&locking.session);
+    let compositor = locking.session.compositor();
+    let green = |[r, g, b]: [u8; 3]| g > r.saturating_add(40) && g > b.saturating_add(40);
+    let red = |[r, g, b]: [u8; 3]| r > g.saturating_add(40) && r > b.saturating_add(40);
+    wait_until("the light picture", || {
+        green(compositor.screenshot().pixel(width / 2, height / 2))
+    });
+
+    let status = locking
+        .session
+        .command("gsettings")
+        .args([
+            "set",
+            "org.gnome.desktop.interface",
+            "color-scheme",
+            "prefer-dark",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    wait_until("the dark picture", || {
+        red(compositor.screenshot().pixel(width / 2, height / 2))
+    });
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
