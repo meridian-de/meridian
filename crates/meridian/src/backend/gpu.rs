@@ -18,7 +18,7 @@ use smithay::{
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
         drm::{DrmDeviceFd, DrmNode},
-        egl::{EGLContext, EGLDevice, EGLDisplay},
+        egl::{EGLContext, EGLDevice, EGLDisplay, context::ContextPriority},
         renderer::{
             Bind, Color32F, ExportMem, ImportDma, ImportMemWl, Offscreen, RendererSuper, Texture,
             TextureMapping, buffer_dimensions,
@@ -105,9 +105,12 @@ pub struct Drawn {
 }
 
 impl Gpu {
-    /// Draws with a GLES renderer on `display`, whose GPU has `node`.
+    /// Draws with a GLES renderer on `display`, whose GPU has `node`, ahead
+    /// of what apps have queued there, where the driver lets the display's
+    /// owner.
     pub fn new(display: &EGLDisplay, node: DrmNode) -> anyhow::Result<Self> {
-        let context = EGLContext::new(display).context("creating an EGL context")?;
+        let context = EGLContext::new_with_priority(display, ContextPriority::High)
+            .context("creating an EGL context")?;
         // SAFETY: the context was made for this renderer alone, which is only
         // used from this thread.
         let mut renderer =
