@@ -57,7 +57,7 @@ struct Pane {
     sent: Vec<Shape>,
     sent_contrast: Option<Contrast>,
     sent_frost: u32,
-    clock: Option<(gdk::FrameClock, glib::SignalHandlerId)>,
+    clock: Option<(gdk::FrameClock, [glib::SignalHandlerId; 2])>,
 }
 
 pub struct Glass {
@@ -323,19 +323,28 @@ fn follow(glass: &Weak<Glass>, pane: &Weak<RefCell<Pane>>) {
     if locked.clock.is_some() {
         return;
     }
-    let (glass, pane) = (glass.clone(), pane.clone());
-    // After the window has laid itself out, before it draws.
-    let handler = clock.connect_layout(move |_| {
-        if let (Some(glass), Some(pane)) = (glass.upgrade(), pane.upgrade()) {
-            glass.update(&mut pane.borrow_mut());
+    let update = {
+        let (glass, pane) = (glass.clone(), pane.clone());
+        move |_: &gdk::FrameClock| {
+            if let (Some(glass), Some(pane)) = (glass.upgrade(), pane.upgrade()) {
+                glass.update(&mut pane.borrow_mut());
+            }
         }
-    });
-    locked.clock = Some((clock, handler));
+    };
+    // After the window has laid itself out, before it draws; and after
+    // animations have moved it on, as a fade does without laying out.
+    let handlers = [
+        clock.connect_update(update.clone()),
+        clock.connect_layout(update),
+    ];
+    locked.clock = Some((clock, handlers));
 }
 
 fn unfollow(pane: &mut Pane) {
-    if let Some((clock, handler)) = pane.clock.take() {
-        clock.disconnect(handler);
+    if let Some((clock, handlers)) = pane.clock.take() {
+        for handler in handlers {
+            clock.disconnect(handler);
+        }
     }
     drop_glass(pane);
 }

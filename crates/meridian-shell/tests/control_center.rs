@@ -1334,6 +1334,24 @@ fn a_volume_key_shows_the_level() {
 }
 
 #[test]
+fn the_level_fades_in_on_its_glass() {
+    let center = Center::start_with(&[
+        ("org/meridian/appearance", "glass", "true"),
+        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+    ]);
+    for _ in 0..2 {
+        center.key("XF86AudioLowerVolume");
+        wait_until("the level on its glass", || {
+            center.screenshot().pixel(OSD.0, OSD.1)[0] < 0x70
+        });
+        wait_until("the level to go", || {
+            center.screenshot().pixel(OSD.0, OSD.1)[0] > 0xc0
+        });
+    }
+}
+
+#[test]
 fn with_the_card_open_a_volume_key_moves_its_slider_and_shows_no_level() {
     let center = Center::start();
     center.open_menu();
