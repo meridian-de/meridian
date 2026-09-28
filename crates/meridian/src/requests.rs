@@ -484,6 +484,16 @@ impl State {
 
     fn screenshot(&mut self, shot: Shot, reply: Reply) {
         let (output, frame) = match shot {
+            Shot::WindowAt(x, y) => {
+                let point = (f64::from(x), f64::from(y)).into();
+                let image = self
+                    .window_under(point)
+                    .and_then(|(id, _)| self.backend.gpu_mut().window_image(&mut self.shell, id));
+                return reply.send(match image {
+                    Some(image) => Response::Screenshot(image),
+                    None => Response::error(format!("no window to picture at {x},{y}")),
+                });
+            }
             Shot::Screen => (self.shell.outputs.first().cloned(), None),
             Shot::Output(name) => match self
                 .heads

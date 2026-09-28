@@ -331,6 +331,43 @@ impl Gpu {
         .is_ok()
     }
 
+    /// A window drawn alone, with its shadow, on nothing: its pixels, not
+    /// premultiplied.
+    pub fn window_image(&mut self, shell: &mut Shell, id: WindowId) -> Option<Image> {
+        let scale = shell
+            .outputs
+            .iter()
+            .map(|output| output.current_scale().fractional_scale())
+            .fold(1.0, f64::max);
+        let window = shell.windows.iter_mut().find(|window| window.id == id)?;
+        let snapshot = Snapshot::shadowed(
+            &mut self.renderer,
+            &self.assets,
+            &shell.desktop.look,
+            window,
+            scale,
+        )
+        .inspect_err(|error| tracing::warn!("could not picture a window: {error}"))
+        .ok()?;
+        let mut texture = snapshot.texture().clone();
+        let size = texture.size();
+        let target = self.renderer.bind(&mut texture).ok()?;
+        let mut image = read(
+            &mut self.renderer,
+            &target,
+            Rectangle::from_size((size.w, size.h).into()),
+        )?;
+        for pixel in image.pixels.chunks_exact_mut(4) {
+            let alpha = u16::from(pixel[3]);
+            for channel in &mut pixel[..3] {
+                if let Some(straight) = (u16::from(*channel) * 255).checked_div(alpha) {
+                    *channel = u8::try_from(straight).unwrap_or(u8::MAX);
+                }
+            }
+        }
+        Some(image)
+    }
+
     /// The pixels of a client's shared memory buffer.
     pub fn buffer_image(&mut self, buffer: &WlBuffer) -> Option<Image> {
         let mut texture = self

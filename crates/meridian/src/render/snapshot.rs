@@ -23,7 +23,7 @@ use smithay::{
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
-use super::{Assets, Painter, Place, whole};
+use super::{Assets, Framing, Painter, Place, whole};
 use crate::{
     animation::Pose,
     settings::Look,
@@ -54,9 +54,44 @@ impl Snapshot {
         blocked: bool,
         scale: f64,
     ) -> Result<Self, GlesError> {
+        Self::drawn(renderer, assets, look, window, blocked, scale, false)
+    }
+
+    /// As [`Self::take`], with a shadow of Meridian's around a window
+    /// that has none, neither of Meridian's nor drawn by its client.
+    ///
+    /// # Errors
+    /// When the renderer cannot make or draw into the texture.
+    pub fn shadowed(
+        renderer: &mut GlesRenderer,
+        assets: &Assets,
+        look: &Look,
+        window: &mut Window,
+        scale: f64,
+    ) -> Result<Self, GlesError> {
+        let shadowless = !window.decorated && window.surface.geometry().loc == Point::default();
+        Self::drawn(renderer, assets, look, window, false, scale, shadowless)
+    }
+
+    fn drawn(
+        renderer: &mut GlesRenderer,
+        assets: &Assets,
+        look: &Look,
+        window: &mut Window,
+        blocked: bool,
+        scale: f64,
+        shadow: bool,
+    ) -> Result<Self, GlesError> {
         let pose = window.rest_pose();
         let frame = window.frame();
-        let area = drawn_area(window, assets);
+        let mut area = drawn_area(window, assets);
+        if shadow {
+            let margin = assets.shadows.margin();
+            area = area.merge(Rectangle::new(
+                frame.loc - Point::from((margin, margin)),
+                frame.size + Size::from((2 * margin, 2 * margin)),
+            ));
+        }
         let size: Size<i32, Physical> = area.size.to_f64().to_physical(scale).to_i32_ceil();
 
         let mut painter = Painter {
@@ -71,6 +106,9 @@ impl Snapshot {
             elements: Vec::new(),
         };
         painter.window(window, pose, blocked);
+        if shadow {
+            painter.shadow(window, &Framing::new(window, pose));
+        }
         let elements = painter.elements;
         Ok(Self {
             id: Id::new(),
@@ -124,7 +162,7 @@ impl Snapshot {
         self.area
     }
 
-    pub(super) fn texture(&self) -> &GlesTexture {
+    pub(crate) fn texture(&self) -> &GlesTexture {
         &self.texture
     }
 

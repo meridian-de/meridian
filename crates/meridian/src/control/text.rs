@@ -95,23 +95,7 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
                 }
             })
         }
-        "screenshot" => {
-            let (shot, rest) = match arguments {
-                ["--output", name, rest @ ..] => (Shot::Output((*name).to_owned()), rest),
-                ["--window", id, rest @ ..] => (
-                    Shot::Window(WindowId(
-                        id.parse().map_err(|_| format!("no window with id {id}"))?,
-                    )),
-                    rest,
-                ),
-                rest => (Shot::Screen, rest),
-            };
-            let path = rest.first().ok_or("screenshot needs a file to write")?;
-            Ok(Line {
-                requests: vec![Request::Screenshot(shot)],
-                png: Some(PathBuf::from(path)),
-            })
-        }
+        "screenshot" => screenshot(arguments),
         "pointer" => pointer(arguments),
         "key" => key(arguments),
         "type" if arguments.is_empty() => Err("type needs text".to_owned()),
@@ -211,6 +195,28 @@ fn wait(arguments: &[&str]) -> Result<Line, String> {
         [other, ..] => Err(format!("unknown wait request {other}")),
         [] => Err("wait needs window or idle".to_owned()),
     }
+}
+
+fn screenshot(arguments: &[&str]) -> Result<Line, String> {
+    let (shot, rest) = match arguments {
+        ["--output", name, rest @ ..] => (Shot::Output((*name).to_owned()), rest),
+        ["--window-at", x, y, rest @ ..] => {
+            let at = |value: &str| value.parse().map_err(|_| format!("{value} is no place"));
+            (Shot::WindowAt(at(x)?, at(y)?), rest)
+        }
+        ["--window", id, rest @ ..] => (
+            Shot::Window(WindowId(
+                id.parse().map_err(|_| format!("no window with id {id}"))?,
+            )),
+            rest,
+        ),
+        rest => (Shot::Screen, rest),
+    };
+    let path = rest.first().ok_or("screenshot needs a file to write")?;
+    Ok(Line {
+        requests: vec![Request::Screenshot(shot)],
+        png: Some(PathBuf::from(path)),
+    })
 }
 
 fn pointer(arguments: &[&str]) -> Result<Line, String> {
@@ -378,6 +384,8 @@ mod tests {
             [Request::Screenshot(Shot::Window(WindowId(2)))]
         );
         assert_eq!(line.png, Some(PathBuf::from("/tmp/shot.png")));
+        let line = parse(&split("screenshot --window-at 40 -8 /tmp/shot.png")).unwrap();
+        assert_eq!(line.requests, [Request::Screenshot(Shot::WindowAt(40, -8))]);
     }
 
     #[test]

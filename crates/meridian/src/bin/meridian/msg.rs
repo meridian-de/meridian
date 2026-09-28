@@ -52,9 +52,10 @@ The desktop:
                                     the layouts and the active one, or
                                     switch to another
   overview [on|off|toggle]          show or leave the overview, or say how it is
-  screenshot [--output NAME | --window ID] FILE
+  screenshot [--output NAME | --window ID | --window-at X Y] FILE
                                     write the screen, a display or a window
-                                    to a PNG
+                                    to a PNG; the window at a point of the
+                                    layout alone, with its shadow
   subscribe [EVENT...]              go on printing what happens, a line each;
                                     window, or open, close, focus or title
   brightness [set|up|down] [current|all|DISPLAY] [LEVEL]

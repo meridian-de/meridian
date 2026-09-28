@@ -117,6 +117,9 @@ pub enum Shot {
     Output(String),
     /// The window's frame on the output under its middle.
     Window(WindowId),
+    /// The window at a point of the layout, alone, with its shadow, on
+    /// nothing.
+    WindowAt(i32, i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -299,3 +299,31 @@ fn a_sticky_window_shows_on_every_workspace() {
     assert_eq!(session.window(red.id).workspace, 2);
     assert_color(&session.screenshot(), (120, 100), RED);
 }
+
+#[test]
+fn a_window_is_pictured_alone_with_its_shadow() {
+    let session = Session::start();
+    let (_red_client, red) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    let (_blue_client, blue) = session.open_window(Solid::new("blue", 0x0000FF).size(300, 200));
+    session.move_window(red.id, 100, 100);
+    session.move_window(blue.id, 300, 200);
+    session.settle();
+    // Uncovered by blue, above it.
+    let image = session.shot(meridian::control::Shot::WindowAt(150, 180));
+    let (width, height) = (
+        i32::try_from(image.width).unwrap(),
+        i32::try_from(image.height).unwrap(),
+    );
+    // The frame, 300 by 240 with its titlebar, and its shadow around it.
+    assert!(width > 300 && height > 240, "{width}x{height}");
+    let alpha = |x: i32, y: i32| image.pixels[((y * width + x) * 4 + 3) as usize];
+    assert_eq!(alpha(0, 0), 0, "a clear corner");
+    assert_color(&image, (width / 2, height / 2 + 20), RED);
+    let blue_pixels = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .filter(|&(x, y)| close_to(image.pixel(x, y), BLUE))
+        .count();
+    assert_eq!(blue_pixels, 0);
+    let shadowed = (0..width / 2).any(|x| (1..255).contains(&alpha(x, height / 2)));
+    assert!(shadowed, "no shadow at the side");
+}
