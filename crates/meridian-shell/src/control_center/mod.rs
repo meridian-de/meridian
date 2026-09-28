@@ -161,7 +161,7 @@ pub struct ControlCenter {
     outputs_button: gtk::Button,
     power_page: Page,
     outputs: Page,
-    notification_section: gtk::Box,
+    notification_section: gtk::Revealer,
     media_tile: gtk::Box,
     services: RefCell<Services>,
     interface: Option<gio::Settings>,
@@ -261,7 +261,7 @@ impl ControlCenter {
             outputs_button: slider_button("audio-speakers-symbolic", "Sound Output"),
             power_page: Page::new("Power", false),
             outputs: Page::new("Sound Output", false),
-            notification_section: gtk::Box::new(gtk::Orientation::Vertical, 8),
+            notification_section: gtk::Revealer::new(),
             media_tile: gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
                 .css_classes(["media"])
@@ -315,16 +315,23 @@ impl ControlCenter {
 
     fn build(self: &Rc<Self>, brightness_row: &gtk::Box, sound_row: &gtk::Box) {
         self.build_menu();
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        // Each part but the first 12 pixels under the one before, in its own
+        // margin rather than the box's spacing, for the notifications' gap
+        // to close up with them.
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         self.pages.add_named(&Slide::new(&content), Some("card"));
+        let spaced = |part: &gtk::Widget| {
+            part.set_margin_top(12);
+            content.append(part);
+        };
         content.append(&self.build_top());
         // The connections down the left, the media on the right.
         let grid = gtk::Box::builder().spacing(12).homogeneous(true).build();
         grid.append(&self.tiles);
         grid.append(&self.media_tile);
-        content.append(&grid);
+        spaced(grid.upcast_ref());
         self.build_small_tiles();
-        content.append(&self.small_tiles);
+        spaced(self.small_tiles.upcast_ref());
         self.arrange_tiles();
         self.build_brightness(brightness_row);
         let display = gtk::Overlay::builder().child(&self.display).build();
@@ -333,9 +340,9 @@ impl ControlCenter {
             settings.bind("night-light", &night_light, "active").build();
             display.add_overlay(&night_light);
         }
-        content.append(&display);
+        spaced(display.upcast_ref());
         self.build_sound(sound_row);
-        content.append(&self.sound);
+        spaced(self.sound.upcast_ref());
         content.append(&self.notification_section);
         self.shell.glass.make(&self.card, Corners::Radius(36), 4);
     }

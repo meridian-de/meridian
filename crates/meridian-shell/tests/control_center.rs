@@ -1483,6 +1483,36 @@ fn a_banner_fades_out_as_it_goes() {
 }
 
 #[test]
+fn banners_make_room_for_one_coming_bit_by_bit() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    let lowest = || {
+        let image = center.screenshot();
+        (BANNER.1..i32::try_from(image.height).expect("a height"))
+            .rev()
+            .find(|&y| close_to(image.pixel(BANNER.0, y), MENU_COLOR, 8))
+    };
+    let _first = Notifier::send(&center.session, false);
+    let mut last = None;
+    wait_until("a banner at rest", || {
+        thread::sleep(Duration::from_millis(300));
+        let now = lowest();
+        now.is_some() && std::mem::replace(&mut last, now) == now
+    });
+    let one = last.expect("a banner");
+    let _second = Notifier::send_from(&center.session, "Other", false);
+    let mut between = false;
+    wait_until("two banners", || {
+        let now = lowest().expect("a banner");
+        between |= now > one + 10 && now < one + 90;
+        now > one + 100
+    });
+    assert!(between, "the first banner went down at once");
+}
+
+#[test]
 fn an_action_button() {
     let center = Center::start();
     let notifier = Notifier::send(&center.session, false);
@@ -1500,6 +1530,58 @@ fn do_not_disturb_keeps_it_to_the_list() {
     assert!(!center.banner_shown(), "a banner showed");
     center.open_menu();
     center.click(CLEAR_ALL);
+    notifier.wait_heard(DISMISSED);
+}
+
+#[test]
+fn clear_all_closes_the_card_up_to_the_end() {
+    let session = Session::builder()
+        .system_bus()
+        .size(960, 1000)
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .setting("org/meridian/appearance", "animation-speed", "0.25")
+        .start();
+    let _shell = session.client(session.command(SHELL));
+    let bus = session.session_bus();
+    let connection = bus.connect();
+    wait_until("the notifications served", || {
+        bus.has_owner(&connection, "org.freedesktop.Notifications")
+    });
+    let notifier = Notifier::send(&session, false);
+    let compositor = session.compositor();
+    compositor.click(930, 16);
+    let card_bottom = || {
+        let image = compositor.screenshot();
+        (0..1000)
+            .rev()
+            .find(|&y| close_to(image.pixel(760, y), MENU_COLOR, 8))
+    };
+    let mut last = None;
+    wait_until("the card at rest", || {
+        thread::sleep(Duration::from_millis(300));
+        let now = card_bottom();
+        now.is_some() && std::mem::replace(&mut last, now) == now
+    });
+    let listed = last.expect("a card");
+    // Clear All, beside the heading over the list.
+    compositor.click(892, 375);
+    let mut seen = Vec::new();
+    wait_until("the card closed up", || {
+        let now = card_bottom().expect("a card");
+        seen.push(now);
+        listed - now > 100 && {
+            thread::sleep(Duration::from_millis(300));
+            card_bottom() == Some(now)
+        }
+    });
+    // Collapses smoothly in one motion instead of stopping short of the
+    // heading and dropping it after.
+    let closed = seen[seen.len() - 1];
+    assert!(
+        seen.windows(2)
+            .all(|pair| pair[0] != pair[1] || pair[0] == listed || pair[0] == closed),
+        "the card stopped on its way up: {seen:?}"
+    );
     notifier.wait_heard(DISMISSED);
 }
 
