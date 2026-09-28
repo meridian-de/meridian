@@ -516,10 +516,10 @@ impl Dock {
         layout.rest_height = (f64::from(tallest) * rest).ceil() as i32;
         // Room for a bouncing icon too, when icons do not grow.
         layout.headroom = (tallest - layout.rest_height).max(self.bounce_height());
-        // With nothing pinned or open the plate stays, an icon's size, for
-        // apps to be dropped on.
+        // With nothing pinned or open, or the one icon there dragged away,
+        // the plate stays an icon's size, for apps to be dropped on.
+        layout.rest_width = layout.rest_width.max(f64::from(self.icon_size()));
         if layout.slots.is_empty() {
-            layout.rest_width = f64::from(self.icon_size());
             layout.rest_height = self.icon_size();
         }
         if self.zoom.get() > 0.0 && rest < 1.0 {
@@ -608,6 +608,13 @@ impl Dock {
         } else {
             let left = ((f64::from(width) - layout.rest_width) / 2.0) as i32 - PLATE_PADDING;
             (left, left + layout.rest_width as i32 + 2 * PLATE_PADDING)
+        };
+        let least = layout.rest_width.ceil() as i32 + 2 * PLATE_PADDING;
+        let (left, right) = if right - left < least {
+            let left = (width - least) / 2;
+            (left, left + least)
+        } else {
+            (left, right)
         };
         self.plate.allocate(
             right - left,

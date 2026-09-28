@@ -6,6 +6,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 use adw::prelude::*;
@@ -15,6 +16,13 @@ use super::{Dock, preview::Preview, stack::Folder};
 use crate::{glass::Corners, motion, wayland::Window};
 
 const NAME_RADIUS: i32 = 12;
+
+/// Above an app dragged, the room for "Remove" shown once a drop would
+/// unpin it, and how wide that is at least.
+const REMOVE_ROOM: i32 = 40;
+const REMOVE_WIDTH: i32 = 120;
+const REMOVE_FADE_MSEC: u32 = 150;
+const REMOVE_DELAY_MSEC: u64 = 100;
 
 /// The app's icon over the corner of a minimized window's picture, or of a
 /// folder's, is this large beside an icon.
@@ -307,8 +315,33 @@ impl Dock {
             }
             .unwrap_or_else(|| gtk::Image::from_icon_name("application-x-executable"));
             icon.set_pixel_size(size);
-            gtk::DragIcon::for_drag(drag).set_child(Some(&icon));
-            drag.set_hotspot(size / 2, size / 2);
+            icon.set_halign(gtk::Align::Center);
+            icon.set_valign(gtk::Align::End);
+            // Room above the icon for what a drop off the dock would do.
+            let width = size.max(REMOVE_WIDTH);
+            let carried = gtk::Overlay::builder()
+                .child(&icon)
+                .width_request(width)
+                .height_request(size + REMOVE_ROOM)
+                .build();
+            if item.pinned.get() {
+                let hint = gtk::Revealer::builder()
+                    .transition_type(gtk::RevealerTransitionType::Crossfade)
+                    .transition_duration(motion::at_speed(REMOVE_FADE_MSEC))
+                    .halign(gtk::Align::Center)
+                    .valign(gtk::Align::Start)
+                    .child(
+                        &gtk::Label::builder()
+                            .label("Remove")
+                            .css_classes(["dock-name-pill"])
+                            .build(),
+                    )
+                    .build();
+                carried.add_overlay(&hint);
+                hint_removal(drag, &hint);
+            }
+            gtk::DragIcon::for_drag(drag).set_child(Some(&carried));
+            drag.set_hotspot(width / 2, REMOVE_ROOM + size / 2);
         });
         // Dragged off the dock, a pinned app is unpinned.
         let (dock, weak_item) = (Rc::downgrade(self), Rc::downgrade(item));
@@ -344,4 +377,28 @@ impl Dock {
         });
         item.button.add_controller(hover);
     }
+}
+
+/// Shows `hint` while nothing where the drag is would take it, so that a
+/// drop there unpins the app; not at first, before even the dock has had
+/// the time to take it.
+fn hint_removal(drag: &gdk::Drag, hint: &gtk::Revealer) {
+    let show = |drag: &gdk::Drag, hint: &gtk::Revealer| {
+        hint.set_reveal_child(drag.selected_action().is_empty());
+    };
+    drag.connect_selected_action_notify(glib::clone!(
+        #[weak]
+        hint,
+        move |drag| show(drag, &hint)
+    ));
+    glib::timeout_add_local_once(
+        Duration::from_millis(REMOVE_DELAY_MSEC),
+        glib::clone!(
+            #[weak]
+            drag,
+            #[weak]
+            hint,
+            move || show(&drag, &hint)
+        ),
+    );
 }

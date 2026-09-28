@@ -1628,3 +1628,44 @@ fn a_folder_is_renamed_from_its_title() {
         folder_key(&dock, "Tools", "name") == "'Work'"
     });
 }
+
+#[test]
+fn a_pinned_app_dragged_off_the_dock_says_it_would_be_removed() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    dock.gsettings(
+        "org.meridian.dock",
+        "favorite-apps",
+        &format!("['{ALPHA}.desktop']"),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    compositor.move_window(alpha.id, 0, 0);
+    dock.settle();
+    let icon = centre(dock.icon_of(alpha.id));
+    // Somewhere across the pill above the dragged icon, "Remove" on it.
+    let hint_over = |(x, y): (i32, i32)| {
+        let image = compositor.screenshot();
+        (x - 30..x + 30).any(|x| close_to(image.pixel(x, y - 50), CARD, 8))
+    };
+    let off = (dock.width / 2, dock.height / 3);
+    compositor.hold_dragged(icon, off);
+    wait_until("Remove over the icon dragged off", || hint_over(off));
+
+    // Back over the dock, which stays as wide as the one icon it had, it
+    // stays pinned.
+    let back = (icon.0 + 20, icon.1);
+    for step in 1..=10 {
+        compositor.move_pointer(back.0, off.1 + (back.1 - off.1) * step / 10);
+        compositor.settle();
+    }
+    compositor.move_pointer(back.0 + 2, back.1);
+    wait_until("Remove gone with the icon back on the dock", || {
+        !hint_over(back)
+    });
+    compositor.release();
+    dock.settle();
+    assert_eq!(
+        dock.setting("org.meridian.dock", "favorite-apps"),
+        format!("['{ALPHA}.desktop']")
+    );
+}
