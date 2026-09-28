@@ -45,6 +45,30 @@ Adw.PreferencesPage page {
     }
   }
 
+  Adw.PreferencesGroup vpn_group {
+    title: "VPN";
+    visible: false;
+
+    header-suffix: Button vpn_import {
+      label: "Import…";
+      valign: center;
+      tooltip-text: "A WireGuard or OpenVPN configuration";
+      visible: false;
+
+      styles [
+        "flat",
+      ]
+    };
+
+    ListBox vpns {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+
   Adw.PreferencesGroup bluetooth_group {
     title: "Bluetooth";
     visible: false;

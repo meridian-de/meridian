@@ -15,7 +15,9 @@ use glib::{
     Variant,
     variant::{ObjectPath, ToVariant},
 };
-use meridian_testing::{Call, Client, Image, KeyAction, Service, Session, wait_until};
+use meridian_testing::{
+    Call, Client, Image, KeyAction, Properties, Service, ServiceBuilder, Session, wait_until,
+};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 
@@ -66,6 +68,8 @@ const HOME: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
 const CAFE: &str = "/org/freedesktop/NetworkManager/AccessPoint/2";
 const FAR: &str = "/org/freedesktop/NetworkManager/AccessPoint/3";
 const ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/1";
+const OFFICE: &str = "/org/freedesktop/NetworkManager/Settings/2";
+const OFFICE_ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/2";
 const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager">
   <method name="ActivateConnection">
     <arg type="o" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
@@ -75,7 +79,9 @@ const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManag
     <arg type="a{sa{sv}}" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
     <arg type="o" direction="out"/><arg type="o" direction="out"/>
   </method>
+  <method name="DeactivateConnection"><arg type="o" direction="in"/></method>
   <property name="Devices" type="ao" access="read"/>
+  <property name="ActiveConnections" type="ao" access="read"/>
   <property name="WirelessEnabled" type="b" access="readwrite"/>
   <property name="PrimaryConnectionType" type="s" access="read"/>
   <property name="State" type="u" access="read"/>
@@ -108,6 +114,14 @@ const ACTIVE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManage
 </interface></node>"#;
 const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings">
   <method name="ListConnections"><arg type="ao" direction="out"/></method>
+</interface></node>"#;
+const CONNECTION_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings.Connection">
+  <method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method>
+</interface></node>"#;
+const VPN_ACTIVE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Connection.Active">
+  <property name="Id" type="s" access="read"/>
+  <property name="Connection" type="o" access="read"/>
+  <property name="State" type="u" access="read"/>
 </interface></node>"#;
 
 const ADAPTER: &str = "/org/bluez/hci0";
@@ -219,24 +233,19 @@ fn access_point(ssid: &str, strength: u8, secured: bool) -> [(&'static str, Vari
     ]
 }
 
-fn network_manager(session: &Session) -> Service {
-    Service::builder("org.freedesktop.NetworkManager")
+fn network_manager(session: &Session, vpn: bool) -> Service {
+    let builder = Service::builder("org.freedesktop.NetworkManager")
         .object_with_properties(
             NM,
             MANAGER_XML,
             &[
                 ("Devices", paths(&[PORT, WIRED, PHONE, WIFI])),
+                ("ActiveConnections", paths(&[ACTIVE])),
                 ("WirelessEnabled", true.to_variant()),
                 ("PrimaryConnectionType", "802-3-ethernet".to_variant()),
                 ("State", 70u32.to_variant()),
             ],
-            |call, _| {
-                Ok(Some(if call.method == "ActivateConnection" {
-                    (path(ACTIVE),).to_variant()
-                } else {
-                    (path(&format!("{NM}/Settings/1")), path(ACTIVE)).to_variant()
-                }))
-            },
+            |call, properties| Ok(manager_called(call, properties)),
         )
         .object_with_properties(
             WIRED,
@@ -312,10 +321,55 @@ fn network_manager(session: &Session) -> Service {
             ACTIVE_XML,
             &[("Id", "Wired connection 1".to_variant())],
         )
-        .object(&format!("{NM}/Settings"), SETTINGS_XML, |_| {
-            Ok(Some((Vec::<ObjectPath>::new(),).to_variant()))
+        .object(&format!("{NM}/Settings"), SETTINGS_XML, move |_| {
+            let saved = if vpn { vec![path(OFFICE)] } else { Vec::new() };
+            Ok(Some((saved,).to_variant()))
+        });
+    office(builder).start(session.system_bus().address())
+}
+
+fn manager_called(call: &Call, properties: &Properties) -> Option<Variant> {
+    match call.method.as_str() {
+        "ActivateConnection" => {
+            let (connection, _, _) = call
+                .parameters
+                .get::<(ObjectPath, ObjectPath, ObjectPath)>()
+                .expect("a connection to bring up");
+            if connection.as_str() == OFFICE {
+                properties.set("ActiveConnections", paths(&[ACTIVE, OFFICE_ACTIVE]));
+                Some((path(OFFICE_ACTIVE),).to_variant())
+            } else {
+                Some((path(ACTIVE),).to_variant())
+            }
+        }
+        "DeactivateConnection" => {
+            properties.set("ActiveConnections", paths(&[ACTIVE]));
+            None
+        }
+        _ => Some((path(&format!("{NM}/Settings/1")), path(ACTIVE)).to_variant()),
+    }
+}
+
+fn office(builder: ServiceBuilder) -> ServiceBuilder {
+    builder
+        .object(OFFICE, CONNECTION_XML, |_| {
+            let about = HashMap::from([
+                ("id".to_owned(), "Office".to_variant()),
+                ("type".to_owned(), "vpn".to_variant()),
+            ]);
+            Ok(Some(
+                (HashMap::from([("connection".to_owned(), about)]),).to_variant(),
+            ))
         })
-        .start(session.system_bus().address())
+        .properties(
+            OFFICE_ACTIVE,
+            VPN_ACTIVE_XML,
+            &[
+                ("Id", "Office".to_variant()),
+                ("Connection", path(OFFICE).to_variant()),
+                ("State", 2u32.to_variant()),
+            ],
+        )
 }
 
 fn bluez(session: &Session) -> Service {
@@ -580,14 +634,18 @@ impl Center {
     }
 
     fn start_with(settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[])
+        Self::started(settings, &[], false)
     }
 
     fn start_without(missing: &[&str]) -> Self {
-        Self::started(&[], missing)
+        Self::started(&[], missing, false)
     }
 
-    fn started(settings: &[(&str, &str, &str)], missing: &[&str]) -> Self {
+    fn start_with_vpn() -> Self {
+        Self::started(&[], &[], true)
+    }
+
+    fn started(settings: &[(&str, &str, &str)], missing: &[&str], vpn: bool) -> Self {
         let wanted = |name: &str| !missing.contains(&name);
         let session = settings
             .iter()
@@ -651,7 +709,8 @@ impl Center {
             daemon: daemon(&session),
             profiles,
             _battery: battery,
-            network: wanted("org.freedesktop.NetworkManager").then(|| network_manager(&session)),
+            network: wanted("org.freedesktop.NetworkManager")
+                .then(|| network_manager(&session, vpn)),
             bluez: wanted("org.bluez").then(|| bluez(&session)),
             player: wanted(PLAYER_NAME).then(|| player(&session, &cover)),
             logind,
@@ -830,6 +889,45 @@ fn the_power_mode_tile_goes_to_the_next_mode() {
         &center.profiles,
         "ActiveProfile",
         &"power-saver".to_variant(),
+    );
+}
+
+const VPN_TOGGLE: (i32, i32) = (593, 207);
+
+#[test]
+fn a_vpn_set_up_is_brought_up_and_down_from_its_tile() {
+    let center = Center::start_with_vpn();
+    center.open_menu();
+    center.click(VPN_TOGGLE);
+    let activate = wait_called(center.network(), "ActivateConnection");
+    let (connection, _, _) = activate
+        .parameters
+        .get::<(ObjectPath, ObjectPath, ObjectPath)>()
+        .expect("a connection to bring up");
+    assert_eq!(connection.as_str(), OFFICE);
+    // On as NetworkManager tells, not only as clicked: on a while.
+    let mut on_since = None;
+    wait_until("the tile to stay on", || {
+        if center.shows(VPN_TOGGLE, ACCENT) {
+            on_since
+                .get_or_insert_with(std::time::Instant::now)
+                .elapsed()
+                > Duration::from_millis(500)
+        } else {
+            on_since = None;
+            false
+        }
+    });
+    center.click(VPN_TOGGLE);
+    let deactivate = wait_called(center.network(), "DeactivateConnection");
+    assert_eq!(
+        deactivate
+            .parameters
+            .get::<(ObjectPath,)>()
+            .expect("an active connection")
+            .0
+            .as_str(),
+        OFFICE_ACTIVE
     );
 }
 

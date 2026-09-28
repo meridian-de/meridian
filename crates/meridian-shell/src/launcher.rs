@@ -122,7 +122,7 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
         name: "network",
         title: "Network & Bluetooth",
         icon: "network-wireless-symbolic",
-        keywords: "wifi wi-fi wireless ethernet wired internet connection password bluetooth devices pair headphones",
+        keywords: "wifi wi-fi wireless ethernet wired internet connection password vpn wireguard openvpn bluetooth devices pair headphones",
     },
     SettingsPage {
         name: "displays",

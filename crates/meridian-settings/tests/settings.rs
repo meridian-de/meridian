@@ -2,7 +2,9 @@
 //! driven with the pointer and keys as a person would, with a window in a
 //! titlebar of meridian's beside it.
 
-use meridian_testing::{Client, Service, Session, SessionBuilder, Window, WindowId, wait_until};
+use meridian_testing::{
+    Client, Service, ServiceBuilder, Session, SessionBuilder, Window, WindowId, wait_until,
+};
 
 const SETTINGS: &str = env!("CARGO_BIN_EXE_meridian-settings");
 
@@ -2016,6 +2018,7 @@ mod network {
     const OFFICE: &str = "/org/freedesktop/NetworkManager/AccessPoint/3";
     const ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/1";
     const SAVED_HOME: &str = "/org/freedesktop/NetworkManager/Settings/1";
+    const SAVED_WORK: &str = "/org/freedesktop/NetworkManager/Settings/2";
     const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager">
   <method name="ActivateConnection">
     <arg type="o" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
@@ -2025,7 +2028,9 @@ mod network {
     <arg type="a{sa{sv}}" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
     <arg type="o" direction="out"/><arg type="o" direction="out"/>
   </method>
+  <method name="DeactivateConnection"><arg type="o" direction="in"/></method>
   <property name="Devices" type="ao" access="read"/>
+  <property name="ActiveConnections" type="ao" access="read"/>
   <property name="WirelessEnabled" type="b" access="readwrite"/>
 </interface></node>"#;
     const DEVICE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device">
@@ -2068,10 +2073,12 @@ mod network {
     const OFFICE_ROW: (i32, i32) = (600, 379);
     const CAFE_ROW: (i32, i32) = (600, 434);
     const FORGET_HOME: (i32, i32) = (845, 568);
-    const BLUETOOTH_SWITCH: (i32, i32) = (853, 636);
-    const HEADPHONES_ROW: (i32, i32) = (600, 686);
-    const FORGET_HEADPHONES: (i32, i32) = (845, 686);
-    const SPEAKER_ROW: (i32, i32) = (600, 820);
+    const WORK_SWITCH: (i32, i32) = (840, 686);
+    const REMOVE_WORK: (i32, i32) = (792, 686);
+    const BLUETOOTH_SWITCH: (i32, i32) = (853, 754);
+    const HEADPHONES_ROW: (i32, i32) = (600, 804);
+    const FORGET_HEADPHONES: (i32, i32) = (845, 804);
+    const SPEAKER_ROW: (i32, i32) = (600, 938);
 
     const ADAPTER: &str = "/org/bluez/hci0";
     const HEADPHONES: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
@@ -2113,21 +2120,16 @@ mod network {
     }
 
     fn network_manager(session: &Session) -> Service {
-        Service::builder("org.freedesktop.NetworkManager")
+        let builder = Service::builder("org.freedesktop.NetworkManager")
             .object_with_properties(
                 NM,
                 MANAGER_XML,
                 &[
                     ("Devices", paths(&[PORT, WIRED, PHONE, WIFI])),
+                    ("ActiveConnections", paths(&[ACTIVE])),
                     ("WirelessEnabled", true.to_variant()),
                 ],
-                |call, _| {
-                    Ok(Some(if call.method == "ActivateConnection" {
-                        (path(ACTIVE),).to_variant()
-                    } else {
-                        (path(SAVED_HOME), path(ACTIVE)).to_variant()
-                    }))
-                },
+                |call, _| Ok(manager_called(call)),
             )
             .object_with_properties(
                 WIRED,
@@ -2197,7 +2199,9 @@ mod network {
                 &[("Id", "Wired connection 1".to_variant())],
             )
             .object(&format!("{NM}/Settings"), SETTINGS_XML, |_| {
-                Ok(Some((vec![path(SAVED_HOME)],).to_variant()))
+                Ok(Some(
+                    (vec![path(SAVED_HOME), path(SAVED_WORK)],).to_variant(),
+                ))
             })
             .object(SAVED_HOME, CONNECTION_XML, |call| {
                 Ok((call.method == "GetSettings").then(|| {
@@ -2210,8 +2214,31 @@ mod network {
                     ]);
                     (settings,).to_variant()
                 }))
-            })
-            .start(session.system_bus().address())
+            });
+        work(builder).start(session.system_bus().address())
+    }
+
+    fn manager_called(call: &meridian_testing::Call) -> Option<Variant> {
+        match call.method.as_str() {
+            "ActivateConnection" => Some((path(ACTIVE),).to_variant()),
+            "DeactivateConnection" => None,
+            _ => Some((path(SAVED_HOME), path(ACTIVE)).to_variant()),
+        }
+    }
+
+    fn work(builder: ServiceBuilder) -> ServiceBuilder {
+        builder.object(SAVED_WORK, CONNECTION_XML, |call| {
+            Ok((call.method == "GetSettings").then(|| {
+                let settings: HashMap<&str, HashMap<&str, Variant>> = HashMap::from([(
+                    "connection",
+                    HashMap::from([
+                        ("id", "Work".to_variant()),
+                        ("type", "wireguard".to_variant()),
+                    ]),
+                )]);
+                (settings,).to_variant()
+            }))
+        })
     }
 
     fn bluez(session: &Session) -> Service {
@@ -2270,12 +2297,14 @@ mod network {
 
     fn open() -> Page {
         let mut services = Vec::new();
-        let settings =
-            Settings::prepared(Session::builder().size(1600, 900).system_bus(), |session| {
+        let settings = Settings::prepared(
+            Session::builder().size(1600, 1100).system_bus(),
+            |session| {
                 services.push(network_manager(session));
                 services.push(bluez(session));
-            })
-            .tall(900);
+            },
+        )
+        .tall(1100);
         settings.open(super::Page::Network);
         let bluetooth = services.pop().unwrap();
         let network = services.pop().unwrap();
@@ -2319,6 +2348,24 @@ mod network {
             .get()
             .unwrap();
         (settings, device.to_string(), point.to_string())
+    }
+
+    #[test]
+    fn a_vpn_brought_up() {
+        let page = open();
+        page.settings.click(WORK_SWITCH.0, WORK_SWITCH.1);
+        let (saved, _, _): (ObjectPath, ObjectPath, ObjectPath) =
+            wait_call(&page.network, NM, "ActivateConnection")
+                .get()
+                .unwrap();
+        assert_eq!(saved.as_str(), SAVED_WORK);
+    }
+
+    #[test]
+    fn a_vpn_removed() {
+        let page = open();
+        page.settings.click(REMOVE_WORK.0, REMOVE_WORK.1);
+        wait_call(&page.network, SAVED_WORK, "Delete");
     }
 
     #[test]

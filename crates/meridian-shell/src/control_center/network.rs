@@ -4,11 +4,13 @@
 //! there is no Wi-Fi device, and for Wi-Fi otherwise, whose page has every
 //! such link, Wi-Fi switched on and off while the tile is for a link, and
 //! the networks in reach to join; and an icon for the connection in use.
-//! What `NetworkManager` says is read in the background, once for any
+//! Once a VPN is set up, a tile of its own turns it on and off, its page
+//! listing each, with an icon in the bar while one is up. What
+//! `NetworkManager` says is read in the background, once for any
 //! number of changes close together.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
     time::Duration,
@@ -40,6 +42,9 @@ const PREPARING: u32 = 40;
 const ACTIVATED: u32 = 100;
 const DEACTIVATING: u32 = 110;
 const WIRED_TYPES: [&str; 5] = ["802-3-ethernet", "bond", "bridge", "vlan", "pppoe"];
+const VPN_TYPES: [&str; 2] = ["vpn", "wireguard"];
+const CONNECTION_ACTIVATING: u32 = 1;
+const CONNECTION_ACTIVATED: u32 = 2;
 const SETTLE_MSEC: u64 = 100;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -101,6 +106,23 @@ impl Link {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Vpn {
+    path: String,
+    name: String,
+    active: Option<(String, u32)>,
+}
+
+impl Vpn {
+    fn up(&self) -> bool {
+        matches!(self.active, Some((_, CONNECTION_ACTIVATED)))
+    }
+
+    fn coming_up(&self) -> bool {
+        matches!(self.active, Some((_, CONNECTION_ACTIVATING)))
+    }
+}
+
 fn rank(state: u32) -> u8 {
     match state {
         ACTIVATED => 3,
@@ -123,6 +145,7 @@ struct Snapshot {
     primary: String,
     points: Vec<AccessPoint>,
     active_point: String,
+    vpns: Vec<Vpn>,
 }
 
 type Properties = HashMap<String, glib::Variant>;
@@ -131,8 +154,11 @@ pub struct Network {
     center: Weak<ControlCenter>,
     tile: Tile,
     indicator: gtk::Image,
+    vpn_tile: Tile,
+    vpn_indicator: gtk::Image,
     connection: RefCell<Option<gio::DBusConnection>>,
     snapshot: RefCell<Snapshot>,
+    vpn_asked: Cell<(bool, bool)>,
     pending: RefCell<Option<glib::SourceId>>,
     reading: RefCell<Option<glib::JoinHandle<()>>>,
     starting: RefCell<Option<glib::JoinHandle<()>>>,
@@ -146,8 +172,11 @@ impl Network {
             center: Rc::downgrade(center),
             tile: center.add_tile("network-wireless-symbolic", "Wi-Fi"),
             indicator: center.add_indicator(),
+            vpn_tile: center.add_tile("network-vpn-symbolic", "VPN"),
+            vpn_indicator: center.add_indicator(),
             connection: RefCell::default(),
             snapshot: RefCell::default(),
+            vpn_asked: Cell::new((false, false)),
             pending: RefCell::default(),
             reading: RefCell::default(),
             starting: RefCell::default(),
@@ -161,6 +190,25 @@ impl Network {
                 match link {
                     Some(link) => network.set_link_on(&link, on),
                     None => network.set_wifi_on(on),
+                }
+            }
+        });
+        network.vpn_tile.widget.set_visible(false);
+        let weak = Rc::downgrade(&network);
+        network.vpn_tile.connect_switched(move |on| {
+            if let Some(network) = weak.upgrade() {
+                let vpns = network.snapshot.borrow().vpns.clone();
+                if on {
+                    if let Some(first) = vpns.first() {
+                        network.set_vpn_on(first, true);
+                    }
+                } else {
+                    if network.vpn_asked.get().0 {
+                        network.vpn_asked.set((true, true));
+                    }
+                    for vpn in vpns.iter().filter(|vpn| vpn.active.is_some()) {
+                        network.set_vpn_on(vpn, false);
+                    }
                 }
             }
         });
@@ -200,6 +248,9 @@ impl Network {
                 "AccessPointAdded",
                 "AccessPointRemoved",
                 "StateChanged",
+                "NewConnection",
+                "ConnectionRemoved",
+                "Updated",
             ]
             .into_iter()
             .map(|member| {
@@ -376,7 +427,102 @@ impl Network {
             self.indicator.set_icon_name(Some(icon));
         }
         self.indicator.set_visible(icon.is_some());
+        self.show_vpns(&snapshot.vpns);
         self.snapshot.replace(snapshot);
+    }
+
+    fn show_vpns(self: &Rc<Self>, vpns: &[Vpn]) {
+        let tile = &self.vpn_tile;
+        tile.widget.set_visible(!vpns.is_empty());
+        let up = vpns.iter().find(|vpn| vpn.up());
+        let coming_up = vpns.iter().find(|vpn| vpn.coming_up());
+        tile.set_active(up.or(coming_up).is_some());
+        tile.subtitle.set_text(match (up, coming_up) {
+            (Some(vpn), _) => &vpn.name,
+            (None, Some(_)) => "Connecting",
+            (None, None) => "Off",
+        });
+        tile.page.clear_choices();
+        for vpn in vpns {
+            let on = vpn.active.is_some();
+            let choice = tile
+                .page
+                .add_choice(Some("network-vpn-symbolic"), &vpn.name, on);
+            let (weak, vpn) = (Rc::downgrade(self), vpn.clone());
+            choice.connect_clicked(move |_| {
+                if let Some(network) = weak.upgrade() {
+                    network.set_vpn_on(&vpn, !on);
+                }
+            });
+        }
+        self.vpn_indicator
+            .set_icon_name(Some("network-vpn-symbolic"));
+        self.vpn_indicator.set_visible(up.is_some());
+    }
+
+    fn set_vpn_on(self: &Rc<Self>, vpn: &Vpn, on: bool) {
+        if on {
+            let Some(connection) = self.connection.borrow().clone() else {
+                return;
+            };
+            let (weak, path) = (Rc::downgrade(self), vpn.path.clone());
+            let parameters = (object_path(&path), object_path("/"), object_path("/")).to_variant();
+            self.vpn_asked.set((true, false));
+            glib::spawn_future_local(async move {
+                let reply = connection
+                    .call_future(
+                        Some(SERVICE),
+                        PATH,
+                        MANAGER,
+                        "ActivateConnection",
+                        Some(&parameters),
+                        None,
+                        gio::DBusCallFlags::NONE,
+                        -1,
+                    )
+                    .await;
+                let Some(network) = weak.upgrade() else {
+                    return;
+                };
+                let (_, turned_off) = network.vpn_asked.replace((false, false));
+                let active = match reply {
+                    Ok(reply) => reply.get::<(ObjectPath,)>(),
+                    Err(error) => {
+                        glib::g_warning!(crate::LOG_DOMAIN, "NetworkManager refused: {error}");
+                        return;
+                    }
+                };
+                let Some((active,)) = active else {
+                    return;
+                };
+                // Turned off before NetworkManager answered, it goes down
+                // again; else it is known as coming up at once, for turning
+                // it off before NetworkManager tells of it.
+                if turned_off {
+                    network.call(
+                        PATH,
+                        MANAGER,
+                        "DeactivateConnection",
+                        Some((active,).to_variant()),
+                    );
+                } else if let Some(vpn) = network
+                    .snapshot
+                    .borrow_mut()
+                    .vpns
+                    .iter_mut()
+                    .find(|vpn| vpn.path == path && vpn.active.is_none())
+                {
+                    vpn.active = Some((active.to_string(), CONNECTION_ACTIVATING));
+                }
+            });
+        } else if let Some((active, _)) = &vpn.active {
+            self.call(
+                PATH,
+                MANAGER,
+                "DeactivateConnection",
+                Some((object_path(active),).to_variant()),
+            );
+        }
     }
 
     fn call(&self, path: &str, interface: &str, method: &str, parameters: Option<glib::Variant>) {
@@ -684,11 +830,43 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
             snapshot.points.push(point);
         }
     }
+    snapshot.vpns = vpns(connection, &paths_of(&manager, "ActiveConnections")).await;
     snapshot
 }
 
-async fn saved_connection(connection: &gio::DBusConnection, ssid: &str) -> Option<String> {
-    let (paths,) = connection
+async fn vpns(connection: &gio::DBusConnection, actives: &[String]) -> Vec<Vpn> {
+    let mut up = HashMap::new();
+    for active in actives {
+        let properties = properties(connection, active, ACTIVE).await;
+        up.insert(
+            path_of(&properties, "Connection"),
+            (
+                active.clone(),
+                get::<u32>(&properties, "State").unwrap_or(0),
+            ),
+        );
+    }
+    let mut vpns: Vec<Vpn> = saved_connections(connection)
+        .await
+        .into_iter()
+        .filter_map(|(path, settings)| {
+            let about = settings.get("connection")?;
+            let kind: String = get(about, "type")?;
+            VPN_TYPES.contains(&kind.as_str()).then(|| Vpn {
+                name: get(about, "id").unwrap_or_else(|| "VPN".to_owned()),
+                active: up.remove(&path),
+                path,
+            })
+        })
+        .collect();
+    vpns.sort_by(|a, b| a.name.cmp(&b.name));
+    vpns
+}
+
+async fn saved_connections(
+    connection: &gio::DBusConnection,
+) -> Vec<(String, HashMap<String, Properties>)> {
+    let Some((paths,)) = connection
         .call_future(
             Some(SERVICE),
             SETTINGS_PATH,
@@ -700,8 +878,12 @@ async fn saved_connection(connection: &gio::DBusConnection, ssid: &str) -> Optio
             -1,
         )
         .await
-        .ok()?
-        .get::<(Vec<ObjectPath>,)>()?;
+        .ok()
+        .and_then(|reply| reply.get::<(Vec<ObjectPath>,)>())
+    else {
+        return Vec::new();
+    };
+    let mut saved = Vec::new();
     for path in paths {
         let Ok(reply) = connection
             .call_future(
@@ -718,14 +900,25 @@ async fn saved_connection(connection: &gio::DBusConnection, ssid: &str) -> Optio
         else {
             continue;
         };
-        let saved = reply
-            .get::<(HashMap<String, Properties>,)>()
-            .and_then(|(settings,)| get::<Vec<u8>>(settings.get("802-11-wireless")?, "ssid"));
-        if saved.as_deref() == Some(ssid.as_bytes()) {
-            return Some(path.as_str().to_owned());
+        if let Some((settings,)) = reply.get::<(HashMap<String, Properties>,)>() {
+            saved.push((path.as_str().to_owned(), settings));
         }
     }
-    None
+    saved
+}
+
+async fn saved_connection(connection: &gio::DBusConnection, ssid: &str) -> Option<String> {
+    saved_connections(connection)
+        .await
+        .into_iter()
+        .find(|(_, settings)| {
+            settings
+                .get("802-11-wireless")
+                .and_then(|wireless| get::<Vec<u8>>(wireless, "ssid"))
+                .as_deref()
+                == Some(ssid.as_bytes())
+        })
+        .map(|(path, _)| path)
 }
 
 #[cfg(test)]

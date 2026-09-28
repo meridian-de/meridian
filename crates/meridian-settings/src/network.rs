@@ -1,7 +1,8 @@
 //! Network & Bluetooth: the links other than Wi-Fi (cables, phones sharing
 //! their connection over USB or Bluetooth, mobile modems), Wi-Fi and the
-//! networks in reach to join, and the networks joined before, from
-//! `NetworkManager`; and Bluetooth, from `BlueZ`.
+//! networks in reach to join, the networks joined before, and the VPNs set
+//! up, brought up and down, removed and imported, from `NetworkManager`; and
+//! Bluetooth, from `BlueZ`.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -32,6 +33,7 @@ const UNAVAILABLE: u32 = 20;
 const PREPARING: u32 = 40;
 const ACTIVATED: u32 = 100;
 const DEACTIVATING: u32 = 110;
+const VPN_TYPES: [&str; 2] = ["vpn", "wireguard"];
 
 #[derive(Debug, Clone, PartialEq)]
 struct Link {
@@ -108,6 +110,13 @@ struct Known {
     ssid: Vec<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Vpn {
+    path: String,
+    name: String,
+    active: Option<String>,
+}
+
 #[derive(Debug, Default)]
 struct Snapshot {
     links: Vec<Link>,
@@ -116,6 +125,7 @@ struct Snapshot {
     active_point: String,
     points: Vec<AccessPoint>,
     known: Vec<Known>,
+    vpns: Vec<Vpn>,
 }
 
 struct Network {
@@ -128,6 +138,9 @@ struct Network {
     networks: gtk::ListBox,
     known_group: adw::PreferencesGroup,
     known: gtk::ListBox,
+    vpn_group: adw::PreferencesGroup,
+    vpn_import: gtk::Button,
+    vpns: gtk::ListBox,
     showing: std::cell::Cell<bool>,
 }
 
@@ -143,6 +156,9 @@ pub fn page() -> gtk::Widget {
         networks: object(&builder, "networks"),
         known_group: object(&builder, "known_group"),
         known: object(&builder, "known"),
+        vpn_group: object(&builder, "vpn_group"),
+        vpn_import: object(&builder, "vpn_import"),
+        vpns: object(&builder, "vpns"),
         showing: std::cell::Cell::new(false),
     });
     // The switch keeps the page's state for as long as the page is there,
@@ -158,6 +174,11 @@ pub fn page() -> gtk::Widget {
             );
         }
     });
+    // Importing is nmcli's, whose plugins know the files.
+    network
+        .vpn_import
+        .set_visible(glib::find_program_in_path("nmcli").is_some());
+    network.vpn_import.connect_clicked(import_vpn);
     let weak = Rc::downgrade(&network);
     bus::follow(SERVICE, move |connection, running| {
         let Some(network) = weak.upgrade() else {
@@ -210,7 +231,70 @@ impl Network {
             self.known.append(&self.known_row(known));
         }
         self.known_group.set_visible(!snapshot.known.is_empty());
+        self.vpns.remove_all();
+        for vpn in &snapshot.vpns {
+            self.vpns.append(&self.vpn_row(vpn));
+        }
+        self.vpns.set_visible(!snapshot.vpns.is_empty());
+        self.vpn_group
+            .set_visible(!snapshot.vpns.is_empty() || self.vpn_import.is_visible());
         self.snapshot.replace(snapshot);
+    }
+
+    fn vpn_row(self: &Rc<Self>, vpn: &Vpn) -> adw::ActionRow {
+        let on = vpn.active.is_some();
+        let switch = gtk::Switch::builder()
+            .active(on)
+            .valign(gtk::Align::Center)
+            .build();
+        let row = adw::ActionRow::builder()
+            .title(glib::markup_escape_text(&vpn.name))
+            .activatable_widget(&switch)
+            .build();
+        row.add_prefix(&gtk::Image::from_icon_name("network-vpn-symbolic"));
+        let remove = gtk::Button::builder()
+            .icon_name("user-trash-symbolic")
+            .tooltip_text("Remove")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        row.add_suffix(&remove);
+        row.add_suffix(&switch);
+        let (weak, turned) = (Rc::downgrade(self), vpn.clone());
+        switch.connect_active_notify(move |switch| {
+            let Some(network) = weak.upgrade() else {
+                return;
+            };
+            match (&turned.active, switch.is_active()) {
+                (None, true) => network.call(
+                    PATH,
+                    MANAGER,
+                    "ActivateConnection",
+                    Some(
+                        (
+                            object_path(&turned.path),
+                            object_path("/"),
+                            object_path("/"),
+                        )
+                            .to_variant(),
+                    ),
+                ),
+                (Some(active), false) => network.call(
+                    PATH,
+                    MANAGER,
+                    "DeactivateConnection",
+                    Some((object_path(active),).to_variant()),
+                ),
+                _ => {}
+            }
+        });
+        let (weak, path) = (Rc::downgrade(self), vpn.path.clone());
+        remove.connect_clicked(move |_| {
+            if let Some(network) = weak.upgrade() {
+                network.call(&path, CONNECTION, "Delete", None);
+            }
+        });
+        row
     }
 
     fn link_row(self: &Rc<Self>, link: &Link) -> adw::ActionRow {
@@ -481,11 +565,100 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
             snapshot.points.push(point);
         }
     }
-    snapshot.known = known(connection).await;
+    let saved = saved_connections(connection).await;
+    snapshot.known = known(&saved);
+    snapshot.vpns = vpns(connection, &saved, &paths_of(&manager, "ActiveConnections")).await;
     snapshot
 }
 
-async fn known(connection: &gio::DBusConnection) -> Vec<Known> {
+fn import_vpn(button: &gtk::Button) {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("VPN Configurations"));
+    for pattern in ["*.conf", "*.ovpn"] {
+        filter.add_pattern(pattern);
+    }
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let dialog = gtk::FileDialog::builder()
+        .title("Import a VPN")
+        .filters(&filters)
+        .build();
+    let window = button.root().and_downcast::<gtk::Window>();
+    let button = button.clone();
+    glib::spawn_future_local(async move {
+        let Ok(file) = dialog.open_future(window.as_ref()).await else {
+            return;
+        };
+        let Some(path) = file.path() else {
+            return;
+        };
+        let kind = if path
+            .extension()
+            .is_some_and(|extension| extension == "conf")
+        {
+            "wireguard"
+        } else {
+            "openvpn"
+        };
+        let imported = gio::Subprocess::newv(
+            &[
+                "nmcli".as_ref(),
+                "connection".as_ref(),
+                "import".as_ref(),
+                "type".as_ref(),
+                kind.as_ref(),
+                "file".as_ref(),
+                path.as_os_str(),
+            ],
+            gio::SubprocessFlags::STDERR_PIPE | gio::SubprocessFlags::STDOUT_SILENCE,
+        );
+        let told = match imported {
+            Ok(process) => match process.communicate_utf8_future(None).await {
+                Ok((_, error)) if !process.is_successful() => {
+                    Some(error.map(|error| error.to_string()).unwrap_or_default())
+                }
+                Ok(_) => None,
+                Err(error) => Some(error.to_string()),
+            },
+            Err(error) => Some(error.to_string()),
+        };
+        if let Some(told) = told {
+            let alert = adw::AlertDialog::new(Some("The VPN Was Not Imported"), Some(told.trim()));
+            alert.add_response("close", "_Close");
+            alert.choose_future(Some(&button)).await;
+        }
+    });
+}
+
+async fn vpns(
+    connection: &gio::DBusConnection,
+    saved: &[(String, HashMap<String, Properties>)],
+    actives: &[String],
+) -> Vec<Vpn> {
+    let mut up = HashMap::new();
+    for active in actives {
+        let properties = properties(connection, active, ACTIVE).await;
+        up.insert(path_of(&properties, "Connection"), active.clone());
+    }
+    let mut vpns: Vec<Vpn> = saved
+        .iter()
+        .filter_map(|(path, settings)| {
+            let about = settings.get("connection")?;
+            let kind: String = get(about, "type")?;
+            VPN_TYPES.contains(&kind.as_str()).then(|| Vpn {
+                path: path.clone(),
+                name: get(about, "id").unwrap_or_else(|| "VPN".to_owned()),
+                active: up.remove(path),
+            })
+        })
+        .collect();
+    vpns.sort_by_cached_key(|vpn| vpn.name.to_lowercase());
+    vpns
+}
+
+async fn saved_connections(
+    connection: &gio::DBusConnection,
+) -> Vec<(String, HashMap<String, Properties>)> {
     let paths = connection
         .call_future(
             Some(SERVICE),
@@ -502,7 +675,7 @@ async fn known(connection: &gio::DBusConnection) -> Vec<Known> {
         .and_then(|reply| reply.get::<(Vec<glib::variant::ObjectPath>,)>())
         .map(|(paths,)| paths)
         .unwrap_or_default();
-    let mut known = Vec::new();
+    let mut saved = Vec::new();
     for path in paths {
         let Ok(reply) = connection
             .call_future(
@@ -519,25 +692,31 @@ async fn known(connection: &gio::DBusConnection) -> Vec<Known> {
         else {
             continue;
         };
-        let Some((settings,)) = reply.get::<(HashMap<String, Properties>,)>() else {
-            continue;
-        };
-        let Some(ssid) = settings
-            .get("802-11-wireless")
-            .and_then(|wireless| get::<Vec<u8>>(wireless, "ssid"))
-        else {
-            continue;
-        };
-        let name = settings
-            .get("connection")
-            .and_then(|connection| get::<String>(connection, "id"))
-            .unwrap_or_else(|| String::from_utf8_lossy(&ssid).into_owned());
-        known.push(Known {
-            path: path.to_string(),
-            name,
-            ssid,
-        });
+        if let Some((settings,)) = reply.get::<(HashMap<String, Properties>,)>() {
+            saved.push((path.to_string(), settings));
+        }
     }
+    saved
+}
+
+fn known(saved: &[(String, HashMap<String, Properties>)]) -> Vec<Known> {
+    let mut known: Vec<Known> = saved
+        .iter()
+        .filter_map(|(path, settings)| {
+            let ssid = settings
+                .get("802-11-wireless")
+                .and_then(|wireless| get::<Vec<u8>>(wireless, "ssid"))?;
+            let name = settings
+                .get("connection")
+                .and_then(|connection| get::<String>(connection, "id"))
+                .unwrap_or_else(|| String::from_utf8_lossy(&ssid).into_owned());
+            Some(Known {
+                path: path.clone(),
+                name,
+                ssid,
+            })
+        })
+        .collect();
     known.sort_by_cached_key(|known| known.name.to_lowercase());
     known
 }
