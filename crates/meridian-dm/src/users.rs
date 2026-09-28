@@ -65,11 +65,16 @@ pub fn accounts(passwd: &str) -> Vec<Account> {
 
 /// Whether `account` is a person's who can log in.
 pub fn can_log_in(account: &Account, (least, most): (u32, u32)) -> bool {
-    let shell = Path::new(&account.shell)
+    (least..=most).contains(&account.uid) && is_login_shell(&account.shell)
+}
+
+/// Whether `shell` permits interactive login.
+pub fn is_login_shell(shell: &str) -> bool {
+    let name = Path::new(shell)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    (least..=most).contains(&account.uid) && !matches!(shell, "" | "nologin" | "false")
+    !matches!(name, "" | "nologin" | "false")
 }
 
 /// The people who can log in, with the picture `icon` finds for each.

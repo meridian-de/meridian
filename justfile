@@ -8,8 +8,10 @@
 #   sudo just install              (prefix /usr)
 #   sudo just prefix=/usr/local install
 #   sudo just uninstall
+#   sudo systemctl enable --force meridian-dm   (the login screen, in place of
+#                                                the display manager there was)
 #
-# The autostart entries, the PAM file, the udev rule and the module to load
+# The autostart entries, the PAM files, the udev rule and the module to load
 # go under /etc whatever the prefix, as nothing reads them from /usr/local.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
@@ -22,9 +24,12 @@ bindir := destdir + prefix + "/bin"
 libexecdir := destdir + libexec
 datadir := destdir + prefix + "/share"
 userunitdir := destdir + prefix + "/lib/systemd/user"
+systemunitdir := destdir + prefix + "/lib/systemd/system"
+sysusersdir := destdir + prefix + "/lib/sysusers.d"
+tmpfilesdir := destdir + prefix + "/lib/tmpfiles.d"
 sysconfdir := destdir + "/etc"
 release := "target/release"
-programs := "meridian meridian-lock meridian-settings meridian-shell"
+programs := "mdm meridian meridian-lock meridian-settings meridian-shell"
 helpers := "meridian-daemon meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
@@ -58,6 +63,13 @@ install:
     install -Dm644 data/meridian.portal {{datadir}}/xdg-desktop-portal/portals/meridian.portal
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     install -Dm644 data/meridian-lock.pam {{sysconfdir}}/pam.d/meridian-lock
+    # The display manager: its service, its PAM services and the login screen's user.
+    install -Dm644 data/meridian-login.pam {{sysconfdir}}/pam.d/meridian-login
+    install -Dm644 data/meridian-greeter.pam {{sysconfdir}}/pam.d/meridian-greeter
+    install -Dm644 data/meridian-dm.sysusers {{sysusersdir}}/meridian-dm.conf
+    install -Dm644 data/meridian-dm.tmpfiles {{tmpfilesdir}}/meridian-dm.conf
+    mkdir -p {{systemunitdir}}
+    {{paths}} data/meridian-dm.service.in > {{systemunitdir}}/meridian-dm.service
     # Brightness over DDC/CI: the displays' I²C buses, for the session's user.
     install -Dm644 data/60-meridian-i2c.rules {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules
     install -Dm644 data/meridian-i2c.conf {{sysconfdir}}/modules-load.d/meridian-i2c.conf
@@ -76,6 +88,7 @@ install:
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
+    [ -n "{{destdir}}" ] || { systemd-sysusers meridian-dm.conf && systemd-tmpfiles --create meridian-dm.conf && systemctl daemon-reload; } || true
     [ -n "{{destdir}}" ] || { modprobe i2c-dev && udevadm control --reload && udevadm trigger --subsystem-match=i2c-dev; } || true
     @echo "installed to {{prefix}}"
 
@@ -84,7 +97,8 @@ uninstall:
     for program in {{helpers}}; do rm -f {{libexecdir}}/$program; done
     rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml
     rm -f {{datadir}}/xdg-desktop-portal/portals/meridian.portal {{datadir}}/xdg-desktop-portal/meridian-portals.conf
-    rm -f {{sysconfdir}}/pam.d/meridian-lock
+    rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter
+    rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop
     rm -f {{userunitdir}}/meridian-session.target

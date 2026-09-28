@@ -1364,6 +1364,8 @@ dependencies = [
 name = "meridian-dm"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "libpam-sys",
  "serde",
  "serde_json",
  "tempfile",

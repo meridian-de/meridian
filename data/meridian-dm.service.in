@@ -1,0 +1,16 @@
+[Unit]
+Description=Meridian display manager
+After=systemd-user-sessions.service plymouth-quit-wait.service getty@tty1.service
+Conflicts=getty@tty1.service
+# With no login screen, a text login rather than nothing.
+OnFailure=getty@tty1.service
+
+[Service]
+Type=idle
+ExecStart=@bindir@/mdm
+EnvironmentFile=-/etc/locale.conf
+IgnoreSIGPIPE=no
+KeyringMode=shared
+
+[Install]
+Alias=display-manager.service
