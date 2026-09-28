@@ -141,8 +141,10 @@ impl Radii {
 
     fn corners(&self, shape: Rectangle<i32, Physical>) -> Vec<Rectangle<i32, Physical>> {
         let (x, y, w, h) = (shape.loc.x, shape.loc.y, shape.size.w, shape.size.h);
+        // The shader takes no corner past half the shape's shorter side.
+        let most = f64::from(w.min(h)) / 2.0;
         let square = |radius: f64, left: bool, top: bool| {
-            let side = radius.ceil() as i32;
+            let side = radius.min(most).ceil() as i32;
             (side > 0).then(|| {
                 Rectangle::new(
                     (
@@ -512,6 +514,13 @@ mod tests {
         );
         assert_eq!(shape_point(matrix, 0.0, 0.0), (100.0, 0.0));
         assert_eq!(shape_point(matrix, 1.0, 1.0), (0.0, 50.0));
+    }
+
+    #[test]
+    fn a_corner_is_cut_no_deeper_than_half_the_shape() {
+        let corners = Radii::all(40.0).corners(Rectangle::from_size((100, 20).into()));
+        assert_eq!(corners.len(), 4);
+        assert!(corners.iter().all(|corner| corner.size == (10, 10).into()));
     }
 
     #[test]
