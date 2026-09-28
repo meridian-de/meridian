@@ -43,6 +43,9 @@ pub struct Config {
     /// Run the loop at realtime priority, asked of rtkit on the system bus
     /// `environment` names, or the system's own.
     pub realtime: bool,
+    /// Meridian, run again to start what Meridian runs, before the loop's
+    /// realtime priority limits the process; with none, Meridian starts it.
+    pub spawner: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -59,6 +62,7 @@ impl Default for Config {
             desktop_session: false,
             cgroups: None,
             realtime: false,
+            spawner: None,
             x11: false,
             places: None,
             screen_time: None,

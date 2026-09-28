@@ -48,6 +48,7 @@ mod session;
 pub mod settings;
 mod shell;
 mod snap_layouts;
+pub mod spawner;
 mod state;
 mod switcher;
 mod tablet;
@@ -109,7 +110,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     }
     state.session = config
         .desktop_session
-        .then(|| DesktopSession::start(&mut state.environment));
+        .then(|| DesktopSession::start(&mut state.environment, state.spawner.as_ref()));
     match &config.startup {
         Some(command) if config.ends_with_startup => state.spawn_to_end(command),
         Some(command) => state.spawn(command),

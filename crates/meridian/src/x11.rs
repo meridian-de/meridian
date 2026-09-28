@@ -6,16 +6,14 @@
 use std::{
     fs, io,
     os::{
-        fd::AsRawFd,
+        fd::OwnedFd,
         linux::net::SocketAddrExt,
         unix::{
             fs::PermissionsExt,
             net::{SocketAddr, UnixListener},
-            process::CommandExt,
         },
     },
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use smithay::reexports::{
@@ -26,7 +24,10 @@ use smithay::reexports::{
 };
 use tracing::{info, warn};
 
-use crate::state::State;
+use crate::{
+    spawner::{self, Program, Spawner},
+    state::State,
+};
 
 const SATELLITE: &str = "xwayland-satellite";
 const SOCKETS: &str = "/tmp/.X11-unix";
@@ -148,7 +149,7 @@ impl X11Display {
                     if let Some(other) = x11.watching[1 - index].take() {
                         handle.remove(other);
                     }
-                    x11.start_satellite(&state.environment);
+                    x11.start_satellite(state.spawner.as_ref(), &state.environment);
                 }
                 Ok(PostAction::Remove)
             });
@@ -159,36 +160,41 @@ impl X11Display {
         }
     }
 
-    fn start_satellite(&mut self, environment: &[(std::ffi::OsString, std::ffi::OsString)]) {
-        let fds = self.listeners.each_ref().map(AsRawFd::as_raw_fd);
-        let mut command = Command::new(SATELLITE);
-        command.arg(self.name());
-        for fd in fds {
-            command.arg("-listenfd").arg(fd.to_string());
+    fn start_satellite(
+        &mut self,
+        spawner: Option<&Spawner>,
+        environment: &[(std::ffi::OsString, std::ffi::OsString)],
+    ) {
+        let fds = match self
+            .listeners
+            .iter()
+            .map(|listener| listener.try_clone().map(OwnedFd::from))
+            .collect::<io::Result<Vec<_>>>()
+        {
+            Ok(fds) => fds,
+            Err(error) => {
+                warn!("cannot start {SATELLITE}: {error}");
+                return;
+            }
+        };
+        // Handed the sockets from 3 on.
+        let mut args = vec![self.name().into()];
+        for fd in 3..3 + fds.len() {
+            args.extend(["-listenfd".into(), fd.to_string().into()]);
         }
-        command.envs(environment.iter().map(|(name, value)| (name, value)));
-        // SAFETY: only fcntl runs between fork and exec, which is safe
-        // there.
-        unsafe {
-            command.pre_exec(move || {
-                for fd in fds {
-                    let fd = rustix::fd::BorrowedFd::borrow_raw(fd);
-                    rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::empty())?;
-                }
-                Ok(())
-            });
-        }
+        let program = Program {
+            program: SATELLITE.into(),
+            args,
+            environment: environment.to_vec(),
+            fds,
+        };
         let ended = self.ended.clone();
-        match command.spawn() {
-            Ok(mut child) => {
+        match spawner::run(spawner, program) {
+            Ok(started) => {
                 info!("started {SATELLITE} for X11 apps on {}", self.name());
-                self.satellite_pid = Some(child.id());
+                self.satellite_pid = Some(started.pid);
                 std::thread::spawn(move || {
-                    match child.wait() {
-                        Ok(status) if !status.success() => warn!("{SATELLITE} ended: {status}"),
-                        Ok(_) => {}
-                        Err(error) => warn!("{SATELLITE} was lost: {error}"),
-                    }
+                    started.wait();
                     if let Some(ended) = ended {
                         let _ = ended.send(());
                     }

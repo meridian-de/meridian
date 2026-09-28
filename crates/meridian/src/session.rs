@@ -7,6 +7,8 @@ use gio::prelude::*;
 use smithay::reexports::calloop::RegistrationToken;
 use tracing::{debug, warn};
 
+use crate::spawner::Spawner;
+
 const EXPORTED: [&str; 9] = [
     "WAYLAND_DISPLAY",
     "DISPLAY",
@@ -31,8 +33,9 @@ pub struct DesktopSession {
 impl DesktopSession {
     /// Names the session in `environment`, which everything Meridian runs
     /// gets, then, away from the compositor's thread, tells D-Bus and
-    /// systemd and starts the autostart programs.
-    pub fn start(environment: &mut Vec<(OsString, OsString)>) -> Self {
+    /// systemd and starts the autostart programs, by `spawner` when there
+    /// is one.
+    pub fn start(environment: &mut Vec<(OsString, OsString)>, spawner: Option<&Spawner>) -> Self {
         let own = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
         for (name, value) in [
             ("XDG_CURRENT_DESKTOP", own("XDG_CURRENT_DESKTOP")),
@@ -56,11 +59,14 @@ impl DesktopSession {
             })
             .collect();
         let session = Self { exported };
-        let started = session.exported.clone();
-        std::thread::spawn(move || {
-            export(&started);
-            autostart(&started);
-        });
+        let told = spawner.map(|spawner| spawner.start_session(&session.exported));
+        if let Some(Err(error)) = &told {
+            warn!("the spawner cannot start the session, so Meridian does: {error}");
+        }
+        if !matches!(told, Some(Ok(()))) {
+            let started = session.exported.clone();
+            std::thread::spawn(move || begin(&started));
+        }
         session
     }
 
@@ -306,6 +312,11 @@ fn tell(bus: &gio::DBusConnection, exported: &[(String, String)]) {
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
     call(bus, SYSTEMD, "SetEnvironment", &(assignments,).to_variant());
+}
+
+pub(crate) fn begin(exported: &[(String, String)]) {
+    export(exported);
+    autostart(exported);
 }
 
 fn autostart(exported: &[(String, String)]) {

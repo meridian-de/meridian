@@ -113,12 +113,16 @@ fn main() -> ExitCode {
             println!("meridian {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
+        Some("--spawner") => {
+            log();
+            return meridian::spawner::serve();
+        }
         _ => {}
     }
     compositor()
 }
 
-fn compositor() -> ExitCode {
+fn log() {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -126,6 +130,10 @@ fn compositor() -> ExitCode {
         .with_writer(std::io::stderr)
         .with_ansi(std::io::stderr().is_terminal())
         .init();
+}
+
+fn compositor() -> ExitCode {
+    log();
     let cli = Cli::parse();
     // Inside another compositor, the outputs are its windows; otherwise the
     // seat's displays.
@@ -153,6 +161,8 @@ fn compositor() -> ExitCode {
         desktop_session: cli.session,
         cgroups: cli.session.then(meridian_dmem::Places::system),
         realtime: backend == BackendKind::Tty,
+        // Itself, as it is running, should the file be replaced meanwhile.
+        spawner: (backend == BackendKind::Tty).then(|| "/proc/self/exe".into()),
         x11: !cli.greeter,
         // A headless run, as tests make, keeps nothing of the user's, and
         // the login screen has no user to keep anything for.

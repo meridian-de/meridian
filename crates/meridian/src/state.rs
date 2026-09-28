@@ -2,7 +2,6 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
     os::unix::net::UnixStream,
-    process::Command,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -105,6 +104,7 @@ use crate::{
     session::{self, DesktopSession, ShellActions},
     settings::{Desktop, Input, Watcher, WindowButton},
     snap_layouts::SnapLayouts,
+    spawner::{self, Program, Spawner, Started},
     switcher::Switcher,
     tablet::Pen,
     theme_fade::ThemeFade,
@@ -173,6 +173,8 @@ pub struct State {
     /// CPU time and graphics memory prioritized for the focused app, where
     /// the system lets them be.
     pub priority: Option<Priority>,
+    /// Starts what Meridian runs, once the loop runs at realtime priority.
+    pub spawner: Option<Spawner>,
     /// Where pictures are handed back once loaded.
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
 
@@ -580,12 +582,20 @@ impl State {
             touches: HashMap::new(),
             touchscreens: 0,
             pen: Pen::default(),
+            spawner: None,
             priority: config.cgroups.clone().map(|places| {
                 let bus = session::bus_address(&config.environment, gio::BusType::Session);
                 Priority::start(places, bus)
             }),
             pictures,
         };
+        // Before the time limit realtime priority comes with, which what the
+        // spawner starts is to be without.
+        state.spawner = config.spawner.as_deref().and_then(|program| {
+            Spawner::start(program)
+                .inspect_err(|error| tracing::warn!("no spawner: {error}"))
+                .ok()
+        });
         if config.realtime {
             let bus = session::bus_address(&config.environment, gio::BusType::System);
             realtime::start(&state.loop_handle, bus);
@@ -754,15 +764,13 @@ impl State {
 
     /// Runs a shell command in the session, reaped once it ends.
     pub fn spawn(&self, command: &str) {
-        if let Some(mut child) = self.run_command(command) {
-            std::thread::spawn(move || child.wait());
-        }
+        self.run_command(command);
     }
 
     /// Runs a shell command in the session, and quits once it ends, or at
     /// once when it cannot run.
     pub fn spawn_to_end(&self, command: &str) {
-        let Some(mut child) = self.run_command(command) else {
+        let Some(started) = self.run_command(command) else {
             self.signal.stop();
             return;
         };
@@ -776,18 +784,19 @@ impl State {
             return;
         }
         std::thread::spawn(move || {
-            let _ = child.wait();
+            started.wait();
             let _ = ended.send(());
         });
     }
 
-    fn run_command(&self, command: &str) -> Option<std::process::Child> {
-        let environment = self.environment.iter().map(|(name, value)| (name, value));
-        Command::new("/bin/sh")
-            .arg("-c")
-            .arg(command)
-            .envs(environment)
-            .spawn()
+    fn run_command(&self, command: &str) -> Option<Started> {
+        let program = Program {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), command.into()],
+            environment: self.environment.clone(),
+            fds: Vec::new(),
+        };
+        spawner::run(self.spawner.as_ref(), program)
             .inspect_err(|error| tracing::warn!("could not run {command}: {error}"))
             .ok()
     }
