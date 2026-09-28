@@ -1,5 +1,5 @@
 //! Touchpad gestures over a window reach its app, as pinching to zoom and
-//! swiping back do.
+//! swiping back with four fingers do; three belong to the desktop.
 
 mod support;
 
@@ -36,7 +36,31 @@ fn gestures_since(client: &Running, mark: usize, last: &Gesturing) -> Vec<Gestur
 }
 
 #[test]
-fn a_swipe_over_a_window_reaches_its_app() {
+fn a_four_finger_swipe_over_a_window_reaches_its_app() {
+    let session = Session::start();
+    let client = over_a_window(&session);
+    let mark = client.heard().mark();
+    session.request(Request::Pointer(PointerAction::Swipe {
+        fingers: 4,
+        dx: 40.0,
+        dy: -10.0,
+    }));
+    let end = Gesturing::SwipeEnd { cancelled: false };
+    assert_eq!(
+        gestures_since(&client, mark, &end),
+        [
+            Gesturing::SwipeBegin { fingers: 4 },
+            Gesturing::SwipeUpdate {
+                dx: 40.0,
+                dy: -10.0
+            },
+            end,
+        ]
+    );
+}
+
+#[test]
+fn a_three_finger_swipe_over_a_window_stays_with_the_desktop() {
     let session = Session::start();
     let client = over_a_window(&session);
     let mark = client.heard().mark();
@@ -45,15 +69,17 @@ fn a_swipe_over_a_window_reaches_its_app() {
         dx: 40.0,
         dy: -10.0,
     }));
+    session.request(Request::Pointer(PointerAction::Swipe {
+        fingers: 4,
+        dx: 5.0,
+        dy: 5.0,
+    }));
     let end = Gesturing::SwipeEnd { cancelled: false };
     assert_eq!(
         gestures_since(&client, mark, &end),
         [
-            Gesturing::SwipeBegin { fingers: 3 },
-            Gesturing::SwipeUpdate {
-                dx: 40.0,
-                dy: -10.0
-            },
+            Gesturing::SwipeBegin { fingers: 4 },
+            Gesturing::SwipeUpdate { dx: 5.0, dy: 5.0 },
             end,
         ]
     );

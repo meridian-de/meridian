@@ -1552,3 +1552,134 @@ fn a_swipe_cancelled_gets_no_flick() {
     overview.session.settle();
     assert_eq!(workspaces(&overview.session), (3, 1));
 }
+
+fn swipe(overview: &Overview, action: PointerAction) {
+    overview.session.request(Request::Pointer(action));
+}
+
+fn swiping(overview: &Overview, dx: f64, dy: f64) {
+    let total = dx + dy;
+    let first = total.signum() * 20.0;
+    let by = |along: f64| {
+        if dy == 0.0 {
+            PointerAction::SwipeBy { dx: along, dy: 0.0 }
+        } else {
+            PointerAction::SwipeBy { dx: 0.0, dy: along }
+        }
+    };
+    swipe(overview, PointerAction::SwipeBegin { fingers: 3 });
+    swipe(overview, by(first));
+    swipe(overview, by(total - first));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+}
+
+fn let_go(overview: &Overview) {
+    swipe(overview, PointerAction::SwipeEnd { cancelled: false });
+}
+
+#[test]
+fn three_fingers_up_take_the_overview_open_by_degrees() {
+    let overview = Overview::start(false);
+    swiping(&overview, 0.0, -150.0);
+    assert!(overview.active(), "not opened");
+    // Half way: the card, larger than it will be, holds the wallpaper
+    // where it will not.
+    let shot = overview.session.screenshot();
+    assert!(close_to(shot.pixel(90, 200), support::BACKGROUND));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(overview.session.screenshot(), shot, "it goes on by itself");
+    swipe(&overview, PointerAction::SwipeBy { dx: 0.0, dy: -90.0 });
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let_go(&overview);
+    overview.session.settle();
+    assert!(overview.active());
+    assert!(close_to(
+        overview.session.screenshot().pixel(90, 200),
+        BACKDROP
+    ));
+}
+
+#[test]
+fn three_fingers_up_let_go_short_of_half_way_leave_it_shut() {
+    let overview = Overview::start(false);
+    swiping(&overview, 0.0, -60.0);
+    assert!(overview.active());
+    let_go(&overview);
+    wait_until(|| !overview.active(), "it shut");
+}
+
+#[test]
+fn three_fingers_down_take_the_overview_shut_by_degrees() {
+    let overview = Overview::start(false);
+    overview.open();
+    swiping(&overview, 0.0, 150.0);
+    assert!(overview.active(), "not shut");
+    let shot = overview.session.screenshot();
+    assert!(close_to(shot.pixel(90, 200), support::BACKGROUND));
+    swipe(&overview, PointerAction::SwipeBy { dx: 0.0, dy: 90.0 });
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let_go(&overview);
+    wait_until(|| !overview.active(), "it shut");
+}
+
+#[test]
+fn three_fingers_down_let_go_short_of_half_way_leave_it_open() {
+    let overview = Overview::start(false);
+    overview.open();
+    swiping(&overview, 0.0, 60.0);
+    let_go(&overview);
+    overview.session.settle();
+    assert!(overview.active());
+    assert!(close_to(
+        overview.session.screenshot().pixel(90, 200),
+        BACKDROP
+    ));
+}
+
+#[test]
+fn three_fingers_the_wrong_way_do_nothing() {
+    let overview = Overview::start(false);
+    swiping(&overview, 0.0, 120.0);
+    let_go(&overview);
+    overview.session.settle();
+    assert!(!overview.active(), "down opened it");
+    overview.open();
+    swiping(&overview, 0.0, -120.0);
+    let_go(&overview);
+    overview.session.settle();
+    assert!(overview.active(), "up shut it");
+}
+
+#[test]
+fn three_fingers_across_take_the_workspaces_with_them_and_settle_on_one() {
+    let overview = along_the_row();
+    overview.key("Escape");
+    wait_until(|| !overview.active(), "the overview shut");
+    overview.session.settle();
+    let pixel = |x, y| overview.session.screenshot().pixel(x, y);
+    // Blue, on the second workspace, comes in from the right.
+    swiping(&overview, -528.0, 0.0);
+    assert_eq!(workspaces(&overview.session), (3, 1), "nothing settled yet");
+    assert!(
+        close_to(pixel(720, 350), rgb(WINDOWS[2].1)),
+        "blue not coming"
+    );
+    assert!(
+        !close_to(pixel(100, 350), support::BACKGROUND),
+        "red not going"
+    );
+    let_go(&overview);
+    wait_until(
+        || workspaces(&overview.session) == (3, 2),
+        "the second workspace shown",
+    );
+    overview.session.settle();
+    assert!(close_to(pixel(480, 350), rgb(WINDOWS[2].1)));
+    assert!(!overview.active());
+
+    swiping(&overview, 200.0, 0.0);
+    let_go(&overview);
+    overview.session.settle();
+    assert_eq!(workspaces(&overview.session), (3, 2), "short of half way");
+    assert!(close_to(pixel(480, 350), rgb(WINDOWS[2].1)));
+}

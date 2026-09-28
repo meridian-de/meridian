@@ -140,6 +140,7 @@ pub struct State {
     /// Scrolled with Super held towards the next workspace, or back, in
     /// workspaces, short of one.
     pub workspace_scroll: f64,
+    pub(crate) swipe: Option<crate::gestures::Swipe>,
     /// Set, as a drag is let go, to whether that was where no window is.
     pub drag_over_nothing: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Toplevel drags clients made, and the one whose drag is on.
@@ -574,6 +575,7 @@ impl State {
             last_titlebar_click: None,
             hot_corner: HotCorner::default(),
             workspace_scroll: 0.0,
+            swipe: None,
             drag_over_nothing: None,
             toplevel_drags: Vec::new(),
             carried: None,

@@ -2,10 +2,7 @@
 //! by side a gap apart, the one at the row's offset where the shown card is
 //! and its neighbors peeking in at the sides.
 
-use std::{
-    collections::VecDeque,
-    time::{Duration, Instant},
-};
+use std::time::Instant;
 
 use smithay::{
     output::Output,
@@ -29,77 +26,6 @@ pub(super) struct View {
     pub offset: Ramp,
     /// Where fingers hold the row instead, while they do.
     pub held: Option<f64>,
-}
-
-/// How far the offset is taken past the ends of the row at most, in
-/// workspaces, however far the fingers go.
-const RUBBER: f64 = 0.3;
-const COAST: Duration = Duration::from_millis(150);
-const LATELY: Duration = Duration::from_millis(100);
-
-#[derive(Debug)]
-pub(super) struct Hold {
-    pub output: Output,
-    /// Where the row would be, in workspaces, with nothing to stop it at
-    /// the ends.
-    pub raw: f64,
-    /// The workspace shown when they took hold.
-    pub start: usize,
-    samples: VecDeque<(Instant, f64)>,
-}
-
-impl Hold {
-    pub fn new(output: Output, raw: f64, start: usize) -> Self {
-        Self {
-            output,
-            raw,
-            start,
-            samples: VecDeque::new(),
-        }
-    }
-
-    pub fn moved(&mut self, by: f64, now: Instant) {
-        self.raw += by;
-        self.samples.push_back((now, self.raw));
-        while self
-            .samples
-            .front()
-            .is_some_and(|&(at, _)| now.duration_since(at) > LATELY)
-        {
-            self.samples.pop_front();
-        }
-    }
-
-    /// How fast the row was going as they let go, in workspaces a second.
-    pub fn speed(&self, now: Instant) -> f64 {
-        let (Some(&(first, from)), Some(&(last, to))) = (self.samples.front(), self.samples.back())
-        else {
-            return 0.0;
-        };
-        let span = last.duration_since(first).as_secs_f64();
-        if span < 0.005 || now.duration_since(last) > LATELY {
-            return 0.0;
-        }
-        (to - from) / span
-    }
-}
-
-pub(super) fn rubber(raw: f64, last: usize) -> f64 {
-    let last = last as f64;
-    let give = |past: f64| RUBBER * (1.0 - 1.0 / (past / RUBBER + 1.0));
-    if raw < 0.0 {
-        -give(-raw)
-    } else if raw > last {
-        last + give(raw - last)
-    } else {
-        raw
-    }
-}
-
-pub(super) fn snap(raw: f64, speed: f64, start: usize, last: usize) -> usize {
-    let coasted = raw + speed * COAST.as_secs_f64();
-    let nearest = coasted.round().max(0.0) as usize;
-    nearest.clamp(start.saturating_sub(1), start + 1).min(last)
 }
 
 /// A card as it is drawn.
@@ -266,43 +192,5 @@ impl View {
                 })
             })
             .collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_row_let_go_settles_on_the_nearest_workspace() {
-        assert_eq!(snap(0.3, 0.0, 0, 4), 0);
-        assert_eq!(snap(0.6, 0.0, 0, 4), 1);
-        assert_eq!(snap(2.4, 0.0, 2, 4), 2);
-        assert_eq!(snap(1.7, 0.0, 2, 4), 2);
-    }
-
-    #[test]
-    fn a_flick_takes_the_row_further_than_it_got() {
-        assert_eq!(snap(0.2, 3.0, 0, 4), 1);
-        assert_eq!(snap(0.8, -3.0, 0, 4), 0);
-        assert_eq!(snap(0.2, 1.0, 0, 4), 0);
-    }
-
-    #[test]
-    fn a_row_goes_no_more_than_one_workspace_a_time_and_stays_in_the_row() {
-        assert_eq!(snap(0.9, 30.0, 0, 5), 1);
-        assert_eq!(snap(-0.4, 0.0, 0, 5), 0);
-        assert_eq!(snap(4.9, 0.0, 4, 4), 4);
-        assert_eq!(snap(0.9, 30.0, 0, 0), 0);
-    }
-
-    #[test]
-    fn past_the_ends_the_row_gives_less_and_less() {
-        assert!((rubber(1.5, 3) - 1.5).abs() < 1e-9);
-        let (near, far) = (rubber(-0.1, 3), rubber(-5.0, 3));
-        assert!(near < 0.0 && near > -0.1, "{near}");
-        assert!(far < near && far > -RUBBER, "{far}");
-        assert!(rubber(3.0 + 5.0, 3) < 3.0 + RUBBER);
-        assert!(rubber(3.2, 3) > 3.0);
     }
 }

@@ -26,10 +26,10 @@ use smithay::{
 
 use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, placed_pose, strip};
 pub use self::row::CardShown;
-use self::row::{Hold, View, rubber, snap};
+use self::row::View;
 pub(crate) use self::title::draw_title;
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
-use crate::gestures::Gesture;
+use crate::gestures::{Hold, rubber, snap};
 use crate::{
     animation::{Kind, Motion, Pose, Ramp},
     layers::usable_area,
@@ -82,7 +82,7 @@ pub struct Overview {
     pub strip: Vec<WorkspaceThumbnail>,
     flights: Vec<Flight>,
     hold: Option<Hold>,
-    swiping: bool,
+    held: Option<f64>,
     waiting: Option<(WorkspaceId, Instant)>,
     riding: Option<Riding>,
     reduced: bool,
@@ -195,7 +195,7 @@ impl Overview {
     /// How far the overview is open at `now`, from 0 as the desktop is to 1
     /// with the windows spread.
     pub fn progress(&self, now: Instant) -> f64 {
-        self.shown.value(now)
+        self.held.unwrap_or_else(|| self.shown.value(now))
     }
 
     /// The cards of `output`'s row as they are drawn at `now`: the one in the
@@ -316,6 +316,7 @@ impl Overview {
 
     pub fn animating(&self, now: Instant) -> bool {
         !self.shown.done(now)
+            || self.held.is_some()
             || self.waiting.is_some()
             || self.views.iter().any(|view| view.moving(now))
             || self.places.iter().any(|place| !place.motion.done(now))
@@ -430,6 +431,14 @@ impl State {
     }
 
     pub fn open_overview(&mut self) {
+        self.start_overview(false);
+    }
+
+    pub(crate) fn open_overview_held(&mut self) {
+        self.start_overview(true);
+    }
+
+    fn start_overview(&mut self, held: bool) {
         if self.locked()
             || self
                 .shell
@@ -440,18 +449,21 @@ impl State {
             return;
         }
         let now = Instant::now();
-        let shown = self
-            .shell
-            .overview
-            .take()
-            .map_or_else(Ramp::default, |overview| overview.shown);
+        let before = self.shell.overview.take();
+        let at = before
+            .as_ref()
+            .map_or(0.0, |overview| overview.progress(now));
         let speed = self.overview_speed();
         self.shell.overview = Some(Overview {
             active: true,
             places: Vec::new(),
             selected: None,
             pressed: None,
-            shown: shown.toward(1.0, now, speed),
+            shown: if held {
+                Ramp::at(at)
+            } else {
+                Ramp::at(at).toward(1.0, now, speed)
+            },
             title: None,
             dim: Id::new(),
             highlight: Id::new(),
@@ -462,7 +474,7 @@ impl State {
             strip: Vec::new(),
             flights: Vec::new(),
             hold: None,
-            swiping: false,
+            held: held.then_some(at),
             waiting: None,
             riding: None,
             reduced: self.shell.desktop.animations.reduced,
@@ -488,6 +500,9 @@ impl State {
         else {
             return;
         };
+        if let Some(held) = overview.held.take() {
+            overview.shown = Ramp::at(held);
+        }
         overview.active = false;
         overview.selected = None;
         overview.pressed = None;
@@ -522,6 +537,40 @@ impl State {
         let selected = overview.selected.take().filter(|&selected| selected != id);
         self.lay_out_overview();
         self.select(selected);
+    }
+
+    pub(crate) fn overview_hold(&mut self, progress: f64) {
+        if let Some(overview) = self
+            .shell
+            .overview
+            .as_mut()
+            .filter(|overview| overview.active)
+        {
+            overview.held = Some(progress.clamp(0.0, 1.0));
+        }
+    }
+
+    pub(crate) fn overview_let_go(&mut self, open: bool) {
+        let now = Instant::now();
+        let speed = self.overview_speed();
+        let Some(overview) = self
+            .shell
+            .overview
+            .as_mut()
+            .filter(|overview| overview.active)
+        else {
+            return;
+        };
+        let at = overview
+            .held
+            .take()
+            .unwrap_or_else(|| overview.shown.value(now));
+        overview.shown = Ramp::at(at);
+        if open {
+            overview.shown = overview.shown.toward(1.0, now, speed);
+        } else {
+            self.close_overview(None);
+        }
     }
 
     pub(crate) fn overview_scroll(&mut self, frame: &AxisFrame) {
@@ -599,27 +648,6 @@ impl State {
         {
             self.overview_workspace(workspace);
         }
-    }
-
-    pub(crate) fn overview_gesture(&mut self, gesture: Gesture) -> bool {
-        let Some(overview) = self
-            .shell
-            .overview
-            .as_mut()
-            .filter(|overview| overview.active)
-        else {
-            return false;
-        };
-        match gesture {
-            Gesture::SwipeBegin { fingers: 3 } => overview.swiping = true,
-            Gesture::SwipeUpdate { delta } if overview.swiping => self.overview_row_move(-delta.x),
-            Gesture::SwipeEnd { cancelled } if overview.swiping => {
-                overview.swiping = false;
-                self.overview_row_release(cancelled);
-            }
-            _ => return false,
-        }
-        true
     }
 
     pub(crate) fn overview_sync(&mut self) {
@@ -1276,9 +1304,7 @@ impl Shell {
     /// far as the overview is shown when it hides it.
     pub fn layer_shown(&self, namespace: &str, now: Instant) -> f32 {
         match &self.overview {
-            Some(overview) if self.overview_hides(namespace) => {
-                1.0 - overview.shown.value(now) as f32
-            }
+            Some(overview) if self.overview_hides(namespace) => 1.0 - overview.progress(now) as f32,
             _ => 1.0,
         }
     }

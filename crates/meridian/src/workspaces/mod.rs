@@ -10,7 +10,7 @@ use std::time::Instant;
 use smithay::{backend::input::InputTime, output::Output};
 
 use crate::{
-    animation::Slide,
+    animation::{Ramp, Slide},
     outputs::carried,
     settings::{WorkspaceCount, WorkspaceTarget},
     shell::output_area,
@@ -32,6 +32,14 @@ pub struct Row {
     order: Vec<WorkspaceId>,
     active: WorkspaceId,
     leaving: Option<(WorkspaceId, Slide)>,
+    drag: Option<Drag>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Drag {
+    position: f64,
+    settle: Option<Ramp>,
+    reduced: bool,
 }
 
 impl Row {
@@ -56,6 +64,10 @@ impl Row {
     }
 
     fn offset(&self, id: WorkspaceId, now: Instant, width: f64) -> Option<f64> {
+        if let Some((position, reduced)) = self.dragged(now) {
+            let away = self.index_of(id)? as f64 - position;
+            return (away.abs() < 1.0).then_some(if reduced { 0.0 } else { away * width });
+        }
         let slide = self
             .leaving
             .map(|(leaving, slide)| (leaving, slide.offsets(now, width)));
@@ -68,11 +80,53 @@ impl Row {
     }
 
     fn opacity(&self, id: WorkspaceId, now: Instant) -> f32 {
+        if let Some((position, true)) = self.dragged(now) {
+            let away = self
+                .index_of(id)
+                .map_or(1.0, |index| index as f64 - position);
+            return (1.0 - away.abs()).clamp(0.0, 1.0) as f32;
+        }
         match self.leaving {
             Some((leaving, slide)) if id == leaving => slide.opacities(now).0,
             Some((_, slide)) if id == self.active => slide.opacities(now).1,
             _ => 1.0,
         }
+    }
+
+    fn dragged(&self, now: Instant) -> Option<(f64, bool)> {
+        let drag = self.drag?;
+        Some((
+            drag.settle.map_or(drag.position, |ramp| ramp.value(now)),
+            drag.reduced,
+        ))
+    }
+
+    /// Fingers take the row to `position`, a place in it.
+    pub fn hold(&mut self, position: f64, reduced: bool) {
+        self.drag = Some(Drag {
+            position,
+            settle: None,
+            reduced,
+        });
+    }
+
+    /// Where the row is while fingers hold it or it settles.
+    pub fn position(&self, now: Instant) -> Option<f64> {
+        self.dragged(now).map(|(position, _)| position)
+    }
+
+    /// Fingers let go of the row: the workspace at `index` becomes the one
+    /// shown, the row settling on it over `speed` times the usual time.
+    pub fn let_go(&mut self, index: usize, now: Instant, speed: f64) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        let from = drag.settle.map_or(drag.position, |ramp| ramp.value(now));
+        self.activate(index, None);
+        self.drag = Some(Drag {
+            settle: Some(Ramp::at(from).toward(index as f64, now, speed)),
+            ..drag
+        });
     }
 
     fn activate(&mut self, index: usize, slide: Option<Slide>) {
@@ -81,6 +135,7 @@ impl Row {
         };
         let left = std::mem::replace(&mut self.active, id);
         self.leaving = slide.map(|slide| (left, slide));
+        self.drag = None;
     }
 
     fn add(&mut self, next: &mut u64) {
@@ -157,6 +212,7 @@ impl Default for Workspaces {
                 order: vec![first],
                 active: first,
                 leaving: None,
+                drag: None,
             }],
             next: 1,
         }
@@ -171,6 +227,10 @@ impl Workspaces {
     /// The row of the display named `output`.
     pub fn row(&self, output: &str) -> Option<&Row> {
         self.rows.iter().find(|row| row.output == output)
+    }
+
+    pub fn row_mut(&mut self, output: &str) -> Option<&mut Row> {
+        self.rows.iter_mut().find(|row| row.output == output)
     }
 
     /// The row a workspace is in.
@@ -231,7 +291,9 @@ impl Workspaces {
     }
 
     pub fn sliding(&self) -> bool {
-        self.rows.iter().any(|row| row.leaving.is_some())
+        self.rows
+            .iter()
+            .any(|row| row.leaving.is_some() || row.drag.is_some())
     }
 
     /// Lets go of the slides that have played; whether one did.
@@ -239,6 +301,10 @@ impl Workspaces {
         let mut finished = false;
         for row in &mut self.rows {
             finished |= row.leaving.take_if(|(_, slide)| slide.done(now)).is_some();
+            finished |= row
+                .drag
+                .take_if(|drag| drag.settle.is_some_and(|ramp| ramp.done(now)))
+                .is_some();
         }
         finished
     }
@@ -294,6 +360,7 @@ impl Workspaces {
             order: vec![id],
             active: id,
             leaving: None,
+            drag: None,
         });
     }
 
@@ -569,6 +636,53 @@ mod tests {
     fn activate(workspaces: &mut Workspaces, index: usize, slide: Option<Slide>) {
         let id = row(workspaces).order[index];
         workspaces.activate(id, slide);
+    }
+
+    fn three(workspaces: &mut Workspaces) -> (WorkspaceId, WorkspaceId, WorkspaceId) {
+        workspaces.grow_to("", 3);
+        let ids = &workspaces.rows[0].order;
+        (ids[0], ids[1], ids[2])
+    }
+
+    #[test]
+    fn a_row_held_by_fingers_shows_the_two_workspaces_it_is_between() {
+        let mut workspaces = Workspaces::default();
+        let (first, second, third) = three(&mut workspaces);
+        let now = Instant::now();
+        workspaces.rows[0].hold(0.25, false);
+        let row = row(&workspaces);
+        assert_eq!(row.offset(first, now, 1000.0), Some(-250.0));
+        assert_eq!(row.offset(second, now, 1000.0), Some(750.0));
+        assert_eq!(row.offset(third, now, 1000.0), None);
+        assert!((row.opacity(first, now) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_row_held_under_reduced_motion_fades_over_where_it_is() {
+        let mut workspaces = Workspaces::default();
+        let (first, second, third) = three(&mut workspaces);
+        let now = Instant::now();
+        workspaces.rows[0].hold(0.25, true);
+        let row = row(&workspaces);
+        assert_eq!(row.offset(first, now, 1000.0), Some(0.0));
+        assert_eq!(row.offset(second, now, 1000.0), Some(0.0));
+        assert!((row.opacity(first, now) - 0.75).abs() < 1e-6);
+        assert!((row.opacity(second, now) - 0.25).abs() < 1e-6);
+        assert!(row.opacity(third, now).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_row_let_go_makes_the_workspace_it_settles_on_the_one_shown() {
+        let mut workspaces = Workspaces::default();
+        let (_, second, _) = three(&mut workspaces);
+        let now = Instant::now();
+        workspaces.rows[0].hold(0.6, false);
+        workspaces.rows[0].let_go(1, now, f64::INFINITY);
+        assert_eq!(workspaces.rows[0].active, second);
+        assert_eq!(workspaces.rows[0].position(now), Some(1.0));
+        assert!(workspaces.sliding());
+        assert!(workspaces.finish_slides(now));
+        assert!(!workspaces.sliding());
     }
 
     #[test]
