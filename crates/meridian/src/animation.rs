@@ -148,8 +148,27 @@ pub struct Motion {
     pub kind: Kind,
     from: Pose,
     to: Option<Pose>,
+    shifting: Option<Shifting>,
     start: Instant,
     length: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shifting {
+    was: Pose,
+    start: Instant,
+    length: Duration,
+}
+
+impl Shifting {
+    fn amount(&self, now: Instant) -> f64 {
+        if self.length.is_zero() {
+            return 1.0;
+        }
+        ease_both(
+            (now.duration_since(self.start).as_secs_f64() / self.length.as_secs_f64()).min(1.0),
+        )
+    }
 }
 
 impl Motion {
@@ -159,17 +178,41 @@ impl Motion {
             kind,
             from,
             to,
+            shifting: None,
             start,
             length: kind.length().div_f64(speed.max(0.01)),
         }
+    }
+
+    fn end(&self, now: Instant, here: Pose) -> Pose {
+        let to = self.to.unwrap_or(here);
+        self.shifting.map_or(to, |shifting| {
+            let amount = shifting.amount(now);
+            shifting.was.toward(to, amount, amount)
+        })
+    }
+
+    /// How far the end has come to where it was last told to be, from 0 to
+    /// 1; 1 when it was not moved.
+    pub fn settled(&self, now: Instant) -> f64 {
+        self.shifting.map_or(1.0, |shifting| shifting.amount(now))
     }
 
     pub fn done(&self, now: Instant) -> bool {
         now.duration_since(self.start) >= self.length
     }
 
-    /// Ends somewhere else from now on, as far along as it was.
-    pub fn retarget(&mut self, to: Pose) {
+    /// Ends somewhere else, the end moving over to it by the time the
+    /// motion is over, so that the window does not jump as far along as it
+    /// is.
+    pub fn retarget(&mut self, to: Pose, now: Instant) {
+        if self.to.is_some() {
+            self.shifting = Some(Shifting {
+                was: self.end(now, to),
+                start: now,
+                length: self.length.mul_f64(1.0 - self.progress(now)),
+            });
+        }
         self.to = Some(to);
     }
 
@@ -180,6 +223,9 @@ impl Motion {
         if let Some(to) = &mut self.to {
             to.frame.loc += by;
         }
+        if let Some(shifting) = &mut self.shifting {
+            shifting.was.frame.loc += by;
+        }
     }
 
     /// Goes back the way it came from as far as it got, when it bends: a
@@ -187,7 +233,7 @@ impl Motion {
     /// `here` is the window at rest. True when it turned.
     pub fn turn_back(&mut self, here: Pose, now: Instant) -> bool {
         let (kind, from, to) = match (self.kind, self.to) {
-            (Kind::Bend, Some(icon)) => (Kind::Unbend, icon, None),
+            (Kind::Bend, Some(_)) => (Kind::Unbend, self.end(now, here), None),
             (Kind::Unbend, _) => (Kind::Bend, here, Some(self.from)),
             _ => return false,
         };
@@ -196,6 +242,8 @@ impl Motion {
             kind,
             from,
             to,
+            // The icon it comes out of goes on moving where it was.
+            shifting: self.shifting.filter(|_| kind == Kind::Unbend),
             start: now.checked_sub(left).unwrap_or(now),
             length: self.length,
         };
@@ -226,7 +274,7 @@ impl Motion {
 
     /// How the window shows at `now`, given where it is.
     pub fn pose(&self, now: Instant, here: Pose) -> Pose {
-        let to = self.to.unwrap_or(here);
+        let to = self.end(now, here);
         let progress = self.progress(now);
         let (along, faded) = match self.kind {
             Kind::Open | Kind::Close | Kind::Spread => (ease_out(progress), ease_out(progress)),
@@ -445,6 +493,29 @@ mod tests {
         assert!((motion.bent(turned).expect("bending again") - bent).abs() < 1e-3);
         let mut minimizing = Motion::new(Kind::Minimize, here, Some(icon), start, 1.0);
         assert!(!minimizing.turn_back(here, turned));
+    }
+
+    #[test]
+    fn a_window_going_into_its_icon_does_not_jump_as_the_icon_moves() {
+        let start = Instant::now();
+        let here = pose(0, 0, 400, 300);
+        let icon = here.iconified(Rectangle::new((500, 760).into(), (40, 40).into()));
+        let moved = here.iconified(Rectangle::new((620, 760).into(), (40, 40).into()));
+        for kind in [Kind::Minimize, Kind::Bend] {
+            let mut motion = Motion::new(kind, here, Some(icon), start, 1.0);
+            let now = start + Duration::from_millis(200);
+            let before = motion.pose(now, here);
+            motion.retarget(moved, now);
+            assert_eq!(motion.pose(now, here), before);
+            assert!((motion.settled(now) - 0.0).abs() < 1e-9);
+            let end = start + Duration::from_millis(450);
+            assert!(motion.done(end));
+            assert_eq!(
+                motion.pose(end, here),
+                motion.pose(end + Duration::from_secs(1), here)
+            );
+            assert_eq!(motion.pose(end, here).frame, moved.frame);
+        }
     }
 
     #[test]

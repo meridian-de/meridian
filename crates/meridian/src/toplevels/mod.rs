@@ -5,7 +5,7 @@
 mod dock;
 mod management;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Instant};
 
 use smithay::{
     reexports::wayland_server::DisplayHandle,
@@ -146,9 +146,11 @@ impl State {
                     && let (Some(motion), Some(to)) = (&mut window.motion, to)
                     && matches!(motion.kind, Kind::Minimize | Kind::Bend)
                 {
-                    motion.retarget(to);
+                    let now = Instant::now();
+                    let settled = motion.settled(now);
+                    motion.retarget(to, now);
                     if let Some(lamp) = &mut window.lamp {
-                        lamp.retarget(to.frame);
+                        lamp.retarget(to.frame, settled);
                     }
                 }
             }

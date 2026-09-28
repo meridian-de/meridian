@@ -15,6 +15,7 @@ use smithay::{
 };
 
 use super::{Place, snapshot::Snapshot};
+use crate::animation::mix;
 
 const SAMPLED: &str = include_str!("shaders/sampled.glsl");
 const COVERAGE: &str = include_str!("shaders/coverage.glsl");
@@ -55,6 +56,7 @@ pub struct Lamp {
     id: Id,
     snapshot: Snapshot,
     icon: Rectangle<f64, Logical>,
+    was: Rectangle<f64, Logical>,
     radius: f64,
 }
 
@@ -64,13 +66,32 @@ impl Lamp {
             id: Id::new(),
             snapshot,
             icon,
+            was: icon,
             radius,
         }
     }
 
-    /// Goes into the icon somewhere else from now on.
-    pub fn retarget(&mut self, icon: Rectangle<f64, Logical>) {
+    /// Goes into the icon somewhere else, moving over to it as `settled`,
+    /// how far it has come to the one it was told of last, goes from 0 to 1.
+    pub fn retarget(&mut self, icon: Rectangle<f64, Logical>, settled: f64) {
+        self.was = self.icon_at(settled);
         self.icon = icon;
+    }
+
+    fn icon_at(&self, settled: f64) -> Rectangle<f64, Logical> {
+        let (was, icon) = (self.was, self.icon);
+        Rectangle::new(
+            (
+                mix(was.loc.x, icon.loc.x, settled),
+                mix(was.loc.y, icon.loc.y, settled),
+            )
+                .into(),
+            (
+                mix(was.size.w, icon.size.w, settled),
+                mix(was.size.h, icon.size.h, settled),
+            )
+                .into(),
+        )
     }
 
     /// Whether a window with this frame bends into the icon: only down,
@@ -79,9 +100,16 @@ impl Lamp {
         icon.loc.y + icon.size.h / 2 > frame.loc.y + frame.size.h / 2
     }
 
-    pub(super) fn element(&self, shader: &LampShader, place: Place, along: f64) -> LampElement {
+    pub(super) fn element(
+        &self,
+        shader: &LampShader,
+        place: Place,
+        along: f64,
+        settled: f64,
+    ) -> LampElement {
         let frame = self.snapshot.pose().frame;
-        let bounds = place.physical_rect(frame.merge(self.icon)).to_i32_up();
+        let icon = self.icon_at(settled);
+        let bounds = place.physical_rect(frame.merge(icon)).to_i32_up();
         let area = self.snapshot.area().to_f64();
         LampElement {
             id: self.id.clone(),
@@ -89,7 +117,7 @@ impl Lamp {
             snapshot_texture: self.snapshot.texture().clone(),
             bounds,
             frame: place.physical_rect(frame),
-            icon: place.physical_rect(self.icon),
+            icon: place.physical_rect(icon),
             source: Rectangle::new(
                 (-area.loc.x / area.size.w, -area.loc.y / area.size.h).into(),
                 (frame.size.w / area.size.w, frame.size.h / area.size.h).into(),
