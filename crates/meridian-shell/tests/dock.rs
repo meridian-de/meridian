@@ -817,6 +817,39 @@ fn icons_grow_under_the_pointer_over_the_windows_not_into_their_room() {
 }
 
 #[test]
+fn an_icon_grown_under_the_pointer_bounces_inside_the_dock() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/gnome/desktop/interface",
+        "enable-animations",
+        "true",
+    ));
+    let compositor = dock.session.compositor();
+    dock.gsettings("org.meridian.dock", "magnification-scale", "2.0");
+    dock.gsettings("org.meridian.dock", "magnification", "true");
+    let (_alpha, window) = dock.open(ALPHA);
+    compositor.move_window(window.id, 0, 0);
+    let (x, y) = centre(dock.resting_icon(window.id));
+    compositor.move_pointer(x, y);
+    let grown = dock.resting_icon(window.id);
+    let top = compositor
+        .layers()
+        .into_iter()
+        .find(|layer| layer.namespace == "dock")
+        .expect("the dock's layer")
+        .y;
+
+    // Started again from the dock, the app's icon bounces as it grew.
+    compositor.middle_click(x, y);
+    let mut highest = grown.y;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(700) {
+        highest = highest.min(dock.icon_of(window.id).y);
+    }
+    assert!(highest < grown.y - 4, "the icon did not bounce");
+    assert!(highest >= top, "the icon went up to {highest}, past {top}");
+}
+
+#[test]
 fn icons_are_as_large_at_rest_whether_or_not_they_grow() {
     let dock = Dock::start();
     let (_alpha, window) = dock.open(ALPHA);

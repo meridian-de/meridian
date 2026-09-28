@@ -565,8 +565,8 @@ impl Dock {
         layout.trailing_gap = gap_width * self.gap_before(self.plate.upcast_ref());
         layout.rest_width += layout.trailing_gap;
         layout.rest_height = (f64::from(tallest) * rest).ceil() as i32;
-        // Room for a bouncing icon too, when icons do not grow.
-        layout.headroom = (tallest - layout.rest_height).max(self.bounce_height());
+        // Room for an icon grown under the pointer to bounce too.
+        layout.headroom = tallest - layout.rest_height + self.bounce_height();
         // With nothing pinned or open, or the one icon there dragged away,
         // the plate stays an icon's size, for apps to be dropped on.
         layout.rest_width = layout.rest_width.max(f64::from(self.icon_size()));
