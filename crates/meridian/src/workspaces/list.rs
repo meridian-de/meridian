@@ -329,7 +329,14 @@ impl Dispatch2<ExtWorkspaceManagerV1, State> for ManagerData {
                     .workspace_list
                     .manager_mut(resource)
                     .and_then(|manager| manager.asked.take());
-                if let Some(id) = asked.filter(|&id| state.shell.workspaces.row_of(id).is_some()) {
+                let Some(id) = asked.filter(|&id| state.shell.workspaces.row_of(id).is_some())
+                else {
+                    return;
+                };
+                // The overview stays open, going over to the windows there.
+                if state.overview_active() && !state.shell.workspaces.is_active(id) {
+                    state.overview_workspace(id);
+                } else {
                     state.switch_to_workspace(id);
                 }
             }

@@ -533,6 +533,25 @@ fn the_workspace_dots_open_the_overview() {
 }
 
 #[test]
+fn the_wheel_over_the_dots_goes_between_workspaces_in_the_overview_too() {
+    let panel = Panel::start();
+    let (_first, _) = panel.open("first", 1);
+    wait_until("a second workspace on the bar", || panel.dots().len() >= 2);
+    let compositor = panel.session.compositor();
+    let first = panel.dots()[0];
+    let (x, y) = (first.0.midpoint(first.1), panel.usable_top() / 2);
+    compositor.click(x, y);
+    wait_until("the overview to open", || compositor.overview_shown());
+    compositor.move_pointer(x, y);
+    compositor.scroll(0.0, 1.0);
+    wait_until("the second dot to grow", || {
+        let dots = panel.dots();
+        length(dots[1]) > length(dots[0])
+    });
+    assert!(compositor.overview_shown(), "still open");
+}
+
+#[test]
 fn a_floating_bar_keeps_windows_as_far_below_as_it_floats() {
     // With no room kept around tiled windows to leave that to.
     let panel = Panel::start_with(&[("org/meridian/behaviour", "edge-tiling", "false")]);

@@ -294,10 +294,11 @@ impl State {
             self.scroll_workspaces(&frame);
             return;
         }
-        if self.overview_active() {
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        // The overview's own windows take no scroll; the panels over it do.
+        if self.overview_active() && self.layer_above(pointer.current_location()).is_none() {
             return;
         }
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         pointer.axis(self, frame);
         pointer.frame(self);
     }
