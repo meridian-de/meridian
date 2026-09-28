@@ -9,8 +9,11 @@ use meridian::settings::Animations;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
 use support::{
-    BACKGROUND, Heard, Session, Solid, assert_color, close_to, solid::Layered, wait_until,
+    BACKGROUND, Heard, Session, Solid, assert_color, close_to, locker::Locker, solid::Layered,
+    wait_until,
 };
+
+const AMBER: u32 = 0xC01C28;
 
 const MIDDLE: (i32, i32) = (480, 400);
 
@@ -46,5 +49,36 @@ fn a_session_starting_comes_out_of_black_once_its_desktop_drew() {
     assert!(
         started.elapsed() < Duration::from_secs(3),
         "it came out as the desktop drew, not once it gave up waiting"
+    );
+}
+
+#[test]
+fn a_login_screen_comes_out_of_black_onto_its_lock_and_never_the_desktop() {
+    let started = Instant::now();
+    let session = Session::configured(|config| {
+        config.fade_in = true;
+        config.desktop.animations = Animations {
+            enabled: true,
+            ..Animations::default()
+        };
+    });
+    thread::sleep(Duration::from_millis(500));
+    assert_color(&session.screenshot(), MIDDLE, [0, 0, 0]);
+
+    let _locker = Locker::lock(session.connect(), AMBER);
+    wait_until(
+        || {
+            let middle = session.screenshot().pixel(MIDDLE.0, MIDDLE.1);
+            assert!(
+                !close_to(middle, BACKGROUND),
+                "the desktop showed on the way to the lock: {middle:?}"
+            );
+            close_to(middle, [0xC0, 0x1C, 0x28])
+        },
+        "the lock out of black",
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "it came out as the lock covered the outputs, not once it gave up waiting"
     );
 }

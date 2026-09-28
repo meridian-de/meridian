@@ -64,6 +64,11 @@ impl Curtain {
         (self.from + (self.to - self.from) * ease_both(along.min(1.0))) as f32
     }
 
+    /// Whether it is held black, not yet lifting.
+    pub fn holding(&self) -> bool {
+        self.since.is_none()
+    }
+
     fn done(&self, now: Instant) -> bool {
         self.since
             .is_some_and(|since| now.saturating_duration_since(since) >= self.length)
@@ -101,8 +106,14 @@ impl State {
                     .unwrap_or(false)
             })
         });
+        // A lock hides the wallpaper and the layers alike.
+        let locked = self
+            .shell
+            .locked
+            .as_ref()
+            .is_some_and(|locked| locked.covers(&self.shell.outputs, now));
         let waited = now.saturating_duration_since(curtain.drawn) >= PATIENCE;
-        if wallpaper && desktop || waited {
+        if wallpaper && desktop || locked || waited {
             let length = ARRIVAL.div_f64(self.shell.desktop.animations.speed.max(0.01));
             self.shell.curtain = Some(Curtain::moving(now, 1.0, 0.0, length));
         }

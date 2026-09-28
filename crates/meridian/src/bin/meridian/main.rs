@@ -168,7 +168,7 @@ fn compositor() -> ExitCode {
             .ok()
             .and_then(|vt| vt.parse().ok())
             .filter(|_| backend == BackendKind::Tty),
-        fade_in: backend == BackendKind::Tty && cli.session,
+        fade_in: backend == BackendKind::Tty && (cli.session || cli.greeter),
         x11: !cli.greeter,
         // A headless run, as tests make, keeps nothing of the user's, and
         // the login screen has no user to keep anything for.

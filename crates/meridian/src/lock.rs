@@ -21,7 +21,8 @@ use smithay::{
 };
 
 use crate::{
-    animation::ease_out, layers::has_buffer, render::SurfaceHit, shell::output_area, state::State,
+    animation::ease_out, curtain::Curtain, layers::has_buffer, render::SurfaceHit,
+    shell::output_area, state::State,
 };
 
 const COVER: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
@@ -68,6 +69,15 @@ impl Locked {
         self.shown(now) < 1.0
     }
 
+    /// Whether its own surfaces are drawn over every one of `outputs`, with
+    /// nothing of the session showing through.
+    pub fn covers(&self, outputs: &[Output], now: Instant) -> bool {
+        !self.coming(now)
+            && outputs
+                .iter()
+                .all(|output| self.surface_on(output).is_some())
+    }
+
     /// The lock surface an output shows, once its client drew it.
     pub fn surface_on(&self, output: &Output) -> Option<&WlSurface> {
         self.surfaces
@@ -96,9 +106,11 @@ impl SessionLockHandler for State {
         }
         let now = Instant::now();
         let animations = self.shell.desktop.animations;
-        // Over a lock left behind, or without animations, it covers the
-        // session at once.
-        let at_once = !animations.enabled || self.shell.locked.is_some();
+        // Over a lock left behind, without animations, or under a curtain
+        // nobody sees the session through, it covers the session at once.
+        let at_once = !animations.enabled
+            || self.shell.locked.is_some()
+            || self.shell.curtain.as_ref().is_some_and(Curtain::holding);
         self.shell.locked = Some(Locked {
             holder: confirmation.ext_session_lock().clone(),
             confirmation: Some(confirmation),
