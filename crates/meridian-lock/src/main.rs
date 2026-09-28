@@ -1,7 +1,9 @@
 //! meridian-lock: locks the session, by hand, when idle, before sleep and
-//! when the session manager asks.
+//! when the session manager asks. With --greeter it is the login screen
+//! instead, for mdm.
 
 mod fingerprint;
+mod greeter;
 mod idle;
 mod locker;
 mod logind;
@@ -20,6 +22,12 @@ use crate::locker::Locker;
 const LOG_DOMAIN: &str = "meridian-lock";
 
 fn main() -> glib::ExitCode {
+    if std::env::args()
+        .skip(1)
+        .any(|argument| argument == "--greeter")
+    {
+        return greeter::run();
+    }
     let application = adw::Application::builder()
         .application_id("org.meridian.Lock")
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)

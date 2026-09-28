@@ -57,6 +57,16 @@ window.lock-screen {
     background: alpha(white, 0.12);
     box-shadow: inset 0 1px alpha(white, 0.18), 0 8px 24px alpha(black, 0.16);
 }
+.lock-menu {
+    padding: 6px;
+    border-radius: 18px;
+    background: alpha(white, 0.12);
+    box-shadow: inset 0 1px alpha(white, 0.18), 0 8px 24px alpha(black, 0.16);
+}
+.lock-menu button, .lock-menu checkbutton {
+    border-radius: 12px;
+    padding: 6px 12px;
+}
 .lock-media .cover {
     border-radius: 8px;
 }

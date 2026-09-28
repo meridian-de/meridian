@@ -15,7 +15,9 @@ gtk = { package = "gtk4", version = "0.11.5", features = ["v4_18"] }
 gtk4-session-lock = { version = "0.4.1", features = ["v1_2"] }
 libc = "0.2.186"
 libpam-sys = "0.2.0"
+meridian-dm = { path = "../meridian-dm" }
 meridian-media = { path = "../meridian-media" }
+serde_json = "1.0.151"
 wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
