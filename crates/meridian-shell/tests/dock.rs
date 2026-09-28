@@ -1557,3 +1557,74 @@ fn escape_closes_the_folder_then_the_icons() {
     compositor.key("Escape", KeyAction::Tap);
     wait_until("the apps gone", || !grid_shown(&dock));
 }
+
+fn folder_key(dock: &Dock, id: &str, key: &str) -> String {
+    let mut command = dock.session.command("gsettings");
+    command.args([
+        "get",
+        &format!(
+            "org.gnome.desktop.app-folders.folder:/org/gnome/desktop/app-folders/folders/{id}/"
+        ),
+        key,
+    ]);
+    let output = command.output().expect("gsettings runs");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+const FIRST_FOUND: (i32, i32) = (177, 195);
+const SECOND_FOUND: (i32, i32) = (313, 195);
+
+#[test]
+fn an_app_dropped_on_another_makes_a_folder_of_both() {
+    let dock = Dock::start_with(
+        Dock::builder()
+            .setting("org/meridian/appearance", "launcher", "'full-screen'")
+            .setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
+    );
+    open_grid(&dock);
+    dock.session.compositor().type_text("org.example");
+    dock.settle();
+    dock.session.compositor().drag(SECOND_FOUND, FIRST_FOUND);
+    let mut children = String::new();
+    wait_until("a folder made", || {
+        children = dock.setting("org.gnome.desktop.app-folders", "folder-children");
+        children != "@as []"
+    });
+    let id = children.trim_matches(&['[', ']', '\''][..]).to_owned();
+    assert_eq!(
+        folder_key(&dock, &id, "apps"),
+        format!("['{ALPHA}.desktop', '{BETA}.desktop']")
+    );
+    assert_eq!(folder_key(&dock, &id, "name"), "'Untitled Folder'");
+}
+
+#[test]
+fn an_app_dragged_out_of_its_folder_leaves_it() {
+    let dock = full_screen();
+    open_grid(&dock);
+    dock.click(TOOLS);
+    wait_until("the folder open", || folder_open(&dock));
+    dock.settle();
+    dock.session.compositor().drag(TOOLS_ALPHA, (640, 700));
+    wait_until("Alpha out of the folder", || {
+        folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")
+    });
+}
+
+#[test]
+fn a_folder_is_renamed_from_its_title() {
+    let dock = full_screen();
+    open_grid(&dock);
+    dock.click(TOOLS);
+    wait_until("the folder open", || folder_open(&dock));
+    dock.settle();
+    let compositor = dock.session.compositor();
+    compositor.click(640, 335);
+    dock.settle();
+    compositor.chord(&["Control_L", "a"]);
+    compositor.type_text("Work");
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("the folder renamed", || {
+        folder_key(&dock, "Tools", "name") == "'Work'"
+    });
+}

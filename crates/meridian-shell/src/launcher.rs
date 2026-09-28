@@ -785,6 +785,18 @@ impl Launcher {
     }
 }
 
+pub(crate) fn shared_category(first: &Searchable, second: &Searchable) -> Option<&'static str> {
+    CATEGORIES[RECENT + 1..]
+        .iter()
+        .find(|category| {
+            category
+                .members
+                .iter()
+                .any(|member| first.in_category(member) && second.in_category(member))
+        })
+        .map(|category| category.name)
+}
+
 fn recent(settings: &gio::Settings) -> Vec<String> {
     settings
         .strv("launcher-recent")

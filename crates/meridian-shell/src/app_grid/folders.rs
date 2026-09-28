@@ -1,0 +1,169 @@
+//! The app folders `org.gnome.desktop.app-folders` keeps, shared with other
+//! desktops: each a child of it, with a name and the apps it holds by id or
+//! by category, less the ones taken out of it.
+
+use std::path::PathBuf;
+
+use adw::prelude::*;
+
+use crate::launcher::Searchable;
+
+const FOLDERS: &str = "org.gnome.desktop.app-folders";
+const FOLDER: &str = "org.gnome.desktop.app-folders.folder";
+const CHILDREN: &str = "folder-children";
+const UNTITLED: &str = "Untitled Folder";
+
+pub struct Folder {
+    /// Its child's name among the folders.
+    pub id: String,
+    pub name: String,
+    pub apps: Vec<gio_unix::DesktopAppInfo>,
+    settings: gio::Settings,
+}
+
+/// `org.gnome.desktop.app-folders`, when it and the schema of its folders
+/// are installed.
+pub fn settings() -> Option<gio::Settings> {
+    gio::SettingsSchemaSource::default()?.lookup(FOLDER, true)?;
+    crate::motion::settings_if_installed(FOLDERS)
+}
+
+fn folder_settings(id: &str) -> gio::Settings {
+    gio::Settings::with_path(
+        FOLDER,
+        &format!("/org/gnome/desktop/app-folders/folders/{id}/"),
+    )
+}
+
+/// The folders `settings` lists, each with the apps among `apps` it holds,
+/// and none empty.
+pub fn read(
+    settings: &gio::Settings,
+    apps: &[(gio_unix::DesktopAppInfo, Searchable)],
+) -> Vec<Folder> {
+    settings
+        .strv(CHILDREN)
+        .iter()
+        .filter_map(|id| {
+            let folder = folder_settings(id);
+            let listed = folder.strv("apps");
+            let categories = folder.strv("categories");
+            let excluded = folder.strv("excluded-apps");
+            let held: Vec<gio_unix::DesktopAppInfo> = apps
+                .iter()
+                .filter(|(app, searchable)| {
+                    let app_id = gio::prelude::AppInfoExt::id(app).unwrap_or_default();
+                    !excluded.iter().any(|kept| *kept == app_id)
+                        && (listed.iter().any(|kept| *kept == app_id)
+                            || categories
+                                .iter()
+                                .any(|category| searchable.in_category(category)))
+                })
+                .map(|(app, _)| app.clone())
+                .collect();
+            (!held.is_empty()).then(|| Folder {
+                id: id.to_string(),
+                name: name_of(&folder),
+                apps: held,
+                settings: folder,
+            })
+        })
+        .collect()
+}
+
+/// Makes a folder of the apps `first` and `second`, named `name` or, for
+/// none, left untitled.
+pub fn make(settings: &gio::Settings, first: &str, second: &str, name: Option<&str>) {
+    let id = glib::uuid_string_random().to_string();
+    let folder = folder_settings(&id);
+    let _ = folder.set_string("name", name.unwrap_or(UNTITLED));
+    let _ = folder.set_boolean("translate", false);
+    let _ = folder.set_strv("apps", [first, second]);
+    let mut children: Vec<String> = settings
+        .strv(CHILDREN)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    children.push(id);
+    let _ = settings.set_strv(
+        CHILDREN,
+        children.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+}
+
+impl Folder {
+    pub fn holds(&self, app_id: &str) -> bool {
+        self.apps
+            .iter()
+            .any(|app| gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == app_id))
+    }
+
+    pub fn add(&self, app_id: &str) {
+        let mut apps = strings(&self.settings, "apps");
+        if !apps.iter().any(|kept| kept == app_id) {
+            apps.push(app_id.to_owned());
+        }
+        set_strings(&self.settings, "apps", &apps);
+        let mut excluded = strings(&self.settings, "excluded-apps");
+        excluded.retain(|kept| kept != app_id);
+        set_strings(&self.settings, "excluded-apps", &excluded);
+    }
+
+    /// Takes the app out, and the folder away once nothing is left in it.
+    pub fn take_out(&self, folders: &gio::Settings, app_id: &str) {
+        let mut apps = strings(&self.settings, "apps");
+        apps.retain(|kept| kept != app_id);
+        set_strings(&self.settings, "apps", &apps);
+        // Held for its category, it stays out by being excluded.
+        if !self.settings.strv("categories").is_empty() {
+            let mut excluded = strings(&self.settings, "excluded-apps");
+            excluded.push(app_id.to_owned());
+            set_strings(&self.settings, "excluded-apps", &excluded);
+        }
+        if self
+            .apps
+            .iter()
+            .all(|app| gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == app_id))
+        {
+            let mut children = strings(folders, CHILDREN);
+            children.retain(|kept| *kept != self.id);
+            set_strings(folders, CHILDREN, &children);
+            for key in ["name", "translate", "apps", "categories", "excluded-apps"] {
+                self.settings.reset(key);
+            }
+        }
+    }
+
+    pub fn rename(&self, name: &str) {
+        let _ = self.settings.set_string("name", name);
+        let _ = self.settings.set_boolean("translate", false);
+    }
+}
+
+fn strings(settings: &gio::Settings, key: &str) -> Vec<String> {
+    settings.strv(key).iter().map(ToString::to_string).collect()
+}
+
+fn set_strings(settings: &gio::Settings, key: &str, values: &[String]) {
+    let _ = settings.set_strv(key, values.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
+fn name_of(folder: &gio::Settings) -> String {
+    let name = folder.string("name").to_string();
+    if !name.ends_with(".directory") {
+        return name;
+    }
+    let directories: Vec<PathBuf> = std::iter::once(glib::user_data_dir())
+        .chain(glib::system_data_dirs())
+        .map(|directory| directory.join("desktop-directories"))
+        .collect();
+    let directories: Vec<&std::path::Path> = directories.iter().map(PathBuf::as_path).collect();
+    let file = glib::KeyFile::new();
+    file.load_from_dirs(&name, &directories, glib::KeyFileFlags::NONE)
+        .ok()
+        .and_then(|_| file.locale_string("Desktop Entry", "Name", None).ok())
+        .map_or_else(
+            || name.trim_end_matches(".directory").to_owned(),
+            |name| name.to_string(),
+        )
+}
