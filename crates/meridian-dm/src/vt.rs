@@ -1,22 +1,14 @@
-//! The virtual terminals the login screen and the sessions are on.
+//! The virtual terminal the login screen and the sessions are on.
 
 use std::{
     fs::{File, OpenOptions},
     io,
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
-    thread,
-    time::{Duration, Instant},
 };
 
-// linux/kd.h and linux/vt.h.
-const KDGETMODE: libc::c_ulong = 0x4B3B;
-const KD_GRAPHICS: libc::c_int = 1;
+// linux/vt.h.
 const VT_ACTIVATE: libc::c_ulong = 0x5606;
 const VT_WAITACTIVE: libc::c_ulong = 0x5607;
-
-/// How long a compositor has to take its terminal before it is shown
-/// anyway.
-const TAKING: Duration = Duration::from_secs(10);
 
 fn open(vt: u32) -> io::Result<File> {
     OpenOptions::new()
@@ -24,18 +16,6 @@ fn open(vt: u32) -> io::Result<File> {
         .write(true)
         .custom_flags(libc::O_NOCTTY)
         .open(format!("/dev/tty{vt}"))
-}
-
-/// Whether a compositor has taken `vt`, which logind puts in graphics mode
-/// for it, so the console will not draw there.
-fn taken(vt: u32) -> bool {
-    let Ok(terminal) = open(vt) else {
-        return false;
-    };
-    let mut mode: libc::c_int = 0;
-    // SAFETY: KDGETMODE writes an int.
-    let result = unsafe { libc::ioctl(terminal.as_raw_fd(), KDGETMODE, &raw mut mode) };
-    result == 0 && mode == KD_GRAPHICS
 }
 
 /// Brings `vt` to the front and waits until it is.
@@ -51,19 +31,4 @@ pub fn activate(vt: u32) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Brings `vt` to the front once a compositor has taken it, or once
-/// `gone` says it never will. What was in front stays on the displays
-/// until then: switching to a terminal still in text mode would show the
-/// console in between.
-///
-/// # Errors
-/// When the terminal cannot be switched to.
-pub fn hand_over(vt: u32, mut gone: impl FnMut() -> bool) -> io::Result<()> {
-    let deadline = Instant::now() + TAKING;
-    while !taken(vt) && !gone() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(20));
-    }
-    activate(vt)
 }

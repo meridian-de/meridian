@@ -28,8 +28,8 @@ use zeroize::Zeroizing;
 
 const GREETER: &str = "meridian-greeter";
 const RUNTIME: &str = "/run/meridian-dm";
-const GREETER_VT: u32 = 1;
-const SESSION_VT: u32 = 2;
+/// Where the login screen is, and the session after it, once it is gone.
+const VT: u32 = 1;
 const ICONS: &str = "/var/lib/AccountsService/icons";
 const DATA_DIRS: &str = "/usr/local/share:/usr/share";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
@@ -84,7 +84,7 @@ fn manage() -> Result<(), String> {
             thread::sleep(Duration::from_secs(2));
             continue;
         };
-        if let Err(error) = vt::activate(GREETER_VT) {
+        if let Err(error) = vt::activate(VT) {
             eprintln!("mdm: cannot show the login screen: {error}");
         }
         let started = greeter::serve(&stream, &offer(), || {
@@ -93,32 +93,28 @@ fn manage() -> Result<(), String> {
                 Seat {
                     service: "meridian-login".to_owned(),
                     class: "user".to_owned(),
-                    vt: Some(SESSION_VT),
+                    vt: Some(VT),
                 },
             )
         });
         let session = match started {
-            Ok(Some(mut session)) => match session.go() {
-                Ok(()) => {
-                    if let Err(error) = vt::hand_over(SESSION_VT, || session.ended()) {
-                        eprintln!("mdm: cannot show the session: {error}");
-                    }
-                    Some(session)
-                }
-                Err(text) => {
-                    eprintln!("mdm: the session did not start: {text}");
-                    None
-                }
-            },
-            Ok(None) => None,
+            Ok(session) => session,
             Err(error) => {
                 eprintln!("mdm: lost the login screen: {error}");
                 None
             }
         };
-        // Closing its connection is what lets the login screen go.
+        // Closing its connection is what lets the login screen go, which
+        // gives the terminal up for the session.
         drop(stream);
         let _ = login_screen.wait();
+        let session = session.and_then(|mut session| match session.go() {
+            Ok(()) => Some(session),
+            Err(text) => {
+                eprintln!("mdm: the session did not start: {text}");
+                None
+            }
+        });
         let logged_in = session.is_some();
         if let Some(session) = session {
             let _ = session.wait();
@@ -160,7 +156,7 @@ fn start_login_screen(program: &Path, command: &str, socket: &Path) -> Result<Se
         Seat {
             service: GREETER.to_owned(),
             class: "greeter".to_owned(),
-            vt: Some(GREETER_VT),
+            vt: Some(VT),
         },
     );
     login
