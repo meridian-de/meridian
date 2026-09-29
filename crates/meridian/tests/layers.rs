@@ -501,3 +501,67 @@ fn a_menu_of_a_surface_under_the_windows_is_not_shown_over_a_fullscreen_window()
     session.settle();
     assert_color(&session.screenshot(), MENU_INSIDE, [0x00, 0x00, 0xFF]);
 }
+
+fn desktop_taking(session: &Session, keyboard: KeyboardInteractivity) -> Running {
+    layer(
+        session,
+        "desktop",
+        100,
+        Layered {
+            layer: Layer::Bottom,
+            anchor: Anchor::all(),
+            keyboard,
+            ..Layered::default()
+        },
+    )
+}
+
+#[test]
+fn closing_the_last_window_gives_the_keyboard_to_the_desktop_surface() {
+    let session = Session::start();
+    let desktop = desktop_taking(&session, KeyboardInteractivity::OnDemand);
+    let (_client, victim) = window(&session, "victim");
+    session.request(Request::Close(victim));
+    session.wait_count(0);
+    session.settle();
+    typed(&session, "d", &desktop);
+}
+
+#[test]
+fn closing_a_window_with_another_left_gives_the_keyboard_to_that_one() {
+    let session = Session::start();
+    let desktop = desktop_taking(&session, KeyboardInteractivity::OnDemand);
+    let (other, _) = window(&session, "other");
+    let (_client, victim) = window(&session, "victim");
+    session.request(Request::Close(victim));
+    session.wait_count(1);
+    session.settle();
+    typed(&session, "o", &other);
+    assert!(!heard_text(&desktop));
+}
+
+#[test]
+fn a_desktop_surface_that_does_not_ask_for_keys_does_not_get_them() {
+    let session = Session::start();
+    let desktop = desktop_taking(&session, KeyboardInteractivity::None);
+    let (_client, victim) = window(&session, "victim");
+    session.request(Request::Close(victim));
+    session.wait_count(0);
+    session.settle();
+    session.type_text("n");
+    session.settle();
+    assert!(!heard_text(&desktop));
+}
+
+#[test]
+fn a_surface_over_the_windows_holding_the_keyboard_keeps_it_as_the_last_window_closes() {
+    let session = Session::start();
+    let desktop = desktop_taking(&session, KeyboardInteractivity::OnDemand);
+    let (_client, victim) = window(&session, "victim");
+    let bar = top_panel(&session, KeyboardInteractivity::Exclusive);
+    session.request(Request::Close(victim));
+    session.wait_count(0);
+    session.settle();
+    typed(&session, "e", &bar);
+    assert!(!heard_text(&desktop));
+}

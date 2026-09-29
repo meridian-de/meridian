@@ -35,7 +35,7 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
     }
 }
 
-const ACTIONS: [Action; 50] = [
+const ACTIONS: [Action; 51] = [
     action("close", "Close Window", "windows"),
     action("switch-applications", "Switch Windows", "windows"),
     action(
@@ -143,6 +143,7 @@ const ACTIONS: [Action; 50] = [
         subtitle: Some("Pressing Super alone shows it too"),
         ..meridian("overview", "Show the Overview", "system")
     },
+    meridian("show-desktop", "Show the Desktop", "system"),
     Action {
         subtitle: Some("From a window that has every key to itself, such as a remote desktop"),
         ..meridian("restore-shortcuts", "Take Back Shortcuts", "system")

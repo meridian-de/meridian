@@ -58,6 +58,9 @@ pub struct Window {
     pub location: Point<i32, Logical>,
     pub mapped: bool,
     pub minimized: bool,
+    /// Moved aside to show the desktop; not minimized, so the dock and the
+    /// tiles go on as they are.
+    pub aside: bool,
     pub workspace: WorkspaceId,
     /// Kept over the windows that are not.
     pub above: bool,
@@ -140,6 +143,7 @@ impl Window {
             location: Point::default(),
             mapped: false,
             minimized: false,
+            aside: false,
             workspace,
             above: false,
             sticky: false,
@@ -176,15 +180,15 @@ impl Window {
         self.toplevel().wl_surface()
     }
 
-    /// Mapped and not minimized: on screen, and taking input, when its
-    /// workspace is the one shown.
+    /// Mapped and neither minimized nor aside: on screen, and taking input,
+    /// when its workspace is the one shown.
     pub fn shown(&self) -> bool {
-        self.mapped && !self.minimized
+        self.mapped && !self.minimized && !self.aside
     }
 
-    /// Drawn: shown, or still on its way to minimized.
+    /// Drawn: shown, or still on its way to minimized or aside.
     pub fn drawn(&self) -> bool {
-        self.mapped && (!self.minimized || self.motion.is_some())
+        self.mapped && ((!self.minimized && !self.aside) || self.motion.is_some())
     }
 
     /// The window as it is, at rest.

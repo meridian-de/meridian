@@ -142,7 +142,7 @@ impl State {
         {
             self.send_to_workspace(id, workspace);
             if self.focused() == Some(id) {
-                self.focus(self.front());
+                self.focus_front();
             }
             self.tidy_workspaces();
         }

@@ -456,6 +456,7 @@ impl State {
         {
             return;
         }
+        self.end_show_desktop();
         let now = Instant::now();
         let before = self.shell.overview.take();
         let at = before

@@ -49,6 +49,7 @@ mod security;
 mod session;
 pub mod settings;
 mod shell;
+mod show_desktop;
 mod snap_layouts;
 pub mod spawner;
 mod state;

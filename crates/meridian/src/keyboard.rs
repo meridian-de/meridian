@@ -284,6 +284,7 @@ impl State {
                 self.shell.performance.shown = !self.shell.performance.shown;
             }
             Action::Overview => self.toggle_overview(),
+            Action::ShowDesktop => self.toggle_show_desktop(),
             Action::SwitchWorkspace(target) => self.workspace_shortcut(target, false),
             Action::MoveToWorkspace(target) => self.workspace_shortcut(target, true),
             Action::Command(command) => self.spawn(&command),

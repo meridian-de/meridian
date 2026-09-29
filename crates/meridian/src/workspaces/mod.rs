@@ -427,6 +427,7 @@ impl State {
     }
 
     pub(crate) fn tidy_workspaces(&mut self) {
+        self.end_show_desktop_elsewhere();
         let windows = &self.shell.windows;
         let occupied = |id: WorkspaceId| {
             windows

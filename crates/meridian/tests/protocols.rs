@@ -5,6 +5,9 @@ use std::collections::BTreeSet;
 use meridian::control::{PointerAction, Request, Sandbox as Identity};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
+};
 
 use support::{
     BACKGROUND, BLUE, Heard, RED, Session, Solid, assert_color,
@@ -12,7 +15,7 @@ use support::{
     handoff,
     heard::Shell,
     sandbox::{APP_ID, ENGINE, INSTANCE_ID, Sandbox, globals},
-    solid::Running,
+    solid::{Layered, Running},
     wait_until,
 };
 
@@ -274,6 +277,48 @@ fn text_dragged_from_one_window_drops_on_another() {
         *heard == Dragged::Dropped("meridian-drag".to_owned())
     });
     dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+}
+
+#[test]
+fn text_dragged_from_a_window_drops_on_a_surface_under_the_windows() {
+    for layer in [Layer::Bottom, Layer::Background] {
+        let session = Session::start();
+        let desktop = session.open(Solid::new("desktop", 0x3B4C66).layered(Layered {
+            layer,
+            anchor: Anchor::all(),
+            ..Layered::default()
+        }));
+        desktop
+            .heard()
+            .wait_for("the desktop drawn", |heard| *heard == Heard::Drawn);
+        let (source, source_window) =
+            session.open_window(Solid::new("source", 0xFF0000).with_input());
+        session.move_window(source_window.id, 60, 100);
+        session.settle();
+        let dropped = dnd::accept(&surface(&desktop));
+        let dragging = start_drag(&session, &source, source_window.id, None);
+
+        let from = center(&session, source_window.id);
+        let to = (from.0 + 350, from.1 + 150);
+        for step in 1..=8 {
+            pointer_to(
+                &session,
+                (
+                    from.0 + (to.0 - from.0) * step / 8,
+                    from.1 + (to.1 - from.1) * step / 8,
+                ),
+            );
+        }
+        dropped.wait_for("the drag over the desktop", |heard| {
+            *heard == Dragged::Entered
+        });
+        session.settle();
+        pointer(&session, PointerAction::Release(BTN_LEFT));
+        dropped.wait_for("the drop", |heard| {
+            *heard == Dragged::Dropped("meridian-drag".to_owned())
+        });
+        dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+    }
 }
 
 const TITLEBAR: i32 = 40;

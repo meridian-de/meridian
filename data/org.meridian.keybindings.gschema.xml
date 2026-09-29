@@ -20,6 +20,11 @@
       <summary>Show the overview</summary>
       <description>Pressing Super alone shows it too.</description>
     </key>
+    <key name="show-desktop" type="as">
+      <default><![CDATA[['<Super>d']]]></default>
+      <summary>Show the desktop</summary>
+      <description>Moves the windows aside, and brings them back. Opening or focusing a window brings them back too.</description>
+    </key>
     <key name="tile-left" type="as">
       <default><![CDATA[['<Super>Left']]]></default>
       <summary>Tile the window on the left half</summary>

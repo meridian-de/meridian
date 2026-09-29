@@ -50,6 +50,8 @@ pub enum Action {
     /// Shows how fast frames come, or hides it.
     PerformanceOverlay,
     Overview,
+    /// Moves the windows aside to show the desktop, or brings them back.
+    ShowDesktop,
     SwitchWorkspace(WorkspaceTarget),
     /// Takes the focused window, and the workspace shown, to another.
     MoveToWorkspace(WorkspaceTarget),
@@ -334,6 +336,7 @@ pub fn meridian_bindings() -> Vec<Binding> {
         binding("home-folder", Action::HomeFolder, &["<Super>e"]),
         binding("lock-screen", Action::LockScreen, &["<Super>l"]),
         binding("overview", Action::Overview, &["<Super>s"]),
+        binding("show-desktop", Action::ShowDesktop, &["<Super>d"]),
         binding("tile-left", Action::Tile(Side::Left), &["<Super>Left"]),
         binding("tile-right", Action::Tile(Side::Right), &["<Super>Right"]),
         binding("toggle-fullscreen", Action::ToggleFullscreen, &["<Super>f"]),

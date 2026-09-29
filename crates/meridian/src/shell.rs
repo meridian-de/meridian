@@ -139,7 +139,7 @@ impl State {
         self.switcher_forget(id);
         self.shell.focus_order.retain(|&id| id != window.id);
         if was_focused {
-            self.focus(self.front());
+            self.focus_front();
         }
         self.tidy_workspaces();
     }
@@ -279,7 +279,7 @@ impl State {
         self.switcher_forget(id);
         self.shell.focus_order.retain(|&other| other != id);
         if was_focused {
-            self.focus(self.front());
+            self.focus_front();
         }
         self.tidy_workspaces();
     }
@@ -335,6 +335,14 @@ impl State {
         })
     }
 
+    pub(crate) fn focus_front(&mut self) {
+        let front = self.front();
+        self.focus(front);
+        if front.is_none() {
+            self.focus_desktop_layer();
+        }
+    }
+
     /// The window used last of those shown on the display named `output`.
     pub fn front_on(&self, output: &str) -> Option<WindowId> {
         self.shell.focus_order.iter().copied().find(|&id| {
@@ -350,6 +358,9 @@ impl State {
     /// from every window. A modal dialog takes the focus meant for the
     /// window it blocks, which comes back from minimized along with it.
     pub fn focus(&mut self, id: Option<WindowId>) {
+        if id.is_some() {
+            self.end_show_desktop();
+        }
         let previous = self.focused();
         self.layer_focus = None;
         let Some(mut id) = id else {
@@ -582,7 +593,7 @@ impl State {
         self.shell.focus_order.push(id);
         if was_focused {
             self.set_activated(id, false);
-            self.focus(self.front());
+            self.focus_front();
         }
     }
 
