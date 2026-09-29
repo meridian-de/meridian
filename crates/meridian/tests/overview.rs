@@ -8,7 +8,15 @@ use meridian::{
     settings::{Animations, KeyRepeat, WorkspaceCount},
 };
 
-use support::{BTN_LEFT, Decorations, Session, Solid, close_to, solid::Running, wait_until};
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
+};
+
+use support::{
+    BTN_LEFT, Decorations, Heard, Session, Solid, close_to,
+    solid::{Layered, Running},
+    wait_until,
+};
 
 const WINDOWS: [(&str, u32, (i32, i32)); 3] = [
     ("red", 0xC0_3030, (400, 300)),
@@ -1957,4 +1965,117 @@ fn once_the_search_is_emptied_the_keys_are_the_overviews_again() {
         "one Escape closing the overview",
     );
     assert_eq!(searching.told().len(), 4, "Left and Escape were not told");
+}
+
+const STRIP: u32 = 0xE0_C020;
+const STRIP_WIDTH: i32 = 40;
+
+fn empty(configure: impl FnOnce(&mut meridian::config::Config)) -> Overview {
+    Overview {
+        session: Session::configured(|config| {
+            config.desktop.animations.enabled = false;
+            configure(config);
+        }),
+        _clients: Vec::new(),
+        windows: Vec::new(),
+    }
+}
+
+fn left_strip(overview: &Overview, layer: Layer) -> Running {
+    let client =
+        overview.session.open(
+            Solid::new("desktop", STRIP)
+                .size(STRIP_WIDTH, 0)
+                .layered(Layered {
+                    layer,
+                    anchor: Anchor::Left | Anchor::Top | Anchor::Bottom,
+                    ..Layered::default()
+                }),
+        );
+    client
+        .heard()
+        .wait_for("the strip drawn", |heard| *heard == Heard::Drawn);
+    overview.session.settle();
+    client
+}
+
+fn strip_along(shot: &meridian::control::Image, y: i32, from: i32) -> Option<(i32, i32)> {
+    let is_strip = |x| close_to(shot.pixel(x, y), rgb(STRIP));
+    let start = (from..shot.width.cast_signed()).find(|&x| is_strip(x))?;
+    let end = (start..shot.width.cast_signed())
+        .find(|&x| !is_strip(x))
+        .unwrap_or(shot.width.cast_signed());
+    Some((start, end))
+}
+
+#[test]
+fn the_layers_under_the_windows_are_in_the_card_scaled_to_it_and_cut_to_its_shape() {
+    for layer in [Layer::Bottom, Layer::Background] {
+        let overview = empty(|config| config.desktop.workspaces = WorkspaceCount::Fixed(1));
+        let _strip = left_strip(&overview, layer);
+        overview.open();
+        let shot = overview.session.screenshot();
+        let (left, top, right, _) = card_of(&shot);
+        let (width, height) = overview.session.size;
+        let (start, end) = strip_along(&shot, height / 2, 0).expect("the strip in the card");
+        assert_eq!(start, left, "{layer:?}: at the edge of the card");
+        let scale = f64::from(right - left) / f64::from(width);
+        assert!(scale < 0.95, "{layer:?}: the card is not smaller: {scale}");
+        let wide = f64::from(STRIP_WIDTH) * scale;
+        assert!(
+            (f64::from(end - start) - wide).abs() <= 2.0,
+            "{layer:?}: {} wide, not {wide}",
+            end - start
+        );
+        assert!(
+            close_to(shot.pixel(left + 1, top + 1), BACKDROP),
+            "{layer:?}: not cut to the round corner"
+        );
+        assert!(
+            close_to(shot.pixel(left + 30, top + 30), support::BACKGROUND)
+                || close_to(shot.pixel(left + 30, top + 30), rgb(STRIP)),
+            "{layer:?}: the card under it"
+        );
+        assert!(
+            close_to(shot.pixel(1, height / 2), BACKDROP),
+            "{layer:?}: still drawn full size"
+        );
+    }
+}
+
+#[test]
+fn the_layers_under_the_windows_are_in_the_cards_at_the_sides_too() {
+    let overview = with_blue_next_door(|_| {});
+    let _strip = left_strip(&overview, Layer::Bottom);
+    let shot = overview.session.screenshot();
+    let (width, height) = overview.session.size;
+    // The shown card ends before the slice of the next, whose left edge has
+    // the strip.
+    let (_, shown_ends) = strip_along(&shot, height / 2, 0).expect("the strip in the shown card");
+    let (start, _) = strip_along(&shot, height / 2, shown_ends + 1).expect("the strip in the peek");
+    assert!(start > width * 3 / 4, "{start}");
+}
+
+#[test]
+fn the_layers_under_the_windows_shrink_with_the_card_as_it_opens() {
+    let strip = |swipe_up: Option<f64>| {
+        let overview = empty(|_| {});
+        let _strip = left_strip(&overview, Layer::Bottom);
+        match swipe_up {
+            Some(by) => swiping(&overview, 0.0, -by),
+            None => overview.open(),
+        }
+        let shot = overview.session.screenshot();
+        strip_along(&shot, overview.session.size.1 / 2, 0).expect("the strip")
+    };
+    let (half_start, half_end) = strip(Some(150.0));
+    let (rest_start, rest_end) = strip(None);
+    assert!(half_start > 4, "the strip stayed at the edge: {half_start}");
+    assert!(half_start < rest_start, "{half_start} against {rest_start}");
+    assert!(
+        rest_end - rest_start < half_end - half_start && half_end - half_start < STRIP_WIDTH,
+        "{} at rest, {} half way",
+        rest_end - rest_start,
+        half_end - half_start
+    );
 }

@@ -81,10 +81,11 @@ impl Shell {
         }
     }
 
-    /// Whether the desktop shows on an output, which a fullscreen window in
-    /// front covers, its menus with it.
+    /// Whether the desktop's menus show on an output: not with a fullscreen
+    /// window in front, which covers the desktop, nor in the overview, which
+    /// takes the desktop into its cards.
     pub fn desktop_shows(&self, output: &Output) -> bool {
-        self.layers_above(output).len() == ABOVE.len()
+        self.overview.is_none() && self.layers_above(output).len() == ABOVE.len()
     }
 }
 

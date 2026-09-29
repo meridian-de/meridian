@@ -56,7 +56,7 @@ use crate::{
     curtain::Curtain,
     layers::BELOW,
     lock::Locked,
-    overview::{self, Overview},
+    overview::{self, CardShown, Overview},
     performance,
     settings::Look,
     shell::output_area,
@@ -253,7 +253,10 @@ pub fn output_elements(
         ];
         painter.overview_backdrop(output, overview, shell, bounds, &ringed);
     }
-    painter.layers(output, &BELOW, shell);
+    // In the overview they are in the cards, which shrink with them.
+    if overview.is_none_or(|overview| overview.cards(output, now).is_empty()) {
+        painter.layers(output, &BELOW, shell);
+    }
     painter.wallpaper(output, shell, bounds);
     painter.elements
 }
@@ -875,8 +878,9 @@ impl Painter<'_> {
             tracing::warn!("cannot draw the wallpaper: {error}");
             None
         });
-        if let Some(backing) = &backing {
-            for card in cards {
+        for card in cards {
+            self.card_layers(output, shell, &card, overview.cover(self.now) as f32);
+            if let Some(backing) = &backing {
                 let inner = TextureRenderElement::from_static_texture(
                     backing.cards[card.index].clone(),
                     self.renderer.context_id(),
@@ -1047,6 +1051,47 @@ impl Painter<'_> {
                         Point::default(),
                         Scale::from(1.0),
                         Point::default(),
+                    ))
+                }));
+            }
+        }
+    }
+
+    fn card_layers(&mut self, output: &Output, shell: &Shell, card: &CardShown, cover: f32) {
+        let map = layer_map_for_output(output);
+        let area = output_area(output);
+        let stretch = Scale::from((
+            card.frame.size.w / f64::from(area.size.w.max(1)),
+            card.frame.size.h / f64::from(area.size.h.max(1)),
+        ));
+        let moved = self.place.physical(card.frame.loc).to_i32_round();
+        let shape = self.place.physical_rect(card.frame);
+        let radii = Radii::all(card.radius).scaled(self.place.scale.x);
+        let in_place = moved == Point::default() && stretch == Scale::from(1.0);
+        let shaders = &self.assets.shaders;
+        for &layer in &BELOW {
+            for surface in map.layers_on(layer).rev() {
+                let alpha = shell.layer_shown(surface.namespace(), self.now) * card.alpha * cover;
+                let Some(geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
+                    continue;
+                };
+                let origin = (geometry.loc - surface.geometry().loc)
+                    .to_physical_precise_round(self.place.scale);
+                let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                    render_elements_from_surface_tree(
+                        self.renderer,
+                        surface.wl_surface(),
+                        origin,
+                        self.place.scale,
+                        alpha,
+                        Kind::Unspecified,
+                    );
+                self.elements.extend(elements.into_iter().map(|element| {
+                    OutputElement::Content(posed(
+                        RoundedSurface::new(element, shaders, shape, radii, in_place, false, None),
+                        Point::default(),
+                        stretch,
+                        moved,
                     ))
                 }));
             }
