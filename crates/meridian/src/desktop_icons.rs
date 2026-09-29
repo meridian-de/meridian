@@ -24,6 +24,8 @@ use crate::{
 
 /// What the program is looked for as, on `PATH`.
 pub const PROGRAM: &str = "spiral-desktop";
+/// The namespace of its layer surfaces.
+pub const NAMESPACE: &str = "spiral-desktop";
 /// How long to wait before starting it again, at first and at most, the wait
 /// doubling each time until it has run for [`STEADY`].
 const LEAST_WAIT: Duration = Duration::from_millis(500);

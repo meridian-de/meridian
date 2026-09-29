@@ -68,6 +68,11 @@
       <summary>Show icons on the desktop</summary>
       <description>The files of the desktop folder, Home, the trash and drives, as icons on the wallpaper, by spiral-desktop when it is installed.</description>
     </key>
+    <key name="overview-shows-desktop-icons" type="b">
+      <default>true</default>
+      <summary>Show the desktop's icons in the overview</summary>
+      <description>The icons on the desktop stay on the wallpaper of the workspaces' cards while the overview is open, rather than fading out.</description>
+    </key>
     <key name="window-rules" type="aa{sv}">
       <default>[]</default>
       <summary>Rules for windows as they open</summary>

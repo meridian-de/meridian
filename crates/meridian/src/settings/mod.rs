@@ -95,6 +95,8 @@ pub struct Behaviour {
     pub vram_for_focused_app: bool,
     /// The desktop's icons run, where a program for them is installed.
     pub desktop_icons: bool,
+    /// The desktop's icons stay in the overview's cards.
+    pub overview_shows_desktop_icons: bool,
 }
 
 impl Default for Behaviour {
@@ -112,6 +114,7 @@ impl Default for Behaviour {
             cpu_for_focused_app: true,
             vram_for_focused_app: true,
             desktop_icons: false,
+            overview_shows_desktop_icons: true,
         }
     }
 }

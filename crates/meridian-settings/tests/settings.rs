@@ -1285,6 +1285,7 @@ mod behaviour {
     /// Where the desktop's switch is, below the frame rates, with the two
     /// priority rows hidden.
     const DESKTOP_ICONS: i32 = 939;
+    const ICONS_IN_OVERVIEW: i32 = 993;
 
     fn spiral_desktop_installed(session: &Session) {
         use std::os::unix::fs::PermissionsExt;
@@ -1305,6 +1306,18 @@ mod behaviour {
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, DESKTOP_ICONS);
         settings.wait_value(BEHAVIOUR, "desktop-icons", "false");
+    }
+
+    #[test]
+    fn no_icons_in_the_overview() {
+        let settings = Settings::prepared(
+            Session::builder().size(1600, 1200),
+            spiral_desktop_installed,
+        )
+        .tall(1150);
+        settings.open(Page::Behaviour);
+        settings.click(SWITCH_X, ICONS_IN_OVERVIEW);
+        settings.wait_value(BEHAVIOUR, "overview-shows-desktop-icons", "false");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! How windows answer the pointer, what the overview shows, whether frame
 //! rates show, whether CPU and VRAM are prioritized for the focused app and
-//! whether the desktop shows icons, which meridian reads, and where the shell
-//! saves screenshots.
+//! whether the desktop shows icons, in the overview too, which meridian
+//! reads, and where the shell saves screenshots.
 
 use adw::prelude::*;
 use serde::Deserialize;
@@ -40,12 +40,21 @@ pub fn page() -> gtk::Widget {
             follow_screenshot_folder(&builder, &behaviour);
             if desktop_icons_installed() {
                 object::<gtk::Widget>(&builder, "desktop_group").set_visible(true);
+                let in_overview =
+                    object::<adw::SwitchRow>(&builder, "overview_shows_desktop_icons");
                 behaviour
                     .bind(
                         "desktop-icons",
                         &object::<adw::SwitchRow>(&builder, "desktop_icons"),
                         "active",
                     )
+                    .build();
+                behaviour
+                    .bind("overview-shows-desktop-icons", &in_overview, "active")
+                    .build();
+                behaviour
+                    .bind("desktop-icons", &in_overview, "sensitive")
+                    .get_only()
                     .build();
             }
             show_where_supported(
