@@ -327,3 +327,95 @@ fn a_window_is_pictured_alone_with_its_shadow() {
     let shadowed = (0..width / 2).any(|x| (1..255).contains(&alpha(x, height / 2)));
     assert!(shadowed, "no shadow at the side");
 }
+
+fn middle(window: &meridian::control::WindowInfo) -> (i32, i32) {
+    (window.x + window.width / 2, window.y + window.height / 2)
+}
+
+#[track_caller]
+fn resized_by_itself(session: &Session, id: meridian::WindowId) -> meridian::control::WindowInfo {
+    let before = session.window(id);
+    session.type_text("k");
+    support::wait_until(
+        || {
+            let now = session.window(id);
+            (now.width, now.height) != (before.width, before.height)
+        },
+        "the window taking its own size",
+    );
+    session.settle();
+    session.window(id)
+}
+
+#[test]
+fn a_window_centred_as_it_opened_keeps_its_middle_as_it_resizes_itself() {
+    let session = Session::start();
+    let (_client, opened) = session.open_window(
+        Solid::new("red", 0xFF0000)
+            .size(340, 260)
+            .resizing_on_keys(&[(200, 120), (500, 400)]),
+    );
+    let middle_at_first = middle(&opened);
+    for _ in 0..2 {
+        let now = resized_by_itself(&session, opened.id);
+        let (x, y) = middle(&now);
+        assert!(
+            x.abs_diff(middle_at_first.0) <= 1 && y.abs_diff(middle_at_first.1) <= 1,
+            "the middle went from {middle_at_first:?} to {:?} at {}x{}",
+            (x, y),
+            now.width,
+            now.height
+        );
+    }
+}
+
+#[test]
+fn a_window_moved_by_hand_keeps_its_top_left_as_it_resizes_itself() {
+    let session = Session::start();
+    let (_client, opened) = session.open_window(
+        Solid::new("red", 0xFF0000)
+            .size(340, 260)
+            .resizing_on_keys(&[(200, 120)]),
+    );
+    session.move_window(opened.id, 100, 80);
+    session.settle();
+    let now = resized_by_itself(&session, opened.id);
+    assert_eq!((now.x, now.y), (100, 80));
+}
+
+#[test]
+fn a_window_maximized_and_restored_keeps_its_top_left_as_it_resizes_itself() {
+    let session = Session::maximizing();
+    let (_client, opened) = session.open_window(
+        Solid::new("red", 0xFF0000)
+            .size(340, 260)
+            .resizing_on_keys(&[(200, 120)]),
+    );
+    session.maximize(opened.id, Switch::On);
+    session.settle();
+    session.maximize(opened.id, Switch::Off);
+    session.settle();
+    let restored = session.window(opened.id);
+    let now = resized_by_itself(&session, opened.id);
+    assert_eq!((now.x, now.y), (restored.x, restored.y));
+}
+
+#[test]
+fn a_dialog_with_a_parent_keeps_its_top_left_as_it_resizes_itself() {
+    let session = Session::start();
+    let _client = session.open(
+        Solid::new("family", 0xFF0000)
+            .size(500, 400)
+            .with_child()
+            .resizing_on_keys(&[(100, 60)]),
+    );
+    session.wait_count(2);
+    session.settle();
+    let child = session
+        .windows()
+        .into_iter()
+        .find(|window| window.parent != 0)
+        .expect("the child");
+    let now = resized_by_itself(&session, child.id);
+    assert_eq!((now.x, now.y), (child.x, child.y));
+}

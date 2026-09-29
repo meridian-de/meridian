@@ -1,6 +1,7 @@
 //! Where each app's windows were last, kept across restarts: a window opens
 //! as large as the last one of its app was, and, when no other window of
-//! the app is open, where that one was, maximized if it was.
+//! the app is open, where that one was, maximized if it was, or in the
+//! middle if that one was still where Meridian had centered it.
 
 use std::{
     collections::HashMap,
@@ -11,9 +12,10 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use crate::{
     layers::usable_area,
+    shell::centered_on,
     state::State,
     titlebar,
-    window::{Window, WindowId, center},
+    window::{Centred, Window, WindowId, center},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,6 +24,7 @@ struct Place {
     at: Point<i32, Logical>,
     size: Size<i32, Logical>,
     maximized: bool,
+    centred: bool,
 }
 
 #[derive(Debug, Default)]
@@ -50,6 +53,7 @@ impl Places {
             keyfile.set_integer(app, "width", place.size.w);
             keyfile.set_integer(app, "height", place.size.h);
             keyfile.set_boolean(app, "maximized", place.maximized);
+            keyfile.set_boolean(app, "centred", place.centred);
         }
         if let Some(folder) = file.parent()
             && let Err(error) = std::fs::create_dir_all(folder)
@@ -87,6 +91,7 @@ fn read(file: &Path) -> HashMap<String, Place> {
                 at: (int("x")?, int("y")?).into(),
                 size: (int("width")?, int("height")?).into(),
                 maximized: keyfile.boolean(app, "maximized").unwrap_or(false),
+                centred: keyfile.boolean(app, "centred").unwrap_or(false),
             };
             (place.size.w > 0 && place.size.h > 0).then(|| (app.to_string(), place))
         })
@@ -141,11 +146,16 @@ impl State {
         let Some(output) = self.output_at(center(frame)) else {
             return false;
         };
+        let centred = window.filling.is_none()
+            && window
+                .centred
+                .is_some_and(|centred| centred.at == window.location);
         let place = Place {
             output: output.name(),
             at: frame.loc - usable_area(&output).loc,
             size,
             maximized: window.looks_maximized(),
+            centred,
         };
         self.shell.places.by_app.insert(app, place);
         true
@@ -193,6 +203,17 @@ impl State {
             return;
         };
         let maximized = place.maximized;
+        if place.centred && !maximized {
+            let at = centered_on(size, area);
+            if let Some(window) = self.shell.window_mut(id) {
+                window.location = at;
+                window.centred = Some(Centred {
+                    at,
+                    middle: at + Point::from((size.w / 2, size.h / 2)),
+                });
+            }
+            return;
+        }
         let at = area.loc + place.at;
         let location = Point::from((
             at.x.clamp(area.loc.x, area.loc.x + (area.size.w - size.w).max(0)),

@@ -103,3 +103,45 @@ fn where_windows_are_is_kept_from_one_run_to_the_next() {
     session.settle();
     assert_eq!(frame(&session.window(window.id)), (60, 50, 420, 300));
 }
+
+#[test]
+fn the_next_window_of_an_app_left_in_the_middle_opens_there_and_keeps_its_middle() {
+    let folder = tempfile::tempdir().unwrap();
+    let session = remembering(&folder.path().join("window-places"));
+    let (client, first) = session.open_window(kept());
+    close(&session, client, first.id);
+
+    // Taller than the last one, as a preview shaped to another file is,
+    // then shrinking to fit what it shows.
+    let (_client, window) = session.open_window(
+        Solid::new("kept", 0xFF0000)
+            .size(300, 400)
+            .keeping_its_own_size()
+            .resizing_on_keys(&[(200, 120)]),
+    );
+    session.settle();
+    let (width, height) = session.size;
+    let middle = |id| {
+        let (x, y, w, h) = frame(&session.window(id));
+        (x + w / 2, y + h / 2)
+    };
+    let in_the_middle =
+        |(x, y): (i32, i32)| x.abs_diff(width / 2) <= 1 && y.abs_diff(height / 2) <= 1;
+    assert!(
+        in_the_middle(middle(window.id)),
+        "opened around {:?}",
+        middle(window.id)
+    );
+    let before = frame(&session.window(window.id));
+    session.type_text("k");
+    support::wait_until(
+        || frame(&session.window(window.id)) != before,
+        "the window taking its own size",
+    );
+    session.settle();
+    assert!(
+        in_the_middle(middle(window.id)),
+        "resized around {:?}",
+        middle(window.id)
+    );
+}

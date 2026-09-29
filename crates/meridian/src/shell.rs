@@ -31,10 +31,13 @@ use crate::{
     state::{Closing, State},
     tiling::{TILED, Tile},
     titlebar::Titlebar,
-    window::{CORNER_RADIUS, Window, WindowId, center},
+    window::{CORNER_RADIUS, Centred, Window, WindowId, center},
 };
 
-fn centered_on(size: Size<i32, Logical>, area: Rectangle<i32, Logical>) -> Point<i32, Logical> {
+pub(crate) fn centered_on(
+    size: Size<i32, Logical>,
+    area: Rectangle<i32, Logical>,
+) -> Point<i32, Logical> {
     Point::from((
         area.loc.x + ((area.size.w - size.w) / 2).max(0),
         area.loc.y + ((area.size.h - size.h) / 2).max(0),
@@ -169,6 +172,7 @@ impl State {
             return;
         }
         self.keep_resize_anchor(id);
+        self.keep_centred(id);
         let has_buffer = with_renderer_surface_state(root, |surface| surface.buffer().is_some())
             .unwrap_or(false);
         match (was_mapped, has_buffer) {
@@ -196,6 +200,46 @@ impl State {
         });
         if taken == Some(asked) && !asked.1 {
             window.resize_anchor = None;
+        }
+    }
+
+    fn keep_centred(&mut self, id: WindowId) {
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        let Some(centred) = window.centred else {
+            return;
+        };
+        let placed_elsewhere = window.location != centred.at
+            || window.tile.is_some()
+            || window.fills()
+            || window.resize_anchor.is_some();
+        if placed_elsewhere || !window.mapped {
+            if placed_elsewhere && let Some(window) = self.shell.window_mut(id) {
+                window.centred = None;
+            }
+            return;
+        }
+        let size = window.frame().size;
+        let Some(area) = self
+            .output_at(centred.middle.to_f64())
+            .map(|output| usable_area(&output))
+        else {
+            return;
+        };
+        let at = Point::from((
+            (centred.middle.x - size.w / 2).clamp(
+                area.loc.x,
+                area.loc.x.max(area.loc.x + area.size.w - size.w),
+            ),
+            (centred.middle.y - size.h / 2).clamp(
+                area.loc.y,
+                area.loc.y.max(area.loc.y + area.size.h - size.h),
+            ),
+        ));
+        if let Some(window) = self.shell.window_mut(id) {
+            window.location = at;
+            window.centred = Some(Centred { at, ..centred });
         }
     }
 
@@ -235,6 +279,10 @@ impl State {
                 (None, Some(area)) => centered_on(size, area),
                 (None, None) => Point::default(),
             };
+            window.centred = (over_parent.is_none() && area.is_some()).then(|| Centred {
+                at: window.location,
+                middle: window.location + Point::from((size.w / 2, size.h / 2)),
+            });
         }
         if opening && parent.is_none() {
             self.put_where_last(id);

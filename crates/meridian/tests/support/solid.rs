@@ -125,6 +125,11 @@ pub struct Solid {
     pub child: Option<Child>,
     /// The smallest it lets itself be made.
     pub min_size: Option<(i32, i32)>,
+    /// Sizes it takes by itself, one for each key it hears.
+    pub resizing: Vec<(i32, i32)>,
+    /// Keeps to its own size whatever it is asked for, as a dialog shaped
+    /// to what it shows does.
+    pub own_size: bool,
     /// Tells the test what it hears of the keyboard.
     pub input: bool,
     /// Asks to have every key to itself while it has the keyboard.
@@ -258,6 +263,8 @@ impl Solid {
             shadow: None,
             child: None,
             min_size: None,
+            resizing: Vec::new(),
+            own_size: false,
             input: false,
             inhibit_shortcuts: false,
             inhibit_idle: false,
@@ -403,6 +410,18 @@ impl Solid {
 
     pub fn min_size(mut self, width: i32, height: i32) -> Self {
         self.min_size = Some((width, height));
+        self
+    }
+
+    /// Takes the next of `sizes` by itself on each key it hears.
+    pub fn resizing_on_keys(mut self, sizes: &[(i32, i32)]) -> Self {
+        self.input = true;
+        self.resizing = sizes.to_vec();
+        self
+    }
+
+    pub fn keeping_its_own_size(mut self) -> Self {
+        self.own_size = true;
         self
     }
 
@@ -1063,9 +1082,10 @@ impl Client {
         let rounded = self.options.decorations == Decorations::Rounded;
         let (tint, pane) = (self.options.tint, self.options.glass);
         let shadow = self.options.shadow;
+        let own_size = self.options.own_size;
         let window = &mut self.windows[index];
         let (width, height) = match window.configured {
-            Some((width, height)) if width > 0 && height > 0 => (width, height),
+            Some((width, height)) if width > 0 && height > 0 && !own_size => (width, height),
             _ => window.size,
         };
         let (buffer_width, buffer_height) = (width + 2 * margin, height + 2 * margin);
@@ -1455,7 +1475,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
         event: wl_keyboard::Event,
         (): &(),
         _: &Connection,
-        _: &QueueHandle<Self>,
+        handle: &QueueHandle<Self>,
     ) {
         match event {
             wl_keyboard::Event::Keymap { fd, size, .. } => {
@@ -1480,6 +1500,12 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
             wl_keyboard::Event::Key { key, state, .. } => {
                 let pressed = state == WEnum::Value(wl_keyboard::KeyState::Pressed);
                 client.hear(Heard::Key { code: key, pressed });
+                if pressed && !client.options.resizing.is_empty() {
+                    let last = client.windows.len() - 1;
+                    client.windows[last].size = client.options.resizing.remove(0);
+                    client.windows[last].configured = None;
+                    client.draw(last, handle);
+                }
                 let text = client
                     .xkb
                     .as_ref()

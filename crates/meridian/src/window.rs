@@ -50,6 +50,14 @@ impl fmt::Display for WindowId {
     }
 }
 
+/// A window as Meridian centered it: where its top left was put, and the
+/// middle it was put around.
+#[derive(Debug, Clone, Copy)]
+pub struct Centred {
+    pub at: Point<i32, Logical>,
+    pub middle: Point<i32, Logical>,
+}
+
 #[derive(Debug)]
 pub struct Window {
     pub id: WindowId,
@@ -93,6 +101,9 @@ pub struct Window {
     /// While its frame is being resized from some edges: those, and the frame
     /// when it began, whose opposite edges stay where they were.
     pub resize_anchor: Option<(Edges, Rectangle<i32, Logical>)>,
+    /// Where Meridian centered it as it opened, and the middle it was given,
+    /// until something else places it.
+    pub centred: Option<Centred>,
     /// The shadow going over to the look of the window's new focus.
     pub refocus: Option<Fade>,
     /// How many times its surfaces committed, which tells a capture of it
@@ -162,6 +173,7 @@ impl Window {
             ids: ElementIds::default(),
             motion: None,
             resize_anchor: None,
+            centred: None,
             refocus: None,
             commits: 0,
             minimizations: 0,
