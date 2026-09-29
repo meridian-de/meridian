@@ -21,6 +21,12 @@
       <summary>Whether the shell is made of glass</summary>
       <description>What is behind the dock, the top bar's islands and the shell's cards shows through them blurred; otherwise they are solid.</description>
     </key>
+    <key name="glass-clarity" type="d">
+      <range min="0" max="1"/>
+      <default>0.0</default>
+      <summary>How clear glass is</summary>
+      <description>From 0, frosted, to 1, as clear as keeps text over glass readable: what is behind is blurred less, and dark glass darkens it less.</description>
+    </key>
     <key name="dark-style-scheduled" type="b">
       <default>false</default>
       <summary>The dark style on a schedule</summary>

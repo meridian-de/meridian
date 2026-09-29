@@ -492,6 +492,7 @@ impl Gpu {
             &shell.glazed,
             &pictured,
             shell.desktop.look.wallpaper.primary.into(),
+            shell.desktop.glass_clarity,
             panes,
             &mut elements,
         );

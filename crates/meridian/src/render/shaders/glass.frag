@@ -13,15 +13,22 @@ uniform vec2 shape_size;
 uniform float radius;
 // 0 for none, 1 for dark, 2 for light.
 uniform float contrast;
+// How clear the glass is, from 0 for frosted to 1 for as clear as it gets.
+uniform float clarity;
 
 // Rec. 709 weights, for linear light.
 const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 // Blurring greys colours out; what shows through glass with a contrast is
-// made this much more colourful again.
+// made this much more colourful again, less so through clear glass, which
+// blurs less.
 const float SATURATION = 1.6;
+const float CLEAR_SATURATION = 1.3;
 // How bright what shows through dark glass gets at most, and light glass
-// at least, as a share of white, encoded.
+// at least, as a share of white, encoded. Clear dark glass lets through
+// what is brighter, as far as white text with the tint over it still
+// reads at 4.5:1; dark text over light glass needs all of its floor.
 const float BRIGHTEST_UNDER_DARK = 0.4;
+const float BRIGHTEST_UNDER_CLEAR_DARK = 0.46;
 const float DARKEST_UNDER_LIGHT = 0.48;
 
 vec4 at(vec2 pixel) {
@@ -43,14 +50,15 @@ float rolled_off(float value, float brightest) {
 vec3 through_glass(vec3 color, bool light) {
     color = max(color, 0.0);
     float grey = dot(color, LUMINANCE);
-    color = grey + SATURATION * (color - grey);
+    color = grey + mix(SATURATION, CLEAR_SATURATION, clarity) * (color - grey);
     float luminance = clamp(dot(color, LUMINANCE), 0.0, 1.0);
     if (light) {
         float lifted = 1.0 - rolled_off(1.0 - luminance, 1.0 - pow(DARKEST_UNDER_LIGHT, 2.2));
         float white = luminance < 1.0 ? max(0.0, (lifted - luminance) / (1.0 - luminance)) : 0.0;
         color = mix(color, vec3(1.0), white);
     } else {
-        float toned = rolled_off(luminance, pow(BRIGHTEST_UNDER_DARK, 2.2));
+        float brightest = mix(BRIGHTEST_UNDER_DARK, BRIGHTEST_UNDER_CLEAR_DARK, clarity);
+        float toned = rolled_off(luminance, pow(brightest, 2.2));
         color = luminance > 1e-6 ? color * (toned / luminance) : vec3(toned);
     }
     return clamp(color, 0.0, 1.0);

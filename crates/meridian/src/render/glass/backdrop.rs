@@ -22,7 +22,9 @@ use crate::render::OutputElement;
 pub struct Backdrop {
     /// Where on the output it is, in its pixels.
     pub area: Rectangle<i32, Physical>,
-    pub frost: u32,
+    /// How many times it is halved, and how far each pass spreads.
+    pub halvings: u32,
+    pub spread: f32,
     damage: OutputDamageTracker,
     behind: GlesTexture,
     drawn: bool,
@@ -35,17 +37,18 @@ impl Backdrop {
     pub fn new(
         renderer: &mut GlesRenderer,
         area: Rectangle<i32, Physical>,
-        frost: u32,
+        (halvings, spread): (u32, f32),
         scale: Scale<f64>,
     ) -> Result<Self, GlesError> {
         let size = (area.size.w.max(1), area.size.h.max(1)).into();
         Ok(Self {
             area,
-            frost,
+            halvings,
+            spread,
             damage: OutputDamageTracker::new(area.size, scale, Transform::Normal),
             behind: renderer.create_buffer(Fourcc::Abgr8888, size)?,
             drawn: false,
-            chain: Chain::new(renderer, area.size, frost, true)?,
+            chain: Chain::new(renderer, area.size, halvings, spread, true)?,
             commit: CommitCounter::default(),
         })
     }

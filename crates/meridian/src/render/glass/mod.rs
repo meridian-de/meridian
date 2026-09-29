@@ -44,6 +44,7 @@ const DITHER: &str = include_str!("../shaders/dither.glsl");
 /// what it has.
 const SLACK: i32 = 32;
 const WALLPAPER_FROST: u32 = 5;
+const CLEAREST: f64 = 1.5;
 
 /// The programs glass is drawn with, compiled once per renderer.
 #[derive(Debug, Clone)]
@@ -65,7 +66,10 @@ impl GlassShaders {
                 .replace("//_COVERAGE_", COVERAGE)
                 .replace("//_DITHER_", DITHER)
         };
-        let texel = [UniformName::new("texel", UniformType::_2f)];
+        let texel = [
+            UniformName::new("texel", UniformType::_2f),
+            UniformName::new("spread", UniformType::_1f),
+        ];
         let down = |first: &str| {
             source(include_str!("../shaders/blur_down.frag")).replace("//_FIRST_", first)
         };
@@ -84,6 +88,7 @@ impl GlassShaders {
                     UniformName::new("shape_size", UniformType::_2f),
                     UniformName::new("radius", UniformType::_1f),
                     UniformName::new("contrast", UniformType::_1f),
+                    UniformName::new("clarity", UniformType::_1f),
                 ],
             )?,
         })
@@ -123,8 +128,18 @@ struct Found {
     placed: Vec<Placed>,
 }
 
-fn reach(frost: u32) -> i32 {
-    2 << frost
+fn reach(halvings: u32) -> i32 {
+    2 << halvings
+}
+
+/// How many times what is behind glass of `frost` is halved, and how far
+/// each pass spreads, as clear as `clarity`, from 0 to 1, has it: the blur
+/// loses up to `CLEAREST` halvings, and a part of one by spreading less, so
+/// that it thins out smoothly.
+fn thinned(frost: u32, clarity: f64) -> (u32, f32) {
+    let halvings = (f64::from(frost) - CLEAREST * clarity.clamp(0.0, 1.0)).max(1.0);
+    let whole = halvings.ceil();
+    (whole as u32, 2f64.powf(halvings - whole) as f32)
 }
 
 /// Puts the blur of what is behind each glass surface, and each picture of
@@ -138,6 +153,7 @@ pub fn frost(
     glazed: &[WlSurface],
     pictured: &[Pictured<'_>],
     clear: Color32F,
+    clarity: f64,
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
 ) {
@@ -163,7 +179,7 @@ pub fn frost(
 
     for found in found {
         glaze(
-            renderer, shaders, scale, whole, clear, panes, elements, found,
+            renderer, shaders, scale, whole, clear, clarity, panes, elements, found,
         );
     }
 }
@@ -175,6 +191,7 @@ fn glaze(
     scale: Scale<f64>,
     whole: Rectangle<i32, Physical>,
     clear: Color32F,
+    clarity: f64,
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
     Found {
@@ -191,18 +208,21 @@ fn glaze(
     else {
         return;
     };
-    let Some(needed) = grown(bounds, reach(glass.frost)).intersection(whole) else {
+    let (halvings, spread) = thinned(glass.frost, clarity);
+    let Some(needed) = grown(bounds, reach(halvings)).intersection(whole) else {
         return;
     };
     let fits = panes.surfaces.get(&key).is_some_and(|glazed| {
-        glazed.backdrop.frost == glass.frost && glazed.backdrop.area.contains_rect(needed)
+        let backdrop = &glazed.backdrop;
+        (backdrop.halvings, backdrop.spread) == (halvings, spread)
+            && backdrop.area.contains_rect(needed)
     });
     if !fits {
         let Some(area) = grown(needed, SLACK).intersection(whole) else {
             return;
         };
-        let area = evened(area, 1 << glass.frost, whole);
-        match Backdrop::new(renderer, area, glass.frost, scale) {
+        let area = evened(area, 1 << halvings, whole);
+        match Backdrop::new(renderer, area, (halvings, spread), scale) {
             Ok(backdrop) => {
                 panes.surfaces.insert(
                     key.clone(),
@@ -255,6 +275,7 @@ fn glaze(
                 area: glazed.backdrop.area,
                 shape: *shape,
                 contrast: glass.contrast,
+                clarity: clarity as f32,
             });
             match bounds {
                 Some(bounds) => OutputElement::Bounded(Bounded::new(pane, bounds)),
@@ -354,7 +375,13 @@ pub fn frosted(
     picture: &GlesTexture,
 ) -> Result<GlesTexture, GlesError> {
     let size = picture.size();
-    let mut chain = Chain::new(renderer, (size.w, size.h).into(), WALLPAPER_FROST, false)?;
+    let mut chain = Chain::new(
+        renderer,
+        (size.w, size.h).into(),
+        WALLPAPER_FROST,
+        1.0,
+        false,
+    )?;
     chain.blur(renderer, shaders, picture)?;
     let blurred = chain.blurred();
     let half = blurred.size();
@@ -373,7 +400,14 @@ pub fn frosted(
         Transform::Normal,
         1.0,
         Some(&shaders.pane),
-        &pane_uniforms(whole.size.to_f64(), (0.0, 0.0), flat, 0.0, Contrast::None),
+        &pane_uniforms(
+            whole.size.to_f64(),
+            (0.0, 0.0),
+            flat,
+            0.0,
+            Contrast::None,
+            0.0,
+        ),
     )?;
     let _ = frame.finish()?;
     drop(target);
@@ -415,6 +449,19 @@ mod tests {
 
         let at_edge = evened(Rectangle::new((780, 0).into(), (20, 20).into()), 16, output);
         assert_eq!(at_edge, Rectangle::new((768, 0).into(), (32, 32).into()));
+    }
+
+    #[test]
+    fn clearer_glass_is_halved_fewer_times_and_spreads_less() {
+        let near = |(halvings, spread): (u32, f32), wanted: (u32, f32)| {
+            halvings == wanted.0 && (spread - wanted.1).abs() < 1e-6
+        };
+        assert!(near(thinned(4, 0.0), (4, 1.0)));
+        assert!(near(thinned(4, 0.5), (4, 2f32.powf(-0.75))));
+        assert!(near(thinned(4, 1.0), (3, 2f32.powf(-0.5))));
+        // Never less than one halving, and no clearer than the clearest.
+        assert!(near(thinned(1, 1.0), (1, 1.0)));
+        assert!(near(thinned(4, 3.0), (3, 2f32.powf(-0.5))));
     }
 
     #[test]

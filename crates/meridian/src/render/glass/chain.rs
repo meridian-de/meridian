@@ -22,15 +22,18 @@ use super::GlassShaders;
 pub struct Chain {
     levels: Vec<GlesTexture>,
     whole: bool,
+    spread: f32,
 }
 
 impl Chain {
-    /// For pictures `size` large, halved `halvings` times, the blur ending
-    /// at their size when `whole`, at half of it otherwise.
+    /// For pictures `size` large, halved `halvings` times, each pass
+    /// spreading `spread` of its usual reach, the blur ending at their size
+    /// when `whole`, at half of it otherwise.
     pub fn new(
         renderer: &mut GlesRenderer,
         size: Size<i32, Physical>,
         halvings: u32,
+        spread: f32,
         whole: bool,
     ) -> Result<Self, GlesError> {
         let levels = (u32::from(!whole)..=halvings)
@@ -39,7 +42,11 @@ impl Chain {
                 renderer.create_buffer(Fourcc::Abgr16161616f, (size.w, size.h).into())
             })
             .collect::<Result<_, _>>()?;
-        Ok(Self { levels, whole })
+        Ok(Self {
+            levels,
+            whole,
+            spread,
+        })
     }
 
     /// Blurs `picture`, encoded as drawn, into the first level.
@@ -57,12 +64,12 @@ impl Chain {
             } else {
                 &shaders.down
             };
-            pass(renderer, program, &from, level)?;
+            pass(renderer, program, &from, level, self.spread)?;
             from = level.clone();
         }
         let last = self.levels.len() - 1;
         for level in self.levels[..last].iter_mut().rev() {
-            pass(renderer, &shaders.up, &from, level)?;
+            pass(renderer, &shaders.up, &from, level, self.spread)?;
             from = level.clone();
         }
         Ok(())
@@ -87,6 +94,7 @@ fn pass(
     program: &GlesTexProgram,
     from: &GlesTexture,
     into: &mut GlesTexture,
+    spread: f32,
 ) -> Result<(), GlesError> {
     let source = from.size();
     let size = into.size();
@@ -103,10 +111,10 @@ fn pass(
         Transform::Normal,
         1.0,
         Some(program),
-        &[Uniform::new(
-            "texel",
-            (1.0 / source.w as f32, 1.0 / source.h as f32),
-        )],
+        &[
+            Uniform::new("texel", (1.0 / source.w as f32, 1.0 / source.h as f32)),
+            Uniform::new("spread", spread),
+        ],
     )?;
     let _ = frame.finish()?;
     Ok(())

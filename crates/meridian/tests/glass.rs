@@ -119,6 +119,26 @@ fn an_app_asking_for_what_is_behind_blurred_gets_it() {
 }
 
 #[test]
+fn clearer_glass_blurs_less_but_still_blurs() {
+    let behind = Behind::start();
+    let _glass = behind.glass_at(300, Contrast::None);
+    let frosted = behind.session.screenshot().pixel(386, 250);
+    behind
+        .session
+        .change_settings(|desktop| desktop.glass_clarity = 1.0);
+    let mut clear = frosted;
+    wait_until(
+        || {
+            clear = behind.session.screenshot().pixel(386, 250);
+            clear[2] + 0x10 < frosted[2]
+        },
+        "less of the blue beside it blurred into the red",
+    );
+    let edge = behind.session.screenshot().pixel(398, 250);
+    assert!(mixed(edge), "clearest glass does not blur: {edge:02x?}");
+}
+
+#[test]
 fn the_corners_are_round() {
     let behind = Behind::start();
     let _glass = behind.glass_at(405, Contrast::None);

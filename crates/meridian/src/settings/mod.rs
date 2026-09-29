@@ -34,6 +34,8 @@ pub struct Desktop {
     /// The shell is made of glass, and so is what the overview shows behind
     /// its cards: the wallpaper, blurred.
     pub glass: bool,
+    /// How clear glass is, from 0 for frosted to 1 for as clear as it gets.
+    pub glass_clarity: f64,
     /// Applied to windows as they open, in order.
     pub window_rules: Vec<WindowRule>,
     pub night_light: NightLight,

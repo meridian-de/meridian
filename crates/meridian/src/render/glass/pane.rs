@@ -35,6 +35,8 @@ pub struct GlassElement {
     pub area: Rectangle<i32, Physical>,
     pub shape: Placed,
     pub contrast: Contrast,
+    /// From 0, frosted, to 1, as clear as glass gets.
+    pub clarity: f32,
 }
 
 impl Element for GlassElement {
@@ -98,6 +100,7 @@ impl RenderElement<GlesRenderer> for GlassElement {
                 (size.w, size.h),
                 self.shape.radius,
                 self.contrast,
+                self.clarity,
             ),
         )
     }
@@ -108,13 +111,14 @@ impl RenderElement<GlesRenderer> for GlassElement {
 }
 
 /// What glass.frag takes, all in the blur's pixels: its size, where the
-/// shape is on it and how round.
+/// shape is on it and how round, and how clear it is.
 pub fn pane_uniforms(
     blur: smithay::utils::Size<f64, Physical>,
     origin: (f64, f64),
     size: (f64, f64),
     radius: f64,
     contrast: Contrast,
+    clarity: f32,
 ) -> Vec<Uniform<'static>> {
     let contrast: f32 = match contrast {
         Contrast::None => 0.0,
@@ -127,5 +131,6 @@ pub fn pane_uniforms(
         Uniform::new("shape_size", (size.0 as f32, size.1 as f32)),
         Uniform::new("radius", radius as f32),
         Uniform::new("contrast", contrast),
+        Uniform::new("clarity", clarity),
     ]
 }

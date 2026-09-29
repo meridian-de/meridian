@@ -220,7 +220,15 @@ impl Store {
                 ],
             ),
             keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
-            appearance: open(APPEARANCE, &["animation-speed", "minimize-effect", "glass"]),
+            appearance: open(
+                APPEARANCE,
+                &[
+                    "animation-speed",
+                    "minimize-effect",
+                    "glass",
+                    "glass-clarity",
+                ],
+            ),
             meridian_keybindings: open(MERIDIAN_KEYBINDINGS, &meridian_keys),
             displays: open(
                 DISPLAYS,
@@ -306,6 +314,7 @@ impl Store {
         if let Some(appearance) = &self.appearance {
             desktop.animations.speed = appearance.double("animation-speed");
             desktop.glass = appearance.boolean("glass");
+            desktop.glass_clarity = appearance.double("glass-clarity");
             if appearance.string("minimize-effect") == "magic-lamp" {
                 desktop.animations.minimize = MinimizeEffect::MagicLamp;
             }
