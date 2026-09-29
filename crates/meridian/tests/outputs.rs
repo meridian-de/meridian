@@ -9,7 +9,9 @@ use meridian::{
 use smithay::utils::Size;
 use wayland_client::protocol::wl_output::Transform;
 use wayland_protocols::wp::content_type::v1::client::wp_content_type_v1::Type;
-use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
+};
 
 use support::{
     BACKGROUND, Heard, Session, Solid, close_to,
@@ -566,6 +568,55 @@ fn a_panel_moves_off_a_display_unplugged_and_waits_out_having_none() {
     };
     // A panel closed would have gone for good.
     wait_panel_on(&session, &plugged.name);
+}
+
+fn desktop_layer(session: &Session, name: &str, layer: Layer) -> Running {
+    let client = session.open(Solid::new(name, 0x3B4C66).layered(Layered {
+        layer,
+        anchor: Anchor::all(),
+        ..Layered::default()
+    }));
+    client
+        .heard()
+        .wait_for("the layer surface drawn", |heard| *heard == Heard::Drawn);
+    client
+}
+
+#[track_caller]
+fn wait_layers_on(session: &Session, output: &str) {
+    wait_until(
+        || {
+            let Response::Layers(layers) = session.request(Request::Layers) else {
+                panic!("not the layers");
+            };
+            layers.len() == 2 && layers.iter().all(|layer| layer.output == output)
+        },
+        &format!("both layers on {output}"),
+    );
+}
+
+#[test]
+fn a_background_and_a_bottom_surface_that_choose_no_display_are_kept_on_the_primary_one() {
+    let mut layout = vec![
+        kept("HEADLESS-1", (WIDTH, HEIGHT), (0, 0), 1.0),
+        kept("HEADLESS-2", (WIDTH, HEIGHT), (WIDTH, 0), 1.0),
+    ];
+    layout[1].primary = true;
+    let session = kept_session(vec![layout], 2);
+    wait_until(
+        || session.output("HEADLESS-2").primary,
+        "HEADLESS-2 primary",
+    );
+    let _background = desktop_layer(&session, "background", Layer::Background);
+    let _bottom = desktop_layer(&session, "bottom", Layer::Bottom);
+    wait_layers_on(&session, "HEADLESS-2");
+    let mut layout = vec![
+        kept("HEADLESS-1", (WIDTH, HEIGHT), (0, 0), 1.0),
+        kept("HEADLESS-2", (WIDTH, HEIGHT), (WIDTH, 0), 1.0),
+    ];
+    layout[0].primary = true;
+    session.change_settings(|desktop| desktop.layouts = vec![layout]);
+    wait_layers_on(&session, "HEADLESS-1");
 }
 
 fn tearing(session: &Session) -> bool {

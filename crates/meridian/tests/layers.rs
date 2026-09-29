@@ -426,3 +426,78 @@ fn the_layers_are_told_where_they_are() {
         }]
     );
 }
+
+fn desktop_with_menu(session: &Session, layer_on: Layer, menu: bool) -> Running {
+    layer(
+        session,
+        "desktop",
+        100,
+        Layered {
+            layer: layer_on,
+            anchor: Anchor::all(),
+            popup: true,
+            menu,
+            ..Layered::default()
+        },
+    )
+}
+
+fn menu_over_a_window(session: &Session, layer_on: Layer, menu: bool) -> (Running, Running) {
+    let desktop = desktop_with_menu(session, layer_on, menu);
+    let (client, window) = session.open_window(Solid::new("window", 0xFF0000).with_input());
+    session.move_window(window.id, 0, 0);
+    session.settle();
+    let (width, height) = session.size;
+    session.click(width - 50, height - 50);
+    desktop
+        .heard()
+        .wait_for("the popup", |heard| *heard == Heard::PopupShown);
+    session.settle();
+    (desktop, client)
+}
+
+const MENU_INSIDE: (i32, i32) = (60, 60);
+
+#[test]
+fn a_menu_of_a_surface_under_the_windows_is_drawn_over_them() {
+    for layer_on in [Layer::Background, Layer::Bottom] {
+        let session = Session::start();
+        let (_desktop, _window) = menu_over_a_window(&session, layer_on, false);
+        assert_color(&session.screenshot(), MENU_INSIDE, [0xF0, 0xF0, 0xF0]);
+    }
+}
+
+#[test]
+fn a_press_on_a_menu_of_a_surface_under_the_windows_reaches_the_menu() {
+    for (layer_on, menu) in [
+        (Layer::Background, false),
+        (Layer::Bottom, false),
+        (Layer::Bottom, true),
+    ] {
+        let session = Session::start();
+        let (desktop, window) = menu_over_a_window(&session, layer_on, menu);
+        session.click(MENU_INSIDE.0, MENU_INSIDE.1);
+        desktop.heard().wait_for("the press on the menu", |heard| {
+            matches!(heard, Heard::Pressed { .. })
+        });
+        session.settle();
+        assert!(
+            !window
+                .heard()
+                .heard()
+                .iter()
+                .any(|heard| matches!(heard, Heard::Pressed { .. })),
+            "the window under the menu was pressed ({layer_on:?}, menu {menu})"
+        );
+    }
+}
+
+#[test]
+fn a_menu_of_a_surface_under_the_windows_is_not_shown_over_a_fullscreen_window() {
+    let session = Session::start();
+    let (_desktop, _window) = menu_over_a_window(&session, Layer::Bottom, false);
+    let (_client, cover) = session.open_window(Solid::new("cover", 0x0000FF));
+    session.fullscreen(cover.id, Switch::On);
+    session.settle();
+    assert_color(&session.screenshot(), MENU_INSIDE, [0x00, 0x00, 0xFF]);
+}

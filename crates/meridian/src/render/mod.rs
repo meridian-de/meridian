@@ -184,6 +184,9 @@ pub fn output_elements(
     }
     painter.switcher(output, shell.switcher.as_ref());
     painter.snap_layouts(output, shell.snap_layouts.as_ref());
+    if shell.desktop_shows(output) {
+        painter.desktop_menus(output, shell);
+    }
     painter.layers(output, shell.layers_above(output), shell);
     let bounds = shell
         .outputs
@@ -1026,7 +1029,18 @@ impl Painter<'_> {
                 let origin = (geometry.loc - surface.geometry().loc)
                     .to_physical_precise_round(self.place.scale);
                 let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-                    surface.render_elements(self.renderer, origin, self.place.scale, alpha);
+                    if BELOW.contains(&layer) {
+                        render_elements_from_surface_tree(
+                            self.renderer,
+                            surface.wl_surface(),
+                            origin,
+                            self.place.scale,
+                            alpha,
+                            Kind::Unspecified,
+                        )
+                    } else {
+                        surface.render_elements(self.renderer, origin, self.place.scale, alpha)
+                    };
                 self.elements.extend(elements.into_iter().map(|element| {
                     OutputElement::Surface(posed(
                         element,
@@ -1035,6 +1049,40 @@ impl Painter<'_> {
                         Point::default(),
                     ))
                 }));
+            }
+        }
+    }
+
+    fn desktop_menus(&mut self, output: &Output, shell: &Shell) {
+        let map = layer_map_for_output(output);
+        for &layer in &BELOW {
+            for surface in map.layers_on(layer).rev() {
+                let alpha = shell.layer_shown(surface.namespace(), self.now);
+                let Some(geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
+                    continue;
+                };
+                let origin = geometry.loc - surface.geometry().loc;
+                for (popup, offset) in PopupManager::popups_for_surface(surface.wl_surface()) {
+                    let at = (origin + offset - popup.geometry().loc)
+                        .to_physical_precise_round(self.place.scale);
+                    let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                        render_elements_from_surface_tree(
+                            self.renderer,
+                            popup.wl_surface(),
+                            at,
+                            self.place.scale,
+                            alpha,
+                            Kind::Unspecified,
+                        );
+                    self.elements.extend(elements.into_iter().map(|element| {
+                        OutputElement::Surface(posed(
+                            element,
+                            Point::default(),
+                            Scale::from(1.0),
+                            Point::default(),
+                        ))
+                    }));
+                }
             }
         }
     }

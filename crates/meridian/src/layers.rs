@@ -80,6 +80,12 @@ impl Shell {
             &ABOVE
         }
     }
+
+    /// Whether the desktop shows on an output, which a fullscreen window in
+    /// front covers, its menus with it.
+    pub fn desktop_shows(&self, output: &Output) -> bool {
+        self.layers_above(output).len() == ABOVE.len()
+    }
 }
 
 impl WlrLayerShellHandler for State {
@@ -300,9 +306,16 @@ impl State {
         point: Point<f64, Logical>,
     ) -> Option<(LayerSurface, SurfaceHit)> {
         let output = self.output_at(point)?;
-        layer_under(&output, self.shell.layers_above(&output), point).filter(|(surface, _)| {
-            !(self.overview_active() && self.shell.overview_hides(surface.namespace()))
-        })
+        let menus = self
+            .shell
+            .desktop_shows(&output)
+            .then(|| desktop_menu_under(&output, point))
+            .flatten();
+        menus
+            .or_else(|| layer_under(&output, self.shell.layers_above(&output), point))
+            .filter(|(surface, _)| {
+                !(self.overview_active() && self.shell.overview_hides(surface.namespace()))
+            })
     }
 
     pub(crate) fn layer_below(
@@ -344,6 +357,25 @@ impl State {
             self.update_keyboard_focus();
         }
     }
+}
+
+fn desktop_menu_under(
+    output: &Output,
+    point: Point<f64, Logical>,
+) -> Option<(LayerSurface, SurfaceHit)> {
+    let map = layer_map_for_output(output);
+    let within = point - output.current_location().to_f64();
+    BELOW.iter().find_map(|&layer| {
+        map.layers_on(layer).rev().find_map(|surface| {
+            let location = map.layer_geometry(surface)?.loc - surface.geometry().loc;
+            let (hit, at) = surface.surface_under(
+                within - location.to_f64(),
+                WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE,
+            )?;
+            let origin = (output.current_location() + location + at).to_f64();
+            Some((surface.clone(), (hit, origin)))
+        })
+    })
 }
 
 fn layer_under(
