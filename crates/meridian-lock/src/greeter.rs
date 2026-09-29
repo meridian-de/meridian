@@ -52,12 +52,7 @@ pub fn run() -> glib::ExitCode {
 
 fn add_slate_accent() {
     let style = gtk::CssProvider::new();
-    style.load_from_string(
-        ":root {
-             --accent-bg-color: #6f8396;
-             --accent-fg-color: white;
-         }",
-    );
+    style.load_from_string(include_str!("greeter.css"));
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
             &display,
