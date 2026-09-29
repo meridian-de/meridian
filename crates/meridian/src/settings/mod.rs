@@ -93,6 +93,8 @@ pub struct Behaviour {
     /// The focused app keeps most of the graphics memory, where the system
     /// lets it.
     pub vram_for_focused_app: bool,
+    /// The desktop's icons run, where a program for them is installed.
+    pub desktop_icons: bool,
 }
 
 impl Default for Behaviour {
@@ -109,6 +111,7 @@ impl Default for Behaviour {
             performance_overlay: false,
             cpu_for_focused_app: true,
             vram_for_focused_app: true,
+            desktop_icons: false,
         }
     }
 }

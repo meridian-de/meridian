@@ -63,6 +63,11 @@
       <summary>Prioritize VRAM for the focused app</summary>
       <description>When video memory runs out, the focused app keeps most of it and apps in the background are moved to system memory first. Needs Linux 6.15 or later and the meridian-dmem system service.</description>
     </key>
+    <key name="desktop-icons" type="b">
+      <default>true</default>
+      <summary>Show icons on the desktop</summary>
+      <description>The files of the desktop folder, Home, the trash and drives, as icons on the wallpaper, by spiral-desktop when it is installed.</description>
+    </key>
     <key name="window-rules" type="aa{sv}">
       <default>[]</default>
       <summary>Rules for windows as they open</summary>

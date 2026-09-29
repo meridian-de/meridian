@@ -357,6 +357,7 @@ impl Store {
             desktop.behaviour.performance_overlay = behaviour.boolean("performance-overlay");
             desktop.behaviour.cpu_for_focused_app = behaviour.boolean("cpu-for-focused-app");
             desktop.behaviour.vram_for_focused_app = behaviour.boolean("vram-for-focused-app");
+            desktop.behaviour.desktop_icons = behaviour.boolean("desktop-icons");
             desktop.window_rules =
                 super::rules::read_window_rules(&behaviour.value("window-rules"));
         }

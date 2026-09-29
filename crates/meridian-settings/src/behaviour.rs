@@ -1,6 +1,7 @@
 //! How windows answer the pointer, what the overview shows, whether frame
-//! rates show and whether CPU and VRAM are prioritized for the focused app,
-//! which meridian reads, and where the shell saves screenshots.
+//! rates show, whether CPU and VRAM are prioritized for the focused app and
+//! whether the desktop shows icons, which meridian reads, and where the shell
+//! saves screenshots.
 
 use adw::prelude::*;
 use serde::Deserialize;
@@ -37,6 +38,16 @@ pub fn page() -> gtk::Widget {
                     .build();
             }
             follow_screenshot_folder(&builder, &behaviour);
+            if desktop_icons_installed() {
+                object::<gtk::Widget>(&builder, "desktop_group").set_visible(true);
+                behaviour
+                    .bind(
+                        "desktop-icons",
+                        &object::<adw::SwitchRow>(&builder, "desktop_icons"),
+                        "active",
+                    )
+                    .build();
+            }
             show_where_supported(
                 object(&builder, "cpu_for_focused_app"),
                 object(&builder, "vram_for_focused_app"),
@@ -54,6 +65,10 @@ pub fn page() -> gtk::Widget {
         }
     }
     object(&builder, "page")
+}
+
+fn desktop_icons_installed() -> bool {
+    glib::find_program_in_path("spiral-desktop").is_some()
 }
 
 #[derive(Deserialize)]

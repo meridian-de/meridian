@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Change Background…
+Icon=preferences-desktop-wallpaper
+Exec=@bindir@/meridian-settings appearance
+TryExec=@bindir@/meridian-settings
+OnlyShowIn=meridian;

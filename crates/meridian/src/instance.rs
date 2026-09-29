@@ -55,6 +55,7 @@ impl Instance {
                                 .with_context(|| format!("listening on {}", path.display()))?,
                         );
                     }
+                    state.desktop_icons_ready();
                     let (sender, receiver) = channel::channel();
                     event_loop
                         .handle()
@@ -87,6 +88,7 @@ impl Instance {
                             .run(None, &mut state, State::flush)
                             .context("running the event loop");
                         state.remember_places();
+                        state.stop_desktop_icons();
                         ran
                     }
                     Err(error) => {

@@ -1282,6 +1282,41 @@ mod behaviour {
         assert_eq!(settings.get(BEHAVIOUR, "vram-for-focused-app"), "true");
     }
 
+    /// Where the desktop's switch is, below the frame rates, with the two
+    /// priority rows hidden.
+    const DESKTOP_ICONS: i32 = 939;
+
+    fn spiral_desktop_installed(session: &Session) {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = session.directory().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("spiral-desktop");
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn no_icons_on_the_desktop() {
+        let settings = Settings::prepared(
+            Session::builder().size(1600, 1100),
+            spiral_desktop_installed,
+        )
+        .tall(1060);
+        settings.open(Page::Behaviour);
+        settings.click(SWITCH_X, DESKTOP_ICONS);
+        settings.wait_value(BEHAVIOUR, "desktop-icons", "false");
+    }
+
+    #[test]
+    fn no_switch_for_icons_where_spiral_is_not_installed() {
+        let settings = Settings::start(Session::builder().size(1600, 1100)).tall(1060);
+        settings.open(Page::Behaviour);
+        settings.session.compositor().settle();
+        settings.click(SWITCH_X, DESKTOP_ICONS);
+        settings.session.compositor().settle();
+        assert_eq!(settings.get(BEHAVIOUR, "desktop-icons"), "true");
+    }
+
     #[test]
     fn screenshots_back_in_the_pictures() {
         const RESET_FOLDER: (i32, i32) = (846, 703);
@@ -2681,5 +2716,63 @@ mod network {
                 .get()
                 .unwrap();
         assert_eq!(device.as_str(), PHONE);
+    }
+}
+
+mod desktop_menu {
+    use super::*;
+
+    const APPEARANCE: (i32, i32) = (80, 72);
+
+    fn page_shown(settings: &Settings) -> Vec<u8> {
+        let shot = settings.session.compositor().screenshot();
+        let row = shot.width as usize * 4;
+        (0..shot.height as usize)
+            .flat_map(|y| shot.pixels[y * row + 240 * 4..y * row + 950 * 4].to_vec())
+            .collect()
+    }
+
+    fn exec_of(entry: &str) -> Vec<String> {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/desktop-menu")
+            .join(entry);
+        let bindir = std::path::Path::new(SETTINGS).parent().unwrap();
+        let exec = std::fs::read_to_string(file)
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("Exec=").map(str::to_owned))
+            .expect("an Exec line");
+        exec.replace("@bindir@", &bindir.to_string_lossy())
+            .split(' ')
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn opens(entry: &str, page: (i32, i32)) {
+        let settings = Settings::standard();
+        settings.open(Page::Behaviour);
+        let before = page_shown(&settings);
+        let exec = exec_of(entry);
+        let mut command = settings.session.command(&exec[0]);
+        command.args(&exec[1..]);
+        assert!(command.status().expect("the entry runs").success());
+        settings.session.compositor().settle();
+        let opened = page_shown(&settings);
+        assert_ne!(opened, before, "{entry} left the page as it was");
+        settings.click(page.0, page.1);
+        assert!(
+            opened == page_shown(&settings),
+            "{entry} opened another page"
+        );
+    }
+
+    #[test]
+    fn change_background_opens_appearance() {
+        opens("meridian-background.desktop.in", APPEARANCE);
+    }
+
+    #[test]
+    fn display_settings_opens_displays() {
+        opens("meridian-displays.desktop.in", Page::Displays.at());
     }
 }

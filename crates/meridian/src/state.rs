@@ -85,6 +85,7 @@ use crate::{
     control::{ControlSocket, Reply, Subscriber},
     cursor::Cursor,
     curtain::Curtain,
+    desktop_icons::DesktopIcons,
     eis::Eis,
     glass::{self, Glass},
     hdr::{self, Hdr},
@@ -179,6 +180,7 @@ pub struct State {
     pub priority: Option<Priority>,
     /// Starts what Meridian runs, once the loop runs at realtime priority.
     pub spawner: Option<Spawner>,
+    pub desktop_icons: DesktopIcons,
     /// Where pictures are handed back once loaded.
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
 
@@ -597,6 +599,7 @@ impl State {
             touchscreens: 0,
             pen: Pen::default(),
             spawner: None,
+            desktop_icons: DesktopIcons::new(config.desktop_icons_program.clone()),
             priority: config.cgroups.clone().map(|places| {
                 let bus = session::bus_address(&config.environment, gio::BusType::Session);
                 Priority::start(places, bus)
@@ -702,6 +705,9 @@ impl State {
         }
         if previous.night_light != self.shell.desktop.night_light {
             self.follow_night_light();
+        }
+        if previous.behaviour.desktop_icons != self.shell.desktop.behaviour.desktop_icons {
+            self.follow_desktop_icons();
         }
         if previous.behaviour.screen_time && !self.shell.desktop.behaviour.screen_time {
             self.shell.screen_time.forget();

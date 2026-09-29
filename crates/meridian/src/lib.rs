@@ -12,6 +12,7 @@ pub mod control;
 mod cpu;
 mod cursor;
 mod curtain;
+mod desktop_icons;
 mod dialogs;
 mod eis;
 mod gestures;
@@ -117,6 +118,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         Some(command) => state.spawn(command),
         None => {}
     }
+    state.desktop_icons_ready();
     let ran = event_loop
         .run(None, &mut state, State::flush)
         .context("running the event loop");
@@ -124,6 +126,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         state.go_under_curtain(&mut event_loop);
         state.leave_for(vt, &mut event_loop);
     }
+    state.stop_desktop_icons();
     state.remember_places();
     state.keep_screen_time();
     if let Some(session) = state.session.take() {

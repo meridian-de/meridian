@@ -83,6 +83,9 @@ install:
     # Display managers list the sessions they can start from wayland-sessions.
     {{paths}} data/meridian.desktop.in > {{datadir}}/wayland-sessions/meridian.desktop
     {{paths}} data/org.meridian.Settings.desktop.in > {{datadir}}/applications/org.meridian.Settings.desktop
+    # Spiral's desktop menu offers these two beside its own entries.
+    mkdir -p {{datadir}}/spiral/desktop-menu
+    for entry in meridian-background meridian-displays; do {{paths}} data/desktop-menu/$entry.desktop.in > {{datadir}}/spiral/desktop-menu/$entry.desktop; done
     # The top bar's sound and the volume keys go through the daemon over D-Bus,
     # which starts it when first asked.
     {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
@@ -110,6 +113,7 @@ uninstall:
     rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/meridian-mimeapps.list
+    rm -f {{datadir}}/spiral/desktop-menu/meridian-background.desktop {{datadir}}/spiral/desktop-menu/meridian-displays.desktop
     rm -f {{userunitdir}}/meridian-session.target
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
