@@ -263,9 +263,11 @@ fn glaze(
         OutputElement::Bounded(bounded) => Some(bounded.bounds()),
         _ => None,
     };
+    // Topmost first, and a shape added later is over those before it.
     let panes: Vec<OutputElement> = placed
         .iter()
         .zip(&glazed.ids)
+        .rev()
         .map(|(shape, id)| {
             let pane = OutputElement::Glass(GlassElement {
                 id: id.clone(),

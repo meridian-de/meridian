@@ -64,11 +64,15 @@ pub enum Tier {
     /// All of the screen, under light content whatever the style: it keeps
     /// what shows through dark, and so does the rest of its window.
     Backdrop,
+    /// A part set into another's glass, as a tile into a card, which keeps
+    /// its own colors: the glass under it has its own rim.
+    Inset,
 }
 
 impl Tier {
     fn frost(self) -> u32 {
         match self {
+            Self::Inset => 1,
             Self::Bar => 3,
             Self::Card | Self::Menu | Self::Dialog => 4,
             Self::Backdrop => 6,
@@ -82,16 +86,18 @@ impl Tier {
             Self::Menu => "glass-menu",
             Self::Dialog => "glass-dialog",
             Self::Backdrop => "glass-backdrop",
+            Self::Inset => "glass-inset",
         }
     }
 }
 
-const TIER_CLASSES: [&str; 5] = [
+const TIER_CLASSES: [&str; 6] = [
     "glass-bar",
     "glass-card",
     "glass-menu",
     "glass-dialog",
     "glass-backdrop",
+    "glass-inset",
 ];
 
 type Shape = (i32, i32, i32, i32, i32, f64);
@@ -334,10 +340,13 @@ impl Glass {
             if let Some(widget) = part.widget.upgrade() {
                 unstyle(&widget);
                 if on {
-                    widget.add_css_class("glass");
                     widget.add_css_class(part.tier.class());
                 }
-                set_class(&widget, "light", light);
+                // A part set into glass keeps its own colors.
+                if part.tier != Tier::Inset {
+                    set_class(&widget, "glass", on);
+                    set_class(&widget, "light", light);
+                }
             }
         }
         if let Some(window) = pane.window.upgrade() {
@@ -418,17 +427,22 @@ fn shapes(window: &gtk::Widget, parts: &[Part]) -> Vec<Shape> {
             if !widget.is_drawable() {
                 return None;
             }
-            let bounds = widget.compute_bounds(window)?;
+            let mut bounds = widget.compute_bounds(window)?;
+            let radius = match part.corners {
+                Corners::Radius(radius) => radius,
+                Corners::Pill => (f64::from(bounds.height()) / 2.0).round() as i32,
+            };
+            // What a part is set into may be scrolled or closing up, and
+            // shows only so much of it.
+            if part.tier == Tier::Inset {
+                bounds = shown_of(&widget, window, bounds)?;
+            }
             let opacity = opacity_of(&widget);
             let width = f64::from(bounds.width()).round() as i32;
             let height = f64::from(bounds.height()).round() as i32;
             if width <= 0 || height <= 0 || opacity <= 0.0 {
                 return None;
             }
-            let radius = match part.corners {
-                Corners::Radius(radius) => radius,
-                Corners::Pill => height / 2,
-            };
             Some((
                 (f64::from(bounds.x()) + offset_x).round() as i32,
                 (f64::from(bounds.y()) + offset_y).round() as i32,
@@ -439,6 +453,19 @@ fn shapes(window: &gtk::Widget, parts: &[Part]) -> Vec<Shape> {
             ))
         })
         .collect()
+}
+
+fn shown_of(
+    widget: &gtk::Widget,
+    window: &gtk::Widget,
+    bounds: gtk::graphene::Rect,
+) -> Option<gtk::graphene::Rect> {
+    std::iter::successors(widget.parent(), gtk::Widget::parent)
+        .take_while(|ancestor| ancestor != window)
+        .filter(|ancestor| ancestor.overflow() == gtk::Overflow::Hidden)
+        .try_fold(bounds, |shown, ancestor| {
+            shown.intersection(&ancestor.compute_bounds(window)?)
+        })
 }
 
 fn opacity_of(widget: &gtk::Widget) -> f64 {

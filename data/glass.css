@@ -14,6 +14,8 @@
      glass-menu      4   a menu's or tooltip's card; the popover casts the shadow
      glass-dialog    4   a card body text goes over
      glass-backdrop  6   all of the screen; its surface stays dark
+     glass-inset     1   a part set into another's glass, sent after it,
+                         keeping its own colours (no "glass" class)
 
    and "light" too in the light style, with the contrast set light, or dark
    otherwise. The shapes sent are rounded as the parts' border-radius. */
