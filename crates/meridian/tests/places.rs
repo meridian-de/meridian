@@ -145,3 +145,22 @@ fn the_next_window_of_an_app_left_in_the_middle_opens_there_and_keeps_its_middle
         middle(window.id)
     );
 }
+
+#[test]
+fn a_modal_dialog_opens_in_the_middle_wherever_the_last_one_was() {
+    let folder = tempfile::tempdir().unwrap();
+    let session = remembering(&folder.path().join("window-places"));
+    let (client, first) = session.open_window(kept().modal());
+    session.move_window(first.id, 100, 80);
+    session.settle();
+    close(&session, client, first.id);
+
+    let (_client, window) = session.open_window(kept().modal());
+    session.settle();
+    let (x, y, width, height) = frame(&session.window(window.id));
+    let (screen_width, screen_height) = session.size;
+    assert_eq!(
+        (x, y),
+        ((screen_width - width) / 2, (screen_height - height) / 2)
+    );
+}

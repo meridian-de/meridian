@@ -210,6 +210,14 @@ impl State {
         let Some(centred) = window.centred else {
             return;
         };
+        // Resized from its edges as a dialog is, it keeps its middle.
+        if window.resize_anchor.is_some_and(|(edges, _)| edges.centred) {
+            let at = window.location;
+            if let Some(window) = self.shell.window_mut(id) {
+                window.centred = Some(Centred { at, ..centred });
+            }
+            return;
+        }
         let placed_elsewhere = window.location != centred.at
             || window.tile.is_some()
             || window.fills()

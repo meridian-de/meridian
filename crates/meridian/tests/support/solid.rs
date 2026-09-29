@@ -130,6 +130,9 @@ pub struct Solid {
     /// Keeps to its own size whatever it is asked for, as a dialog shaped
     /// to what it shows does.
     pub own_size: bool,
+    /// Says it is modal, with no parent, as a dialog of a program with no
+    /// window of its own does.
+    pub modal: bool,
     /// Tells the test what it hears of the keyboard.
     pub input: bool,
     /// Asks to have every key to itself while it has the keyboard.
@@ -265,6 +268,7 @@ impl Solid {
             min_size: None,
             resizing: Vec::new(),
             own_size: false,
+            modal: false,
             input: false,
             inhibit_shortcuts: false,
             inhibit_idle: false,
@@ -417,6 +421,11 @@ impl Solid {
     pub fn resizing_on_keys(mut self, sizes: &[(i32, i32)]) -> Self {
         self.input = true;
         self.resizing = sizes.to_vec();
+        self
+    }
+
+    pub fn modal(mut self) -> Self {
+        self.modal = true;
         self
     }
 
@@ -741,7 +750,12 @@ impl Client {
         if let Some((width, height)) = self.options.min_size.filter(|_| !child) {
             toplevel.set_min_size(width, height);
         }
-        let dialog = (child && self.options.child == Some(Child::Modal)).then(|| {
+        let modal = if child {
+            self.options.child == Some(Child::Modal)
+        } else {
+            self.options.modal
+        };
+        let dialog = modal.then(|| {
             let dialogs = self.dialogs.as_ref().expect("xdg_wm_dialog_v1");
             let dialog = dialogs.get_xdg_dialog(&toplevel, handle, ());
             dialog.set_modal();

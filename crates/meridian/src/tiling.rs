@@ -223,6 +223,7 @@ impl Tile {
             right: edges.right && self.right.share() < 1.0,
             top: edges.top && self.top.share() > 0.0,
             bottom: edges.bottom && self.bottom.share() < 1.0,
+            centred: false,
         }
     }
 
@@ -638,6 +639,7 @@ mod tests {
             right,
             top,
             bottom,
+            centred: false,
         };
         let (left, right) = (
             edges(true, false, false, false),

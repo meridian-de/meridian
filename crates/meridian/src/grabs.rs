@@ -120,6 +120,9 @@ pub struct Edges {
     pub right: bool,
     pub top: bool,
     pub bottom: bool,
+    /// The edges across move too, as far the other way, so that the frame
+    /// keeps its middle: a modal dialog stays where it was put.
+    pub centred: bool,
 }
 
 impl Edges {
@@ -131,6 +134,7 @@ impl Edges {
             right: point.x >= middle.x,
             top: point.y < middle.y,
             bottom: point.y >= middle.y,
+            centred: false,
         }
     }
 
@@ -156,6 +160,7 @@ impl Edges {
         grabbed: Size<i32, Logical>,
         delta: Point<i32, Logical>,
     ) -> Size<i32, Logical> {
+        let delta = if self.centred { delta + delta } else { delta };
         let width = if self.left {
             grabbed.w - delta.x
         } else if self.right {
@@ -180,12 +185,16 @@ impl Edges {
         grabbed: Rectangle<i32, Logical>,
         size: Size<i32, Logical>,
     ) -> Point<i32, Logical> {
-        let x = if self.left {
+        let x = if self.centred && (self.left || self.right) {
+            grabbed.loc.x + (grabbed.size.w - size.w) / 2
+        } else if self.left {
             grabbed.loc.x + grabbed.size.w - size.w
         } else {
             grabbed.loc.x
         };
-        let y = if self.top {
+        let y = if self.centred && (self.top || self.bottom) {
+            grabbed.loc.y + (grabbed.size.h - size.h) / 2
+        } else if self.top {
             grabbed.loc.y + grabbed.size.h - size.h
         } else {
             grabbed.loc.y
@@ -212,6 +221,7 @@ impl From<ResizeEdge> for Edges {
             right,
             top,
             bottom,
+            centred: false,
         }
     }
 }

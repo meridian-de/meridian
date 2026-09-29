@@ -100,8 +100,12 @@ fn read(file: &Path) -> HashMap<String, Place> {
 
 fn kept_app(window: &Window) -> Option<String> {
     let app = window.app_id();
-    (window.mapped && window.parent().is_none() && !window.picture_in_picture && !app.is_empty())
-        .then_some(app)
+    (window.mapped
+        && window.parent().is_none()
+        && !window.modal()
+        && !window.picture_in_picture
+        && !app.is_empty())
+    .then_some(app)
 }
 
 impl State {
@@ -175,7 +179,7 @@ impl State {
 
     pub(crate) fn last_size(&self, id: WindowId) -> Option<Size<i32, Logical>> {
         let window = self.shell.window(id)?;
-        if window.parent().is_some() {
+        if window.parent().is_some() || window.modal() {
             return None;
         }
         let (area, place) = self.last_place(&window.app_id())?;

@@ -485,6 +485,7 @@ impl State {
                 right: x >= right - corner,
                 top: y < top + corner,
                 bottom: y >= bottom - corner,
+                centred: false,
             };
             return Some((window.id, edges));
         }
@@ -551,6 +552,11 @@ impl State {
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
+        edges.centred = neighbours.is_empty() && window.tile.is_none() && window.modal();
+        // Moved since it was put in the middle, it is no longer kept there.
+        window
+            .centred
+            .take_if(|centred| centred.at != window.location);
         let grabbed = window.frame();
         window.resize_anchor = Some((edges, grabbed));
         window

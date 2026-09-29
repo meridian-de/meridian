@@ -60,6 +60,29 @@ fn dragging_the_bottom_right_corner_resizes() {
 }
 
 #[test]
+fn dragging_an_edge_of_a_modal_dialog_resizes_it_about_its_middle() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid").modal());
+    let (x, y, width, height) = frame(&window);
+    session.drag(
+        (x + width + 3, y + height / 2),
+        (x + width + 63, y + height / 2),
+    );
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x - 60, y, width + 120, height)
+    );
+    let (x, y, width, height) = frame(&session.window(window.id));
+    session.drag((x - 3, y - 3), (x + 17, y + 27));
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x + 20, y + 30, width - 40, height - 60)
+    );
+}
+
+#[test]
 fn dragging_the_top_left_corner_keeps_the_opposite_edges() {
     let session = Session::start();
     let (_client, window) = open(&session, red("solid"));
