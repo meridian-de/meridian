@@ -12,7 +12,7 @@ pub fn page() -> gtk::Widget {
                 &object(&builder, "style"),
                 &panel,
                 "style",
-                ["solid", "scheme", "floating"]
+                ["solid", "scheme", "floating", "floating-bar"]
                     .map(ToVariant::to_variant)
                     .into(),
                 None,

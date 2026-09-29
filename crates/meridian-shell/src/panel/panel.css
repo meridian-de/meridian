@@ -7,7 +7,8 @@ window.panel.scheme {
     color: var(--window-fg-color);
     box-shadow: inset 0 -1px alpha(var(--window-fg-color), 0.08);
 }
-window.panel.floating {
+window.panel.floating,
+window.panel.floating-bar {
     background-color: transparent;
     color: var(--window-fg-color);
 }
@@ -18,8 +19,13 @@ window.panel.floating {
 window.panel.floating .panel-bar {
     padding: 4px 6px;
 }
-window.panel.floating .panel-island {
+/* A floating bar is as tall as the islands, and as far from the edges. */
+window.panel.floating-bar .panel-bar {
+    margin: 4px 6px;
     padding: 0 3px;
+}
+window.panel.floating .panel-island,
+window.panel.floating-bar .panel-bar {
     background-color: alpha(var(--window-bg-color), 0.92);
     border-radius: 99px;
     box-shadow: 0 1px 3px alpha(black, 0.25), inset 0 0 0 1px alpha(var(--window-fg-color), 0.06);

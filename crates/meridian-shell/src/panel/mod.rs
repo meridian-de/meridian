@@ -27,6 +27,7 @@ use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("panel.css");
 const FLOATING_PADDING: i32 = 4;
+const FLOATING: [&str; 2] = ["floating", "floating-bar"];
 
 const ACTIONS: &[&str] = &[
     "new-window",
@@ -45,6 +46,7 @@ pub struct Panel {
     settings: Option<gio::Settings>,
     interface: Option<gio::Settings>,
     window: gtk::Window,
+    bar: gtk::CenterBox,
     start: gtk::Box,
     middle: gtk::Box,
     end: gtk::Box,
@@ -135,6 +137,7 @@ impl Panel {
             settings: settings_if_installed("org.meridian.panel"),
             interface: settings_if_installed("org.gnome.desktop.interface"),
             window,
+            bar,
             start,
             middle,
             end,
@@ -173,7 +176,10 @@ impl Panel {
     }
 
     fn fit_zone(&self) {
-        if !self.window.has_css_class("floating") {
+        if !FLOATING
+            .iter()
+            .any(|&style| self.window.has_css_class(style))
+        {
             self.window.auto_exclusive_zone_enable();
             return;
         }
@@ -317,7 +323,7 @@ impl Panel {
 
     fn apply_settings(&self) {
         let style = self.string("style", "solid");
-        for name in ["scheme", "floating"] {
+        for name in ["scheme", "floating", "floating-bar"] {
             if style == name {
                 self.window.add_css_class(name);
             } else {
@@ -331,6 +337,11 @@ impl Panel {
             } else {
                 self.shell.glass.unmake(island);
             }
+        }
+        if style == "floating-bar" {
+            self.shell.glass.make(&self.bar, Corners::Pill, Tier::Bar);
+        } else {
+            self.shell.glass.unmake(&self.bar);
         }
         if style == "scheme" {
             self.shell

@@ -610,23 +610,56 @@ fn the_wheel_over_the_dots_goes_between_workspaces_in_the_overview_too() {
     assert!(compositor.overview_shown(), "still open");
 }
 
-#[test]
-fn a_floating_bar_keeps_windows_as_far_below_as_it_floats() {
-    // With no room kept around tiled windows to leave that to.
+fn floating(style: &str) -> (Panel, Image) {
     let panel = Panel::start_with(&[("org/meridian/behaviour", "edge-tiling", "false")]);
     let solid = panel.usable_top();
     let mut command = panel.session.command("gsettings");
-    command.args(["set", "org.meridian.panel", "style", "floating"]);
+    command.args(["set", "org.meridian.panel", "style", style]);
     assert!(command.status().expect("gsettings runs").success());
     wait_until("the bar to float", || panel.usable_top() != solid);
     panel.session.compositor().settle();
     let image = panel.screenshot();
-    // Across the left island, past its round end.
-    let island: Vec<i32> = (0..panel.usable_top())
-        .filter(|&y| image.pixel(40, y).iter().all(|&channel| channel > 235))
-        .collect();
-    let (top, bottom) = (island[0], island[island.len() - 1]);
-    assert_eq!(panel.usable_top() - bottom - 1, top);
+    (panel, image)
+}
+
+fn on_bar(image: &Image, x: i32, y: i32) -> bool {
+    image.pixel(x, y).iter().all(|&channel| channel > 235)
+}
+
+#[test]
+fn a_floating_bar_keeps_windows_as_far_below_as_it_floats() {
+    for style in ["floating", "floating-bar"] {
+        let (panel, image) = floating(style);
+        // Across the left end, past its round corner.
+        let bar: Vec<i32> = (0..panel.usable_top())
+            .filter(|&y| on_bar(&image, 40, y))
+            .collect();
+        let (top, bottom) = (bar[0], bar[bar.len() - 1]);
+        assert_eq!(panel.usable_top() - bottom - 1, top, "{style}");
+    }
+}
+
+#[test]
+fn a_floating_bar_runs_whole_between_its_round_ends() {
+    let width = |style: &str| {
+        let (panel, image) = floating(style);
+        let (y, output) = (
+            panel.usable_top() / 2,
+            panel.session.compositor().outputs()[0].width,
+        );
+        // Between the ends and the middle, where islands leave a gap.
+        let gap = output / 4;
+        let across = (0..output).filter(|&x| on_bar(&image, x, y)).count();
+        (on_bar(&image, gap, y), across, output)
+    };
+    let (islands_at_gap, _, _) = width("floating");
+    let (bar_at_gap, across, output) = width("floating-bar");
+    assert!(!islands_at_gap, "islands leave the wallpaper between them");
+    assert!(bar_at_gap, "the bar runs on between its items");
+    assert!(
+        across > usize::try_from(output * 9 / 10).unwrap_or(0),
+        "{across} pixels of bar across {output}"
+    );
 }
 
 #[test]

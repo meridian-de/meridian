@@ -6,10 +6,11 @@
         <choice value="solid"/>
         <choice value="scheme"/>
         <choice value="floating"/>
+        <choice value="floating-bar"/>
       </choices>
       <default>'solid'</default>
       <summary>How the top bar looks</summary>
-      <description>"solid" is a black bar whatever the style; "scheme" follows the light or dark style; "floating" leaves the bar clear, with its items on islands of their own.</description>
+      <description>"solid" is a black bar whatever the style; "scheme" follows the light or dark style; "floating" leaves the bar clear, with its items on islands of their own; "floating-bar" rounds the whole bar and floats it clear of the edges.</description>
     </key>
     <key name="show-workspaces" type="b">
       <default>true</default>
