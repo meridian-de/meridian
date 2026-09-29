@@ -25,7 +25,7 @@ use self::protocol::{
 };
 
 const LOG_DOMAIN: &str = "meridian-glass";
-const STYLE: &str = include_str!("glass.css");
+const STYLE: &str = include_str!("../../../data/glass.css");
 
 #[allow(clippy::all, clippy::pedantic, non_upper_case_globals)]
 mod protocol {

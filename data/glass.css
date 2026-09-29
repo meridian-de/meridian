@@ -2,7 +2,21 @@
    show, a rim that catches the light, and a shadow for depth. One set of
    tokens per style and per tier, and the one rule that applies them, over
    whatever a surface's own rule gives it when it is not glass: only its
-   colours change, so nothing moves as glass comes or goes. */
+   colours change, so nothing moves as glass comes or goes.
+
+   An app drawing glass over meridian-glass-v1 loads this file one priority
+   above its own styles, only once it has bound the protocol, and gives each
+   part the class "glass" and one tier's, with the surface's frost set as
+   the tier has it (the most blurred tier on a surface wins):
+
+     glass-bar       3   a bar, a dock, a pill
+     glass-card      4   a card of its own
+     glass-menu      4   a menu's or tooltip's card; the popover casts the shadow
+     glass-dialog    4   a card body text goes over
+     glass-backdrop  6   all of the screen; its surface stays dark
+
+   and "light" too in the light style, with the contrast set light, or dark
+   otherwise. The shapes sent are rounded as the parts' border-radius. */
 .glass {
     --glass-background: alpha(#1c1c20, 0.15);
     --glass-foreground: white;
