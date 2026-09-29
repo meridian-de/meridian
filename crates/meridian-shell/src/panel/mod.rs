@@ -57,6 +57,8 @@ pub struct Panel {
     time: gtk::Label,
     tick: RefCell<Option<glib::SourceId>>,
     focused: RefCell<Option<Window>>,
+    hovered: RefCell<Option<gtk::Widget>>,
+    lensed: RefCell<Vec<(gtk::Widget, glib::SignalHandlerId)>>,
     listener: RefCell<Option<ListenerId>>,
     apps_listener: RefCell<Option<u64>>,
     _privacy: Rc<Privacy>,
@@ -148,6 +150,8 @@ impl Panel {
             time,
             tick: RefCell::default(),
             focused: RefCell::default(),
+            hovered: RefCell::default(),
+            lensed: RefCell::default(),
             listener: RefCell::default(),
             apps_listener: RefCell::default(),
             _privacy: privacy,
@@ -173,6 +177,62 @@ impl Panel {
             });
         }
         panel
+    }
+
+    fn follow_pointer(self: &Rc<Self>) {
+        let motion = gtk::EventControllerMotion::new();
+        let weak = Rc::downgrade(self);
+        motion.connect_motion(move |_, x, y| {
+            if let Some(panel) = weak.upgrade() {
+                let picked = panel.bar.pick(x, y, gtk::PickFlags::DEFAULT);
+                panel
+                    .hovered
+                    .replace(picked.and_then(|picked| applet(&picked)));
+                panel.lens();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        motion.connect_leave(move |_| {
+            if let Some(panel) = weak.upgrade() {
+                panel.hovered.replace(None);
+                panel.lens();
+            }
+        });
+        self.bar.add_controller(motion);
+    }
+
+    fn lens(self: &Rc<Self>) {
+        let glass = &self.shell.glass;
+        let has_glass = self.string("style", "solid") != "solid";
+        let hovered = self.hovered.borrow().clone();
+        let wanted = |applet: &gtk::Widget| {
+            has_glass
+                && (hovered.as_ref() == Some(applet)
+                    || applet.state_flags().contains(gtk::StateFlags::CHECKED))
+        };
+        let (kept, gone): (Vec<_>, Vec<_>) = self
+            .lensed
+            .take()
+            .into_iter()
+            .partition(|(applet, _)| wanted(applet));
+        for (applet, handler) in gone {
+            applet.disconnect(handler);
+            glass.unmake(&applet);
+        }
+        self.lensed.replace(kept);
+        let Some(hovered) = hovered.clone().filter(|hovered| {
+            wanted(hovered) && !self.lensed.borrow().iter().any(|(kept, _)| kept == hovered)
+        }) else {
+            return;
+        };
+        glass.make(&hovered, Corners::Pill, Tier::Inset);
+        let weak = Rc::downgrade(self);
+        let handler = hovered.connect_state_flags_changed(move |_, _| {
+            if let Some(panel) = weak.upgrade() {
+                panel.lens();
+            }
+        });
+        self.lensed.borrow_mut().push((hovered, handler));
     }
 
     fn fit_zone(&self) {
@@ -204,6 +264,7 @@ impl Panel {
     }
 
     fn follow(self: &Rc<Self>) {
+        self.follow_pointer();
         let panel = Rc::downgrade(self);
         self.listener
             .replace(Some(self.shell.wayland.connect_changed(move |change| {
@@ -531,4 +592,11 @@ impl Drop for Panel {
         }
         self.window.destroy();
     }
+}
+
+fn applet(picked: &gtk::Widget) -> Option<gtk::Widget> {
+    let ancestors = || std::iter::successors(Some(picked.clone()), gtk::Widget::parent);
+    ancestors()
+        .find(|widget| widget.has_css_class("workspaces"))
+        .or_else(|| ancestors().find(ObjectExt::is::<gtk::Button>))
 }
