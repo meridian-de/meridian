@@ -43,3 +43,6 @@ unreadable_literal = "allow"
 struct_excessive_bools = "allow"
 # Smithay names its protocol states that way.
 struct_field_names = "allow"
+
+[profile.release]
+lto = "thin"
