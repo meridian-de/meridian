@@ -103,6 +103,14 @@ popover.shell-menu > contents {
 .control-center button.wide-tile {
     padding: 0 14px 0 10px;
 }
+/* A toggle that is on tints the glass it is set into, rather than hiding
+   it. */
+.control-center.glass .on .tile-icon,
+.control-center.glass .tile-icon:checked,
+.control-center.glass button.small-tile:checked,
+.control-center.glass button.small-tile.on {
+    background-color: alpha(var(--accent-bg-color), 0.75);
+}
 .control-center .media {
     padding: 12px 12px 6px;
     border-radius: 30px;

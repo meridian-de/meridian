@@ -194,6 +194,7 @@ impl Notifications {
     ) -> Rc<Self> {
         motion::add_timed_style(STYLE);
         let (list, clear) = fill_section(section);
+        inset_when_shown(glass, &clear);
 
         let window = gtk::Window::builder()
             .application(application)
@@ -822,6 +823,7 @@ impl Notifications {
             }
             Row::More(app, label) => (self.expander(app, label).upcast(), None),
         };
+        inset_when_shown(&self.glass, &content);
         let slide = Slide::new(&content);
         // Above each, inside what closes up, so none is left between.
         slide.set_margin_top(ROW_SPACING);
@@ -1061,6 +1063,28 @@ impl Notifications {
             self.window.set_visible(false);
         }
     }
+}
+
+fn inset_when_shown(glass: &Rc<Glass>, widget: &impl IsA<gtk::Widget>) {
+    let glass = Rc::clone(glass);
+    widget.connect_map(move |widget| {
+        let widget = widget.upcast_ref::<gtk::Widget>();
+        if !widget.has_css_class("notification") {
+            glass.make(widget, Corners::Pill, Tier::Inset);
+            return;
+        }
+        glass.make(widget, Corners::Radius(24), Tier::Inset);
+        let mut within = vec![widget.clone()];
+        while let Some(part) = within.pop() {
+            if part.has_css_class("action") {
+                glass.make(&part, Corners::Pill, Tier::Inset);
+            }
+            within.extend(std::iter::successors(
+                part.first_child(),
+                gtk::Widget::next_sibling,
+            ));
+        }
+    });
 }
 
 fn fill_section(section: &gtk::Revealer) -> (gtk::Box, gtk::Button) {

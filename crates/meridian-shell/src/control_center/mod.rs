@@ -339,6 +339,32 @@ impl ControlCenter {
         self.shell
             .glass
             .make(&self.card, Corners::Radius(36), Tier::Card);
+        self.inset_tiles(content.upcast_ref());
+    }
+
+    fn inset_tiles(&self, widget: &gtk::Widget) {
+        let corners = if ["tile", "wide-tile", "small-tile", "circle", "tile-icon"]
+            .iter()
+            .any(|class| widget.has_css_class(class))
+        {
+            Some(Corners::Pill)
+        } else if widget.has_css_class("media") {
+            Some(Corners::Radius(30))
+        } else if widget.has_css_class("slider-card") {
+            Some(Corners::Radius(24))
+        } else if widget.has_css_class("cover") {
+            Some(Corners::Radius(10))
+        } else {
+            None
+        };
+        if let Some(corners) = corners {
+            self.shell.glass.make(widget, corners, Tier::Inset);
+        }
+        let mut child = widget.first_child();
+        while let Some(part) = child {
+            self.inset_tiles(&part);
+            child = part.next_sibling();
+        }
     }
 
     fn closer(self: &Rc<Self>) -> impl Fn() + 'static {
@@ -664,6 +690,7 @@ impl ControlCenter {
             self.tiles.last_child()
         };
         self.tiles.insert_child_after(&tile.widget, after.as_ref());
+        self.inset_tiles(tile.widget.upcast_ref());
         let weak = Rc::downgrade(self);
         tile.widget.connect_visible_notify(move |_| {
             if let Some(center) = weak.upgrade() {
