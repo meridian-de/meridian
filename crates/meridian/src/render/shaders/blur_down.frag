@@ -1,26 +1,28 @@
 //_SAMPLED_
 
-// One texel of the texture halved.
+//_LIGHT_
+
+// One texel of the texture being halved, in its coordinates.
 uniform vec2 texel;
 
 //_FIRST_
 
-// Kept inside the texture, which repeats past its edges. What is drawn is
-// encoded; the blur is of light, so the first pass takes it there.
+// A point of the texture, kept half a texel inside it, which repeats past
+// its edges. The first pass reads what was drawn, encoded, and takes it to
+// light, which the rest of the chain holds.
 vec4 at(vec2 coords) {
     vec4 color = texture2D(tex, clamp(coords, texel * 0.5, 1.0 - texel * 0.5));
 #if defined(FIRST)
-    if (color.a > 0.0)
-        color = vec4(pow(color.rgb / color.a, vec3(2.2)) * color.a, color.a);
+    color = to_light(color);
 #endif
     return color;
 }
 
-// Each sample lands between four texels, so that a few spread each over
-// sixteen.
+// Half of each pixel is the point under it, the rest four points each
+// between four texels, one along each diagonal.
 void main() {
     vec2 across = vec2(texel.x, -texel.y);
-    vec4 sum = at(v_coords) * 4.0
+    vec4 sum = 4.0 * at(v_coords)
         + at(v_coords - texel) + at(v_coords + texel)
         + at(v_coords - across) + at(v_coords + across);
     gl_FragColor = sum / 8.0 * alpha;
