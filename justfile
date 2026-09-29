@@ -62,6 +62,8 @@ install:
     install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml
     install -Dm644 data/meridian.portal {{datadir}}/xdg-desktop-portal/portals/meridian.portal
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
+    # Spiral opens folders in a Meridian session, below whatever the user chose.
+    install -Dm644 data/meridian-mimeapps.list {{datadir}}/applications/meridian-mimeapps.list
     install -Dm644 data/meridian-lock.pam {{sysconfdir}}/pam.d/meridian-lock
     # The display manager: its service, its PAM services and the login screen's user.
     install -Dm644 data/meridian-login.pam {{sysconfdir}}/pam.d/meridian-login
@@ -107,7 +109,7 @@ uninstall:
     rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter
     rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
-    rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop
+    rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{userunitdir}}/meridian-session.target
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
