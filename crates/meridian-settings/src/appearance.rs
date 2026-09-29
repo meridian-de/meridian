@@ -84,6 +84,7 @@ fn bind_style(
                 )
                 .build();
         }
+        bind_clarity(builder, appearance);
         bind_choices(
             &speed,
             appearance,
@@ -155,6 +156,24 @@ fn bind_style(
     };
     show(interface);
     interface.connect_changed(Some("accent-color"), move |interface, _| show(interface));
+}
+
+fn bind_clarity(builder: &gtk::Builder, appearance: &gio::Settings) {
+    appearance
+        .bind(
+            "glass-clarity",
+            &object::<gtk::Scale>(builder, "glass_clarity").adjustment(),
+            "value",
+        )
+        .build();
+    object::<adw::SwitchRow>(builder, "glass")
+        .bind_property(
+            "active",
+            &object::<gtk::Widget>(builder, "glass_clarity_row"),
+            "sensitive",
+        )
+        .sync_create()
+        .build();
 }
 
 fn bind_schedule(builder: &gtk::Builder, appearance: Option<&gio::Settings>) {

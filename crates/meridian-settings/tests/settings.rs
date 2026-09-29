@@ -220,8 +220,9 @@ mod appearance {
     const ANIMATION_SPEED: i32 = 1762;
     const MINIMIZE_EFFECT: i32 = 1817;
     const GLASS_SWITCH: (i32, i32) = (840, 1935);
-    const SHELL_DARK_SWITCH: (i32, i32) = (840, 1990);
-    const LAUNCHER: i32 = 2045;
+    const CLARITY_END: (i32, i32) = (849, 1990);
+    const SHELL_DARK_SWITCH: (i32, i32) = (840, 2045);
+    const LAUNCHER: i32 = 2100;
 
     const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
     const BLUE: [u8; 4] = [0x30, 0x30, 0xA0, 0xFF];
@@ -553,6 +554,13 @@ mod appearance {
         let settings = settings();
         settings.click(GLASS_SWITCH.0, GLASS_SWITCH.1);
         settings.wait_value("org.meridian.appearance", "glass", "true");
+        settings.click(CLARITY_END.0, CLARITY_END.1);
+        wait_until("glass to be clearer", || {
+            settings
+                .get("org.meridian.appearance", "glass-clarity")
+                .parse::<f64>()
+                .is_ok_and(|clarity| clarity > 0.9)
+        });
     }
 
     #[test]
