@@ -22,12 +22,6 @@ popover.card-menu.menu > contents > scrolledwindow > viewport > stack > box {
     color: white;
     border: 1px solid #424247;
 }
-.shell-menu-card.glass {
-    background-color: var(--glass-background);
-    color: var(--glass-foreground);
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-shine);
-}
 .shell-menu-card modelbutton {
     padding: 6px 12px;
     border-radius: 99px;
@@ -47,10 +41,4 @@ popover.card-menu.menu > contents > scrolledwindow > viewport > stack > box {
 }
 tooltip.shell-tooltip {
     border-radius: 99px;
-}
-tooltip.shell-tooltip.glass {
-    background-color: var(--glass-background);
-    color: var(--glass-foreground);
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-shine);
 }

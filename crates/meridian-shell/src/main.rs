@@ -8,7 +8,6 @@ mod color_picker;
 mod control_center;
 mod dock;
 mod emoji_picker;
-mod glass;
 mod launcher;
 mod menu;
 mod motion;
@@ -39,7 +38,6 @@ use crate::{
     clipboard_history::ClipboardHistory,
     dock::Dock,
     emoji_picker::EmojiPicker,
-    glass::Glass,
     overlays::Overlays,
     overview_search::OverviewSearch,
     panel::Panel,
@@ -48,6 +46,7 @@ use crate::{
     wayland::Wayland,
     window_menu::WindowMenu,
 };
+use meridian_glass::Glass;
 
 const LOG_DOMAIN: &str = "meridian-shell";
 
@@ -145,7 +144,7 @@ fn main() -> glib::ExitCode {
         let style = follow_style();
         menu::load_style();
         question::load_style();
-        let glass = Glass::new(&wayland);
+        let glass = Glass::shared();
         let shell = Rc::new(Shell {
             screenshots: Screenshots::new(&wayland, &glass, application),
             glass,

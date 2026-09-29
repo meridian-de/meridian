@@ -18,11 +18,11 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
     Shell, apps, calculator,
-    glass::Corners,
     motion::{self, Fade},
     search::{SETTINGS_PAGES, Searchable, SettingsPage, Usage, find_apps, finds, remember_started},
     session,
 };
+use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("overview_search.css");
 const WIDTH: i32 = 640;
@@ -166,7 +166,7 @@ impl OverviewSearch {
         keep_input_to(&window, &card);
         let fade = Fade::new(&card);
         fade.to(false, 0);
-        shell.glass.make(&card, Corners::Radius(24), 4);
+        shell.glass.make(&card, Corners::Radius(24), Tier::Card);
 
         let search = Rc::new(Self {
             shell: Rc::clone(shell),

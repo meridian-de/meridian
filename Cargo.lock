@@ -1394,6 +1394,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-glass"
+version = "0.1.0"
+dependencies = [
+ "gdk4-wayland",
+ "gio",
+ "glib",
+ "gtk4",
+ "libadwaita",
+ "wayland-client",
+ "wayland-scanner",
+]
+
+[[package]]
 name = "meridian-lock"
 version = "0.1.0"
 dependencies = [
@@ -1428,17 +1441,15 @@ dependencies = [
 name = "meridian-polkit-agent"
 version = "0.1.0"
 dependencies = [
- "gdk4-wayland",
  "gio",
  "glib",
  "glib-unix",
  "gtk4",
  "gtk4-layer-shell",
  "libadwaita",
+ "meridian-glass",
  "meridian-testing",
  "nix",
- "wayland-client",
- "wayland-scanner",
 ]
 
 [[package]]
@@ -1498,6 +1509,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "libadwaita",
+ "meridian-glass",
  "meridian-media",
  "meridian-testing",
  "rustix 1.1.5",

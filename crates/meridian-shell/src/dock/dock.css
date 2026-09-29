@@ -17,12 +17,6 @@ window.dock {
     border: 1px solid #424247;
     box-shadow: 0 2px 6px alpha(black, 0.25);
 }
-.dock-plate.glass {
-    background-color: var(--glass-background);
-    color: var(--glass-foreground);
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-shine), 0 4px 16px alpha(black, 0.2);
-}
 button.dock-item,
 button.dock-item:hover,
 button.dock-item:active,
@@ -63,12 +57,6 @@ popover.dock-name > contents {
     color: white;
     border: 1px solid #424247;
     box-shadow: 0 2px 6px alpha(black, 0.25);
-}
-.dock-name-pill.glass {
-    background-color: var(--glass-background);
-    color: var(--glass-foreground);
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-shine), 0 2px 8px alpha(black, 0.2);
 }
 popover.dock-stack .shell-menu-card {
     padding: 12px;

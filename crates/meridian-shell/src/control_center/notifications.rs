@@ -24,11 +24,11 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use super::alerts;
 use crate::{
-    glass::{Corners, Glass},
     motion::{self, settings_if_installed},
     schedule::{Keys, Schedule},
     slide::Slide,
 };
+use meridian_glass::{Corners, Glass, Tier};
 
 const PATH: &str = "/org/freedesktop/Notifications";
 const INTERFACE: &str = "org.freedesktop.Notifications";
@@ -942,7 +942,8 @@ impl Notifications {
             .build();
         let alone = self.banners.first_child().is_none();
         self.banners.prepend(&room);
-        self.glass.make(&shown.card, Corners::Radius(24), 4);
+        self.glass
+            .make(&shown.card, Corners::Radius(24), Tier::Card);
         room.set_transition_duration(if alone {
             0
         } else {

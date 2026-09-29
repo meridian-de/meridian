@@ -18,12 +18,12 @@ use gtk::{gdk, graphene, gsk};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
-    glass::{Corners, Glass},
     motion::{self, settings_if_installed},
     painted::Painted,
     session,
     wayland::Wayland,
 };
+use meridian_glass::{Corners, Glass, Tier};
 
 const STYLE: &str = include_str!("screenshot.css");
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -596,7 +596,7 @@ impl Tool {
             Edge::Top,
             top_bar_height(&screenshots.application, monitor) + BAR_GAP,
         );
-        screenshots.glass.make(&bar, Corners::Pill, 3);
+        screenshots.glass.make(&bar, Corners::Pill, Tier::Bar);
 
         let tool = Rc::new(Self {
             window,

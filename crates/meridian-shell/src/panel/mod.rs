@@ -17,13 +17,13 @@ use self::{layout::KeyboardLayout, privacy::Privacy, tray::Tray, workspaces::Dot
 use crate::{
     Shell, apps,
     control_center::ControlCenter,
-    glass::Corners,
     menu::{self, Opens},
     motion::{self, has_key, settings_if_installed},
     question::{Answer, Question},
     room, session,
     wayland::{Change, ListenerId, Window},
 };
+use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("panel.css");
 const FLOATING_PADDING: i32 = 4;
@@ -327,13 +327,15 @@ impl Panel {
         // A black bar stays black.
         for island in [&self.start, &self.middle, &self.end] {
             if style == "floating" {
-                self.shell.glass.make(island, Corners::Pill, 3);
+                self.shell.glass.make(island, Corners::Pill, Tier::Bar);
             } else {
                 self.shell.glass.unmake(island);
             }
         }
         if style == "scheme" {
-            self.shell.glass.make(&self.window, Corners::Radius(0), 3);
+            self.shell
+                .glass
+                .make(&self.window, Corners::Radius(0), Tier::Bar);
         } else {
             self.shell.glass.unmake(&self.window);
         }

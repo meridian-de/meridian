@@ -16,11 +16,11 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
     Shell,
-    glass::Corners,
     motion::{self, Unfold},
     overlays, session,
     wayland::Change,
 };
+use meridian_glass::{Corners, Tier};
 
 const ACTION: &str = "clipboard-history";
 const STYLE: &str = include_str!("clipboard_history.css");
@@ -113,7 +113,9 @@ impl ClipboardHistory {
             list,
             empty,
         });
-        shell.glass.make(&history.card, Corners::Radius(24), 4);
+        shell
+            .glass
+            .make(&history.card, Corners::Radius(24), Tier::Card);
         history.connect(&clear);
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&history);

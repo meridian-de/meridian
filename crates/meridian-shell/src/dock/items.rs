@@ -13,7 +13,8 @@ use adw::prelude::*;
 use gtk::{gdk, graphene};
 
 use super::{Dock, preview::Preview, stack::Folder};
-use crate::{glass::Corners, motion, wayland::Window};
+use crate::{motion, wayland::Window};
+use meridian_glass::{Corners, Tier};
 
 const NAME_RADIUS: i32 = 12;
 
@@ -219,7 +220,7 @@ impl Dock {
         name.set_parent(&button);
         self.shell
             .glass
-            .make(&pill, Corners::Radius(NAME_RADIUS), 3);
+            .make(&pill, Corners::Radius(NAME_RADIUS), Tier::Bar);
         let folder = (kind == Kind::Stack)
             .then(|| Folder::new(key.strip_prefix(super::STACK_KEY).unwrap_or(&key)));
         let item = Rc::new(Item {

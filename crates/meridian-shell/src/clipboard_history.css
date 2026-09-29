@@ -15,12 +15,6 @@ window.clipboard-history {
 .clipboard-history-card.shown {
     transform: none;
 }
-.clipboard-history-card.glass {
-    background-color: var(--glass-background);
-    color: var(--glass-foreground);
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-shine), 0 8px 24px alpha(black, 0.3);
-}
 .clipboard-history-title {
     margin: 0 12px 8px;
     font-weight: bold;

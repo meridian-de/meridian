@@ -8,15 +8,13 @@ license.workspace = true
 
 [dependencies]
 adw = { package = "libadwaita", version = "0.9.2", features = ["v1_6"] }
-gdk-wayland = { package = "gdk4-wayland", version = "0.11.5", features = ["wayland_crate"] }
 gio = "0.22.10"
 glib = "0.22.10"
 glib-unix = "0.22.8"
+meridian-glass = { path = "../meridian-glass" }
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_12"] }
 gtk4-layer-shell = "0.8.1"
 nix = { version = "0.31.3", features = ["user"] }
-wayland-client = "0.31.15"
-wayland-scanner = "0.31.11"
 
 [dev-dependencies]
 meridian-testing = { path = "../meridian-testing" }

@@ -8,13 +8,6 @@ window.shell-question {
     box-shadow: 0 8px 24px alpha(black, 0.3);
 }
 /* Over the screen dimmed, a clear card would leave its text unreadable. */
-.question-card.glass {
-    background-color: alpha(#1c1c20, 0.55);
-    box-shadow: var(--glass-shine), 0 8px 24px alpha(black, 0.2);
-}
-.question-card.glass.light {
-    background-color: alpha(#fbfbfd, 0.7);
-}
 .question-heading {
     font-weight: bold;
     font-size: 1.2em;

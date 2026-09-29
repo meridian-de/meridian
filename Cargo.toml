@@ -5,6 +5,7 @@ members = [
     "crates/meridian-daemon",
     "crates/meridian-displays",
     "crates/meridian-dmem",
+    "crates/meridian-glass",
     "crates/meridian-dm",
     "crates/meridian-lock",
     "crates/meridian-media",

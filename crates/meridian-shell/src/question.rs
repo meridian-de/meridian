@@ -10,7 +10,8 @@ use adw::prelude::*;
 use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use crate::{Shell, glass::Corners, motion, session};
+use crate::{Shell, motion, session};
+use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("question.css");
 const RADIUS: i32 = 28;
@@ -140,7 +141,9 @@ impl Question {
         ));
         layer.add_controller(beside);
 
-        shell.glass.make(&card, Corners::Radius(RADIUS), 4);
+        shell
+            .glass
+            .make(&card, Corners::Radius(RADIUS), Tier::Dialog);
         layer.present();
         unfold.to(true, motion::UNFOLD_MSEC, || ());
         match &self.extra {

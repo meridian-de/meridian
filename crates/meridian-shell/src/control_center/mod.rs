@@ -38,7 +38,8 @@ use self::{
         Page, STEP, Tile, circle_button, set_class, slider, slider_button, slider_card, titled,
     },
 };
-use crate::{Shell, glass::Corners, menu, motion, slide::Slide};
+use crate::{Shell, menu, motion, slide::Slide};
+use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("control_center.css");
 const KEY_ACTIONS: &[&str] = &[
@@ -335,7 +336,9 @@ impl ControlCenter {
         self.build_sound(sound_row);
         spaced(self.sound.upcast_ref());
         content.append(&self.notification_section);
-        self.shell.glass.make(&self.card, Corners::Radius(36), 4);
+        self.shell
+            .glass
+            .make(&self.card, Corners::Radius(36), Tier::Card);
     }
 
     fn closer(self: &Rc<Self>) -> impl Fn() + 'static {

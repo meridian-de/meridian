@@ -18,12 +18,12 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
     Shell, apps, calculator,
-    glass::Corners,
     motion::{self, Unfold},
     overlays,
     search::{NOT_FOUND, SETTINGS_PAGES, Searchable, finds, recent, remember_started},
     wayland::Rect,
 };
+use meridian_glass::{Corners, Tier};
 
 const ALL: usize = 0;
 const RECENT: usize = 1;
@@ -292,7 +292,9 @@ impl Launcher {
             stale: Cell::new(true),
             closing: Rc::default(),
         });
-        shell.glass.make(&launcher.card, Corners::Radius(24), 4);
+        shell
+            .glass
+            .make(&launcher.card, Corners::Radius(24), Tier::Card);
         launcher.connect(shell);
         launcher
     }

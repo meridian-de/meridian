@@ -1,7 +1,7 @@
 //! The shell's part of GTK's own connection to the compositor: every window
 //! in the session, where it is and the icon it set, the workspaces, pictures
-//! of GTK's displays, the clipboard, and the glass and idle inhibitors that
-//! go on the shell's own surfaces, which is why it has to be GTK's
+//! of GTK's displays, the clipboard, and the idle inhibitors that go on the
+//! shell's own surfaces, which is why it has to be GTK's
 //! connection and not one of its own.
 //!
 //! What the compositor sends for this module goes to a queue of its own. GDK
@@ -70,9 +70,6 @@ use self::clipboard::Clipboard;
 use crate::{
     LOG_DOMAIN,
     protocols::{
-        glass::{
-            meridian_glass_manager_v1::MeridianGlassManagerV1, meridian_glass_v1::MeridianGlassV1,
-        },
         window_boxes::{
             meridian_window_box_v1::{self, MeridianWindowBoxV1},
             meridian_window_boxes_v1::MeridianWindowBoxesV1,
@@ -218,7 +215,6 @@ pub struct Wayland {
     seat: Option<WlSeat>,
     manager: Option<ZwlrForeignToplevelManagerV1>,
     workspace_manager: Option<ExtWorkspaceManagerV1>,
-    glass: Option<MeridianGlassManagerV1>,
     idle_inhibit: Option<ZwpIdleInhibitManagerV1>,
     screencopy: Option<ZwlrScreencopyManagerV1>,
     shm: Option<WlShm>,
@@ -259,7 +255,6 @@ impl Wayland {
         let wayland = Rc::new(Self {
             manager: globals.bind(&handle, 1..=3, ()).ok(),
             workspace_manager: globals.bind(&handle, 1..=1, ()).ok(),
-            glass: globals.bind(&handle, 1..=1, ()).ok(),
             idle_inhibit: globals.bind(&handle, 1..=1, ()).ok(),
             screencopy: globals.bind(&handle, 1..=3, ()).ok(),
             shm: globals.bind(&handle, 1..=1, ()).ok(),
@@ -379,19 +374,6 @@ impl Wayland {
             manager.commit();
             self.flush();
         }
-    }
-
-    /// Glass for `surface`, when the compositor draws it.
-    pub fn glass(&self, surface: &WlSurface) -> Option<MeridianGlassV1> {
-        let glass = self
-            .glass
-            .as_ref()?
-            .get_glass(surface, &self.state.borrow().handle, ());
-        Some(glass)
-    }
-
-    pub fn has_glass(&self) -> bool {
-        self.glass.is_some()
     }
 
     /// Keeps the session from going idle while `surface` is shown.
@@ -1171,8 +1153,6 @@ fn read_picture(progress: &mut ShotProgress) -> Result<OutputPicture, String> {
 
 delegate_noop!(State: ignore MeridianWindowBoxesV1);
 delegate_noop!(State: ignore MeridianWindowIconsV1);
-delegate_noop!(State: ignore MeridianGlassManagerV1);
-delegate_noop!(State: ignore MeridianGlassV1);
 delegate_noop!(State: ignore ZwpIdleInhibitManagerV1);
 delegate_noop!(State: ignore ZwpIdleInhibitorV1);
 delegate_noop!(State: ZwlrScreencopyManagerV1);

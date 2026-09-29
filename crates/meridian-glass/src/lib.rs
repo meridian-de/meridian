@@ -1,0 +1,515 @@
+//! Parts of GTK windows as panes of glass, while the compositor draws glass
+//! (`meridian-glass-v1`) and glass is on in Settings: the compositor blurs
+//! what is behind them, and the parts' own
+//! backgrounds, tinting that, let it show. Their shapes follow the parts as
+//! they are laid out and faded, and go to the compositor with the frame that
+//! draws them there.
+
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
+
+use adw::prelude::*;
+use gdk_wayland::prelude::*;
+use gtk::gdk;
+use wayland_client::{
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{wl_registry::WlRegistry, wl_surface::WlSurface},
+};
+
+use self::protocol::{
+    meridian_glass_manager_v1::MeridianGlassManagerV1,
+    meridian_glass_v1::{Contrast, MeridianGlassV1},
+};
+
+const LOG_DOMAIN: &str = "meridian-glass";
+const STYLE: &str = include_str!("glass.css");
+
+#[allow(clippy::all, clippy::pedantic, non_upper_case_globals)]
+mod protocol {
+    use wayland_client::{self, protocol::*};
+
+    pub mod __interfaces {
+        use wayland_client::{backend as wayland_backend, protocol::__interfaces::*};
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-glass-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_client_code!("../../protocols/meridian-glass-v1.xml");
+}
+
+/// How rounded a part is. It has to be rounded as its CSS rounds it, or the
+/// blur shows past the tint at its corners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Corners {
+    Radius(i32),
+    /// Rounded by half its height.
+    Pill,
+}
+
+/// What a part is, which sets how far what is behind is blurred and how the
+/// part is tinted and lifted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    /// A bar, a dock, a pill: blurred a little, with a small shadow.
+    Bar,
+    /// A card of its own: blurred more, with a shadow.
+    Card,
+    /// A menu's or a tooltip's card, whose popover casts the shadow.
+    Menu,
+    /// A card body text goes over, tinted enough to read it over anything.
+    Dialog,
+    /// All of the screen, under light content whatever the style: it keeps
+    /// what shows through dark, and so does the rest of its window.
+    Backdrop,
+}
+
+impl Tier {
+    fn frost(self) -> u32 {
+        match self {
+            Self::Bar => 3,
+            Self::Card | Self::Menu | Self::Dialog => 4,
+            Self::Backdrop => 6,
+        }
+    }
+
+    fn class(self) -> &'static str {
+        match self {
+            Self::Bar => "glass-bar",
+            Self::Card => "glass-card",
+            Self::Menu => "glass-menu",
+            Self::Dialog => "glass-dialog",
+            Self::Backdrop => "glass-backdrop",
+        }
+    }
+}
+
+const TIER_CLASSES: [&str; 5] = [
+    "glass-bar",
+    "glass-card",
+    "glass-menu",
+    "glass-dialog",
+    "glass-backdrop",
+];
+
+type Shape = (i32, i32, i32, i32, i32, f64);
+
+struct Part {
+    widget: glib::WeakRef<gtk::Widget>,
+    corners: Corners,
+    tier: Tier,
+}
+
+struct Pane {
+    window: glib::WeakRef<gtk::Widget>,
+    parts: Vec<Part>,
+    surface: Option<WlSurface>,
+    glass: Option<MeridianGlassV1>,
+    sent: Option<Sent>,
+    clock: Option<(gdk::FrameClock, [glib::SignalHandlerId; 2])>,
+}
+
+#[derive(PartialEq)]
+struct Sent {
+    shapes: Vec<Shape>,
+    contrast: Contrast,
+    frost: u32,
+}
+
+impl Pane {
+    fn dark(&self) -> bool {
+        adw::StyleManager::default().is_dark()
+            || self.parts.iter().any(|part| part.tier == Tier::Backdrop)
+    }
+
+    fn frost(&self) -> u32 {
+        self.parts
+            .iter()
+            .map(|part| part.tier.frost())
+            .max()
+            .unwrap_or(Tier::Bar.frost())
+    }
+}
+
+struct Registry;
+
+impl Dispatch<WlRegistry, GlobalListContents> for Registry {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: <WlRegistry as Proxy>::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+delegate_noop!(Registry: ignore MeridianGlassManagerV1);
+delegate_noop!(Registry: ignore MeridianGlassV1);
+
+struct Compositor {
+    connection: Connection,
+    queue: RefCell<EventQueue<Registry>>,
+    manager: MeridianGlassManagerV1,
+}
+
+impl Compositor {
+    fn new() -> Option<Self> {
+        let display = gdk::Display::default()?;
+        let display = display.downcast_ref::<gdk_wayland::WaylandDisplay>()?;
+        let backend = display.wl_display()?.backend().upgrade()?;
+        let connection = Connection::from_backend(backend);
+        let (globals, queue) = registry_queue_init::<Registry>(&connection)
+            .inspect_err(|error| {
+                glib::g_warning!(LOG_DOMAIN, "cannot list the compositor's globals: {error}");
+            })
+            .ok()?;
+        let manager = globals.bind(&queue.handle(), 1..=1, ()).ok()?;
+        Some(Self {
+            connection,
+            queue: RefCell::new(queue),
+            manager,
+        })
+    }
+
+    fn glass(&self, surface: &WlSurface) -> MeridianGlassV1 {
+        self.manager
+            .get_glass(surface, &self.queue.borrow().handle(), ())
+    }
+
+    fn flush(&self) {
+        let _ = self.queue.borrow_mut().dispatch_pending(&mut Registry);
+        if let Err(error) = self.connection.flush() {
+            glib::g_warning!(LOG_DOMAIN, "cannot reach the compositor: {error}");
+        }
+    }
+}
+
+pub struct Glass {
+    compositor: Option<Compositor>,
+    appearance: Option<gio::Settings>,
+    panes: RefCell<Vec<Rc<RefCell<Pane>>>>,
+}
+
+thread_local! {
+    static SHARED: Rc<Glass> = Glass::new();
+}
+
+impl Glass {
+    /// The glass of GTK's default display, made the first time it is wanted.
+    pub fn shared() -> Rc<Self> {
+        SHARED.with(Rc::clone)
+    }
+
+    fn new() -> Rc<Self> {
+        if let Some(display) = gdk::Display::default() {
+            let provider = gtk::CssProvider::new();
+            provider.load_from_string(STYLE);
+            // Above the app's own, so that glass' colors win over whatever
+            // a part's rule gives it when it is not glass.
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+        }
+        let appearance = gio::SettingsSchemaSource::default()
+            .and_then(|source| source.lookup("org.meridian.appearance", true))
+            .filter(|schema| schema.has_key("glass"))
+            .map(|_| gio::Settings::new("org.meridian.appearance"));
+        let glass = Rc::new(Self {
+            compositor: Compositor::new(),
+            appearance,
+            panes: RefCell::default(),
+        });
+        let weak = Rc::downgrade(&glass);
+        let restyle = move || {
+            if let Some(glass) = weak.upgrade() {
+                glass.restyle();
+            }
+        };
+        if let Some(appearance) = &glass.appearance {
+            let restyle = restyle.clone();
+            appearance.connect_changed(Some("glass"), move |_, _| restyle());
+        }
+        adw::StyleManager::default().connect_dark_notify(move |_| restyle());
+        glass
+    }
+
+    /// Whether there is glass: the compositor draws it, and it is on in
+    /// Settings.
+    pub fn on(&self) -> bool {
+        self.compositor.is_some()
+            && self
+                .appearance
+                .as_ref()
+                .is_none_or(|settings| settings.boolean("glass"))
+    }
+
+    /// Makes `widget`, which has to be in its window already, a pane of
+    /// glass of `tier`, with `corners`. While it is glass it has the style
+    /// classes "glass" and the tier's, "glass-card" and the like, and
+    /// "light" too where dark content goes over it; its window has
+    /// "glass-light" then.
+    pub fn make(self: &Rc<Self>, widget: &impl IsA<gtk::Widget>, corners: Corners, tier: Tier) {
+        let widget = widget.as_ref();
+        let Some(window) = widget.native().map(Cast::upcast::<gtk::Widget>) else {
+            glib::g_warning!(LOG_DOMAIN, "glass for a widget in no window");
+            return;
+        };
+        let pane = self.pane_of(&window);
+        {
+            let mut pane = pane.borrow_mut();
+            pane.parts
+                .retain(|part| part.widget.upgrade().is_some_and(|kept| &kept != widget));
+            pane.parts.push(Part {
+                widget: widget.downgrade(),
+                corners,
+                tier,
+            });
+        }
+        self.style(&pane.borrow());
+    }
+
+    /// Takes the glass off `widget`.
+    pub fn unmake(&self, widget: &impl IsA<gtk::Widget>) {
+        let widget = widget.as_ref();
+        unstyle(widget);
+        for pane in self.panes.borrow().iter() {
+            let mut pane = pane.borrow_mut();
+            let before = pane.parts.len();
+            pane.parts
+                .retain(|part| part.widget.upgrade().is_some_and(|kept| &kept != widget));
+            if pane.parts.len() != before {
+                self.style(&pane);
+                if let Some(window) = pane.window.upgrade() {
+                    window.queue_draw();
+                }
+            }
+        }
+    }
+
+    fn pane_of(self: &Rc<Self>, window: &gtk::Widget) -> Rc<RefCell<Pane>> {
+        self.panes
+            .borrow_mut()
+            .retain(|pane| pane.borrow().window.upgrade().is_some());
+        if let Some(pane) = self
+            .panes
+            .borrow()
+            .iter()
+            .find(|pane| pane.borrow().window.upgrade().as_ref() == Some(window))
+        {
+            return Rc::clone(pane);
+        }
+        let pane = Rc::new(RefCell::new(Pane {
+            window: window.downgrade(),
+            parts: Vec::new(),
+            surface: None,
+            glass: None,
+            sent: None,
+            clock: None,
+        }));
+        self.panes.borrow_mut().push(Rc::clone(&pane));
+        let (glass, weak_pane) = (Rc::downgrade(self), Rc::downgrade(&pane));
+        window.connect_realize(move |_| follow(&glass, &weak_pane));
+        let weak_pane = Rc::downgrade(&pane);
+        window.connect_unrealize(move |_| {
+            if let Some(pane) = weak_pane.upgrade() {
+                unfollow(&mut pane.borrow_mut());
+            }
+        });
+        if window.is_realized() {
+            follow(&Rc::downgrade(self), &Rc::downgrade(&pane));
+        }
+        pane
+    }
+
+    fn style(&self, pane: &Pane) {
+        let on = self.on();
+        let light = on && !pane.dark();
+        for part in &pane.parts {
+            if let Some(widget) = part.widget.upgrade() {
+                unstyle(&widget);
+                if on {
+                    widget.add_css_class("glass");
+                    widget.add_css_class(part.tier.class());
+                }
+                set_class(&widget, "light", light);
+            }
+        }
+        if let Some(window) = pane.window.upgrade() {
+            set_class(&window, "glass-light", light && !pane.parts.is_empty());
+        }
+    }
+
+    fn restyle(&self) {
+        for pane in self.panes.borrow().iter() {
+            let mut pane = pane.borrow_mut();
+            self.style(&pane);
+            // Nothing need be laid out again, which is when shapes go.
+            self.update(&mut pane);
+            if let Some(window) = pane.window.upgrade() {
+                window.queue_draw();
+            }
+        }
+    }
+
+    fn update(&self, pane: &mut Pane) {
+        let Some(compositor) = &self.compositor else {
+            return;
+        };
+        let Some(window) = pane.window.upgrade() else {
+            return;
+        };
+        let surface = window
+            .native()
+            .and_then(|native| native.surface())
+            .and_downcast::<gdk_wayland::WaylandSurface>()
+            .and_then(|surface| surface.wl_surface());
+        if surface != pane.surface {
+            drop_glass(pane);
+        }
+        let Some(surface) = surface else {
+            return;
+        };
+        let now = Sent {
+            shapes: if self.on() {
+                shapes(&window, &pane.parts)
+            } else {
+                Vec::new()
+            },
+            contrast: if pane.dark() {
+                Contrast::Dark
+            } else {
+                Contrast::Light
+            },
+            frost: pane.frost(),
+        };
+        let unchanged = pane.sent.as_ref() == Some(&now);
+        if unchanged || (pane.glass.is_none() && now.shapes.is_empty()) {
+            return;
+        }
+        let glass = pane.glass.get_or_insert_with(|| compositor.glass(&surface));
+        pane.surface = Some(surface);
+        glass.set_contrast(now.contrast);
+        glass.set_frost(now.frost);
+        glass.clear();
+        for &(x, y, width, height, radius, opacity) in &now.shapes {
+            glass.add(x, y, width, height, radius, opacity);
+        }
+        pane.sent = Some(now);
+        // Nothing else may need drawing, and the shapes go with a commit.
+        window.queue_draw();
+        compositor.flush();
+    }
+}
+
+fn shapes(window: &gtk::Widget, parts: &[Part]) -> Vec<Shape> {
+    let (offset_x, offset_y) = window
+        .native()
+        .map_or((0.0, 0.0), |native| native.surface_transform());
+    parts
+        .iter()
+        .filter_map(|part| {
+            let widget = part.widget.upgrade()?;
+            if !widget.is_drawable() {
+                return None;
+            }
+            let bounds = widget.compute_bounds(window)?;
+            let opacity = opacity_of(&widget);
+            let width = f64::from(bounds.width()).round() as i32;
+            let height = f64::from(bounds.height()).round() as i32;
+            if width <= 0 || height <= 0 || opacity <= 0.0 {
+                return None;
+            }
+            let radius = match part.corners {
+                Corners::Radius(radius) => radius,
+                Corners::Pill => height / 2,
+            };
+            Some((
+                (f64::from(bounds.x()) + offset_x).round() as i32,
+                (f64::from(bounds.y()) + offset_y).round() as i32,
+                width,
+                height,
+                radius,
+                opacity,
+            ))
+        })
+        .collect()
+}
+
+fn opacity_of(widget: &gtk::Widget) -> f64 {
+    std::iter::successors(Some(widget.clone()), gtk::Widget::parent)
+        .map(|widget| widget.opacity())
+        .product()
+}
+
+fn follow(glass: &Weak<Glass>, pane: &Weak<RefCell<Pane>>) {
+    let Some(shared) = pane.upgrade() else {
+        return;
+    };
+    let mut locked = shared.borrow_mut();
+    let Some(clock) = locked
+        .window
+        .upgrade()
+        .and_then(|window| window.frame_clock())
+    else {
+        return;
+    };
+    if locked.clock.is_some() {
+        return;
+    }
+    let update = {
+        let (glass, pane) = (glass.clone(), pane.clone());
+        move |_: &[glib::Value]| {
+            if let (Some(glass), Some(pane)) = (glass.upgrade(), pane.upgrade()) {
+                glass.update(&mut pane.borrow_mut());
+            }
+            None
+        }
+    };
+    // After the window has laid itself out, before it draws; and after
+    // animations have moved it on, as a fade does without laying out.
+    // Last among the handlers of both: GTK connects a widget's animation
+    // as it starts, and ahead of that the glass is a frame behind, left
+    // short of whole once the animation ends.
+    let handlers = [
+        clock.connect_local("update", true, update.clone()),
+        clock.connect_local("layout", true, update),
+    ];
+    locked.clock = Some((clock, handlers));
+}
+
+fn unfollow(pane: &mut Pane) {
+    if let Some((clock, handlers)) = pane.clock.take() {
+        for handler in handlers {
+            clock.disconnect(handler);
+        }
+    }
+    drop_glass(pane);
+}
+
+fn drop_glass(pane: &mut Pane) {
+    if let Some(glass) = pane.glass.take() {
+        glass.destroy();
+    }
+    pane.surface = None;
+    pane.sent = None;
+}
+
+fn unstyle(widget: &gtk::Widget) {
+    for class in ["glass", "light"].into_iter().chain(TIER_CLASSES) {
+        widget.remove_css_class(class);
+    }
+}
+
+fn set_class(widget: &gtk::Widget, name: &str, set: bool) {
+    if set {
+        widget.add_css_class(name);
+    } else {
+        widget.remove_css_class(name);
+    }
+}

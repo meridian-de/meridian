@@ -18,12 +18,12 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use self::folders::Folder;
 use crate::{
     Shell,
-    glass::Corners,
     launcher::{self, shared_category},
     motion::{self, Unfold},
     overlays,
     search::{Searchable, remember_started},
 };
+use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("app_grid.css");
 const ICON_SIZE: i32 = 72;
@@ -170,8 +170,12 @@ impl AppGrid {
             folders: folders::settings(),
             shell: Rc::clone(shell),
         });
-        shell.glass.make(&backdrop, Corners::Radius(0), 6);
-        shell.glass.make(&grid.folder_card, Corners::Radius(28), 6);
+        shell
+            .glass
+            .make(&backdrop, Corners::Radius(0), Tier::Backdrop);
+        shell
+            .glass
+            .make(&grid.folder_card, Corners::Radius(28), Tier::Card);
         grid.connect(shell);
         grid
     }

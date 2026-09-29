@@ -19,12 +19,6 @@ popover.shell-menu > contents {
     border: 1px solid #424247;
     box-shadow: 0 2px 4px alpha(black, 0.2);
 }
-.control-center.glass {
-    background-color: var(--glass-background);
-    color: var(--glass-foreground);
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-shine), 0 4px 12px alpha(black, 0.22);
-}
 .control-center button {
     color: inherit;
     border: none;

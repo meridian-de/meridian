@@ -16,6 +16,7 @@ glib = { version = "0.22.10", features = ["v2_72"] }
 glib-unix = "0.22.8"
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_22"] }
 gtk4-layer-shell = "0.8.1"
+meridian-glass = { path = "../meridian-glass" }
 meridian-media = { path = "../meridian-media" }
 rustix = { version = "1.1.5", features = ["event", "fs"] }
 serde_json = "1.0.151"

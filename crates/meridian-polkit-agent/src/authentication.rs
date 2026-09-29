@@ -13,10 +13,9 @@ use gtk::{Justification, Orientation, gdk};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use nix::unistd::{Uid, User};
 
-use crate::{
-    glass,
-    helper::{Helper, Said},
-};
+use meridian_glass::{Corners, Glass, Tier};
+
+use crate::helper::{Helper, Said};
 
 const TITLE: &str = "Authentication Required";
 const CARD_RADIUS: i32 = 28;
@@ -193,9 +192,7 @@ impl Authentication {
         }
         window.set_exclusive_zone(-1);
         window.set_keyboard_mode(KeyboardMode::Exclusive);
-        if let Some(glass) = glass::shared() {
-            glass.glaze(&window, content.upcast_ref(), CARD_RADIUS);
-        }
+        Glass::shared().make(&content, Corners::Radius(CARD_RADIUS), Tier::Dialog);
 
         let weak = Rc::downgrade(self);
         authenticate.connect_clicked(move |_| {

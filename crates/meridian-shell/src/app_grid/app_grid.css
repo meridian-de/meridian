@@ -4,9 +4,6 @@ window.app-grid {
 .app-grid-backdrop {
     background-color: alpha(#101014, 0.74);
 }
-.app-grid-backdrop.glass {
-    background-color: alpha(#101014, 0.32);
-}
 .app-grid-content {
     color: white;
     opacity: 0;
@@ -81,10 +78,6 @@ button.app-grid-tile label {
     opacity: 0;
     transform: scale(0.86);
     transition: transform 280ms cubic-bezier(0.2, 0, 0, 1), opacity 180ms ease-out;
-}
-.app-grid-folder.glass {
-    background-color: var(--glass-background);
-    box-shadow: var(--glass-shine), 0 16px 48px alpha(black, 0.3);
 }
 .app-grid-folder.open {
     opacity: 1;

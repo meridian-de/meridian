@@ -33,11 +33,11 @@ use crate::{
     Shell,
     app_grid::AppGrid,
     apps::{self, Apps},
-    glass::Corners,
     launcher::Launcher,
     menu, motion, room, session,
     wayland::{Change, ListenerId, Rect, Window},
 };
+use meridian_glass::{Corners, Tier};
 
 const WINDOW_KEY: &str = "window:";
 const MINIMIZED_KEY: &str = "minimized:";
@@ -338,7 +338,9 @@ impl Dock {
         trash.set_name("Trash");
         self.trash.replace(Some(Rc::clone(&trash)));
         self.watch_trash(&trash);
-        self.shell.glass.make(&self.plate, Corners::Radius(24), 3);
+        self.shell
+            .glass
+            .make(&self.plate, Corners::Radius(24), Tier::Bar);
         self.accept_drops();
         self.open_gaps_for_drags();
         self.add_actions();

@@ -7,10 +7,8 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use adw::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use crate::{
-    glass::{Corners, Glass},
-    motion::{self, Fade, settings_if_installed},
-};
+use crate::motion::{self, Fade, settings_if_installed};
+use meridian_glass::{Corners, Glass, Tier};
 
 const STYLE: &str = include_str!("osd.css");
 /// Shown for this long after the last change, then faded out over the
@@ -68,7 +66,7 @@ impl Osd {
         pill.append(&icon);
         pill.append(&level);
         window.set_child(Some(&pill));
-        glass.make(&pill, Corners::Pill, 3);
+        glass.make(&pill, Corners::Pill, Tier::Bar);
         // Clicks go to whatever is under it.
         window.connect_realize(|window| {
             if let Some(surface) = window.surface() {

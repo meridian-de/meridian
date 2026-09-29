@@ -9,7 +9,8 @@ use std::{
 
 use adw::prelude::*;
 
-use crate::{Shell, glass::Corners, motion, slide::Slide};
+use crate::{Shell, motion, slide::Slide};
+use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("menu.css");
 const SHIFT: f64 = 8.0;
@@ -44,7 +45,7 @@ pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<
     };
     card.add_css_class("shell-menu-card");
     card.set_overflow(gtk::Overflow::Hidden);
-    shell.glass.make(&card, Corners::Radius(RADIUS), 4);
+    shell.glass.make(&card, Corners::Radius(RADIUS), Tier::Menu);
     let shift = match opens {
         Opens::Upward => SHIFT,
         Opens::Downward => {
@@ -112,7 +113,7 @@ fn tooltip_label(shell: &Weak<Shell>) -> gtk::Label {
     label.connect_map(move |label| {
         if let (Some(shell), Some(tooltip)) = (shell.upgrade(), label.native()) {
             tooltip.add_css_class("shell-tooltip");
-            shell.glass.make(&tooltip, Corners::Pill, 4);
+            shell.glass.make(&tooltip, Corners::Pill, Tier::Menu);
         }
     });
     label

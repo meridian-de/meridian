@@ -1,0 +1,42 @@
+/* Glass: what is behind blurred by the compositor, a tint that lets it
+   show, a rim that catches the light, and a shadow for depth. One set of
+   tokens per style and per tier, and the one rule that applies them, over
+   whatever a surface's own rule gives it when it is not glass: only its
+   colours change, so nothing moves as glass comes or goes. */
+.glass {
+    --glass-background: alpha(#1c1c20, 0.15);
+    --glass-foreground: white;
+    --glass-border: alpha(white, 0.12);
+    --glass-shine: inset 0 1px alpha(white, 0.2), inset 0 -1px alpha(white, 0.05);
+    --glass-depth: 0 0 transparent;
+    background-color: var(--glass-background);
+    color: var(--glass-foreground);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shine), var(--glass-depth);
+}
+.glass.light {
+    --glass-background: alpha(#fbfbfd, 0.05);
+    --glass-foreground: #1c1c20;
+    --glass-border: alpha(white, 0.4);
+    --glass-shine: inset 0 1px alpha(white, 0.7), inset 0 -1px alpha(white, 0.15);
+}
+.glass.glass-bar {
+    --glass-depth: 0 2px 8px alpha(black, 0.2);
+}
+.glass.glass-card {
+    --glass-depth: 0 4px 16px alpha(black, 0.2);
+}
+/* Body text goes over a dialog, which the tint keeps readable over
+   anything. */
+.glass.glass-dialog {
+    --glass-background: alpha(#1c1c20, 0.55);
+    --glass-depth: 0 16px 48px alpha(black, 0.3);
+}
+.glass.glass-dialog.light {
+    --glass-background: alpha(#fbfbfd, 0.7);
+}
+/* All of the screen, with no edge to catch the light. */
+.glass.glass-backdrop {
+    --glass-background: alpha(#101014, 0.25);
+    --glass-shine: inset 0 0 transparent;
+}
