@@ -78,10 +78,18 @@ impl Dock {
     }
 
     fn start_running(builder: SessionBuilder, shell: impl FnOnce(&Session) -> Command) -> Self {
+        Self::start_installed(builder, &[ALPHA, BETA], shell)
+    }
+
+    fn start_installed(
+        builder: SessionBuilder,
+        apps: &[&str],
+        shell: impl FnOnce(&Session) -> Command,
+    ) -> Self {
         let session = builder.start();
         fs::create_dir_all(session.directory().join("data/applications"))
             .expect("the applications directory");
-        for app in [ALPHA, BETA] {
+        for app in apps {
             install(&session, app, &mark(&session, app), "");
         }
         let shell = session.client(shell(&session));
@@ -776,6 +784,41 @@ fn the_overview_keeps_its_card_above_the_dock_that_comes_out_for_it() {
         "the card shrank too far: {}",
         card_bottom()
     );
+}
+
+const SETTINGS: &str = "org.meridian.Settings";
+const SPIRAL: &str = "io.github.sachesi.spiral";
+
+/// How wide the dock is with only `installed` of the apps pinned by
+/// default; the others are hidden over any the system has.
+fn width_of_default_pins(installed: &[&str]) -> i32 {
+    let builder = Session::builder()
+        .size(1280, 800)
+        .setting("org/meridian/dock", "magnification", "false")
+        .setting("org/meridian/dock", "show-launcher", "false")
+        .setting("org/meridian/dock", "show-downloads", "false")
+        .setting("org/meridian/dock", "show-trash", "false");
+    let dock = Dock::start_installed(builder, installed, |session| {
+        for app in [SETTINGS, SPIRAL] {
+            if !installed.contains(&app) {
+                install(session, app, "true", "Hidden=true\n");
+            }
+        }
+        session.command(SHELL)
+    });
+    let (left, right) = dock.plate_ends();
+    right - left
+}
+
+#[test]
+fn spiral_and_settings_are_pinned_by_default_and_a_missing_one_leaves_no_gap() {
+    let neither = width_of_default_pins(&[]);
+    let one = width_of_default_pins(&[SETTINGS]);
+    let both = width_of_default_pins(&[SETTINGS, SPIRAL]);
+    let spiral_alone = width_of_default_pins(&[SPIRAL]);
+    assert!(one > neither, "Settings is pinned: {neither} then {one}");
+    assert!(both > one, "Spiral is pinned too: {one} then {both}");
+    assert_eq!(spiral_alone, one, "one app, whichever, and no empty slot");
 }
 
 #[test]

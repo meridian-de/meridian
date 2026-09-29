@@ -2,7 +2,7 @@
 <schemalist>
   <schema id="org.meridian.dock" path="/org/meridian/dock/">
     <key name="favorite-apps" type="as">
-      <default>['org.meridian.Settings.desktop']</default>
+      <default>['io.github.sachesi.spiral.desktop', 'org.meridian.Settings.desktop']</default>
       <summary>Apps pinned to the dock</summary>
       <description>Desktop file ids, in the order the dock shows them.</description>
     </key>
