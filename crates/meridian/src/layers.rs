@@ -343,6 +343,22 @@ impl State {
         })
     }
 
+    pub(crate) fn holding_layer(&self) -> Option<LayerSurface> {
+        self.exclusive_layer().or_else(|| {
+            let grab = self.popup_grab.as_ref().filter(|grab| !grab.has_ended())?;
+            let popup = self.popups.find_popup(&grab.current_grab()?)?;
+            let root = find_popup_root_surface(&popup).ok()?;
+            self.layer_of(&root).map(|(_, layer)| layer)
+        })
+    }
+
+    pub(crate) fn desktop_held(&self) -> bool {
+        self.popup_grab
+            .as_ref()
+            .is_some_and(|grab| !grab.has_ended())
+            || self.exclusive_layer().is_some()
+    }
+
     pub(crate) fn press_layer(&mut self, layer: &LayerSurface) {
         if self.exclusive_layer().is_some() {
             return;

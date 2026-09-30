@@ -164,7 +164,7 @@ enum Along {
 impl State {
     fn swiped(&mut self, gesture: Gesture) -> bool {
         match gesture {
-            Gesture::SwipeBegin { fingers: 3 } if !self.locked() => {
+            Gesture::SwipeBegin { fingers: 3 } if !self.locked() && !self.desktop_held() => {
                 self.swipe = Some(Swipe::default());
             }
             Gesture::SwipeUpdate { delta } if self.swipe.is_some() => self.swipe_moved(delta),

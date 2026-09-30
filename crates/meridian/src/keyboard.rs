@@ -104,7 +104,9 @@ impl State {
         self.tell_keyboard_layout();
         if self.super_tap == SuperTap::Tapped {
             self.super_tap = SuperTap::Up;
-            self.toggle_overview();
+            if !self.desktop_held() {
+                self.toggle_overview();
+            }
         }
     }
 
@@ -163,6 +165,10 @@ impl State {
                 .map(lower);
             let inhibited = self.shortcuts_inhibited();
             let locked = self.locked();
+            let holding = self.desktop_held();
+            let holder = self
+                .holding_layer()
+                .map(|layer| layer.namespace().to_owned());
             candidates
                 .filter_map(|sym| {
                     self.shell
@@ -176,11 +182,12 @@ impl State {
                 .find(|action| {
                     (!locked || matches!(action, Action::Shell(_)))
                         && (!inhibited || *action == Action::RestoreShortcuts)
+                        && (!holding || action.works_held(holder.as_deref()))
                 })
                 .map(|action| Taken::Shortcut(action, held))
                 .or_else(|| {
                     let keysym = keysym.modified_sym();
-                    if locked || is_modifier(keysym) {
+                    if locked || holding || is_modifier(keysym) {
                         None
                     } else if self.switcher_open() {
                         Some(Taken::Switcher(keysym))

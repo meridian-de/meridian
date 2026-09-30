@@ -125,11 +125,16 @@ fn escape_closes_it() {
 }
 
 #[test]
-fn the_emoji_picker_opening_closes_it() {
+fn another_card_s_shortcut_leaves_it_open_and_its_own_closes_it() {
     let history = History::start();
     history.copy("something");
     history.open();
-    history.session.compositor().chord(&["Super_L", "period"]);
+    let compositor = history.session.compositor();
+    compositor.chord(&["Super_L", "period"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    compositor.settle();
+    assert!(history.shown(), "closed for the emoji picker");
+    compositor.chord(&["Super_L", "v"]);
     wait_until("the history closed", || !history.shown());
 }
 

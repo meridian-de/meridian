@@ -170,3 +170,10 @@ fn the_emoji_picked_last_are_there_from_the_first_frame() {
     });
     assert_eq!(first, Some(true), "the snowflake came after the categories");
 }
+
+#[test]
+fn its_keys_again_close_it() {
+    let picker = Picker::open();
+    picker.session.compositor().chord(&["Super_L", "period"]);
+    wait_until("the picker closed", || !picker.shown());
+}

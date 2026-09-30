@@ -170,16 +170,21 @@ impl State {
             return;
         };
         let corner = output_area(&output).loc.to_f64();
-        let hot = &mut self.hot_corner;
         if (at.x - corner.x).max(at.y - corner.y) > CORNER_REARM {
-            *hot = HotCorner::default();
+            self.hot_corner = HotCorner::default();
             return;
         }
         let pushed = (-past.x).max(0.0) + (-past.y).max(0.0);
         let cornered = at.x < corner.x + 1.0 && at.y < corner.y + 1.0;
-        if !hot.armed || !cornered || pushed == 0.0 || !self.shell.desktop.behaviour.hot_corner {
+        if !self.hot_corner.armed
+            || !cornered
+            || pushed == 0.0
+            || !self.shell.desktop.behaviour.hot_corner
+            || self.desktop_held()
+        {
             return;
         }
+        let hot = &mut self.hot_corner;
         let now = Instant::now();
         if hot
             .since
@@ -329,7 +334,8 @@ impl State {
         if self.switcher_shown() {
             return;
         }
-        if self.super_held() && !self.locked() {
+        let held = self.desktop_held();
+        if self.super_held() && !self.locked() && !held {
             self.super_tap = SuperTap::Up;
             self.scroll_workspaces(&frame);
             return;
@@ -337,7 +343,8 @@ impl State {
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         // The overview's own windows take no scroll, it moves along its
         // workspaces; the panels over it do take it.
-        if self.overview_active() && self.layer_above(pointer.current_location()).is_none() {
+        if self.overview_active() && !held && self.layer_above(pointer.current_location()).is_none()
+        {
             self.overview_scroll(&frame);
             return;
         }

@@ -62,6 +62,22 @@ pub enum Action {
     Shell(ShellAction),
 }
 
+impl Action {
+    /// Whether it works while a menu or a card holds the desktop, the card
+    /// on the layer surface named `holder` if one does: the sound, the
+    /// brightness, the media, screenshots, the layout typed in, locking the
+    /// screen, and the card's own shortcut, which closes it.
+    pub fn works_held(&self, holder: Option<&str>) -> bool {
+        match self {
+            Self::LockScreen | Self::SwitchLayout | Self::SwitchLayoutBackward => true,
+            Self::Shell(action) => {
+                action.works_held() || holder.is_some_and(|namespace| action.shows(namespace))
+            }
+            _ => false,
+        }
+    }
+}
+
 /// A half of an output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -120,6 +136,24 @@ impl ShellAction {
             self,
             Self::VolumeUp | Self::VolumeDown | Self::BrightnessUp | Self::BrightnessDown
         )
+    }
+
+    fn works_held(self) -> bool {
+        !matches!(
+            self,
+            Self::ShowApps
+                | Self::Search
+                | Self::ClipboardHistory
+                | Self::EmojiPicker
+                | Self::PickColor
+        )
+    }
+
+    fn shows(self, namespace: &str) -> bool {
+        match self {
+            Self::ShowApps => namespace.starts_with("app-grid"),
+            _ => namespace == self.name(),
+        }
     }
 }
 
@@ -503,5 +537,19 @@ mod tests {
             .unwrap();
         assert!(close.modifiers.alt);
         assert_eq!(close.keysym, Keysym::F4);
+    }
+
+    #[test]
+    fn a_card_open_closes_on_its_own_shortcut_alone() {
+        let shell = Action::Shell;
+        assert!(shell(ShellAction::ShowApps).works_held(Some("app-grid-folder")));
+        assert!(shell(ShellAction::Search).works_held(Some("search")));
+        assert!(!shell(ShellAction::Search).works_held(Some("app-grid")));
+        assert!(!shell(ShellAction::ClipboardHistory).works_held(None));
+        assert!(shell(ShellAction::VolumeUp).works_held(Some("search")));
+        assert!(shell(ShellAction::ScreenshotWindow).works_held(None));
+        assert!(Action::LockScreen.works_held(None));
+        assert!(!Action::Overview.works_held(Some("search")));
+        assert!(!Action::SwitchWorkspace(WorkspaceTarget::Right).works_held(None));
     }
 }
