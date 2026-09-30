@@ -128,6 +128,11 @@ fn enabled() -> bool {
 
 const NEAR: f64 = 0.01;
 
+/// The most of a spring's time one frame takes up: two at 60 a second. A
+/// frame slow to draw, as the first of a card just put together is, slows
+/// what moves down rather than showing it already there.
+const MOST_STEP: Duration = Duration::from_millis(34);
+
 /// A number of a widget's on a spring: moved along with the widget's
 /// frames, and sent on from where it is, at the speed it has.
 #[derive(Clone)]
@@ -138,6 +143,7 @@ pub struct Sprung {
 
 struct Inner {
     value: Cell<Animated>,
+    time: Cell<(Instant, Instant)>,
     at: Cell<f64>,
     moved: Box<dyn Fn(f64)>,
     moving: RefCell<Option<(gtk::TickCallbackId, glib::SignalHandlerId)>>,
@@ -148,6 +154,14 @@ impl Inner {
     fn tell(&self, value: f64) {
         self.at.set(value);
         (self.moved)(value);
+    }
+
+    fn step(&self) -> Instant {
+        let (time, told) = self.time.get();
+        let now = Instant::now();
+        let time = time + now.saturating_duration_since(told).min(MOST_STEP);
+        self.time.set((time, now));
+        time
     }
 
     fn halt(&self, widget: &gtk::Widget) {
@@ -175,6 +189,7 @@ impl Sprung {
             widget: widget.upcast_ref().downgrade(),
             inner: Rc::new(Inner {
                 value: Cell::new(Animated::at(value)),
+                time: Cell::new((Instant::now(), Instant::now())),
                 at: Cell::new(value),
                 moved: Box::new(moved),
                 moving: RefCell::default(),
@@ -208,7 +223,11 @@ impl Sprung {
     /// then runs `done`: at once without animations, or while the widget is
     /// not shown. Sent elsewhere first, `done` is not run.
     pub fn to(&self, to: f64, spring: Spring, done: impl FnOnce() + 'static) {
-        let now = Instant::now();
+        if self.inner.moving.borrow().is_none() {
+            let now = Instant::now();
+            self.inner.time.set((now, now));
+        }
+        let now = self.inner.time.get().0;
         let sent = self
             .inner
             .value
@@ -229,7 +248,7 @@ impl Sprung {
         // it.
         let inner = Rc::clone(&self.inner);
         let tick = widget.add_tick_callback(move |widget, _| {
-            let now = Instant::now();
+            let now = inner.step();
             let value = inner.value.get();
             if value.near(now, NEAR) {
                 inner.arrive(widget);
@@ -547,6 +566,18 @@ mod tests {
             window.set_visible(false);
             assert!(done.get());
             assert!((at.get() - 1.0).abs() < 1e-9);
+        });
+    }
+
+    #[test]
+    fn a_number_waits_for_a_frame_slow_to_draw() {
+        in_session(|| {
+            let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let _window = show(&widget);
+            let (at, done) = sent(&widget, Spring::SWIFT);
+            std::thread::sleep(Duration::from_millis(250));
+            spin_until("its first frame", || at.get() > 0.0);
+            assert!(!done.get() && at.get() < 0.5, "at {}", at.get());
         });
     }
 
