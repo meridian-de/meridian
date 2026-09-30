@@ -2256,6 +2256,39 @@ fn tile(column: i32, row: i32) -> (i32, i32) {
     (212 + 168 * column, 360 + 152 * row)
 }
 
+fn unlike(image: &Image, first: (i32, i32), second: (i32, i32), size: i32) -> usize {
+    (0..size)
+        .flat_map(|dy| (0..size).map(move |dx| (dx, dy)))
+        .filter(|&(dx, dy)| {
+            let one = image.pixel(first.0 + dx, first.1 + dy);
+            let other = image.pixel(second.0 + dx, second.1 + dy);
+            one.iter().zip(other).any(|(a, b)| a.abs_diff(b) > 24)
+        })
+        .count()
+}
+
+#[test]
+fn a_sandboxed_app_is_marked_on_its_icon_in_show_apps() {
+    let dock = Dock::start_installed(
+        tall().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
+        &["00a", "00b"],
+        |session| session.command(SHELL),
+    );
+    install(&dock.session, "00c", "true", "X-Flatpak=00c\n");
+    dock.session.compositor().move_pointer(1500, 700);
+    open_grid(&dock);
+    // The second icon and the third, which differ at their lower end
+    // corner alone.
+    let (plain, sandboxed) = (tile(1, 0), tile(2, 0));
+    let top = |(x, y): (i32, i32)| (x - 48, y - 62);
+    let corner = |(x, y): (i32, i32)| (x + 4, y - 4);
+    wait_until("the third icon marked", || {
+        let image = dock.screenshot();
+        unlike(&image, top(plain), top(sandboxed), 40) == 0
+            && unlike(&image, corner(plain), corner(sandboxed), 40) > 40
+    });
+}
+
 fn names_of_first_row(dock: &Dock) -> Vec<[u8; 3]> {
     let image = dock.screenshot();
     let y = tile(0, 0).1 + 52;

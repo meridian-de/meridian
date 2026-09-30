@@ -5,7 +5,7 @@
 use std::{fs, path::PathBuf};
 
 use meridian_testing::{
-    Client, KeyAction, Rect, Session, SessionBuilder, Window, WindowId, wait_until,
+    Client, Image, KeyAction, Rect, Session, SessionBuilder, Window, WindowId, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -21,14 +21,14 @@ struct Searching {
     _shell: Client,
 }
 
-fn install(session: &Session, app: &str, command: &str) {
+fn install(session: &Session, app: &str, command: &str, more: &str) {
     let applications = session.directory().join("data/applications");
     fs::create_dir_all(&applications).expect("the applications directory");
     fs::write(
         applications.join(format!("{app}.desktop")),
         format!(
             "[Desktop Entry]\nType=Application\nName={app}\n\
-             Exec=sh -c \"{command}\" {app} %u\nIcon=application-x-executable\n"
+             Exec=sh -c \"{command}\" {app} %u\nIcon=application-x-executable\n{more}"
         ),
     )
     .expect("the app installed");
@@ -46,6 +46,7 @@ impl Searching {
                 &session,
                 app,
                 &format!("echo >> {}", launched(&session, app).display()),
+                "",
             );
         }
         let shell = session.client(session.command(SHELL));
@@ -346,6 +347,42 @@ fn a_click_on_a_row_opens_it() {
     assert_eq!(searching.launches(ALPHA), 0);
 }
 
+fn unlike(image: &Image, first: (i32, i32), second: (i32, i32), size: i32) -> usize {
+    (0..size)
+        .flat_map(|dy| (0..size).map(move |dx| (dx, dy)))
+        .filter(|&(dx, dy)| {
+            let one = image.pixel(first.0 + dx, first.1 + dy);
+            let other = image.pixel(second.0 + dx, second.1 + dy);
+            one.iter().zip(other).any(|(a, b)| a.abs_diff(b) > 24)
+        })
+        .count()
+}
+
+#[test]
+fn a_sandboxed_app_is_marked_after_its_name() {
+    let searching = Searching::start();
+    install(
+        &searching.session,
+        "org.example.Crate",
+        "true",
+        "X-Flatpak=org.example.Crate\n",
+    );
+    let compositor = searching.session.compositor();
+    compositor.move_pointer(4, 796);
+    searching.open();
+    let card = searching.typed("org.example");
+    // Beta's row and Crate's under it, the two after the chosen one: the
+    // same icon, and past the end of either name only Crate's mark.
+    let icon = |row: i32| (card.x + 20, card.y + 56 + 8 + 44 * row + 8);
+    let past_name = |(x, y): (i32, i32)| (x + 160, y);
+    wait_until("Crate marked after its name", || {
+        let image = compositor.screenshot();
+        let (plain, sandboxed) = (icon(1), icon(2));
+        unlike(&image, plain, sandboxed, 28) == 0
+            && unlike(&image, past_name(plain), past_name(sandboxed), 28) > 20
+    });
+}
+
 #[test]
 fn a_sum_typed_is_worked_out_and_copied() {
     let searching = Searching::start();
@@ -411,6 +448,7 @@ fn a_page_of_settings_is_found_and_opened() {
         &searching.session,
         "org.meridian.Settings",
         &format!("echo $1 >> {}", opened.display()),
+        "",
     );
     searching.open();
     searching.typed("window rules");

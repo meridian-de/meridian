@@ -814,22 +814,27 @@ fn row(hit: &Hit) -> gtk::Widget {
         Opens::App(_) | Opens::Window(_) => ICON_SIZE,
         Opens::Sum(_) | Opens::Page(_) | Opens::Action(_) => SYMBOL_SIZE,
     };
-    row.append(
-        &gtk::Image::builder()
-            .gicon(&hit.icon)
-            .pixel_size(size)
-            .width_request(ICON_SIZE)
-            .build(),
-    );
-    row.append(
+    let icon = gtk::Image::builder()
+        .gicon(&hit.icon)
+        .pixel_size(size)
+        .width_request(ICON_SIZE)
+        .build();
+    row.append(&icon);
+    // The name, and right after it the mark of an app that runs sandboxed.
+    let named = gtk::Box::builder().spacing(6).hexpand(true).build();
+    named.append(
         &gtk::Label::builder()
             .label(&hit.title)
             .xalign(0.0)
-            .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(1)
             .build(),
     );
+    if let Opens::App(app) = &hit.opens
+        && apps::sandboxed(app)
+    {
+        named.append(&apps::sandbox_mark());
+    }
+    row.append(&named);
     row.append(
         &gtk::Label::builder()
             .label(hit.kind)

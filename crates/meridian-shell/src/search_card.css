@@ -37,6 +37,10 @@ window.search {
     background-color: var(--accent-bg-color);
     color: var(--accent-fg-color);
 }
+.search-row image.sandboxed {
+    -gtk-icon-size: 12px;
+    opacity: 0.7;
+}
 .search-kind {
     font-size: smaller;
     opacity: 0.7;
