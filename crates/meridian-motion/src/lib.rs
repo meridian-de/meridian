@@ -173,6 +173,11 @@ impl Animated {
         self.moving(now).1
     }
 
+    /// When it comes to rest.
+    pub fn ends(&self) -> Instant {
+        self.start + self.length
+    }
+
     /// Whether it has come to rest where it goes.
     pub fn done(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.start) >= self.length

@@ -21,13 +21,16 @@ use smithay::{
 };
 
 use crate::{
-    animation::ease_out, curtain::Curtain, layers::has_buffer, render::SurfaceHit,
-    shell::output_area, state::State,
+    animation::{Animated, Spring},
+    curtain::Curtain,
+    layers::has_buffer,
+    render::SurfaceHit,
+    shell::output_area,
+    state::State,
 };
 
 const COVER: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const ABANDONED: [f32; 4] = [115.0 / 255.0, 18.0 / 255.0, 23.0 / 255.0, 1.0];
-const FADE: Duration = Duration::from_millis(300);
 /// How long the lock waits for its locker to draw before it fades in
 /// anyway, over the cover.
 const DRAW_WAIT: Duration = Duration::from_millis(300);
@@ -40,8 +43,8 @@ pub struct Locked {
     surfaces: Vec<(Output, LockSurface)>,
     pub cover: Id,
     asked: Instant,
-    shown_since: Option<Instant>,
-    fade: Duration,
+    shown: Option<Animated>,
+    spring: Spring,
 }
 
 impl Locked {
@@ -56,12 +59,8 @@ impl Locked {
 
     /// How much the lock covers the session at `now`, from 0 to 1.
     pub fn shown(&self, now: Instant) -> f32 {
-        let Some(since) = self.shown_since else {
-            return 0.0;
-        };
-        let along = now.saturating_duration_since(since).as_secs_f64()
-            / self.fade.as_secs_f64().max(f64::EPSILON);
-        ease_out(along.min(1.0)) as f32
+        self.shown
+            .map_or(0.0, |shown| shown.value(now).clamp(0.0, 1.0) as f32)
     }
 
     /// Whether it has yet to cover the session whole.
@@ -117,12 +116,8 @@ impl SessionLockHandler for State {
             surfaces: Vec::new(),
             cover: Id::new(),
             asked: now,
-            shown_since: at_once.then_some(now),
-            fade: if at_once {
-                Duration::ZERO
-            } else {
-                FADE.div_f64(animations.speed.max(0.01))
-            },
+            shown: at_once.then(|| Animated::at(1.0)),
+            spring: Spring::SMOOTH.at_speed(animations.speed),
         });
         self.pressed_button = None;
         self.close_overview(None);
@@ -181,8 +176,8 @@ impl State {
             .outputs
             .iter()
             .all(|output| locked.surface_on(output).is_some());
-        if locked.shown_since.is_none() && (drawn || now - locked.asked >= DRAW_WAIT) {
-            locked.shown_since = Some(now);
+        if locked.shown.is_none() && (drawn || now - locked.asked >= DRAW_WAIT) {
+            locked.shown = Some(Animated::at(0.0).toward(1.0, locked.spring, now));
         }
         if !locked.coming(now)
             && let Some(confirmation) = locked.confirmation.take()

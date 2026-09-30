@@ -375,18 +375,6 @@ pub(crate) fn mix(from: f64, to: f64, along: f64) -> f64 {
     from + (to - from) * along
 }
 
-pub(crate) fn ease_out(progress: f64) -> f64 {
-    1.0 - (1.0 - progress).powi(3)
-}
-
-pub(crate) fn ease_both(progress: f64) -> f64 {
-    if progress < 0.5 {
-        4.0 * progress.powi(3)
-    } else {
-        1.0 - (-2.0 * progress + 2.0).powi(3) / 2.0
-    }
-}
-
 fn smoothstep(from: f64, to: f64, value: f64) -> f64 {
     let t = ((value - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -404,15 +392,6 @@ mod tests {
 
     fn after(start: Instant, msec: u64) -> Instant {
         start + Duration::from_millis(msec)
-    }
-
-    #[test]
-    fn easings_run_from_zero_to_one() {
-        for ease in [ease_out, ease_both] {
-            assert!(ease(0.0).abs() < 1e-9);
-            assert!((ease(1.0) - 1.0).abs() < 1e-9);
-            assert!((0.0..=1.0).contains(&ease(0.5)));
-        }
     }
 
     #[test]

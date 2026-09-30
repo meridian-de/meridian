@@ -12,22 +12,20 @@ use smithay::{
 };
 use tracing::warn;
 
-use crate::{animation::ease_both, state::State};
+use crate::{
+    animation::{Animated, Spring},
+    state::State,
+};
 
-const ARRIVAL: Duration = Duration::from_millis(700);
 /// How long a session starting waits for its desktop to draw before it
 /// comes out anyway.
 const PATIENCE: Duration = Duration::from_secs(3);
-const RETURN: Duration = Duration::from_millis(350);
-const DEPARTURE: Duration = Duration::from_millis(450);
 
 #[derive(Debug)]
 pub struct Curtain {
     pub id: Id,
-    from: f64,
-    to: f64,
-    since: Option<Instant>,
-    length: Duration,
+    black: Animated,
+    held: bool,
     drawn: Instant,
 }
 
@@ -35,48 +33,34 @@ impl Curtain {
     fn held(now: Instant) -> Self {
         Self {
             id: Id::new(),
-            from: 1.0,
-            to: 0.0,
-            since: None,
-            length: ARRIVAL,
+            black: Animated::at(1.0),
+            held: true,
             drawn: now,
         }
     }
 
-    fn moving(now: Instant, from: f64, to: f64, length: Duration) -> Self {
+    fn moving(now: Instant, from: f64, to: f64, spring: Spring) -> Self {
         Self {
             id: Id::new(),
-            from,
-            to,
-            since: Some(now),
-            length,
+            black: Animated::at(from).toward(to, spring, now),
+            held: false,
             drawn: now,
         }
     }
 
     /// How much black there is at `now`, from 0 to 1.
     pub fn alpha(&self, now: Instant) -> f32 {
-        let Some(since) = self.since else {
-            return self.from as f32;
-        };
-        let along = now.saturating_duration_since(since).as_secs_f64()
-            / self.length.as_secs_f64().max(f64::EPSILON);
-        (self.from + (self.to - self.from) * ease_both(along.min(1.0))) as f32
+        self.black.value(now).clamp(0.0, 1.0) as f32
     }
 
     /// Whether it is held black, not yet lifting.
     pub fn holding(&self) -> bool {
-        self.since.is_none()
-    }
-
-    fn done(&self, now: Instant) -> bool {
-        self.since
-            .is_some_and(|since| now.saturating_duration_since(since) >= self.length)
+        self.held
     }
 
     /// Whether it is lifted all the way.
     pub fn gone(&self, now: Instant) -> bool {
-        self.to == 0.0 && self.done(now)
+        !self.held && self.black.target() <= 0.0 && self.black.done(now)
     }
 }
 
@@ -91,7 +75,7 @@ impl State {
         let Some(curtain) = &mut self.shell.curtain else {
             return;
         };
-        if curtain.since.is_some() {
+        if !curtain.held {
             return;
         }
         // Started away from the front, it waits from when it is shown.
@@ -114,24 +98,18 @@ impl State {
             .is_some_and(|locked| locked.covers(&self.shell.outputs, now));
         let waited = now.saturating_duration_since(curtain.drawn) >= PATIENCE;
         if wallpaper && desktop || locked || waited {
-            let length = ARRIVAL.div_f64(self.shell.desktop.animations.speed.max(0.01));
-            self.shell.curtain = Some(Curtain::moving(now, 1.0, 0.0, length));
+            let spring = Spring::SLOW.at_speed(self.shell.desktop.animations.speed);
+            self.shell.curtain = Some(Curtain::moving(now, 1.0, 0.0, spring));
         }
     }
 
     pub(crate) fn curtain_returning(&mut self) {
         let animations = self.shell.desktop.animations;
-        if !animations.enabled
-            || self
-                .shell
-                .curtain
-                .as_ref()
-                .is_some_and(|curtain| curtain.since.is_none())
-        {
+        if !animations.enabled || self.shell.curtain.as_ref().is_some_and(Curtain::holding) {
             return;
         }
-        let length = RETURN.div_f64(animations.speed.max(0.01));
-        self.shell.curtain = Some(Curtain::moving(Instant::now(), 1.0, 0.0, length));
+        let spring = Spring::SMOOTH.at_speed(animations.speed);
+        self.shell.curtain = Some(Curtain::moving(Instant::now(), 1.0, 0.0, spring));
     }
 
     /// Takes the session under the curtain as it ends, waiting a while at
@@ -142,10 +120,10 @@ impl State {
             return;
         }
         let now = Instant::now();
-        let length = DEPARTURE.div_f64(animations.speed.max(0.01));
-        self.shell.curtain = Some(Curtain::moving(now, 0.0, 1.0, length));
+        let curtain = Curtain::moving(now, 0.0, 1.0, Spring::SMOOTH.at_speed(animations.speed));
         // A frame or so past its end, for the black to be shown.
-        let deadline = now + length + Duration::from_millis(100);
+        let deadline = curtain.black.ends() + Duration::from_millis(100);
+        self.shell.curtain = Some(curtain);
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
             if let Err(error) = event_loop.dispatch(Some(left), self) {
                 warn!("the session did not go dark: {error}");
@@ -166,19 +144,20 @@ mod tests {
         assert!(held.alpha(now + PATIENCE) >= 1.0);
         assert!(!held.gone(now + PATIENCE));
 
-        let lifting = Curtain::moving(now, 1.0, 0.0, ARRIVAL);
-        let halfway = lifting.alpha(now + ARRIVAL / 2);
-        assert!(halfway > 0.4 && halfway < 0.6, "{halfway}");
-        assert!(lifting.alpha(now + ARRIVAL) <= 0.0);
-        assert!(lifting.gone(now + ARRIVAL));
+        let lifting = Curtain::moving(now, 1.0, 0.0, Spring::SLOW);
+        let lifted = lifting.alpha(now + Duration::from_millis(160));
+        assert!(lifted > 0.3 && lifted < 0.7, "{lifted}");
+        assert!(!lifting.gone(now + Duration::from_millis(160)));
+        assert!(lifting.alpha(now + PATIENCE) <= 0.0);
+        assert!(lifting.gone(now + PATIENCE));
     }
 
     #[test]
     fn going_under_it_ends_black_and_stays() {
         let now = Instant::now();
-        let falling = Curtain::moving(now, 0.0, 1.0, DEPARTURE);
+        let falling = Curtain::moving(now, 0.0, 1.0, Spring::SMOOTH);
         assert!(falling.alpha(now) <= 0.0);
-        assert!(falling.alpha(now + DEPARTURE * 2) >= 1.0);
-        assert!(!falling.gone(now + DEPARTURE * 2));
+        assert!(falling.alpha(falling.black.ends()) >= 1.0);
+        assert!(!falling.gone(falling.black.ends()));
     }
 }

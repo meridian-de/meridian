@@ -1,20 +1,17 @@
 //! The wallpaper's picture, decoded off the compositor's thread, since
 //! large ones take a while.
 
-use std::{
-    sync::Arc,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, thread, time::Instant};
 
 use anyhow::Context as _;
 use gdk_pixbuf::{Pixbuf, prelude::*};
 use smithay::reexports::calloop::channel::Sender;
 use tracing::warn;
 
-use crate::{animation::ease_out, settings::Animations};
-
-const FADE: Duration = Duration::from_millis(400);
+use crate::{
+    animation::{Animated, Spring},
+    settings::Animations,
+};
 
 /// A decoded picture, straight RGBA, row after row: what the GPU takes.
 #[derive(Debug)]
@@ -69,25 +66,21 @@ impl Picture {
 /// The wallpaper as it was, fading away over the one replacing it.
 #[derive(Debug, Clone, Copy)]
 pub struct Fade {
-    started: Instant,
-    length: Duration,
+    left: Animated,
 }
 
 impl Fade {
     /// A fade starting at `now`; none when animations are off.
     pub fn new(now: Instant, animations: Animations) -> Option<Self> {
         animations.enabled.then(|| Self {
-            started: now,
-            length: FADE.div_f64(animations.speed.max(0.01)),
+            left: Animated::at(1.0).toward(0.0, Spring::SLOW.at_speed(animations.speed), now),
         })
     }
 
     /// How much of the wallpaper as it was shows at `now`; none once it is
     /// gone.
     pub fn alpha(&self, now: Instant) -> Option<f32> {
-        let along = now.saturating_duration_since(self.started).as_secs_f64()
-            / self.length.as_secs_f64().max(f64::EPSILON);
-        (along < 1.0).then(|| (1.0 - ease_out(along)) as f32)
+        (!self.left.done(now)).then(|| self.left.value(now) as f32)
     }
 }
 

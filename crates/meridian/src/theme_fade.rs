@@ -10,18 +10,19 @@ use smithay::{
     output::Output,
 };
 
-use crate::{animation::ease_out, render::glass::Panes, settings::Look, state::State};
+use crate::{
+    animation::{Animated, Spring},
+    render::glass::Panes,
+    settings::Look,
+    state::State,
+};
 
 /// Long enough for apps told of the change to have drawn once or twice.
 const HOLD: Duration = Duration::from_millis(250);
-const FADE: Duration = Duration::from_millis(300);
-const UNLOCK_FADE: Duration = Duration::from_millis(350);
 
 #[derive(Debug)]
 pub struct ThemeFade {
-    started: Instant,
-    hold: Duration,
-    fade: Duration,
+    left: Animated,
     pub pictures: Vec<Picture>,
 }
 
@@ -36,13 +37,15 @@ pub struct Picture {
 impl ThemeFade {
     /// How much of the picture shows at `now`; none once it is gone.
     pub fn alpha(&self, now: Instant) -> Option<f32> {
-        let past = now.saturating_duration_since(self.started);
-        if past < self.hold {
-            return Some(1.0);
+        (!self.left.done(now)).then(|| self.left.value(now) as f32)
+    }
+
+    fn held(pictures: Vec<Picture>, hold: Duration, speed: f64, now: Instant) -> Self {
+        let spring = Spring::SMOOTH.at_speed(speed);
+        Self {
+            left: Animated::let_go(1.0, 0.0, 0.0, spring, now + hold),
+            pictures,
         }
-        let along = past.saturating_sub(self.hold).as_secs_f64()
-            / self.fade.as_secs_f64().max(f64::EPSILON);
-        (along < 1.0).then(|| (1.0 - ease_out(along)) as f32)
     }
 }
 
@@ -80,12 +83,12 @@ impl State {
         }
         let now = Instant::now();
         let pictures = self.picture_outputs(now);
-        self.shell.theme_fade = Some(ThemeFade {
-            started: now,
-            hold: Duration::ZERO,
-            fade: UNLOCK_FADE.div_f64(animations.speed.max(0.01)),
+        self.shell.theme_fade = Some(ThemeFade::held(
             pictures,
-        });
+            Duration::ZERO,
+            animations.speed,
+            now,
+        ));
     }
 
     pub(crate) fn fade_restyle(&mut self, after: &Look) {
@@ -95,13 +98,8 @@ impl State {
         }
         let now = Instant::now();
         let pictures = self.picture_outputs(now);
-        let speed = animations.speed.max(0.01);
-        self.shell.theme_fade = Some(ThemeFade {
-            started: now,
-            hold: HOLD.div_f64(speed),
-            fade: FADE.div_f64(speed),
-            pictures,
-        });
+        let hold = HOLD.div_f64(animations.speed.max(0.01));
+        self.shell.theme_fade = Some(ThemeFade::held(pictures, hold, animations.speed, now));
     }
 }
 
@@ -112,16 +110,13 @@ mod tests {
     #[test]
     fn the_picture_is_held_then_fades_away() {
         let started = Instant::now();
-        let fade = ThemeFade {
-            started,
-            hold: HOLD,
-            fade: FADE,
-            pictures: Vec::new(),
-        };
+        let fade = ThemeFade::held(Vec::new(), HOLD, 1.0, started);
         assert_eq!(fade.alpha(started + HOLD / 2), Some(1.0));
-        let halfway = fade.alpha(started + HOLD + FADE / 2).unwrap();
-        assert!(halfway > 0.0 && halfway < 0.5, "{halfway}");
-        assert_eq!(fade.alpha(started + HOLD + FADE), None);
+        let fading = fade
+            .alpha(started + HOLD + Duration::from_millis(150))
+            .unwrap();
+        assert!(fading > 0.0 && fading < 0.5, "{fading}");
+        assert_eq!(fade.alpha(started + HOLD + Duration::from_secs(2)), None);
     }
 
     #[test]
