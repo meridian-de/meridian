@@ -6,6 +6,7 @@ use meridian_testing::{Client, KeyAction, Session, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const CARD: [u8; 3] = [0x36, 0x36, 0x3A];
+const POINTER: (i32, i32) = (262, 110);
 
 fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
     pixel
@@ -32,20 +33,18 @@ impl Picker {
             session,
             _shell: shell,
         };
-        picker.session.compositor().chord(&["Super_L", "period"]);
+        let compositor = picker.session.compositor();
+        compositor.move_pointer(POINTER.0, POINTER.1);
+        compositor.chord(&["Super_L", "period"]);
         wait_until("the picker shown", || picker.shown());
         picker.session.compositor().settle();
         picker
     }
 
-    /// Whether the card is in the middle of the display, in its padding.
+    /// Whether the card is under the pointer, in its padding.
     fn shown(&self) -> bool {
         let screenshot = self.session.compositor().screenshot();
-        let (width, height) = (
-            i32::try_from(screenshot.width).unwrap(),
-            i32::try_from(screenshot.height).unwrap(),
-        );
-        close_to(screenshot.pixel(width / 2 - 195, height / 2), CARD, 8)
+        close_to(screenshot.pixel(POINTER.0 + 23, POINTER.1 + 210), CARD, 8)
     }
 }
 
@@ -74,7 +73,7 @@ fn escape_closes_it() {
 }
 
 #[test]
-fn it_opens_in_the_middle_not_its_corner_first() {
+fn it_opens_at_the_pointer_not_its_corner_first() {
     let session = Session::start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
@@ -84,18 +83,16 @@ fn it_opens_in_the_middle_not_its_corner_first() {
     });
     let compositor = session.compositor();
     compositor.settle();
+    let pointer = (500, 150);
+    compositor.move_pointer(pointer.0, pointer.1);
     compositor.chord(&["Super_L", "period"]);
     let mut first = None;
     wait_until("the card shown", || {
         let screenshot = compositor.screenshot();
-        let (width, height) = (
-            i32::try_from(screenshot.width).unwrap(),
-            i32::try_from(screenshot.height).unwrap(),
-        );
         // Each inside the card where it is, and outside where it is not.
         let corner = close_to(screenshot.pixel(40, 300), CARD, 8);
-        let middle = close_to(screenshot.pixel(width / 2 + 170, height / 2 + 160), CARD, 8);
-        first = (corner || middle).then_some(middle);
+        let at_pointer = close_to(screenshot.pixel(pointer.0 + 23, pointer.1 + 300), CARD, 8);
+        first = (corner || at_pointer).then_some(at_pointer);
         first.is_some()
     });
     assert_eq!(first, Some(true), "first shown in the top left corner");
@@ -117,6 +114,7 @@ fn it_opens_filled_in_rather_than_filling_in_as_it_shows() {
     });
     let compositor = session.compositor();
     compositor.settle();
+    compositor.move_pointer(POINTER.0, POINTER.1);
     compositor.chord(&["Super_L", "period"]);
     let mut frames = 0;
     let mut empty = 0;

@@ -1,9 +1,9 @@
 //! The emoji picker: GTK's emoji chooser, with its search, its categories
-//! and the emoji picked last, in the middle of the display the pointer is
-//! on. Enter in the search picks the first emoji found. The emoji picked
-//! goes on the clipboard, to paste where it is wanted. The one chooser is
-//! kept from one opening to the next: a new one fills itself in bit by bit
-//! after it shows, a category first and the emoji picked last after.
+//! and the emoji picked last, at the pointer. Enter in the search picks the
+//! first emoji found. The emoji picked goes on the clipboard, to paste where
+//! it is wanted. The chooser and the display-sized layer it pops up in are
+//! made once and kept: made again, the chooser would lay out and style its
+//! thousands of emoji anew each time it opens.
 
 use std::{
     cell::{Cell, RefCell},
@@ -25,41 +25,39 @@ const HEIGHT: i32 = 420;
 
 pub struct EmojiPicker {
     shell: Rc<Shell>,
-    application: adw::Application,
     chooser: gtk::EmojiChooser,
+    layer: gtk::Window,
     picks_on_enter: Cell<bool>,
-    shown: RefCell<Option<gtk::Window>>,
+    shown: Cell<bool>,
 }
 
 impl EmojiPicker {
     pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
         let chooser = gtk::EmojiChooser::new();
         chooser.set_position(gtk::PositionType::Bottom);
+        chooser.set_halign(gtk::Align::Start);
         let wayland = Rc::clone(&shell.wayland);
         chooser.connect_emoji_picked(move |_, emoji| wayland.copy(emoji));
         if let Some(card) = menu::dress(shell, chooser.upcast_ref(), Opens::Downward) {
             card.set_height_request(HEIGHT);
         }
+        let layer = layer(application);
+        if let Some(under) = layer.child() {
+            chooser.set_parent(&under);
+        }
         let picker = Rc::new(Self {
             shell: Rc::clone(shell),
-            application: application.clone(),
             chooser,
+            layer,
             picks_on_enter: Cell::new(false),
-            shown: RefCell::default(),
+            shown: Cell::new(false),
         });
         let weak = Rc::downgrade(&picker);
         // Gone once closed, after the emoji picked is copied.
         picker.chooser.connect_closed(move |_| {
-            let Some(picker) = weak.upgrade() else {
-                return;
-            };
-            let closing = picker.shown.borrow().clone();
             let weak = weak.clone();
             glib::idle_add_local_once(move || {
-                if let Some(picker) = weak.upgrade()
-                    && closing.is_some()
-                    && *picker.shown.borrow() == closing
-                {
+                if let Some(picker) = weak.upgrade() {
                     picker.close();
                 }
             });
@@ -70,15 +68,17 @@ impl EmojiPicker {
             let Some(picker) = weak.upgrade() else {
                 return;
             };
-            if picker.shown.borrow().is_some() {
+            if picker.shown.get() {
                 picker.close();
                 return;
             }
             let weak = Rc::downgrade(&picker);
             glib::spawn_future_local(async move {
-                let connector = session::pointer_output().await.ok();
+                let place = session::pointer_place().await.ok();
                 if let Some(picker) = weak.upgrade() {
-                    picker.show(connector.as_deref());
+                    let (connector, at) =
+                        place.map_or((None, None), |(connector, at)| (Some(connector), at));
+                    picker.show(connector.as_deref(), at);
                 }
             });
         });
@@ -86,14 +86,8 @@ impl EmojiPicker {
         picker
     }
 
-    fn show(self: &Rc<Self>, connector: Option<&str>) {
+    fn show(self: &Rc<Self>, connector: Option<&str>, at: Option<(i32, i32)>) {
         self.close();
-        let weak = Rc::downgrade(self);
-        self.shell.overlays.opening(ACTION, move || {
-            if let Some(picker) = weak.upgrade() {
-                picker.close();
-            }
-        });
         let monitor = gdk::Display::default().and_then(|display| {
             display
                 .monitors()
@@ -105,36 +99,21 @@ impl EmojiPicker {
             glib::g_warning!(crate::LOG_DOMAIN, "no display for the emoji picker");
             return;
         };
-        let layer = gtk::Window::builder()
-            .application(&self.application)
-            .title("Emoji")
-            .css_classes(["emoji-picker"])
-            .build();
-        layer.init_layer_shell();
-        layer.set_namespace(Some("emoji-picker"));
-        layer.set_layer(Layer::Overlay);
-        layer.set_monitor(Some(&monitor));
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            layer.set_anchor(edge, true);
-        }
-        layer.set_exclusive_zone(-1);
-        layer.set_keyboard_mode(KeyboardMode::Exclusive);
-        let under = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        layer.set_child(Some(&under));
-
-        let chooser = &self.chooser;
-        chooser.set_parent(&under);
+        let weak = Rc::downgrade(self);
+        self.shell.overlays.opening(ACTION, move || {
+            if let Some(picker) = weak.upgrade() {
+                picker.close();
+            }
+        });
         let area = monitor.geometry();
-        chooser.set_pointing_to(Some(&gdk::Rectangle::new(
-            area.width() / 2,
-            (area.height() / 2 - HEIGHT / 2).max(0),
-            1,
-            1,
-        )));
-        self.shown.replace(Some(layer.clone()));
-        layer.present();
+        let (x, y) = at.unwrap_or((area.width() / 2, (area.height() / 2 - HEIGHT / 2).max(0)));
+        self.chooser
+            .set_pointing_to(Some(&gdk::Rectangle::new(x, y, 1, 1)));
+        self.layer.set_monitor(Some(&monitor));
+        self.shown.set(true);
+        self.layer.present();
         // Popped up in a layer not sized yet, it would stay in its corner.
-        if let Some(surface) = layer.surface() {
+        if let Some(surface) = self.layer.surface() {
             let (weak, handler) = (Rc::downgrade(self), Rc::new(RefCell::new(None)));
             let once = Rc::clone(&handler);
             let id = surface.connect_layout(move |surface, width, _| {
@@ -144,7 +123,9 @@ impl EmojiPicker {
                 if let Some(id) = once.take() {
                     surface.disconnect(id);
                 }
-                if let Some(picker) = weak.upgrade() {
+                if let Some(picker) = weak.upgrade()
+                    && picker.shown.get()
+                {
                     picker.chooser.popup();
                     if !picker.picks_on_enter.get() {
                         picker
@@ -158,13 +139,32 @@ impl EmojiPicker {
     }
 
     fn close(&self) {
-        if let Some(layer) = self.shown.take() {
+        if self.shown.replace(false) {
             self.shell.overlays.closed(ACTION);
             self.chooser.popdown();
-            self.chooser.unparent();
-            layer.destroy();
+            self.layer.set_visible(false);
         }
     }
+}
+
+/// A window over all of a display, taking every key, with a box for the
+/// chooser to hang from.
+fn layer(application: &adw::Application) -> gtk::Window {
+    let layer = gtk::Window::builder()
+        .application(application)
+        .title("Emoji")
+        .css_classes(["emoji-picker"])
+        .build();
+    layer.init_layer_shell();
+    layer.set_namespace(Some("emoji-picker"));
+    layer.set_layer(Layer::Overlay);
+    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+        layer.set_anchor(edge, true);
+    }
+    layer.set_exclusive_zone(-1);
+    layer.set_keyboard_mode(KeyboardMode::Exclusive);
+    layer.set_child(Some(&gtk::Box::new(gtk::Orientation::Vertical, 0)));
+    layer
 }
 
 fn pick_first_on_enter(chooser: &gtk::EmojiChooser) -> bool {
