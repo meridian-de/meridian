@@ -1,4 +1,5 @@
-//! Windows opening, closing, minimizing, coming back and changing shape:
+//! Windows opening, minimizing, coming back and changing shape, and what is
+//! gone fading away:
 //! where a window shows on its way, as a pose drawn instead of where it is.
 //! Input and clients only ever see where windows really are.
 
@@ -35,8 +36,7 @@ impl Pose {
         }
     }
 
-    /// Smaller about its middle, and unseen: where a window opens from and
-    /// closes to.
+    /// Smaller about its middle, and unseen: where a window opens from.
     pub fn shrunk(self) -> Self {
         let frame = self.frame;
         let (w, h) = (frame.size.w * (1.0 - SHRINK), frame.size.h * (1.0 - SHRINK));
@@ -121,6 +121,7 @@ impl Pose {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Open,
+    /// A menu that is gone, or what a drag throws away, fading.
     Close,
     Minimize,
     Restore,

@@ -108,12 +108,10 @@ fn windows_can_go_away_mid_animation() {
     );
 }
 
-fn closing(speed: f64) -> [u8; 3] {
+fn opening(speed: f64) -> [u8; 3] {
     let session = animated(speed);
-    let _client = session.open(Solid::new("closed", 0xFF0000).size(320, 220));
-    let window = session.wait_window("closed");
-    session.settle();
-    session.request(Request::Close(window.id));
+    let _client = session.open(Solid::new("opened", 0xFF0000).size(320, 220));
+    let window = session.wait_window("opened");
     thread::sleep(Duration::from_millis(150));
     session
         .screenshot()
@@ -122,67 +120,27 @@ fn closing(speed: f64) -> [u8; 3] {
 
 #[test]
 fn they_play_at_the_speed_set() {
-    let [red, green, _] = closing(0.25);
-    assert!(
-        i32::from(red) - i32::from(green) > 40,
-        "a quarter as fast, the window was already gone"
+    assert_ne!(
+        opening(0.25),
+        [0xFF, 0, 0],
+        "a quarter as fast, the window was already there"
     );
-    assert_eq!(closing(4.0), BACKGROUND);
+    assert_eq!(opening(4.0), [0xFF, 0, 0]);
 }
 
 #[test]
-fn a_window_closing_shrinks_about_its_middle() {
+fn a_window_closed_is_gone_at_once() {
     let session = animated(0.25);
     let _client = session.open(Solid::new("closed", 0xFF0000).size(320, 220));
     let window = session.wait_window("closed");
     session.settle();
     session.request(Request::Close(window.id));
-    thread::sleep(Duration::from_millis(250));
-    let shot = session.screenshot();
-    let (width, height) = session.size;
-    let red: Vec<(i32, i32)> = (0..height)
-        .flat_map(|y| (0..width).map(move |x| (x, y)))
-        .filter(|&(x, y)| {
-            let [r, g, _] = shot.pixel(x, y);
-            i32::from(r) - i32::from(g) > 30
-        })
-        .collect();
-    let left = red
-        .iter()
-        .map(|&(x, _)| x)
-        .min()
-        .expect("the window closing");
-    let right = red
-        .iter()
-        .map(|&(x, _)| x)
-        .max()
-        .expect("the window closing");
-    let bottom = red
-        .iter()
-        .map(|&(_, y)| y)
-        .max()
-        .expect("the window closing");
-    let (window_right, window_bottom) = (window.x + window.width - 1, window.y + window.height - 1);
-    assert!(left > window.x && right < window_right, "{left}..{right}");
-    assert!(bottom < window_bottom, "down to {bottom}");
-    assert!((left.midpoint(right) - window.x.midpoint(window_right)).abs() <= 1);
-}
-
-#[test]
-fn a_window_whose_client_quits_on_close_is_seen_closing() {
-    let session = animated(0.25);
-    let client = session.open(Solid::new("closed", 0xFF0000).size(320, 220));
-    let window = session.wait_window("closed");
-    session.settle();
-    session.request(Request::Close(window.id));
-    drop(client);
     session.wait_count(0);
-    let [red, green, _] = session
-        .screenshot()
-        .pixel(window.x + window.width / 2, window.y + window.height / 2);
-    assert!(
-        i32::from(red) - i32::from(green) > 40,
-        "the window was gone at once"
+    assert_eq!(
+        session
+            .screenshot()
+            .pixel(window.x + window.width / 2, window.y + window.height / 2),
+        BACKGROUND
     );
 }
 
