@@ -10,6 +10,18 @@ const STYLE: &str = include_str!("look.css");
 pub fn add_style() {
     let style = gtk::CssProvider::new();
     style.load_from_string(STYLE);
+    // A provider made by hand does not know by itself that less motion is
+    // asked for.
+    if let Some(settings) = gtk::Settings::default() {
+        let reduced = |settings: &gtk::Settings, style: &gtk::CssProvider| {
+            style.set_prefers_reduced_motion(settings.gtk_interface_reduced_motion());
+        };
+        reduced(&settings, &style);
+        let style = style.clone();
+        settings.connect_gtk_interface_reduced_motion_notify(move |settings| {
+            reduced(settings, &style);
+        });
+    }
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
             &display,
@@ -43,6 +55,16 @@ pub fn password_entry(buffer: &gtk::PasswordEntryBuffer) -> gtk::PasswordEntry {
         text.set_buffer(buffer);
     }
     entry
+}
+
+/// Shakes the password field, or lets it be shaken again: what it was given
+/// was refused.
+pub fn refuse(entry: &gtk::PasswordEntry, refused: bool) {
+    if refused {
+        entry.add_css_class("refused");
+    } else {
+        entry.remove_css_class("refused");
+    }
 }
 
 /// The line under the password: a hint, the spinner while it is checked,

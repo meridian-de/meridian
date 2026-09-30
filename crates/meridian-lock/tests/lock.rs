@@ -245,6 +245,52 @@ fn the_right_password_ends_the_lock_and_a_wrong_one_does_not() {
     victim.wait_key(KEY_D);
 }
 
+fn lit(locking: &Setup, y: i32) -> Option<(i32, i32)> {
+    let (width, _) = size(&locking.session);
+    let shot = locking.session.compositor().try_screenshot()?;
+    let light = |x: i32| shot.pixel(x, y).iter().map(|&c| i32::from(c)).sum::<i32>();
+    let lit: Vec<i32> = (0..width).filter(|&x| light(x) > light(40) + 30).collect();
+    let (left, right) = (*lit.first()?, *lit.last()?);
+    (usize::try_from(right - left + 1) == Ok(lit.len())).then_some((left, right))
+}
+
+#[test]
+fn a_wrong_password_shakes_the_field() {
+    let Some(locking) = Setup::start(Session::builder().setting(
+        "org/gnome/desktop/interface",
+        "enable-animations",
+        "true",
+    )) else {
+        return;
+    };
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    locking.session.compositor().settle();
+    // The field is the pill lowest on the screen, 308 across: over it the
+    // backdrop's glow is as light.
+    let (_, height) = size(&locking.session);
+    let mut row = None;
+    wait_until("the password field", || {
+        row = (height / 2..height).rev().find(|&y| {
+            lit(&locking, y).is_some_and(|(left, right)| (300..=316).contains(&(right - left)))
+        });
+        row.is_some()
+    });
+    let row = row.expect("a row") - 8;
+    let left = || lit(&locking, row).map(|(left, _)| left);
+    let at_rest = left().expect("the field");
+
+    locking.enter("wrong");
+    wait_until("the field shaken", || {
+        left().is_some_and(|left| (left - at_rest).abs() >= 4)
+    });
+    wait_until("the field at rest again", || {
+        left().is_some_and(|left| (left - at_rest).abs() <= 1)
+    });
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
+
 #[test]
 fn another_locker_holding_the_session_is_left_alone() {
     let Some(locking) = Setup::start(Session::builder()) else {

@@ -468,6 +468,9 @@ impl LockScreen {
             }
             screen.set_checking(false);
             screen.show_status(verdict.message.as_deref().unwrap_or("Wrong password"));
+            for monitor in screen.monitors.borrow().iter() {
+                look::refuse(&monitor.entry, true);
+            }
         });
     }
 
@@ -481,6 +484,7 @@ impl LockScreen {
             }
             monitor.entry.set_sensitive(!checking);
             if checking {
+                look::refuse(&monitor.entry, false);
                 monitor.feedback.set_visible_child(&monitor.spinner);
             } else if monitor.feedback.visible_child().as_ref()
                 == Some(monitor.spinner.upcast_ref())

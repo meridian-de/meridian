@@ -347,11 +347,13 @@ impl Greeter {
                     .map_or_else(|| DEFAULT_SESSION.to_owned(), |session| session.id.clone());
                 self.send(&Request::Start { session });
             }
-            Reply::Refused { text } | Reply::Failed { text } => {
-                self.draw_curtain(false);
-                self.show_status(&text);
-                self.log_in();
+            Reply::Refused { text } => {
+                self.turned_down(&text);
+                for monitor in self.monitors.borrow().iter() {
+                    look::refuse(&monitor.entry, true);
+                }
             }
+            Reply::Failed { text } => self.turned_down(&text),
             Reply::Started => {
                 self.started.set(true);
                 self.talking.set(false);
@@ -662,6 +664,7 @@ impl Greeter {
             monitor.entry.set_sensitive(!waiting);
             let feedback = &monitor.feedback;
             if waiting {
+                look::refuse(&monitor.entry, false);
                 feedback.stack.set_visible_child(&feedback.spinner);
             } else if feedback.stack.visible_child().as_ref() == Some(feedback.spinner.upcast_ref())
             {
@@ -690,6 +693,12 @@ impl Greeter {
                 .stack
                 .set_visible_child(&monitor.feedback.hint);
         }
+    }
+
+    fn turned_down(self: &Rc<Self>, text: &str) {
+        self.draw_curtain(false);
+        self.show_status(text);
+        self.log_in();
     }
 
     fn forget_status(&self) {
