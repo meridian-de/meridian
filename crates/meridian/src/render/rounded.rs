@@ -19,10 +19,8 @@ use smithay::{
     utils::{Buffer, Logical, Physical, Rectangle, Scale, Size, Transform, user_data::UserDataMap},
 };
 
+use super::spliced;
 use crate::color::Conversion;
-
-const COVERAGE: &str = include_str!("shaders/coverage.glsl");
-const COLOR: &str = include_str!("shaders/color.glsl");
 
 /// The programs the elements here draw with, compiled once per renderer.
 #[derive(Debug, Clone)]
@@ -36,11 +34,6 @@ impl Shaders {
     /// # Errors
     /// When the GPU driver refuses a shader.
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
-        let with_coverage = |source: &str| {
-            source
-                .replace("//_COVERAGE_", COVERAGE)
-                .replace("//_COLOR_", COLOR)
-        };
         let shape = [
             UniformName::new("shape_size", UniformType::_2f),
             UniformName::new("radii", UniformType::_4f),
@@ -52,7 +45,7 @@ impl Shaders {
             shape[1].clone(),
             UniformName::new("shadowed", UniformType::_1f),
         ];
-        let source = with_coverage(include_str!("shaders/rounded_texture.frag"));
+        let source = spliced(include_str!("shaders/rounded_texture.frag"));
         let texture = renderer.compile_custom_texture_shader(&source, &rounded)?;
         let converted = renderer.compile_custom_texture_shader(
             source.replace("//_DEFINES_", "#define CONVERT\n//_DEFINES_"),
@@ -69,7 +62,7 @@ impl Shaders {
             .concat(),
         )?;
         let rect = renderer.compile_custom_pixel_shader(
-            with_coverage(include_str!("shaders/rounded_rect.frag")),
+            spliced(include_str!("shaders/rounded_rect.frag")),
             &[
                 UniformName::new("color", UniformType::_4f),
                 shape[0].clone(),

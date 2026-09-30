@@ -32,13 +32,9 @@ use self::{
     chain::Chain,
     pane::{Placed, pane_uniforms},
 };
-use super::{OutputElement, bounded::Bounded};
+use super::{OutputElement, bounded::Bounded, spliced};
 use crate::glass::{Contrast, Glass, glass_of};
 
-const SAMPLED: &str = include_str!("../shaders/sampled.glsl");
-const LIGHT: &str = include_str!("../shaders/light.glsl");
-const COVERAGE: &str = include_str!("../shaders/coverage.glsl");
-const DITHER: &str = include_str!("../shaders/dither.glsl");
 /// What is behind is drawn this much further out than the blur reaches, so
 /// that glass growing a little, as a dock does while its icons grow, keeps
 /// what it has.
@@ -59,29 +55,22 @@ impl GlassShaders {
     /// # Errors
     /// When the GPU driver refuses a shader.
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
-        let source = |source: &str| {
-            source
-                .replace("//_SAMPLED_", SAMPLED)
-                .replace("//_LIGHT_", LIGHT)
-                .replace("//_COVERAGE_", COVERAGE)
-                .replace("//_DITHER_", DITHER)
-        };
         let texel = [
             UniformName::new("texel", UniformType::_2f),
             UniformName::new("spread", UniformType::_1f),
         ];
         let down = |first: &str| {
-            source(include_str!("../shaders/blur_down.frag")).replace("//_FIRST_", first)
+            spliced(include_str!("../shaders/blur_down.frag")).replace("//_FIRST_", first)
         };
         Ok(Self {
             first: renderer.compile_custom_texture_shader(down("#define FIRST"), &texel)?,
             down: renderer.compile_custom_texture_shader(down(""), &texel)?,
             up: renderer.compile_custom_texture_shader(
-                source(include_str!("../shaders/blur_up.frag")),
+                spliced(include_str!("../shaders/blur_up.frag")),
                 &texel,
             )?,
             pane: renderer.compile_custom_texture_shader(
-                source(include_str!("../shaders/glass.frag")),
+                spliced(include_str!("../shaders/glass.frag")),
                 &[
                     UniformName::new("blur_size", UniformType::_2f),
                     UniformName::new("shape_origin", UniformType::_2f),

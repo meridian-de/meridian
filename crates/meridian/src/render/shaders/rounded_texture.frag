@@ -1,24 +1,4 @@
-#version 100
-
-//_DEFINES_
-
-#if defined(EXTERNAL)
-#extension GL_OES_EGL_image_external : require
-#endif
-
-precision highp float;
-#if defined(EXTERNAL)
-uniform samplerExternalOES tex;
-#else
-uniform sampler2D tex;
-#endif
-
-uniform float alpha;
-varying vec2 v_coords;
-
-#if defined(DEBUG_FLAGS)
-uniform float tint;
-#endif
+//_SAMPLED_
 
 // From texture coordinates to pixels from the shape's top left, and back.
 uniform mat3 to_shape;
@@ -84,10 +64,5 @@ void main() {
     }
     color = color * alpha;
 
-#if defined(DEBUG_FLAGS)
-    if (tint == 1.0)
-        color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
-#endif
-
-    gl_FragColor = color;
+    gl_FragColor = debug_tinted(color);
 }

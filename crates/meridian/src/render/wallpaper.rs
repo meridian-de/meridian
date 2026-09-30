@@ -19,14 +19,11 @@ use smithay::{
     utils::{Buffer, Logical, Physical, Rectangle, Size, Transform},
 };
 
-use super::glass::GlassShaders;
+use super::{glass::GlassShaders, spliced};
 use crate::{
     settings::{Placement, Shading, Wallpaper},
     wallpaper::Picture,
 };
-
-const SAMPLED: &str = include_str!("shaders/sampled.glsl");
-const DITHER: &str = include_str!("shaders/dither.glsl");
 
 #[derive(Debug)]
 pub struct WallpaperShaders {
@@ -40,10 +37,9 @@ impl WallpaperShaders {
     /// # Errors
     /// When the GPU driver refuses a shader.
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
-        let sampled = |source: &str| source.replace("//_SAMPLED_", SAMPLED);
         Ok(Self {
             colors: renderer.compile_custom_pixel_shader(
-                include_str!("shaders/wallpaper_colors.frag").replace("//_DITHER_", DITHER),
+                spliced(include_str!("shaders/wallpaper_colors.frag")),
                 &[
                     UniformName::new("primary", UniformType::_4f),
                     UniformName::new("secondary", UniformType::_4f),
@@ -51,11 +47,11 @@ impl WallpaperShaders {
                 ],
             )?,
             premultiply: renderer.compile_custom_texture_shader(
-                sampled(include_str!("shaders/premultiply.frag")),
+                spliced(include_str!("shaders/premultiply.frag")),
                 &[],
             )?,
             picture: renderer.compile_custom_texture_shader(
-                sampled(include_str!("shaders/wallpaper_picture.frag")),
+                spliced(include_str!("shaders/wallpaper_picture.frag")),
                 &[
                     UniformName::new("texel", UniformType::_2f),
                     UniformName::new("footprint", UniformType::_2f),

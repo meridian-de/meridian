@@ -119,6 +119,24 @@ impl Assets {
     }
 }
 
+fn spliced(source: &str) -> String {
+    const PIECES: [(&str, &str); 8] = [
+        ("//_SAMPLED_", include_str!("shaders/sampled.glsl")),
+        ("//_SHAPE_", include_str!("shaders/shape.glsl")),
+        ("//_DEBUG_", include_str!("shaders/debug.glsl")),
+        ("//_COVERAGE_", include_str!("shaders/coverage.glsl")),
+        ("//_GAUSS_", include_str!("shaders/gauss.glsl")),
+        ("//_LIGHT_", include_str!("shaders/light.glsl")),
+        ("//_DITHER_", include_str!("shaders/dither.glsl")),
+        ("//_COLOR_", include_str!("shaders/color.glsl")),
+    ];
+    PIECES
+        .iter()
+        .fold(source.to_owned(), |source, (mark, piece)| {
+            source.replace(mark, piece)
+        })
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Place {
     origin: Point<i32, Logical>,

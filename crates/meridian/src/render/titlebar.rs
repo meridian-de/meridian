@@ -22,10 +22,9 @@ use smithay::{
 };
 use tracing::warn;
 
+use super::spliced;
 use crate::{icons::IconTheme, titlebar::Paint};
 
-const COVERAGE: &str = include_str!("shaders/coverage.glsl");
-const SAMPLED: &str = include_str!("shaders/sampled.glsl");
 /// The size symbolic icons are drawn at, in logical pixels.
 pub const ICON_SIZE: f64 = 16.0;
 
@@ -48,7 +47,7 @@ impl TitlebarShader {
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
         let float = |name: &'static str| UniformName::new(name, UniformType::_1f);
         let program = renderer.compile_custom_pixel_shader(
-            include_str!("shaders/titlebar.frag").replace("//_COVERAGE_", COVERAGE),
+            spliced(include_str!("shaders/titlebar.frag")),
             &[
                 UniformName::new("bar_size", UniformType::_2f),
                 float("pixel"),
@@ -64,7 +63,7 @@ impl TitlebarShader {
             ],
         )?;
         let symbolic = renderer.compile_custom_texture_shader(
-            include_str!("shaders/symbolic.frag").replace("//_SAMPLED_", SAMPLED),
+            spliced(include_str!("shaders/symbolic.frag")),
             &[UniformName::new("color", UniformType::_4f)],
         )?;
         Ok(Self {

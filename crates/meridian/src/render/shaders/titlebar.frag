@@ -1,11 +1,4 @@
-precision highp float;
-
-varying vec2 v_coords;
-uniform float alpha;
-
-#if defined(DEBUG_FLAGS)
-uniform float tint;
-#endif
+//_SHAPE_
 
 // The bar as laid out, in logical pixels, and how many of them one pixel
 // drawn covers.
@@ -89,10 +82,5 @@ void main() {
     color = button(color, p, minimize, 2.0, glyphs.z, discs.z);
     color = color * alpha;
 
-#if defined(DEBUG_FLAGS)
-    if (tint == 1.0)
-        color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
-#endif
-
-    gl_FragColor = color;
+    gl_FragColor = debug_tinted(color);
 }

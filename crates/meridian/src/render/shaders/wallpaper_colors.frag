@@ -1,6 +1,4 @@
-precision highp float;
-uniform float alpha;
-varying vec2 v_coords;
+//_SHAPE_
 
 uniform vec4 primary;
 uniform vec4 secondary;

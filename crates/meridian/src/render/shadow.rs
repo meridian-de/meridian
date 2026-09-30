@@ -21,11 +21,9 @@ use smithay::{
     utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
+use super::spliced;
 use crate::window::CORNER_RADIUS;
 
-const COVERAGE: &str = include_str!("shaders/coverage.glsl");
-const GAUSS: &str = include_str!("shaders/gauss.glsl");
-const SAMPLED: &str = include_str!("shaders/sampled.glsl");
 /// The largest scale a shadow is baked at, which the blur's reach in the
 /// shader is sized for: the widest look's three deviations at this scale.
 const MOST_BAKED_SCALE: i32 = 3;
@@ -310,13 +308,8 @@ impl Shadows {
         let float = |name: &'static str| UniformName::new(name, UniformType::_1f);
         let vec2 = |name: &'static str| UniformName::new(name, UniformType::_2f);
         let vec3 = |name: &'static str| UniformName::new(name, UniformType::_3f);
-        let source = |source: &str| {
-            source
-                .replace("//_SAMPLED_", SAMPLED)
-                .replace("//_COVERAGE_", COVERAGE)
-                .replace("//_GAUSS_", GAUSS)
-                .replace("MOST_REACH_VALUE", &MOST_REACH.to_string())
-        };
+        let source =
+            |source: &str| spliced(source).replace("MOST_REACH_VALUE", &MOST_REACH.to_string());
         let placed = [
             float("image"),
             float("margin"),

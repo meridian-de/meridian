@@ -28,10 +28,5 @@ void main() {
     float shadow = 1.0 - kept * (1.0 - outline * line);
     vec4 color = vec4(0.0, 0.0, 0.0, clamp(shadow * (1.0 - window), 0.0, 1.0)) * alpha;
 
-#if defined(DEBUG_FLAGS)
-    if (tint == 1.0)
-        color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
-#endif
-
-    gl_FragColor = color;
+    gl_FragColor = debug_tinted(color);
 }

@@ -1,11 +1,4 @@
-precision highp float;
-
-varying vec2 v_coords;
-uniform float alpha;
-
-#if defined(DEBUG_FLAGS)
-uniform float tint;
-#endif
+//_SHAPE_
 
 // Premultiplied.
 uniform vec4 color;
@@ -18,10 +11,5 @@ uniform vec4 radii;
 void main() {
     vec4 shaded = color * alpha * coverage(v_coords * shape_size, shape_size, radii);
 
-#if defined(DEBUG_FLAGS)
-    if (tint == 1.0)
-        shaded = vec4(0.0, 0.2, 0.0, 0.2) + shaded * 0.8;
-#endif
-
-    gl_FragColor = shaded;
+    gl_FragColor = debug_tinted(shaded);
 }

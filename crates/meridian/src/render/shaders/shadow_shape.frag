@@ -1,7 +1,4 @@
-precision highp float;
-
-varying vec2 v_coords;
-uniform float alpha;
+//_SHAPE_
 
 // The square image, and the frame in its middle, in pixels of the image.
 uniform float image;

@@ -16,11 +16,8 @@ use smithay::{
     utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, user_data::UserDataMap},
 };
 
-use super::{Place, snapshot::Snapshot};
+use super::{Place, snapshot::Snapshot, spliced};
 use crate::animation::{AnimatedRect, Spring};
-
-const SAMPLED: &str = include_str!("shaders/sampled.glsl");
-const COVERAGE: &str = include_str!("shaders/coverage.glsl");
 
 /// The program windows are bent with, compiled once per renderer.
 #[derive(Debug, Clone)]
@@ -32,9 +29,7 @@ impl LampShader {
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
         let vec2 = |name: &'static str| UniformName::new(name, UniformType::_2f);
         let program = renderer.compile_custom_texture_shader(
-            include_str!("shaders/lamp.frag")
-                .replace("//_SAMPLED_", SAMPLED)
-                .replace("//_COVERAGE_", COVERAGE),
+            spliced(include_str!("shaders/lamp.frag")),
             &[
                 vec2("bounds_origin"),
                 vec2("bounds_size"),

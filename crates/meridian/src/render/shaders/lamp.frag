@@ -78,10 +78,5 @@ void main() {
     vec2 coords = clamp(in_picture / picture_size, 0.0, 1.0);
     vec4 color = texture2D(tex, coords) * alpha * covered;
 
-#if defined(DEBUG_FLAGS)
-    if (tint == 1.0)
-        color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
-#endif
-
-    gl_FragColor = color;
+    gl_FragColor = debug_tinted(color);
 }

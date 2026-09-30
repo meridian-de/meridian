@@ -19,3 +19,5 @@ varying vec2 v_coords;
 #if defined(DEBUG_FLAGS)
 uniform float tint;
 #endif
+
+//_DEBUG_
