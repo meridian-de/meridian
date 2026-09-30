@@ -143,6 +143,53 @@ fn dragged_away_a_tiled_window_takes_back_its_size() {
 }
 
 #[test]
+fn a_window_dropped_at_a_side_goes_back_where_it_was_taken_from() {
+    let session = Session::start();
+    let (_client, window, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    session.chord(&["Super_L", "Down"]);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), frame(&window));
+}
+
+#[test]
+fn a_tiled_window_back_from_fullscreen_is_in_its_tile_again() {
+    let session = Session::start();
+    let (_client, window, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    session.fullscreen(window.id, Switch::On);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), (0, 0, WIDTH, HEIGHT));
+    session.fullscreen(window.id, Switch::Off);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 3), (0, 6)));
+}
+
+#[test]
+fn tiles_follow_the_room_kept_between_and_around_them() {
+    let session = Session::start();
+    let (_client, window, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    session.change_settings(|desktop| {
+        desktop.behaviour.tile_gaps = TileGaps {
+            inner: 0,
+            outer: 16,
+        };
+    });
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (16, 16, (WIDTH - 32) / 2, HEIGHT - 32)
+    );
+    session.change_settings(|desktop| desktop.behaviour.tile_gaps = TileGaps::default());
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), (0, 0, WIDTH / 2, HEIGHT));
+}
+
+#[test]
 fn held_at_a_side_a_window_shows_where_it_goes() {
     let session = Session::start();
     let (_client, window, grip) = open(&session);

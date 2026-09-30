@@ -817,7 +817,11 @@ impl State {
                 state.states.unset(XdgState::Fullscreen);
             }
         });
-        let fills = self.shell.window(id).is_some_and(Window::fills);
+        // Out of fullscreen, a window tiled at an edge goes back to its tile.
+        let fills = self
+            .shell
+            .window(id)
+            .is_some_and(|window| window.fills() || window.tile.is_some());
         match output {
             Some(output) if fills => {
                 if let Some(window) = self.shell.window_mut(id) {

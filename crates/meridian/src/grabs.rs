@@ -266,7 +266,7 @@ impl PointerGrab<State> for MoveGrab {
     }
 
     fn unset(&mut self, state: &mut State) {
-        state.drop_window(self.window);
+        state.drop_window(self.window, self.origin);
         state.follow_display(self.window);
     }
 

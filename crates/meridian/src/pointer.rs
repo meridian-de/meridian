@@ -684,17 +684,22 @@ impl State {
                 return;
             };
             let filled = window.frame();
-            let floating = window.restore.unwrap_or(filled);
             let share = if filled.size.w > 0 {
                 (start.x - f64::from(filled.loc.x)) / f64::from(filled.size.w)
             } else {
                 0.5
             };
-            let down = (start.y - f64::from(filled.loc.y)).min(f64::from(floating.size.h) / 2.0);
             self.set_maximized(grab.window, false);
+            let Some(size) = self
+                .shell
+                .window(grab.window)
+                .map(|window| window.target_frame().size)
+            else {
+                return;
+            };
+            let down = (start.y - f64::from(filled.loc.y)).min(f64::from(size.h) / 2.0);
             grab.origin =
-                Point::from((start.x - share * f64::from(floating.size.w), start.y - down))
-                    .to_i32_round();
+                Point::from((start.x - share * f64::from(size.w), start.y - down)).to_i32_round();
             // Where it would be with the pointer still at the start, as it
             // shows filling the output, for its shrinking to follow the
             // pointer from there.
@@ -780,7 +785,7 @@ impl State {
         ))
     }
 
-    pub(crate) fn drop_window(&mut self, id: WindowId) {
+    pub(crate) fn drop_window(&mut self, id: WindowId, origin: Point<i32, Logical>) {
         if self.corner_picture_in_picture(id) {
             return;
         }
@@ -792,6 +797,9 @@ impl State {
         else {
             return;
         };
+        if let Some(window) = self.shell.window_mut(id) {
+            window.restore = Some(Rectangle::new(origin, window.target_frame().size));
+        }
         match snapping.snap {
             Snap::Maximize => self.maximize_on(id, &snapping.output),
             Snap::Tile(tile) => self.tile(id, &snapping.output, tile),
