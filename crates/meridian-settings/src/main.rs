@@ -19,6 +19,7 @@ mod notifications;
 mod power;
 mod rows;
 mod screen_time;
+mod search;
 mod shortcuts;
 mod sound;
 mod themes;

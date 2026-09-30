@@ -60,7 +60,13 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
         name: "dock",
         title: "Dock",
         icon: "user-bookmarks-symbolic",
-        keywords: "icons auto-hide magnification show apps grid search sums downloads trash folders",
+        keywords: "icons auto-hide magnification show apps grid downloads trash folders",
+    },
+    SettingsPage {
+        name: "search",
+        title: "Search",
+        icon: "system-search-symbolic",
+        keywords: "find sums calculator windows settings pages",
     },
     SettingsPage {
         name: "keyboard",

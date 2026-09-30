@@ -5,7 +5,7 @@ use adw::prelude::*;
 
 use crate::{
     appearance, autostart, behaviour, date_time, default_apps, displays, dock, keyboard, mouse,
-    multitasking, network, notifications, power, rows::builder, rows::object, screen_time,
+    multitasking, network, notifications, power, rows::builder, rows::object, screen_time, search,
     shortcuts, sound, topbar, window_rules,
 };
 
@@ -30,7 +30,7 @@ const fn page(
     }
 }
 
-const PAGES: [Page; 18] = [
+const PAGES: [Page; 19] = [
     page(
         "appearance",
         "Appearance",
@@ -58,6 +58,7 @@ const PAGES: [Page; 18] = [
     ),
     page("panel", "Panel", "go-top-symbolic", topbar::page),
     page("dock", "Dock", "user-bookmarks-symbolic", dock::page),
+    page("search", "Search", "system-search-symbolic", search::page),
     page(
         "keyboard",
         "Keyboard",

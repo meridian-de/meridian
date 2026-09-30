@@ -20,6 +20,7 @@ enum Page {
     Notifications,
     Panel,
     Dock,
+    Search,
     Keyboard,
     Shortcuts,
     Mouse,
@@ -1056,20 +1057,6 @@ mod dock {
     }
 
     #[test]
-    fn show_apps_finding_only_apps() {
-        let settings = Settings::start(Session::builder().size(1600, 1500)).tall(1450);
-        settings.open(Page::Dock);
-        for (y, key) in [
-            (1095, "launcher-calculator"),
-            (1150, "launcher-windows"),
-            (1205, "launcher-settings"),
-        ] {
-            settings.click(840, y);
-            settings.wait_value(DOCK, key, "false");
-        }
-    }
-
-    #[test]
     fn hiding_the_dock() {
         let settings = settings();
         settings.pick(VISIBILITY, &["End"]);
@@ -1178,6 +1165,24 @@ fn a_fixed_number_of_workspaces() {
     wait_until("meridian to have five workspaces", || {
         settings.session.compositor().workspaces() == 5
     });
+}
+
+mod search {
+    use super::*;
+
+    #[test]
+    fn search_finding_only_apps() {
+        let settings = Settings::standard();
+        settings.open(Page::Search);
+        for (y, key) in [
+            (153, "launcher-calculator"),
+            (208, "launcher-windows"),
+            (263, "launcher-settings"),
+        ] {
+            settings.click(840, y);
+            settings.wait_value("org.meridian.dock", key, "false");
+        }
+    }
 }
 
 mod behaviour {
@@ -1648,7 +1653,8 @@ mod power {
             "org/gnome/desktop/session",
             "idle-delay",
             "uint32 420",
-        ));
+        ))
+        .tall(900);
         settings.open(Page::Power);
         settings
     }
@@ -1712,7 +1718,8 @@ mod power {
                         )
                         .start(bus),
                 );
-            });
+            })
+            .tall(900);
         settings.open(Page::Power);
         settings
     }
