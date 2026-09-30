@@ -81,7 +81,7 @@ const PROFILES: &[(&str, &str, &str)] = &[
 fn small_tile(icon: &str, tooltip: &str) -> gtk::ToggleButton {
     gtk::ToggleButton::builder()
         .icon_name(icon)
-        .css_classes(["small-tile"])
+        .css_classes(["small-tile", "sinks"])
         .tooltip_text(tooltip)
         .halign(gtk::Align::Center)
         .build()
@@ -230,13 +230,13 @@ impl ControlCenter {
             ),
             power_mode: gtk::Button::builder()
                 .icon_name("power-profile-balanced-symbolic")
-                .css_classes(["small-tile"])
+                .css_classes(["small-tile", "sinks"])
                 .tooltip_text("Power Mode")
                 .halign(gtk::Align::Center)
                 .visible(false)
                 .build(),
             do_not_disturb: gtk::ToggleButton::builder()
-                .css_classes(["wide-tile"])
+                .css_classes(["wide-tile", "sinks"])
                 .hexpand(true)
                 .build(),
             display,

@@ -1054,6 +1054,30 @@ fn icons_are_dragged_into_order_and_off_the_dock() {
 }
 
 #[test]
+fn an_icon_darkens_while_it_is_pressed() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, alpha) = dock.open(ALPHA);
+    compositor.move_window(alpha.id, 0, 0);
+    dock.settle();
+    let at = centre(dock.resting_icon(alpha.id));
+    compositor.move_pointer(at.0, at.1);
+    let icon = dock.resting_icon(alpha.id);
+    let light = || {
+        let image = dock.screenshot();
+        (icon.x..icon.x + icon.width)
+            .flat_map(|x| (icon.y..icon.y + icon.height).map(move |y| (x, y)))
+            .flat_map(|(x, y)| image.pixel(x, y))
+            .map(u32::from)
+            .sum::<u32>()
+    };
+    let lit = light();
+    compositor.hold_dragged(at, at);
+    wait_until("the icon darker under the press", || light() * 10 < lit * 9);
+    compositor.release();
+}
+
+#[test]
 fn an_icon_dropped_goes_from_the_pointer_into_its_place() {
     let dock = Dock::start_with(Dock::builder().setting(
         "org/gnome/desktop/interface",

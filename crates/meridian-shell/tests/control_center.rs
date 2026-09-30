@@ -1058,6 +1058,60 @@ fn night_light_is_switched_on() {
     });
 }
 
+fn tile_ends(center: &Center, (x, y): (i32, i32)) -> (i32, i32) {
+    let image = center.screenshot();
+    let tile = |x: &i32| !close_to(image.pixel(*x, y), MENU_COLOR, 8);
+    let left = (0..x).rev().take_while(tile).last().unwrap_or(x);
+    let width = i32::try_from(image.width).expect("a width");
+    let right = (x..width).take_while(tile).last().unwrap_or(x);
+    (left, right)
+}
+
+#[test]
+fn a_tile_sinks_while_it_is_pressed() {
+    let center = Center::start();
+    center.open_menu();
+    let compositor = center.session.compositor();
+    compositor.move_pointer(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
+    compositor.settle();
+    let (left, right) = tile_ends(&center, DO_NOT_DISTURB);
+    compositor.hold_dragged(DO_NOT_DISTURB, DO_NOT_DISTURB);
+    wait_until("the tile smaller under the press", || {
+        let (pressed_left, pressed_right) = tile_ends(&center, DO_NOT_DISTURB);
+        pressed_left > left && pressed_right < right
+    });
+    compositor.release();
+    wait_until("the tile as large as it was", || {
+        tile_ends(&center, DO_NOT_DISTURB) == (left, right)
+    });
+}
+
+fn thumb(center: &Center, y: i32) -> Vec<i32> {
+    let image = center.screenshot();
+    let white = |x: &i32| close_to(image.pixel(*x, y), [0xFF; 3], 8);
+    (SLIDER_LEFT - 20..SLIDER_RIGHT + 20)
+        .skip_while(|x| !white(x))
+        .take_while(white)
+        .collect()
+}
+
+#[test]
+fn the_thumb_of_a_slider_grows_while_it_is_held() {
+    let center = Center::start();
+    center.open_menu();
+    let at_rest = thumb(&center, VOLUME_Y);
+    let middle = i32::midpoint(at_rest[0], at_rest[at_rest.len() - 1]);
+    let compositor = center.session.compositor();
+    compositor.hold_dragged((middle, VOLUME_Y), (middle, VOLUME_Y));
+    wait_until("the thumb larger while held", || {
+        thumb(&center, VOLUME_Y).len() >= at_rest.len() + 3
+    });
+    compositor.release();
+    wait_until("the thumb as large as it was", || {
+        thumb(&center, VOLUME_Y).len() == at_rest.len()
+    });
+}
+
 #[test]
 fn wired_is_disconnected_from_the_wifi_page() {
     let center = Center::start();

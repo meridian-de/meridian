@@ -28,7 +28,6 @@ button.app-grid-tile {
     background: none;
     box-shadow: none;
     color: white;
-    transition: background-color 150ms ease, transform 150ms ease;
 }
 button.app-grid-tile:hover {
     background-color: alpha(white, 0.1);
@@ -42,9 +41,6 @@ button.app-grid-tile.dragged {
 button.app-grid-tile.drop-target {
     background-color: alpha(white, 0.2);
     transform: scale(1.08);
-}
-button.app-grid-tile:active {
-    transform: scale(0.94);
 }
 button.app-grid-tile label {
     text-shadow: 0 1px 3px alpha(black, 0.5);
@@ -80,11 +76,7 @@ editablelabel.app-grid-folder-title:hover {
     background: none;
 }
 @media (prefers-reduced-motion: reduce) {
-    button.app-grid-tile {
-        transition: background-color 150ms ease;
-    }
-    button.app-grid-tile.drop-target,
-    button.app-grid-tile:active {
+    button.app-grid-tile.drop-target {
         transform: none;
     }
 }

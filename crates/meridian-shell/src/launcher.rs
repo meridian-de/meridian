@@ -700,7 +700,7 @@ fn foot() -> (gtk::Box, Vec<gtk::Button>) {
                 .tooltip_text(name)
                 .action_name(format!("app.{action}"))
                 .focusable(false)
-                .css_classes(["launcher-session"])
+                .css_classes(["launcher-session", "sinks"])
                 .build();
             foot.append(&button);
             button

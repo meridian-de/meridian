@@ -144,6 +144,7 @@ fn main() -> glib::ExitCode {
         let style = follow_style();
         menu::load_style();
         question::load_style();
+        motion::add_timed_style(include_str!("pointer.css"));
         let glass = Glass::shared();
         let shell = Rc::new(Shell {
             screenshots: Screenshots::new(&wayland, &glass, application),

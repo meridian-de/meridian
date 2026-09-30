@@ -26,6 +26,13 @@ button.dock-item:checked {
     background: none;
     box-shadow: none;
 }
+/* Growing under the pointer already, an icon darkens while pressed. */
+button.dock-item image {
+    transition: filter 210ms cubic-bezier(0.2, 0.05, 0.15, 1);
+}
+button.dock-item:active image {
+    filter: brightness(0.7);
+}
 /* The app files dragged over it would open with. */
 button.dock-item.drop-target {
     border-radius: 16px;

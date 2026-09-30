@@ -492,7 +492,7 @@ impl AppGrid {
             .height_request(TILE_HEIGHT - 12)
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
-            .css_classes(["app-grid-tile"])
+            .css_classes(["app-grid-tile", "sinks"])
             .build();
         let weak = Rc::downgrade(self);
         match tile {

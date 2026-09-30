@@ -45,6 +45,8 @@ popover.shell-menu > contents {
     min-height: 60px;
     border-radius: 99px;
     background-color: alpha(currentColor, 0.1);
+}
+.control-center .tile {
     transition: background-color 150ms ease;
 }
 .control-center .tile > button.opener {
@@ -64,7 +66,6 @@ popover.shell-menu > contents {
     padding: 0;
     border-radius: 99px;
     background-color: alpha(currentColor, 0.15);
-    transition: background-color 150ms ease;
 }
 .control-center .wide-tile .tile-icon {
     margin: 0;
@@ -90,7 +91,6 @@ popover.shell-menu > contents {
     padding: 0;
     border-radius: 99px;
     background-color: alpha(currentColor, 0.1);
-    transition: background-color 150ms ease;
 }
 .control-center button.small-tile:hover {
     background-color: alpha(currentColor, 0.16);

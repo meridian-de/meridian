@@ -126,7 +126,7 @@ impl Tile {
         let icon = gtk::Image::from_icon_name(icon);
         let toggle = gtk::ToggleButton::builder()
             .child(&icon)
-            .css_classes(["tile-icon"])
+            .css_classes(["tile-icon", "sinks"])
             .valign(gtk::Align::Center)
             .build();
         let (labels, title_label, subtitle) = titled(title);
@@ -198,7 +198,7 @@ pub fn shorten(label: &gtk::Label) {
 pub fn circle_button(icon: &str, tooltip: &str) -> gtk::Button {
     gtk::Button::builder()
         .icon_name(icon)
-        .css_classes(["circle"])
+        .css_classes(["circle", "sinks"])
         .tooltip_text(tooltip)
         .valign(gtk::Align::Center)
         .build()
