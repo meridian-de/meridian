@@ -8,11 +8,9 @@ mod color_picker;
 mod control_center;
 mod dock;
 mod emoji_picker;
-mod launcher;
 mod menu;
 mod motion;
 mod overlays;
-mod overview_search;
 mod painted;
 mod panel;
 #[cfg(test)]
@@ -23,6 +21,7 @@ mod room;
 mod schedule;
 mod screenshot;
 mod search;
+mod search_card;
 mod session;
 mod slide;
 mod symbol;
@@ -40,10 +39,10 @@ use crate::{
     dock::Dock,
     emoji_picker::EmojiPicker,
     overlays::Overlays,
-    overview_search::OverviewSearch,
     panel::Panel,
     schedule::{Keys, Schedule},
     screenshot::Screenshots,
+    search_card::SearchCard,
     wayland::Wayland,
     window_menu::WindowMenu,
 };
@@ -117,7 +116,7 @@ struct Started {
     _window_menu: Rc<WindowMenu>,
     _clipboard_history: Rc<ClipboardHistory>,
     _emoji_picker: Rc<EmojiPicker>,
-    _overview_search: Rc<OverviewSearch>,
+    _search: Rc<SearchCard>,
     _dark_style_hours: Option<Rc<Schedule>>,
 }
 
@@ -162,7 +161,7 @@ fn main() -> glib::ExitCode {
             _window_menu: WindowMenu::new(&shell, application),
             _clipboard_history: ClipboardHistory::new(&shell, application),
             _emoji_picker: EmojiPicker::new(&shell, application),
-            _overview_search: OverviewSearch::install(&shell, application),
+            _search: SearchCard::install(&shell, application),
             _dark_style_hours: dark_style_hours(),
         }));
         color_picker::install(&shell, application);

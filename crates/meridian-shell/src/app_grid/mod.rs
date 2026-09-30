@@ -1,4 +1,4 @@
-//! Show Apps full screen: the installed apps as pages of icons over the
+//! Show Apps: the installed apps as pages of icons over all of the
 //! desktop, frosted, with the folders kept in `org.gnome.desktop.app-folders`
 //! first among them. Typing searches all the apps and Enter starts the first
 //! found; the arrow keys, the scroll wheel and a swipe turn the pages. A
@@ -18,7 +18,6 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use self::folders::Folder;
 use crate::{
     Shell,
-    launcher::{self, shared_category},
     motion::{self, Spring, Sprung, Unfold},
     overlays,
     search::{Searchable, remember_started},
@@ -27,6 +26,7 @@ use crate::{
 use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("app_grid.css");
+const OVERLAY: &str = "apps";
 const ICON_SIZE: i32 = 72;
 const PREVIEW_SIZE: i32 = 18;
 const PREVIEWED: usize = 9;
@@ -329,7 +329,7 @@ impl AppGrid {
         self.unfold.stop();
         self.closing.set(false);
         let weak = Rc::downgrade(self);
-        self.shell.overlays.opening(launcher::OVERLAY, move || {
+        self.shell.overlays.opening(OVERLAY, move || {
             if let Some(grid) = weak.upgrade() {
                 grid.close();
             }
@@ -381,7 +381,7 @@ impl AppGrid {
                     surface.set_input_region(None);
                 }
                 grid.window.set_visible(false);
-                grid.shell.overlays.closed(launcher::OVERLAY);
+                grid.shell.overlays.closed(OVERLAY);
             }
         };
         let (done, cancelled) = (gone.clone(), gone);
@@ -393,7 +393,7 @@ impl AppGrid {
         if !self.shown() {
             return;
         }
-        self.shell.overlays.closed(launcher::OVERLAY);
+        self.shell.overlays.closed(OVERLAY);
         overlays::let_through(&self.window);
         self.closing.set(true);
         let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
@@ -602,7 +602,7 @@ impl AppGrid {
                     };
                     searchable(&id)
                         .zip(searchable(dropped))
-                        .and_then(|(first, second)| shared_category(first, second))
+                        .and_then(|(first, second)| folders::shared_name(first, second))
                 };
                 folders::make(folders, &id, dropped, name);
             }

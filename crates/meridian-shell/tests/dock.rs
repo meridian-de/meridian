@@ -22,7 +22,6 @@ const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const ALPHA: &str = "org.example.Alpha";
 const BETA: &str = "org.example.Beta";
 const CARD: u32 = 0x36_36_3a;
-const PICKED: u32 = 0x35_47_5f;
 
 fn centre(rect: Rect) -> (i32, i32) {
     (rect.x + rect.width / 2, rect.y + rect.height / 2)
@@ -1620,214 +1619,40 @@ fn a_folder_leaves_the_dock_with_its_setting() {
     wait_until("the folder to leave the dock", || stack.icon() != before);
 }
 
-struct ShowApps {
-    dock: Dock,
-    button: (i32, i32),
-}
-
-impl ShowApps {
-    fn open() -> Self {
-        Self::from(Dock::start())
-    }
-
-    fn from(dock: Dock) -> Self {
-        dock.gsettings("org.meridian.dock", "show-launcher", "true");
-        pause(1000);
-        dock.settle();
-        let (left, _) = dock.plate_ends();
-        let button = (left + 30, dock.dock_centre().1);
-        dock.click(button);
-        dock.settle();
-        let apps = Self { dock, button };
-        wait_until("the apps to show", || apps.card_shown());
-        apps
-    }
-
-    fn card_shown(&self) -> bool {
-        close_to(
-            self.dock
-                .screenshot()
-                .pixel(self.dock.width / 2 - 315, self.dock.height / 2),
-            CARD,
-            8,
-        )
-    }
-
-    #[track_caller]
-    fn wait_closed(&self) {
-        wait_until("the apps to close", || !self.card_shown());
-    }
-}
-
-#[test]
-fn an_app_is_found_by_typing_and_started_with_enter() {
-    let apps = ShowApps::open();
-    let compositor = apps.dock.session.compositor();
-    compositor.type_text("beta");
-    apps.dock.settle();
-    compositor.key("Return", KeyAction::Tap);
-    apps.dock.wait_launched(BETA);
-    apps.wait_closed();
-    assert_eq!(apps.dock.launches(ALPHA), 0);
-    assert_eq!(
-        apps.dock.setting("org.meridian.dock", "launcher-recent"),
-        format!("['{BETA}.desktop']")
-    );
-}
-
-#[test]
-fn a_category_is_picked_from_the_icons_down_the_right() {
-    let dock = Dock::start();
-    let game = "org.example.Game";
-    install(
-        &dock.session,
-        game,
-        &mark(&dock.session, game),
-        "Categories=Game;\n",
-    );
-    let apps = ShowApps::from(dock);
-    // Beside the icon of All, the first, at the top right of the card.
-    let all = (apps.dock.width / 2 + 300, apps.dock.height / 2 - 185);
-    let all_picked = || close_to(apps.dock.screenshot().pixel(all.0, all.1), PICKED, 8);
-    assert!(all_picked());
-    let compositor = apps.dock.session.compositor();
-    compositor.key("Tab", KeyAction::Tap);
-    wait_until("another category picked", || !all_picked());
-    apps.dock.click(all);
-    wait_until("All picked again", all_picked);
-}
-
-#[test]
-fn a_sum_typed_is_worked_out_and_copied() {
-    let apps = ShowApps::open();
-    let compositor = apps.dock.session.compositor();
-    compositor.type_text("12*3+4");
-    apps.dock.settle();
-    compositor.key("Return", KeyAction::Tap);
-    apps.wait_closed();
-    wait_until("the result on the clipboard", || {
-        let mut paste = apps.dock.session.command("wl-paste");
-        paste.arg("--no-newline");
-        paste.output().is_ok_and(|pasted| pasted.stdout == b"40")
-    });
-}
-
-#[test]
-fn an_open_window_is_found_by_its_title_and_brought_forward() {
-    let dock = Dock::start();
-    let (_ducks, ducks) = dock.open("Notes about ducks");
-    let (_other, _) = dock.open("Something else");
-    wait_until("the other window in front", || !dock.focused(ducks.id));
-    let apps = ShowApps::from(dock);
-    let compositor = apps.dock.session.compositor();
-    compositor.type_text("ducks");
-    apps.dock.settle();
-    compositor.key("Return", KeyAction::Tap);
-    apps.wait_closed();
-    wait_until("the window found in front", || apps.dock.focused(ducks.id));
-}
-
-#[test]
-fn windows_are_not_searched_when_turned_off() {
-    let dock = Dock::start();
-    dock.gsettings("org.meridian.dock", "launcher-windows", "false");
-    let (_ducks, ducks) = dock.open("Notes about ducks");
-    let (_other, _) = dock.open("Something else");
-    wait_until("the other window in front", || !dock.focused(ducks.id));
-    let apps = ShowApps::from(dock);
-    let compositor = apps.dock.session.compositor();
-    compositor.type_text("ducks");
-    apps.dock.settle();
-    compositor.key("Return", KeyAction::Tap);
-    pause(300);
-    apps.dock.settle();
-    assert!(apps.card_shown());
-    assert!(!apps.dock.focused(ducks.id));
-}
-
-#[test]
-fn a_settings_page_is_found_and_opened() {
-    let dock = Dock::start();
-    let opened = dock.session.directory().join("settings-page");
-    install(
-        &dock.session,
-        "org.meridian.Settings",
-        &format!("echo $1 >> {}", opened.display()),
-        "",
-    );
-    let apps = ShowApps::from(dock);
-    let compositor = apps.dock.session.compositor();
-    compositor.type_text("window rules");
-    apps.dock.settle();
-    compositor.key("Return", KeyAction::Tap);
-    apps.wait_closed();
-    wait_until("Settings opened at Window Rules", || {
-        fs::read_to_string(&opened).is_ok_and(|pages| pages == "window-rules\n")
-    });
-}
-
-#[test]
-fn settings_opens_from_the_foot_of_show_apps() {
-    let dock = Dock::start();
-    let opened = dock.session.directory().join("settings-opened");
-    install(
-        &dock.session,
-        "org.meridian.Settings",
-        &format!("echo opened >> {}", opened.display()),
-        "",
-    );
-    let apps = ShowApps::from(dock);
-    // The first of the buttons at the foot, right of the user.
-    apps.dock
-        .click((apps.dock.width / 2 + 160, apps.dock.height / 2 + 226));
-    apps.wait_closed();
-    wait_until("Settings opened", || {
-        fs::read_to_string(&opened).is_ok_and(|told| told == "opened\n")
-    });
-}
-
-#[test]
-fn a_click_beside_show_apps_closes_it() {
-    let apps = ShowApps::open();
-    apps.dock.click((10, apps.dock.usable().y + 10));
-    apps.wait_closed();
-}
-
-#[test]
-fn super_a_opens_show_apps_and_closes_it() {
-    let dock = Dock::start();
+fn show_apps(dock: &Dock) -> (i32, i32) {
+    dock.gsettings("org.meridian.dock", "show-launcher", "true");
+    pause(1000);
     dock.settle();
-    let apps = ShowApps {
-        dock,
-        button: (0, 0),
-    };
-    apps.dock.session.compositor().chord(&["Super_L", "a"]);
-    wait_until("the apps to show", || apps.card_shown());
-    apps.dock.session.compositor().chord(&["Super_L", "a"]);
-    apps.wait_closed();
+    let (left, _) = dock.plate_ends();
+    let button = (left + 30, dock.dock_centre().1);
+    dock.click(button);
+    wait_until("the apps to show", || grid_shown(dock));
+    dock.settle();
+    button
 }
 
 #[test]
-fn show_apps_closes_it_again() {
-    let apps = ShowApps::open();
-    apps.dock.click(apps.button);
-    apps.wait_closed();
+fn show_apps_on_the_dock_opens_the_apps_and_a_click_there_closes_them() {
+    let dock = Dock::start();
+    let button = show_apps(&dock);
+    dock.click(button);
+    wait_until("the apps gone", || !grid_shown(&dock));
 }
 
 #[test]
-fn the_dock_stays_in_reach_under_show_apps() {
-    let apps = ShowApps::open();
-    // The pinned app, after Show Apps.
-    apps.dock.click((apps.button.0 + 60, apps.button.1));
-    apps.dock.wait_launched(ALPHA);
-    apps.wait_closed();
+fn super_a_opens_the_apps_and_closes_them() {
+    let dock = Dock::start();
+    open_grid(&dock);
+    dock.session.compositor().chord(&["Super_L", "a"]);
+    wait_until("the apps gone", || !grid_shown(&dock));
 }
 
 #[test]
-fn escape_closes_show_apps() {
-    let apps = ShowApps::open();
-    apps.dock.session.compositor().key("Escape", KeyAction::Tap);
-    apps.wait_closed();
+fn a_click_on_nothing_closes_the_apps() {
+    let dock = Dock::start();
+    open_grid(&dock);
+    dock.click((10, dock.usable().y + 10));
+    wait_until("the apps gone", || !grid_shown(&dock));
 }
 
 fn glass() -> Dock {
@@ -2201,10 +2026,9 @@ fn a_window_of_no_installed_app_shows_the_icon_it_set() {
     });
 }
 
-fn full_screen() -> Dock {
+fn with_a_folder() -> Dock {
     Dock::start_with(
         Dock::builder()
-            .setting("org/meridian/appearance", "launcher", "'full-screen'")
             .setting(
                 "org/gnome/desktop/app-folders",
                 "folder-children",
@@ -2230,7 +2054,7 @@ fn grid_shown(dock: &Dock) -> bool {
 fn open_grid(dock: &Dock) {
     dock.settle();
     dock.session.compositor().chord(&["Super_L", "a"]);
-    wait_until("the apps full screen", || grid_shown(dock));
+    wait_until("the apps to show", || grid_shown(dock));
     dock.settle();
 }
 
@@ -2242,8 +2066,8 @@ const TOOLS: (i32, i32) = (177, 195);
 const TOOLS_ALPHA: (i32, i32) = (577, 405);
 
 #[test]
-fn full_screen_show_apps_finds_an_app_and_starts_it() {
-    let dock = full_screen();
+fn show_apps_finds_an_app_typed_and_starts_it() {
+    let dock = with_a_folder();
     open_grid(&dock);
     let compositor = dock.session.compositor();
     compositor.type_text("beta");
@@ -2256,7 +2080,7 @@ fn full_screen_show_apps_finds_an_app_and_starts_it() {
 
 #[test]
 fn a_folder_opens_over_the_icons_and_starts_what_is_in_it() {
-    let dock = full_screen();
+    let dock = with_a_folder();
     open_grid(&dock);
     dock.click(TOOLS);
     wait_until("the folder open", || folder_open(&dock));
@@ -2268,7 +2092,7 @@ fn a_folder_opens_over_the_icons_and_starts_what_is_in_it() {
 
 #[test]
 fn escape_closes_the_folder_then_the_icons() {
-    let dock = full_screen();
+    let dock = with_a_folder();
     open_grid(&dock);
     dock.click(TOOLS);
     wait_until("the folder open", || folder_open(&dock));
@@ -2298,11 +2122,11 @@ const SECOND_FOUND: (i32, i32) = (313, 195);
 
 #[test]
 fn an_app_dropped_on_another_makes_a_folder_of_both() {
-    let dock = Dock::start_with(
-        Dock::builder()
-            .setting("org/meridian/appearance", "launcher", "'full-screen'")
-            .setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
-    );
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/gnome/desktop/app-folders",
+        "folder-children",
+        "@as []",
+    ));
     open_grid(&dock);
     dock.session.compositor().type_text("org.example");
     dock.settle();
@@ -2322,7 +2146,7 @@ fn an_app_dropped_on_another_makes_a_folder_of_both() {
 
 #[test]
 fn an_app_dragged_out_of_its_folder_leaves_it() {
-    let dock = full_screen();
+    let dock = with_a_folder();
     open_grid(&dock);
     dock.click(TOOLS);
     wait_until("the folder open", || folder_open(&dock));
@@ -2335,7 +2159,7 @@ fn an_app_dragged_out_of_its_folder_leaves_it() {
 
 #[test]
 fn a_folder_is_renamed_from_its_title() {
-    let dock = full_screen();
+    let dock = with_a_folder();
     open_grid(&dock);
     dock.click(TOOLS);
     wait_until("the folder open", || folder_open(&dock));
@@ -2442,7 +2266,7 @@ fn a_pinned_app_let_go_off_the_dock_fades_there_rather_than_going_back() {
 
 #[test]
 fn an_app_dragged_from_show_apps_to_the_dock_is_pinned() {
-    let dock = full_screen();
+    let dock = with_a_folder();
     open_grid(&dock);
     let compositor = dock.session.compositor();
     compositor.type_text("beta");

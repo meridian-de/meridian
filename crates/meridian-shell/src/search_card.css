@@ -1,0 +1,47 @@
+window.search {
+    background: none;
+}
+.search-card {
+    border-radius: 28px;
+    background-color: #36363a;
+    color: white;
+    border: 1px solid #424247;
+    box-shadow: 0 16px 48px alpha(black, 0.3);
+}
+.search-field {
+    min-height: 54px;
+    padding: 0 20px;
+    font-size: 1.3em;
+}
+.search-field > image {
+    opacity: 0.7;
+}
+.search-field > text > placeholder {
+    opacity: 0.55;
+}
+.search-results {
+    border-top: 1px solid alpha(currentColor, 0.1);
+}
+.search-rows {
+    padding: 8px;
+}
+.search-row {
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 20px;
+}
+.search-row:hover {
+    background-color: alpha(currentColor, 0.06);
+}
+.search-row.selected {
+    background-color: var(--accent-bg-color);
+    color: var(--accent-fg-color);
+}
+.search-kind {
+    font-size: smaller;
+    opacity: 0.7;
+}
+.search-none {
+    min-height: 44px;
+    opacity: 0.6;
+}

@@ -12,6 +12,19 @@ const FOLDERS: &str = "org.gnome.desktop.app-folders";
 const FOLDER: &str = "org.gnome.desktop.app-folders.folder";
 const CHILDREN: &str = "folder-children";
 const UNTITLED: &str = "Untitled Folder";
+/// What a folder made of two apps is called after: the first of these
+/// both are in, by the main categories of the desktop entry specification.
+const NAMES: &[(&str, &[&str])] = &[
+    ("Internet", &["Network"]),
+    ("Media", &["AudioVideo", "Audio", "Video"]),
+    ("Development", &["Development"]),
+    ("Games", &["Game"]),
+    ("Graphics", &["Graphics"]),
+    ("Office", &["Office"]),
+    ("Education", &["Education", "Science"]),
+    ("System", &["System", "Settings"]),
+    ("Utilities", &["Utility"]),
+];
 
 pub struct Folder {
     /// Its child's name among the folders.
@@ -69,6 +82,18 @@ pub fn read(
             })
         })
         .collect()
+}
+
+/// What a folder of `first` and `second` is called after, if anything.
+pub fn shared_name(first: &Searchable, second: &Searchable) -> Option<&'static str> {
+    NAMES
+        .iter()
+        .find(|(_, categories)| {
+            categories
+                .iter()
+                .any(|category| first.in_category(category) && second.in_category(category))
+        })
+        .map(|(name, _)| *name)
 }
 
 /// Makes a folder of the apps `first` and `second`, named `name` or, for

@@ -296,11 +296,6 @@ impl Fade {
         }
     }
 
-    /// Shown or not at once.
-    pub fn set(&self, shown: bool) {
-        self.opacity.set(if shown { 1.0 } else { 0.0 });
-    }
-
     /// From wherever it is, on `spring`, then runs `done`.
     pub fn to(&self, shown: bool, spring: Spring, done: impl FnOnce() + 'static) {
         self.opacity.to(if shown { 1.0 } else { 0.0 }, spring, done);

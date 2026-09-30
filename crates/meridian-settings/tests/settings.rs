@@ -222,7 +222,6 @@ mod appearance {
     const GLASS_SWITCH: (i32, i32) = (840, 1935);
     const CLARITY_END: (i32, i32) = (849, 1990);
     const SHELL_DARK_SWITCH: (i32, i32) = (840, 2045);
-    const LAUNCHER: i32 = 2100;
 
     const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
     const BLUE: [u8; 4] = [0x30, 0x30, 0xA0, 0xFF];
@@ -569,15 +568,6 @@ mod appearance {
     }
 
     #[test]
-    fn show_apps_full_screen() {
-        let settings = settings();
-        settings.pick(LAUNCHER, &["End"]);
-        settings.wait_value("org.meridian.appearance", "launcher", "'full-screen'");
-        settings.pick(LAUNCHER, &["Home"]);
-        settings.wait_value("org.meridian.appearance", "launcher", "'menu'");
-    }
-
-    #[test]
     fn a_shell_kept_dark() {
         let settings = settings();
         settings.click(SHELL_DARK_SWITCH.0, SHELL_DARK_SWITCH.1);
@@ -821,13 +811,13 @@ mod shortcuts {
     const OPEN_TERMINAL: i32 = 1865;
     const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1139);
     // Custom shortcuts, below the rest in a window taller still.
-    const TALLER_HEIGHT: i32 = 3405;
-    const ADD_CUSTOM: (i32, i32) = (859, 3211);
-    const FIRST_CUSTOM: i32 = 3271;
-    const SECOND_CUSTOM: i32 = 3326;
+    const TALLER_HEIGHT: i32 = 3461;
+    const ADD_CUSTOM: (i32, i32) = (859, 3266);
+    const FIRST_CUSTOM: i32 = 3326;
+    const SECOND_CUSTOM: i32 = 3381;
     const EDIT_CUSTOM_X: i32 = 805;
     const REMOVE_CUSTOM_X: i32 = 845;
-    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1835);
+    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1863);
 
     fn settings() -> Settings {
         let settings = Settings::standard();

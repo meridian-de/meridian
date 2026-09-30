@@ -264,11 +264,7 @@ impl Dock {
             let (Some(dock), Some(item)) = (dock.upgrade(), weak_item.upgrade()) else {
                 return;
             };
-            let pressed = gesture.current_button();
-            if pressed != gdk::BUTTON_PRIMARY && dock.launcher.shown() {
-                dock.launcher.close();
-            }
-            match pressed {
+            match gesture.current_button() {
                 gdk::BUTTON_MIDDLE => dock.launch(&item, true),
                 gdk::BUTTON_SECONDARY => dock.show_menu(&item),
                 _ => return,

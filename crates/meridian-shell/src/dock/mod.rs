@@ -34,7 +34,6 @@ use crate::{
     Shell,
     app_grid::AppGrid,
     apps::{self, Apps},
-    launcher::Launcher,
     menu,
     motion::{self, Spring, Sprung},
     room, session,
@@ -137,7 +136,6 @@ struct Wanted {
 pub struct Dock {
     shell: Rc<Shell>,
     settings: Option<gio::Settings>,
-    launcher: Rc<Launcher>,
     app_grid: Rc<AppGrid>,
     window: gtk::Window,
     row: DockRow,
@@ -195,7 +193,7 @@ struct Listeners {
 
 impl Dock {
     /// The dock, on the display the compositor puts panels on, with the
-    /// launcher Show Apps opens, also on Meridian's shortcut for it.
+    /// apps Show Apps opens, also on Meridian's shortcut for it.
     pub fn install(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
         let settings = motion::settings_if_installed("org.meridian.dock");
         if settings.is_none() {
@@ -205,19 +203,13 @@ impl Dock {
             );
         }
         motion::add_timed_style(STYLE);
-        let launcher = Launcher::new(shell, application, settings.as_ref());
         let app_grid = AppGrid::new(shell, application, settings.as_ref());
-        let dock = Self::new(
-            shell,
-            application,
-            settings.as_ref(),
-            (&launcher, &app_grid),
-        );
+        let dock = Self::new(shell, application, settings.as_ref(), &app_grid);
         let show_apps = gio::SimpleAction::new("show-apps", None);
         let weak = Rc::downgrade(&dock);
         show_apps.connect_activate(move |_, _| {
             if let Some(dock) = weak.upgrade() {
-                dock.toggle_launcher();
+                dock.toggle_apps();
             }
         });
         application.add_action(&show_apps);
@@ -241,7 +233,7 @@ impl Dock {
         shell: &Rc<Shell>,
         application: &adw::Application,
         settings: Option<&gio::Settings>,
-        launchers: (&Rc<Launcher>, &Rc<AppGrid>),
+        app_grid: &Rc<AppGrid>,
     ) -> Rc<Self> {
         let window = gtk::Window::builder()
             .application(application)
@@ -290,8 +282,7 @@ impl Dock {
         let dock = Rc::new(Self {
             shell: Rc::clone(shell),
             settings: settings.cloned(),
-            launcher: Rc::clone(launchers.0),
-            app_grid: Rc::clone(launchers.1),
+            app_grid: Rc::clone(app_grid),
             window,
             row,
             plate,
@@ -1220,13 +1211,10 @@ impl Dock {
             }
             Kind::Launcher => {
                 item.name.popdown();
-                self.toggle_launcher();
+                self.toggle_apps();
                 return;
             }
             Kind::App | Kind::Minimized => {}
-        }
-        if self.launcher.shown() {
-            self.launcher.close();
         }
         self.app_grid.close();
         let windows = self.windows_of(item);
@@ -1282,44 +1270,12 @@ impl Dock {
         });
     }
 
-    /// Opens Show Apps on the dock's display, or closes it.
-    pub fn toggle_launcher(&self) {
+    fn toggle_apps(&self) {
         let monitor = self
             .window
             .surface()
             .and_then(|surface| WidgetExt::display(&self.window).monitor_at_surface(&surface));
-        let spared = monitor
-            .as_ref()
-            .map(|monitor| self.spared_area(monitor))
-            .unwrap_or_default();
-        let full_screen = motion::appearance().is_some_and(|appearance| {
-            motion::has_key(&appearance, "launcher")
-                && appearance.string("launcher") == "full-screen"
-        });
-        if full_screen {
-            self.launcher.close();
-            self.app_grid.toggle(monitor.as_ref());
-        } else {
-            self.app_grid.close();
-            self.launcher.toggle(monitor.as_ref(), spared);
-        }
-    }
-
-    fn spared_area(&self, monitor: &gdk::Monitor) -> Rect {
-        let Some(plate) = self.plate.compute_bounds(&self.window) else {
-            return Rect::default();
-        };
-        let area = monitor.geometry();
-        let (width, height) = (self.window.width(), self.window.height());
-        let left = (area.width() - width) / 2;
-        let top = area.height() - height;
-        // Up to the top of the window, where icons grow to.
-        Rect {
-            x: left + plate.x().floor() as i32,
-            y: top,
-            width: plate.width().ceil() as i32,
-            height,
-        }
+        self.app_grid.toggle(monitor.as_ref());
     }
 
     fn launch(self: &Rc<Self>, item: &Rc<Item>, new_window: bool) {

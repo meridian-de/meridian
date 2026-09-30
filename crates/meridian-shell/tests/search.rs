@@ -1,0 +1,515 @@
+//! Search in a session of its own with two installed apps, by itself and
+//! over the overview, driven with the keys a person types. The apps leave a
+//! line in a file of their own each time they start.
+
+use std::{fs, path::PathBuf};
+
+use meridian_testing::{
+    Client, KeyAction, Rect, Session, SessionBuilder, Window, WindowId, wait_until,
+};
+
+const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
+const ALPHA: &str = "org.example.Alpha";
+const BETA: &str = "org.example.Beta";
+
+fn launched(session: &Session, app: &str) -> PathBuf {
+    session.directory().join(format!("{app}.launched"))
+}
+
+struct Searching {
+    session: Session,
+    _shell: Client,
+}
+
+fn install(session: &Session, app: &str, command: &str) {
+    let applications = session.directory().join("data/applications");
+    fs::create_dir_all(&applications).expect("the applications directory");
+    fs::write(
+        applications.join(format!("{app}.desktop")),
+        format!(
+            "[Desktop Entry]\nType=Application\nName={app}\n\
+             Exec=sh -c \"{command}\" {app} %u\nIcon=application-x-executable\n"
+        ),
+    )
+    .expect("the app installed");
+}
+
+impl Searching {
+    fn start() -> Self {
+        Self::start_in(Session::builder())
+    }
+
+    fn start_in(builder: SessionBuilder) -> Self {
+        let session = builder.size(1280, 800).start();
+        for app in [ALPHA, BETA] {
+            install(
+                &session,
+                app,
+                &format!("echo >> {}", launched(&session, app).display()),
+            );
+        }
+        let shell = session.client(session.command(SHELL));
+        let bus = session.session_bus();
+        let connection = bus.connect();
+        wait_until("the shell on the bus", || {
+            bus.has_owner(&connection, "org.meridian.Shell")
+        });
+        session.compositor().settle();
+        Self {
+            session,
+            _shell: shell,
+        }
+    }
+
+    fn open(&self) -> Rect {
+        self.session.compositor().chord(&["Super_L", "x"]);
+        self.wait_card()
+    }
+
+    fn wait_card(&self) -> Rect {
+        wait_until("the card shown", || self.field_shown());
+        self.session.compositor().settle();
+        self.field().expect("a card")
+    }
+
+    fn open_overview(&self) {
+        let compositor = self.session.compositor();
+        compositor.key("Super_L", KeyAction::Tap);
+        wait_until("the overview open", || compositor.overview_shown());
+    }
+
+    fn field_shown(&self) -> bool {
+        self.field().is_some()
+    }
+
+    fn field(&self) -> Option<Rect> {
+        let image = self.session.compositor().screenshot();
+        let on_card = |x: i32, y: i32| (40..=95).contains(&image.pixel(x, y)[0]);
+        let column = 840;
+        let top = (40..700).find(|&y| on_card(column, y))?;
+        let bottom = (top..700).find(|&y| !on_card(column, y))?;
+        let row = top + 27;
+        let left = (0..column).find(|&x| on_card(x, row))?;
+        let right = (column..1280).rfind(|&x| on_card(x, row))?;
+        Some(Rect {
+            x: left,
+            y: top,
+            width: right - left + 1,
+            height: bottom - top,
+        })
+    }
+
+    fn typed(&self, text: &str) -> Rect {
+        self.session.compositor().type_text(text);
+        self.wait_card()
+    }
+
+    fn launches(&self, app: &str) -> usize {
+        fs::read_to_string(launched(&self.session, app)).map_or(0, |text| text.lines().count())
+    }
+
+    fn setting(&self, key: &str) -> String {
+        let mut command = self.session.command("gsettings");
+        command.args(["get", "org.meridian.dock", key]);
+        let output = command.output().expect("gsettings runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn start_first(&self, text: &str) {
+        let compositor = self.session.compositor();
+        self.open_overview();
+        compositor.type_text(text);
+        compositor.key("Return", KeyAction::Tap);
+        wait_until("the overview to close", || !compositor.overview_shown());
+    }
+}
+
+#[test]
+fn an_app_typed_for_is_started_with_enter_and_the_overview_closes() {
+    let searching = Searching::start();
+    searching.start_first("beta");
+    wait_until("Beta to start", || searching.launches(BETA) == 1);
+    assert_eq!(searching.launches(ALPHA), 0);
+    assert!(
+        searching.setting("launcher-usage").contains(BETA),
+        "{}",
+        searching.setting("launcher-usage")
+    );
+}
+
+#[test]
+fn apps_found_alike_come_in_the_order_of_how_often_they_were_started() {
+    let searching = Searching::start();
+    searching.start_first("beta");
+    wait_until("Beta to start", || searching.launches(BETA) == 1);
+    searching.start_first("beta");
+    wait_until("Beta to start again", || searching.launches(BETA) == 2);
+    searching.start_first("alpha");
+    wait_until("Alpha to start", || searching.launches(ALPHA) == 1);
+    // Alpha was started last, Beta more often.
+    searching.start_first("org.example");
+    wait_until("Beta to start from the one search", || {
+        searching.launches(BETA) == 3
+    });
+    assert_eq!(searching.launches(ALPHA), 1);
+}
+
+#[test]
+fn escape_ends_the_search_and_a_second_one_closes_the_overview() {
+    let searching = Searching::start();
+    let compositor = searching.session.compositor();
+    searching.open_overview();
+    compositor.type_text("bet");
+    compositor.key("Escape", KeyAction::Tap);
+    compositor.settle();
+    assert!(
+        compositor.overview_shown(),
+        "the first Escape ends the search"
+    );
+    // Typing starts a search again, and Return finds nothing to start.
+    compositor.type_text("zzzz");
+    compositor.key("Return", KeyAction::Tap);
+    compositor.settle();
+    assert!(compositor.overview_shown(), "nothing found to start");
+    compositor.key("Escape", KeyAction::Tap);
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the overview to close", || !compositor.overview_shown());
+    assert_eq!(searching.launches(BETA), 0);
+}
+
+#[test]
+fn a_sum_typed_is_copied_with_enter() {
+    let searching = Searching::start();
+    searching.start_first("2+3*4");
+    wait_until("the sum on the clipboard", || {
+        let mut paste = searching.session.command("wl-paste");
+        paste.arg("--no-newline");
+        paste.output().is_ok_and(|pasted| pasted.stdout == b"14")
+    });
+}
+
+#[test]
+fn emptying_the_field_takes_it_away_and_typing_brings_it_back() {
+    let searching = Searching::start();
+    let compositor = searching.session.compositor();
+    searching.open_overview();
+    compositor.type_text("bet");
+    wait_until("the field shown", || searching.field_shown());
+    for _ in 0..3 {
+        compositor.key("BackSpace", KeyAction::Tap);
+    }
+    wait_until("the field gone", || !searching.field_shown());
+    assert!(compositor.overview_shown());
+    compositor.type_text("beta");
+    wait_until("the field shown again", || searching.field_shown());
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("Beta to start", || searching.launches(BETA) == 1);
+    wait_until("the overview to close", || !compositor.overview_shown());
+}
+
+#[test]
+fn keys_typed_as_the_field_empties_are_not_lost() {
+    let searching = Searching::start();
+    let compositor = searching.session.compositor();
+    searching.open_overview();
+    compositor.type_text("x");
+    compositor.key("BackSpace", KeyAction::Tap);
+    compositor.type_text("beta");
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("Beta to start", || searching.launches(BETA) == 1);
+    assert_eq!(searching.launches(ALPHA), 0);
+}
+
+#[test]
+fn one_escape_closes_the_overview_once_the_field_is_emptied() {
+    let searching = Searching::start();
+    let compositor = searching.session.compositor();
+    searching.open_overview();
+    compositor.type_text("b");
+    wait_until("the field shown", || searching.field_shown());
+    compositor.key("BackSpace", KeyAction::Tap);
+    wait_until("the field gone", || !searching.field_shown());
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the overview to close", || !compositor.overview_shown());
+}
+
+#[test]
+fn the_card_is_as_wide_for_a_short_query_as_for_many_results() {
+    let searching = Searching::start();
+    searching.open_overview();
+    let short = searching.typed("beta");
+    let compositor = searching.session.compositor();
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the field gone", || !searching.field_shown());
+    let long = searching.typed("e");
+    assert!(long.height > short.height, "{long:?} after {short:?}");
+    assert_eq!((short.x, short.width), (long.x, long.width));
+}
+
+#[test]
+fn a_click_beside_the_card_is_the_overviews() {
+    let searching = Searching::start();
+    searching.open_overview();
+    let card = searching.typed("e");
+    searching
+        .session
+        .compositor()
+        .click(card.x - 30, card.y + card.height / 2);
+    wait_until("the click ending the search", || !searching.field_shown());
+    assert!(searching.session.compositor().overview_shown());
+}
+
+#[test]
+fn a_window_is_found_over_the_overview_too() {
+    let searching = Searching::start();
+    let (_ducks, _other, ducks) = ducks_behind(&searching);
+    searching.start_first("ducks");
+    wait_until("the window found in front", || {
+        searching.session.compositor().window(ducks).focused
+    });
+}
+
+#[test]
+fn the_shortcut_opens_only_a_field_and_closes_it_again() {
+    let searching = Searching::start();
+    let card = searching.open();
+    assert!((50..70).contains(&card.height), "{card:?}");
+    assert_eq!(card.width, 680);
+    assert_eq!(card.x + card.width / 2, 640, "in the middle");
+    searching.session.compositor().chord(&["Super_L", "x"]);
+    wait_until("the card gone", || !searching.field_shown());
+}
+
+#[test]
+fn the_card_grows_down_over_what_is_found_and_closes_over_it_again() {
+    let searching = Searching::start();
+    let bare = searching.open();
+    let one = searching.typed("beta");
+    assert!(one.height > bare.height + 40, "{one:?} after {bare:?}");
+    assert_eq!((one.x, one.y, one.width), (bare.x, bare.y, bare.width));
+    let compositor = searching.session.compositor();
+    for _ in 0..4 {
+        compositor.key("BackSpace", KeyAction::Tap);
+    }
+    wait_until("only the field again", || {
+        searching.field().is_some_and(|card| card == bare)
+    });
+    // More found than shows at once: no taller than eight rows.
+    let many = searching.typed("e");
+    assert!(
+        (380..460).contains(&many.height),
+        "eight rows under the field: {many:?}"
+    );
+}
+
+#[test]
+fn an_app_found_is_started_with_enter_and_the_card_goes() {
+    let searching = Searching::start();
+    searching.open();
+    searching.typed("beta");
+    searching.session.compositor().key("Return", KeyAction::Tap);
+    wait_until("Beta to start", || searching.launches(BETA) == 1);
+    wait_until("the card gone", || !searching.field_shown());
+    assert_eq!(searching.launches(ALPHA), 0);
+    assert_eq!(
+        searching.setting("launcher-recent"),
+        format!("['{BETA}.desktop']")
+    );
+}
+
+#[test]
+fn the_arrows_choose_among_what_is_found() {
+    let searching = Searching::start();
+    searching.open();
+    searching.typed("org.example");
+    let compositor = searching.session.compositor();
+    compositor.key("Down", KeyAction::Tap);
+    compositor.key("Up", KeyAction::Tap);
+    compositor.key("Down", KeyAction::Tap);
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("Beta to start", || searching.launches(BETA) == 1);
+    assert_eq!(searching.launches(ALPHA), 0);
+}
+
+#[test]
+fn a_click_on_a_row_opens_it() {
+    let searching = Searching::start();
+    searching.open();
+    let card = searching.typed("org.example");
+    // The second row under the field.
+    searching
+        .session
+        .compositor()
+        .click(card.x + 200, card.y + 56 + 8 + 44 + 22);
+    wait_until("Beta to start", || searching.launches(BETA) == 1);
+    wait_until("the card gone", || !searching.field_shown());
+    assert_eq!(searching.launches(ALPHA), 0);
+}
+
+#[test]
+fn a_sum_typed_is_worked_out_and_copied() {
+    let searching = Searching::start();
+    searching.open();
+    searching.typed("12*3+4");
+    searching.session.compositor().key("Return", KeyAction::Tap);
+    wait_until("the card gone", || !searching.field_shown());
+    wait_until("the result on the clipboard", || {
+        let mut paste = searching.session.command("wl-paste");
+        paste.arg("--no-newline");
+        paste.output().is_ok_and(|pasted| pasted.stdout == b"40")
+    });
+}
+
+fn ducks_behind(searching: &Searching) -> (Window, Window, WindowId) {
+    let compositor = searching.session.compositor();
+    let ducks_window = Window::open(compositor, "Notes about ducks");
+    let ducks = compositor.wait_window("ducks").id;
+    let other = Window::open(compositor, "Something else");
+    compositor.wait_window("Something");
+    wait_until("the other window in front", || {
+        !compositor.window(ducks).focused
+    });
+    (ducks_window, other, ducks)
+}
+
+#[test]
+fn an_open_window_is_found_by_its_title_and_brought_forward() {
+    let searching = Searching::start();
+    let (_ducks, _other, ducks) = ducks_behind(&searching);
+    searching.open();
+    searching.typed("ducks");
+    let compositor = searching.session.compositor();
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("the window found in front", || {
+        compositor.window(ducks).focused
+    });
+    wait_until("the card gone", || !searching.field_shown());
+}
+
+#[test]
+fn windows_are_not_searched_when_turned_off() {
+    let searching = Searching::start_in(Session::builder().setting(
+        "org/meridian/dock",
+        "launcher-windows",
+        "false",
+    ));
+    let (_ducks, _other, ducks) = ducks_behind(&searching);
+    searching.open();
+    searching.typed("ducks");
+    let compositor = searching.session.compositor();
+    compositor.key("Return", KeyAction::Tap);
+    compositor.settle();
+    assert!(searching.field_shown(), "nothing found to open");
+    assert!(!compositor.window(ducks).focused);
+}
+
+#[test]
+fn a_page_of_settings_is_found_and_opened() {
+    let searching = Searching::start();
+    let opened = searching.session.directory().join("settings-page");
+    install(
+        &searching.session,
+        "org.meridian.Settings",
+        &format!("echo $1 >> {}", opened.display()),
+    );
+    searching.open();
+    searching.typed("window rules");
+    searching.session.compositor().key("Return", KeyAction::Tap);
+    wait_until("Settings opened at Window Rules", || {
+        fs::read_to_string(&opened).is_ok_and(|pages| pages == "window-rules\n")
+    });
+    wait_until("the card gone", || !searching.field_shown());
+}
+
+#[test]
+fn escape_and_a_click_beside_the_card_close_it() {
+    let searching = Searching::start();
+    let compositor = searching.session.compositor();
+    searching.open();
+    searching.typed("beta");
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the card gone with Escape", || !searching.field_shown());
+    let card = searching.open();
+    assert!(
+        card.height < 70,
+        "opened with what was typed before: {card:?}"
+    );
+    compositor.click(card.x - 60, card.y + 20);
+    wait_until("the card gone with a click", || !searching.field_shown());
+    assert_eq!(searching.launches(BETA), 0);
+}
+
+fn animated() -> Searching {
+    Searching::start_in(
+        Session::builder()
+            .setting("org/gnome/desktop/interface", "enable-animations", "true")
+            .setting("org/meridian/appearance", "animation-speed", "0.25"),
+    )
+}
+
+#[test]
+fn the_card_opens_over_its_rows_from_the_field_down() {
+    let searching = animated();
+    let bare = searching.open();
+    let compositor = searching.session.compositor();
+    compositor.type_text("e");
+    let mut heights = Vec::new();
+    wait_until("the card as tall as eight rows", || {
+        let Some(card) = searching.field() else {
+            return false;
+        };
+        assert_eq!((card.x, card.y, card.width), (bare.x, bare.y, bare.width));
+        heights.push(card.height);
+        card.height > 380
+    });
+    assert!(
+        heights.windows(2).all(|pair| pair[0] <= pair[1]),
+        "it went back on its way: {heights:?}"
+    );
+    assert!(
+        heights
+            .iter()
+            .any(|&height| height > bare.height + 20 && height < 360),
+        "it was never part of the way: {heights:?}"
+    );
+    // Closing over them again, by as much a way.
+    compositor.key("BackSpace", KeyAction::Tap);
+    let mut closing = Vec::new();
+    wait_until("only the field again", || {
+        let height = searching.field().map_or(0, |card| card.height);
+        closing.push(height);
+        height == bare.height
+    });
+    assert!(
+        closing
+            .iter()
+            .any(|&height| height > bare.height + 20 && height < 360),
+        "it was never part of the way back: {closing:?}"
+    );
+}
+
+#[test]
+fn the_glass_under_the_card_is_as_tall_as_the_card() {
+    let searching =
+        Searching::start_in(Session::builder().setting("org/meridian/appearance", "glass", "true"));
+    let compositor = searching.session.compositor();
+    let red = Window::open(compositor, "Red");
+    let id = compositor.wait_window("Red").id;
+    compositor.resize_window(id, 400, 500);
+    red.paint(0xe0_20_20);
+    compositor.move_window(id, 240, 120);
+    compositor.settle();
+    // Past the window's edge: beside the field, and where the rows come.
+    let spills = |y: i32| {
+        let [red, green, _] = compositor.screenshot().pixel(650, y);
+        red > green.saturating_add(10)
+    };
+    compositor.chord(&["Super_L", "x"]);
+    wait_until("the field on glass", || spills(204));
+    assert!(!spills(400), "glass under no card");
+    compositor.type_text("e");
+    wait_until("the rows on glass", || spills(400));
+    compositor.key("BackSpace", KeyAction::Tap);
+    wait_until("the glass gone from under the rows", || !spills(400));
+    assert!(spills(204));
+}

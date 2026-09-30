@@ -35,7 +35,7 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
     }
 }
 
-const ACTIONS: [Action; 51] = [
+const ACTIONS: [Action; 52] = [
     action("close", "Close Window", "windows"),
     action("switch-applications", "Switch Windows", "windows"),
     action(
@@ -149,6 +149,7 @@ const ACTIONS: [Action; 51] = [
         ..meridian("restore-shortcuts", "Take Back Shortcuts", "system")
     },
     meridian("show-apps", "Show the Apps", "system"),
+    meridian("search", "Search", "system"),
     meridian("screenshot", "Take a Screenshot", "system"),
     meridian(
         "screenshot-screen",

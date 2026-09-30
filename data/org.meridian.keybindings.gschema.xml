@@ -42,7 +42,12 @@
     <key name="show-apps" type="as">
       <default><![CDATA[['<Super>a']]]></default>
       <summary>Show the apps</summary>
-      <description>Opens Show Apps on the dock, and closes it.</description>
+      <description>Opens the apps over all of the display, and closes them.</description>
+    </key>
+    <key name="search" type="as">
+      <default><![CDATA[['<Super>x']]]></default>
+      <summary>Search</summary>
+      <description>Opens Search, which finds apps, sums, open windows, the pages of Settings and what the session can be asked to do, and closes it.</description>
     </key>
     <key name="screenshot" type="as">
       <default><![CDATA[['Print']]]></default>

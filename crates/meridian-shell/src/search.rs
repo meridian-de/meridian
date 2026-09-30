@@ -1,6 +1,6 @@
-//! What Show Apps and the search in the overview find, and in which order:
-//! apps by their names and keywords, the pages of Settings, and how often and
-//! how lately each app was started.
+//! What Search and the app grid find, and in which order: apps by their
+//! names and keywords, the pages of Settings, what the session can be asked
+//! to do, and how often and how lately each app was started.
 
 use std::{cmp::Reverse, collections::HashMap};
 
@@ -12,8 +12,6 @@ use crate::motion;
 const RECENT_COUNT: usize = 12;
 /// How many apps have their starts counted.
 const USAGE_KEPT: usize = 200;
-pub(crate) const NOT_FOUND: u8 = 4;
-
 pub(crate) struct SettingsPage {
     pub name: &'static str,
     pub title: &'static str,
@@ -26,7 +24,7 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
         name: "appearance",
         title: "Appearance",
         icon: "preferences-desktop-appearance-symbolic",
-        keywords: "dark light style accent colour color wallpaper background theme icons cursor fonts text glass animations show apps launcher full screen",
+        keywords: "dark light style accent colour color wallpaper background theme icons cursor fonts text glass animations",
     },
     SettingsPage {
         name: "network",
@@ -62,7 +60,7 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
         name: "dock",
         title: "Dock",
         icon: "user-bookmarks-symbolic",
-        keywords: "icons auto-hide magnification show apps launcher downloads trash folders",
+        keywords: "icons auto-hide magnification show apps grid search sums downloads trash folders",
     },
     SettingsPage {
         name: "keyboard",
@@ -132,10 +130,59 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
     },
 ];
 
+pub(crate) struct SessionAction {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub icon: &'static str,
+    keywords: &'static [&'static str],
+}
+
+pub(crate) const SESSION_ACTIONS: &[SessionAction] = &[
+    SessionAction {
+        name: "lock",
+        title: "Lock Screen",
+        icon: "system-lock-screen-symbolic",
+        keywords: &[],
+    },
+    SessionAction {
+        name: "suspend",
+        title: "Suspend",
+        icon: "weather-clear-night-symbolic",
+        keywords: &["sleep", "standby"],
+    },
+    SessionAction {
+        name: "restart",
+        title: "Restart",
+        icon: "system-reboot-symbolic",
+        keywords: &["reboot"],
+    },
+    SessionAction {
+        name: "power-off",
+        title: "Power Off",
+        icon: "system-shutdown-symbolic",
+        keywords: &["shut down", "shutdown", "turn off"],
+    },
+    SessionAction {
+        name: "log-out",
+        title: "Log Out",
+        icon: "system-log-out-symbolic",
+        keywords: &["logout", "sign out", "exit"],
+    },
+];
+
+impl SessionAction {
+    pub(crate) fn matches(&self, text: &str) -> bool {
+        std::iter::once(self.title)
+            .chain(self.keywords.iter().copied())
+            .flat_map(|name| std::iter::once(name).chain(name.split(' ')))
+            .any(|part| part.to_lowercase().starts_with(text))
+    }
+}
+
 pub(crate) struct Searchable {
     pub(crate) name: String,
     haystack: String,
-    pub(crate) categories: String,
+    categories: String,
 }
 
 impl Searchable {
@@ -194,7 +241,12 @@ impl Searchable {
 
 impl SettingsPage {
     pub(crate) fn matches(&self, text: &str) -> bool {
-        self.title.to_lowercase().contains(text) || self.keywords.contains(text)
+        self.title.to_lowercase().contains(text)
+            || if text.contains(' ') {
+                self.keywords.contains(text)
+            } else {
+                self.keywords.split(' ').any(|word| word.starts_with(text))
+            }
     }
 }
 
@@ -294,7 +346,7 @@ pub(crate) fn find_apps<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Searchable, Usage, find_apps};
+    use super::{SESSION_ACTIONS, SETTINGS_PAGES, Searchable, Usage, find_apps};
 
     fn app(name: &str, keywords: &str) -> Searchable {
         Searchable {
@@ -354,5 +406,39 @@ mod tests {
         ];
         let usage = Usage::of(&[("often", 50)], &["often"]);
         assert_eq!(found(&apps, "edit", &usage), ["starts", "often"]);
+    }
+
+    fn pages(text: &str) -> Vec<&'static str> {
+        SETTINGS_PAGES
+            .iter()
+            .filter(|page| page.matches(text))
+            .map(|page| page.name)
+            .collect()
+    }
+
+    #[test]
+    fn a_page_is_found_by_the_start_of_a_word_not_by_letters_inside_one() {
+        assert_eq!(pages("wifi"), ["network"]);
+        assert!(pages("night light").contains(&"displays"));
+        // "color" and "clock" hold it, and neither starts with it.
+        assert!(!pages("lo").contains(&"appearance"));
+        assert!(!pages("lo").contains(&"panel"));
+    }
+
+    fn actions(text: &str) -> Vec<&'static str> {
+        SESSION_ACTIONS
+            .iter()
+            .filter(|action| action.matches(text))
+            .map(|action| action.name)
+            .collect()
+    }
+
+    #[test]
+    fn what_the_session_can_do_is_found_by_its_names() {
+        assert_eq!(actions("lo"), ["lock", "log-out"]);
+        assert_eq!(actions("sleep"), ["suspend"]);
+        assert_eq!(actions("shut d"), ["power-off"]);
+        assert_eq!(actions("off"), ["power-off"]);
+        assert!(actions("ower").is_empty());
     }
 }
