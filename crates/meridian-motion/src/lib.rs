@@ -10,6 +10,11 @@ use std::{
 
 const NEAR: f64 = 0.001;
 
+/// A type a drag offers beside what it carries when what nothing takes is
+/// thrown away, as an app dragged off a dock is: its icon then fades where
+/// it is let go, and does not go back where it was taken from.
+pub const THROWN_AWAY: &str = "application/x-meridian-thrown-away";
+
 /// A spring pulling a value to where it goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spring {

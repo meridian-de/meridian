@@ -2,7 +2,10 @@ mod support;
 
 use std::collections::BTreeSet;
 
-use meridian::control::{PointerAction, Request, Sandbox as Identity};
+use meridian::{
+    control::{PointerAction, Request, Sandbox as Identity},
+    settings::Animations,
+};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -10,7 +13,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use support::{
-    BACKGROUND, BLUE, Heard, RED, Session, Solid, assert_color,
+    BACKGROUND, BLUE, Heard, RED, Session, Solid, assert_color, close_to,
     dnd::{self, Dragged, ICON},
     handoff,
     heard::Shell,
@@ -428,4 +431,76 @@ fn the_icon_of_a_drag_follows_the_pointer_until_it_drops() {
     dragging.wait_for("the drag cancelled", |heard| *heard == Dragged::Cancelled);
     session.settle();
     assert_color(&session.screenshot(), under_icon, BACKGROUND);
+}
+
+#[test]
+fn the_icon_of_a_drag_nothing_takes_goes_back_where_it_was_taken_from() {
+    const GREEN: [u8; 3] = [0x30, 0xC0, 0x60];
+    let session = Session::start();
+    let [(source, source_id), _other] = side_by_side(&session);
+    session.settle();
+    let home = center(&session, source_id);
+    let dragging = start_drag(&session, &source, source_id, Some(0x30C060));
+    let (x, y) = (300, 500);
+    pointer_to(&session, (x, y));
+    session.settle();
+    session.change_settings(|desktop| {
+        desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            ..Animations::default()
+        };
+    });
+
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    dragging.wait_for("the drag cancelled", |heard| *heard == Dragged::Cancelled);
+    // A little of the way home from where it was let go, further than it is
+    // wide.
+    let on_its_way = || {
+        let shown = session.screenshot();
+        (1..=4).any(|step| {
+            let at = |here: i32, home: i32| here + ICON / 2 + (home - here) * step / 20;
+            close_to(shown.pixel(at(x, home.0), at(y, home.1)), GREEN)
+        })
+    };
+    wait_until(on_its_way, "the icon on its way back");
+    session.settle();
+    let shown = session.screenshot();
+    assert_color(&shown, (x + ICON / 2, y + ICON / 2), BACKGROUND);
+    assert_color(&shown, (home.0 + ICON / 2, home.1 + ICON / 2), RED);
+}
+
+#[test]
+fn the_icon_of_a_drag_thrown_away_fades_where_it_is_let_go() {
+    const GREEN: [u8; 3] = [0x30, 0xC0, 0x60];
+    let session = Session::start();
+    let [(source, source_id), _other] = side_by_side(&session);
+    session.settle();
+    let dragging = start_drag_offering(
+        &session,
+        &source,
+        source_id,
+        Some(0x30C060),
+        &[meridian_motion::THROWN_AWAY],
+    );
+    let (x, y) = (300, 500);
+    pointer_to(&session, (x, y));
+    session.settle();
+    session.change_settings(|desktop| {
+        desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            ..Animations::default()
+        };
+    });
+
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    dragging.wait_for("the drag cancelled", |heard| *heard == Dragged::Cancelled);
+    let middle = || session.screenshot().pixel(x + ICON / 2, y + ICON / 2);
+    wait_until(|| !close_to(middle(), GREEN), "the icon fading");
+    // Gone from there at once had it set out back.
+    let fading = middle();
+    assert!(!close_to(fading, BACKGROUND), "{fading:02x?}");
+    session.settle();
+    assert_eq!(middle(), BACKGROUND);
 }

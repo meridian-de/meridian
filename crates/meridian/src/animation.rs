@@ -132,13 +132,17 @@ pub enum Kind {
     /// and coming back up out of it.
     Bend,
     Unbend,
+    /// A drag's icon going back where it was taken from.
+    Return,
 }
 
 impl Kind {
     fn spring(self) -> Spring {
         match self {
             Self::Open | Self::Close => Spring::SWIFT,
-            Self::Reshape | Self::Spread | Self::Minimize | Self::Restore => Spring::SMOOTH,
+            Self::Reshape | Self::Spread | Self::Minimize | Self::Restore | Self::Return => {
+                Spring::SMOOTH
+            }
             Self::Bend | Self::Unbend => Spring::SLOW,
         }
     }
@@ -326,7 +330,7 @@ impl Motion {
     fn faded(&self, to: Pose, along: f64) -> Pose {
         let alpha = |from: f32, to: f32| mix(f64::from(from), f64::from(to), along) as f32;
         match self.kind {
-            Kind::Close | Kind::Minimize | Kind::Bend => Pose {
+            Kind::Close | Kind::Minimize | Kind::Bend | Kind::Return => Pose {
                 alpha: alpha(self.from.alpha, to.alpha),
                 ..self.from
             },
@@ -352,7 +356,7 @@ impl Motion {
         let faded = match self.kind {
             Kind::Open | Kind::Close | Kind::Spread | Kind::Reshape => along,
             // Fading only once it is small, and seen as soon as it comes.
-            Kind::Minimize | Kind::Bend => smoothstep(0.5, 1.0, along),
+            Kind::Minimize | Kind::Bend | Kind::Return => smoothstep(0.5, 1.0, along),
             Kind::Restore | Kind::Unbend => smoothstep(0.0, 0.25, along),
         };
         let mut pose = self.from.toward(to, along, faded.clamp(0.0, 1.0));

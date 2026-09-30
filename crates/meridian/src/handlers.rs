@@ -1,6 +1,6 @@
 //! Smithay's protocol callbacks, handed on to the shell.
 
-use std::time::Duration;
+use std::{sync::atomic::Ordering, time::Duration};
 
 use smithay::{
     backend::{input::InputTime, renderer::utils::on_commit_buffer_handler},
@@ -26,7 +26,7 @@ use smithay::{
             },
         },
     },
-    utils::{Logical, Point, SERIAL_COUNTER, Serial},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -68,11 +68,12 @@ use smithay::{
 };
 
 use crate::{
+    animation::{Kind, Pose},
     control::WindowChange,
     layers::layer_location,
     root_drop::RootDrop,
     shell::output_area,
-    state::{ClientState, DragIcon, State},
+    state::{ClientState, DragIcon, Leaving, State},
     tiling::Tile,
     window::WindowId,
 };
@@ -232,18 +233,27 @@ impl DndGrabHandler for State {
     fn dropped(
         &mut self,
         _target: Option<DndTarget<'_, Self>>,
-        _validated: bool,
+        validated: bool,
         _seat: Seat<Self>,
         _location: Point<f64, Logical>,
     ) {
+        let taken = validated
+            || self
+                .drag_ending
+                .as_ref()
+                .is_some_and(|ending| ending.taken.load(Ordering::Relaxed));
+        if !taken {
+            self.play_drag_icon_leaving();
+        }
         self.shell.drag_icon = None;
-        self.drag_over_nothing = None;
+        self.drag_ending = None;
         self.carried = None;
     }
 
     fn cancelled(&mut self, _seat: Seat<Self>, _location: Point<f64, Logical>) {
+        self.play_drag_icon_leaving();
         self.shell.drag_icon = None;
-        self.drag_over_nothing = None;
+        self.drag_ending = None;
         self.carried = None;
     }
 }
@@ -263,17 +273,24 @@ impl WaylandDndGrabHandler for State {
             source.cancel();
             return;
         };
+        let thrown_away = source.metadata().is_some_and(|offered| {
+            offered
+                .mime_types
+                .iter()
+                .any(|mime_type| mime_type == meridian_motion::THROWN_AWAY)
+        });
         self.shell.drag_icon = icon.map(|surface| DragIcon {
             surface,
             offset: Point::default(),
+            home: (!thrown_away).then_some(start.location),
         });
         // The drag holds the pointer now, not the menus it came out of.
         self.menu_press = None;
         if let Some(source) = (&source as &dyn std::any::Any).downcast_ref::<smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource>() {
             self.carry_with(source);
         }
-        let (source, over_nothing) = RootDrop::new(source);
-        self.drag_over_nothing = Some(over_nothing);
+        let (source, ending) = RootDrop::new(source);
+        self.drag_ending = Some(ending);
         let grab = DnDGrab::new_pointer(&self.display, start, source, seat);
         pointer.set_grab(self, grab, serial, Focus::Keep);
     }
@@ -563,6 +580,44 @@ impl XdgForeignHandler for State {
 }
 
 impl State {
+    fn play_drag_icon_leaving(&mut self) {
+        let Some(icon) = self.shell.drag_icon.take() else {
+            return;
+        };
+        if !self.shell.desktop.animations.enabled || self.locked() {
+            return;
+        }
+        let pointer = self.shell.pointer;
+        let origin = (pointer + icon.offset.to_f64()).to_i32_round();
+        let Some(snapshot) =
+            self.backend
+                .gpu_mut()
+                .surface_snapshot(&self.shell, &icon.surface, origin)
+        else {
+            return;
+        };
+        let from = snapshot.pose();
+        let (kind, to) = match icon.home {
+            Some(home) => (
+                Kind::Return,
+                Pose {
+                    frame: Rectangle::new(from.frame.loc + (home - pointer), from.frame.size),
+                    alpha: 0.0,
+                    ..from
+                },
+            ),
+            None => (Kind::Close, from.shrunk()),
+        };
+        if let Some(motion) = self.shell.motion(kind, from, Some(to)) {
+            self.shell.leaving.push(Leaving {
+                snapshot,
+                motion,
+                glass: None,
+                over: None,
+            });
+        }
+    }
+
     fn requested_grab(&self, surface: &ToplevelSurface, serial: Serial) -> Option<(WindowId, u32)> {
         let pointer = self.seat.get_pointer()?;
         if !pointer.has_grab(serial) {

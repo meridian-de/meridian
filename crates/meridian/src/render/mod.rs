@@ -175,18 +175,22 @@ pub fn output_elements(
     if let Some(icon) = &shell.drag_icon {
         painter.drag_icon(icon, shell.pointer);
     }
-    // A window's goes right over it, under what is over the window.
-    let menus = &shell.closing_menus;
-    let menus_over = |painter: &mut Painter, window: Option<WindowId>| {
-        for closing in menus.iter().rev().filter(|closing| closing.over == window) {
-            let pose = closing.motion.pose(painter.now, closing.snapshot.pose());
-            let element = closing
+    // A window's menu goes right over it, under what is over the window.
+    let leaving = &shell.leaving;
+    let leaving_over = |painter: &mut Painter, window: Option<WindowId>| {
+        for leaving in leaving
+            .iter()
+            .rev()
+            .filter(|leaving| leaving.over == window)
+        {
+            let pose = leaving.motion.pose(painter.now, leaving.snapshot.pose());
+            let element = leaving
                 .snapshot
                 .element(painter.renderer, painter.place, pose);
             painter.elements.push(OutputElement::Texture(element));
         }
     };
-    menus_over(&mut painter, None);
+    leaving_over(&mut painter, None);
     for switcher in [&shell.switcher, &shell.switcher_leaving] {
         painter.switcher(output, switcher.as_ref());
     }
@@ -239,7 +243,7 @@ pub fn output_elements(
     let mut order: Vec<_> = windows.iter_mut().zip(dimmed).rev().collect();
     order.sort_by_key(|(window, _)| (!above(window.id), !lifted(window.id), !window.minimized));
     for (window, dimmed) in order {
-        menus_over(&mut painter, Some(window.id));
+        leaving_over(&mut painter, Some(window.id));
         let spread = overview.and_then(|open| open.pose(window.id, now, window.pose(now)));
         let offset = workspaces.window_offset(window, output, now);
         if let (Some(pose), Some(overview)) = (spread, overview) {

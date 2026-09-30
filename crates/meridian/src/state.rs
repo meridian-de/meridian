@@ -142,8 +142,8 @@ pub struct State {
     /// workspaces, short of one.
     pub workspace_scroll: f64,
     pub(crate) swipe: Option<crate::gestures::Swipe>,
-    /// Set, as a drag is let go, to whether that was where no window is.
-    pub drag_over_nothing: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// How the drag under way ends.
+    pub drag_ending: Option<std::sync::Arc<crate::root_drop::Ending>>,
     /// Toplevel drags clients made, and the one whose drag is on.
     pub toplevel_drags: Vec<XdgToplevelDragV1>,
     pub carried: Option<XdgToplevelDragV1>,
@@ -235,7 +235,8 @@ pub struct Shell {
     pub windows: Vec<Window>,
     /// Windows gone, still playing their way out, bottom to top.
     pub closing: Vec<Closing>,
-    pub closing_menus: Vec<ClosingMenu>,
+    /// Menus and icons of drags gone, fading out, bottom to top.
+    pub leaving: Vec<Leaving>,
     /// Mapped windows, most recently focused first; minimized ones at the
     /// back.
     pub focus_order: Vec<WindowId>,
@@ -299,18 +300,21 @@ pub struct DragIcon {
     /// From the pointer to the surface, moved as the client attaches its
     /// buffers with an offset.
     pub offset: Point<i32, Logical>,
+    /// Where the pointer took it from, which it goes back to when nothing
+    /// takes the drag; nowhere when what nothing takes is thrown away.
+    pub home: Option<Point<f64, Logical>>,
 }
 
-/// A menu that is gone, as it showed last.
+/// A surface that is gone, a menu or the icon of a drag, as it showed last.
 #[derive(Debug)]
-pub struct ClosingMenu {
+pub struct Leaving {
     pub snapshot: Snapshot,
     pub motion: Motion,
     /// Its surface's glass, which fades with it, and where the surface is
     /// in the snapshot.
     pub glass: Option<(Glass, Point<i32, Logical>)>,
     /// The window it was a menu of, which it stays right over; over
-    /// everything when it was a layer surface's.
+    /// everything otherwise.
     pub over: Option<WindowId>,
 }
 
@@ -355,7 +359,7 @@ impl Shell {
     /// Whether anything is still on its way.
     pub fn animating(&self) -> bool {
         !self.closing.is_empty()
-            || !self.closing_menus.is_empty()
+            || !self.leaving.is_empty()
             || self.workspaces.sliding()
             || self
                 .overview
@@ -414,8 +418,7 @@ impl Shell {
     /// Lets go of what has played to its end.
     pub fn finish_animations(&mut self, now: Instant) {
         self.closing.retain(|closing| !closing.motion.done(now));
-        self.closing_menus
-            .retain(|closing| !closing.motion.done(now));
+        self.leaving.retain(|leaving| !leaving.motion.done(now));
         self.overview.take_if(|overview| overview.over(now));
         self.theme_fade.take_if(|fade| fade.alpha(now).is_none());
         self.curtain.take_if(|curtain| curtain.gone(now));
@@ -616,7 +619,7 @@ impl State {
             hot_corner: HotCorner::default(),
             workspace_scroll: 0.0,
             swipe: None,
-            drag_over_nothing: None,
+            drag_ending: None,
             toplevel_drags: Vec::new(),
             carried: None,
             socket_name,

@@ -263,8 +263,8 @@ impl State {
                 }
             }
             ButtonState::Released => {
-                if let Some(over_nothing) = &self.drag_over_nothing {
-                    over_nothing.store(
+                if let Some(ending) = &self.drag_ending {
+                    ending.over_nothing.store(
                         self.surface_under(self.shell.pointer).is_none(),
                         std::sync::atomic::Ordering::Relaxed,
                     );

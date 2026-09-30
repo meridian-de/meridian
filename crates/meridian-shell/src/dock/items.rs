@@ -287,7 +287,7 @@ impl Dock {
                 return None;
             }
             press.set((x, y));
-            Some(gdk::ContentProvider::for_value(&item.key.to_value()))
+            Some(carried_as(&item.key, item.pinned.get()))
         });
         let (dock, weak_item) = (Rc::downgrade(self), Rc::downgrade(item));
         drag.connect_drag_begin(move |_, drag| {
@@ -398,6 +398,21 @@ impl Dock {
         });
         item.button.add_controller(hover);
     }
+}
+
+/// What a drag of the app named by `key` offers. A pinned one let go off
+/// the dock is unpinned: it says so, for the compositor to fade its icon
+/// there and not send it back.
+fn carried_as(key: &str, pinned: bool) -> gdk::ContentProvider {
+    let app = gdk::ContentProvider::for_value(&key.to_value());
+    if !pinned {
+        return app;
+    }
+    let thrown_away = gdk::ContentProvider::for_bytes(
+        meridian_motion::THROWN_AWAY,
+        &glib::Bytes::from_static(b""),
+    );
+    gdk::ContentProvider::new_union(&[app, thrown_away])
 }
 
 fn cancel_when_let_go(drag: &gtk::DragSource, widget: &gtk::Widget) -> Rc<Cell<bool>> {

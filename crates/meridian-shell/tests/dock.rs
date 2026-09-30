@@ -2156,6 +2156,54 @@ fn a_pinned_app_dragged_off_the_dock_says_it_would_be_removed() {
 }
 
 #[test]
+fn a_pinned_app_let_go_off_the_dock_fades_there_rather_than_going_back() {
+    let dock = animated();
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    let compositor = dock.session.compositor();
+    dock.gsettings(
+        "org.meridian.dock",
+        "favorite-apps",
+        &format!("['{ALPHA}.desktop']"),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    compositor.move_window(alpha.id, 0, 0);
+    dock.settle();
+    let icon = centre(dock.resting_icon(alpha.id));
+    let off = (dock.width / 2, dock.height / 3);
+    let before = compositor.screenshot();
+    // Whether the pill above the dragged icon shows this many tenths of
+    // the way back to the dock from where it is let go.
+    let shows = |image: &Image, tenths: i32| {
+        let x = off.0 + (icon.0 - off.0) * tenths / 10;
+        let y = off.1 + (icon.1 - off.1) * tenths / 10 - 50;
+        (x - 30..x + 30).any(|x| {
+            let (now, then) = (image.pixel(x, y), before.pixel(x, y));
+            now.iter()
+                .zip(then)
+                .any(|(now, then)| now.abs_diff(then) > 8)
+        })
+    };
+    compositor.hold_dragged(icon, off);
+    wait_until("Remove over the icon dragged off", || {
+        shows(&compositor.screenshot(), 0)
+    });
+    compositor.release();
+    // Going back, it is a third of the way within the second, and half
+    // way before it fades.
+    let let_go = Instant::now();
+    while let_go.elapsed() < Duration::from_secs(2) {
+        let image = compositor.screenshot();
+        assert!(
+            !(3..=5).any(|tenths| shows(&image, tenths)),
+            "the icon went back towards the dock"
+        );
+    }
+    dock.settle();
+    assert!(!shows(&compositor.screenshot(), 0));
+    assert_eq!(dock.setting("org.meridian.dock", "favorite-apps"), "@as []");
+}
+
+#[test]
 fn an_app_dragged_from_show_apps_to_the_dock_is_pinned() {
     let dock = full_screen();
     open_grid(&dock);

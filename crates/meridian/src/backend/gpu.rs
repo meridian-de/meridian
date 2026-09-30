@@ -203,7 +203,7 @@ impl Gpu {
             .map(|output| output.current_scale().fractional_scale())
             .fold(1.0, f64::max);
         Snapshot::of_surface(&mut self.renderer, surface, origin, scale)
-            .inspect_err(|error| tracing::warn!("could not take a snapshot of a menu: {error}"))
+            .inspect_err(|error| tracing::warn!("could not take a snapshot of a surface: {error}"))
             .ok()
     }
 
@@ -473,15 +473,15 @@ impl Gpu {
         let mut elements =
             render::output_elements(&mut self.renderer, &self.assets, output, shell, now, cursor);
         let pictured: Vec<Pictured<'_>> = shell
-            .closing_menus
+            .leaving
             .iter()
-            .filter_map(|closing| {
-                let (glass, surface) = closing.glass.as_ref()?;
+            .filter_map(|leaving| {
+                let (glass, surface) = leaving.glass.as_ref()?;
                 Some(Pictured {
-                    id: closing.snapshot.id(),
+                    id: leaving.snapshot.id(),
                     glass,
                     surface: *surface,
-                    size: closing.snapshot.pose().frame.size,
+                    size: leaving.snapshot.pose().frame.size,
                 })
             })
             .collect();

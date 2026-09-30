@@ -143,8 +143,8 @@ impl State {
         }
         let window = self.shell.windows.remove(index);
         self.shell
-            .closing_menus
-            .retain(|closing| closing.over != Some(id));
+            .leaving
+            .retain(|leaving| leaving.over != Some(id));
         self.overview_forget(id);
         self.switcher_forget(id);
         self.shell.focus_order.retain(|&id| id != window.id);

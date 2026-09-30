@@ -19,26 +19,36 @@ use smithay::{
 
 const ROOT_WINDOW_DROP: &str = "application/x-rootwindow-drop";
 
+/// How a drag ends, as the compositor and the drag's source tell each
+/// other.
+#[derive(Debug, Default)]
+pub struct Ending {
+    /// Let go where no window is: set as the button is released.
+    pub over_nothing: AtomicBool,
+    /// Taken by the desktop there: set by the source once it is told
+    /// nothing else took the drag.
+    pub taken: AtomicBool,
+}
+
 /// A drag's source, told whether it was let go where no window is.
 pub struct RootDrop<S> {
     source: S,
-    over_nothing: Arc<AtomicBool>,
+    ending: Arc<Ending>,
 }
 
 impl<S: Source> RootDrop<S> {
-    /// The source, and what to set once the drag is let go: whether that
-    /// was where no window is.
-    pub fn new(source: S) -> (Self, Arc<AtomicBool>) {
-        let over_nothing = Arc::new(AtomicBool::new(false));
+    /// The source, and how its drag ends.
+    pub fn new(source: S) -> (Self, Arc<Ending>) {
+        let ending = Arc::new(Ending::default());
         let source = Self {
             source,
-            over_nothing: Arc::clone(&over_nothing),
+            ending: Arc::clone(&ending),
         };
-        (source, over_nothing)
+        (source, ending)
     }
 
     fn taken_by_the_desktop(&self) -> bool {
-        self.over_nothing.load(Ordering::Relaxed)
+        self.ending.over_nothing.load(Ordering::Relaxed)
             && self.source.metadata().is_some_and(|metadata| {
                 metadata
                     .mime_types
@@ -81,6 +91,7 @@ impl<S: Source> Source for RootDrop<S> {
 
     fn cancel(&self) {
         if self.taken_by_the_desktop() {
+            self.ending.taken.store(true, Ordering::Relaxed);
             self.source.drop_performed();
             self.source.finished();
         } else {

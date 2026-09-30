@@ -29,7 +29,7 @@ use crate::{
     glass::glass_of,
     render::SurfaceHit,
     shell::output_area,
-    state::{ClosingMenu, Shell, State},
+    state::{Leaving, Shell, State},
     window::Window,
 };
 
@@ -182,7 +182,7 @@ impl State {
             (glass, origin - drawn.loc)
         });
         if let Some(motion) = self.shell.motion(Kind::Close, from, Some(to)) {
-            self.shell.closing_menus.push(ClosingMenu {
+            self.shell.leaving.push(Leaving {
                 snapshot,
                 motion,
                 glass,
