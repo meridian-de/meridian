@@ -308,7 +308,7 @@ impl ClipboardHistory {
         if let Some(first) = self.list.row_at_index(0) {
             first.grab_focus();
         }
-        self.unfold.to(true, || ());
+        self.unfold.set(true);
     }
 
     fn place_card(&self, monitor: Option<&gdk::Monitor>, at: Option<(i32, i32)>) {

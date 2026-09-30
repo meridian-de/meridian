@@ -489,6 +489,42 @@ fn the_card_opens_over_its_rows_from_the_field_down() {
 }
 
 #[test]
+fn the_card_is_there_at_once_and_fades_out() {
+    let searching = animated();
+    let compositor = searching.session.compositor();
+    // In the field, right of what is typed.
+    let spot = (840, 200);
+    let behind = compositor.screenshot().pixel(spot.0, spot.1);
+    let between = |now: [u8; 3], card: [u8; 3]| {
+        let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(&x, y)| x.abs_diff(y) <= 20);
+        !near(now, behind) && !near(now, card)
+    };
+    compositor.chord(&["Super_L", "x"]);
+    let mut coming = Vec::new();
+    wait_until("the card shown", || {
+        coming.push(compositor.screenshot().pixel(spot.0, spot.1));
+        searching.field_shown()
+    });
+    compositor.settle();
+    let card = compositor.screenshot().pixel(spot.0, spot.1);
+    assert!(
+        !coming.iter().any(|&now| between(now, card)),
+        "it faded in: {coming:?} to {card:?}"
+    );
+    compositor.key("Escape", KeyAction::Tap);
+    let mut going = Vec::new();
+    wait_until("the card gone", || {
+        let now = compositor.screenshot().pixel(spot.0, spot.1);
+        going.push(now);
+        now.iter().zip(behind).all(|(&x, y)| x.abs_diff(y) <= 4)
+    });
+    assert!(
+        going.iter().any(|&now| between(now, card)),
+        "it was gone at once: {going:?}"
+    );
+}
+
+#[test]
 fn opened_again_as_it_goes_it_is_the_field_alone() {
     let searching = animated();
     let bare = searching.open();

@@ -419,10 +419,9 @@ impl SearchCard {
 
     fn show(&self) {
         if !self.window.is_visible() {
-            self.unfold.set(false);
             self.window.present();
         }
-        self.unfold.to(true, || ());
+        self.unfold.set(true);
         self.shown.set(true);
     }
 

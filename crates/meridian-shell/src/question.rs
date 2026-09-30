@@ -1,8 +1,8 @@
 //! The shell's questions, such as whether to restart: a card in the middle
 //! of the display the pointer is on, over the screen dimmed, on a layer of
 //! its own that keeps the keyboard until the question is answered. Escape,
-//! Cancel or a click beside the card leaves it unanswered. The card comes in
-//! before what it asks, and goes after it.
+//! Cancel or a click beside the card leaves it unanswered. The card is there
+//! at once, and fades out as one with what it asks.
 
 use std::rc::Rc;
 
@@ -143,7 +143,7 @@ impl Question {
 
         self.glaze(shell, &card, &cancel, &answer);
         layer.present();
-        unfold.to(true, || ());
+        unfold.set(true);
         match &self.extra {
             Some(extra) => extra.grab_focus(),
             None if self.answer_by_default => answer.grab_focus(),

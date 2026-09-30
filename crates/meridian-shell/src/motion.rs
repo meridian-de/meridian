@@ -300,10 +300,10 @@ impl Fade {
     }
 }
 
-/// How the shell's cards come and go: the card, with its glass and shadow
-/// and what is on it, fades as one, and goes as it came. One value from 0,
-/// gone, to 1, shown, so that turning back half way goes back the way it
-/// came.
+/// How the shell's cards come and go: there at once, the card, with its
+/// glass and shadow and what is on it, fades out as one. One value from 0,
+/// gone, to 1, shown; the app grid alone comes in on it too, and turning
+/// back half way goes back the way it came.
 pub struct Unfold {
     shown: Sprung,
 }
