@@ -18,3 +18,7 @@ window.authentication {
     min-height: 36px;
     border-radius: 99px;
 }
+/* Set into glass, Authenticate tints it rather than hiding it. */
+.authentication-card.glass button.suggested-action:not(:disabled) {
+    background-color: alpha(var(--accent-bg-color), 0.75);
+}

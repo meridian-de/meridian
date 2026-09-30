@@ -19,6 +19,7 @@ use crate::helper::{Helper, Said};
 
 const TITLE: &str = "Authentication Required";
 const CARD_RADIUS: i32 = 28;
+const LIST_RADIUS: i32 = 12;
 const CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
 const FAILED: &str = "org.freedesktop.PolicyKit1.Error.Failed";
 
@@ -192,7 +193,22 @@ impl Authentication {
         }
         window.set_exclusive_zone(-1);
         window.set_keyboard_mode(KeyboardMode::Exclusive);
-        Glass::shared().make(&content, Corners::Radius(CARD_RADIUS), Tier::Dialog);
+        let glass = Glass::shared();
+        glass.make(&content, Corners::Radius(CARD_RADIUS), Tier::Dialog);
+        for button in [&cancel, &authenticate] {
+            glass.make(button, Corners::Pill, Tier::Inset);
+        }
+        // The rows' list, which the group keeps to itself.
+        let mut within = vec![rows.clone().upcast::<gtk::Widget>()];
+        while let Some(part) = within.pop() {
+            if part.has_css_class("boxed-list") {
+                glass.make(&part, Corners::Radius(LIST_RADIUS), Tier::Inset);
+            }
+            within.extend(std::iter::successors(
+                part.first_child(),
+                gtk::Widget::next_sibling,
+            ));
+        }
 
         let weak = Rc::downgrade(self);
         authenticate.connect_clicked(move |_| {
