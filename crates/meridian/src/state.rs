@@ -360,7 +360,10 @@ impl Shell {
                 .is_some_and(|overview| overview.animating(Instant::now()))
             || self.windows.iter().any(|window| {
                 let now = Instant::now();
-                window.motion.is_some() || !window.in_use.done(now) || !window.dimmed.done(now)
+                window.motion.is_some()
+                    || !window.in_use.done(now)
+                    || !window.dimmed.done(now)
+                    || window.buttons.iter().any(|button| !button.done(now))
             })
             || self
                 .snapping
@@ -898,6 +901,7 @@ impl State {
         self.follow_refresh_rates();
         self.attach_dialogs();
         self.shell.dim_blocked(now);
+        self.answer_titlebar_buttons(now);
         self.draw_switcher();
         self.draw_overview();
         self.lift_curtain(now);

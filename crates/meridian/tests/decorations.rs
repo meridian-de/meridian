@@ -1,7 +1,7 @@
 mod support;
 
 use meridian::{
-    control::{Image, Shot, Switch, WindowInfo},
+    control::{Image, PointerAction, Request, Shot, Switch, WindowInfo},
     settings::{ButtonLayout, TileGaps},
 };
 
@@ -12,6 +12,7 @@ use support::{
 };
 
 const TITLEBAR: i32 = 40;
+const BTN_LEFT: u32 = 0x110;
 
 fn light(color: [u8; 3]) -> bool {
     color.iter().all(|&channel| channel >= 230)
@@ -49,6 +50,39 @@ fn a_server_side_frame_puts_a_titlebar_over_the_content() {
         at(&image, &window, window.width / 2, TITLEBAR + 2),
         RED
     ));
+}
+
+#[test]
+fn a_titlebar_button_stands_out_under_the_pointer_and_more_when_pressed() {
+    let session = Session::start();
+    let (_client, window) = open(&session, Decorations::Server);
+    // On the disc under Close, beside its icon.
+    let (dx, dy) = (-30, TITLEBAR / 2);
+    let disc = || at(&session.screenshot(), &window, dx, dy)[0];
+    let point = |action| {
+        session.request(Request::Pointer(action));
+        session.settle();
+    };
+    let rest = disc();
+    point(PointerAction::MoveTo {
+        x: f64::from(window.x + window.width - 20),
+        y: f64::from(window.y + TITLEBAR / 2),
+    });
+    let under = disc();
+    point(PointerAction::Press(BTN_LEFT));
+    let pressed = disc();
+    point(PointerAction::MoveTo {
+        x: f64::from(window.x + window.width / 2),
+        y: f64::from(window.y + 120),
+    });
+    point(PointerAction::Release(BTN_LEFT));
+    assert!(
+        under + 4 <= rest,
+        "{rest} at rest, {under} under the pointer"
+    );
+    assert!(pressed + 8 <= under, "{under} under it, {pressed} pressed");
+    assert_eq!(disc(), rest, "let go off the button");
+    assert_eq!(session.windows().len(), 1, "and not closed");
 }
 
 #[test]

@@ -18,10 +18,12 @@ use smithay::{
 };
 
 use crate::{
+    animation::Spring,
     grabs::{Edges, Following, MoveGrab, ResizeGrab},
     held_pointer::Hold,
     keyboard::SuperTap,
     render::SurfaceHit,
+    settings::WindowButton,
     shell::output_area,
     state::State,
     tiling::{self, Snap, Snapping, along_edges},
@@ -77,6 +79,41 @@ impl State {
             self.snap_layouts_hover(location);
         }
         self.repoint(time);
+    }
+
+    pub(crate) fn answer_titlebar_buttons(&mut self, now: Instant) {
+        let taken = self.switcher_shown()
+            || self.overview_active()
+            || self.locked()
+            || self
+                .seat
+                .get_pointer()
+                .is_some_and(|pointer| pointer.is_grabbed());
+        let under = (!taken)
+            .then(|| self.titlebar_button_under(self.shell.pointer))
+            .flatten();
+        let pressed = self.pressed_button;
+        let quick = self.shell.desktop.animations.spring(Spring::QUICK);
+        for window in &mut self.shell.windows {
+            let buttons = [
+                WindowButton::Close,
+                WindowButton::Maximize,
+                WindowButton::Minimize,
+            ];
+            for (button, answers) in buttons.into_iter().zip(&mut window.buttons) {
+                let this = Some((window.id, button));
+                let to = if pressed == this {
+                    2.0
+                } else if under == this && pressed.is_none() {
+                    1.0
+                } else {
+                    0.0
+                };
+                if (answers.target() - to).abs() > f64::EPSILON {
+                    *answers = answers.toward(to, quick, now);
+                }
+            }
+        }
     }
 
     pub(crate) fn pointer_moved_by(

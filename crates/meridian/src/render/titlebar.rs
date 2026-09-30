@@ -60,6 +60,7 @@ impl TitlebarShader {
                 float("minimize"),
                 float("maximized"),
                 UniformName::new("glyphs", UniformType::_3f),
+                UniformName::new("discs", UniformType::_3f),
             ],
         )?;
         let symbolic = renderer.compile_custom_texture_shader(
@@ -225,6 +226,7 @@ impl RenderElement<GlesRenderer> for TitlebarShape {
                     "glyphs",
                     self.glyphs.map(|glyph| f32::from(u8::from(glyph))),
                 ),
+                Uniform::new("discs", paint.discs),
             ],
         )
     }

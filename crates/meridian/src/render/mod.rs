@@ -1368,6 +1368,7 @@ impl Painter<'_> {
             active: window.in_use.value(self.now) as f32,
             maximized: window.maximized(),
             round: framing.pose.round as f32,
+            buttons: window.buttons.map(|button| button.value(self.now) as f32),
         };
         let frame = framing.pose.frame;
         let area = Rectangle::new(frame.loc, (frame.size.w, framing.titlebar).into());

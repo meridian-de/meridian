@@ -21,6 +21,7 @@ const SLOT_SPACING: f64 = 4.0;
 const TITLE_MARGIN: f64 = 12.0;
 // Backdrop header bars dim what is on them rather than recolor it.
 const BACKDROP_CONTENT_ALPHA: f32 = 0.5;
+const DISC: [f32; 3] = [0.1, 0.15, 0.3];
 
 #[derive(Debug, Clone, Copy)]
 struct Rgba(f32, f32, f32, f32);
@@ -76,6 +77,9 @@ pub struct Content {
     /// How much the top corners are cut to the window's radius, from none
     /// to whole.
     pub round: f32,
+    /// How far the close, maximize and minimize buttons answer the pointer:
+    /// 1 under it, 2 pressed, and on their way between.
+    pub buttons: [f32; 3],
 }
 
 /// How the GPU paints the bar, in its logical pixels: colors premultiplied,
@@ -89,6 +93,9 @@ pub struct Paint {
     pub maximize: Option<f32>,
     pub minimize: Option<f32>,
     pub maximized: bool,
+    /// How much of the foreground the discs under close, maximize and
+    /// minimize are filled with.
+    pub discs: [f32; 3],
 }
 
 /// The title, laid out and drawn, and where on the bar it goes.
@@ -161,6 +168,7 @@ impl Titlebar {
             maximize: None,
             minimize: None,
             maximized: content.maximized,
+            discs: content.buttons.map(disc),
         };
         let mut left_edge = PADDING;
         let mut right_edge = width - PADDING;
@@ -235,6 +243,15 @@ impl Titlebar {
         slots(look, width)
             .into_iter()
             .find_map(|(shown, center)| (shown == button).then(|| slot(center)))
+    }
+}
+
+fn disc(answers: f32) -> f32 {
+    let [rest, hovered, pressed] = DISC;
+    if answers <= 1.0 {
+        rest + (hovered - rest) * answers.max(0.0)
+    } else {
+        hovered + (pressed - hovered) * (answers.min(2.0) - 1.0)
     }
 }
 
@@ -348,6 +365,7 @@ mod tests {
             active: 1.0,
             maximized: false,
             round: 1.0,
+            buttons: [0.0; 3],
         };
         let mut titlebar = Titlebar::default();
         let (_, title) = titlebar.draw(&Look::default(), &content, 2);
@@ -364,6 +382,7 @@ mod tests {
                 active,
                 maximized: false,
                 round: 1.0,
+                buttons: [0.0; 3],
             };
             let (paint, title) = titlebar.draw(&Look::default(), &content, 1);
             let (title, shows) = title.expect("a title");
@@ -386,11 +405,21 @@ mod tests {
                 active,
                 maximized: false,
                 round: 1.0,
+                buttons: [0.0; 3],
             };
             titlebar.draw(&Look::default(), &content, 1);
             titlebar.title.as_ref().map(|(written, _)| written.clone())
         };
         assert_eq!(written(0.0), written(0.6));
+    }
+
+    #[test]
+    fn a_button_s_disc_fills_as_it_answers_the_pointer() {
+        let filled: Vec<f32> = [0.0, 0.5, 1.0, 1.5, 2.0].into_iter().map(disc).collect();
+        assert!(filled.is_sorted_by(|less, more| less < more), "{filled:?}");
+        assert!((filled[0] - DISC[0]).abs() < f32::EPSILON);
+        assert!((filled[2] - DISC[1]).abs() < f32::EPSILON);
+        assert!((filled[4] - DISC[2]).abs() < f32::EPSILON);
     }
 
     #[test]

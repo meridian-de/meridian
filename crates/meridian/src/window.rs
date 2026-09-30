@@ -109,6 +109,9 @@ pub struct Window {
     pub in_use: Animated,
     /// How far it is dimmed under a modal dialog of its own, from 0 to 1.
     pub dimmed: Animated,
+    /// How far its close, maximize and minimize buttons answer the
+    /// pointer: 1 under it, 2 pressed.
+    pub buttons: [Animated; 3],
     /// How many times its surfaces committed, which tells a capture of it
     /// whether there is anything new.
     pub commits: u64,
@@ -179,6 +182,7 @@ impl Window {
             centred: None,
             in_use: Animated::at(0.0),
             dimmed: Animated::at(0.0),
+            buttons: [Animated::at(0.0); 3],
             commits: 0,
             minimizations: 0,
             preview: None,
