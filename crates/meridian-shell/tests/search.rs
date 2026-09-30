@@ -489,6 +489,38 @@ fn the_card_opens_over_its_rows_from_the_field_down() {
 }
 
 #[test]
+fn opened_again_as_it_goes_it_is_the_field_alone() {
+    let searching = animated();
+    let bare = searching.open();
+    searching.typed("e");
+    let compositor = searching.session.compositor();
+    // In the field, right of what is typed.
+    let spot = (840, 200);
+    let card = compositor.screenshot().pixel(spot.0, spot.1);
+    let opaque = || {
+        let now = compositor.screenshot().pixel(spot.0, spot.1);
+        now.iter().zip(card).all(|(&x, y)| x.abs_diff(y) <= 4)
+    };
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the card fading", || !opaque());
+    compositor.chord(&["Super_L", "x"]);
+    // The card going fades, the one opened again is there at once.
+    wait_until("the card opened again", opaque);
+    let mut heights = Vec::new();
+    for _ in 0..30 {
+        if let Some(card) = searching.field() {
+            heights.push(card.height);
+        }
+    }
+    assert!(!heights.is_empty(), "never shown");
+    assert!(
+        heights.iter().all(|&height| height <= bare.height + 2),
+        "as tall as it was: {heights:?}, {} alone",
+        bare.height
+    );
+}
+
+#[test]
 fn the_glass_under_the_card_is_as_tall_as_the_card() {
     let searching =
         Searching::start_in(Session::builder().setting("org/meridian/appearance", "glass", "true"));

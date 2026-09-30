@@ -410,6 +410,11 @@ impl SearchCard {
         } else {
             self.entry.set_text("");
         }
+        if !self.shown.get() {
+            self.clear();
+            let field = self.card.measure(gtk::Orientation::Vertical, WIDTH).1;
+            self.height.set(f64::from(field));
+        }
     }
 
     fn show(&self) {
