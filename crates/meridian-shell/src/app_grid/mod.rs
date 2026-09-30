@@ -1,10 +1,12 @@
 //! Show Apps: the installed apps as pages of icons over all of the
 //! desktop, frosted, with the folders kept in `org.gnome.desktop.app-folders`
-//! first among them. Typing searches all the apps and Enter starts the first
-//! found; the arrow keys, the scroll wheel and a swipe turn the pages. A
+//! first among them. Typing searches all the apps. The arrow keys move a
+//! highlight among the icons, turning the page at its edge, and Enter opens
+//! the one it is on; the scroll wheel and a swipe turn the pages too. A
 //! click on nothing, or Escape, closes an open folder and then the whole.
 
 mod folders;
+mod keys;
 
 use std::{
     cell::{Cell, RefCell},
@@ -50,6 +52,12 @@ enum Tile {
     Folder(Rc<Folder>),
 }
 
+#[derive(Clone)]
+struct Placed {
+    tile: Tile,
+    button: gtk::Button,
+}
+
 pub struct AppGrid {
     shell: Rc<Shell>,
     settings: Option<gio::Settings>,
@@ -71,7 +79,11 @@ pub struct AppGrid {
     folder_shown: Rc<Cell<bool>>,
     unfold: Unfold,
     apps: RefCell<Vec<(gio_unix::DesktopAppInfo, Searchable)>>,
-    found: RefCell<Vec<gio_unix::DesktopAppInfo>>,
+    pages: RefCell<Vec<Vec<Placed>>>,
+    found: RefCell<Vec<Placed>>,
+    in_folder: RefCell<Vec<Placed>>,
+    page: Cell<usize>,
+    chosen: RefCell<Option<gtk::Button>>,
     /// Apps were installed or removed, or folders changed, since the pages
     /// were made.
     stale: Cell<bool>,
@@ -88,19 +100,7 @@ impl AppGrid {
         settings: Option<&gio::Settings>,
     ) -> Rc<Self> {
         motion::add_timed_style(STYLE);
-        let window = gtk::Window::builder()
-            .application(application)
-            .title("Apps")
-            .css_classes(["app-grid"])
-            .build();
-        window.init_layer_shell();
-        window.set_namespace(Some("app-grid"));
-        window.set_layer(Layer::Overlay);
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            window.set_anchor(edge, true);
-        }
-        window.set_exclusive_zone(-1);
-        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        let window = window_over_all(application);
 
         let backdrop = gtk::Box::builder()
             .hexpand(true)
@@ -173,7 +173,11 @@ impl AppGrid {
             open_folder: RefCell::default(),
             shown_folders: RefCell::default(),
             apps: RefCell::default(),
+            pages: RefCell::default(),
             found: RefCell::default(),
+            in_folder: RefCell::default(),
+            page: Cell::new(0),
+            chosen: RefCell::default(),
             stale: Cell::new(true),
             size: Cell::new((0, 0)),
             closing: Rc::default(),
@@ -214,6 +218,16 @@ impl AppGrid {
             }
         });
 
+        // Turned by the wheel or a swipe, the page has nothing chosen on it.
+        let weak = Rc::downgrade(self);
+        self.carousel.connect_page_changed(move |_, page| {
+            if let Some(grid) = weak.upgrade()
+                && grid.page.replace(page as usize) != page as usize
+                && grid.on_pages()
+            {
+                grid.choose(None);
+            }
+        });
         let weak = Rc::downgrade(self);
         self.folder_title.connect_editing_notify(move |title| {
             if let Some(grid) = weak.upgrade()
@@ -273,46 +287,6 @@ impl AppGrid {
         self.root.add_controller(dragging);
     }
 
-    fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
-        if self.folder_title.is_editing() {
-            return glib::Propagation::Proceed;
-        }
-        let searching = !self.search.text().is_empty();
-        let folder_open = self.folder_shown.get();
-        match key {
-            gdk::Key::Escape if folder_open => self.close_folder(),
-            gdk::Key::Escape => self.close(),
-            gdk::Key::Return | gdk::Key::KP_Enter if searching => {
-                let first = self.found.borrow().first().cloned();
-                if let Some(app) = first {
-                    self.start(&app);
-                }
-            }
-            gdk::Key::Left | gdk::Key::Page_Up if !searching && !folder_open => {
-                self.turn_page(false);
-            }
-            gdk::Key::Right | gdk::Key::Page_Down if !searching && !folder_open => {
-                self.turn_page(true);
-            }
-            _ => return glib::Propagation::Proceed,
-        }
-        glib::Propagation::Stop
-    }
-
-    fn turn_page(&self, forward: bool) {
-        let pages = self.carousel.n_pages();
-        if pages == 0 {
-            return;
-        }
-        let now = self.carousel.position().round().max(0.0) as u32;
-        let next = if forward {
-            (now + 1).min(pages - 1)
-        } else {
-            now.saturating_sub(1)
-        };
-        self.carousel.scroll_to(&self.carousel.nth_page(next), true);
-    }
-
     pub fn shown(&self) -> bool {
         self.window.is_visible() && !self.closing.get()
     }
@@ -351,9 +325,7 @@ impl AppGrid {
         self.window.set_monitor(monitor);
         self.search.set_text("");
         self.shown_part.set_visible_child_name("pages");
-        if self.carousel.n_pages() > 0 {
-            self.carousel.scroll_to(&self.carousel.nth_page(0), false);
-        }
+        self.show_page(0, false);
         self.close_folder_now();
         self.window.present();
         overlays::hold(&self.window);
@@ -437,6 +409,7 @@ impl AppGrid {
     }
 
     fn make_pages(self: &Rc<Self>) {
+        self.choose(None);
         while self.carousel.n_pages() > 0 {
             self.carousel.remove(&self.carousel.nth_page(0));
         }
@@ -451,13 +424,25 @@ impl AppGrid {
                 })
                 .collect(),
         );
+        let mut pages = Vec::new();
         for chunk in tiles.chunks(columns * rows) {
             let (page, grid) = page(columns, rows);
-            for (index, tile) in chunk.iter().enumerate() {
-                place(&grid, &self.movable_tile(tile), index, columns);
-            }
+            let placed: Vec<Placed> = chunk
+                .iter()
+                .enumerate()
+                .map(|(index, tile)| {
+                    let button = self.movable_tile(tile);
+                    place(&grid, &button, index, columns);
+                    Placed {
+                        tile: tile.clone(),
+                        button,
+                    }
+                })
+                .collect();
+            pages.push(placed);
             self.carousel.append(&page);
         }
+        self.pages.replace(pages);
         // Kept in place when there is one page, so that it stays where it is.
         self.dots.set_opacity(if self.carousel.n_pages() > 1 {
             1.0
@@ -528,12 +513,20 @@ impl AppGrid {
     fn show_folder(self: &Rc<Self>, folder: &Rc<Folder>) {
         self.open_folder.replace(Some(Rc::clone(folder)));
         self.folder_title.set_text(&folder.name);
+        self.choose(None);
         self.folder_tiles.remove_all();
-        for app in &folder.apps {
-            let tile = self.tile(&Tile::App(app.clone()));
-            lets_drag(&tile, app);
-            self.folder_tiles.append(&tile);
-        }
+        let placed = folder
+            .apps
+            .iter()
+            .map(|app| {
+                let tile = Tile::App(app.clone());
+                let button = self.tile(&tile);
+                lets_drag(&button, app);
+                self.folder_tiles.append(&button);
+                Placed { tile, button }
+            })
+            .collect();
+        self.in_folder.replace(placed);
         self.folder_tiles.set_min_children_per_line(
             u32::try_from(folder.apps.len())
                 .unwrap_or(FOLDER_COLUMNS)
@@ -646,13 +639,9 @@ impl AppGrid {
     }
 
     fn refresh(self: &Rc<Self>) {
-        let page = self.carousel.position().round().max(0.0) as u32;
+        let page = self.page.get();
         self.make_pages();
-        let pages = self.carousel.n_pages();
-        if pages > 0 {
-            self.carousel
-                .scroll_to(&self.carousel.nth_page(page.min(pages - 1)), false);
-        }
+        self.show_page(page, false);
         let text = self.search.text().to_lowercase();
         if !text.is_empty() {
             self.find(&text);
@@ -700,7 +689,19 @@ impl AppGrid {
     }
 
     fn close_folder(&self) {
+        // The arrows go back to the folder they went into.
+        let chosen = self.chosen.borrow().is_some();
+        let folder = self
+            .open_folder
+            .borrow()
+            .as_ref()
+            .map(|folder| folder.id.clone());
+        let behind = self.pages.borrow().iter().flatten().find_map(|placed| {
+            matches!(&placed.tile, Tile::Folder(shown) if Some(&shown.id) == folder.as_ref())
+                .then(|| placed.button.clone())
+        });
         self.folder_shown.set(false);
+        self.choose(behind.as_ref().filter(|_| chosen));
         self.behind.to(0.0, Spring::SWIFT, || ());
         let layer = self.folder_layer.clone();
         self.folder_slide
@@ -710,6 +711,7 @@ impl AppGrid {
     }
 
     fn close_folder_now(&self) {
+        self.choose(None);
         self.folder_shown.set(false);
         self.behind.set(0.0);
         self.folder_slide.set_shown(false);
@@ -717,6 +719,7 @@ impl AppGrid {
     }
 
     fn find(self: &Rc<Self>, text: &str) {
+        self.choose(None);
         if text.trim().is_empty() {
             self.found.borrow_mut().clear();
             self.shown_part.set_visible_child_name("pages");
@@ -732,20 +735,23 @@ impl AppGrid {
         // Already by name, which the sort keeps among equals.
         found.sort_by_key(|(rank, _)| *rank);
         found.truncate(columns * rows);
-        let found: Vec<gio_unix::DesktopAppInfo> = found.into_iter().map(|(_, app)| app).collect();
         while let Some(child) = self.found_page.first_child() {
             self.found_page.remove(&child);
         }
         let (page, grid) = page(columns, rows);
-        for (index, app) in found.iter().enumerate() {
-            let tile = self.movable_tile(&Tile::App(app.clone()));
-            // What Enter starts.
-            if index == 0 {
-                tile.add_css_class("first");
-            }
-            place(&grid, &tile, index, columns);
-        }
+        let found: Vec<Placed> = found
+            .into_iter()
+            .enumerate()
+            .map(|(index, (_, app))| {
+                let tile = Tile::App(app);
+                let button = self.movable_tile(&tile);
+                place(&grid, &button, index, columns);
+                Placed { tile, button }
+            })
+            .collect();
         self.found_page.append(&page);
+        // What Enter starts.
+        self.choose(found.first().map(|placed| &placed.button));
         self.found.replace(found);
         self.shown_part.set_visible_child_name("found");
     }
@@ -757,6 +763,23 @@ impl AppGrid {
         }
         self.close();
     }
+}
+
+fn window_over_all(application: &adw::Application) -> gtk::Window {
+    let window = gtk::Window::builder()
+        .application(application)
+        .title("Apps")
+        .css_classes(["app-grid"])
+        .build();
+    window.init_layer_shell();
+    window.set_namespace(Some("app-grid"));
+    window.set_layer(Layer::Overlay);
+    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+        window.set_anchor(edge, true);
+    }
+    window.set_exclusive_zone(-1);
+    window.set_keyboard_mode(KeyboardMode::Exclusive);
+    window
 }
 
 fn goes_behind(dimmed: Slide) -> Sprung {

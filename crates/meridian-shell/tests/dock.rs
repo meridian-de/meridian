@@ -2104,6 +2104,98 @@ fn escape_closes_the_folder_then_the_icons() {
     wait_until("the apps gone", || !grid_shown(&dock));
 }
 
+fn two_pages() -> Dock {
+    let names: Vec<String> = (0..40).map(|number| format!("00page{number:02}")).collect();
+    let apps: Vec<&str> = names.iter().map(String::as_str).collect();
+    Dock::start_installed(
+        Dock::builder().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
+        &apps,
+        |session| session.command(SHELL),
+    )
+}
+
+fn first_tile_light(dock: &Dock) -> u8 {
+    dock.screenshot().pixel(TOOLS.0 - 52, TOOLS.1)[0]
+}
+
+#[test]
+fn the_arrows_move_a_highlight_and_enter_opens_what_it_is_on() {
+    let dock = two_pages();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    let plain = first_tile_light(&dock);
+    compositor.key("Right", KeyAction::Tap);
+    wait_until("the first tile chosen", || {
+        first_tile_light(&dock) > plain.saturating_add(15)
+    });
+    compositor.key("Down", KeyAction::Tap);
+    wait_until("the highlight gone from the first", || {
+        first_tile_light(&dock) == plain
+    });
+    compositor.key("Down", KeyAction::Tap);
+    compositor.key("Up", KeyAction::Tap);
+    compositor.key("Right", KeyAction::Tap);
+    compositor.key("Return", KeyAction::Tap);
+    dock.wait_launched("00page09");
+    wait_until("the apps gone", || !grid_shown(&dock));
+}
+
+#[test]
+fn an_arrow_at_the_edge_of_a_page_turns_it() {
+    let dock = two_pages();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    // Onto the first, along its row, and past its end.
+    for _ in 0..9 {
+        compositor.key("Right", KeyAction::Tap);
+    }
+    compositor.key("Return", KeyAction::Tap);
+    dock.wait_launched("00page32");
+    wait_until("the apps gone", || !grid_shown(&dock));
+
+    open_grid(&dock);
+    for _ in 0..9 {
+        compositor.key("Right", KeyAction::Tap);
+    }
+    // Back by the edge it came in at, to the end of the same row.
+    compositor.key("Left", KeyAction::Tap);
+    compositor.key("Return", KeyAction::Tap);
+    dock.wait_launched("00page07");
+}
+
+#[test]
+fn the_arrows_go_into_a_folder_with_enter_and_back_out_with_escape() {
+    let dock = with_a_folder();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    compositor.key("Right", KeyAction::Tap);
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("the folder open", || folder_open(&dock));
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the folder closed", || !folder_open(&dock));
+    // Still on the folder.
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("the folder open again", || folder_open(&dock));
+    dock.settle();
+    compositor.key("Right", KeyAction::Tap);
+    compositor.key("Return", KeyAction::Tap);
+    dock.wait_launched(BETA);
+    assert_eq!(dock.launches(ALPHA), 0);
+}
+
+#[test]
+fn the_arrows_choose_among_what_was_found() {
+    let dock = Dock::start();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    compositor.type_text("org.example");
+    dock.settle();
+    compositor.key("Right", KeyAction::Tap);
+    compositor.key("Return", KeyAction::Tap);
+    dock.wait_launched(BETA);
+    assert_eq!(dock.launches(ALPHA), 0);
+}
+
 fn folder_key(dock: &Dock, id: &str, key: &str) -> String {
     let mut command = dock.session.command("gsettings");
     command.args([

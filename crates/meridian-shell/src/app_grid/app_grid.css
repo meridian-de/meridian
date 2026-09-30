@@ -32,8 +32,8 @@ button.app-grid-tile {
 button.app-grid-tile:hover {
     background-color: alpha(white, 0.1);
 }
-button.app-grid-tile.first {
-    background-color: alpha(white, 0.14);
+button.app-grid-tile.chosen {
+    background-color: alpha(white, 0.18);
 }
 button.app-grid-tile.dragged {
     opacity: 0.3;
