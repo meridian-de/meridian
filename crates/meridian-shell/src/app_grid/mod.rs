@@ -173,6 +173,7 @@ impl AppGrid {
         shell
             .glass
             .make(&backdrop, Corners::Radius(0), Tier::Backdrop);
+        shell.glass.make(&grid.search, Corners::Pill, Tier::Inset);
         shell
             .glass
             .make(&grid.folder_card, Corners::Radius(28), Tier::Card);

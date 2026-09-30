@@ -672,6 +672,7 @@ impl ControlCenter {
 
     fn add_page(self: &Rc<Self>, page: &Page) {
         self.pages.add_child(&Slide::new(&page.widget));
+        self.inset_tiles(page.back.upcast_ref());
         let weak = Rc::downgrade(self);
         page.back.connect_clicked(move |_| {
             if let Some(center) = weak.upgrade() {

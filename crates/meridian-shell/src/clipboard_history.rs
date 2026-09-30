@@ -116,6 +116,7 @@ impl ClipboardHistory {
         shell
             .glass
             .make(&history.card, Corners::Radius(24), Tier::Card);
+        shell.glass.make(&clear, Corners::Radius(10), Tier::Inset);
         history.connect(&clear);
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&history);

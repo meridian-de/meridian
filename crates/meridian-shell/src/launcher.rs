@@ -295,6 +295,9 @@ impl Launcher {
         shell
             .glass
             .make(&launcher.card, Corners::Radius(24), Tier::Card);
+        shell
+            .glass
+            .make(&launcher.search, Corners::Pill, Tier::Inset);
         launcher.connect(shell);
         launcher
     }

@@ -141,9 +141,7 @@ impl Question {
         ));
         layer.add_controller(beside);
 
-        shell
-            .glass
-            .make(&card, Corners::Radius(RADIUS), Tier::Dialog);
+        self.glaze(shell, &card, &cancel, &answer);
         layer.present();
         unfold.to(true, motion::UNFOLD_MSEC, || ());
         match &self.extra {
@@ -151,6 +149,19 @@ impl Question {
             None if self.answer_by_default => answer.grab_focus(),
             None => cancel.grab_focus(),
         };
+    }
+
+    fn glaze(&self, shell: &Shell, card: &gtk::Box, cancel: &gtk::Button, answer: &gtk::Button) {
+        shell
+            .glass
+            .make(card, Corners::Radius(RADIUS), Tier::Dialog);
+        let entry = self
+            .extra
+            .iter()
+            .filter(|extra| extra.is::<gtk::PasswordEntry>() || extra.is::<gtk::Entry>());
+        for part in entry.chain([cancel.upcast_ref(), answer.upcast_ref()]) {
+            shell.glass.make(part, Corners::Pill, Tier::Inset);
+        }
     }
 
     fn card(&self) -> (gtk::Box, gtk::Box, gtk::Button, gtk::Button) {

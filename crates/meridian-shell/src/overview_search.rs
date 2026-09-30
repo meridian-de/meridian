@@ -167,6 +167,7 @@ impl OverviewSearch {
         let fade = Fade::new(&card);
         fade.to(false, 0);
         shell.glass.make(&card, Corners::Radius(24), Tier::Card);
+        shell.glass.make(&field_box, Corners::Pill, Tier::Inset);
 
         let search = Rc::new(Self {
             shell: Rc::clone(shell),

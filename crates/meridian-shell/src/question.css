@@ -41,3 +41,10 @@ window.shell-question {
     background-color: var(--destructive-bg-color);
     color: var(--destructive-fg-color);
 }
+/* Set into glass, the answer tints it rather than hiding it. */
+.question-card.glass .question-buttons button.suggested-action {
+    background-color: alpha(var(--accent-bg-color), 0.75);
+}
+.question-card.glass .question-buttons button.destructive-action {
+    background-color: alpha(var(--destructive-bg-color), 0.75);
+}
