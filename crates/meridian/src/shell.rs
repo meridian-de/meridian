@@ -99,7 +99,11 @@ impl State {
         if !self.shell.desktop.animations.enabled || !window.drawn() {
             return;
         }
-        let from = window.pose(Instant::now());
+        let now = Instant::now();
+        let from = window.pose(now);
+        let rate = window
+            .motion
+            .map(|going| going.rate(now, window.target_pose()));
         let under = self
             .shell
             .windows
@@ -114,7 +118,7 @@ impl State {
         if let Some(motion) = self.shell.motion(Kind::Close, from, Some(from.shrunk())) {
             self.shell.closing.push(Closing {
                 snapshot,
-                motion,
+                motion: rate.map_or(motion, |rate| motion.carrying(rate, now)),
                 under,
             });
         }
@@ -570,7 +574,7 @@ impl State {
         if let Some(window) = self.shell.window_mut(id) {
             window.minimized = false;
             window.lamp = lamp.filter(|_| motion.is_some());
-            window.motion = motion;
+            window.set_out(motion.as_ref());
         }
     }
 
@@ -636,7 +640,7 @@ impl State {
                 .and_then(|(from, to)| self.shell.motion(kind, from, Some(to)));
             if let Some(window) = self.shell.window_mut(id) {
                 window.lamp = lamp.filter(|_| motion.is_some());
-                window.motion = motion;
+                window.set_out(motion.as_ref());
             }
         }
         let Some(window) = self.shell.window_mut(id) else {
@@ -665,7 +669,7 @@ impl State {
             .and_then(|_| self.backend.gpu_mut().snapshot(&mut self.shell, id))
             .map(|snapshot| Reshaped::new(snapshot, titlebar));
         if let Some(window) = self.shell.window_mut(id) {
-            window.motion = motion;
+            window.set_out(motion.as_ref());
             window.reshaped = before;
         }
     }

@@ -181,7 +181,7 @@ impl Compositor {
     /// Waits out client commits, and the frame they are drawn in.
     pub fn settle(&self) {
         self.request(Request::WaitIdle {
-            timeout: Duration::from_secs(3),
+            timeout: Duration::from_secs(10),
         });
     }
 

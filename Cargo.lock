@@ -1324,6 +1324,7 @@ dependencies = [
  "libc",
  "meridian-displays",
  "meridian-dmem",
+ "meridian-motion",
  "meridian-testing",
  "pangocairo",
  "png",

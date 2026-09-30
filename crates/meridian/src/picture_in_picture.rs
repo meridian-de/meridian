@@ -85,7 +85,7 @@ impl State {
         let motion = self.shell.motion(Kind::Reshape, from, None);
         if let Some(window) = self.shell.window_mut(id) {
             window.location = nearest_corner(frame.size, center(frame), area);
-            window.motion = motion;
+            window.set_out(motion.as_ref());
         }
         true
     }

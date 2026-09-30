@@ -222,6 +222,17 @@ impl Window {
         }
     }
 
+    /// Sets out on `motion` at the speed it shows going at, when it is on
+    /// its way already.
+    pub fn set_out(&mut self, motion: Option<&Motion>) {
+        let now = std::time::Instant::now();
+        let rate = self.motion.map(|going| going.rate(now, self.target_pose()));
+        self.motion = motion.map(|motion| match rate {
+            Some(rate) => motion.carrying(rate, now),
+            None => *motion,
+        });
+    }
+
     /// Whether the client has taken the size last asked of it.
     pub fn caught_up(&self) -> bool {
         let toplevel = self.toplevel();

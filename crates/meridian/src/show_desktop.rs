@@ -50,7 +50,7 @@ impl State {
                 .and_then(|(from, to)| self.shell.motion(Kind::Minimize, from, Some(to)));
             if let Some(window) = self.shell.window_mut(id) {
                 window.aside = true;
-                window.motion = motion;
+                window.set_out(motion.as_ref());
             }
         }
         self.focus(None);
@@ -77,7 +77,7 @@ impl State {
             let motion = from.and_then(|from| self.shell.motion(Kind::Restore, from, None));
             if let Some(window) = self.shell.window_mut(id) {
                 window.aside = false;
-                window.motion = motion;
+                window.set_out(motion.as_ref());
             }
         }
         self.focus(self.front());
