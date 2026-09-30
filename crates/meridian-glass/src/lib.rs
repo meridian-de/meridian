@@ -111,6 +111,7 @@ struct Part {
 struct Pane {
     window: glib::WeakRef<gtk::Widget>,
     parts: Vec<Part>,
+    over_backdrop: bool,
     surface: Option<WlSurface>,
     glass: Option<MeridianGlassV1>,
     sent: Option<Sent>,
@@ -127,6 +128,7 @@ struct Sent {
 impl Pane {
     fn dark(&self) -> bool {
         adw::StyleManager::default().is_dark()
+            || self.over_backdrop
             || self.parts.iter().any(|part| part.tier == Tier::Backdrop)
     }
 
@@ -280,6 +282,14 @@ impl Glass {
         self.style(&pane.borrow());
     }
 
+    /// Has the glass of `window` go over the backdrop of a window under
+    /// it, and be dark as that is.
+    pub fn over_backdrop(self: &Rc<Self>, window: &impl IsA<gtk::Widget>) {
+        let pane = self.pane_of(window.as_ref());
+        pane.borrow_mut().over_backdrop = true;
+        self.style(&pane.borrow());
+    }
+
     /// Takes the glass off `widget`.
     pub fn unmake(&self, widget: &impl IsA<gtk::Widget>) {
         let widget = widget.as_ref();
@@ -313,6 +323,7 @@ impl Glass {
         let pane = Rc::new(RefCell::new(Pane {
             window: window.downgrade(),
             parts: Vec::new(),
+            over_backdrop: false,
             surface: None,
             glass: None,
             sent: None,

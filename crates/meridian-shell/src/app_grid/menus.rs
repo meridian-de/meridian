@@ -57,6 +57,8 @@ impl AppGrid {
         });
         actions.add_action(&sort);
         self.window.insert_action_group("grid", Some(&actions));
+        self.folder_window
+            .insert_action_group("grid", Some(&actions));
     }
 
     fn run_action(self: &Rc<Self>, action: &str, key: &str) {

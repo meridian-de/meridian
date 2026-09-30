@@ -2110,6 +2110,35 @@ fn escape_closes_the_folder_then_the_icons() {
     wait_until("the apps gone", || !grid_shown(&dock));
 }
 
+#[test]
+fn a_folder_s_card_is_glass_over_the_icons_behind_it() {
+    let names: Vec<String> = (0..40).map(|number| format!("00page{number:02}")).collect();
+    let apps: Vec<&str> = [ALPHA, BETA]
+        .into_iter()
+        .chain(names.iter().map(String::as_str))
+        .collect();
+    let dock = Dock::start_installed(
+        in_a_folder(tall()).setting("org/meridian/appearance", "glass", "true"),
+        &apps,
+        |session| session.command(SHELL),
+    );
+    open_grid(&dock);
+    dock.click(TOOLS);
+    dock.settle();
+    // The card's padding above its name, over the tops of the icons of the
+    // second row, on both sides of the name.
+    let image = dock.screenshot();
+    let sharp = (670..930)
+        .filter(|x| !(760..840).contains(x))
+        .flat_map(|x| (494..504).map(move |y| (x, y)))
+        .filter(|&(x, y)| {
+            let (here, next) = (image.pixel(x, y), image.pixel(x + 1, y));
+            here.iter().zip(next).any(|(&a, b)| a.abs_diff(b) > 12)
+        })
+        .count();
+    assert_eq!(sharp, 0, "edges behind the card drawn sharp");
+}
+
 fn two_pages() -> Dock {
     two_pages_kept("@as []")
 }

@@ -77,6 +77,7 @@ pub struct AppGrid {
     dots: adw::CarouselIndicatorDots,
     found_page: gtk::Box,
     behind: Sprung,
+    folder_window: gtk::Window,
     folder_layer: gtk::Box,
     folder_slide: Slide,
     folder_card: gtk::Box,
@@ -122,7 +123,7 @@ impl AppGrid {
         settings: Option<&gio::Settings>,
     ) -> Rc<Self> {
         motion::add_timed_style(STYLE);
-        let window = window_over_all(application);
+        let window = window_over_all(application, "app-grid");
 
         let backdrop = gtk::Box::builder()
             .hexpand(true)
@@ -163,16 +164,16 @@ impl AppGrid {
         content.append(&dots);
 
         let (folder_layer, folder_slide, folder_card, folder_title, folder_tiles) = folder_parts();
+        let folder_window = window_over_all(application, "app-grid-folder");
+        folder_window.set_child(Some(&folder_layer));
 
         let dimmed = Slide::new(&content);
         let zoomed = Slide::new(&dimmed);
         let root = gtk::Overlay::new();
         root.set_child(Some(&backdrop));
         root.add_overlay(&zoomed);
-        root.add_overlay(&folder_layer);
         window.set_child(Some(&root));
-        let unfold = Unfold::rising(&zoomed, ZOOMED, &root, &content);
-        unfold.set(false);
+        let unfold = comes_and_goes(&root, &content, zoomed, folder_layer.clone());
         let behind = goes_behind(dimmed);
 
         let grid = Rc::new(Self {
@@ -186,6 +187,7 @@ impl AppGrid {
             dots,
             found_page,
             behind,
+            folder_window,
             folder_layer,
             folder_slide,
             folder_card,
@@ -217,6 +219,7 @@ impl AppGrid {
         shell
             .glass
             .make(&grid.folder_card, Corners::Radius(28), Tier::Card);
+        shell.glass.over_backdrop(&grid.folder_window);
         grid.connect(shell);
         grid.add_actions();
         grid
@@ -275,16 +278,18 @@ impl AppGrid {
         }
         self.takes_carried();
 
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(grid) = weak.upgrade() else {
-                return glib::Propagation::Proceed;
-            };
-            grid.key(key)
-        });
-        self.window.add_controller(keys);
+        for window in [&self.window, &self.folder_window] {
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = Rc::downgrade(self);
+            keys.connect_key_pressed(move |_, key, _, _| {
+                let Some(grid) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                grid.key(key)
+            });
+            window.add_controller(keys);
+        }
 
         let clicks = gtk::GestureClick::builder().button(0).build();
         let weak = Rc::downgrade(self);
@@ -300,12 +305,6 @@ impl AppGrid {
             if on(gtk::Button::static_type()) || on(gtk::SearchEntry::static_type()) {
                 return;
             }
-            if grid.folder_shown.get() {
-                if !picked.is_ancestor(&grid.folder_card) && picked != grid.folder_card {
-                    grid.close_folder();
-                }
-                return;
-            }
             if clicks.current_button() == gdk::BUTTON_SECONDARY && grid.on_pages() {
                 grid.offer_sorting(x, y);
                 return;
@@ -314,6 +313,24 @@ impl AppGrid {
         });
         self.root.add_controller(clicks);
 
+        let clicks = gtk::GestureClick::builder().button(0).build();
+        let weak = Rc::downgrade(self);
+        clicks.connect_released(move |_, _, x, y| {
+            if let Some(grid) = weak.upgrade()
+                && let Some(picked) = grid.folder_layer.pick(x, y, gtk::PickFlags::DEFAULT)
+                && picked != grid.folder_card
+                && !picked.is_ancestor(&grid.folder_card)
+            {
+                grid.close_folder();
+            }
+        });
+        self.folder_layer.add_controller(clicks);
+
+        self.steps_aside_near_the_dock(&self.root);
+        self.steps_aside_near_the_dock(&self.folder_layer);
+    }
+
+    fn steps_aside_near_the_dock(self: &Rc<Self>, layer: &impl IsA<gtk::Widget>) {
         let dragging = gtk::DropControllerMotion::new();
         let weak = Rc::downgrade(self);
         dragging.connect_motion(move |motion, _, y| {
@@ -324,7 +341,7 @@ impl AppGrid {
                 grid.step_aside(motion.drop().and_then(|drop| drop.drag()));
             }
         });
-        self.root.add_controller(dragging);
+        layer.add_controller(dragging);
     }
 
     pub fn shown(&self) -> bool {
@@ -348,10 +365,8 @@ impl AppGrid {
                 grid.close();
             }
         });
-        if self.aside.replace(false)
-            && let Some(surface) = self.window.surface()
-        {
-            surface.set_input_region(None);
+        if self.aside.replace(false) {
+            self.take_input(true);
         }
         let size = monitor.map_or((6, 4), |monitor| {
             let area = monitor.geometry();
@@ -363,6 +378,7 @@ impl AppGrid {
             self.make_pages();
         }
         self.window.set_monitor(monitor);
+        self.folder_window.set_monitor(monitor);
         self.search.set_text("");
         self.shown_part.set_visible_child_name("pages");
         self.show_page(0, false);
@@ -378,9 +394,7 @@ impl AppGrid {
             return;
         }
         self.unfold.to(false, || ());
-        if let Some(surface) = self.window.surface() {
-            surface.set_input_region(Some(&gtk::cairo::Region::create()));
-        }
+        self.take_input(false);
         let Some(drag) = drag else {
             return;
         };
@@ -389,10 +403,9 @@ impl AppGrid {
             if let Some(grid) = weak.upgrade()
                 && grid.aside.replace(false)
             {
-                if let Some(surface) = grid.window.surface() {
-                    surface.set_input_region(None);
-                }
+                grid.take_input(true);
                 grid.window.set_visible(false);
+                grid.folder_window.set_visible(false);
                 grid.shell.overlays.closed(OVERLAY);
             }
         };
@@ -401,17 +414,32 @@ impl AppGrid {
         drag.connect_cancel(move |_, _| cancelled());
     }
 
+    fn take_input(&self, taken: bool) {
+        let through = gtk::cairo::Region::create();
+        for window in [&self.window, &self.folder_window] {
+            if let Some(surface) = window.surface() {
+                surface.set_input_region((!taken).then_some(&through));
+            }
+        }
+    }
+
     pub fn close(self: &Rc<Self>) {
         if !self.shown() {
             return;
         }
         self.shell.overlays.closed(OVERLAY);
         overlays::let_through(&self.window);
+        overlays::let_through(&self.folder_window);
         self.closing.set(true);
-        let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
+        let (window, folder_window, closing) = (
+            self.window.clone(),
+            self.folder_window.clone(),
+            Rc::clone(&self.closing),
+        );
         self.unfold.to(false, move || {
             closing.set(false);
             window.set_visible(false);
+            folder_window.set_visible(false);
         });
     }
 
@@ -547,7 +575,8 @@ impl AppGrid {
     fn open_folder(self: &Rc<Self>, folder: &Rc<Folder>) {
         self.show_folder(folder);
         self.folder_shown.set(true);
-        self.folder_layer.set_visible(true);
+        self.folder_window.present();
+        overlays::hold(&self.folder_window);
         self.behind.to(1.0, Spring::SWIFT, || ());
         self.folder_slide
             .show(true, FOLDER_CLOSED, Spring::SWIFT, || ());
@@ -747,10 +776,11 @@ impl AppGrid {
         self.folder_shown.set(false);
         self.choose(behind.as_ref().filter(|_| chosen));
         self.behind.to(0.0, Spring::SWIFT, || ());
-        let layer = self.folder_layer.clone();
+        overlays::let_through(&self.folder_window);
+        let window = self.folder_window.clone();
         self.folder_slide
             .show(false, FOLDER_CLOSED, Spring::SWIFT, move || {
-                layer.set_visible(false);
+                window.set_visible(false);
             });
     }
 
@@ -759,7 +789,7 @@ impl AppGrid {
         self.folder_shown.set(false);
         self.behind.set(0.0);
         self.folder_slide.set_shown(false);
-        self.folder_layer.set_visible(false);
+        self.folder_window.set_visible(false);
     }
 
     fn find(self: &Rc<Self>, text: &str) {
@@ -809,14 +839,14 @@ impl AppGrid {
     }
 }
 
-fn window_over_all(application: &adw::Application) -> gtk::Window {
+fn window_over_all(application: &adw::Application, namespace: &str) -> gtk::Window {
     let window = gtk::Window::builder()
         .application(application)
         .title("Apps")
         .css_classes(["app-grid"])
         .build();
     window.init_layer_shell();
-    window.set_namespace(Some("app-grid"));
+    window.set_namespace(Some(namespace));
     window.set_layer(Layer::Overlay);
     for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
         window.set_anchor(edge, true);
@@ -824,6 +854,20 @@ fn window_over_all(application: &adw::Application) -> gtk::Window {
     window.set_exclusive_zone(-1);
     window.set_keyboard_mode(KeyboardMode::Exclusive);
     window
+}
+
+fn comes_and_goes(
+    root: &gtk::Overlay,
+    content: &gtk::Box,
+    zoomed: Slide,
+    folder_layer: gtk::Box,
+) -> Unfold {
+    let unfold = Unfold::moving(root, content, move |shown| {
+        zoomed.set_pose(ZOOMED.by(1.0 - shown));
+        folder_layer.set_opacity(shown);
+    });
+    unfold.set(false);
+    unfold
 }
 
 fn goes_behind(dimmed: Slide) -> Sprung {
@@ -862,7 +906,7 @@ fn folder_parts() -> (gtk::Box, Slide, gtk::Box, gtk::EditableLabel, gtk::FlowBo
     let slide = Slide::new(&card);
     slide.set_hexpand(true);
     slide.set_opacity(0.0);
-    let layer = gtk::Box::builder().visible(false).build();
+    let layer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     layer.append(&slide);
     (layer, slide, card, title, tiles)
 }

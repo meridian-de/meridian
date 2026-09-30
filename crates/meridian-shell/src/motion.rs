@@ -13,8 +13,6 @@ use adw::prelude::*;
 use meridian_motion::Animated;
 pub use meridian_motion::Spring;
 
-use crate::slide::{Pose, Slide};
-
 /// A schema's settings, or none when it is not installed.
 pub fn settings_if_installed(id: &str) -> Option<gio::Settings> {
     gio::SettingsSchemaSource::default()?.lookup(id, true)?;
@@ -313,19 +311,6 @@ pub struct Unfold {
 impl Unfold {
     pub fn new(plate: &impl IsA<gtk::Widget>, content: &impl IsA<gtk::Widget>) -> Self {
         Self::moving(plate, content, |_| ())
-    }
-
-    /// The card, in `slide`, coming to its place from how `aside` has it.
-    pub fn rising(
-        slide: &Slide,
-        aside: Pose,
-        plate: &impl IsA<gtk::Widget>,
-        content: &impl IsA<gtk::Widget>,
-    ) -> Self {
-        let slide = slide.clone();
-        Self::moving(plate, content, move |shown| {
-            slide.set_pose(aside.by(1.0 - shown));
-        })
     }
 
     /// With `moved` told how far in the card is as it comes and goes.
