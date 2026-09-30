@@ -13,7 +13,11 @@ use adw::prelude::*;
 use gtk::{gdk, graphene};
 
 use super::{Dock, dot::Dot, preview::Preview, stack::Folder};
-use crate::{motion, wayland::Window};
+use crate::{
+    motion::{self, Fade, Spring, Sprung},
+    slide::{Pose, Slide},
+    wayland::Window,
+};
 use meridian_glass::{Corners, Tier};
 
 const NAME_RADIUS: i32 = 12;
@@ -22,7 +26,6 @@ const NAME_RADIUS: i32 = 12;
 /// unpin it, and how wide that is at least.
 const REMOVE_ROOM: i32 = 40;
 const REMOVE_WIDTH: i32 = 120;
-const REMOVE_FADE_MSEC: u32 = 150;
 const REMOVE_DELAY_MSEC: u64 = 100;
 
 /// The app's icon over the corner of a minimized window's picture, or of a
@@ -291,75 +294,9 @@ impl Dock {
         });
         let (dock, weak_item) = (Rc::downgrade(self), Rc::downgrade(item));
         drag.connect_drag_begin(move |_, drag| {
-            let (Some(dock), Some(item)) = (dock.upgrade(), weak_item.upgrade()) else {
-                return;
-            };
-            dock.dropped_here.set(false);
-            dock.carry(item.button.upcast_ref());
-            item.name.popdown();
-            // The icon as it is at rest, whatever it had grown to under the
-            // pointer.
-            let size = (f64::from(item.image.pixel_size()) * dock.rest_scale()).round() as i32;
-            let icon = match item.image.storage_type() {
-                gtk::ImageType::Gicon => {
-                    item.image.gicon().map(|icon| gtk::Image::from_gicon(&icon))
-                }
-                gtk::ImageType::Paintable => item
-                    .image
-                    .paintable()
-                    .map(|icon| gtk::Image::from_paintable(Some(&icon))),
-                _ => item
-                    .image
-                    .icon_name()
-                    .map(|name| gtk::Image::from_icon_name(&name)),
+            if let (Some(dock), Some(item)) = (dock.upgrade(), weak_item.upgrade()) {
+                dock.take_up(&item, drag, pressed.get());
             }
-            .unwrap_or_else(|| gtk::Image::from_icon_name("application-x-executable"));
-            icon.set_pixel_size(size);
-            icon.set_halign(gtk::Align::Center);
-            icon.set_valign(gtk::Align::End);
-            // Room above the icon for what a drop off the dock would do.
-            let width = size.max(REMOVE_WIDTH);
-            let carried = gtk::Overlay::builder()
-                .child(&icon)
-                .width_request(width)
-                .height_request(size + REMOVE_ROOM)
-                .build();
-            if item.pinned.get() {
-                let hint = gtk::Revealer::builder()
-                    .transition_type(gtk::RevealerTransitionType::Crossfade)
-                    .transition_duration(motion::at_speed(REMOVE_FADE_MSEC))
-                    .halign(gtk::Align::Center)
-                    .valign(gtk::Align::Start)
-                    .child(
-                        &gtk::Label::builder()
-                            .label("Remove")
-                            .css_classes(["dock-name-pill"])
-                            .build(),
-                    )
-                    .build();
-                carried.add_overlay(&hint);
-                hint_removal(drag, &hint);
-            }
-            gtk::DragIcon::for_drag(drag).set_child(Some(&carried));
-            // Held where the pointer took it, for it to leave its place
-            // without a jump.
-            let (dx, dy) = item
-                .image
-                .compute_bounds(&item.button)
-                .map_or((0.0, 0.0), |bounds| {
-                    let (x, y) = pressed.get();
-                    let scale = f64::from(size) / f64::from(item.image.pixel_size().max(1));
-                    let half = f64::from(size) / 2.0;
-                    (
-                        ((x - f64::from(bounds.center().x())) * scale).clamp(-half, half),
-                        ((y - f64::from(bounds.center().y())) * scale).clamp(-half, half),
-                    )
-                });
-            dock.grab.set((dx, dy));
-            drag.set_hotspot(
-                width / 2 + dx.round() as i32,
-                REMOVE_ROOM + size / 2 + dy.round() as i32,
-            );
         });
         let refused = cancel_when_let_go(&drag, item.button.upcast_ref());
         // Dragged off the dock, a pinned app is unpinned.
@@ -380,12 +317,95 @@ impl Dock {
         item.button.add_controller(drag);
     }
 
+    fn take_up(self: &Rc<Self>, item: &Item, drag: &gdk::Drag, pressed: (f64, f64)) {
+        self.dropped_here.set(false);
+        // As wide as it shows, grown under the pointer or not.
+        let shows = item
+            .image
+            .compute_bounds(&self.row)
+            .map(|bounds| f64::from(bounds.width()));
+        self.carry(item.button.upcast_ref());
+        item.name.popdown();
+        let size = (f64::from(item.image.pixel_size()) * self.rest_scale()).round() as i32;
+        let icon = same_icon(&item.image);
+        icon.set_pixel_size(size);
+        // The icon as it is at rest, drawn as large as it had grown at
+        // first: around it, the room it reaches into until it is back to
+        // that, and above it the room for what a drop off the dock would do.
+        let grown = shows.map_or(1.0, |shows| (shows / f64::from(size)).max(1.0));
+        let room = (f64::from(size) * (grown - 1.0)).ceil() as i32;
+        let above = REMOVE_ROOM.max(room);
+        let width = (size + 2 * room).max(REMOVE_WIDTH);
+        let shrinking = Slide::new(&icon);
+        shrinking.set_halign(gtk::Align::Center);
+        shrinking.set_valign(gtk::Align::Start);
+        shrinking.set_margin_top(above);
+        let carried = gtk::Overlay::builder()
+            .child(&shrinking)
+            .width_request(width)
+            .height_request(above + size + room)
+            .build();
+        let hint = item.pinned.get().then(|| {
+            let pill = gtk::Box::builder()
+                .css_classes(["dock-name-pill"])
+                .halign(gtk::Align::Center)
+                .valign(gtk::Align::Start)
+                .margin_top(above - REMOVE_ROOM)
+                .opacity(0.0)
+                .build();
+            pill.append(&gtk::Label::new(Some("Remove")));
+            carried.add_overlay(&pill);
+            pill
+        });
+        // Held where the pointer took it, for it to leave its place without
+        // a jump.
+        let (dx, dy) = item
+            .image
+            .compute_bounds(&item.button)
+            .map_or((0.0, 0.0), |bounds| {
+                let scale = f64::from(size) / f64::from(item.image.pixel_size().max(1));
+                let half = f64::from(size) / 2.0;
+                (
+                    ((pressed.0 - f64::from(bounds.center().x())) * scale).clamp(-half, half),
+                    ((pressed.1 - f64::from(bounds.center().y())) * scale).clamp(-half, half),
+                )
+            });
+        self.grab.set((dx, dy));
+        // It shrinks about that point as the icons left on the dock do, once
+        // it shows.
+        let across = f64::from(size);
+        let held = (across / 2.0 + dx, across / 2.0 + dy);
+        let drawn = move |scale: f64| Pose::scaled_about(scale, held, (across, across));
+        shrinking.set_pose(drawn(grown));
+        let weak = shrinking.downgrade();
+        let scale = Sprung::new(&shrinking, grown, move |scale| {
+            if let Some(shrinking) = weak.upgrade() {
+                shrinking.set_pose(drawn(scale));
+            }
+        });
+        shrinking.connect_map(move |_| scale.to(1.0, Spring::QUICK, || ()));
+        gtk::DragIcon::for_drag(drag).set_child(Some(&carried));
+        if let Some(hint) = hint {
+            self.shell
+                .glass
+                .make(&hint, Corners::Radius(NAME_RADIUS), Tier::Bar);
+            hint_removal(drag, &Fade::new(&hint));
+        }
+        drag.set_hotspot(
+            width / 2 + dx.round() as i32,
+            above + size / 2 + dy.round() as i32,
+        );
+    }
+
     fn name_on_hover(self: &Rc<Self>, item: &Rc<Item>) {
         let hover = gtk::EventControllerMotion::new();
         let (dock, weak_item) = (Rc::downgrade(self), Rc::downgrade(item));
         hover.connect_enter(move |_, _, _| {
+            // Not while an icon is dragged: the pointer comes over the one
+            // taken up again as its place closes up.
             if let (Some(dock), Some(item)) = (dock.upgrade(), weak_item.upgrade())
                 && !dock.menu_open.get()
+                && !dock.dragging()
             {
                 item.name.popup();
             }
@@ -398,6 +418,19 @@ impl Dock {
         });
         item.button.add_controller(hover);
     }
+}
+
+fn same_icon(image: &gtk::Image) -> gtk::Image {
+    match image.storage_type() {
+        gtk::ImageType::Gicon => image.gicon().map(|icon| gtk::Image::from_gicon(&icon)),
+        gtk::ImageType::Paintable => image
+            .paintable()
+            .map(|icon| gtk::Image::from_paintable(Some(&icon))),
+        _ => image
+            .icon_name()
+            .map(|name| gtk::Image::from_icon_name(&name)),
+    }
+    .unwrap_or_else(|| gtk::Image::from_icon_name("application-x-executable"))
 }
 
 /// What a drag of the app named by `key` offers. A pinned one let go off
@@ -437,22 +470,18 @@ fn cancel_when_let_go(drag: &gtk::DragSource, widget: &gtk::Widget) -> Rc<Cell<b
 /// Shows `hint` while nothing where the drag is would take it, so that a
 /// drop there unpins the app; not at first, before even the dock has had
 /// the time to take it.
-fn hint_removal(drag: &gdk::Drag, hint: &gtk::Revealer) {
-    let show = |drag: &gdk::Drag, hint: &gtk::Revealer| {
-        hint.set_reveal_child(drag.selected_action().is_empty());
+fn hint_removal(drag: &gdk::Drag, hint: &Fade) {
+    let show = |drag: &gdk::Drag, hint: &Fade| {
+        hint.to(drag.selected_action().is_empty(), Spring::QUICK, || ());
     };
-    drag.connect_selected_action_notify(glib::clone!(
-        #[weak]
-        hint,
-        move |drag| show(drag, &hint)
-    ));
+    let shown = hint.clone();
+    drag.connect_selected_action_notify(move |drag| show(drag, &shown));
+    let hint = hint.clone();
     glib::timeout_add_local_once(
         Duration::from_millis(REMOVE_DELAY_MSEC),
         glib::clone!(
             #[weak]
             drag,
-            #[weak]
-            hint,
             move || show(&drag, &hint)
         ),
     );

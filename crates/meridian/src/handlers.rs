@@ -6,7 +6,7 @@ use smithay::{
     backend::{input::InputTime, renderer::utils::on_commit_buffer_handler},
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy,
-        find_popup_root_surface, get_popup_toplevel_coords,
+        find_popup_root_surface, get_popup_toplevel_coords, utils::bbox_from_surface_tree,
     },
     input::{
         Seat, SeatHandler, SeatState,
@@ -70,6 +70,7 @@ use smithay::{
 use crate::{
     animation::{Kind, Pose},
     control::WindowChange,
+    glass::glass_of,
     layers::layer_location,
     root_drop::RootDrop,
     shell::output_area,
@@ -606,13 +607,17 @@ impl State {
                     ..from
                 },
             ),
-            None => (Kind::Close, from.shrunk()),
+            None => (Kind::Close, Pose { alpha: 0.0, ..from }),
         };
+        let glass = glass_of(&icon.surface).map(|glass| {
+            let drawn = bbox_from_surface_tree(&icon.surface, origin);
+            (glass, origin - drawn.loc)
+        });
         if let Some(motion) = self.shell.motion(kind, from, Some(to)) {
             self.shell.leaving.push(Leaving {
                 snapshot,
                 motion,
-                glass: None,
+                glass,
                 over: None,
             });
         }

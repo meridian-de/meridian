@@ -1205,6 +1205,172 @@ fn icons_grown_shrink_as_a_drag_starts() {
 }
 
 #[test]
+fn the_name_of_an_icon_taken_up_stays_away() {
+    let dock = animated();
+    let compositor = dock.session.compositor();
+    dock.gsettings(
+        "org.meridian.dock",
+        "favorite-apps",
+        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_beta, beta) = dock.open(BETA);
+    compositor.move_window(alpha.id, 0, 0);
+    compositor.move_window(beta.id, 0, 0);
+    dock.resting_icon(beta.id);
+    let icon = dock.resting_icon(alpha.id);
+    let (x, y) = centre(icon);
+    compositor.move_pointer(x, y);
+    // Over the first icon its name reaches out past the plate's end.
+    let backdrop = color_of(dock.screenshot().pixel(2, icon.y));
+    let beside = |image: &Image, rows: std::ops::Range<i32>| {
+        rows.flat_map(|y| (icon.x - 70..icon.x - 16).map(move |x| (x, y)))
+            .filter(|&(x, y)| !close_to(image.pixel(x, y), backdrop, 40))
+            .count()
+    };
+    wait_until("the name over the icon", || {
+        beside(&dock.screenshot(), icon.y - 50..icon.y - 20) > 100
+    });
+    compositor.hold_dragged((x, y), (x, y));
+    let mut most = 0;
+    for step in 1..=24 {
+        compositor.move_pointer(x + step.min(14), y - 3 * step.min(14));
+        // Lower than the name was, where it came back as the place closed.
+        most = most.max(beside(&dock.screenshot(), icon.y - 10..icon.y + 30));
+    }
+    compositor.release();
+    assert!(most < 50, "the name is back: {most} pixels of it");
+}
+
+#[test]
+fn an_icon_taken_up_grown_shrinks_as_it_goes() {
+    let dock = animated();
+    let compositor = dock.session.compositor();
+    let (_alpha, alpha) = dock.open(ALPHA);
+    compositor.move_window(alpha.id, 0, 0);
+    let rest = dock.resting_icon(alpha.id);
+    dock.gsettings("org.meridian.dock", "magnification-scale", "2.0");
+    dock.gsettings("org.meridian.dock", "magnification", "true");
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    // The keyfile backend passes changes on at most so often.
+    pause(1000);
+    let (x, y) = centre(rest);
+    compositor.move_pointer(x, y);
+    wait_until("the icon to grow under the pointer", || {
+        dock.icon_of(alpha.id).width > rest.width * 3 / 2
+    });
+    pause(1000);
+
+    // Well off the dock, where only what is dragged shows.
+    let held = (x + 200, y - 300);
+    compositor.hold_dragged((x, y), (x, y));
+    compositor.move_pointer(x + 20, y - 30);
+    compositor.move_pointer(held.0, held.1);
+    // How far across its blue reaches, whichever part the pointer holds.
+    let across = |image: &Image| {
+        let blue = |x: i32, y: i32| {
+            let [red, _, blue] = image.pixel(x, y);
+            blue > red.saturating_add(60)
+        };
+        let drawn: Vec<i32> = (held.0 - 120..held.0 + 120)
+            .filter(|&x| (held.1 - 120..held.1 + 120).any(|y| blue(x, y)))
+            .collect();
+        drawn.last().map_or(0, |last| last - drawn[0] + 1)
+    };
+    let mut widths = Vec::new();
+    wait_until("the icon back to its size at rest", || {
+        widths.push(across(&dock.screenshot()));
+        widths.last().is_some_and(|&width| width <= rest.width + 2)
+    });
+    compositor.release();
+    assert!(
+        widths
+            .iter()
+            .any(|&width| width > rest.width + 8 && width < rest.width * 2),
+        "{widths:?} across, {} at rest",
+        rest.width
+    );
+}
+
+#[test]
+fn what_a_drop_off_the_dock_would_do_is_said_on_glass() {
+    let dock = glass();
+    let compositor = dock.session.compositor();
+    let (red_window, red) = dock.open(ALPHA);
+    compositor.resize_window(red.id, 400, 400);
+    red_window.paint(0xe0_20_20);
+    compositor.move_window(red.id, 100, 100);
+    dock.settle();
+    let icon = dock.resting_icon(red.id);
+    // Held by its middle on the window's right edge.
+    let held = (500, 300);
+    compositor.hold_dragged(centre(icon), held);
+    // Through the pill over its word, either side of the edge.
+    let row = held.1 - icon.height / 2 - 35;
+    wait_until("the pill over the icon", || {
+        let [_, green, _] = dock.screenshot().pixel(held.0 - 20, row);
+        green > 0x40
+    });
+    dock.settle();
+    let image = dock.screenshot();
+    compositor.release();
+    let [red_left, green_left, _] = image.pixel(held.0 - 20, row);
+    let [red_right, green_right, _] = image.pixel(held.0 + 6, row);
+    assert!(
+        red_left > green_left.saturating_add(40),
+        "the red does not show through the pill"
+    );
+    assert!(
+        red_right > green_right.saturating_add(10),
+        "the red is not blurred past where it ends"
+    );
+}
+
+#[test]
+fn what_is_said_over_an_icon_thrown_away_keeps_its_glass_as_it_fades() {
+    let dock = Dock::start_with(
+        Dock::builder()
+            .setting("org/meridian/appearance", "glass", "true")
+            .setting("org/gnome/desktop/interface", "enable-animations", "true"),
+    );
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    let compositor = dock.session.compositor();
+    let (red_window, red) = dock.open(ALPHA);
+    compositor.resize_window(red.id, 400, 400);
+    red_window.paint(0xe0_20_20);
+    compositor.move_window(red.id, 100, 100);
+    dock.settle();
+    let icon = dock.resting_icon(red.id);
+    let held = (500, 300);
+    let (x, y) = centre(icon);
+    compositor.hold_dragged((x, y), (x, y));
+    compositor.move_pointer(x + 20, y - 30);
+    compositor.move_pointer(held.0, held.1);
+    let row = held.1 - icon.height / 2 - 35;
+    // How much of the pill shows over the window, and how far the red
+    // spills past the window's edge under it.
+    let tint = |image: &Image| i32::from(image.pixel(held.0 - 20, row)[1]) - 0x20;
+    let spill = |image: &Image| {
+        let [red, green, _] = image.pixel(held.0 + 6, row);
+        i32::from(red) - i32::from(green)
+    };
+    wait_until("the pill over the icon", || tint(&dock.screenshot()) > 60);
+    pause(1000);
+
+    compositor.release();
+    let mut fading = 0;
+    for _ in 0..20 {
+        let image = dock.screenshot();
+        if tint(&image) <= 20 {
+            break;
+        }
+        fading += 1;
+        assert!(spill(&image) > 8, "the glass went before the pill");
+    }
+    assert!(fading >= 2, "the pill was gone at once");
+}
+
+#[test]
 fn an_icon_let_go_before_its_drag_starts_stays_in_its_place() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
