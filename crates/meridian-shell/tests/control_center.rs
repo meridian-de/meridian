@@ -984,6 +984,46 @@ fn a_page_comes_in_once_the_card_is_gone() {
 }
 
 #[test]
+fn the_card_takes_a_page_s_height_as_the_one_shown_goes() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    center.open_menu();
+    // Down the card's right side, above the dock.
+    let bottom = |image: &Image| {
+        (MENU.1..560)
+            .rev()
+            .find(|&y| close_to(image.pixel(900, y), MENU_COLOR, 8))
+    };
+    let before = bottom(&center.screenshot()).expect("the card");
+    center.click(NETWORK_PAGE);
+    let mut seen = Vec::new();
+    let mut moved_while_shown = false;
+    wait_until("the page's switch", || {
+        let image = center.screenshot();
+        let now = bottom(&image);
+        seen.extend(now);
+        let tile_shows = !close_to(
+            image.pixel(NETWORK_TOGGLE.0, NETWORK_TOGGLE.1),
+            MENU_COLOR,
+            12,
+        );
+        moved_while_shown |= tile_shows && now.is_some_and(|now| now != before);
+        close_to(image.pixel(SWITCH_ON.0, SWITCH_ON.1), ACCENT, 8)
+    });
+    center.session.compositor().settle();
+    let after = bottom(&center.screenshot()).expect("the card");
+    assert_ne!(before, after, "the page is as tall as the card");
+    assert!(moved_while_shown, "the card waited: {seen:?}");
+    assert!(
+        seen.windows(2)
+            .all(|pair| (pair[1] - pair[0]) * (after - before) >= 0),
+        "the card went back on its way: {seen:?}"
+    );
+}
+
+#[test]
 fn a_page_grows_out_of_its_tile() {
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),

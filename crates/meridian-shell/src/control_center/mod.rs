@@ -43,6 +43,7 @@ use crate::{
     motion::{self, Spring},
     slide::{Pose, Slide},
     symbol,
+    uncovering::Uncovering,
 };
 use meridian_glass::{Corners, Tier};
 
@@ -61,7 +62,6 @@ const KEY_ACTIONS: &[&str] = &[
 const BRIGHTNESS_OSD: &str = "brightness-osd";
 const KEY_HOLD_USEC: i64 = 1_000_000;
 const MENU_FADE: Spring = Spring::SWIFT;
-const PAGE_RESIZE_MSEC: u32 = 160;
 const PAGE_FOLDED: f64 = 0.9;
 
 const PROFILES: &[(&str, &str, &str)] = &[
@@ -136,6 +136,7 @@ pub struct ControlCenter {
     popover: gtk::Popover,
     frame: gtk::Box,
     card: gtk::Box,
+    uncovering: Uncovering,
     pages: gtk::Stack,
     page_from: Cell<(f64, f64)>,
     indicators: gtk::Box,
@@ -193,7 +194,7 @@ impl ControlCenter {
         motion::add_timed_style(STYLE);
         let (display, brightness_row) = slider_card("Display");
         let (sound, sound_row) = slider_card("Sound");
-        let (card, pages, unfold) = card_parts();
+        let (card, uncovering, pages, unfold) = card_parts();
         let center = Rc::new(Self {
             shell: Rc::clone(shell),
             application: application.clone(),
@@ -208,6 +209,7 @@ impl ControlCenter {
                 .build(),
             frame: gtk::Box::new(gtk::Orientation::Vertical, 0),
             card,
+            uncovering,
             pages,
             page_from: Cell::default(),
             indicators: gtk::Box::new(gtk::Orientation::Horizontal, 8),
@@ -385,7 +387,7 @@ impl ControlCenter {
         self.indicators
             .append(&gtk::Image::from_icon_name("system-shutdown-symbolic"));
         self.button.set_child(Some(&self.indicators));
-        self.card.append(&self.pages);
+        self.card.append(&self.uncovering);
         self.frame.append(&self.card);
         // The menu reaches down to the bottom of the display, so a page in
         // it changes its height inside it rather than growing it a frame at
@@ -746,39 +748,32 @@ impl ControlCenter {
             if let Some(shown) = self.pages.visible_child().and_downcast::<Slide>() {
                 shown.set_shown(true);
             }
-            self.pages
-                .set_transition_type(gtk::StackTransitionType::None);
             self.pages.set_visible_child(page);
+            self.uncovering.follow();
             page.set_shown(true);
             return;
         };
-        // Both hidden while the card changes size, so neither shows through
-        // the other.
-        self.pages
-            .set_transition_type(gtk::StackTransitionType::Crossfade);
-        self.pages
-            .set_transition_duration(motion::at_speed(PAGE_RESIZE_MSEC));
+        self.uncovering.hold_at(
+            page.measure(gtk::Orientation::Vertical, self.pages.width())
+                .1,
+        );
         let from = self.page_from.get();
         let going = if turn == Turn::Back {
             folded(&shown, from)
         } else {
             Pose::default()
         };
-        let (pages, page) = (self.pages.clone(), page.clone());
+        let (pages, page, uncovering) = (self.pages.clone(), page.clone(), self.uncovering.clone());
         shown.show(false, going, Spring::QUICK, move || {
             page.set_shown(false);
             pages.set_visible_child(&page);
-            once_switched(&pages, move |pages| {
-                if pages.visible_child().as_ref() != Some(page.upcast_ref()) {
-                    return;
-                }
-                let coming = if turn == Turn::Out {
-                    folded(&page, from)
-                } else {
-                    Pose::default()
-                };
-                page.show(true, coming, Spring::QUICK, || ());
-            });
+            uncovering.follow();
+            let coming = if turn == Turn::Out {
+                folded(&page, from)
+            } else {
+                Pose::default()
+            };
+            page.show(true, coming, Spring::QUICK, || ());
         });
     }
 
@@ -1315,27 +1310,6 @@ impl ControlCenter {
     }
 }
 
-fn once_switched(pages: &gtk::Stack, then: impl FnOnce(&gtk::Stack) + 'static) {
-    if !pages.is_transition_running() {
-        then(pages);
-        return;
-    }
-    let handler = Rc::new(RefCell::new(None));
-    let (own, then) = (Rc::clone(&handler), RefCell::new(Some(then)));
-    let id = pages.connect_transition_running_notify(move |pages| {
-        if pages.is_transition_running() {
-            return;
-        }
-        if let Some(id) = own.take() {
-            pages.disconnect(id);
-        }
-        if let Some(then) = then.take() {
-            then(pages);
-        }
-    });
-    handler.replace(Some(id));
-}
-
 fn display_title(connector: &str) -> String {
     let monitors = gtk::gdk::Display::default().map(|display| display.monitors());
     monitors
@@ -1367,12 +1341,18 @@ enum Turn {
     Back,
 }
 
+/// A page as small as it is where it comes out of what opened it, `from`
+/// there on the pages. Measured, as one just shown is laid out only with
+/// the next frame.
 fn folded(page: &Slide, from: (f64, f64)) -> Pose {
-    let size = (f64::from(page.width()), f64::from(page.height()));
-    Pose::scaled_about(PAGE_FOLDED, from, size)
+    let width = page
+        .parent()
+        .map_or_else(|| page.width(), |pages| pages.width());
+    let height = page.measure(gtk::Orientation::Vertical, width).1;
+    Pose::scaled_about(PAGE_FOLDED, from, (f64::from(width), f64::from(height)))
 }
 
-fn card_parts() -> (gtk::Box, gtk::Stack, motion::Unfold) {
+fn card_parts() -> (gtk::Box, Uncovering, gtk::Stack, motion::Unfold) {
     let card = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["control-center"])
@@ -1383,10 +1363,10 @@ fn card_parts() -> (gtk::Box, gtk::Stack, motion::Unfold) {
     let pages = gtk::Stack::builder()
         .hhomogeneous(true)
         .vhomogeneous(false)
-        .interpolate_size(true)
         .build();
+    let uncovering = Uncovering::new(&pages);
     let unfold = motion::Unfold::new(&card, &pages);
-    (card, pages, unfold)
+    (card, uncovering, pages, unfold)
 }
 
 #[cfg(test)]

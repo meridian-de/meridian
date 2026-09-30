@@ -25,6 +25,7 @@ mod search_card;
 mod session;
 mod slide;
 mod symbol;
+mod uncovering;
 mod wayland;
 mod window_menu;
 
