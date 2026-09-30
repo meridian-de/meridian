@@ -615,14 +615,14 @@ fn a_workspace_clicked_is_shown_and_the_overview_stays() {
 fn a_workspace_clicked_slides_in_with_its_windows_spread() {
     let overview = Overview::configured(|config| {
         config.desktop.animations.enabled = true;
-        config.desktop.animations.speed = 0.1;
+        config.desktop.animations.speed = 0.25;
     });
     overview.open();
-    std::thread::sleep(std::time::Duration::from_millis(2700));
+    overview.session.settle();
     let red = overview.place(overview.window("red").id);
     let (x, y) = in_strip(1, (480, 320));
     overview.session.click(x, y);
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    std::thread::sleep(std::time::Duration::from_millis(250));
     let shot = overview.session.screenshot();
     let row = red.y + red.height / 2;
     let reds: Vec<i32> = (0..960)
@@ -636,7 +636,6 @@ fn a_workspace_clicked_slides_in_with_its_windows_spread() {
         red.x
     );
     assert!(reds.len() <= usize::try_from(red.width).unwrap() + 2);
-    std::thread::sleep(std::time::Duration::from_millis(2500));
     overview.session.settle();
     let shot = overview.session.screenshot();
     assert!((0..960).all(|x| !close_to(shot.pixel(x, row), rgb(WINDOWS[0].1))));

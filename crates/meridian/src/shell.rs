@@ -21,7 +21,7 @@ use smithay::{
 };
 
 use crate::{
-    animation::{Fade, Kind, Pose},
+    animation::{Animated, Kind, Pose, Spring},
     control::WindowChange,
     layers::{self, usable_area},
     render::SurfaceHit,
@@ -460,7 +460,11 @@ impl State {
         let animations = self.shell.desktop.animations;
         if let Some(window) = self.shell.window_mut(id) {
             if window.activated != activated && window.drawn() && animations.enabled {
-                window.refocus = Some(Fade::new(Instant::now(), animations.speed));
+                window.refocus = Some(Animated::at(0.0).toward(
+                    1.0,
+                    Spring::QUICK.at_speed(animations.speed),
+                    Instant::now(),
+                ));
             }
             window.activated = activated;
             window.toplevel().with_pending_state(|state| {

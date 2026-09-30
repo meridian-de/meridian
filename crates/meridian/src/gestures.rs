@@ -266,7 +266,7 @@ impl State {
                     .overview
                     .as_ref()
                     .map_or(0.0, |overview| overview.progress(now));
-                self.overview_let_go(at + speed * COAST.as_secs_f64() > 0.5);
+                self.overview_let_go(at + speed * COAST.as_secs_f64() > 0.5, speed);
             }
             _ => {}
         }

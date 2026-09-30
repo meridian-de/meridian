@@ -10,7 +10,7 @@ use std::time::Instant;
 use smithay::{backend::input::InputTime, output::Output};
 
 use crate::{
-    animation::{Ramp, Slide},
+    animation::{Animated, Slide, Spring},
     outputs::carried,
     settings::{WorkspaceCount, WorkspaceTarget},
     shell::output_area,
@@ -38,7 +38,7 @@ pub struct Row {
 #[derive(Debug, Clone, Copy)]
 struct Drag {
     position: f64,
-    settle: Option<Ramp>,
+    settle: Option<Animated>,
     reduced: bool,
 }
 
@@ -124,7 +124,11 @@ impl Row {
         let from = drag.settle.map_or(drag.position, |ramp| ramp.value(now));
         self.activate(index, None);
         self.drag = Some(Drag {
-            settle: Some(Ramp::at(from).toward(index as f64, now, speed)),
+            settle: Some(Animated::at(from).toward(
+                index as f64,
+                Spring::SMOOTH.at_speed(speed),
+                now,
+            )),
             ..drag
         });
     }

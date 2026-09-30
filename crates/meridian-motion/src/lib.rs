@@ -36,7 +36,17 @@ impl Spring {
         Self { response, bounce }
     }
 
-    /// As it is at `speed` times the usual pace.
+    /// Without its bounce when `reduced`, as less motion asks.
+    #[must_use]
+    pub fn calmed(self, reduced: bool) -> Self {
+        Self {
+            bounce: if reduced { 0.0 } else { self.bounce },
+            ..self
+        }
+    }
+
+    /// As it is at `speed` times the usual pace; there at once at an
+    /// infinite one.
     #[must_use]
     pub fn at_speed(self, speed: f64) -> Self {
         Self {
@@ -109,6 +119,12 @@ pub struct Animated {
     velocity: f64,
     start: Instant,
     length: Duration,
+}
+
+impl Default for Animated {
+    fn default() -> Self {
+        Self::at(0.0)
+    }
 }
 
 impl Animated {

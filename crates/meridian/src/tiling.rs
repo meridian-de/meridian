@@ -3,7 +3,7 @@
 //! all of it at the top, with the room set kept around tiles. Snap layouts
 //! lay them in thirds too.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use smithay::{
     backend::renderer::element::Id,
@@ -13,7 +13,7 @@ use smithay::{
 };
 
 use crate::{
-    animation::{ease_out, mix},
+    animation::{Animated, Spring, mix},
     grabs::Edges,
     layers::usable_area,
     settings::TileGaps,
@@ -281,8 +281,8 @@ pub struct Snapping {
     pub id: Id,
     from: Rectangle<f64, Logical>,
     from_opacity: f64,
-    start: Instant,
-    length: Duration,
+    along: Animated,
+    spring: Spring,
 }
 
 impl Snapping {
@@ -297,6 +297,7 @@ impl Snapping {
         now: Instant,
         speed: f64,
     ) -> Self {
+        let spring = Spring::QUICK.at_speed(speed);
         Self {
             window,
             output,
@@ -305,8 +306,8 @@ impl Snapping {
             id: Id::new(),
             from: frame.to_f64(),
             from_opacity: 0.0,
-            start: now,
-            length: Duration::from_millis(200).div_f64(speed.max(0.01)),
+            along: Animated::at(0.0).toward(1.0, spring, now),
+            spring,
         }
     }
 
@@ -316,16 +317,7 @@ impl Snapping {
         self.from_opacity = self.opacity(now);
         self.output = output;
         self.snap = snap;
-        self.start = now;
-    }
-
-    fn along(&self, now: Instant) -> f64 {
-        if self.length.is_zero() {
-            return 1.0;
-        }
-        ease_out(
-            (now.duration_since(self.start).as_secs_f64() / self.length.as_secs_f64()).min(1.0),
-        )
+        self.along = Animated::at(0.0).toward(1.0, self.spring, now);
     }
 
     /// Where the preview shows at `now`.
@@ -335,7 +327,7 @@ impl Snapping {
             area.loc + Point::from((PREVIEW_INSET, PREVIEW_INSET)),
             area.size - Size::from((2.0 * PREVIEW_INSET, 2.0 * PREVIEW_INSET)),
         );
-        let along = self.along(now);
+        let along = self.along.value(now);
         Rectangle::new(
             (
                 mix(self.from.loc.x, to.loc.x, along),
@@ -351,11 +343,11 @@ impl Snapping {
     }
 
     pub fn opacity(&self, now: Instant) -> f64 {
-        mix(self.from_opacity, 1.0, self.along(now))
+        mix(self.from_opacity, 1.0, self.along.value(now))
     }
 
     pub fn settled(&self, now: Instant) -> bool {
-        now.duration_since(self.start) >= self.length
+        self.along.done(now)
     }
 }
 

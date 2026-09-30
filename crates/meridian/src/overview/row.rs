@@ -10,7 +10,11 @@ use smithay::{
 };
 
 use super::layout::{CARD_GAP, CARD_RADIUS};
-use crate::{animation::Ramp, shell::output_area, workspaces::WorkspaceId};
+use crate::{
+    animation::{Animated, Spring},
+    shell::output_area,
+    workspaces::WorkspaceId,
+};
 
 #[derive(Debug)]
 pub(super) struct View {
@@ -21,9 +25,9 @@ pub(super) struct View {
     /// Where the shown card goes, and where it came from while it moves.
     pub frame: Rectangle<f64, Logical>,
     from: Rectangle<f64, Logical>,
-    glide: Ramp,
+    glide: Animated,
     /// Which workspace is in the middle, as a place in the row.
-    pub offset: Ramp,
+    pub offset: Animated,
     /// Where fingers hold the row instead, while they do.
     pub held: Option<f64>,
 }
@@ -52,8 +56,8 @@ impl View {
             active,
             frame,
             from: frame,
-            glide: Ramp::at(1.0),
-            offset: Ramp::at(index as f64),
+            glide: Animated::at(1.0),
+            offset: Animated::at(index as f64),
             held: None,
         }
     }
@@ -76,9 +80,9 @@ impl View {
             current += is as f64 - was as f64;
         }
         self.offset = if (current - target).abs() < 1e-6 {
-            Ramp::at(target)
+            Animated::at(target)
         } else {
-            Ramp::at(current).toward(target, now, speed)
+            Animated::at(current).toward(target, Spring::SMOOTH.at_speed(speed), now)
         };
         self.held = old.held.map(|_| current);
         let shown = old.card(now);
@@ -87,7 +91,7 @@ impl View {
             self.glide = old.glide;
         } else {
             self.from = shown;
-            self.glide = Ramp::at(0.0).toward(1.0, now, speed);
+            self.glide = Animated::at(0.0).toward(1.0, Spring::SMOOTH.at_speed(speed), now);
         }
     }
 

@@ -21,7 +21,7 @@ use smithay::{
 };
 
 use crate::{
-    animation::{Fade, Motion, Pose},
+    animation::{Animated, Motion, Pose},
     control::Image,
     grabs::Edges,
     render::{lamp::Lamp, shadow::SliceIds, snapshot::Reshaped},
@@ -105,7 +105,7 @@ pub struct Window {
     /// until something else places it.
     pub centred: Option<Centred>,
     /// The shadow going over to the look of the window's new focus.
-    pub refocus: Option<Fade>,
+    pub refocus: Option<Animated>,
     /// How many times its surfaces committed, which tells a capture of it
     /// whether there is anything new.
     pub commits: u64,

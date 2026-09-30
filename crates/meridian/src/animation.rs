@@ -371,91 +371,6 @@ impl Motion {
     }
 }
 
-/// A window's look going over to another, as its shadow does when it gains
-/// or loses the focus.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Fade {
-    start: Instant,
-    length: Duration,
-}
-
-impl Fade {
-    pub fn new(start: Instant, speed: f64) -> Self {
-        Self {
-            start,
-            length: Duration::from_millis(200).div_f64(speed.max(0.01)),
-        }
-    }
-
-    pub fn done(&self, now: Instant) -> bool {
-        now.duration_since(self.start) >= self.length
-    }
-
-    /// How far over to the new look, from 0 to 1.
-    pub fn amount(&self, now: Instant) -> f64 {
-        ease_out(
-            (now.duration_since(self.start).as_secs_f64() / self.length.as_secs_f64()).min(1.0),
-        )
-    }
-}
-
-/// Something shown by degrees, from 0 to 1, going over to another degree.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Ramp {
-    from: f64,
-    to: f64,
-    start: Instant,
-    length: Duration,
-}
-
-impl Ramp {
-    /// Resting at `value`.
-    pub fn at(value: f64) -> Self {
-        Self {
-            from: value,
-            to: value,
-            start: Instant::now(),
-            length: Duration::ZERO,
-        }
-    }
-
-    /// Going over to `to` from wherever it is at `now`, at `speed` times the
-    /// usual pace; at once when `speed` is infinite.
-    pub fn toward(self, to: f64, now: Instant, speed: f64) -> Self {
-        Self {
-            from: self.value(now),
-            to,
-            start: now,
-            length: Duration::from_millis(250).div_f64(speed.max(0.01)),
-        }
-    }
-
-    pub fn value(&self, now: Instant) -> f64 {
-        let elapsed = now.duration_since(self.start).as_secs_f64();
-        let progress = if self.length.is_zero() {
-            1.0
-        } else {
-            (elapsed / self.length.as_secs_f64()).min(1.0)
-        };
-        mix(self.from, self.to, ease_out(progress))
-    }
-
-    pub fn done(&self, now: Instant) -> bool {
-        now.duration_since(self.start) >= self.length
-    }
-}
-
-impl Default for Ramp {
-    fn default() -> Self {
-        Self {
-            from: 0.0,
-            to: 0.0,
-            start: Instant::now(),
-            length: Duration::ZERO,
-        }
-    }
-}
-
 /// One workspace sliding out of the layout while the next slides in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Slide {
@@ -722,22 +637,6 @@ mod tests {
         let end = start + Duration::from_millis(250);
         assert!(slide.done(end));
         assert_eq!(slide.offsets(end, 1000.0), (-1000.0, 0.0));
-    }
-
-    #[test]
-    fn a_ramp_goes_over_from_where_it_is() {
-        let start = Instant::now();
-        let shown = Ramp::default().toward(1.0, start, 1.0);
-        assert!(shown.value(start).abs() < 1e-9);
-        let halfway = start + Duration::from_millis(125);
-        let hiding = shown.toward(0.0, halfway, 1.0);
-        assert!((hiding.value(halfway) - shown.value(halfway)).abs() < 1e-9);
-        assert!(hiding.done(halfway + Duration::from_millis(250)));
-        assert!(
-            Ramp::default()
-                .toward(1.0, start, f64::INFINITY)
-                .done(start)
-        );
     }
 
     #[test]

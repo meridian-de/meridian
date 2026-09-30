@@ -33,7 +33,7 @@ pub(crate) use self::title::draw_title;
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
 use crate::gestures::{Hold, rubber, snap};
 use crate::{
-    animation::{Kind, Motion, Pose, Ramp},
+    animation::{Animated, Kind, Motion, Pose, Spring},
     layers::usable_area,
     shell::output_area,
     state::{Shell, State},
@@ -71,7 +71,7 @@ pub struct Overview {
     selected: Option<WindowId>,
     pressed: Option<Press>,
     /// How far the dim, the highlight, the title and the strip are shown.
-    pub shown: Ramp,
+    pub shown: Animated,
     pub title: Option<Title>,
     pub dim: Id,
     pub highlight: Id,
@@ -202,7 +202,9 @@ impl Overview {
     /// How far the overview is open at `now`, from 0 as the desktop is to 1
     /// with the windows spread.
     pub fn progress(&self, now: Instant) -> f64 {
-        self.held.unwrap_or_else(|| self.shown.value(now))
+        self.held
+            .unwrap_or_else(|| self.shown.value(now))
+            .clamp(0.0, 1.0)
     }
 
     /// The cards of `output`'s row as they are drawn at `now`: the one in the
@@ -469,9 +471,9 @@ impl State {
             selected: None,
             pressed: None,
             shown: if held {
-                Ramp::at(at)
+                Animated::at(at)
             } else {
-                Ramp::at(at).toward(1.0, now, speed)
+                Animated::at(at).toward(1.0, Spring::SMOOTH.at_speed(speed), now)
             },
             title: None,
             dim: Id::new(),
@@ -511,7 +513,7 @@ impl State {
             return;
         };
         if let Some(held) = overview.held.take() {
-            overview.shown = Ramp::at(held);
+            overview.shown = Animated::at(held);
         }
         overview.active = false;
         overview.selected = None;
@@ -522,7 +524,9 @@ impl State {
         overview.riding = None;
         let searching = overview.search.active;
         overview.search.withdraw(now, speed);
-        overview.shown = overview.shown.toward(0.0, now, speed);
+        overview.shown = overview
+            .shown
+            .toward(0.0, Spring::SMOOTH.at_speed(speed), now);
         if let Some(chosen) = chosen {
             self.focus(Some(chosen));
         }
@@ -565,7 +569,7 @@ impl State {
         }
     }
 
-    pub(crate) fn overview_let_go(&mut self, open: bool) {
+    pub(crate) fn overview_let_go(&mut self, open: bool, velocity: f64) {
         let now = Instant::now();
         let speed = self.overview_speed();
         let Some(overview) = self
@@ -580,10 +584,8 @@ impl State {
             .held
             .take()
             .unwrap_or_else(|| overview.shown.value(now));
-        overview.shown = Ramp::at(at);
-        if open {
-            overview.shown = overview.shown.toward(1.0, now, speed);
-        } else {
+        overview.shown = Animated::let_go(at, velocity, 1.0, Spring::SMOOTH.at_speed(speed), now);
+        if !open {
             self.close_overview(None);
         }
     }
@@ -639,6 +641,7 @@ impl State {
     pub(crate) fn overview_row_release(&mut self, cancelled: bool) {
         let now = Instant::now();
         let speed = self.spread_speed();
+        let reduced = self.shell.desktop.animations.reduced;
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
@@ -653,14 +656,21 @@ impl State {
             return;
         };
         let current = view.offset_at(now);
+        let velocity = if cancelled { 0.0 } else { hold.speed(now) };
         let target = snap(
             hold.raw,
-            if cancelled { 0.0 } else { hold.speed(now) },
+            velocity,
             hold.start,
             view.ids.len().saturating_sub(1),
         );
         view.held = None;
-        view.offset = Ramp::at(current).toward(target as f64, now, speed);
+        view.offset = Animated::let_go(
+            current,
+            velocity,
+            target as f64,
+            Spring::LIVELY.calmed(reduced).at_speed(speed),
+            now,
+        );
         if let Some(&workspace) = view.ids.get(target)
             && workspace != view.active
         {

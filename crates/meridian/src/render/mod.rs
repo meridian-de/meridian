@@ -512,7 +512,7 @@ impl Painter<'_> {
         let alpha = framing.pose.alpha * framing.pose.round as f32;
         let faded = window
             .refocus
-            .map_or(1.0, |fade| fade.amount(self.now) as f32);
+            .map_or(1.0, |fade| fade.value(self.now) as f32);
         let looks = [(window.activated, faded), (!window.activated, 1.0 - faded)];
         for (active, share) in looks.into_iter().filter(|&(_, share)| share > 0.0) {
             self.elements.extend(

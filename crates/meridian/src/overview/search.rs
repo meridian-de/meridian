@@ -9,7 +9,7 @@ use smithay::input::keyboard::Keysym;
 
 use super::Overview;
 use crate::{
-    animation::Ramp,
+    animation::{Animated, Spring},
     control::{Response, SearchSignal},
     state::State,
 };
@@ -22,7 +22,7 @@ pub(super) struct Search {
     /// It has text, so the results are shown in place of the windows.
     pub filled: bool,
     /// How far the results have taken the place of the windows, from 0 to 1.
-    pub found: Ramp,
+    pub found: Animated,
 }
 
 impl Overview {
@@ -128,7 +128,9 @@ impl State {
             }
         }
         let shown = if search.filled { 1.0 } else { 0.0 };
-        search.found = search.found.toward(shown, now, speed);
+        search.found = search
+            .found
+            .toward(shown, Spring::SWIFT.at_speed(speed), now);
     }
 
     pub(super) fn end_overview_search(&mut self) {
@@ -148,6 +150,6 @@ impl Search {
     pub(super) fn withdraw(&mut self, now: Instant, speed: f64) {
         self.active = false;
         self.filled = false;
-        self.found = self.found.toward(0.0, now, speed);
+        self.found = self.found.toward(0.0, Spring::SWIFT.at_speed(speed), now);
     }
 }
