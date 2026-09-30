@@ -142,6 +142,10 @@ impl Compositor {
         self.request(Request::Maximize(window, switch(maximized)));
     }
 
+    pub fn fullscreen(&self, window: WindowId, fullscreen: bool) {
+        self.request(Request::Fullscreen(window, switch(fullscreen)));
+    }
+
     /// Asks the window to close, as its close button would.
     pub fn close(&self, window: WindowId) {
         self.request(Request::Close(window));

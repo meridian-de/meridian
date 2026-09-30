@@ -1351,6 +1351,16 @@ impl Shell {
             _ => 1.0,
         }
     }
+
+    /// How far a layer surface of `namespace` over a fullscreen window
+    /// shows at `now`: as far as the overview over the window is shown,
+    /// unless it hides it.
+    pub fn layer_uncovered(&self, namespace: &str, now: Instant) -> f32 {
+        match &self.overview {
+            Some(overview) if !self.overview_hides(namespace) => overview.progress(now) as f32,
+            _ => 0.0,
+        }
+    }
 }
 
 fn workspace_stamp(shell: &Shell, thumbnail: &WorkspaceThumbnail, flying: &[WindowId]) -> u64 {

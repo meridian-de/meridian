@@ -718,6 +718,24 @@ fn a_right_click_on_another_icon_opens_its_menu_and_a_left_click_only_closes() {
 }
 
 #[test]
+fn the_dock_shows_in_the_overview_over_a_fullscreen_window() {
+    let dock = Dock::start();
+    let (_window, window) = dock.open(ALPHA);
+    let compositor = dock.session.compositor();
+    let y = dock.dock_centre().1;
+    let on_plate = || {
+        let image = dock.screenshot();
+        (0..dock.width).any(|x| close_to(image.pixel(x, y), CARD, 8))
+    };
+    wait_until("the plate", on_plate);
+    compositor.fullscreen(window.id, true);
+    wait_until("the dock hidden", || !on_plate());
+    compositor.key("Super_L", KeyAction::Tap);
+    wait_until("the overview", || compositor.overview_shown());
+    wait_until("the dock over the overview", on_plate);
+}
+
+#[test]
 fn a_menu_opens_with_no_item_lit() {
     let dock = Dock::start();
     let (_window, window) = dock.open(ALPHA);

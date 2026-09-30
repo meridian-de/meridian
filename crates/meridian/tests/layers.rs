@@ -408,6 +408,39 @@ fn the_overview_hides_the_top_bar_when_asked() {
 }
 
 #[test]
+fn the_overview_over_a_fullscreen_window_shows_the_bar() {
+    const PANEL: [u8; 3] = [0x30, 0x60, 0xC0];
+    let session = Session::configured(|config| config.desktop.animations.enabled = false);
+    let panel = layer(
+        &session,
+        "panel",
+        32,
+        Layered {
+            anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+            zone: 32,
+            popup: true,
+            ..Layered::default()
+        },
+    );
+    let (_client, window) = window(&session, "game");
+    session.fullscreen(window, Switch::On);
+    session.settle();
+    let on_bar = || close_to(session.screenshot().pixel(480, 16), PANEL);
+    assert!(!on_bar(), "the bar over the fullscreen window");
+    session.request(Request::Overview(Some(Switch::On)));
+    session.settle();
+    assert!(on_bar(), "the bar hidden in the overview");
+    session.click(18, 16);
+    panel
+        .heard()
+        .wait_for("the bar's popup", |heard| *heard == Heard::PopupShown);
+    session.click(480, 400);
+    session.request(Request::Overview(Some(Switch::Off)));
+    session.settle();
+    assert!(!on_bar(), "the bar left over the fullscreen window");
+}
+
+#[test]
 fn the_layers_are_told_where_they_are() {
     let session = Session::start();
     let (width, _) = session.size;

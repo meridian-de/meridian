@@ -1044,9 +1044,14 @@ impl Painter<'_> {
 
     fn layers(&mut self, output: &Output, layers: &[Layer], shell: &Shell) {
         let map = layer_map_for_output(output);
+        let covered = shell.fullscreen_in_front(output);
         for &layer in layers {
             for surface in map.layers_on(layer).rev() {
-                let alpha = shell.layer_shown(surface.namespace(), self.now);
+                let alpha = if covered && layer == Layer::Top {
+                    shell.layer_uncovered(surface.namespace(), self.now)
+                } else {
+                    shell.layer_shown(surface.namespace(), self.now)
+                };
                 let Some(geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
                     continue;
                 };

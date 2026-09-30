@@ -65,22 +65,31 @@ pub fn layer_location(output: &Output, layer: &LayerSurface) -> Option<Point<i32
 
 impl Shell {
     /// The layers shown over the windows on an output, topmost first: a
-    /// fullscreen window in front covers all but the overlay. The topmost
-    /// window filling the output decides, as smaller ones in front of a
-    /// fullscreen one, its dialogs or a picture in picture, leave the rest
-    /// of it covering the output.
+    /// fullscreen window in front covers all but the overlay, unless the
+    /// overview is over it.
     pub fn layers_above(&self, output: &Output) -> &'static [Layer] {
-        let area = output_area(output);
-        let front = self.windows.iter().rev().find(|window| {
-            self.shows(window)
-                && window.frame().overlaps(area)
-                && (window.fullscreen() || window.looks_maximized())
-        });
-        if front.is_some_and(Window::fullscreen) {
+        if self.fullscreen_in_front(output) && self.overview.is_none() {
             &ABOVE[..1]
         } else {
             &ABOVE
         }
+    }
+
+    /// Whether a fullscreen window is in front on an output. The topmost
+    /// window filling the output decides, as smaller ones in front of a
+    /// fullscreen one, its dialogs or a picture in picture, leave the rest
+    /// of it covering the output.
+    pub fn fullscreen_in_front(&self, output: &Output) -> bool {
+        let area = output_area(output);
+        self.windows
+            .iter()
+            .rev()
+            .find(|window| {
+                self.shows(window)
+                    && window.frame().overlaps(area)
+                    && (window.fullscreen() || window.looks_maximized())
+            })
+            .is_some_and(Window::fullscreen)
     }
 
     /// Whether the desktop's menus show on an output: not with a fullscreen
