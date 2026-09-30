@@ -31,7 +31,7 @@ use crate::{
     state::{Closing, State},
     tiling::{TILED, Tile},
     titlebar::Titlebar,
-    window::{CORNER_RADIUS, Centred, Window, WindowId, center},
+    window::{Centred, Window, WindowId, center},
 };
 
 pub(crate) fn centered_on(
@@ -598,15 +598,9 @@ impl State {
         {
             return None;
         }
-        let rest = window.rest_pose();
-        let radius = if window.decorated {
-            f64::from(CORNER_RADIUS) * rest.round
-        } else {
-            0.0
-        };
-        let target = rest.iconified(icon).frame;
+        let target = window.rest_pose().iconified(icon).frame;
         let snapshot = self.backend.gpu_mut().snapshot(&mut self.shell, id)?;
-        Some(Lamp::new(snapshot, target, radius))
+        Some(Lamp::new(snapshot, target))
     }
 
     fn turn_back(&mut self, id: WindowId) -> bool {

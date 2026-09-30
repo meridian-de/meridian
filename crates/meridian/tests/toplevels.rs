@@ -571,6 +571,42 @@ fn a_magic_lamp_bends_a_window_into_its_icon_and_back() {
     assert!(close_to(shot.pixel(x, y), color), "not drawn where it is");
 }
 
+#[test]
+fn a_magic_lamp_bends_the_shadow_along_with_the_window() {
+    let session = slowed(MinimizeEffect::MagicLamp);
+    let iconic = Iconic::new(&session, 0x3060C0);
+    session.settle();
+    let window = &iconic.window;
+    // In the shadow beside the window, level with the top of its content.
+    let (x, y) = (window.x - 4, window.y + 50);
+    let shaded = |pixel: [u8; 3]| pixel.iter().all(|&channel| channel < 200);
+    assert!(
+        shaded(session.screenshot().pixel(x, y)),
+        "no shadow at rest"
+    );
+    session.minimize(window.id, Switch::On);
+    let color = [0x30, 0x60, 0xC0];
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let bent = loop {
+        assert!(Instant::now() < deadline, "never bent");
+        let shot = session.screenshot();
+        let across = |row: i32| {
+            (0..session.size.0)
+                .filter(|&x| close_to(shot.pixel(x, row), color))
+                .count()
+        };
+        let full = usize::try_from(window.width - 4).unwrap();
+        let bottom = across(window.y + window.height - 10);
+        if across(y) >= full && bottom > 0 && bottom + 40 < full {
+            break shot.pixel(x, y);
+        }
+    };
+    assert!(
+        shaded(bent),
+        "the shadow went as the window bent: {bent:02x?}"
+    );
+}
+
 fn seen_minimizing_over_the_window_below(minimize: MinimizeEffect) -> bool {
     let session = slowed(minimize);
     let (_under, under) = session.open_window(Solid::new("under", 0xC06030).size(900, 700));

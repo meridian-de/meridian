@@ -13,7 +13,7 @@ use smithay::{
         },
         utils::{CommitCounter, DamageSet},
     },
-    utils::{Buffer, Logical, Physical, Rectangle, Scale, user_data::UserDataMap},
+    utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, user_data::UserDataMap},
 };
 
 use super::{Place, snapshot::Snapshot};
@@ -42,9 +42,8 @@ impl LampShader {
                 vec2("frame_size"),
                 vec2("icon_origin"),
                 vec2("icon_size"),
-                vec2("source_origin"),
-                vec2("source_size"),
-                UniformName::new("radius", UniformType::_1f),
+                vec2("picture_origin"),
+                vec2("picture_size"),
                 UniformName::new("along", UniformType::_1f),
             ],
         )?;
@@ -58,16 +57,14 @@ pub struct Lamp {
     id: Id,
     snapshot: Snapshot,
     icon: AnimatedRect,
-    radius: f64,
 }
 
 impl Lamp {
-    pub fn new(snapshot: Snapshot, icon: Rectangle<f64, Logical>, radius: f64) -> Self {
+    pub fn new(snapshot: Snapshot, icon: Rectangle<f64, Logical>) -> Self {
         Self {
             id: Id::new(),
             snapshot,
             icon: AnimatedRect::at(icon),
-            radius,
         }
     }
 
@@ -92,8 +89,23 @@ impl Lamp {
     ) -> LampElement {
         let frame = self.snapshot.pose().frame;
         let icon = self.icon.value(now);
-        let bounds = place.physical_rect(frame.merge(icon)).to_i32_up();
+        // The shadow and what the client draws around the frame bend with
+        // it, shrunk into the icon about as much as the frame is.
         let area = self.snapshot.area().to_f64();
+        let around = |rect: Rectangle<f64, Logical>| {
+            let shrunk = |to: f64, from: f64| if from > 0.0 { to / from } else { 1.0 };
+            let (x, y) = (
+                shrunk(rect.size.w, frame.size.w),
+                shrunk(rect.size.h, frame.size.h),
+            );
+            Rectangle::new(
+                rect.loc + Point::from((area.loc.x * x, area.loc.y * y)),
+                Size::from((area.size.w * x, area.size.h * y)),
+            )
+        };
+        let bounds = place
+            .physical_rect(around(frame).merge(around(icon)))
+            .to_i32_up();
         LampElement {
             id: self.id.clone(),
             program: shader.0.clone(),
@@ -101,11 +113,7 @@ impl Lamp {
             bounds,
             frame: place.physical_rect(frame),
             icon: place.physical_rect(icon),
-            source: Rectangle::new(
-                (-area.loc.x / area.size.w, -area.loc.y / area.size.h).into(),
-                (frame.size.w / area.size.w, frame.size.h / area.size.h).into(),
-            ),
-            radius: self.radius * place.scale.x,
+            picture: area.to_physical(place.scale),
             along,
             alpha: 1.0 - smoothstep(0.85, 1.0, along) as f32,
         }
@@ -126,8 +134,7 @@ pub struct LampElement {
     bounds: Rectangle<i32, Physical>,
     frame: Rectangle<f64, Physical>,
     icon: Rectangle<f64, Physical>,
-    source: Rectangle<f64, Buffer>,
-    radius: f64,
+    picture: Rectangle<f64, Physical>,
     along: f64,
     alpha: f32,
 }
@@ -194,9 +201,14 @@ impl RenderElement<GlesRenderer> for LampElement {
                 Uniform::new("frame_size", vec2(self.frame.size.w, self.frame.size.h)),
                 Uniform::new("icon_origin", vec2(self.icon.loc.x, self.icon.loc.y)),
                 Uniform::new("icon_size", vec2(self.icon.size.w, self.icon.size.h)),
-                Uniform::new("source_origin", vec2(self.source.loc.x, self.source.loc.y)),
-                Uniform::new("source_size", vec2(self.source.size.w, self.source.size.h)),
-                Uniform::new("radius", self.radius as f32),
+                Uniform::new(
+                    "picture_origin",
+                    vec2(self.picture.loc.x, self.picture.loc.y),
+                ),
+                Uniform::new(
+                    "picture_size",
+                    vec2(self.picture.size.w, self.picture.size.h),
+                ),
                 Uniform::new("along", self.along as f32),
             ],
         )

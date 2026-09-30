@@ -8,11 +8,11 @@ uniform vec2 frame_origin;
 uniform vec2 frame_size;
 uniform vec2 icon_origin;
 uniform vec2 icon_size;
-// The frame in the texture, as a share of it.
-uniform vec2 source_origin;
-uniform vec2 source_size;
-// The window's corners, in the frame's pixels.
-uniform float radius;
+// What the picture of the window at rest covers, from the frame's top
+// left, in the output's pixels: the frame, its shadow and what the client
+// draws around it, which bend along with it.
+uniform vec2 picture_origin;
+uniform vec2 picture_size;
 // How far it is on its way into the icon, from 0 to 1.
 uniform float along;
 
@@ -52,7 +52,8 @@ void main() {
     }
     float down = (above + below) * 0.5;
     float stretch = stretch_at(down, pour);
-    // Past its top and bottom, how far out, so that the edges are smooth.
+    // Past its top and bottom, how far out, for the shadow there and for
+    // the edges to be smooth.
     float y = down * frame_size.y;
     float top = row_at(0.0, pour);
     float bottom = row_at(1.0, pour);
@@ -70,10 +71,11 @@ void main() {
     float squeeze = max((right - left) / frame_size.x, 1e-3);
     vec2 p = vec2((at.x - left) / squeeze, y);
 
-    // Coverage taken where the window is drawn, as squeezed as it is there.
+    // Coverage taken where the picture is drawn, as squeezed as it is there.
     vec2 scale = vec2(squeeze, stretch);
-    float covered = coverage(p * scale, frame_size * scale, vec4(radius * min(scale.x, scale.y)));
-    vec2 coords = source_origin + clamp(p / frame_size, 0.0, 1.0) * source_size;
+    vec2 in_picture = p - picture_origin;
+    float covered = coverage(in_picture * scale, picture_size * scale, vec4(0.0));
+    vec2 coords = clamp(in_picture / picture_size, 0.0, 1.0);
     vec4 color = texture2D(tex, coords) * alpha * covered;
 
 #if defined(DEBUG_FLAGS)
