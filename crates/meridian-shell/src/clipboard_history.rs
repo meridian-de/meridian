@@ -18,7 +18,6 @@ use crate::{
     Shell,
     motion::{self, Unfold},
     overlays, session,
-    slide::Slide,
     wayland::Change,
 };
 use meridian_glass::{Corners, Tier};
@@ -100,9 +99,8 @@ impl ClipboardHistory {
         inside.append(&scrolled);
         inside.append(&empty);
         card.append(&inside);
-        let slide = Slide::new(&card);
-        window.set_child(Some(&slide));
-        let unfold = Unfold::rising(&slide, motion::RISING, &card, &inside);
+        window.set_child(Some(&card));
+        let unfold = Unfold::new(&card, &inside);
         unfold.set(false);
 
         let history = Rc::new(Self {

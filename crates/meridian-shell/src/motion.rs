@@ -15,14 +15,6 @@ pub use meridian_motion::Spring;
 
 use crate::slide::{Pose, Slide};
 
-/// How the cards in the middle of a display are drawn before they come: a
-/// little down and small.
-pub const RISING: Pose = Pose {
-    x: 0.0,
-    y: 8.0,
-    scale: 0.96,
-};
-
 /// A schema's settings, or none when it is not installed.
 pub fn settings_if_installed(id: &str) -> Option<gio::Settings> {
     gio::SettingsSchemaSource::default()?.lookup(id, true)?;
@@ -296,13 +288,10 @@ impl Fade {
     }
 }
 
-const PLATE_IN: f64 = 0.6;
-const CONTENT_FROM: f64 = 0.35;
-
-/// How the shell's cards come and go: the card first, with its glass and
-/// shadow, then what is on it; going, what is on it first, then the card.
-/// One value from 0, gone, to 1, shown, moves both, so that turning back
-/// half way goes back the way it came.
+/// How the shell's cards come and go: the card, with its glass and shadow
+/// and what is on it, fades as one, and goes as it came. One value from 0,
+/// gone, to 1, shown, so that turning back half way goes back the way it
+/// came.
 pub struct Unfold {
     shown: Sprung,
 }
@@ -349,8 +338,7 @@ impl Unfold {
 
     /// Comes in, or goes, from where it is, then runs `done`.
     pub fn to(&self, shown: bool, done: impl FnOnce() + 'static) {
-        let spring = if shown { Spring::SWIFT } else { Spring::QUICK };
-        self.on(shown, spring, done);
+        self.on(shown, Spring::SWIFT, done);
     }
 
     fn on(&self, shown: bool, spring: Spring, done: impl FnOnce() + 'static) {
@@ -363,30 +351,18 @@ impl Unfold {
     }
 }
 
-/// How far in a card is, and what is on it, at `shown` of the way from
-/// gone to shown.
-pub fn staged(shown: f64) -> (f64, f64) {
+fn pose(plate: &gtk::Widget, content: &gtk::Widget, moved: &dyn Fn(f64), shown: f64) {
+    let shown = shown.clamp(0.0, 1.0);
     // Asked for less motion, the card is there or not, where it comes to
     // rest, and only what is on it fades: its glass is not faded into.
-    if reduced() {
-        return (f64::from(u8::from(shown > 0.0)), shown.clamp(0.0, 1.0));
-    }
-    (
-        (shown / PLATE_IN).clamp(0.0, 1.0),
-        ((shown - CONTENT_FROM) / (1.0 - CONTENT_FROM)).clamp(0.0, 1.0),
-    )
-}
-
-fn pose(plate: &gtk::Widget, content: &gtk::Widget, moved: &dyn Fn(f64), shown: f64) {
-    let (plate_in, content_in) = staged(shown);
+    let (plate_in, content_in) = if reduced() {
+        (f64::from(u8::from(shown > 0.0)), shown)
+    } else {
+        (shown, 1.0)
+    };
     plate.set_opacity(plate_in);
     content.set_opacity(content_in);
-    // All the way on the spring, to come to rest as it does.
-    moved(if reduced() {
-        plate_in
-    } else {
-        shown.clamp(0.0, 1.0)
-    });
+    moved(plate_in);
 }
 
 #[cfg(test)]

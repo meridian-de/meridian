@@ -470,7 +470,7 @@ fn restart_asks_first() {
 }
 
 #[test]
-fn a_question_left_goes_before_its_card() {
+fn a_question_left_goes_as_one_with_its_card() {
     let panel = Panel::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),
         ("org/meridian/appearance", "animation-speed", "0.25"),
@@ -504,7 +504,7 @@ fn a_question_left_goes_before_its_card() {
     let behind = before.pixel(card.0, card.1);
 
     compositor.key("Escape", KeyAction::Tap);
-    let mut bare = false;
+    let (mut bare, mut faded) = (false, false);
     wait_until("the question to go", || {
         let image = panel.screenshot();
         let shown = image.pixel(card.0, card.1);
@@ -512,6 +512,7 @@ fn a_question_left_goes_before_its_card() {
             .iter()
             .zip(behind)
             .any(|(&now, was)| now.abs_diff(was) > 40);
+        faded |= card_shows && shown != [0x36, 0x36, 0x3A];
         bare |= card_shows
             && words.iter().all(|&(x, y)| {
                 image
@@ -525,7 +526,8 @@ fn a_question_left_goes_before_its_card() {
             .zip(behind)
             .all(|(&now, was)| now.abs_diff(was) < 4)
     });
-    assert!(bare, "the words went with the card");
+    assert!(faded, "the card was gone at once");
+    assert!(!bare, "the words went before the card");
 }
 
 #[test]

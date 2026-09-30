@@ -21,7 +21,6 @@ use crate::{
     motion::{self, Unfold},
     overlays,
     search::{NOT_FOUND, SETTINGS_PAGES, Searchable, finds, recent, remember_started},
-    slide::Slide,
     wayland::Rect,
 };
 use meridian_glass::{Corners, Tier};
@@ -267,9 +266,8 @@ impl Launcher {
         inside.append(&body);
         inside.append(&foot);
         card.append(&inside);
-        let slide = Slide::new(&card);
-        window.set_child(Some(&slide));
-        let unfold = Unfold::rising(&slide, motion::RISING, &card, &inside);
+        window.set_child(Some(&card));
+        let unfold = Unfold::new(&card, &inside);
         unfold.set(false);
 
         let launcher = Rc::new(Self {

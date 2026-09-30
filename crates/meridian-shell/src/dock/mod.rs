@@ -99,9 +99,18 @@ struct Arrival {
 const EMPTIED: f64 = 2.0;
 const CLOSED: f64 = 3.0;
 
+const ROOM_IN: f64 = 0.6;
+const SHOWS_FROM: f64 = 0.35;
+
 fn place(shown: f64) -> (f64, f64) {
-    if shown <= 1.0 {
-        motion::staged(shown)
+    if shown <= 1.0 && motion::reduced() {
+        // Asked for less motion, its room is there or not, and it fades.
+        (f64::from(u8::from(shown > 0.0)), shown.clamp(0.0, 1.0))
+    } else if shown <= 1.0 {
+        (
+            (shown / ROOM_IN).clamp(0.0, 1.0),
+            ((shown - SHOWS_FROM) / (1.0 - SHOWS_FROM)).clamp(0.0, 1.0),
+        )
     } else if shown <= EMPTIED {
         (1.0, EMPTIED - shown)
     } else if motion::reduced() {

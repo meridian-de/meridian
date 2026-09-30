@@ -1015,7 +1015,7 @@ fn a_page_grows_out_of_its_tile() {
 }
 
 #[test]
-fn the_card_comes_before_what_is_on_it_and_goes_after() {
+fn the_card_and_what_is_on_it_come_and_go_as_one() {
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),
         ("org/meridian/appearance", "animation-speed", "0.25"),
@@ -1033,25 +1033,34 @@ fn the_card_comes_before_what_is_on_it_and_goes_after() {
             .any(|(&now, was)| now.abs_diff(was) > 40)
             && close_to(tile, card, 6)
     };
+    // Part of the way in: neither what is behind it nor the card.
+    let faded = |image: &Image| {
+        let card = image.pixel(MENU.0, MENU.1);
+        !close_to(card, behind, 20) && !close_to(card, MENU_COLOR, 20)
+    };
     center.click(STATUS);
-    let mut seen_bare = false;
+    let (mut seen_bare, mut seen_faded) = (false, false);
     wait_until("the menu to open", || {
         let image = center.screenshot();
         seen_bare |= bare_card(&image);
+        seen_faded |= faded(&image);
         close_to(image.pixel(switch.0, switch.1), ACCENT, 8)
     });
-    assert!(seen_bare, "the tiles came in with the card");
+    assert!(seen_faded, "the card was there at once");
+    assert!(!seen_bare, "the card came before its tiles");
     center.session.compositor().settle();
 
     // Closed from within, as its buttons close it.
     center.click(SCREENSHOT);
-    let mut seen_bare = false;
+    let (mut seen_bare, mut seen_faded) = (false, false);
     wait_until("the menu to close", || {
         let image = center.screenshot();
         seen_bare |= bare_card(&image);
+        seen_faded |= faded(&image);
         close_to(image.pixel(MENU.0, MENU.1), behind, 4)
     });
-    assert!(seen_bare, "the card went with the tiles");
+    assert!(seen_faded, "the card was gone at once");
+    assert!(!seen_bare, "the tiles went before the card");
 }
 
 #[test]
@@ -1097,6 +1106,42 @@ fn the_card_fades_where_it_is() {
         on_the_way.len() > 2 && on_the_way.iter().all(|&started| started == rests),
         "{on_the_way:?} on the way to {rests:?}"
     );
+}
+
+#[test]
+fn a_card_faded_in_has_all_of_its_glass() {
+    let center = Center::start_with(&[
+        ("org/meridian/appearance", "glass", "true"),
+        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+    ]);
+    let compositor = center.session.compositor();
+    let backdrop = center.screenshot().pixel(MENU.0, MENU.1);
+    center.click(STATUS);
+    wait_until("the card", || {
+        !close_to(center.screenshot().pixel(MENU.0, MENU.1), backdrop, 8)
+    });
+    thread::sleep(Duration::from_millis(800));
+    compositor.settle();
+    let faded_in = center.screenshot();
+    for glass in ["false", "true"] {
+        let mut command = center.session.command("gsettings");
+        command.args(["set", "org.meridian.appearance", "glass", glass]);
+        assert!(command.status().expect("gsettings runs").success());
+        thread::sleep(Duration::from_millis(500));
+        compositor.settle();
+    }
+    let afresh = center.screenshot();
+    // Under the bar, whose clock may go on a minute meanwhile.
+    let (width, height) = (
+        i32::try_from(faded_in.width).expect("a width"),
+        i32::try_from(faded_in.height).expect("a height"),
+    );
+    let differing = (34..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .filter(|&(x, y)| !close_to(faded_in.pixel(x, y), afresh.pixel(x, y), 2))
+        .count();
+    assert_eq!(differing, 0, "pixels unlike those of the glass sent afresh");
 }
 
 #[test]
