@@ -3,7 +3,10 @@
 
 mod support;
 
-use meridian::control::{KeyAction, WindowInfo};
+use meridian::{
+    control::{KeyAction, WindowInfo},
+    settings::Animations,
+};
 
 use support::{Session, Solid, solid::Running, wait_until};
 
@@ -61,6 +64,28 @@ fn the_windows_show_in_a_row_while_alt_is_held() {
     session.key("Alt_L", KeyAction::Release);
     session.settle();
     assert_eq!(focused(&session), "green");
+    assert!(!shows(&session, THIRD, RED), "the row is gone");
+}
+
+#[test]
+fn the_row_fades_out_once_let_go_while_the_window_is_switched_to_at_once() {
+    let session = Session::start();
+    let _windows = three(&session);
+    session.change_settings(|desktop| {
+        desktop.animations = Animations {
+            enabled: true,
+            speed: 0.25,
+            ..Animations::default()
+        };
+    });
+    session.key("Alt_L", KeyAction::Press);
+    session.key("Tab", KeyAction::Tap);
+    wait_until(|| shows(&session, THIRD, RED), "the row all in");
+    session.key("Alt_L", KeyAction::Release);
+    let going = session.screenshot().pixel(THIRD.0, THIRD.1);
+    assert_eq!(focused(&session), "green");
+    assert!(going[0] > 100, "the row went at once: {going:02x?}");
+    session.settle();
     assert!(!shows(&session, THIRD, RED), "the row is gone");
 }
 

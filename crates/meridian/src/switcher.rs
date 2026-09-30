@@ -2,7 +2,8 @@
 //! are held, the windows of the workspace shown, most recently used first,
 //! in a row of live pictures over the output with the pointer. The one to
 //! switch to is highlighted, with its title under the row; letting the
-//! modifiers go switches to it. A quick switch is over before the row shows.
+//! modifiers go switches to it. A quick switch is over before the row shows;
+//! held longer, the row fades in, and out again once let go.
 
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use smithay::{
 };
 
 use crate::{
+    animation::{Animated, AnimatedRect, Spring},
     layers::usable_area,
     overview::{Title, draw_title},
     settings::Modifiers,
@@ -44,6 +46,9 @@ pub struct Switcher {
     held: Modifiers,
     pub output: Output,
     opened: Instant,
+    fade: Animated,
+    /// The highlight, on its way to the picture selected.
+    pub highlight: AnimatedRect,
     pressed: bool,
     /// In the layout.
     pub panel: Rectangle<f64, Logical>,
@@ -71,6 +76,19 @@ pub struct Thumbnail {
 impl Switcher {
     pub fn shown(&self, now: Instant) -> bool {
         now.duration_since(self.opened) >= SHOW_AFTER
+    }
+
+    /// How much of it shows, from 0 to 1.
+    pub fn alpha(&self, now: Instant) -> f32 {
+        if self.shown(now) {
+            self.fade.value(now).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    }
+
+    pub fn animating(&self, now: Instant) -> bool {
+        !self.fade.done(now) || !self.highlight.done(now)
     }
 
     pub fn selected_slot(&self) -> Option<Rectangle<f64, Logical>> {
@@ -127,12 +145,21 @@ impl State {
         };
         self.close_overview(None);
         let (panel, thumbnails) = self.lay_out_switcher(&output, &windows);
+        let opened = Instant::now();
+        let quick = self.shell.desktop.animations.spring(Spring::QUICK);
+        let selected_slot = thumbnails
+            .get(selected)
+            .map(|thumbnail| thumbnail.slot)
+            .unwrap_or_default();
+        self.shell.switcher_leaving = None;
         self.shell.switcher = Some(Switcher {
             windows,
             selected,
             held,
             output,
-            opened: Instant::now(),
+            opened,
+            fade: Animated::at(0.0).toward(1.0, quick, opened + SHOW_AFTER),
+            highlight: AnimatedRect::at(selected_slot),
             pressed: false,
             panel,
             thumbnails,
@@ -204,17 +231,27 @@ impl State {
             .map(Window::title)
             .filter(|title| !title.is_empty())
             .map(|title| draw_title(&title, &font));
+        let quick = self.shell.desktop.animations.travel(Spring::QUICK);
         if let Some(switcher) = self.shell.switcher.as_mut() {
             switcher.title = title;
+            if let Some(slot) = switcher.selected_slot() {
+                switcher.highlight = switcher.highlight.toward(slot, quick, Instant::now());
+            }
         }
     }
 
     fn close_switcher(&mut self, choose: bool) {
-        let Some(switcher) = self.shell.switcher.take() else {
+        let Some(mut switcher) = self.shell.switcher.take() else {
             return;
         };
         if choose && let Some(&id) = switcher.windows.get(switcher.selected) {
             self.focus(Some(id));
+        }
+        let now = Instant::now();
+        let quick = self.shell.desktop.animations.spring(Spring::QUICK);
+        if switcher.alpha(now) > 0.0 {
+            switcher.fade = switcher.fade.toward(0.0, quick, now);
+            self.shell.switcher_leaving = Some(switcher);
         }
     }
 

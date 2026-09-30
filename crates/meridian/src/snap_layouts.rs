@@ -11,6 +11,7 @@ use smithay::{
 };
 
 use crate::{
+    animation::{Animated, Spring},
     settings::{TileGaps, WindowButton},
     shell::output_area,
     state::State,
@@ -51,6 +52,7 @@ pub struct SnapLayouts {
     pub output: Output,
     button: Rectangle<f64, Logical>,
     since: Instant,
+    fade: Animated,
     /// In the layout.
     pub panel: Rectangle<f64, Logical>,
     pub parts: Vec<Part>,
@@ -73,6 +75,7 @@ impl SnapLayouts {
         output: Output,
         button: Rectangle<f64, Logical>,
         since: Instant,
+        spring: Spring,
     ) -> Self {
         let panel = panel_under(button, output_area(&output).to_f64());
         Self {
@@ -80,6 +83,7 @@ impl SnapLayouts {
             output,
             button,
             since,
+            fade: Animated::at(0.0).toward(1.0, spring, since + SHOW_AFTER),
             panel,
             parts: parts(panel),
             hovered: None,
@@ -89,6 +93,19 @@ impl SnapLayouts {
 
     pub fn shown(&self, now: Instant) -> bool {
         now.duration_since(self.since) >= SHOW_AFTER
+    }
+
+    /// How much of them shows, from 0 to 1.
+    pub fn alpha(&self, now: Instant) -> f32 {
+        if self.shown(now) {
+            self.fade.value(now).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    }
+
+    pub fn animating(&self, now: Instant) -> bool {
+        !self.fade.done(now)
     }
 
     fn holds(&self, point: Point<f64, Logical>, now: Instant) -> bool {
@@ -157,7 +174,7 @@ impl State {
                 layouts.hovered = layouts.part_at(point).filter(|_| layouts.shown(now));
                 return;
             }
-            self.shell.snap_layouts = None;
+            self.let_snap_layouts_go();
         }
         if !self.shell.desktop.behaviour.snap_layouts || self.locked() {
             return;
@@ -178,19 +195,39 @@ impl State {
         let Some(output) = self.output_at(center(window.frame())) else {
             return;
         };
-        self.shell.snap_layouts = Some(SnapLayouts::new(id, output, button, now));
+        let quick = self.shell.desktop.animations.spring(Spring::QUICK);
+        self.shell.snap_layouts_leaving = None;
+        self.shell.snap_layouts = Some(SnapLayouts::new(id, output, button, now, quick));
+    }
+
+    fn let_snap_layouts_go(&mut self) {
+        let Some(mut layouts) = self.shell.snap_layouts.take() else {
+            return;
+        };
+        let now = Instant::now();
+        let quick = self.shell.desktop.animations.spring(Spring::QUICK);
+        if layouts.alpha(now) > 0.0 {
+            layouts.fade = layouts.fade.toward(0.0, quick, now);
+            self.shell.snap_layouts_leaving = Some(layouts);
+        }
     }
 
     pub(crate) fn snap_layouts_press(&mut self, point: Point<f64, Logical>) -> bool {
-        let Some(layouts) = self.shell.snap_layouts.take() else {
+        let Some(layouts) = self.shell.snap_layouts.as_ref() else {
             return false;
         };
-        if !layouts.shown(Instant::now()) || !layouts.panel.contains(point) {
+        let on_panel = layouts.shown(Instant::now()) && layouts.panel.contains(point);
+        let (window, output) = (layouts.window, layouts.output.clone());
+        let tile = layouts
+            .part_at(point)
+            .map(|index| layouts.parts[index].tile);
+        self.let_snap_layouts_go();
+        if !on_panel {
             return false;
         }
-        if let Some(part) = layouts.part_at(point).map(|index| &layouts.parts[index]) {
-            self.tile(layouts.window, &layouts.output, part.tile);
-            self.focus(Some(layouts.window));
+        if let Some(tile) = tile {
+            self.tile(window, &output, tile);
+            self.focus(Some(window));
         }
         true
     }

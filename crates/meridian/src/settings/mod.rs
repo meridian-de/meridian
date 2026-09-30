@@ -290,6 +290,13 @@ impl Animations {
             f64::INFINITY
         })
     }
+
+    /// As [`Self::spring`], for what moves: there at once too when less
+    /// motion is asked for.
+    pub fn travel(&self, spring: Spring) -> Spring {
+        self.spring(spring)
+            .at_speed(if self.reduced { f64::INFINITY } else { 1.0 })
+    }
 }
 
 impl Default for Animations {

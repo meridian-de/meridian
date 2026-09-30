@@ -269,10 +269,14 @@ pub struct Shell {
     pub cursor: Cursor,
     /// A window held against an output's edge, and where it goes dropped.
     pub snapping: Option<Snapping>,
-    /// The pointer on a maximize button, and the layouts under it.
+    /// The pointer on a maximize button, and the layouts under it; and
+    /// those let go of, fading out.
     pub snap_layouts: Option<SnapLayouts>,
-    /// Alt+Tab's row of windows, while its modifiers are held.
+    pub snap_layouts_leaving: Option<SnapLayouts>,
+    /// Alt+Tab's row of windows, while its modifiers are held; and the one
+    /// let go of, fading out.
     pub switcher: Option<Switcher>,
+    pub switcher_leaving: Option<Switcher>,
     /// The outputs as they were before the look changed, fading away.
     pub theme_fade: Option<ThemeFade>,
     /// Black over everything, as the session starts, comes back or ends.
@@ -362,6 +366,14 @@ impl Shell {
                 .snapping
                 .as_ref()
                 .is_some_and(|snapping| !snapping.settled(Instant::now()))
+            || [&self.switcher, &self.switcher_leaving]
+                .into_iter()
+                .flatten()
+                .any(|switcher| switcher.animating(Instant::now()))
+            || [&self.snap_layouts, &self.snap_layouts_leaving]
+                .into_iter()
+                .flatten()
+                .any(|layouts| layouts.animating(Instant::now()))
             || self.theme_fade.is_some()
             || self.curtain.is_some()
             || self.wallpaper_fade.is_some()
@@ -403,6 +415,10 @@ impl Shell {
         self.curtain.take_if(|curtain| curtain.gone(now));
         self.wallpaper_fade
             .take_if(|fade| fade.alpha(now).is_none());
+        self.switcher_leaving
+            .take_if(|switcher| !switcher.animating(now));
+        self.snap_layouts_leaving
+            .take_if(|layouts| !layouts.animating(now));
         self.snap_layouts.take_if(|layouts| {
             !self
                 .windows

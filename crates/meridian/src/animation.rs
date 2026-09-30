@@ -371,6 +371,39 @@ impl Motion {
     }
 }
 
+/// A rectangle on its way to where it was last sent.
+#[derive(Debug, Clone, Copy)]
+pub struct AnimatedRect([Animated; 4]);
+
+impl AnimatedRect {
+    pub fn at(rect: Rectangle<f64, Logical>) -> Self {
+        Self(Self::parts(rect).map(Animated::at))
+    }
+
+    /// Sent to `rect` from wherever it is, keeping the speed it has.
+    #[must_use]
+    pub fn toward(self, rect: Rectangle<f64, Logical>, spring: Spring, now: Instant) -> Self {
+        let mut parts = self.0;
+        for (part, to) in parts.iter_mut().zip(Self::parts(rect)) {
+            *part = part.toward(to, spring, now);
+        }
+        Self(parts)
+    }
+
+    pub fn value(&self, now: Instant) -> Rectangle<f64, Logical> {
+        let [x, y, w, h] = self.0.map(|part| part.value(now));
+        Rectangle::new((x, y).into(), (w, h).into())
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        self.0.iter().all(|part| part.done(now))
+    }
+
+    fn parts(rect: Rectangle<f64, Logical>) -> [f64; 4] {
+        [rect.loc.x, rect.loc.y, rect.size.w, rect.size.h]
+    }
+}
+
 pub(crate) fn mix(from: f64, to: f64, along: f64) -> f64 {
     from + (to - from) * along
 }
@@ -542,6 +575,29 @@ mod tests {
             iconified.frame,
             Rectangle::new((100.0, 610.0).into(), (40.0, 20.0).into())
         );
+    }
+
+    #[test]
+    fn a_rectangle_sent_elsewhere_goes_there_from_where_it_is() {
+        let start = Instant::now();
+        let rect = |x: f64, w: f64| Rectangle::new((x, 10.0).into(), (w, 50.0).into());
+        let sent =
+            AnimatedRect::at(rect(0.0, 100.0)).toward(rect(200.0, 60.0), Spring::QUICK, start);
+        let part_way = sent.value(after(start, 60));
+        assert!(
+            part_way.loc.x > 0.0 && part_way.loc.x < 200.0,
+            "{part_way:?}"
+        );
+        assert!(
+            part_way.size.w < 100.0 && part_way.size.w > 60.0,
+            "{part_way:?}"
+        );
+        assert!(!sent.done(after(start, 60)));
+        let back = sent.toward(rect(0.0, 100.0), Spring::QUICK, after(start, 60));
+        let turned = back.value(after(start, 60));
+        assert!((turned.loc.x - part_way.loc.x).abs() < 1e-9, "{turned:?}");
+        assert!(back.done(after(start, 2000)));
+        assert_eq!(back.value(after(start, 2000)), rect(0.0, 100.0));
     }
 
     #[test]

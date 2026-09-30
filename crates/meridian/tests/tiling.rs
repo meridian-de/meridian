@@ -8,7 +8,7 @@ use std::{thread, time::Duration};
 
 use meridian::{
     control::{PointerAction, Request, Switch, WindowInfo},
-    settings::{TileGaps, WindowButton},
+    settings::{Animations, TileGaps, WindowButton},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
@@ -210,6 +210,28 @@ fn snap_layouts_go_once_the_pointer_leaves_them() {
     session.click(x, y);
     session.settle();
     assert_eq!(frame(&session.window(window.id)), frame(&window));
+}
+
+#[test]
+fn snap_layouts_fade_out_rather_than_go_at_once() {
+    let session = Session::start();
+    with_maximize_buttons(&session);
+    let (_client, _window, _) = open(&session);
+    rest_on_maximize(&session);
+    let (x, y) = MIDDLE_THIRD;
+    let shown = session.screenshot().pixel(x, y);
+    session.change_settings(|desktop| {
+        desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            ..Animations::default()
+        };
+    });
+    point_at(&session, (x, 500));
+    let going = session.screenshot().pixel(x, y);
+    assert!(!close_to(going, BACKGROUND), "{going:02x?} of {shown:02x?}");
+    session.settle();
+    assert!(close_to(session.screenshot().pixel(x, y), BACKGROUND));
 }
 
 #[test]

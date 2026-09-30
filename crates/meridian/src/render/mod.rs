@@ -182,8 +182,12 @@ pub fn output_elements(
             .element(painter.renderer, painter.place, pose);
         painter.elements.push(OutputElement::Texture(element));
     }
-    painter.switcher(output, shell.switcher.as_ref());
-    painter.snap_layouts(output, shell.snap_layouts.as_ref());
+    for switcher in [&shell.switcher, &shell.switcher_leaving] {
+        painter.switcher(output, switcher.as_ref());
+    }
+    for layouts in [&shell.snap_layouts, &shell.snap_layouts_leaving] {
+        painter.snap_layouts(output, layouts.as_ref());
+    }
     if shell.desktop_shows(output) {
         painter.desktop_menus(output, shell);
     }
@@ -558,11 +562,13 @@ impl Painter<'_> {
     }
 
     fn switcher(&mut self, output: &Output, switcher: Option<&Switcher>) {
-        let Some(switcher) =
-            switcher.filter(|switcher| &switcher.output == output && switcher.shown(self.now))
-        else {
+        let Some(switcher) = switcher.filter(|switcher| &switcher.output == output) else {
             return;
         };
+        let alpha = switcher.alpha(self.now);
+        if alpha <= 0.0 {
+            return;
+        }
         let origin = self.place.origin.to_f64();
         if let Some(title) = &switcher.title {
             let text = title.size.to_f64()
@@ -572,7 +578,7 @@ impl Painter<'_> {
                 self.renderer,
                 self.place.physical(at),
                 &title.text,
-                None,
+                Some(alpha),
                 None,
                 None,
                 Kind::Unspecified,
@@ -592,7 +598,7 @@ impl Painter<'_> {
                     texture.clone(),
                     1,
                     Transform::Normal,
-                    None,
+                    Some(alpha),
                     Some(whole(texture)),
                     Some(thumbnail.frame.size.to_i32_round()),
                     None,
@@ -600,7 +606,8 @@ impl Painter<'_> {
                 ),
             ));
         }
-        if let Some(slot) = switcher.selected_slot() {
+        if switcher.selected_slot().is_some() {
+            let slot = switcher.highlight.value(self.now);
             let reach = Point::from((switcher::HIGHLIGHT, switcher::HIGHLIGHT));
             self.elements.push(OutputElement::Shape(RoundedRect::new(
                 switcher.highlight_id.clone(),
@@ -611,7 +618,7 @@ impl Painter<'_> {
                 ),
                 overview::HIGHLIGHT_COLOR,
                 Radii::all(switcher::HIGHLIGHT_RADIUS),
-                1.0,
+                alpha,
             )));
         }
         self.elements.push(OutputElement::Shape(RoundedRect::new(
@@ -620,16 +627,18 @@ impl Painter<'_> {
             Rectangle::new(switcher.panel.loc - origin, switcher.panel.size),
             switcher::PANEL_COLOR,
             Radii::all(switcher::PANEL_RADIUS),
-            1.0,
+            alpha,
         )));
     }
 
     fn snap_layouts(&mut self, output: &Output, layouts: Option<&SnapLayouts>) {
-        let Some(layouts) =
-            layouts.filter(|layouts| &layouts.output == output && layouts.shown(self.now))
-        else {
+        let Some(layouts) = layouts.filter(|layouts| &layouts.output == output) else {
             return;
         };
+        let alpha = layouts.alpha(self.now);
+        if alpha <= 0.0 {
+            return;
+        }
         let origin = self.place.origin.to_f64();
         let [r, g, b, _] = self.look.accent;
         for (index, part) in layouts.parts.iter().enumerate() {
@@ -644,7 +653,7 @@ impl Painter<'_> {
                 Rectangle::new(part.area.loc - origin, part.area.size),
                 color,
                 Radii::all(snap_layouts::PART_RADIUS),
-                1.0,
+                alpha,
             )));
         }
         self.elements.push(OutputElement::Shape(RoundedRect::new(
@@ -653,7 +662,7 @@ impl Painter<'_> {
             Rectangle::new(layouts.panel.loc - origin, layouts.panel.size),
             switcher::PANEL_COLOR,
             Radii::all(snap_layouts::PANEL_RADIUS),
-            1.0,
+            alpha,
         )));
     }
 
