@@ -311,3 +311,54 @@ fn a_long_message_wraps_on_a_narrow_card() {
     let (first, last) = (card[0], card[card.len() - 1]);
     assert!(last - first < 480, "a card {} wide", last - first);
 }
+
+fn animated() -> meridian_testing::SessionBuilder {
+    Session::builder()
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .setting("org/meridian/appearance", "animation-speed", "0.25")
+}
+
+#[test]
+fn the_dialog_fades_in() {
+    let setup = Setup::start_in(animated());
+    let compositor = setup.session.compositor();
+    // Above the card, where the screen is only dimmed.
+    let light = || {
+        compositor
+            .screenshot()
+            .pixel(2, 2)
+            .iter()
+            .map(|&channel| u32::from(channel))
+            .sum::<u32>()
+    };
+    let bare = light();
+    let dimmed = bare * 7 / 10;
+    let _answer = setup.begin("one");
+    let mut seen = Vec::new();
+    wait_until("the screen dimmed", || {
+        seen.push(light());
+        seen.last().is_some_and(|&now| now <= dimmed + 6)
+    });
+    assert!(
+        seen.iter().any(|&now| now < bare - 40 && now > dimmed + 40),
+        "the screen went from {bare} by {seen:?}"
+    );
+}
+
+#[test]
+fn the_dialog_answers_at_once_and_fades_out_with_the_keyboard_let_go() {
+    let setup = Setup::start_in(animated());
+    let answer = setup.begin("one");
+    setup.wait_dialog();
+    setup.session.compositor().tap("Escape");
+    refused_with(&answer, CANCELLED);
+    wait_until("the dialog going, the keyboard let go", || {
+        setup
+            .session
+            .compositor()
+            .layers()
+            .iter()
+            .any(|layer| layer.namespace == NAMESPACE && layer.keyboard == "none")
+    });
+    wait_until("the dialog gone", || setup.dialogs() == 0);
+}

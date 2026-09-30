@@ -12,7 +12,8 @@ gio = "0.22.10"
 glib = "0.22.10"
 glib-unix = "0.22.8"
 meridian-glass = { path = "../meridian-glass" }
-gtk = { package = "gtk4", version = "0.11.5", features = ["v4_12"] }
+meridian-motion = { path = "../meridian-motion" }
+gtk = { package = "gtk4", version = "0.11.5", features = ["v4_22"] }
 gtk4-layer-shell = "0.8.1"
 nix = { version = "0.31.3", features = ["user"] }
 
