@@ -150,6 +150,8 @@ fn refresh(
         let before = drawn.now.replace((painted, Id::new(), texture));
         drawn.before = before.map(|(_, id, texture)| (id, texture));
         drawn.backing = None;
+    } else {
+        shaders.uploaded.borrow_mut().take();
     }
     Ok(())
 }
