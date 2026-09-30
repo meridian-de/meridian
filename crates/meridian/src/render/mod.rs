@@ -192,7 +192,7 @@ pub fn output_elements(
     };
     leaving_over(&mut painter, None);
     for switcher in [&shell.switcher, &shell.switcher_leaving] {
-        painter.switcher(output, switcher.as_ref());
+        painter.switcher(output, switcher.as_ref(), shell.desktop.glass);
     }
     for layouts in [&shell.snap_layouts, &shell.snap_layouts_leaving] {
         painter.snap_layouts(output, layouts.as_ref());
@@ -570,7 +570,7 @@ impl Painter<'_> {
         )));
     }
 
-    fn switcher(&mut self, output: &Output, switcher: Option<&Switcher>) {
+    fn switcher(&mut self, output: &Output, switcher: Option<&Switcher>, glass: bool) {
         let Some(switcher) = switcher.filter(|switcher| &switcher.output == output) else {
             return;
         };
@@ -634,7 +634,11 @@ impl Painter<'_> {
             switcher.panel_id.clone(),
             &self.assets.shaders,
             Rectangle::new(switcher.panel.loc - origin, switcher.panel.size),
-            switcher::PANEL_COLOR,
+            if glass {
+                switcher::GLASS_PANEL_COLOR
+            } else {
+                switcher::PANEL_COLOR
+            },
             Radii::all(switcher::PANEL_RADIUS),
             alpha,
         )));

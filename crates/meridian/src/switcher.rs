@@ -16,6 +16,7 @@ use smithay::{
 
 use crate::{
     animation::{Animated, AnimatedRect, Spring},
+    glass::{Contrast, Glass, Shape},
     layers::usable_area,
     overview::{Title, draw_title},
     settings::Modifiers,
@@ -38,6 +39,8 @@ pub const HIGHLIGHT_RADIUS: f64 = 14.0;
 pub const PANEL_RADIUS: f64 = 28.0;
 /// Premultiplied: the shell's cards, nearly opaque.
 pub const PANEL_COLOR: [f32; 4] = [0.2, 0.2, 0.213, 0.94];
+/// Premultiplied: the tint of the shell's dark glass, #1c1c20 at 0.15.
+pub const GLASS_PANEL_COLOR: [f32; 4] = [0.0165, 0.0165, 0.0188, 0.15];
 
 #[derive(Debug)]
 pub struct Switcher {
@@ -89,6 +92,19 @@ impl Switcher {
 
     pub fn animating(&self, now: Instant) -> bool {
         !self.fade.done(now) || !self.highlight.done(now)
+    }
+
+    /// The glass under the panel, as under the shell's cards.
+    pub fn glass(&self) -> Glass {
+        Glass {
+            shapes: vec![Shape {
+                rect: Rectangle::from_size(self.panel.size.to_i32_round()),
+                radius: PANEL_RADIUS as i32,
+                opacity: 1.0,
+            }],
+            contrast: Contrast::Dark,
+            ..Glass::default()
+        }
     }
 
     pub fn selected_slot(&self) -> Option<Rectangle<f64, Logical>> {

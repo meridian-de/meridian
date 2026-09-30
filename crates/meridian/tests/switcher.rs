@@ -68,6 +68,26 @@ fn the_windows_show_in_a_row_while_alt_is_held() {
 }
 
 #[test]
+fn the_panel_is_glass_as_the_shell_is() {
+    let session = Session::start();
+    let _windows = three(&session);
+    let over_red = |glass: bool| {
+        session.change_settings(|desktop| desktop.glass = glass);
+        session.key("Alt_L", KeyAction::Press);
+        session.key("Tab", KeyAction::Tap);
+        wait_until(|| shows(&session, THIRD, RED), "the row");
+        session.settle();
+        let [red, green, _] = session.screenshot().pixel(160, 215);
+        session.key("Escape", KeyAction::Tap);
+        session.key("Alt_L", KeyAction::Release);
+        wait_until(|| !shows(&session, THIRD, RED), "the row gone");
+        i32::from(red) - i32::from(green)
+    };
+    assert!(over_red(false).abs() < 20, "the solid panel is tinted");
+    assert!(over_red(true) > 30, "the red does not show through");
+}
+
+#[test]
 fn the_row_fades_out_once_let_go_while_the_window_is_switched_to_at_once() {
     let session = Session::start();
     let _windows = three(&session);
