@@ -1172,6 +1172,73 @@ fn a_window_dropped_on_a_card_at_the_side_goes_there_and_the_view_stays() {
 }
 
 #[test]
+fn a_window_clicked_as_the_row_slides_to_it_is_chosen() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.1;
+    });
+    let (green, blue) = (overview.window("green").id, overview.window("blue").id);
+    for window in [green, blue] {
+        overview.session.request(Request::MoveToWorkspace {
+            window,
+            workspace: 2,
+        });
+    }
+    overview.session.request(Request::Workspaces(Some(1)));
+    overview.session.settle();
+    overview.open();
+    overview.session.click(PEEK_AT.0, PEEK_AT.1);
+    wait_until(
+        || workspaces(&overview.session) == (3, 2),
+        "the row sliding over",
+    );
+    assert_eq!(overview.focused(), "blue", "the front window of the two");
+    // Where green is drawn on its way to its place, blue in front.
+    let shot = overview.session.screenshot();
+    let (width, height) = (shot.width.cast_signed(), shot.height.cast_signed());
+    let drawn: Vec<(i32, i32)> = (120..height)
+        .step_by(4)
+        .flat_map(|y| (0..width).step_by(4).map(move |x| (x, y)))
+        .filter(|&(x, y)| close_to(shot.pixel(x, y), rgb(WINDOWS[1].1)))
+        .collect();
+    assert!(!drawn.is_empty(), "green not drawn");
+    let count = i32::try_from(drawn.len()).unwrap();
+    let middle = (
+        drawn.iter().map(|&(x, _)| x).sum::<i32>() / count,
+        drawn.iter().map(|&(_, y)| y).sum::<i32>() / count,
+    );
+    overview.session.click(middle.0, middle.1);
+    wait_until(|| !overview.active(), "the overview closed");
+    assert_eq!(overview.focused(), "green", "clicked at {middle:?}");
+}
+
+#[test]
+fn a_click_where_windows_still_overlap_as_it_opens_chooses_the_front_one() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.1;
+    });
+    // Just below blue, the one in front and selected, where red and green
+    // still overlap.
+    let blue = overview.window("blue");
+    let below_blue = (blue.x + blue.width / 2, blue.y + blue.height + 8);
+    for front in ["red", "green"] {
+        for name in [front, "blue"] {
+            overview
+                .session
+                .request(Request::Focus(overview.window(name).id));
+        }
+        overview.session.settle();
+        overview.key("Super_L");
+        wait_until(|| overview.active(), "the overview open");
+        overview.session.click(below_blue.0, below_blue.1);
+        wait_until(|| !overview.active(), "the overview closed");
+        overview.session.settle();
+        assert_eq!(overview.focused(), front);
+    }
+}
+
+#[test]
 fn a_window_held_over_a_card_at_the_side_slides_the_row_over_to_it() {
     let overview = with_blue_next_door(|_| {});
     let red = overview.window("red").id;

@@ -338,12 +338,28 @@ impl Overview {
         !self.active && !self.animating(now)
     }
 
-    fn place_at(&self, point: Point<f64, Logical>) -> Option<WindowId> {
-        let now = Instant::now();
-        self.shown_places()
-            .filter(|(_, place)| !self.views[place.view].moving(now))
-            .find(|(_, place)| place.frame.to_f64().contains(point))
-            .map(|(_, place)| place.id)
+    fn place_at(
+        &self,
+        windows: &[Window],
+        point: Point<f64, Logical>,
+        now: Instant,
+    ) -> Option<WindowId> {
+        windows
+            .iter()
+            .rev()
+            .filter(|window| self.shown_places().any(|(_, place)| place.id == window.id))
+            .filter(|window| {
+                self.pose(window.id, now, window.pose(now))
+                    .is_some_and(|pose| pose.frame.contains(point))
+            })
+            .min_by_key(|window| {
+                (
+                    !self.above(window.id),
+                    self.selected != Some(window.id),
+                    !window.minimized,
+                )
+            })
+            .map(|window| window.id)
     }
 
     /// The window a button is dragging.
@@ -776,7 +792,7 @@ impl State {
             }
         }
         let now = Instant::now();
-        let hovered = overview.place_at(point);
+        let hovered = overview.place_at(&self.shell.windows, point, now);
         let kept = overview.closer.filter(|&id| {
             self.shell
                 .windows
@@ -825,7 +841,9 @@ impl State {
                 window: if closing.is_some() {
                     None
                 } else {
-                    overview.place_at(point).or(pictured.map(|(id, _, _)| id))
+                    overview
+                        .place_at(&self.shell.windows, point, now)
+                        .or(pictured.map(|(id, _, _)| id))
                 },
                 from: pictured.map(|(_, workspace, at)| (workspace, at)),
                 dragged: None,
@@ -861,7 +879,7 @@ impl State {
             }
             (_, _, Some(workspace)) => self.overview_workspace(workspace),
             _ => {
-                let chosen = overview.place_at(point);
+                let chosen = overview.place_at(&self.shell.windows, point, now);
                 self.close_overview(chosen);
             }
         }
