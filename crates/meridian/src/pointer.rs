@@ -559,7 +559,7 @@ impl State {
 
     pub(crate) fn start_move(&mut self, id: WindowId, button: u32, serial: Serial) {
         let id = self.attached_to(id).unwrap_or(id);
-        let Some(window) = self.shell.window(id) else {
+        let Some(window) = self.shell.window(id).filter(|window| !window.fullscreen()) else {
             return;
         };
         let grab = MoveGrab {

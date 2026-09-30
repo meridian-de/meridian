@@ -4,8 +4,12 @@ use meridian::{
     control::{KeyAction, PointerAction, Request, Switch, WindowInfo},
     settings::{ButtonLayout, WindowButton},
 };
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
-use support::{BACKGROUND, BLUE, Session, Solid, assert_color, close_to, frame, solid::Running};
+use support::{
+    BACKGROUND, BLUE, Session, Solid, assert_color, close_to, frame,
+    solid::{Layered, Running},
+};
 
 const TITLEBAR: i32 = 40;
 
@@ -31,6 +35,24 @@ fn dragging_the_titlebar_moves_the_window() {
         frame(&session.window(window.id)),
         (x + 120, y + 60, width, height)
     );
+}
+
+#[test]
+fn a_window_goes_past_the_top_as_past_the_other_edges() {
+    let session = Session::start();
+    let _bar = session.open(Solid::new("bar", 0x202020).size(200, 32).layered(Layered {
+        anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+        zone: 32,
+        ..Layered::default()
+    }));
+    session.settle();
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, width, height) = frame(&window);
+    session.drag((x + 100, y + 20), (x + 100, 12));
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), (x, -8, width, height));
+    super_drag(&session, BTN_LEFT, (x + 150, 100), (x + 150, 40));
+    assert_eq!(frame(&session.window(window.id)), (x, -68, width, height));
 }
 
 #[test]
@@ -232,6 +254,17 @@ fn super_and_the_left_button_move_a_window_by_its_content() {
         frame(&session.window(window.id)),
         (x + 100, y + 50, width, height)
     );
+}
+
+#[test]
+fn a_fullscreen_window_stays_where_it_is_dragged_from() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    session.fullscreen(window.id, Switch::On);
+    session.settle();
+    let fullscreen = frame(&session.window(window.id));
+    super_drag(&session, BTN_LEFT, (480, 300), (100, 500));
+    assert_eq!(frame(&session.window(window.id)), fullscreen);
 }
 
 #[test]
