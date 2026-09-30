@@ -387,6 +387,43 @@ fn exclusive_surfaces_hold_the_keyboard() {
 }
 
 #[test]
+fn a_layer_surface_moved_to_another_layer_goes_over_those_there() {
+    let session = Session::start();
+    let open = |name: &str, color: u32, layer: Layer| {
+        let client = session.open(Solid::new(name, color).size(300, 40).with_input().layered(
+            Layered {
+                layer,
+                ..Layered::default()
+            },
+        ));
+        client
+            .heard()
+            .wait_for("the layer surface drawn", |heard| *heard == Heard::Drawn);
+        session.settle();
+        client
+    };
+    let moved = open("moved", 0xFF0000, Layer::Top);
+    let over = open("over", 0x3060C0, Layer::Overlay);
+    let middle = (session.size.0 / 2, session.size.1 / 2);
+    assert_color(&session.screenshot(), middle, [0x30, 0x60, 0xC0]);
+
+    relayer(&moved, |layer| layer.set_layer(Layer::Overlay));
+    session.settle();
+    assert_color(&session.screenshot(), middle, [0xFF, 0x00, 0x00]);
+    session.click(middle.0, middle.1);
+    moved
+        .heard()
+        .wait_for("the click", |heard| matches!(heard, Heard::Pressed { .. }));
+    assert!(
+        !over
+            .heard()
+            .heard()
+            .iter()
+            .any(|heard| matches!(heard, Heard::Pressed { .. }))
+    );
+}
+
+#[test]
 fn the_overview_hides_the_top_bar_when_asked() {
     const PANEL: [u8; 3] = [0x30, 0x60, 0xC0];
     let session = Session::configured(|config| config.desktop.animations.enabled = false);

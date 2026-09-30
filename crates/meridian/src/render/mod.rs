@@ -54,7 +54,7 @@ use crate::{
     color::{Conversion, management::SurfaceColor},
     cursor::Cursor,
     curtain::Curtain,
-    layers::BELOW,
+    layers::{BELOW, stacked},
     lock::Locked,
     overview::{self, CardShown, Overview},
     performance,
@@ -1046,7 +1046,7 @@ impl Painter<'_> {
         let map = layer_map_for_output(output);
         let covered = shell.fullscreen_in_front(output);
         for &layer in layers {
-            for surface in map.layers_on(layer).rev() {
+            for surface in &stacked(&map, layer) {
                 let alpha = if covered && layer == Layer::Top {
                     shell.layer_uncovered(surface.namespace(), self.now)
                 } else {
@@ -1095,7 +1095,7 @@ impl Painter<'_> {
         let in_place = moved == Point::default() && stretch == Scale::from(1.0);
         let shaders = &self.assets.shaders;
         for &layer in &BELOW {
-            for surface in map.layers_on(layer).rev() {
+            for surface in &stacked(&map, layer) {
                 let alpha = shell.layer_shown(surface.namespace(), self.now) * card.alpha * cover;
                 let Some(geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
                     continue;
@@ -1126,7 +1126,7 @@ impl Painter<'_> {
     fn desktop_menus(&mut self, output: &Output, shell: &Shell) {
         let map = layer_map_for_output(output);
         for &layer in &BELOW {
-            for surface in map.layers_on(layer).rev() {
+            for surface in &stacked(&map, layer) {
                 let alpha = shell.layer_shown(surface.namespace(), self.now);
                 let Some(geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
                     continue;

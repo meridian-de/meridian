@@ -12,7 +12,7 @@ use smithay::{
 
 use crate::{
     animation::{Kind, Pose},
-    layers::BELOW,
+    layers::{BELOW, stacked},
     shell::output_area,
     state::State,
     window::{WindowId, center},
@@ -134,12 +134,9 @@ impl State {
         let desktop = {
             let map = layer_map_for_output(&output);
             BELOW.iter().find_map(|&layer| {
-                map.layers_on(layer)
-                    .rev()
-                    .find(|surface| {
-                        surface.cached_state().keyboard_interactivity != KeyboardInteractivity::None
-                    })
-                    .cloned()
+                stacked(&map, layer).into_iter().find(|surface| {
+                    surface.cached_state().keyboard_interactivity != KeyboardInteractivity::None
+                })
             })
         };
         if let Some(desktop) = desktop {

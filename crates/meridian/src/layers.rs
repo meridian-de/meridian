@@ -2,10 +2,16 @@
 //! windows: wallpapers, panels, docks, notifications. Those anchored to an
 //! edge can keep windows off it with an exclusive zone.
 
+use std::{
+    cell::Cell,
+    cmp::Reverse,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     desktop::{
-        LayerSurface, PopupKind, WindowSurfaceType, find_popup_root_surface,
+        LayerMap, LayerSurface, PopupKind, WindowSurfaceType, find_popup_root_surface,
         get_popup_toplevel_coords, layer_map_for_output, utils::bbox_from_surface_tree,
     },
     output::Output,
@@ -39,6 +45,41 @@ pub const ABOVE: [Layer; 2] = [Layer::Overlay, Layer::Top];
 pub const BELOW: [Layer; 2] = [Layer::Bottom, Layer::Background];
 
 struct OnPrimary;
+
+struct Stacked {
+    layer: Cell<Layer>,
+    at: Cell<u64>,
+}
+
+static NEXT_STACKED: AtomicU64 = AtomicU64::new(1);
+
+fn restack(surface: &LayerSurface) {
+    let layer = surface.layer();
+    let next = || NEXT_STACKED.fetch_add(1, Ordering::Relaxed);
+    surface.user_data().insert_if_missing(|| Stacked {
+        layer: Cell::new(layer),
+        at: Cell::new(next()),
+    });
+    if let Some(stacked) = surface.user_data().get::<Stacked>()
+        && stacked.layer.replace(layer) != layer
+    {
+        stacked.at.set(next());
+    }
+}
+
+/// The surfaces on a layer of an output, topmost first.
+pub fn stacked(map: &LayerMap, layer: Layer) -> Vec<LayerSurface> {
+    let mut surfaces: Vec<LayerSurface> = map.layers_on(layer).rev().cloned().collect();
+    surfaces.sort_by_key(|surface| {
+        Reverse(
+            surface
+                .user_data()
+                .get::<Stacked>()
+                .map_or(0, |stacked| stacked.at.get()),
+        )
+    });
+    surfaces
+}
 
 fn on_primary(layer: &LayerSurface) -> bool {
     layer.user_data().get::<OnPrimary>().is_some()
@@ -222,6 +263,7 @@ impl State {
         let Some((output, layer)) = self.layer_of(surface) else {
             return false;
         };
+        restack(&layer);
         let initial_configure_sent = with_states(surface, |states| {
             states
                 .data_map
@@ -339,15 +381,13 @@ impl State {
     pub(crate) fn exclusive_layer(&self) -> Option<LayerSurface> {
         ABOVE.iter().find_map(|&layer| {
             self.shell.outputs.iter().find_map(|output| {
-                layer_map_for_output(output)
-                    .layers_on(layer)
-                    .rev()
+                stacked(&layer_map_for_output(output), layer)
+                    .into_iter()
                     .find(|surface| {
                         surface.cached_state().keyboard_interactivity
                             == KeyboardInteractivity::Exclusive
                             && has_buffer(surface.wl_surface())
                     })
-                    .cloned()
             })
         })
     }
@@ -392,14 +432,14 @@ fn desktop_menu_under(
     let map = layer_map_for_output(output);
     let within = point - output.current_location().to_f64();
     BELOW.iter().find_map(|&layer| {
-        map.layers_on(layer).rev().find_map(|surface| {
-            let location = map.layer_geometry(surface)?.loc - surface.geometry().loc;
+        stacked(&map, layer).into_iter().find_map(|surface| {
+            let location = map.layer_geometry(&surface)?.loc - surface.geometry().loc;
             let (hit, at) = surface.surface_under(
                 within - location.to_f64(),
                 WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE,
             )?;
             let origin = (output.current_location() + location + at).to_f64();
-            Some((surface.clone(), (hit, origin)))
+            Some((surface, (hit, origin)))
         })
     })
 }
@@ -412,11 +452,12 @@ fn layer_under(
     let map = layer_map_for_output(output);
     let within = point - output.current_location().to_f64();
     layers.iter().find_map(|&layer| {
-        let surface = map.layer_under(layer, within)?;
-        let location = map.layer_geometry(surface)?.loc - surface.geometry().loc;
-        let (hit, at) =
-            surface.surface_under(within - location.to_f64(), WindowSurfaceType::ALL)?;
-        let origin = (output.current_location() + location + at).to_f64();
-        Some((surface.clone(), (hit, origin)))
+        stacked(&map, layer).into_iter().find_map(|surface| {
+            let location = map.layer_geometry(&surface)?.loc - surface.geometry().loc;
+            let (hit, at) =
+                surface.surface_under(within - location.to_f64(), WindowSurfaceType::ALL)?;
+            let origin = (output.current_location() + location + at).to_f64();
+            Some((surface, (hit, origin)))
+        })
     })
 }
