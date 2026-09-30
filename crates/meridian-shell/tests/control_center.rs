@@ -619,6 +619,7 @@ const OUTPUTS: (i32, i32) = (900, 450);
 const BACK: (i32, i32) = (581, 74);
 const PAGE_SWITCH: (i32, i32) = (908, 74);
 const OSD: (i32, i32) = (592, 519);
+const LEVEL_Y: i32 = 515;
 
 const fn choice(row: i32) -> (i32, i32) {
     (640, 120 + 40 * row)
@@ -1430,6 +1431,39 @@ fn a_volume_key_shows_the_level() {
     center.key("XF86AudioLowerVolume");
     wait_until("the level to show", || center.shows(OSD, MENU_COLOR));
     wait_until("the level to go", || !center.shows(OSD, MENU_COLOR));
+}
+
+fn level_end(center: &Center) -> Option<i32> {
+    let image = center.screenshot();
+    (OSD.0 - 250..OSD.0)
+        .rev()
+        .find(|&x| close_to(image.pixel(x, LEVEL_Y), [0xFF; 3], 8))
+}
+
+#[test]
+fn the_level_glides_to_what_a_key_sets_while_it_shows() {
+    let center = Center::start_with(&[
+        ("org/meridian/sound", "volume-step", "10"),
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    center.key("XF86AudioRaiseVolume");
+    center.wait_volume(0.6);
+    center.session.compositor().settle();
+    let from = level_end(&center).expect("a level");
+    center.key("XF86AudioRaiseVolume");
+    let mut ends = Vec::new();
+    wait_until("the level further along", || {
+        ends.extend(level_end(&center));
+        ends.len() > 12 || ends.last().is_some_and(|&end| end >= from + 12)
+    });
+    center.session.compositor().settle();
+    let to = level_end(&center).expect("a level");
+    assert!(to >= from + 12, "{from} to {to}");
+    assert!(
+        ends.iter().any(|&end| end > from + 2 && end < to - 2),
+        "{ends:?} from {from} to {to}"
+    );
 }
 
 #[test]
