@@ -334,6 +334,7 @@ impl State {
             window.mapped = false;
             // Taken up again from the start once it maps again.
             window.activated = false;
+            window.in_use = Animated::at(0.0);
         }
         self.overview_forget(id);
         self.switcher_forget(id);
@@ -459,13 +460,13 @@ impl State {
     fn set_activated(&mut self, id: WindowId, activated: bool) {
         let animations = self.shell.desktop.animations;
         if let Some(window) = self.shell.window_mut(id) {
-            if window.activated != activated && window.drawn() && animations.enabled {
-                window.refocus = Some(Animated::at(0.0).toward(
-                    1.0,
-                    Spring::QUICK.at_speed(animations.speed),
-                    Instant::now(),
-                ));
-            }
+            let in_use = f64::from(u8::from(activated));
+            window.in_use = if window.drawn() && animations.enabled {
+                let spring = Spring::QUICK.at_speed(animations.speed);
+                window.in_use.toward(in_use, spring, Instant::now())
+            } else {
+                Animated::at(in_use)
+            };
             window.activated = activated;
             window.toplevel().with_pending_state(|state| {
                 if activated {

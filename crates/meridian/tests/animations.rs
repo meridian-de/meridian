@@ -260,6 +260,46 @@ fn without_animations_a_new_style_shows_at_once() {
     );
 }
 
+#[test]
+fn a_titlebar_goes_over_to_its_new_focus_rather_than_switching() {
+    let session = Session::configured(|config| config.desktop.look.dark = true);
+    let _first_client = session.open(Solid::new("first", 0xFF0000).size(320, 180));
+    let first = session.wait_window("first");
+    let _second_client = session.open(Solid::new("second", 0x0000FF).size(200, 120));
+    let second = session.wait_window("second");
+    session.request(Request::Move {
+        window: second.id,
+        x: 20,
+        y: 20,
+    });
+    session.request(Request::Move {
+        window: first.id,
+        x: 400,
+        y: 300,
+    });
+    session.settle();
+    let first = session.window(first.id);
+    let spot = (first.x + 40, first.y + TITLEBAR / 2);
+    let bar = || session.screenshot().pixel(spot.0, spot.1)[0];
+    let behind = bar();
+    session.change_settings(|desktop| {
+        desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            ..Animations::default()
+        };
+    });
+    session.focus(first.id);
+    let changing = bar();
+    session.settle();
+    let in_use = bar();
+    assert!(in_use >= behind + 8, "{behind} behind, {in_use} in use");
+    assert!(
+        changing + 4 <= in_use,
+        "{changing} as the focus changed, {in_use} in use"
+    );
+}
+
 fn calm() -> Session {
     Session::configured(|config| {
         config.desktop.animations = Animations {

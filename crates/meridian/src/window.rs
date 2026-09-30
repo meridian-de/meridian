@@ -104,8 +104,11 @@ pub struct Window {
     /// Where Meridian centered it as it opened, and the middle it was given,
     /// until something else places it.
     pub centred: Option<Centred>,
-    /// The shadow going over to the look of the window's new focus.
-    pub refocus: Option<Animated>,
+    /// How far it looks the window in use, from 0 to 1: on its way while
+    /// the focus changes.
+    pub in_use: Animated,
+    /// How far it is dimmed under a modal dialog of its own, from 0 to 1.
+    pub dimmed: Animated,
     /// How many times its surfaces committed, which tells a capture of it
     /// whether there is anything new.
     pub commits: u64,
@@ -174,7 +177,8 @@ impl Window {
             motion: None,
             resize_anchor: None,
             centred: None,
-            refocus: None,
+            in_use: Animated::at(0.0),
+            dimmed: Animated::at(0.0),
             commits: 0,
             minimizations: 0,
             preview: None,

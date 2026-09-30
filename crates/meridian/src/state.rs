@@ -77,7 +77,7 @@ use smithay::{
 };
 
 use crate::{
-    animation::{Kind, Motion, Pose},
+    animation::{Kind, Motion, Pose, Spring},
     backend::{Backend, headless::Headless, nested::Nested, tty::Tty},
     buffers::Buffers,
     capture::Captures,
@@ -354,10 +354,10 @@ impl Shell {
                 .overview
                 .as_ref()
                 .is_some_and(|overview| overview.animating(Instant::now()))
-            || self
-                .windows
-                .iter()
-                .any(|window| window.motion.is_some() || window.refocus.is_some())
+            || self.windows.iter().any(|window| {
+                let now = Instant::now();
+                window.motion.is_some() || !window.in_use.done(now) || !window.dimmed.done(now)
+            })
             || self
                 .snapping
                 .as_ref()
@@ -374,6 +374,23 @@ impl Shell {
     /// Fades the wallpaper as drawn into the one it is changing to.
     pub fn fade_wallpaper(&mut self) {
         self.wallpaper_fade = wallpaper::Fade::new(Instant::now(), self.desktop.animations);
+    }
+
+    /// Dims the windows a modal dialog blocks, and clears those none does
+    /// any more.
+    pub fn dim_blocked(&mut self, now: Instant) {
+        let spring = self.desktop.animations.spring(Spring::QUICK);
+        let blocked: Vec<bool> = self
+            .windows
+            .iter()
+            .map(|window| self.modal_child(window.id).is_some())
+            .collect();
+        for (window, blocked) in self.windows.iter_mut().zip(blocked) {
+            let dimmed = f64::from(u8::from(blocked));
+            if (window.dimmed.target() - dimmed).abs() > f64::EPSILON {
+                window.dimmed = window.dimmed.toward(dimmed, spring, now);
+            }
+        }
     }
 
     /// Lets go of what has played to its end.
@@ -406,7 +423,6 @@ impl Shell {
             {
                 window.lamp = None;
             }
-            window.refocus.take_if(|fade| fade.done(now));
         }
     }
 
@@ -865,6 +881,7 @@ impl State {
         self.shell.cursor.set_scale(scale);
         self.follow_refresh_rates();
         self.attach_dialogs();
+        self.shell.dim_blocked(now);
         self.draw_switcher();
         self.draw_overview();
         self.lift_curtain(now);

@@ -30,6 +30,16 @@ impl Rgba {
         let a = self.3 * alpha;
         [self.0 * a, self.1 * a, self.2 * a, a]
     }
+
+    fn toward(self, other: Self, share: f32) -> Self {
+        let mix = |from: f32, to: f32| from + (to - from) * share;
+        Self(
+            mix(self.0, other.0),
+            mix(self.1, other.1),
+            mix(self.2, other.2),
+            mix(self.3, other.3),
+        )
+    }
 }
 
 struct Palette {
@@ -59,7 +69,9 @@ const DARK_BACKDROP: Palette = Palette {
 pub struct Content {
     pub width: i32,
     pub title: String,
-    pub active: bool,
+    /// How far it is the window in use, from 0 to 1: on its way while the
+    /// focus changes.
+    pub active: f32,
     pub maximized: bool,
     /// How much the top corners are cut to the window's radius, from none
     /// to whole.
@@ -119,24 +131,31 @@ impl Titlebar {
         (side(look.buttons.left.len()) + side(look.buttons.right.len()) + 2.0 * TITLE_MARGIN) as i32
     }
 
-    /// How the bar is painted, and its title at `scale`, if it has one
-    /// with room for it.
-    pub fn draw(&mut self, look: &Look, content: &Content, scale: i32) -> (Paint, Option<&Title>) {
-        let palette = match (look.dark, content.active) {
-            (false, true) => &LIGHT,
-            (false, false) => &LIGHT_BACKDROP,
-            (true, true) => &DARK,
-            (true, false) => &DARK_BACKDROP,
-        };
-        let content_alpha = if content.active {
-            1.0
+    /// How the bar is painted, and its title at `scale` with how much of
+    /// it shows, if it has one with room for it.
+    pub fn draw(
+        &mut self,
+        look: &Look,
+        content: &Content,
+        scale: i32,
+    ) -> (Paint, Option<(&Title, f32)>) {
+        let (backdrop, active) = if look.dark {
+            (&DARK_BACKDROP, &DARK)
         } else {
-            BACKDROP_CONTENT_ALPHA
+            (&LIGHT_BACKDROP, &LIGHT)
         };
+        let background = backdrop
+            .background
+            .toward(active.background, content.active);
+        let foreground = backdrop
+            .foreground
+            .toward(active.foreground, content.active);
+        let content_alpha =
+            BACKDROP_CONTENT_ALPHA + (1.0 - BACKDROP_CONTENT_ALPHA) * content.active;
         let width = f64::from(content.width);
         let mut paint = Paint {
-            background: palette.background.premultiplied(1.0),
-            foreground: palette.foreground.premultiplied(content_alpha),
+            background: background.premultiplied(1.0),
+            foreground: foreground.premultiplied(content_alpha),
             radius: crate::window::CORNER_RADIUS as f32 * content.round,
             close: None,
             maximize: None,
@@ -174,10 +193,12 @@ impl Titlebar {
             self.title = None;
             return (paint, None);
         }
+        // Written whole and shown in part, so that it is not written
+        // again for every step of the focus changing.
         let written = Written {
             text: content.title.clone(),
             font: look.title_font.clone(),
-            color: palette.foreground.premultiplied(content_alpha),
+            color: foreground.premultiplied(1.0),
             width: 2.0 * half,
             scale,
         };
@@ -191,7 +212,10 @@ impl Titlebar {
         }
         (
             paint,
-            self.title.as_ref().and_then(|(_, title)| title.as_ref()),
+            self.title
+                .as_ref()
+                .and_then(|(_, title)| title.as_ref())
+                .map(|title| (title, content_alpha)),
         )
     }
 
@@ -321,13 +345,52 @@ mod tests {
         let content = Content {
             width: 40_000,
             title: "Wide".to_owned(),
-            active: true,
+            active: 1.0,
             maximized: false,
             round: 1.0,
         };
         let mut titlebar = Titlebar::default();
         let (_, title) = titlebar.draw(&Look::default(), &content, 2);
         assert!(title.is_none());
+    }
+
+    #[test]
+    fn a_bar_between_in_use_and_not_is_painted_between_the_two() {
+        let mut titlebar = Titlebar::default();
+        let mut drawn = |active: f32| {
+            let content = Content {
+                width: 400,
+                title: "Between".to_owned(),
+                active,
+                maximized: false,
+                round: 1.0,
+            };
+            let (paint, title) = titlebar.draw(&Look::default(), &content, 1);
+            let (title, shows) = title.expect("a title");
+            (paint.background[0], paint.foreground[3], shows, title.at)
+        };
+        let (behind, half, in_use) = (drawn(0.0), drawn(0.5), drawn(1.0));
+        assert!(behind.0 < half.0 && half.0 < in_use.0, "the bar itself");
+        assert!(behind.1 < half.1 && half.1 < in_use.1, "its buttons");
+        assert!(behind.2 < half.2 && half.2 < in_use.2, "its title");
+        assert!((in_use.2 - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_title_is_written_once_for_a_focus_that_changes() {
+        let mut titlebar = Titlebar::default();
+        let mut written = |active: f32| {
+            let content = Content {
+                width: 400,
+                title: "Once".to_owned(),
+                active,
+                maximized: false,
+                round: 1.0,
+            };
+            titlebar.draw(&Look::default(), &content, 1);
+            titlebar.title.as_ref().map(|(written, _)| written.clone())
+        };
+        assert_eq!(written(0.0), written(0.6));
     }
 
     #[test]

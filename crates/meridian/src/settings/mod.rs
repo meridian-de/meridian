@@ -15,6 +15,8 @@ pub use self::shortcuts::{
 /// settings app keep too.
 pub use meridian_displays::layouts as displays;
 
+use crate::animation::Spring;
+
 /// Everything Meridian follows of the session's settings.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Desktop {
@@ -276,6 +278,18 @@ pub struct Animations {
     pub minimize: MinimizeEffect,
     /// Asked for less motion: windows stay where they are, and only fade.
     pub reduced: bool,
+}
+
+impl Animations {
+    /// `spring` as it plays: at the speed set, and there at once when
+    /// animations are off.
+    pub fn spring(&self, spring: Spring) -> Spring {
+        spring.at_speed(if self.enabled {
+            self.speed
+        } else {
+            f64::INFINITY
+        })
+    }
 }
 
 impl Default for Animations {

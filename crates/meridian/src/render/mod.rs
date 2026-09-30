@@ -145,10 +145,10 @@ pub fn output_elements(
     now: Instant,
     cursor: bool,
 ) -> Vec<OutputElement> {
-    let blocked: Vec<bool> = shell
+    let dimmed: Vec<f32> = shell
         .windows
         .iter()
-        .map(|window| shell.modal_child(window.id).is_some())
+        .map(|window| window.dimmed.value(now) as f32)
         .collect();
     let windows_ids: Vec<WindowId> = shell.windows.iter().map(|window| window.id).collect();
     let place = Place {
@@ -227,19 +227,19 @@ pub fn output_elements(
     // there over the rest, its highlight right under it.
     let above = |id| overview.is_some_and(|overview| overview.above(id));
     let lifted = |id| selected.is_some_and(|(selected, _, _)| selected == id);
-    let mut order: Vec<_> = windows.iter_mut().zip(blocked).rev().collect();
+    let mut order: Vec<_> = windows.iter_mut().zip(dimmed).rev().collect();
     order.sort_by_key(|(window, _)| (!above(window.id), !lifted(window.id), !window.minimized));
-    for (window, blocked) in order {
+    for (window, dimmed) in order {
         let spread = overview.and_then(|open| open.pose(window.id, now, window.pose(now)));
         let offset = workspaces.window_offset(window, output, now);
         if let (Some(pose), Some(overview)) = (spread, overview) {
             let selected = selected.filter(|_| lifted(window.id));
             if pose.frame.overlaps(output_area(output).to_f64()) {
-                painter.spread_window(window, pose, blocked, overview, selected);
+                painter.spread_window(window, pose, dimmed, overview, selected);
             }
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {
             let opacity = workspaces.window_opacity(window, now);
-            painter.window_on_workspace(window, blocked, output, offset, opacity);
+            painter.window_on_workspace(window, dimmed, output, offset, opacity);
         }
         if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
             painter.snap_preview(snapping);
@@ -456,7 +456,7 @@ impl Painter<'_> {
     fn window_on_workspace(
         &mut self,
         window: &mut Window,
-        blocked: bool,
+        dimmed: f32,
         output: &Output,
         offset: f64,
         opacity: f32,
@@ -465,7 +465,7 @@ impl Painter<'_> {
         pose.frame.loc.x += offset;
         pose.alpha *= opacity;
         let start = self.elements.len();
-        self.window(window, pose, blocked);
+        self.window(window, pose, dimmed);
         if offset == 0.0 {
             return;
         }
@@ -480,7 +480,7 @@ impl Painter<'_> {
         );
     }
 
-    fn window(&mut self, window: &mut Window, pose: Pose, blocked: bool) {
+    fn window(&mut self, window: &mut Window, pose: Pose, dimmed: f32) {
         let pose = Pose {
             alpha: pose.alpha * window.opacity,
             ..pose
@@ -499,8 +499,8 @@ impl Painter<'_> {
                 .extend(elements.into_iter().map(OutputElement::Texture));
         }
         let framing = Framing::new(window, pose);
-        if blocked {
-            self.dim(window, &framing);
+        if dimmed > 0.0 {
+            self.dim(window, &framing, dimmed);
         }
         self.surfaces(window, &framing);
         if window.decorated && pose.round > 0.0 {
@@ -510,10 +510,8 @@ impl Painter<'_> {
 
     fn shadow(&mut self, window: &Window, framing: &Framing) {
         let alpha = framing.pose.alpha * framing.pose.round as f32;
-        let faded = window
-            .refocus
-            .map_or(1.0, |fade| fade.value(self.now) as f32);
-        let looks = [(window.activated, faded), (!window.activated, 1.0 - faded)];
+        let in_use = window.in_use.value(self.now) as f32;
+        let looks = [(true, in_use), (false, 1.0 - in_use)];
         for (active, share) in looks.into_iter().filter(|&(_, share)| share > 0.0) {
             self.elements.extend(
                 self.assets
@@ -533,7 +531,7 @@ impl Painter<'_> {
         }
     }
 
-    fn dim(&mut self, window: &Window, framing: &Framing) {
+    fn dim(&mut self, window: &Window, framing: &Framing, dimmed: f32) {
         let frame = framing.pose.frame;
         self.elements.push(OutputElement::Shape(RoundedRect::new(
             window.ids.dim.clone(),
@@ -541,7 +539,7 @@ impl Painter<'_> {
             Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size),
             [0.0, 0.0, 0.0, DIM],
             Radii::all(framing.radius()),
-            framing.pose.alpha,
+            framing.pose.alpha * dimmed,
         )));
     }
 
@@ -776,14 +774,14 @@ impl Painter<'_> {
         &mut self,
         window: &mut Window,
         pose: Pose,
-        blocked: bool,
+        dimmed: f32,
         overview: &Overview,
         selected: Option<(WindowId, Pose, f64)>,
     ) {
         if overview.closer() == Some(window.id) {
             self.overview_close_button(overview, pose);
         }
-        self.window(window, pose, blocked);
+        self.window(window, pose, dimmed);
         self.overview_highlight(overview, selected);
     }
 
@@ -1358,7 +1356,7 @@ impl Painter<'_> {
         let drawn = crate::titlebar::Content {
             width: framing.real_content.size.w,
             title: window.title(),
-            active: window.activated,
+            active: window.in_use.value(self.now) as f32,
             maximized: window.maximized(),
             round: framing.pose.round as f32,
         };
@@ -1369,7 +1367,7 @@ impl Painter<'_> {
         let text_scale = self.place.scale.x.ceil() as i32;
         let posed = frame != window.frame().to_f64();
         let (paint, title) = window.titlebar.draw(self.look, &drawn, text_scale);
-        if let Some(title) = title {
+        if let Some((title, shows)) = title {
             let at = area.loc + Point::from((title.at.x * stretch.0, title.at.y * stretch.1));
             // Stretched only when posed: a title drawn as it is stays sharp.
             // A size alone would cut the buffer to it rather than scale it.
@@ -1381,7 +1379,7 @@ impl Painter<'_> {
                 self.renderer,
                 self.place.physical(at),
                 &title.buffer,
-                Some(framing.pose.alpha),
+                Some(framing.pose.alpha * shows),
                 posed.then(|| Rectangle::from_size(title.size)),
                 size,
                 Kind::Unspecified,

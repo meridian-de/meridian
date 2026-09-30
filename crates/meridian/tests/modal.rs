@@ -1,6 +1,9 @@
 mod support;
 
-use meridian::control::{Request, Switch, WindowInfo};
+use meridian::{
+    control::{Request, Switch, WindowInfo},
+    settings::Animations,
+};
 
 use support::{BACKGROUND, Decorations, RED, Session, Solid, close_to, solid::Running};
 
@@ -91,6 +94,27 @@ fn the_parent_is_dimmed_until_the_dialog_closes() {
     session.settle();
     let color = session.screenshot().pixel(x, y);
     assert!(close_to(color, RED), "{color:02x?}");
+}
+
+#[test]
+fn the_dim_goes_as_the_dialog_does_rather_than_at_once() {
+    let session = Session::start();
+    let (_client, parent, dialog) = open(&session, Decorations::Server);
+    let (x, y) = left_edge(&parent);
+    session.change_settings(|desktop| {
+        desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            ..Animations::default()
+        };
+    });
+    session.request(Request::Close(dialog.id));
+    session.wait_count(1);
+    let going = session.screenshot().pixel(x, y);
+    assert!(!close_to(going, RED), "{going:02x?}");
+    session.settle();
+    let gone = session.screenshot().pixel(x, y);
+    assert!(close_to(gone, RED), "{gone:02x?}");
 }
 
 #[test]

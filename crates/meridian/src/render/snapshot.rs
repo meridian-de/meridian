@@ -105,7 +105,7 @@ impl Snapshot {
             now: Instant::now(),
             elements: Vec::new(),
         };
-        painter.window(window, pose, blocked);
+        painter.window(window, pose, f32::from(u8::from(blocked)));
         if shadow {
             painter.shadow(window, &Framing::new(window, pose));
         }
@@ -326,7 +326,7 @@ where
         now: Instant::now(),
         elements: Vec::new(),
     };
-    painter.window(window, pose, blocked);
+    painter.window(window, pose, f32::from(u8::from(blocked)));
     let elements = painter.elements;
     let size: Size<i32, Physical> = (size.w, size.h).into();
     let mut framebuffer = renderer.bind(target)?;
@@ -388,7 +388,7 @@ where
             && !hidden.contains(&window.id)
         {
             let pose = window.rest_pose();
-            painter.window(window, pose, blocked);
+            painter.window(window, pose, f32::from(u8::from(blocked)));
         }
     }
     painter.wallpaper(output, shell, bounds);
