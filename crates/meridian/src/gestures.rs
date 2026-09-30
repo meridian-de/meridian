@@ -19,7 +19,7 @@ use smithay::{
     utils::{Logical, Point, SERIAL_COUNTER},
 };
 
-use crate::{shell::output_area, state::State};
+use crate::{animation::Spring, shell::output_area, state::State};
 
 /// How far three fingers go before it is known whether they go across or
 /// up and down.
@@ -283,14 +283,16 @@ impl State {
         let Some(row) = self.shell.workspaces.row_mut(&name) else {
             return;
         };
+        let velocity = if cancelled { 0.0 } else { hold.speed(now) };
         let target = snap(
             hold.raw,
-            if cancelled { 0.0 } else { hold.speed(now) },
+            velocity,
             hold.start,
             row.count().saturating_sub(1),
         );
         let moved = target != hold.start;
-        row.let_go(target, now, speed);
+        let spring = Spring::LIVELY.calmed(animations.reduced).at_speed(speed);
+        row.let_go(target, velocity, spring, now);
         self.tidy_workspaces();
         if moved {
             self.focus(self.front_on(&name));

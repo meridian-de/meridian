@@ -2,7 +2,7 @@
 //! where a window shows on its way, as a pose drawn instead of where it is.
 //! Input and clients only ever see where windows really are.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub use meridian_motion::{Animated, Spring};
 use smithay::utils::{Logical, Point, Rectangle};
@@ -371,64 +371,6 @@ impl Motion {
     }
 }
 
-/// One workspace sliding out of the layout while the next slides in.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Slide {
-    start: Instant,
-    length: Duration,
-    direction: f64,
-    calm: bool,
-}
-
-impl Slide {
-    /// To a workspace further right when `rightwards`, so the one left
-    /// goes out to the left.
-    pub fn new(start: Instant, speed: f64, rightwards: bool) -> Self {
-        Self {
-            start,
-            length: Duration::from_millis(250).div_f64(speed.max(0.01)),
-            direction: if rightwards { -1.0 } else { 1.0 },
-            calm: false,
-        }
-    }
-
-    /// Fades one over to the other when `reduced`, in the same time.
-    #[must_use]
-    pub fn calmed(mut self, reduced: bool) -> Self {
-        self.calm = reduced;
-        self
-    }
-
-    pub fn done(&self, now: Instant) -> bool {
-        now.duration_since(self.start) >= self.length
-    }
-
-    /// How far across the workspace leaving is at `now`, and the one
-    /// coming in, with the layout this wide.
-    pub fn offsets(&self, now: Instant, width: f64) -> (f64, f64) {
-        if self.calm {
-            return (0.0, 0.0);
-        }
-        let leaving = self.along(now) * width * self.direction;
-        (leaving, leaving - self.direction * width)
-    }
-
-    /// How opaque the workspace leaving is at `now`, and the one coming in.
-    pub fn opacities(&self, now: Instant) -> (f32, f32) {
-        if !self.calm {
-            return (1.0, 1.0);
-        }
-        let coming = self.along(now);
-        ((1.0 - coming) as f32, coming as f32)
-    }
-
-    fn along(&self, now: Instant) -> f64 {
-        ease_out(
-            (now.duration_since(self.start).as_secs_f64() / self.length.as_secs_f64()).min(1.0),
-        )
-    }
-}
-
 pub(crate) fn mix(from: f64, to: f64, along: f64) -> f64 {
     from + (to - from) * along
 }
@@ -452,6 +394,8 @@ fn smoothstep(from: f64, to: f64, value: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn pose(x: i32, y: i32, w: i32, h: i32) -> Pose {
@@ -603,40 +547,12 @@ mod tests {
     }
 
     #[test]
-    fn a_calm_slide_fades_one_workspace_out_and_the_other_in_where_they_are() {
-        let start = Instant::now();
-        let slide = Slide::new(start, 1.0, true).calmed(true);
-        let halfway = start + Duration::from_millis(125);
-        assert_eq!(slide.offsets(halfway, 1000.0), (0.0, 0.0));
-        let (leaving, coming) = slide.opacities(halfway);
-        assert!((leaving + coming - 1.0).abs() < 1e-6);
-        assert!(leaving > 0.0 && coming > 0.0);
-        assert_eq!(slide.opacities(start), (1.0, 0.0));
-        assert_eq!(
-            slide.opacities(start + Duration::from_millis(250)),
-            (0.0, 1.0)
-        );
-        let sliding = Slide::new(start, 1.0, true);
-        assert_eq!(sliding.opacities(halfway), (1.0, 1.0));
-    }
-
-    #[test]
     fn a_docked_window_sits_at_the_bottom_middle() {
         let docked = pose(0, 0, 500, 300).docked(Rectangle::from_size((1000, 800).into()));
         assert_eq!(
             docked.frame,
             Rectangle::new((450.0, 740.0).into(), (100.0, 60.0).into())
         );
-    }
-
-    #[test]
-    fn a_slide_to_the_right_moves_both_leftwards_until_the_new_one_is_in_place() {
-        let start = Instant::now();
-        let slide = Slide::new(start, 1.0, true);
-        assert_eq!(slide.offsets(start, 1000.0), (0.0, 1000.0));
-        let end = start + Duration::from_millis(250);
-        assert!(slide.done(end));
-        assert_eq!(slide.offsets(end, 1000.0), (-1000.0, 0.0));
     }
 
     #[test]

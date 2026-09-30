@@ -10,7 +10,7 @@ use std::time::Instant;
 use smithay::{backend::input::InputTime, output::Output};
 
 use crate::{
-    animation::{Animated, Slide, Spring},
+    animation::{Animated, Spring},
     outputs::carried,
     settings::{WorkspaceCount, WorkspaceTarget},
     shell::output_area,
@@ -31,15 +31,24 @@ pub struct Row {
     pub output: String,
     order: Vec<WorkspaceId>,
     active: WorkspaceId,
-    leaving: Option<(WorkspaceId, Slide)>,
-    drag: Option<Drag>,
+    travel: Option<Travel>,
+    leaving: Option<(WorkspaceId, Animated)>,
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Drag {
-    position: f64,
+struct Travel {
+    away: f64,
     settle: Option<Animated>,
     reduced: bool,
+}
+
+/// How a row goes over to the workspace made active.
+#[derive(Debug, Clone, Copy)]
+pub struct Going {
+    pub spring: Spring,
+    /// Cross-fades workspaces in place instead of sliding.
+    pub reduced: bool,
+    pub now: Instant,
 }
 
 impl Row {
@@ -63,83 +72,111 @@ impl Row {
         &self.order
     }
 
+    fn apart(&self, id: WorkspaceId, now: Instant) -> Option<(f64, bool)> {
+        let travel = self.travel?;
+        let away = travel
+            .settle
+            .map_or(travel.away, |settle| settle.value(now));
+        let index = self.index_of(id)? as f64;
+        Some((index - self.active_index() as f64 - away, travel.reduced))
+    }
+
     fn offset(&self, id: WorkspaceId, now: Instant, width: f64) -> Option<f64> {
-        if let Some((position, reduced)) = self.dragged(now) {
-            let away = self.index_of(id)? as f64 - position;
-            return (away.abs() < 1.0).then_some(if reduced { 0.0 } else { away * width });
+        if self.travel.is_some() {
+            let (apart, reduced) = self.apart(id, now)?;
+            return (apart.abs() < 1.0).then_some(if reduced { 0.0 } else { apart * width });
         }
-        let slide = self
-            .leaving
-            .map(|(leaving, slide)| (leaving, slide.offsets(now, width)));
-        match slide {
-            Some((leaving, (out, _))) if id == leaving => Some(out),
-            Some((_, (_, coming))) if id == self.active => Some(coming),
-            None if id == self.active => Some(0.0),
-            _ => None,
-        }
+        let leaving = self.leaving.is_some_and(|(leaving, _)| id == leaving);
+        (leaving || id == self.active).then_some(0.0)
     }
 
     fn opacity(&self, id: WorkspaceId, now: Instant) -> f32 {
-        if let Some((position, true)) = self.dragged(now) {
-            let away = self
-                .index_of(id)
-                .map_or(1.0, |index| index as f64 - position);
-            return (1.0 - away.abs()).clamp(0.0, 1.0) as f32;
+        if self.travel.is_some_and(|travel| travel.reduced) {
+            let apart = self.apart(id, now).map_or(1.0, |(apart, _)| apart);
+            return (1.0 - apart.abs()).clamp(0.0, 1.0) as f32;
         }
         match self.leaving {
-            Some((leaving, slide)) if id == leaving => slide.opacities(now).0,
-            Some((_, slide)) if id == self.active => slide.opacities(now).1,
+            Some((leaving, fade)) if id == leaving => 1.0 - fade.value(now) as f32,
+            Some((_, fade)) if id == self.active => fade.value(now) as f32,
             _ => 1.0,
         }
     }
 
-    fn dragged(&self, now: Instant) -> Option<(f64, bool)> {
-        let drag = self.drag?;
-        Some((
-            drag.settle.map_or(drag.position, |ramp| ramp.value(now)),
-            drag.reduced,
-        ))
-    }
-
     /// Fingers take the row to `position`, a place in it.
     pub fn hold(&mut self, position: f64, reduced: bool) {
-        self.drag = Some(Drag {
-            position,
+        self.leaving = None;
+        self.travel = Some(Travel {
+            away: position - self.active_index() as f64,
             settle: None,
             reduced,
         });
     }
 
-    /// Where the row is while fingers hold it or it settles.
+    /// Which workspace is in the middle while the row travels, as a place
+    /// in the row.
     pub fn position(&self, now: Instant) -> Option<f64> {
-        self.dragged(now).map(|(position, _)| position)
+        self.apart(self.active, now)
+            .map(|(apart, _)| self.active_index() as f64 - apart)
     }
 
-    /// Fingers let go of the row: the workspace at `index` becomes the one
-    /// shown, the row settling on it over `speed` times the usual time.
-    pub fn let_go(&mut self, index: usize, now: Instant, speed: f64) {
-        let Some(drag) = self.drag else {
+    /// Fingers let go of the row going `velocity` workspaces a second: the
+    /// workspace at `index` becomes the one shown, the row settling on it
+    /// from that speed.
+    pub fn let_go(&mut self, index: usize, velocity: f64, spring: Spring, now: Instant) {
+        let (Some(travel), Some(position)) = (self.travel, self.position(now)) else {
             return;
         };
-        let from = drag.settle.map_or(drag.position, |ramp| ramp.value(now));
         self.activate(index, None);
-        self.drag = Some(Drag {
-            settle: Some(Animated::at(from).toward(
-                index as f64,
-                Spring::SMOOTH.at_speed(speed),
+        self.travel = Some(Travel {
+            settle: Some(Animated::let_go(
+                position - self.active_index() as f64,
+                velocity,
+                0.0,
+                spring,
                 now,
             )),
-            ..drag
+            ..travel
         });
     }
 
-    fn activate(&mut self, index: usize, slide: Option<Slide>) {
+    fn activate(&mut self, index: usize, going: Option<Going>) {
         let Some(&id) = self.order.get(index) else {
             return;
         };
+        let was = going.map(|going| {
+            let position = self
+                .position(going.now)
+                .unwrap_or(self.active_index() as f64);
+            let velocity = self
+                .travel
+                .and_then(|travel| travel.settle)
+                .map_or(0.0, |settle| settle.velocity(going.now));
+            (going, position, velocity)
+        });
         let left = std::mem::replace(&mut self.active, id);
-        self.leaving = slide.map(|slide| (left, slide));
-        self.drag = None;
+        (self.travel, self.leaving) = (None, None);
+        match was {
+            Some((going, ..)) if going.reduced => {
+                self.leaving = (left != id).then(|| {
+                    let fade = Animated::at(0.0).toward(1.0, going.spring, going.now);
+                    (left, fade)
+                });
+            }
+            Some((going, position, velocity)) => {
+                self.travel = Some(Travel {
+                    away: 0.0,
+                    settle: Some(Animated::let_go(
+                        position - index as f64,
+                        velocity,
+                        0.0,
+                        going.spring,
+                        going.now,
+                    )),
+                    reduced: false,
+                });
+            }
+            None => {}
+        }
     }
 
     fn add(&mut self, next: &mut u64) {
@@ -176,7 +213,9 @@ impl Row {
         }
         let kept = |row: &Self, index: usize| {
             let id = row.order[index];
-            id == row.active || row.leaving.is_some_and(|(leaving, _)| leaving == id)
+            id == row.active
+                || row.travel.is_some()
+                || row.leaving.is_some_and(|(leaving, _)| leaving == id)
         };
         // Empty ones before the last go once they are left.
         for index in (0..self.order.len() - 1).rev() {
@@ -215,8 +254,8 @@ impl Default for Workspaces {
                 output: String::new(),
                 order: vec![first],
                 active: first,
+                travel: None,
                 leaving: None,
-                drag: None,
             }],
             next: 1,
         }
@@ -297,27 +336,27 @@ impl Workspaces {
     pub fn sliding(&self) -> bool {
         self.rows
             .iter()
-            .any(|row| row.leaving.is_some() || row.drag.is_some())
+            .any(|row| row.leaving.is_some() || row.travel.is_some())
     }
 
     /// Lets go of the slides that have played; whether one did.
     pub fn finish_slides(&mut self, now: Instant) -> bool {
         let mut finished = false;
         for row in &mut self.rows {
-            finished |= row.leaving.take_if(|(_, slide)| slide.done(now)).is_some();
+            finished |= row.leaving.take_if(|(_, fade)| fade.done(now)).is_some();
             finished |= row
-                .drag
-                .take_if(|drag| drag.settle.is_some_and(|ramp| ramp.done(now)))
+                .travel
+                .take_if(|travel| travel.settle.is_some_and(|settle| settle.done(now)))
                 .is_some();
         }
         finished
     }
 
-    fn activate(&mut self, id: WorkspaceId, slide: Option<Slide>) {
+    fn activate(&mut self, id: WorkspaceId, going: Option<Going>) {
         if let Some(row) = self.row_of_mut(id)
             && let Some(index) = row.index_of(id)
         {
-            row.activate(index, slide);
+            row.activate(index, going);
         }
     }
 
@@ -363,8 +402,8 @@ impl Workspaces {
             output: output.to_owned(),
             order: vec![id],
             active: id,
+            travel: None,
             leaving: None,
-            drag: None,
         });
     }
 
@@ -475,20 +514,21 @@ impl State {
         let Some(row) = self.shell.workspaces.row_of(id) else {
             return;
         };
-        let (from, index) = (row.active_index(), row.index_of(id).unwrap_or_default());
         if id == row.active() {
             return;
         }
         self.close_overview(None);
         let animations = self.shell.desktop.animations;
-        let slide = animations.enabled.then(|| {
-            Slide::new(Instant::now(), animations.speed, index > from).calmed(animations.reduced)
+        let going = animations.enabled.then(|| Going {
+            spring: Spring::SMOOTH.at_speed(animations.speed),
+            reduced: animations.reduced,
+            now: Instant::now(),
         });
-        self.activate_workspace(id, slide);
+        self.activate_workspace(id, going);
     }
 
-    pub(crate) fn activate_workspace(&mut self, id: WorkspaceId, slide: Option<Slide>) {
-        self.shell.workspaces.activate(id, slide);
+    pub(crate) fn activate_workspace(&mut self, id: WorkspaceId, going: Option<Going>) {
+        self.shell.workspaces.activate(id, going);
         self.tidy_workspaces();
         self.repoint(InputTime::now());
     }
@@ -638,9 +678,21 @@ mod tests {
         workspaces.tidy(WorkspaceCount::Dynamic, |id| ids.contains(&id));
     }
 
-    fn activate(workspaces: &mut Workspaces, index: usize, slide: Option<Slide>) {
+    fn activate(workspaces: &mut Workspaces, index: usize, going: Option<Going>) {
         let id = row(workspaces).order[index];
-        workspaces.activate(id, slide);
+        workspaces.activate(id, going);
+    }
+
+    fn going(now: Instant, reduced: bool) -> Going {
+        Going {
+            spring: Spring::SMOOTH,
+            reduced,
+            now,
+        }
+    }
+
+    fn after(start: Instant, msec: u64) -> Instant {
+        start + std::time::Duration::from_millis(msec)
     }
 
     fn three(workspaces: &mut Workspaces) -> (WorkspaceId, WorkspaceId, WorkspaceId) {
@@ -682,12 +734,71 @@ mod tests {
         let (_, second, _) = three(&mut workspaces);
         let now = Instant::now();
         workspaces.rows[0].hold(0.6, false);
-        workspaces.rows[0].let_go(1, now, f64::INFINITY);
+        workspaces.rows[0].let_go(1, 0.0, Spring::SMOOTH.at_speed(f64::INFINITY), now);
         assert_eq!(workspaces.rows[0].active, second);
         assert_eq!(workspaces.rows[0].position(now), Some(1.0));
         assert!(workspaces.sliding());
         assert!(workspaces.finish_slides(now));
         assert!(!workspaces.sliding());
+    }
+
+    #[test]
+    fn a_row_let_go_carries_on_from_where_the_fingers_left_it_at_their_speed() {
+        let mut workspaces = Workspaces::default();
+        let (first, second, _) = three(&mut workspaces);
+        let now = Instant::now();
+        workspaces.rows[0].hold(0.4, false);
+        workspaces.rows[0].let_go(1, 3.0, Spring::LIVELY, now);
+        let row = &workspaces.rows[0];
+        assert!((row.position(now).unwrap() - 0.4).abs() < 1e-9);
+        let soon = row.position(after(now, 10)).unwrap();
+        assert!((soon - 0.43).abs() < 0.01, "{soon}");
+        let furthest = (0..400)
+            .map(|step| row.position(after(now, step * 5)).unwrap_or(1.0))
+            .fold(0.0, f64::max);
+        assert!(furthest > 1.0 && furthest < 1.05, "{furthest}");
+        // Past the second, the first is out of sight and the third peeks in.
+        assert_eq!(row.offset(first, after(now, 3000), 1000.0), None);
+        assert_eq!(row.offset(second, after(now, 3000), 1000.0), Some(0.0));
+    }
+
+    #[test]
+    fn a_row_sent_on_again_goes_past_the_workspaces_between_without_a_jump() {
+        let mut workspaces = Workspaces::default();
+        let (first, second, third) = three(&mut workspaces);
+        let now = Instant::now();
+        activate(&mut workspaces, 1, Some(going(now, false)));
+        let turned = after(now, 80);
+        let before = row(&workspaces).position(turned).unwrap();
+        assert!(before > 0.1 && before < 0.9, "{before}");
+        activate(&mut workspaces, 2, Some(going(turned, false)));
+        let row = row(&workspaces);
+        assert!((row.position(turned).unwrap() - before).abs() < 1e-9);
+        assert!(row.offset(first, turned, 1000.0).is_some_and(|at| at < 0.0));
+        assert!(
+            row.offset(second, turned, 1000.0)
+                .is_some_and(|at| at > 0.0)
+        );
+        assert_eq!(row.offset(third, turned, 1000.0), None);
+        let later = after(turned, 3000);
+        assert_eq!(row.offset(third, later, 1000.0), Some(0.0));
+        assert_eq!(row.offset(second, later, 1000.0), None);
+    }
+
+    #[test]
+    fn a_row_asked_for_less_motion_fades_from_the_one_left_to_the_one_shown() {
+        let mut workspaces = Workspaces::default();
+        let (first, second, third) = three(&mut workspaces);
+        let now = Instant::now();
+        activate(&mut workspaces, 2, Some(going(now, true)));
+        let row = row(&workspaces);
+        let halfway = after(now, 100);
+        assert_eq!(row.offset(first, halfway, 1000.0), Some(0.0));
+        assert_eq!(row.offset(third, halfway, 1000.0), Some(0.0));
+        assert_eq!(row.offset(second, halfway, 1000.0), None);
+        let (leaving, coming) = (row.opacity(first, halfway), row.opacity(third, halfway));
+        assert!((leaving + coming - 1.0).abs() < 1e-6);
+        assert!(leaving > 0.1 && coming > 0.1, "{leaving} {coming}");
     }
 
     #[test]
@@ -738,13 +849,18 @@ mod tests {
         let mut workspaces = Workspaces::default();
         workspaces.tidy(WorkspaceCount::Fixed(3), |_| false);
         let now = Instant::now();
-        activate(&mut workspaces, 1, Some(Slide::new(now, 1.0, true)));
+        activate(&mut workspaces, 1, Some(going(now, false)));
+        let now = after(now, 50);
         let [first, second, third] = row(&workspaces).order[..] else {
             unreachable!()
         };
         let row = row(&workspaces);
-        assert_eq!(row.offset(first, now, 100.0), Some(0.0));
-        assert_eq!(row.offset(second, now, 100.0), Some(100.0));
+        let (leaving, coming) = (
+            row.offset(first, now, 100.0).expect("the one leaving"),
+            row.offset(second, now, 100.0).expect("the one coming"),
+        );
+        assert!(leaving < 0.0 && leaving > -100.0, "{leaving}");
+        assert!((coming - leaving - 100.0).abs() < 1e-9, "{coming}");
         assert_eq!(row.offset(third, now, 100.0), None);
     }
 
