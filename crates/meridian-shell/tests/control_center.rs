@@ -1022,6 +1022,51 @@ fn the_card_comes_before_what_is_on_it_and_goes_after() {
 }
 
 #[test]
+fn the_card_fades_where_it_is() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    let behind = center.screenshot();
+    // Between the top row and the tiles, where the card is bare.
+    let bare = (700, 96);
+    // Where the card starts, across and down: the first place nearly as
+    // far from what is behind it as its bare part is, so that its shadow
+    // does not count and how far in it is does not matter.
+    let starts = |image: &Image| {
+        let differs = |x: i32, y: i32| -> u32 {
+            image
+                .pixel(x, y)
+                .iter()
+                .zip(behind.pixel(x, y))
+                .map(|(&now, was)| u32::from(now.abs_diff(was)))
+                .sum()
+        };
+        let card = differs(bare.0, bare.1);
+        let of_it = |x: i32, y: i32| differs(x, y) * 5 >= card * 4;
+        (card > 120).then(|| {
+            (
+                (0..bare.0).find(|&x| of_it(x, bare.1)),
+                (0..bare.1).find(|&y| of_it(bare.0, y)),
+            )
+        })
+    };
+    center.click(STATUS);
+    let mut on_the_way = Vec::new();
+    wait_until("the menu to open", || {
+        let image = center.screenshot();
+        on_the_way.extend(starts(&image));
+        close_to(image.pixel(MENU.0, MENU.1), MENU_COLOR, 8)
+    });
+    center.session.compositor().settle();
+    let rests = starts(&center.screenshot()).expect("a card");
+    assert!(
+        on_the_way.len() > 2 && on_the_way.iter().all(|&started| started == rests),
+        "{on_the_way:?} on the way to {rests:?}"
+    );
+}
+
+#[test]
 fn a_long_network_name_leaves_the_menu_its_width() {
     let center = Center::start();
     center.open_menu();

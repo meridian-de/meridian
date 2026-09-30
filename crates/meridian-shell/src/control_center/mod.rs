@@ -62,7 +62,6 @@ const KEY_HOLD_USEC: i64 = 1_000_000;
 const MENU_FADE: Spring = Spring::SWIFT;
 const PAGE_RESIZE_MSEC: u32 = 160;
 const PAGE_SHIFT: f64 = 12.0;
-const SLIDE: f64 = 8.0;
 
 const PROFILES: &[(&str, &str, &str)] = &[
     (
@@ -135,7 +134,6 @@ pub struct ControlCenter {
     pub button: gtk::MenuButton,
     popover: gtk::Popover,
     frame: gtk::Box,
-    slide: Slide,
     card: gtk::Box,
     pages: gtk::Stack,
     indicators: gtk::Box,
@@ -193,7 +191,7 @@ impl ControlCenter {
         motion::add_timed_style(STYLE);
         let (display, brightness_row) = slider_card("Display");
         let (sound, sound_row) = slider_card("Sound");
-        let (card, slide, pages, unfold) = card_parts();
+        let (card, pages, unfold) = card_parts();
         let center = Rc::new(Self {
             shell: Rc::clone(shell),
             application: application.clone(),
@@ -207,7 +205,6 @@ impl ControlCenter {
                 .has_arrow(false)
                 .build(),
             frame: gtk::Box::new(gtk::Orientation::Vertical, 0),
-            slide,
             card,
             pages,
             indicators: gtk::Box::new(gtk::Orientation::Horizontal, 8),
@@ -385,7 +382,7 @@ impl ControlCenter {
             .append(&gtk::Image::from_icon_name("system-shutdown-symbolic"));
         self.button.set_child(Some(&self.indicators));
         self.card.append(&self.pages);
-        self.frame.append(&self.slide);
+        self.frame.append(&self.card);
         // The menu reaches down to the bottom of the display, so a page in
         // it changes its height inside it rather than growing it a frame at
         // a time. A click under the card closes it, as a click anywhere
@@ -1338,19 +1335,21 @@ impl Drop for ControlCenter {
     }
 }
 
-fn card_parts() -> (gtk::Box, Slide, gtk::Stack, motion::Unfold) {
+fn card_parts() -> (gtk::Box, gtk::Stack, motion::Unfold) {
     let card = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["control-center"])
+        // As tall as what is on it, though that would take more: the room
+        // under the card is not the card's.
+        .vexpand(false)
         .build();
-    let slide = Slide::new(&card);
     let pages = gtk::Stack::builder()
         .hhomogeneous(true)
         .vhomogeneous(false)
         .interpolate_size(true)
         .build();
-    let unfold = motion::Unfold::rising(&slide, Pose::moved(0.0, -SLIDE), &card, &pages);
-    (card, slide, pages, unfold)
+    let unfold = motion::Unfold::new(&card, &pages);
+    (card, pages, unfold)
 }
 
 #[cfg(test)]
