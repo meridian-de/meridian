@@ -2,6 +2,8 @@
 //! back out of it: a picture of it drawn warped, each point of the output
 //! showing the part of the window that pours through there.
 
+use std::time::Instant;
+
 use smithay::{
     backend::renderer::{
         Texture,
@@ -15,7 +17,7 @@ use smithay::{
 };
 
 use super::{Place, snapshot::Snapshot};
-use crate::animation::mix;
+use crate::animation::{AnimatedRect, Spring};
 
 const SAMPLED: &str = include_str!("shaders/sampled.glsl");
 const COVERAGE: &str = include_str!("shaders/coverage.glsl");
@@ -55,8 +57,7 @@ impl LampShader {
 pub struct Lamp {
     id: Id,
     snapshot: Snapshot,
-    icon: Rectangle<f64, Logical>,
-    was: Rectangle<f64, Logical>,
+    icon: AnimatedRect,
     radius: f64,
 }
 
@@ -65,33 +66,15 @@ impl Lamp {
         Self {
             id: Id::new(),
             snapshot,
-            icon,
-            was: icon,
+            icon: AnimatedRect::at(icon),
             radius,
         }
     }
 
-    /// Goes into the icon somewhere else, moving over to it as `settled`,
-    /// how far it has come to the one it was told of last, goes from 0 to 1.
-    pub fn retarget(&mut self, icon: Rectangle<f64, Logical>, settled: f64) {
-        self.was = self.icon_at(settled);
-        self.icon = icon;
-    }
-
-    fn icon_at(&self, settled: f64) -> Rectangle<f64, Logical> {
-        let (was, icon) = (self.was, self.icon);
-        Rectangle::new(
-            (
-                mix(was.loc.x, icon.loc.x, settled),
-                mix(was.loc.y, icon.loc.y, settled),
-            )
-                .into(),
-            (
-                mix(was.size.w, icon.size.w, settled),
-                mix(was.size.h, icon.size.h, settled),
-            )
-                .into(),
-        )
+    /// Goes into the icon somewhere else, moving over to it on `spring`
+    /// from where it goes now.
+    pub fn retarget(&mut self, icon: Rectangle<f64, Logical>, spring: Spring, now: Instant) {
+        self.icon = self.icon.toward(icon, spring, now);
     }
 
     /// Whether a window with this frame bends into the icon: only down,
@@ -105,10 +88,10 @@ impl Lamp {
         shader: &LampShader,
         place: Place,
         along: f64,
-        settled: f64,
+        now: Instant,
     ) -> LampElement {
         let frame = self.snapshot.pose().frame;
-        let icon = self.icon_at(settled);
+        let icon = self.icon.value(now);
         let bounds = place.physical_rect(frame.merge(icon)).to_i32_up();
         let area = self.snapshot.area().to_f64();
         LampElement {

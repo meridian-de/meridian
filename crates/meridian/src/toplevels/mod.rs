@@ -17,7 +17,7 @@ use smithay::{
 use self::management::{Toplevel, ToplevelManagement};
 pub use self::{dock::Dock, management::Request};
 use crate::{
-    animation::Kind,
+    animation::{Kind, Spring},
     security::unsandboxed,
     shell::output_area,
     state::State,
@@ -141,16 +141,16 @@ impl State {
                 // Going into its place as the dock makes room for it, it
                 // follows the place.
                 let to = self.docked(id);
+                let spring = self.shell.desktop.animations.spring(Spring::QUICK);
                 if let Some(window) = self.shell.window_mut(id)
                     && window.minimized
                     && let (Some(motion), Some(to)) = (&mut window.motion, to)
                     && matches!(motion.kind, Kind::Minimize | Kind::Bend)
                 {
                     let now = Instant::now();
-                    let settled = motion.settled(now);
-                    motion.retarget(to, now);
+                    motion.retarget(to, spring, now);
                     if let Some(lamp) = &mut window.lamp {
-                        lamp.retarget(to.frame, settled);
+                        lamp.retarget(to.frame, spring, now);
                     }
                 }
             }

@@ -484,8 +484,7 @@ impl Painter<'_> {
         };
         let bent = window.motion.and_then(|motion| motion.bent(self.now));
         if let (Some(lamp), Some(along)) = (&window.lamp, bent) {
-            let settled = window.motion.map_or(1.0, |motion| motion.settled(self.now));
-            let element = lamp.element(&self.assets.lamp, self.place, along, settled);
+            let element = lamp.element(&self.assets.lamp, self.place, along, self.now);
             self.elements.push(OutputElement::Lamp(element));
             return;
         }

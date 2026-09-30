@@ -157,7 +157,7 @@ pub struct Motion {
     to: Option<Pose>,
     along: Animated,
     carried: Option<Carried>,
-    shifting: Option<Shifting>,
+    shifting: Option<AnimatedRect>,
     calm: bool,
     spring: Spring,
 }
@@ -166,12 +166,6 @@ pub struct Motion {
 struct Carried {
     rate: [f64; 4],
     drift: Animated,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Shifting {
-    was: Pose,
-    amount: Animated,
 }
 
 impl Motion {
@@ -213,35 +207,26 @@ impl Motion {
 
     fn end(&self, now: Instant, here: Pose) -> Pose {
         let to = self.to.unwrap_or(here);
-        self.shifting.map_or(to, |shifting| {
-            let amount = shifting.amount.value(now);
-            shifting.was.toward(to, amount, amount)
+        self.shifting.map_or(to, |shifting| Pose {
+            frame: shifting.value(now),
+            ..to
         })
-    }
-
-    /// How far the end has come to where it was last told to be, from 0 to
-    /// 1; 1 when it was not moved.
-    pub fn settled(&self, now: Instant) -> f64 {
-        self.shifting
-            .map_or(1.0, |shifting| shifting.amount.value(now))
     }
 
     pub fn done(&self, now: Instant) -> bool {
         self.along.done(now)
             && self.carried.is_none_or(|carried| carried.drift.done(now))
-            && self
-                .shifting
-                .is_none_or(|shifting| shifting.amount.done(now))
+            && self.shifting.is_none_or(|shifting| shifting.done(now))
     }
 
-    /// Ends somewhere else, the end moving over to it, so that the window
-    /// does not jump as far along as it is.
-    pub fn retarget(&mut self, to: Pose, now: Instant) {
-        if self.to.is_some() {
-            self.shifting = Some(Shifting {
-                was: self.end(now, to),
-                amount: Animated::let_go(0.0, 0.0, 1.0, self.spring, now),
-            });
+    /// Ends somewhere else, the end moving over to it on `spring`, so that
+    /// the window does not jump as far along as it is. The end keeps the
+    /// speed it has, and so keeps up with one told to be elsewhere again
+    /// each frame.
+    pub fn retarget(&mut self, to: Pose, spring: Spring, now: Instant) {
+        if let Some(was) = self.to {
+            let end = self.shifting.unwrap_or_else(|| AnimatedRect::at(was.frame));
+            self.shifting = Some(end.toward(to.frame, spring, now));
         }
         self.to = Some(to);
     }
@@ -252,9 +237,6 @@ impl Motion {
         self.from.frame.loc += by;
         if let Some(to) = &mut self.to {
             to.frame.loc += by;
-        }
-        if let Some(shifting) = &mut self.shifting {
-            shifting.was.frame.loc += by;
         }
     }
 
@@ -279,8 +261,7 @@ impl Motion {
                 self.spring,
                 now,
             ),
-            // The icon it comes out of goes on moving where it was.
-            shifting: self.shifting.filter(|_| kind == Kind::Unbend),
+            shifting: None,
             ..*self
         };
         true
@@ -377,7 +358,7 @@ impl Motion {
 }
 
 /// A rectangle on its way to where it was last sent.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AnimatedRect([Animated; 4]);
 
 impl AnimatedRect {
@@ -500,13 +481,31 @@ mod tests {
             let mut motion = Motion::new(kind, here, Some(icon), start, 1.0);
             let now = after(start, 200);
             let before = motion.pose(now, here);
-            motion.retarget(moved, now);
+            motion.retarget(moved, Spring::QUICK, now);
             assert_eq!(motion.pose(now, here), before);
-            assert!((motion.settled(now) - 0.0).abs() < 1e-9);
             let end = after(start, 3000);
             assert!(motion.done(end));
             assert_eq!(motion.pose(end, here).frame, moved.frame);
         }
+    }
+
+    #[test]
+    fn a_window_going_into_its_icon_keeps_up_with_one_that_goes_on_moving() {
+        let start = Instant::now();
+        let here = pose(0, 0, 400, 300);
+        let icon = |x: i32| here.iconified(Rectangle::new((x, 760).into(), (40, 40).into()));
+        let mut motion = Motion::new(Kind::Minimize, here, Some(icon(500)), start, 1.0);
+        // A frame at a time, as a dock making room for it tells of it.
+        for frame in 1..=60 {
+            motion.retarget(
+                icon(500 + 2 * frame),
+                Spring::QUICK,
+                after(start, 16 * frame as u64),
+            );
+        }
+        let now = after(start, 16 * 60);
+        let behind = icon(620).frame.loc.x - motion.end(now, here).frame.loc.x;
+        assert!((0.0..20.0).contains(&behind), "{behind} behind");
     }
 
     #[test]

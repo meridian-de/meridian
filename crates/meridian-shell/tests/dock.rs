@@ -1947,6 +1947,53 @@ fn a_bending_window_has_smooth_sides() {
 }
 
 #[test]
+fn a_bending_window_pours_into_its_picture_as_the_dock_makes_room_for_it() {
+    let dock = animated();
+    let compositor = dock.session.compositor();
+    let (bent_window, window) = dock.open(ALPHA);
+    bent_window.paint(0xc0_30_30);
+    compositor.resize_window(window.id, 500, 360);
+    // Two more apps between its app's icon and where the pictures go, out
+    // of its way.
+    let _others = [("one", 0), ("two", 140)].map(|(name, x)| {
+        let (other_window, other) = dock.open(name);
+        compositor.resize_window(other.id, 120, 120);
+        compositor.move_window(other.id, x, 40);
+        other_window
+    });
+    dock.settle();
+    let app = dock.icon_of(window.id);
+    lamp(&dock);
+    compositor.minimize(window.id, true);
+    // The row right over the dock, which only the window's neck crosses.
+    let row = app.y - 14;
+    let mut poured = None;
+    wait_until("the window pouring into the dock", || {
+        let image = dock.screenshot();
+        let neck: Vec<i32> = (0..dock.width)
+            .filter(|&x| close_to(image.pixel(x, row), 0xc0_30_30, 40))
+            .collect();
+        let (Some(left), Some(right), Some(place)) =
+            (neck.first(), neck.last(), compositor.window(window.id).icon)
+        else {
+            return false;
+        };
+        poured = Some(((left + right) / 2, place.x + place.width / 2));
+        true
+    });
+    let (neck, place) = poured.expect("the neck");
+    let icon = app.x + app.width / 2;
+    assert!(
+        place > icon + 60,
+        "the picture at {place}, the icon at {icon}"
+    );
+    assert!(
+        (neck - place).abs() < 16,
+        "pouring in at {neck}, the picture at {place}, the app's icon at {icon}"
+    );
+}
+
+#[test]
 fn a_window_on_another_display_minimizes_to_the_one_dock() {
     let session = Session::builder()
         .outputs(2)
