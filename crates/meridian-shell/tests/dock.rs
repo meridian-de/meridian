@@ -2026,25 +2026,27 @@ fn a_window_of_no_installed_app_shows_the_icon_it_set() {
     });
 }
 
+fn in_a_folder(builder: SessionBuilder) -> SessionBuilder {
+    builder
+        .setting(
+            "org/gnome/desktop/app-folders",
+            "folder-children",
+            "['Tools']",
+        )
+        .setting(
+            "org/gnome/desktop/app-folders/folders/Tools",
+            "name",
+            "'Tools'",
+        )
+        .setting(
+            "org/gnome/desktop/app-folders/folders/Tools",
+            "apps",
+            &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+        )
+}
+
 fn with_a_folder() -> Dock {
-    Dock::start_with(
-        Dock::builder()
-            .setting(
-                "org/gnome/desktop/app-folders",
-                "folder-children",
-                "['Tools']",
-            )
-            .setting(
-                "org/gnome/desktop/app-folders/folders/Tools",
-                "name",
-                "'Tools'",
-            )
-            .setting(
-                "org/gnome/desktop/app-folders/folders/Tools",
-                "apps",
-                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-            ),
-    )
+    Dock::start_with(in_a_folder(Dock::builder()))
 }
 
 fn grid_shown(dock: &Dock) -> bool {
@@ -2105,13 +2107,35 @@ fn escape_closes_the_folder_then_the_icons() {
 }
 
 fn two_pages() -> Dock {
+    two_pages_kept("@as []")
+}
+
+fn two_pages_kept(order: &str) -> Dock {
     let names: Vec<String> = (0..40).map(|number| format!("00page{number:02}")).collect();
     let apps: Vec<&str> = names.iter().map(String::as_str).collect();
     Dock::start_installed(
-        Dock::builder().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
+        Dock::builder()
+            .setting("org/gnome/desktop/app-folders", "folder-children", "@as []")
+            .setting("org/meridian/dock", "app-grid-order", order),
         &apps,
         |session| session.command(SHELL),
     )
+}
+
+fn tile(column: i32, row: i32) -> (i32, i32) {
+    (164 + 136 * column, 195 + 124 * row)
+}
+
+fn names_of_first_row(dock: &Dock) -> Vec<[u8; 3]> {
+    let image = dock.screenshot();
+    let y = tile(0, 0).1 + 42;
+    (tile(0, 0).0 - 60..tile(7, 0).0 + 60)
+        .map(|x| image.pixel(x, y))
+        .collect()
+}
+
+fn grid_order(dock: &Dock) -> String {
+    dock.setting("org.meridian.dock", "app-grid-order")
 }
 
 fn first_tile_light(dock: &Dock) -> u8 {
@@ -2201,6 +2225,7 @@ fn the_arrows_choose_among_what_was_found() {
 const MENU_FIRST: i32 = 106;
 const MENU_NEXT: i32 = 44;
 const MENU_RULE: i32 = 9;
+const SORT_UNDER: i32 = 50;
 
 #[test]
 fn a_tile_s_menu_opens_its_app_and_pins_it_to_the_dock() {
@@ -2374,6 +2399,114 @@ fn a_folder_is_renamed_from_its_title() {
     compositor.key("Return", KeyAction::Tap);
     wait_until("the folder renamed", || {
         folder_key(&dock, "Tools", "name") == "'Work'"
+    });
+}
+
+#[test]
+fn an_icon_dragged_past_others_stays_where_it_is_let_go() {
+    let dock = two_pages();
+    open_grid(&dock);
+    let (x, y) = tile(2, 0);
+    // To the far side of the third: after it.
+    dock.session.compositor().drag(tile(0, 0), (x + 50, y));
+    wait_until("the order kept", || {
+        grid_order(&dock).starts_with(
+            "['00page01.desktop', '00page02.desktop', '00page00.desktop', '00page03.desktop'",
+        )
+    });
+    dock.settle();
+    dock.click(tile(2, 0));
+    dock.wait_launched("00page00");
+}
+
+#[test]
+fn the_icons_come_in_the_order_kept_with_the_rest_after_them() {
+    let dock = two_pages_kept("['00page05.desktop', '00page03.desktop']");
+    open_grid(&dock);
+    dock.click(tile(1, 0));
+    dock.wait_launched("00page03");
+    wait_until("the apps gone", || !grid_shown(&dock));
+    open_grid(&dock);
+    dock.click(tile(2, 0));
+    dock.wait_launched("00page00");
+}
+
+#[test]
+fn the_menu_of_the_pages_sorts_the_icons_by_name_again() {
+    let dock = two_pages_kept("['00page05.desktop']");
+    open_grid(&dock);
+    let beside = (40, 400);
+    dock.session.compositor().right_click(beside.0, beside.1);
+    dock.settle();
+    dock.click((beside.0 + 60, beside.1 + SORT_UNDER));
+    wait_until("the order let go of", || grid_order(&dock) == "@as []");
+    dock.settle();
+    assert!(grid_shown(&dock), "sorting closed the apps");
+    dock.click(tile(0, 0));
+    dock.wait_launched("00page00");
+}
+
+#[test]
+fn a_folder_is_dragged_among_the_icons_as_they_are() {
+    let dock = Dock::start_installed(
+        in_a_folder(Dock::builder()),
+        &[ALPHA, BETA, "00delta", "00gamma"],
+        |session| session.command(SHELL),
+    );
+    open_grid(&dock);
+    let (x, y) = tile(1, 0);
+    // Onto the middle of an app, which a folder goes beside, not into.
+    dock.session.compositor().drag(tile(0, 0), (x + 10, y));
+    wait_until("the order kept", || {
+        grid_order(&dock).starts_with("['00delta.desktop', 'folder:Tools', '00gamma.desktop'")
+    });
+    dock.settle();
+    dock.click(tile(1, 0));
+    wait_until("the folder open", || folder_open(&dock));
+}
+
+#[test]
+fn an_icon_let_go_on_the_middle_of_another_makes_a_folder_where_that_was() {
+    let dock = two_pages_kept("['00page05.desktop', '00page03.desktop', '00page07.desktop']");
+    open_grid(&dock);
+    dock.session.compositor().drag(tile(2, 0), tile(1, 0));
+    let mut children = String::new();
+    wait_until("a folder made", || {
+        children = dock.setting("org.gnome.desktop.app-folders", "folder-children");
+        children != "@as []"
+    });
+    let id = children.trim_matches(&['[', ']', '\''][..]).to_owned();
+    assert_eq!(
+        folder_key(&dock, &id, "apps"),
+        "['00page03.desktop', '00page07.desktop']"
+    );
+    wait_until("the folder in the app's place", || {
+        grid_order(&dock).starts_with(&format!("['00page05.desktop', 'folder:{id}'"))
+    });
+}
+
+#[test]
+fn an_icon_held_at_the_side_turns_the_page_and_stays_on_the_next() {
+    let dock = two_pages();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged(tile(0, 0), (dock.width - 100, 400));
+    dock.settle();
+    let first_page = names_of_first_row(&dock);
+    compositor.move_pointer(dock.width - 10, 400);
+    wait_until("the page turned", || {
+        names_of_first_row(&dock) != first_page
+    });
+    // Away from the side before the page turns again: before the first of
+    // this one, by its near side.
+    let (x, y) = tile(0, 0);
+    compositor.move_pointer(x - 55, y);
+    dock.settle();
+    compositor.move_pointer(x - 54, y);
+    dock.settle();
+    compositor.release();
+    wait_until("the order kept", || {
+        grid_order(&dock).contains("'00page32.desktop', '00page00.desktop', '00page33.desktop'")
     });
 }
 

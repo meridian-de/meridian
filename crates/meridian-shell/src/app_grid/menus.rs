@@ -1,6 +1,7 @@
 //! The menus of Show Apps: a secondary click on a tile opens the tile's own,
 //! with what its app's desktop entry offers, pinning to the dock, and
-//! leaving the folder it is in.
+//! leaving the folder it is in; one on nothing, a menu to sort the tiles by
+//! name again.
 
 use std::rc::Rc;
 
@@ -47,6 +48,14 @@ impl AppGrid {
             }
         });
         actions.add_action(&run);
+        let sort = gio::SimpleAction::new("sort", None);
+        let weak = Rc::downgrade(self);
+        sort.connect_activate(move |_, _| {
+            if let Some(grid) = weak.upgrade() {
+                grid.sort_by_name();
+            }
+        });
+        actions.add_action(&sort);
         self.window.insert_action_group("grid", Some(&actions));
     }
 
@@ -183,6 +192,17 @@ impl AppGrid {
         }
         menu.append_section(None, &keeping);
         menu
+    }
+
+    pub(super) fn offer_sorting(self: &Rc<Self>, x: f64, y: f64) {
+        let menu = gio::Menu::new();
+        menu.append(Some("Sort by Name"), Some("grid.sort"));
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.set_parent(&self.root);
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.set_position(gtk::PositionType::Bottom);
+        popover.set_halign(gtk::Align::Start);
+        self.show_menu(popover.upcast_ref());
     }
 
     fn show_menu(self: &Rc<Self>, popover: &gtk::Popover) {

@@ -36,7 +36,7 @@ button.app-grid-tile.chosen {
     background-color: alpha(white, 0.18);
 }
 button.app-grid-tile.dragged {
-    opacity: 0.3;
+    opacity: 0;
 }
 button.app-grid-tile.drop-target {
     background-color: alpha(white, 0.2);

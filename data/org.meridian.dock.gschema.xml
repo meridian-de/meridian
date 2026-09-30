@@ -40,6 +40,11 @@
       <summary>How Show Apps looks in the dock</summary>
       <description>The name of an icon from the icon theme, or the URI of an image.</description>
     </key>
+    <key name="app-grid-order" type="as">
+      <default>[]</default>
+      <summary>The order of the icons in Show Apps</summary>
+      <description>Desktop file ids, and the folders as "folder:" and their id, in the order they were dragged into. What is not listed comes after the rest; empty, the folders come first and then the apps, each by name.</description>
+    </key>
     <key name="launcher-recent" type="as">
       <default>[]</default>
       <summary>The apps started last from Search or Show Apps</summary>

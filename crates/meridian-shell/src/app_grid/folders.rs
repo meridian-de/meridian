@@ -97,8 +97,8 @@ pub fn shared_name(first: &Searchable, second: &Searchable) -> Option<&'static s
 }
 
 /// Makes a folder of the apps `first` and `second`, named `name` or, for
-/// none, left untitled.
-pub fn make(settings: &gio::Settings, first: &str, second: &str, name: Option<&str>) {
+/// none, left untitled, and returns its id.
+pub fn make(settings: &gio::Settings, first: &str, second: &str, name: Option<&str>) -> String {
     let id = glib::uuid_string_random().to_string();
     let folder = folder_settings(&id);
     let _ = folder.set_string("name", name.unwrap_or(UNTITLED));
@@ -109,11 +109,12 @@ pub fn make(settings: &gio::Settings, first: &str, second: &str, name: Option<&s
         .iter()
         .map(ToString::to_string)
         .collect();
-    children.push(id);
+    children.push(id.clone());
     let _ = settings.set_strv(
         CHILDREN,
         children.iter().map(String::as_str).collect::<Vec<_>>(),
     );
+    id
 }
 
 impl Folder {

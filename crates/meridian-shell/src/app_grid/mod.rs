@@ -1,14 +1,19 @@
 //! Show Apps: the installed apps as pages of icons over all of the
 //! desktop, frosted, with the folders kept in `org.gnome.desktop.app-folders`
-//! first among them. Typing searches all the apps. The arrow keys move a
+//! among them: those first, until the icons are dragged into an order of
+//! the user's own. Typing searches all the apps. The arrow keys move a
 //! highlight among the icons, turning the page at its edge, and Enter opens
 //! the one it is on; the scroll wheel and a swipe turn the pages too. A
-//! secondary click on an icon opens its menu. A click on nothing, or Escape,
-//! closes an open folder and then the whole.
+//! secondary click on an icon opens its menu, and one on nothing a menu to
+//! sort them by name again. A click on nothing, or Escape, closes an open
+//! folder and then the whole.
 
+mod drags;
 mod folders;
 mod keys;
 mod menus;
+mod order;
+mod page;
 
 use std::{
     cell::{Cell, RefCell},
@@ -19,7 +24,7 @@ use adw::prelude::*;
 use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use self::folders::Folder;
+use self::{drags::Carried, folders::Folder, page::TilePage};
 use crate::{
     Shell,
     motion::{self, Spring, Sprung, Unfold},
@@ -40,6 +45,7 @@ const MARGIN_X: i32 = 96;
 const ROOM_ABOVE: i32 = 132;
 const ROOM_BELOW: i32 = 150;
 const FOLDER_COLUMNS: u32 = 4;
+const FOLDER: &str = "folder:";
 /// How the pages are drawn before they come: a little large.
 const ZOOMED: Pose = Pose::scaled(1.06);
 const BEHIND: Pose = Pose::scaled(0.97);
@@ -87,6 +93,8 @@ pub struct AppGrid {
     page: Cell<usize>,
     chosen: RefCell<Option<gtk::Button>>,
     menu_open: Cell<bool>,
+    carried: RefCell<Option<Carried>>,
+    turning: RefCell<Option<(bool, glib::SourceId)>>,
     /// Apps were installed or removed, or folders changed, since the pages
     /// were made.
     stale: Cell<bool>,
@@ -102,7 +110,7 @@ impl Tile {
             Self::App(app) => gio::prelude::AppInfoExt::id(app)
                 .map(|id| id.to_string())
                 .unwrap_or_default(),
-            Self::Folder(folder) => format!("folder:{}", folder.id),
+            Self::Folder(folder) => folder_key(&folder.id),
         }
     }
 }
@@ -193,6 +201,8 @@ impl AppGrid {
             page: Cell::new(0),
             chosen: RefCell::default(),
             menu_open: Cell::new(false),
+            carried: RefCell::default(),
+            turning: RefCell::default(),
             stale: Cell::new(true),
             size: Cell::new((0, 0)),
             closing: Rc::default(),
@@ -227,6 +237,14 @@ impl AppGrid {
                 }
             });
         }
+        if let Some(settings) = &self.settings {
+            let weak = Rc::downgrade(self);
+            settings.connect_changed(Some(order::KEY), move |_, _| {
+                if let Some(grid) = weak.upgrade() {
+                    grid.stale.set(true);
+                }
+            });
+        }
         let weak = Rc::downgrade(self);
         self.search.connect_search_changed(move |search| {
             if let Some(grid) = weak.upgrade() {
@@ -255,6 +273,7 @@ impl AppGrid {
         if self.folders.is_some() {
             self.takes_out_of_folders();
         }
+        self.takes_carried();
 
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -269,7 +288,7 @@ impl AppGrid {
 
         let clicks = gtk::GestureClick::builder().button(0).build();
         let weak = Rc::downgrade(self);
-        clicks.connect_released(move |_, _, x, y| {
+        clicks.connect_released(move |clicks, _, x, y| {
             let Some(grid) = weak.upgrade() else {
                 return;
             };
@@ -287,6 +306,10 @@ impl AppGrid {
                 }
                 return;
             }
+            if clicks.current_button() == gdk::BUTTON_SECONDARY && grid.on_pages() {
+                grid.offer_sorting(x, y);
+                return;
+            }
             grid.close();
         });
         self.root.add_controller(clicks);
@@ -296,6 +319,7 @@ impl AppGrid {
         dragging.connect_motion(move |motion, _, y| {
             if let Some(grid) = weak.upgrade()
                 && y > f64::from(grid.root.height()) - DOCK_REACH
+                && !grid.carries_folder()
             {
                 grid.step_aside(motion.drop().and_then(|drop| drop.drag()));
             }
@@ -417,11 +441,12 @@ impl AppGrid {
             .filter(|(app, _)| !in_folder(app))
             .map(|(app, _)| Tile::App(app.clone()))
             .collect();
-        folders
+        let by_name = folders
             .into_iter()
             .map(|folder| Tile::Folder(Rc::new(folder)))
             .chain(loose)
-            .collect()
+            .collect();
+        order::arranged(by_name, &self.kept_order(), Tile::key)
     }
 
     fn make_pages(self: &Rc<Self>) {
@@ -442,13 +467,15 @@ impl AppGrid {
         );
         let mut pages = Vec::new();
         for chunk in tiles.chunks(columns * rows) {
-            let (page, grid) = page(columns, rows);
+            // As wide as the display, so that the next one is out of sight.
+            let page = TilePage::new(columns, rows);
+            page.set_hexpand(true);
             let placed: Vec<Placed> = chunk
                 .iter()
                 .enumerate()
                 .map(|(index, tile)| {
-                    let button = self.movable_tile(tile);
-                    place(&grid, &button, index, columns);
+                    let button = self.movable_tile(tile, true);
+                    page.add(&button, index);
                     Placed {
                         tile: tile.clone(),
                         button,
@@ -538,7 +565,7 @@ impl AppGrid {
                 let tile = Tile::App(app.clone());
                 let button = self.tile(&tile);
                 self.offers_menu(&button, &tile, true);
-                lets_drag(&button, app);
+                self.lets_drag(&button, &tile, false);
                 self.folder_tiles.append(&button);
                 Placed { tile, button }
             })
@@ -551,13 +578,11 @@ impl AppGrid {
         );
     }
 
-    fn movable_tile(self: &Rc<Self>, tile: &Tile) -> gtk::Button {
+    fn movable_tile(self: &Rc<Self>, tile: &Tile, on_pages: bool) -> gtk::Button {
         let button = self.tile(tile);
         self.offers_menu(&button, tile, false);
-        if let Tile::App(app) = tile {
-            lets_drag(&button, app);
-        }
-        if self.folders.is_some() {
+        self.lets_drag(&button, tile, on_pages);
+        if !on_pages && self.folders.is_some() {
             self.takes_drops(&button, tile);
         }
         button
@@ -615,7 +640,8 @@ impl AppGrid {
                         .zip(searchable(dropped))
                         .and_then(|(first, second)| folders::shared_name(first, second))
                 };
-                folders::make(folders, &id, dropped, name);
+                let made = folders::make(folders, &id, dropped, name);
+                self.takes_place(&tile.key(), &folder_key(&made));
             }
             Tile::Folder(folder) => {
                 if folder.holds(dropped) {
@@ -756,14 +782,14 @@ impl AppGrid {
         while let Some(child) = self.found_page.first_child() {
             self.found_page.remove(&child);
         }
-        let (page, grid) = page(columns, rows);
+        let page = TilePage::new(columns, rows);
         let found: Vec<Placed> = found
             .into_iter()
             .enumerate()
             .map(|(index, (_, app))| {
                 let tile = Tile::App(app);
-                let button = self.movable_tile(&tile);
-                place(&grid, &button, index, columns);
+                let button = self.movable_tile(&tile, false);
+                page.add(&button, index);
                 Placed { tile, button }
             })
             .collect();
@@ -841,36 +867,8 @@ fn folder_parts() -> (gtk::Box, Slide, gtk::Box, gtk::EditableLabel, gtk::FlowBo
     (layer, slide, card, title, tiles)
 }
 
-fn lets_drag(button: &gtk::Button, app: &gio_unix::DesktopAppInfo) {
-    let Some(id) = gio::prelude::AppInfoExt::id(app).map(|id| id.to_string()) else {
-        return;
-    };
-    let source = gtk::DragSource::new();
-    source.set_actions(gdk::DragAction::MOVE);
-    source.connect_prepare(move |_, _, _| Some(gdk::ContentProvider::for_value(&id.to_value())));
-    let icon = gio::prelude::AppInfoExt::icon(app);
-    source.connect_drag_begin(move |source, _| {
-        let Some(button) = source.widget() else {
-            return;
-        };
-        if let Some(icon) = &icon {
-            let paintable = gtk::IconTheme::for_display(&button.display()).lookup_by_gicon(
-                icon,
-                ICON_SIZE,
-                button.scale_factor(),
-                gtk::TextDirection::None,
-                gtk::IconLookupFlags::empty(),
-            );
-            source.set_icon(Some(&paintable), ICON_SIZE / 2, ICON_SIZE / 2);
-        }
-        button.add_css_class("dragged");
-    });
-    source.connect_drag_end(|source, _, _| {
-        if let Some(button) = source.widget() {
-            button.remove_css_class("dragged");
-        }
-    });
-    button.add_controller(source);
+fn folder_key(id: &str) -> String {
+    format!("{FOLDER}{id}")
 }
 
 fn int(count: usize) -> i32 {
@@ -885,29 +883,6 @@ fn fitting(width: i32, height: i32) -> (usize, usize) {
     let columns = ((width - 2 * MARGIN_X) / TILE_WIDTH).clamp(3, 8);
     let rows = ((height - ROOM_ABOVE - ROOM_BELOW) / TILE_HEIGHT).clamp(2, 6);
     (columns as usize, rows as usize)
-}
-
-fn page(columns: usize, rows: usize) -> (gtk::Box, gtk::Grid) {
-    let page = gtk::Box::builder()
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .width_request(int(columns) * TILE_WIDTH)
-        .height_request(int(rows) * TILE_HEIGHT)
-        .build();
-    let grid = gtk::Grid::builder()
-        .halign(gtk::Align::Start)
-        .valign(gtk::Align::Start)
-        .build();
-    for column in 0..columns {
-        let spacer = gtk::Box::builder().width_request(TILE_WIDTH).build();
-        grid.attach(&spacer, int(column), int(rows), 1, 1);
-    }
-    for row in 0..rows {
-        let spacer = gtk::Box::builder().height_request(TILE_HEIGHT).build();
-        grid.attach(&spacer, int(columns), int(row), 1, 1);
-    }
-    page.append(&grid);
-    (page, grid)
 }
 
 fn app_name(app: &gio_unix::DesktopAppInfo) -> String {
