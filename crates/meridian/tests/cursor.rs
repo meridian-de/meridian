@@ -168,3 +168,60 @@ fn the_cursor_follows_the_theme_and_size_set() {
         "the arrow of no theme",
     );
 }
+
+fn theme_of_one_colour(argb: u32) -> tempfile::TempDir {
+    const SIDE: u32 = 8;
+    const IMAGE: u32 = 0xFFFD_0002;
+    let directory = tempfile::tempdir().expect("a directory for the theme");
+    let words = [
+        // The file: its header's length, version and count of chunks, then
+        // where the one chunk is.
+        16,
+        0x1_0000,
+        1,
+        IMAGE,
+        SIDE,
+        28,
+        // The chunk: its header's length, then the image's version, width,
+        // height, hotspot and delay.
+        36,
+        IMAGE,
+        SIDE,
+        1,
+        SIDE,
+        SIDE,
+        SIDE / 2,
+        SIDE / 2,
+        0,
+    ]
+    .into_iter()
+    .chain(std::iter::repeat_n(argb, (SIDE * SIDE) as usize));
+    let mut file = b"Xcur".to_vec();
+    file.extend(words.flat_map(u32::to_le_bytes));
+    let cursors = directory.path().join("cursors");
+    std::fs::create_dir(&cursors).expect("the theme's cursors");
+    std::fs::write(cursors.join("default"), file).expect("the theme's arrow");
+    directory
+}
+
+#[test]
+fn a_theme_s_cursor_keeps_its_colours() {
+    let session = Session::start();
+    let at = (300, 200);
+    point_at(&session, at);
+    session.settle();
+    let theme = theme_of_one_colour(0xFFFF_0000);
+    session.change_settings(|desktop| {
+        desktop.look.cursor_theme = theme.path().to_string_lossy().into_owned();
+        desktop.look.cursor_size = 8;
+    });
+    let mut seen = BACKGROUND;
+    wait_until(
+        || {
+            seen = copy(&session, true).pixel(at.0, at.1);
+            seen != BACKGROUND
+        },
+        "the theme's cursor",
+    );
+    assert!(close_to(seen, RED), "red is shown as {seen:?}");
+}

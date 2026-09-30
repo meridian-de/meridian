@@ -194,9 +194,11 @@ fn frames(images: &[xcursor::parser::Image], pixels: u32, scale: i32) -> Vec<Fra
         .iter()
         .filter(|image| image.size == nearest)
         .map(|image| Frame {
+            // In the order of the file whatever the field's name: words
+            // of alpha, red, green and blue, the low byte first.
             buffer: MemoryRenderBuffer::from_slice(
                 &image.pixels_rgba,
-                Fourcc::Abgr8888,
+                Fourcc::Argb8888,
                 (image.width.cast_signed(), image.height.cast_signed()),
                 scale,
                 Transform::Normal,
