@@ -128,8 +128,12 @@ fn a_fullscreen_window_in_front_covers_the_panels() {
     };
     assert!(!panel_shown());
 
-    let (_other_client, _) = session.open_window(Solid::new("other", 0xFF0000));
-    assert!(panel_shown(), "hidden with another window in front");
+    // A window in front smaller than the output leaves it covered, as a
+    // dialog or a picture in picture does; one maximized does not.
+    let (_other_client, other) = session.open_window(Solid::new("other", 0xFF0000));
+    assert!(!panel_shown(), "shown with a small window in front");
+    session.maximize(other.id, Switch::On);
+    assert!(panel_shown(), "hidden with a maximized window in front");
     session.focus(game.id);
     assert!(!panel_shown());
     session.fullscreen(game.id, Switch::Off);

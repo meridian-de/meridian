@@ -65,14 +65,17 @@ pub fn layer_location(output: &Output, layer: &LayerSurface) -> Option<Point<i32
 
 impl Shell {
     /// The layers shown over the windows on an output, topmost first: a
-    /// fullscreen window in front covers all but the overlay.
+    /// fullscreen window in front covers all but the overlay. The topmost
+    /// window filling the output decides, as smaller ones in front of a
+    /// fullscreen one, its dialogs or a picture in picture, leave the rest
+    /// of it covering the output.
     pub fn layers_above(&self, output: &Output) -> &'static [Layer] {
         let area = output_area(output);
-        let front = self
-            .windows
-            .iter()
-            .rev()
-            .find(|window| self.shows(window) && window.frame().overlaps(area));
+        let front = self.windows.iter().rev().find(|window| {
+            self.shows(window)
+                && window.frame().overlaps(area)
+                && (window.fullscreen() || window.looks_maximized())
+        });
         if front.is_some_and(Window::fullscreen) {
             &ABOVE[..1]
         } else {
