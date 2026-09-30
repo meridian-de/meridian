@@ -108,10 +108,12 @@ fn windows_can_go_away_mid_animation() {
     );
 }
 
-fn opening(speed: f64) -> [u8; 3] {
+fn closing(speed: f64) -> [u8; 3] {
     let session = animated(speed);
-    let _client = session.open(Solid::new("opened", 0xFF0000).size(320, 220));
-    let window = session.wait_window("opened");
+    let _client = session.open(Solid::new("closed", 0xFF0000).size(320, 220));
+    let window = session.wait_window("closed");
+    session.settle();
+    session.request(Request::Close(window.id));
     thread::sleep(Duration::from_millis(150));
     session
         .screenshot()
@@ -120,27 +122,85 @@ fn opening(speed: f64) -> [u8; 3] {
 
 #[test]
 fn they_play_at_the_speed_set() {
-    assert_ne!(
-        opening(0.25),
-        [0xFF, 0, 0],
-        "a quarter as fast, the window was already there"
+    let [red, green, _] = closing(0.25);
+    assert!(
+        i32::from(red) - i32::from(green) > 40,
+        "a quarter as fast, the window was already gone"
     );
-    assert_eq!(opening(4.0), [0xFF, 0, 0]);
+    assert_eq!(closing(4.0), BACKGROUND);
 }
 
 #[test]
-fn a_window_closed_is_gone_at_once() {
+fn a_window_opens_at_once() {
+    let session = animated(0.25);
+    let _client = session.open(Solid::new("opened", 0xFF0000).size(320, 220));
+    let window = session.wait_window("opened");
+    let image = session.screenshot();
+    for (x, y) in [
+        (window.x + window.width / 2, window.y + window.height / 2),
+        (window.x + 3, window.y + window.height / 2),
+    ] {
+        assert_eq!(image.pixel(x, y), [0xFF, 0, 0], "at {x}, {y}");
+    }
+}
+
+#[test]
+fn a_window_closed_fades_where_it_is() {
     let session = animated(0.25);
     let _client = session.open(Solid::new("closed", 0xFF0000).size(320, 220));
     let window = session.wait_window("closed");
     session.settle();
     session.request(Request::Close(window.id));
+    thread::sleep(Duration::from_millis(250));
+    let image = session.screenshot();
+    let reddish = |x: i32, y: i32| {
+        let [red, green, _] = image.pixel(x, y);
+        i32::from(red) - i32::from(green)
+    };
+    let (middle, edge) = (
+        reddish(window.x + window.width / 2, window.y + window.height / 2),
+        reddish(window.x + 2, window.y + window.height / 2),
+    );
+    assert!(
+        middle > 30 && middle < 240,
+        "{middle} in the middle, not half faded"
+    );
+    assert!((edge - middle).abs() <= 8, "{edge} at its edge: it shrank");
+}
+
+#[test]
+fn a_window_closed_on_another_workspace_is_not_seen_closing_here() {
+    let session = animated(0.25);
+    let _client = session.open(Solid::new("away", 0xFF0000).size(320, 220));
+    let window = session.wait_window("away");
+    session.request(Request::MoveToWorkspace {
+        window: window.id,
+        workspace: 2,
+    });
+    session.request(Request::Workspaces(Some(1)));
+    session.settle();
+    let middle = (window.x + window.width / 2, window.y + window.height / 2);
+    assert_eq!(session.screenshot().pixel(middle.0, middle.1), BACKGROUND);
+    session.request(Request::Close(window.id));
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(session.screenshot().pixel(middle.0, middle.1), BACKGROUND);
+}
+
+#[test]
+fn a_window_whose_client_quits_on_close_is_seen_closing() {
+    let session = animated(0.25);
+    let client = session.open(Solid::new("closed", 0xFF0000).size(320, 220));
+    let window = session.wait_window("closed");
+    session.settle();
+    session.request(Request::Close(window.id));
+    drop(client);
     session.wait_count(0);
-    assert_eq!(
-        session
-            .screenshot()
-            .pixel(window.x + window.width / 2, window.y + window.height / 2),
-        BACKGROUND
+    let [red, green, _] = session
+        .screenshot()
+        .pixel(window.x + window.width / 2, window.y + window.height / 2);
+    assert!(
+        i32::from(red) - i32::from(green) > 40,
+        "the window was gone at once"
     );
 }
 
@@ -385,27 +445,5 @@ fn with_reduced_motion_a_window_minimizing_fades_where_it_is() {
             .screenshot()
             .pixel(window.x + window.width / 2, window.y + window.height / 2),
         BACKGROUND
-    );
-}
-
-#[test]
-fn with_reduced_motion_a_window_opens_in_place_by_fading_in() {
-    let session = Session::configured(|config| {
-        config.desktop.animations = Animations {
-            enabled: true,
-            speed: 0.1,
-            reduced: true,
-            ..Animations::default()
-        };
-    });
-    let _client = session.open(Solid::new("opened", 0xFF0000).size(320, 220));
-    let window = session.wait_window("opened");
-    // Opening at its full size, not grown from a smaller one.
-    let color = session
-        .screenshot()
-        .pixel(window.x + 3, window.y + window.height / 2);
-    assert!(
-        color != BACKGROUND && color != [0xFF, 0, 0],
-        "{color:02x?} at the window's edge is not the window half faded in"
     );
 }

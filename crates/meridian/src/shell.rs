@@ -12,7 +12,10 @@ use smithay::{
     },
     utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
     wayland::{
-        compositor::add_destruction_hook,
+        compositor::{
+            BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook,
+            with_states,
+        },
         shell::{wlr_layer::KeyboardInteractivity, xdg::ToplevelSurface},
     },
 };
@@ -25,7 +28,7 @@ use crate::{
     render::lamp::Lamp,
     render::snapshot::Reshaped,
     settings::{MinimizeEffect, TileGaps, WindowButton},
-    state::State,
+    state::{Closing, State},
     tiling::{TILED, Tile},
     titlebar::Titlebar,
     window::{CORNER_RADIUS, Centred, Window, WindowId, center},
@@ -61,6 +64,23 @@ pub fn output_area(output: &Output) -> Rectangle<i32, Logical> {
 impl State {
     pub(crate) fn add_window(&mut self, toplevel: ToplevelSurface) {
         let id = self.shell.next_window_id();
+        // Once a commit takes the buffer away, what the window showed is
+        // gone: it is drawn for the way out before.
+        add_pre_commit_hook::<Self, _>(toplevel.wl_surface(), move |state, _, surface| {
+            let unmapping = with_states(surface, |states| {
+                matches!(
+                    states
+                        .cached_state
+                        .get::<SurfaceAttributes>()
+                        .pending()
+                        .buffer,
+                    Some(BufferAssignment::Removed)
+                )
+            });
+            if unmapping {
+                state.play_closing(id);
+            }
+        });
         // A client that quits takes its surfaces with it, and Smithay forgets
         // what they showed in a hook of its own, run after this one.
         add_destruction_hook::<Self, _>(toplevel.wl_surface(), |state, surface| {
@@ -72,6 +92,42 @@ impl State {
             .push(Window::new(id, toplevel, workspace));
     }
 
+    fn play_closing(&mut self, id: WindowId) {
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        if !self.shell.desktop.animations.enabled
+            || !window.drawn()
+            || !self.shell.workspaces.shows(window)
+        {
+            return;
+        }
+        let now = Instant::now();
+        let from = window.pose(now);
+        let rate = window
+            .motion
+            .map(|going| going.rate(now, window.target_pose()));
+        let under = self
+            .shell
+            .windows
+            .iter()
+            .skip_while(|window| window.id != id)
+            .skip(1)
+            .find(|window| window.drawn())
+            .map(|window| window.id);
+        let Some(snapshot) = self.backend.gpu_mut().snapshot(&mut self.shell, id) else {
+            return;
+        };
+        let to = Pose { alpha: 0.0, ..from };
+        if let Some(motion) = self.shell.motion(Kind::Close, from, Some(to)) {
+            self.shell.closing.push(Closing {
+                snapshot,
+                motion: rate.map_or(motion, |rate| motion.carrying(rate, now)),
+                under,
+            });
+        }
+    }
+
     pub(crate) fn remove_window(&mut self, surface: &WlSurface) {
         let Some(id) = self
             .shell
@@ -81,6 +137,7 @@ impl State {
             return;
         };
         self.remember_place(id);
+        self.play_closing(id);
         let Some(index) = self.shell.windows.iter().position(|window| window.id == id) else {
             return;
         };
@@ -255,12 +312,6 @@ impl State {
         // A window made for a drag opens under the pointer.
         if opening {
             self.carry_window();
-        }
-        if opening && let Some(rest) = self.shell.window(id).map(Window::rest_pose) {
-            let motion = self.shell.motion(Kind::Open, rest.shrunk(), None);
-            if let Some(window) = self.shell.window_mut(id) {
-                window.motion = motion;
-            }
         }
         self.shell.focus_order.insert(0, id);
         self.notify(WindowChange::Open, id);

@@ -233,6 +233,8 @@ pub struct State {
 pub struct Shell {
     /// Bottom to top.
     pub windows: Vec<Window>,
+    /// Windows gone, still fading out, bottom to top.
+    pub closing: Vec<Closing>,
     /// Menus and icons of drags gone, fading out, bottom to top.
     pub leaving: Vec<Leaving>,
     /// Mapped windows, most recently focused first; minimized ones at the
@@ -316,6 +318,16 @@ pub struct Leaving {
     pub over: Option<WindowId>,
 }
 
+/// A window that is gone, as it showed last.
+#[derive(Debug)]
+pub struct Closing {
+    pub snapshot: Snapshot,
+    pub motion: Motion,
+    /// The window it stays under; on top of all when none, or once that
+    /// one is gone too.
+    pub under: Option<WindowId>,
+}
+
 impl Shell {
     pub fn new(desktop: Desktop) -> Self {
         let mut workspaces = Workspaces::default();
@@ -346,7 +358,8 @@ impl Shell {
 
     /// Whether anything is still on its way.
     pub fn animating(&self) -> bool {
-        !self.leaving.is_empty()
+        !self.closing.is_empty()
+            || !self.leaving.is_empty()
             || self.workspaces.sliding()
             || self
                 .overview
@@ -404,6 +417,7 @@ impl Shell {
 
     /// Lets go of what has played to its end.
     pub fn finish_animations(&mut self, now: Instant) {
+        self.closing.retain(|closing| !closing.motion.done(now));
         self.leaving.retain(|leaving| !leaving.motion.done(now));
         self.overview.take_if(|overview| overview.over(now));
         self.theme_fade.take_if(|fade| fade.alpha(now).is_none());

@@ -61,7 +61,7 @@ use crate::{
     settings::Look,
     shell::output_area,
     snap_layouts::{self, SnapLayouts},
-    state::{DragIcon, Shell},
+    state::{Closing, DragIcon, Shell},
     switcher::{self, Switcher},
     theme_fade::ThemeFade,
     tiling::Snapping,
@@ -150,6 +150,7 @@ pub fn output_elements(
         .iter()
         .map(|window| window.dimmed.value(now) as f32)
         .collect();
+    let windows_ids: Vec<WindowId> = shell.windows.iter().map(|window| window.id).collect();
     let place = Place {
         origin: output.current_location(),
         scale: Scale::from(output.current_scale().fractional_scale()),
@@ -206,7 +207,7 @@ pub fn output_elements(
         .map(output_area)
         .reduce(Rectangle::merge)
         .unwrap_or_default();
-    let (windows, workspaces) = (&mut shell.windows, &shell.workspaces);
+    let (gone, windows, workspaces) = (&shell.closing, &mut shell.windows, &shell.workspaces);
     let snapping = shell.snapping.as_ref();
     let overview = shell.overview.as_ref();
     let selected = overview.and_then(|overview| {
@@ -218,6 +219,21 @@ pub fn output_elements(
     if let (Some(overview), Some((_, pose, _))) = (overview, selected) {
         painter.overview_title(overview, pose);
     }
+    // Topmost first, so each goes right after the window it stays under.
+    let closings_under = |painter: &mut Painter, above: Option<WindowId>| {
+        let stays = |closing: &&Closing| match closing.under {
+            Some(id) if windows_ids.contains(&id) => Some(id) == above,
+            _ => above.is_none(),
+        };
+        for closing in gone.iter().rev().filter(stays) {
+            let pose = closing.motion.pose(painter.now, closing.snapshot.pose());
+            let element = closing
+                .snapshot
+                .element(painter.renderer, painter.place, pose);
+            painter.elements.push(OutputElement::Texture(element));
+        }
+    };
+    closings_under(&mut painter, None);
     // Minimizing, windows go over the ones left shown, which the focus
     // passing to them raised; a window dragged in the overview, or going
     // into a workspace's picture, goes over them all, and the one selected
@@ -242,6 +258,7 @@ pub fn output_elements(
         if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
             painter.snap_preview(snapping);
         }
+        closings_under(&mut painter, Some(window.id));
     }
     if let Some(overview) = overview {
         let ringed = [

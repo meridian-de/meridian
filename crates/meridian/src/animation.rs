@@ -1,5 +1,5 @@
-//! Windows opening, minimizing, coming back and changing shape, and what is
-//! gone fading away:
+//! Windows minimizing, coming back and changing shape, and what is gone
+//! fading away:
 //! where a window shows on its way, as a pose drawn instead of where it is.
 //! Input and clients only ever see where windows really are.
 
@@ -8,7 +8,6 @@ use std::time::Instant;
 pub use meridian_motion::{Animated, Spring};
 use smithay::utils::{Logical, Point, Rectangle};
 
-const SHRINK: f64 = 0.1;
 const DOCKED: f64 = 0.2;
 
 /// Where and how a window shows.
@@ -33,24 +32,6 @@ impl Pose {
             alpha: 1.0,
             round: if rounded { 1.0 } else { 0.0 },
             whole: true,
-        }
-    }
-
-    /// Smaller about its middle, and unseen: where a window opens from.
-    pub fn shrunk(self) -> Self {
-        let frame = self.frame;
-        let (w, h) = (frame.size.w * (1.0 - SHRINK), frame.size.h * (1.0 - SHRINK));
-        Self {
-            frame: Rectangle::new(
-                (
-                    frame.loc.x + (frame.size.w - w) / 2.0,
-                    frame.loc.y + (frame.size.h - h) / 2.0,
-                )
-                    .into(),
-                (w, h).into(),
-            ),
-            alpha: 0.0,
-            ..self
         }
     }
 
@@ -120,8 +101,8 @@ impl Pose {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    Open,
-    /// A menu that is gone, or what a drag throws away, fading.
+    /// A window or a menu that is gone, or what a drag throws away, fading
+    /// where it was.
     Close,
     Minimize,
     Restore,
@@ -140,7 +121,7 @@ pub enum Kind {
 impl Kind {
     fn spring(self) -> Spring {
         match self {
-            Self::Open | Self::Close => Spring::SWIFT,
+            Self::Close => Spring::SWIFT,
             Self::Reshape | Self::Spread | Self::Minimize | Self::Restore | Self::Return => {
                 Spring::SMOOTH
             }
@@ -316,7 +297,7 @@ impl Motion {
                 alpha: alpha(self.from.alpha, to.alpha),
                 ..self.from
             },
-            Kind::Open | Kind::Restore | Kind::Unbend => Pose {
+            Kind::Restore | Kind::Unbend => Pose {
                 alpha: alpha(self.from.alpha, to.alpha),
                 ..to
             },
@@ -336,7 +317,7 @@ impl Motion {
             return self.faded(to, along.clamp(0.0, 1.0));
         }
         let faded = match self.kind {
-            Kind::Open | Kind::Close | Kind::Spread | Kind::Reshape => along,
+            Kind::Close | Kind::Spread | Kind::Reshape => along,
             // Fading only once it is small, and seen as soon as it comes.
             Kind::Minimize | Kind::Bend | Kind::Return => smoothstep(0.5, 1.0, along),
             Kind::Restore | Kind::Unbend => smoothstep(0.0, 0.25, along),
@@ -417,8 +398,9 @@ mod tests {
     fn a_motion_starts_where_it_was_and_ends_where_the_window_is() {
         let start = Instant::now();
         let here = pose(100, 100, 400, 300);
-        let motion = Motion::new(Kind::Open, here.shrunk(), None, start, 1.0);
-        assert_eq!(motion.pose(start, here), here.shrunk());
+        let small = pose(120, 115, 360, 270);
+        let motion = Motion::new(Kind::Restore, small, None, start, 1.0);
+        assert_eq!(motion.pose(start, here), small);
         assert!(!motion.done(after(start, 100)));
         let end = after(start, 2000);
         assert!(motion.done(end));
@@ -429,9 +411,10 @@ mod tests {
     fn speed_shortens_a_motion() {
         let start = Instant::now();
         let here = pose(0, 0, 100, 100);
-        let fast = Motion::new(Kind::Close, here, Some(here.shrunk()), start, 4.0);
+        let gone = Pose { alpha: 0.0, ..here };
+        let fast = Motion::new(Kind::Close, here, Some(gone), start, 4.0);
         assert!(fast.done(after(start, 200)));
-        let slow = Motion::new(Kind::Close, here, Some(here.shrunk()), start, 0.25);
+        let slow = Motion::new(Kind::Close, here, Some(gone), start, 0.25);
         assert!(!slow.done(after(start, 750)));
     }
 
@@ -556,10 +539,6 @@ mod tests {
         assert_eq!(pose.frame, here.frame);
         assert!(pose.alpha > 0.1 && pose.alpha < 0.9, "{}", pose.alpha);
         assert_eq!(coming.pose(end, here), here);
-
-        let opening = Motion::new(Kind::Open, here.shrunk(), None, start, 1.0).calmed(true);
-        assert_eq!(opening.pose(start, here).frame, here.frame);
-        assert!(opening.pose(start, here).alpha <= 0.0);
     }
 
     #[test]
