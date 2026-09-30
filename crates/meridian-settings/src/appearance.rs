@@ -72,7 +72,7 @@ fn bind_style(
     interface
         .bind("enable-animations", &animations, "active")
         .build();
-    let speed: adw::ComboRow = object(builder, "animation_speed");
+    let speed: gtk::Widget = object(builder, "animation_speed_row");
     let effect: adw::ComboRow = object(builder, "minimize_effect");
     if let Some(appearance) = appearance {
         for key in ["glass", "shell-dark"] {
@@ -85,15 +85,7 @@ fn bind_style(
                 .build();
         }
         bind_clarity(builder, appearance);
-        bind_choices(
-            &speed,
-            appearance,
-            "animation-speed",
-            [0.5, 1.0, 1.5, 2.0]
-                .map(|speed: f64| speed.to_variant())
-                .into(),
-            Some(|speed| format!("{}× Speed", speed.get::<f64>().unwrap_or(1.0))),
-        );
+        bind_speed(builder, appearance);
         bind_choices(
             &effect,
             appearance,
@@ -108,7 +100,7 @@ fn bind_style(
             vec!["menu".to_variant(), "full-screen".to_variant()],
             None,
         );
-        for row in [&speed, &effect] {
+        for row in [&speed, effect.upcast_ref()] {
             animations
                 .bind_property("active", row, "sensitive")
                 .sync_create()
@@ -156,6 +148,21 @@ fn bind_style(
     };
     show(interface);
     interface.connect_changed(Some("accent-color"), move |interface, _| show(interface));
+}
+
+fn bind_speed(builder: &gtk::Builder, appearance: &gio::Settings) {
+    appearance
+        .bind(
+            "animation-speed",
+            &object::<gtk::Scale>(builder, "animation_speed").adjustment(),
+            "value",
+        )
+        .mapping(|speed, _| Some(speed.get::<f64>()?.max(0.01).log2().to_value()))
+        .set_mapping(|doublings, _| {
+            let speed = 2_f64.powf(doublings.get::<f64>().ok()?);
+            Some(((speed * 100.0).round() / 100.0).to_variant())
+        })
+        .build();
 }
 
 fn bind_clarity(builder: &gtk::Builder, appearance: &gio::Settings) {

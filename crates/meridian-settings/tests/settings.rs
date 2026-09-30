@@ -217,7 +217,7 @@ mod appearance {
     const TITLEBAR_BUTTONS: i32 = 1519;
     const BUTTON_PLACEMENT: i32 = 1574;
     const ANIMATIONS_SWITCH: (i32, i32) = (840, 1707);
-    const ANIMATION_SPEED: i32 = 1762;
+    const SPEED_END: (i32, i32) = (849, 1762);
     const MINIMIZE_EFFECT: i32 = 1817;
     const GLASS_SWITCH: (i32, i32) = (840, 1935);
     const CLARITY_END: (i32, i32) = (849, 1990);
@@ -462,8 +462,13 @@ mod appearance {
         let settings = settings();
         settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
         settings.wait_value("org.gnome.desktop.interface", "enable-animations", "true");
-        settings.pick(ANIMATION_SPEED, &["End"]);
-        settings.wait_value("org.meridian.appearance", "animation-speed", "2.0");
+        settings.click(SPEED_END.0, SPEED_END.1);
+        wait_until("animations to be faster", || {
+            settings
+                .get("org.meridian.appearance", "animation-speed")
+                .parse::<f64>()
+                .is_ok_and(|speed| speed > 1.8)
+        });
     }
 
     #[test]

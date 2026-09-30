@@ -547,17 +547,28 @@ ScrolledWindow page {
             subtitle: "Windows open, close and change size with short animations";
           }
 
-          Adw.ComboRow animation_speed {
+          Adw.ActionRow animation_speed_row {
             title: "Animation Speed";
+            subtitle: "From half as fast to twice as fast";
 
-            model: StringList {
-              strings [
-                "Slow",
-                "Normal",
-                "Fast",
-                "Very Fast",
+            [suffix]
+            Scale animation_speed {
+              width-request: 200;
+              valign: center;
+              draw-value: false;
+              round-digits: 1;
+
+              adjustment: Adjustment {
+                lower: -1;
+                upper: 1;
+                step-increment: 0.1;
+                page-increment: 0.5;
+              };
+
+              marks [
+                mark (0, bottom),
               ]
-            };
+            }
           }
 
           Adw.ComboRow minimize_effect {
