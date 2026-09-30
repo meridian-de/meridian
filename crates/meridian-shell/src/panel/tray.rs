@@ -561,6 +561,26 @@ impl Tray {
         );
     }
 
+    /// A click on an icon whose press closed another menu of the bar: the
+    /// icon's own menu opens, when that click would open it.
+    pub fn open_through(self: &Rc<Self>, picked: &gtk::Widget, button: u32) {
+        let item = self
+            .items
+            .borrow()
+            .iter()
+            .find(|item| {
+                picked == item.button.upcast_ref::<gtk::Widget>()
+                    || picked.is_ancestor(&item.button)
+            })
+            .cloned();
+        if let Some(item) = item
+            && (button == gdk::BUTTON_SECONDARY
+                || button == gdk::BUTTON_PRIMARY && item.is_menu.get())
+        {
+            self.show_menu(&item);
+        }
+    }
+
     fn show_menu(self: &Rc<Self>, item: &Rc<Item>) {
         let Some(connection) = self.connection.borrow().clone() else {
             return;

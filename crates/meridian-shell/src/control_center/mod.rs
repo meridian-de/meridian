@@ -795,6 +795,7 @@ impl ControlCenter {
     }
 
     fn follow_popover(self: &Rc<Self>) {
+        menu::follow(&self.popover);
         let weak = Rc::downgrade(self);
         self.popover.connect_show(move |_| {
             let Some(center) = weak.upgrade() else {

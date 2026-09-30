@@ -2,17 +2,24 @@
 //! once as they open.
 
 use std::{
-    cell::OnceCell,
+    cell::{OnceCell, RefCell},
     rc::{Rc, Weak},
 };
 
 use adw::prelude::*;
+use gtk::gdk;
 
 use crate::{Shell, motion, slide::Slide};
 use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("menu.css");
 const RADIUS: i32 = 36;
+
+thread_local! {
+    /// What the menu closed last hangs from, until the next press a window
+    /// following [`click_through`] sees, or the next menu opening.
+    static CLOSED: RefCell<Option<glib::WeakRef<gtk::Widget>>> = const { RefCell::new(None) };
+}
 
 pub fn load_style() {
     motion::add_timed_style(STYLE);
@@ -28,6 +35,7 @@ pub enum Opens {
 /// Makes `popover`, with its child in it, one of the shell's menus: its
 /// child on a card. The card is returned, for more style classes.
 pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<gtk::Widget> {
+    follow(popover);
     popover.add_css_class("card-menu");
     popover.set_has_arrow(false);
     let child = popover.child()?;
@@ -48,6 +56,52 @@ pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<
         popover.add_css_class("downward");
     }
     Some(card)
+}
+
+/// Keeps what `popover` hangs from as it closes, for [`click_through`].
+pub fn follow(popover: &gtk::Popover) {
+    popover.connect_show(|_| CLOSED.set(None));
+    popover.connect_closed(|popover| {
+        CLOSED.set(popover.parent().map(|parent| parent.downgrade()));
+    });
+}
+
+/// A press that closes a menu is taken for that alone, and never reaches
+/// what it lands on: its release, over `window` the menu hung from, is the
+/// first `window` hears since. `through` is told what that release is
+/// over, what the menu hung from and the button, for the click to open
+/// another menu there.
+pub fn click_through(
+    window: &gtk::Window,
+    through: impl Fn(&gtk::Widget, &gtk::Widget, u32) + 'static,
+) {
+    let legacy = gtk::EventControllerLegacy::new();
+    legacy.set_propagation_phase(gtk::PropagationPhase::Capture);
+    legacy.connect_event(move |legacy, event| {
+        match event.event_type() {
+            gdk::EventType::ButtonPress => CLOSED.set(None),
+            gdk::EventType::ButtonRelease => {
+                let closed = CLOSED.take().and_then(|closed| closed.upgrade());
+                let window = legacy.widget().and_downcast::<gtk::Window>();
+                if let (Some(closed), Some(window), Some(button), Some((x, y))) = (
+                    closed,
+                    window,
+                    event.downcast_ref::<gdk::ButtonEvent>(),
+                    event.position(),
+                ) && closed.root().is_some_and(|root| {
+                    root.upcast_ref::<gtk::Widget>() == window.upcast_ref::<gtk::Widget>()
+                }) {
+                    let (left, top) = window.surface_transform();
+                    if let Some(picked) = window.pick(x - left, y - top, gtk::PickFlags::DEFAULT) {
+                        through(&picked, &closed, button.button());
+                    }
+                }
+            }
+            _ => {}
+        }
+        glib::Propagation::Proceed
+    });
+    window.add_controller(legacy);
 }
 
 /// Shows the tooltips of `widget` and of those in it on glass, as the

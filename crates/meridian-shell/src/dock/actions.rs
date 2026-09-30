@@ -8,8 +8,20 @@ use adw::prelude::*;
 use gtk::gdk;
 
 use super::{Dock, Visibility};
+use crate::menu;
 
 impl Dock {
+    fn open_through(self: &Rc<Self>, picked: &gtk::Widget, closed: &gtk::Widget, button: u32) {
+        if button != gdk::BUTTON_SECONDARY {
+            return;
+        }
+        let item = std::iter::successors(Some(picked.clone()), gtk::Widget::parent)
+            .find_map(|widget| self.item_of(&widget));
+        if let Some(item) = item.filter(|item| item.button.upcast_ref::<gtk::Widget>() != closed) {
+            self.show_menu(&item);
+        }
+    }
+
     pub(super) fn accept_drops(self: &Rc<Self>) {
         let drop = gtk::DropTarget::new(
             glib::Type::INVALID,
@@ -170,6 +182,12 @@ impl Dock {
     }
 
     pub(super) fn follow_pointer(self: &Rc<Self>) {
+        let dock = Rc::downgrade(self);
+        menu::click_through(&self.window, move |picked, closed, button| {
+            if let Some(dock) = dock.upgrade() {
+                dock.open_through(picked, closed, button);
+            }
+        });
         let motion = gtk::EventControllerMotion::new();
         let dock = Rc::downgrade(self);
         motion.connect_enter(move |_, x, _| {

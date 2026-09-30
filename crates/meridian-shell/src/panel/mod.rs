@@ -11,6 +11,7 @@ mod workspaces;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use adw::prelude::*;
+use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use self::{layout::KeyboardLayout, privacy::Privacy, tray::Tray, workspaces::Dots};
@@ -63,7 +64,7 @@ pub struct Panel {
     apps_listener: RefCell<Option<u64>>,
     _privacy: Rc<Privacy>,
     _keyboard_layout: Rc<KeyboardLayout>,
-    _tray: Rc<Tray>,
+    tray: Rc<Tray>,
     _control_center: Rc<ControlCenter>,
 }
 
@@ -154,7 +155,7 @@ impl Panel {
             apps_listener: RefCell::default(),
             _privacy: privacy,
             _keyboard_layout: keyboard_layout,
-            _tray: tray,
+            tray,
             _control_center: control_center,
         });
         if let Some(card) = menu::dress(shell, &calendar_popover, Opens::Downward) {
@@ -264,6 +265,12 @@ impl Panel {
     fn follow(self: &Rc<Self>) {
         self.follow_pointer();
         let panel = Rc::downgrade(self);
+        menu::click_through(&self.window, move |picked, closed, button| {
+            if let Some(panel) = panel.upgrade() {
+                panel.open_through(picked, closed, button);
+            }
+        });
+        let panel = Rc::downgrade(self);
         self.listener
             .replace(Some(self.shell.wayland.connect_changed(move |change| {
                 let Some(panel) = panel.upgrade() else {
@@ -301,6 +308,29 @@ impl Panel {
                 }
             });
         }
+    }
+
+    fn open_through(&self, picked: &gtk::Widget, closed: &gtk::Widget, button: u32) {
+        if picked == closed || picked.is_ancestor(closed) {
+            return;
+        }
+        let mut ancestors = std::iter::successors(Some(picked.clone()), gtk::Widget::parent);
+        if button == gdk::BUTTON_PRIMARY
+            && let Some(opener) = ancestors.find(|widget| {
+                widget.is::<gtk::MenuButton>() || widget.has_css_class("panel-search")
+            })
+        {
+            match opener.downcast::<gtk::MenuButton>() {
+                Ok(menu_button) => menu_button.popup(),
+                Err(search) => {
+                    if let Some(search) = search.downcast_ref::<gtk::Button>() {
+                        search.emit_clicked();
+                    }
+                }
+            }
+            return;
+        }
+        self.tray.open_through(picked, button);
     }
 
     fn string(&self, key: &str, fallback: &str) -> String {

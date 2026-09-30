@@ -229,6 +229,16 @@ impl Dock {
             .max()
             .map_or(0, |right| right - on_card.iter().min().unwrap_or(right))
     }
+
+    fn card_middle(&self) -> Option<i32> {
+        let image = self.screenshot();
+        let on_card: Vec<i32> = (self.usable().y..self.usable_bottom() - 10)
+            .flat_map(|y| (0..self.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| close_to(image.pixel(x, y), CARD, 8))
+            .map(|(x, _)| x)
+            .collect();
+        Some(on_card.iter().min()?.midpoint(*on_card.iter().max()?))
+    }
 }
 
 fn launched(session: &Session, app: &str) -> PathBuf {
@@ -678,6 +688,33 @@ fn a_long_window_title_is_cut_short_in_the_menu() {
     dock.settle();
     let width = dock.card_width();
     assert!(width < 360, "the menu is {width} wide");
+}
+
+#[test]
+fn a_right_click_on_another_icon_opens_its_menu_and_a_left_click_only_closes() {
+    let dock = Dock::start();
+    let (_alpha_window, alpha) = dock.open(ALPHA);
+    let (_beta_window, beta) = dock.open(BETA);
+    dock.settle();
+    let compositor = dock.session.compositor();
+    let (alpha_x, y) = centre(dock.resting_icon(alpha.id));
+    let (beta_x, _) = centre(dock.resting_icon(beta.id));
+    let over = |x: i32| {
+        dock.card_middle()
+            .is_some_and(|middle| (middle - x).abs() < (beta_x - alpha_x).abs() / 2)
+    };
+    compositor.right_click(alpha_x, y);
+    wait_until("Alpha's menu", || over(alpha_x));
+    dock.settle();
+    compositor.right_click(beta_x, y);
+    wait_until("Beta's menu in its place", || over(beta_x));
+    dock.settle();
+    compositor.click(alpha_x, y);
+    wait_until("the menu to close", || dock.card_width() == 0);
+    pause(300);
+    dock.settle();
+    assert!(dock.card_width() == 0, "a menu opened again");
+    assert!(dock.focused(beta.id), "the click went on to Alpha's icon");
 }
 
 #[test]

@@ -235,6 +235,11 @@ impl Panel {
             .find(|&y| Self::on_card(&image, x, y))
     }
 
+    fn menu_top(&self, x: i32) -> Option<i32> {
+        self.card_top(x)
+            .filter(|&top| top < self.usable_top() + 100)
+    }
+
     fn card_ends(&self, y: i32) -> (i32, i32) {
         let image = self.screenshot();
         let on_card: Vec<i32> = (0..i32::try_from(image.width).expect("a width"))
@@ -769,13 +774,10 @@ fn the_calendar_hangs_under_the_clock_as_far_down_as_the_control_center() {
     });
     compositor.settle();
     let top = panel.card_top(under);
-    // The first click only closes the Control Center.
     compositor.click(clock.0, clock.1);
-    wait_until("the Control Center to close", || {
-        panel.card_top(under).is_none()
+    wait_until("the calendar to open in its place", || {
+        panel.menu_top(clock.0).is_some() && panel.menu_top(under).is_none()
     });
-    compositor.click(clock.0, clock.1);
-    wait_until("the calendar to open", || panel.card_top(clock.0).is_some());
     compositor.settle();
     assert_eq!(panel.card_top(clock.0), top);
     let (left, right) = panel.card_ends(top.expect("a top") + 60);
@@ -783,6 +785,54 @@ fn the_calendar_hangs_under_the_clock_as_far_down_as_the_control_center() {
         (left + right - width).abs() <= 2,
         "the calendar runs from {left} to {right}"
     );
+}
+
+#[test]
+fn a_click_on_another_menu_of_the_bar_opens_it_and_on_the_same_only_closes() {
+    let panel = Panel::start();
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let (clock, control_center) = ((width / 2, 16), (width - 30, 16));
+    let calendar_open = || panel.menu_top(clock.0).is_some();
+    let control_center_open = || panel.menu_top(width - 120).is_some();
+    compositor.click(clock.0, clock.1);
+    wait_until("the calendar to open", calendar_open);
+    compositor.settle();
+    compositor.click(control_center.0, control_center.1);
+    wait_until("the Control Center to open in its place", || {
+        control_center_open() && !calendar_open()
+    });
+    compositor.settle();
+    compositor.click(control_center.0, control_center.1);
+    wait_until("the Control Center to close", || !control_center_open());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    compositor.settle();
+    assert!(!control_center_open(), "opened again");
+
+    compositor.click(clock.0, clock.1);
+    wait_until("the calendar to open", calendar_open);
+    compositor.settle();
+    compositor.click(20, panel.usable_top() / 2);
+    wait_until("the magnifier to open Search", || search_shown(&panel));
+}
+
+#[test]
+fn a_click_on_the_bar_off_its_menus_only_closes_the_one_open() {
+    let panel = Panel::start();
+    let compositor = panel.session.compositor();
+    let clock = (compositor.outputs()[0].width / 2, 16);
+    wait_until("workspaces on the bar", || !panel.dots().is_empty());
+    let first = panel.dots()[0];
+    compositor.click(clock.0, clock.1);
+    wait_until("the calendar to open", || panel.menu_top(clock.0).is_some());
+    compositor.settle();
+    compositor.click(first.0.midpoint(first.1), panel.usable_top() / 2);
+    wait_until("the calendar to close", || {
+        panel.menu_top(clock.0).is_none()
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    compositor.settle();
+    assert!(!compositor.overview_shown(), "the dots opened the overview");
 }
 
 #[test]
