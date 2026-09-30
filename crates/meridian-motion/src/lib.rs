@@ -1,0 +1,269 @@
+//! How things in Meridian move: on springs, which carry the speed a thing
+//! has into where it is sent next, so that turning it back half way, or
+//! letting go of it with the fingers, leaves no jolt. The compositor and the
+//! shell take their springs from here, to move alike.
+
+use std::{
+    f64::consts::TAU,
+    time::{Duration, Instant},
+};
+
+const NEAR: f64 = 0.001;
+
+/// A spring pulling a value to where it goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spring {
+    /// How long it seems to take, in seconds: one swing of it undamped. It
+    /// settles in about one and a half of this without bounce.
+    pub response: f64,
+    /// How far past its end it swings, from 0, not at all, to 1, for ever.
+    pub bounce: f64,
+}
+
+impl Spring {
+    /// What answers the pointer: hovering, pressing, a small thing changing.
+    pub const QUICK: Self = Self::new(0.2, 0.0);
+    /// Menus, popups and what leaves.
+    pub const SWIFT: Self = Self::new(0.3, 0.0);
+    /// Windows, cards and the desktop itself.
+    pub const SMOOTH: Self = Self::new(0.4, 0.0);
+    /// What is let go of with speed, or asks to be seen.
+    pub const LIVELY: Self = Self::new(0.45, 0.15);
+    /// What takes the whole screen.
+    pub const SLOW: Self = Self::new(0.6, 0.0);
+
+    pub const fn new(response: f64, bounce: f64) -> Self {
+        Self { response, bounce }
+    }
+
+    /// As it is at `speed` times the usual pace.
+    #[must_use]
+    pub fn at_speed(self, speed: f64) -> Self {
+        Self {
+            response: self.response / speed.max(0.01),
+            ..self
+        }
+    }
+
+    /// How far from its end a value is, and how fast it goes, `after`
+    /// seconds of starting `away` from it at `velocity` a second.
+    pub fn after(self, away: f64, velocity: f64, after: f64) -> (f64, f64) {
+        if self.response <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let pull = TAU / self.response;
+        let damping = (1.0 - self.bounce).clamp(0.05, 1.0);
+        let decay = (-damping * pull * after).exp();
+        if damping >= 1.0 {
+            let drift = velocity + pull * away;
+            return (
+                (away + drift * after) * decay,
+                (velocity - pull * drift * after) * decay,
+            );
+        }
+        let swing = pull * (1.0 - damping * damping).sqrt();
+        let (sin, cos) = (swing * after).sin_cos();
+        (
+            (away * cos + (velocity + damping * pull * away) / swing * sin) * decay,
+            (velocity * cos - (damping * pull * velocity + pull * pull * away) / swing * sin)
+                * decay,
+        )
+    }
+
+    fn settling(self, away: f64, velocity: f64) -> Duration {
+        if self.response <= 0.0 {
+            return Duration::ZERO;
+        }
+        let pull = TAU / self.response;
+        let damping = (1.0 - self.bounce).clamp(0.05, 1.0);
+        let reach = away.abs() + velocity.abs() / pull;
+        if reach == 0.0 {
+            return Duration::ZERO;
+        }
+        // What the swings stay within, which only ever shrinks past its
+        // one peak.
+        let within = |after: f64| {
+            let decay = (-damping * pull * after).exp();
+            if damping >= 1.0 {
+                (away.abs() + (velocity + pull * away).abs() * after) * decay
+            } else {
+                let swing = pull * (1.0 - damping * damping).sqrt();
+                away.hypot((velocity + damping * pull * away) / swing) * decay
+            }
+        };
+        let step = self.response / 16.0;
+        let mut after = step;
+        while within(after) > NEAR * reach && after < self.response * 20.0 {
+            after += step;
+        }
+        Duration::from_secs_f64(after)
+    }
+}
+
+/// A value on its way to where it was last sent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Animated {
+    spring: Spring,
+    to: f64,
+    away: f64,
+    velocity: f64,
+    start: Instant,
+    length: Duration,
+}
+
+impl Animated {
+    /// Resting at `value`.
+    pub fn at(value: f64) -> Self {
+        Self {
+            spring: Spring::SMOOTH,
+            to: value,
+            away: 0.0,
+            velocity: 0.0,
+            start: Instant::now(),
+            length: Duration::ZERO,
+        }
+    }
+
+    /// Sent to `to` on `spring` from wherever it is at `now`, keeping the
+    /// speed it has.
+    #[must_use]
+    pub fn toward(self, to: f64, spring: Spring, now: Instant) -> Self {
+        Self::let_go(self.value(now), self.velocity(now), to, spring, now)
+    }
+
+    /// Let go at `value` going `velocity` a second, and pulled to `to`.
+    pub fn let_go(value: f64, velocity: f64, to: f64, spring: Spring, now: Instant) -> Self {
+        let away = value - to;
+        Self {
+            spring,
+            to,
+            away,
+            velocity,
+            start: now,
+            length: spring.settling(away, velocity),
+        }
+    }
+
+    pub fn target(&self) -> f64 {
+        self.to
+    }
+
+    pub fn value(&self, now: Instant) -> f64 {
+        self.to + self.moving(now).0
+    }
+
+    /// In what it is measured in a second.
+    pub fn velocity(&self, now: Instant) -> f64 {
+        self.moving(now).1
+    }
+
+    /// Whether it has come to rest where it goes.
+    pub fn done(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start) >= self.length
+    }
+
+    fn moving(&self, now: Instant) -> (f64, f64) {
+        if self.done(now) {
+            return (0.0, 0.0);
+        }
+        self.spring.after(
+            self.away,
+            self.velocity,
+            now.saturating_duration_since(self.start).as_secs_f64(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn later(start: Instant, seconds: f64) -> Instant {
+        start + Duration::from_secs_f64(seconds)
+    }
+
+    #[test]
+    fn a_spring_without_bounce_never_passes_its_end() {
+        let start = Instant::now();
+        let value = Animated::at(0.0).toward(100.0, Spring::SMOOTH, start);
+        let mut last = 0.0;
+        for step in 1..200 {
+            let now = later(start, f64::from(step) * 0.005);
+            let at = value.value(now);
+            assert!(at >= last - 1e-9 && at <= 100.0, "{at} after {last}");
+            last = at;
+        }
+        assert!((last - 100.0).abs() < f64::EPSILON, "{last}");
+    }
+
+    #[test]
+    fn a_spring_with_bounce_passes_its_end_and_comes_back() {
+        let start = Instant::now();
+        let value = Animated::at(0.0).toward(100.0, Spring::LIVELY, start);
+        let furthest = (1..400)
+            .map(|step| value.value(later(start, f64::from(step) * 0.005)))
+            .fold(0.0, f64::max);
+        assert!(furthest > 100.5 && furthest < 110.0, "{furthest}");
+        assert!(value.done(later(start, 2.0)));
+        assert!((value.value(later(start, 2.0)) - 100.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn it_is_most_of_the_way_well_before_its_response_is_up() {
+        let start = Instant::now();
+        let value = Animated::at(0.0).toward(1.0, Spring::SMOOTH, start);
+        let at = value.value(later(start, Spring::SMOOTH.response * 0.75));
+        assert!(at > 0.94, "{at}");
+        assert!(!value.done(later(start, Spring::SMOOTH.response)));
+        assert!(value.done(later(start, Spring::SMOOTH.response * 2.0)));
+    }
+
+    #[test]
+    fn sent_elsewhere_half_way_it_keeps_its_place_and_its_speed() {
+        let start = Instant::now();
+        let value = Animated::at(0.0).toward(100.0, Spring::SMOOTH, start);
+        let turn = later(start, 0.08);
+        let (at, speed) = (value.value(turn), value.velocity(turn));
+        assert!(speed > 100.0, "{speed}");
+        let back = value.toward(0.0, Spring::SMOOTH, turn);
+        assert!((back.value(turn) - at).abs() < 1e-9);
+        assert!((back.velocity(turn) - speed).abs() < 1e-9);
+        // Still going the way it was for a moment, before it turns.
+        assert!(back.value(later(turn, 0.01)) > at);
+        assert!(back.done(later(turn, 2.0)));
+    }
+
+    #[test]
+    fn let_go_faster_it_gets_near_sooner() {
+        let start = Instant::now();
+        let near = |velocity: f64| {
+            let value = Animated::let_go(0.3, velocity, 1.0, Spring::LIVELY, start);
+            (1..400)
+                .map(|step| f64::from(step) * 0.005)
+                .find(|&after| value.value(later(start, after)) > 0.9)
+                .unwrap()
+        };
+        assert!(near(4.0) < near(0.0), "{} then {}", near(4.0), near(0.0));
+    }
+
+    #[test]
+    fn speed_shortens_a_spring() {
+        let start = Instant::now();
+        let usual = Animated::at(0.0).toward(1.0, Spring::SMOOTH, start);
+        let doubled = Animated::at(0.0).toward(1.0, Spring::SMOOTH.at_speed(2.0), start);
+        let after = later(start, 0.1);
+        assert!(doubled.value(after) > usual.value(after));
+        assert!(
+            (doubled.value(after) - usual.value(later(start, 0.2))).abs() < 1e-9,
+            "twice as fast is as far in half the time"
+        );
+    }
+
+    #[test]
+    fn a_value_at_rest_sent_where_it_is_stays_done() {
+        let start = Instant::now();
+        let value = Animated::at(5.0).toward(5.0, Spring::QUICK, start);
+        assert!(value.done(start));
+        assert!((value.value(start) - 5.0).abs() < f64::EPSILON);
+    }
+}

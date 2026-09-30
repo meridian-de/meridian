@@ -9,6 +9,7 @@ members = [
     "crates/meridian-dm",
     "crates/meridian-lock",
     "crates/meridian-media",
+    "crates/meridian-motion",
     "crates/meridian-polkit-agent",
     "crates/meridian-portal",
     "crates/meridian-settings",

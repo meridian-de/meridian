@@ -1438,6 +1438,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-motion"
+version = "0.1.0"
+
+[[package]]
 name = "meridian-polkit-agent"
 version = "0.1.0"
 dependencies = [

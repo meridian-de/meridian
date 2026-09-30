@@ -1,0 +1,11 @@
+[package]
+name = "meridian-motion"
+description = "The springs everything in Meridian moves on"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
