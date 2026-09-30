@@ -25,6 +25,7 @@ mod screenshot;
 mod search;
 mod session;
 mod slide;
+mod symbol;
 mod wayland;
 mod window_menu;
 
@@ -145,6 +146,7 @@ fn main() -> glib::ExitCode {
         menu::load_style();
         question::load_style();
         motion::add_timed_style(include_str!("pointer.css"));
+        symbol::load_style();
         let glass = Glass::shared();
         let shell = Rc::new(Shell {
             screenshots: Screenshots::new(&wayland, &glass, application),

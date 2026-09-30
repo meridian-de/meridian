@@ -2254,3 +2254,108 @@ fn a_tile_lights_up_whole_under_the_pointer() {
         lit != resting && close_to(lit, image.pixel(right.0, right.1), 2)
     });
 }
+
+fn symbols(center: &Center) -> Vec<u32> {
+    let image = center.screenshot();
+    let pixels = (840..956)
+        .flat_map(|x| (4..28).map(move |y| (x, y)))
+        .map(|(x, y)| image.pixel(x, y))
+        .collect::<Vec<_>>();
+    let mut counts = std::collections::HashMap::<[u8; 3], u32>::new();
+    for pixel in &pixels {
+        *counts.entry(*pixel).or_default() += 1;
+    }
+    let bar = counts
+        .into_iter()
+        .max_by_key(|&(_, count)| count)
+        .map_or([0; 3], |(color, _)| color);
+    pixels
+        .iter()
+        .map(|pixel| {
+            pixel
+                .iter()
+                .zip(bar)
+                .map(|(&channel, bar)| u32::from(channel.abs_diff(bar)))
+                .sum()
+        })
+        .collect()
+}
+
+fn symbols_shown(center: &Center) -> u32 {
+    symbols(center).iter().sum()
+}
+
+#[test]
+fn a_symbol_put_in_the_place_of_another_fades_in_as_that_one_fades_out() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    let before = symbols(&center);
+    center
+        .daemon
+        .properties(AUDIO_PATH)
+        .set("Muted", true.to_variant());
+    let seen = (0..40)
+        .map(|_| {
+            thread::sleep(Duration::from_millis(40));
+            symbols(&center)
+        })
+        .collect::<Vec<_>>();
+    let after = &seen[seen.len() - 1];
+    // Pixels of the one symbol alone, in part there.
+    let partly = |frame: &[u32], of: &[u32], not: &[u32]| {
+        (0..frame.len())
+            .filter(|&at| of[at] > 300 && not[at] < 30)
+            .filter(|&at| frame[at] > 60 && frame[at] + 60 < of[at])
+            .count()
+    };
+    assert!(
+        seen.iter()
+            .any(|frame| partly(frame, &before, after) > 2 && partly(frame, after, &before) > 2),
+        "the one was gone before the other came: {:?}",
+        seen.iter()
+            .map(|frame| (partly(frame, &before, after), partly(frame, after, &before)))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn the_symbol_of_a_network_being_joined_pulses() {
+    let center =
+        Center::start_with(&[("org/gnome/desktop/interface", "enable-animations", "true")]);
+    let network = center.network();
+    network
+        .properties(NM)
+        .set("PrimaryConnectionType", "".to_variant());
+    network.properties(WIRED).set("State", 30u32.to_variant());
+    network.properties(WIFI).set("State", 50u32.to_variant());
+    let before = symbols_shown(&center);
+    wait_until("the symbol of no network yet", || {
+        symbols_shown(&center) != before
+    });
+    // It fades in over the one before it.
+    thread::sleep(Duration::from_millis(500));
+    let seen = (0..80)
+        .map(|_| {
+            thread::sleep(Duration::from_millis(40));
+            symbols_shown(&center)
+        })
+        .collect::<Vec<_>>();
+    let most = seen.iter().copied().max().unwrap_or(0);
+    let least = seen.iter().copied().min().unwrap_or(0);
+    let swing = most - least;
+    let mut faint = false;
+    let mut times = 0;
+    for &shown in &seen {
+        if !faint && shown < most - swing * 7 / 10 {
+            (faint, times) = (true, times + 1);
+        } else if faint && shown > most - swing * 2 / 10 {
+            faint = false;
+        }
+    }
+    assert!(
+        swing > most / 30 && times >= 2,
+        "faint {times} times: {seen:?}"
+    );
+}

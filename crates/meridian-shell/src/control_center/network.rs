@@ -19,7 +19,10 @@ use adw::prelude::*;
 use glib::variant::ObjectPath;
 
 use super::{ControlCenter, parts::Tile};
-use crate::question::{Answer, Question};
+use crate::{
+    question::{Answer, Question},
+    symbol,
+};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 const PATH: &str = "/org/freedesktop/NetworkManager";
@@ -80,6 +83,10 @@ impl Link {
         self.state == ACTIVATED
     }
 
+    fn coming_up(&self) -> bool {
+        coming_up(self.state)
+    }
+
     fn title(&self) -> &str {
         match &self.kind {
             LinkKind::Ethernet => "Wired",
@@ -101,7 +108,7 @@ impl Link {
         match (self.state, &self.connection) {
             (ACTIVATED, Some(connection)) => connection,
             (ACTIVATED, None) => "Connected",
-            (PREPARING..ACTIVATED, _) => "Connecting",
+            _ if self.coming_up() => "Connecting",
             (DEACTIVATING, _) => "Disconnecting",
             (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => "Cable Unplugged",
             (..=UNAVAILABLE, _) => "Unavailable",
@@ -123,10 +130,14 @@ impl Vpn {
     }
 }
 
+fn coming_up(state: u32) -> bool {
+    (PREPARING..ACTIVATED).contains(&state)
+}
+
 fn rank(state: u32) -> u8 {
     match state {
         ACTIVATED => 3,
-        PREPARING..ACTIVATED => 2,
+        _ if coming_up(state) => 2,
         _ if state > UNAVAILABLE => 1,
         _ => 0,
     }
@@ -142,6 +153,7 @@ struct Snapshot {
     links: Vec<Link>,
     wifi_device: Option<String>,
     wifi_on: bool,
+    wifi_coming_up: bool,
     primary: String,
     points: Vec<AccessPoint>,
     active_point: String,
@@ -154,8 +166,8 @@ type Properties = HashMap<String, glib::Variant>;
 pub struct Network {
     center: Weak<ControlCenter>,
     tile: Tile,
-    indicator: gtk::Image,
-    vpn_indicator: gtk::Image,
+    indicator: gtk::Stack,
+    vpn_indicator: gtk::Stack,
     connection: RefCell<Option<gio::DBusConnection>>,
     snapshot: RefCell<Snapshot>,
     vpn_asked: Cell<(bool, bool)>,
@@ -346,15 +358,20 @@ impl Network {
         } else {
             self.tile.subtitle.set_text(subtitle);
         }
-        self.tile
-            .icon
-            .set_icon_name(Some(if let Some(link) = link_shown {
+        symbol::replace(
+            &self.tile.icon,
+            if let Some(link) = link_shown {
                 link.icon()
             } else if snapshot.wifi_on {
                 "network-wireless-symbolic"
             } else {
                 "network-wireless-disabled-symbolic"
-            }));
+            },
+        );
+        symbol::pulse(
+            &self.tile.icon,
+            link_shown.map_or(snapshot.wifi_coming_up, Link::coming_up),
+        );
 
         self.tile.page.clear_choices();
         let (wired, mobile): (Vec<&Link>, Vec<&Link>) =
@@ -379,9 +396,16 @@ impl Network {
             }
         });
         if let Some(icon) = icon {
-            self.indicator.set_icon_name(Some(icon));
+            symbol::replace(&self.indicator, icon);
         }
         self.indicator.set_visible(icon.is_some());
+        // With nothing up yet, it stands for what is coming up.
+        let up = primary_icon(&snapshot.primary).is_some()
+            || (snapshot.primary == "802-11-wireless" && active.is_some());
+        symbol::pulse(
+            &self.indicator,
+            !up && (snapshot.wifi_coming_up || snapshot.links.iter().any(Link::coming_up)),
+        );
         self.snapshot.replace(snapshot);
     }
 
@@ -459,8 +483,7 @@ impl Network {
                 }
             });
         }
-        self.vpn_indicator
-            .set_icon_name(Some("network-vpn-symbolic"));
+        symbol::replace(&self.vpn_indicator, "network-vpn-symbolic");
         self.vpn_indicator.set_visible(tunnel_up);
     }
 
@@ -822,7 +845,8 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
         });
     }
     let mut points = Vec::new();
-    if let Some((path, _)) = wifi {
+    if let Some((path, state)) = wifi {
+        snapshot.wifi_coming_up = coming_up(state);
         let wireless = properties(connection, &path, WIRELESS).await;
         snapshot.active_point = path_of(&wireless, "ActiveAccessPoint");
         for point_path in paths_of(&wireless, "AccessPoints") {

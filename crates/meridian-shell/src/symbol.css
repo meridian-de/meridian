@@ -1,0 +1,15 @@
+/* A symbol whose thing is on its way, a network being joined, pulses until
+   it is there. */
+@keyframes symbol-waiting {
+    0% { opacity: 1; }
+    50% { opacity: 0.3; }
+    100% { opacity: 1; }
+}
+.symbol-waiting {
+    animation: symbol-waiting 1400ms ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .symbol-waiting {
+        animation: none;
+    }
+}

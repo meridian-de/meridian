@@ -8,6 +8,8 @@ use std::{cell::RefCell, rc::Rc};
 use adw::prelude::*;
 use meridian_media::Players;
 
+use crate::symbol;
+
 const COVER_SIZE: i32 = 36;
 const NO_COVER: &str = "audio-x-generic-symbolic";
 /// The glyph in the middle of the cover's place while there is none.
@@ -143,11 +145,14 @@ impl Media {
                 .unwrap_or_default(),
         );
         let playing = playing.unwrap_or_default();
-        self.play_pause.set_icon_name(if playing.playing {
-            "media-playback-pause-symbolic"
-        } else {
-            "media-playback-start-symbolic"
-        });
+        symbol::replace_on(
+            &self.play_pause,
+            if playing.playing {
+                "media-playback-pause-symbolic"
+            } else {
+                "media-playback-start-symbolic"
+            },
+        );
         self.play_pause
             .set_tooltip_text(Some(if playing.playing { "Pause" } else { "Play" }));
         self.previous.set_sensitive(playing.can_go_previous);

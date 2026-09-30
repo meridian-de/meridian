@@ -8,6 +8,7 @@ use std::{cell::RefCell, rc::Rc};
 use adw::prelude::*;
 
 use super::{ControlCenter, bus, parts::Tile};
+use crate::symbol;
 
 const SERVICE: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
@@ -22,7 +23,7 @@ struct Device {
 
 pub struct Bluetooth {
     tile: Tile,
-    indicator: gtk::Image,
+    indicator: gtk::Stack,
     objects: RefCell<Option<gio::DBusObjectManagerClient>>,
     adapter: RefCell<Option<gio::DBusProxy>>,
     starting: RefCell<Option<glib::JoinHandle<()>>>,
@@ -129,11 +130,14 @@ impl Bluetooth {
             (true, many) => format!("{} Connected", many.len()),
         };
         self.tile.subtitle.set_text(&subtitle);
-        self.tile.icon.set_icon_name(Some(if powered {
-            "bluetooth-active-symbolic"
-        } else {
-            "bluetooth-disabled-symbolic"
-        }));
+        symbol::replace(
+            &self.tile.icon,
+            if powered {
+                "bluetooth-active-symbolic"
+            } else {
+                "bluetooth-disabled-symbolic"
+            },
+        );
         let page = &self.tile.page;
         page.clear_choices();
         if powered {
@@ -151,8 +155,7 @@ impl Bluetooth {
                 });
             }
         }
-        self.indicator
-            .set_icon_name(Some("bluetooth-active-symbolic"));
+        symbol::replace(&self.indicator, "bluetooth-active-symbolic");
         self.indicator.set_visible(powered && !connected.is_empty());
         self.adapter.replace(adapter);
     }

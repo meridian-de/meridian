@@ -42,6 +42,7 @@ use crate::{
     Shell, menu,
     motion::{self, Spring},
     slide::{Pose, Slide},
+    symbol,
 };
 use meridian_glass::{Corners, Tier};
 
@@ -140,10 +141,10 @@ pub struct ControlCenter {
     indicators: gtk::Box,
     last_indicator: RefCell<Option<gtk::Widget>>,
     battery_indicator: gtk::Box,
-    battery_icon: gtk::Image,
+    battery_icon: gtk::Stack,
     battery_level: gtk::Label,
     battery_pill: gtk::Label,
-    volume_indicator: gtk::Image,
+    volume_indicator: gtk::Stack,
     tiles: gtk::Box,
     small_tiles: gtk::Box,
     dark_style: gtk::ToggleButton,
@@ -212,14 +213,14 @@ impl ControlCenter {
             indicators: gtk::Box::new(gtk::Orientation::Horizontal, 8),
             last_indicator: RefCell::default(),
             battery_indicator: gtk::Box::builder().spacing(4).visible(false).build(),
-            battery_icon: gtk::Image::new(),
+            battery_icon: symbol::new(None),
             battery_level: gtk::Label::new(None),
             battery_pill: gtk::Label::builder()
                 .css_classes(["battery"])
                 .valign(gtk::Align::Center)
                 .visible(false)
                 .build(),
-            volume_indicator: gtk::Image::builder().visible(false).build(),
+            volume_indicator: symbol::new(None),
             tiles: gtk::Box::new(gtk::Orientation::Vertical, 12),
             small_tiles: gtk::Box::new(gtk::Orientation::Horizontal, 12),
             dark_style: small_tile("weather-clear-night-symbolic", "Dark Style"),
@@ -378,6 +379,7 @@ impl ControlCenter {
     fn build_menu(self: &Rc<Self>) {
         self.battery_indicator.append(&self.battery_icon);
         self.battery_indicator.append(&self.battery_level);
+        self.volume_indicator.set_visible(false);
         self.indicators.append(&self.volume_indicator);
         self.indicators.append(&self.battery_indicator);
         self.indicators
@@ -709,8 +711,9 @@ impl ControlCenter {
 
     /// An icon in the bar, after the ones added before it and before the
     /// volume.
-    pub fn add_indicator(&self) -> gtk::Image {
-        let image = gtk::Image::builder().visible(false).build();
+    pub fn add_indicator(&self) -> gtk::Stack {
+        let image = symbol::new(None);
+        image.set_visible(false);
         self.indicators
             .insert_child_after(&image, self.last_indicator.borrow().as_ref());
         self.last_indicator.replace(Some(image.clone().upcast()));
@@ -945,8 +948,10 @@ impl ControlCenter {
             self.battery_level.set_text(&level);
             self.battery_pill.set_text(&level);
             let icon: Option<String> = bus::cached(power, "IconName");
-            self.battery_icon
-                .set_icon_name(Some(icon.as_deref().unwrap_or("battery-symbolic")));
+            symbol::replace(
+                &self.battery_icon,
+                icon.as_deref().unwrap_or("battery-symbolic"),
+            );
         }
         self.battery_level.set_visible(
             self.interface
@@ -997,8 +1002,8 @@ impl ControlCenter {
         self.volume_indicator.set_visible(level.is_some());
         if let Some((volume, silent)) = level {
             let icon = volume_icon(volume, silent);
-            self.volume_indicator.set_icon_name(Some(icon));
-            self.mute.set_icon_name(icon);
+            symbol::replace(&self.volume_indicator, icon);
+            symbol::replace_on(&self.mute, icon);
             self.mute
                 .set_tooltip_text(Some(if silent { "Unmute" } else { "Mute" }));
             self.following.set(true);
@@ -1061,7 +1066,7 @@ impl ControlCenter {
         }
         let (_, active) = self.power_modes();
         if let Some((_, label, icon)) = PROFILES.iter().find(|(name, _, _)| *name == active) {
-            self.power_mode.set_icon_name(icon);
+            symbol::replace_on(&self.power_mode, icon);
             self.power_mode
                 .set_tooltip_text(Some(&format!("Power Mode: {label}")));
         }

@@ -7,7 +7,10 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use adw::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use crate::motion::{self, Fade, Spring, Sprung, settings_if_installed};
+use crate::{
+    motion::{self, Fade, Spring, Sprung, settings_if_installed},
+    symbol,
+};
 use meridian_glass::{Corners, Glass, Tier};
 
 const STYLE: &str = include_str!("osd.css");
@@ -19,7 +22,7 @@ const DOCK_ICON_SIZE: i32 = 48;
 
 pub struct Osd {
     window: gtk::Window,
-    icon: gtk::Image,
+    icon: gtk::Stack,
     level: gtk::LevelBar,
     filled: Sprung,
     fade: Fade,
@@ -43,7 +46,7 @@ impl Osd {
         window.set_anchor(Edge::Bottom, true);
         window.set_exclusive_zone(-1);
         window.set_keyboard_mode(KeyboardMode::None);
-        let icon = gtk::Image::new();
+        let icon = symbol::new(None);
         let level = gtk::LevelBar::builder()
             .min_value(0.0)
             .max_value(1.0)
@@ -105,7 +108,7 @@ impl Osd {
     /// Shows `icon`, with `level` from 0 to 1 filling a bar when there is
     /// one.
     pub fn show(self: &Rc<Self>, icon: &str, level: Option<f64>) {
-        self.icon.set_icon_name(Some(icon));
+        symbol::replace(&self.icon, icon);
         self.level.set_visible(level.is_some());
         self.filled.to(
             level.unwrap_or(0.0).clamp(0.0, 1.0),

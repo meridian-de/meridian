@@ -6,6 +6,8 @@ use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
 
+use crate::symbol;
+
 /// A turn of the wheel takes a slider this far, and so does a key the
 /// brightness.
 pub const STEP: f64 = 0.05;
@@ -113,7 +115,7 @@ impl Page {
 pub struct Tile {
     pub widget: gtk::Box,
     pub toggle: gtk::ToggleButton,
-    pub icon: gtk::Image,
+    pub icon: gtk::Stack,
     pub title: gtk::Label,
     pub subtitle: gtk::Label,
     pub opener: gtk::Button,
@@ -123,7 +125,7 @@ pub struct Tile {
 
 impl Tile {
     pub fn new(icon: &str, title: &str) -> Self {
-        let icon = gtk::Image::from_icon_name(icon);
+        let icon = symbol::new(Some(icon));
         let toggle = gtk::ToggleButton::builder()
             .child(&icon)
             .css_classes(["tile-icon", "sinks"])
