@@ -138,21 +138,30 @@ impl State {
             return;
         }
         let kind = PopupKind::Xdg(popup.clone());
-        let Some((output, layer)) = find_popup_root_surface(&kind)
-            .ok()
-            .and_then(|root| self.layer_of(&root))
-        else {
+        let Ok(root) = find_popup_root_surface(&kind) else {
             return;
         };
-        let Some(geometry) = layer_map_for_output(&output).layer_geometry(&layer) else {
-            return;
+        let window = self
+            .shell
+            .window_by_surface(&root)
+            .filter(|window| window.drawn());
+        let (root_origin, over) = if let Some(window) = window {
+            (window.content_origin(), Some(window.id))
+        } else {
+            let Some(origin) = self.layer_of(&root).and_then(|(output, layer)| {
+                Some(layer_location(&output, &layer)? - layer.geometry().loc)
+            }) else {
+                return;
+            };
+            (origin, None)
         };
-        let offset = get_popup_toplevel_coords(&kind)
-            + popup.with_committed_state(|state| {
-                state.map(|state| state.geometry.loc).unwrap_or_default()
-            });
-        let origin = output_area(&output).loc + geometry.loc - layer.geometry().loc + offset
-            - kind.geometry().loc;
+        let (geometry, anchor) = popup.with_committed_state(|state| {
+            state.map_or_else(Default::default, |state| {
+                (state.geometry, state.positioner.anchor_rect)
+            })
+        });
+        let offset = get_popup_toplevel_coords(&kind) + geometry.loc;
+        let origin = root_origin + offset - kind.geometry().loc;
         let Some(snapshot) =
             self.backend
                 .gpu_mut()
@@ -161,11 +170,8 @@ impl State {
             return;
         };
         let from = snapshot.pose();
-        let back = if offset.y < 0 {
-            MENU_SHIFT
-        } else {
-            -MENU_SHIFT
-        };
+        let above = geometry.loc.y + geometry.size.h / 2 < anchor.loc.y + anchor.size.h / 2;
+        let back = if above { MENU_SHIFT } else { -MENU_SHIFT };
         let to = Pose {
             frame: Rectangle::new(from.frame.loc + Point::from((0.0, back)), from.frame.size),
             alpha: 0.0,
@@ -180,6 +186,7 @@ impl State {
                 snapshot,
                 motion,
                 glass,
+                over,
             });
         }
     }

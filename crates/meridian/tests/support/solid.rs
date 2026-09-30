@@ -139,6 +139,8 @@ pub struct Solid {
     pub inhibit_shortcuts: bool,
     /// Holds idle off while it is shown.
     pub inhibit_idle: bool,
+    /// Opens a menu, a popup holding the pointer, when pressed on.
+    pub menu: bool,
     /// Tells the test what the pointer does over it.
     pub pointer: bool,
     /// Takes drawing tablets, and tells the test what their pens do over it.
@@ -272,6 +274,7 @@ impl Solid {
             input: false,
             inhibit_shortcuts: false,
             inhibit_idle: false,
+            menu: false,
             pointer: false,
             pen: false,
             relative: false,
@@ -437,6 +440,11 @@ impl Solid {
     pub fn with_input(mut self) -> Self {
         self.input = true;
         self
+    }
+
+    pub fn with_menu(mut self) -> Self {
+        self.menu = true;
+        self.with_input()
     }
 
     pub fn inhibiting_shortcuts(mut self) -> Self {
@@ -908,10 +916,11 @@ impl Client {
     }
 
     fn open_popup(&mut self, handle: &QueueHandle<Self>, serial: u32) {
-        let Some(Role::Layer(layer)) = self.windows.first().map(|window| &window.role) else {
-            return;
+        let (parent, layer) = match self.windows.first().map(|window| &window.role) {
+            Some(Role::Toplevel { xdg, .. }) => (Some(xdg.clone()), None),
+            Some(Role::Layer(layer)) => (None, Some(layer.clone())),
+            _ => return,
         };
-        let layer = layer.clone();
         let index = self.windows.len();
         let surface = self.compositor.create_surface(handle, self.turns.clone());
         let xdg = self.wm_base.get_xdg_surface(&surface, handle, index);
@@ -920,13 +929,13 @@ impl Client {
         positioner.set_anchor_rect(0, 0, 20, 20);
         positioner.set_anchor(xdg_positioner::Anchor::BottomLeft);
         positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
-        let popup = xdg.get_popup(None, &positioner, handle, index);
+        let popup = xdg.get_popup(parent.as_ref(), &positioner, handle, index);
         positioner.destroy();
-        layer.get_popup(&popup);
-        if let (Some(seat), true) = (
-            &self.seat,
-            self.options.layered.is_some_and(|layered| layered.menu),
-        ) {
+        if let Some(layer) = layer {
+            layer.get_popup(&popup);
+        }
+        let menu = self.options.menu || self.options.layered.is_some_and(|layered| layered.menu);
+        if let (Some(seat), true) = (&self.seat, menu) {
             popup.grab(seat, serial);
         }
         surface.commit();
@@ -1583,7 +1592,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
         } = event
         {
             client.hear(Heard::Pressed { serial });
-            let popup = client.options.layered.is_some_and(|layered| layered.popup);
+            let popup =
+                client.options.menu || client.options.layered.is_some_and(|layered| layered.popup);
             if popup && client.windows.len() == 1 {
                 client.open_popup(handle, serial);
             }

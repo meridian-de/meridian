@@ -301,7 +301,7 @@ pub struct DragIcon {
     pub offset: Point<i32, Logical>,
 }
 
-/// A menu of the desktop's own that is gone, as it showed last.
+/// A menu that is gone, as it showed last.
 #[derive(Debug)]
 pub struct ClosingMenu {
     pub snapshot: Snapshot,
@@ -309,6 +309,9 @@ pub struct ClosingMenu {
     /// Its surface's glass, which fades with it, and where the surface is
     /// in the snapshot.
     pub glass: Option<(Glass, Point<i32, Logical>)>,
+    /// The window it was a menu of, which it stays right over; over
+    /// everything when it was a layer surface's.
+    pub over: Option<WindowId>,
 }
 
 /// A window that is gone, as it showed last.

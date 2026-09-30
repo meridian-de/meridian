@@ -8,7 +8,10 @@ use meridian::{
 };
 
 use meridian_testing::Window;
-use support::{BACKGROUND, Decorations, Session, Solid};
+use support::{
+    BACKGROUND, Decorations, Heard, Session, Solid, assert_color, close_to, solid::Running,
+    wait_until,
+};
 
 const TITLEBAR: i32 = 40;
 /// Short enough that each step starts before the last one's animation ends.
@@ -298,6 +301,68 @@ fn a_titlebar_goes_over_to_its_new_focus_rather_than_switching() {
         changing + 4 <= in_use,
         "{changing} as the focus changed, {in_use} in use"
     );
+}
+
+const RED: [u8; 3] = [0xFF, 0x00, 0x00];
+const MENU: [u8; 3] = [0xF0, 0xF0, 0xF0];
+
+fn window_with_its_menu_open(session: &Session) -> (Running, (i32, i32)) {
+    let (client, window) = session.open_window(Solid::new("app", 0xFF0000).with_menu());
+    session.move_window(window.id, 100, 100);
+    session.settle();
+    session.click(300, 300);
+    client
+        .heard()
+        .wait_for("the menu", |heard| *heard == Heard::PopupShown);
+    session.settle();
+    let menu = (100, 100 + TITLEBAR + 20);
+    assert_color(&session.screenshot(), (menu.0 + 60, menu.1 + 40), MENU);
+    session.change_settings(|desktop| {
+        desktop.animations = Animations {
+            enabled: true,
+            speed: 0.1,
+            ..Animations::default()
+        };
+    });
+    (client, menu)
+}
+
+fn press_beside(session: &Session) {
+    session.click(20, session.size.1 - 20);
+}
+
+#[test]
+fn a_menu_of_a_window_fades_out_rather_than_going_at_once() {
+    let session = Session::start();
+    let (_client, menu) = window_with_its_menu_open(&session);
+    let inside = || session.screenshot().pixel(menu.0 + 60, menu.1 + 40);
+    press_beside(&session);
+    wait_until(|| inside() != MENU, "the menu to close");
+    let going = inside();
+    assert!(!close_to(going, RED), "{going:02x?}");
+    session.settle();
+    assert_color(&session.screenshot(), (menu.0 + 60, menu.1 + 40), RED);
+}
+
+#[test]
+fn a_menu_fading_out_stays_with_its_window_under_one_raised_over_it() {
+    let session = Session::start();
+    let (_other_client, other) = session.open_window(Solid::new("other", 0x00FF00));
+    // Over the right half of the menu.
+    session.move_window(other.id, 160, 60);
+    let (_client, menu) = window_with_its_menu_open(&session);
+    let pixel = |x| session.screenshot().pixel(menu.0 + x, menu.1 + 40);
+    assert_eq!(pixel(90), MENU);
+    press_beside(&session);
+    wait_until(|| pixel(30) != MENU, "the menu to close");
+    session.focus(other.id);
+    assert_color(
+        &session.screenshot(),
+        (menu.0 + 90, menu.1 + 40),
+        [0, 0xFF, 0],
+    );
+    let going = pixel(30);
+    assert!(!close_to(going, RED), "{going:02x?}");
 }
 
 fn calm() -> Session {
