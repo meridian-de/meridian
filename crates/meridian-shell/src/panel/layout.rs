@@ -1,6 +1,6 @@
 //! The keyboard layout in use, on the bar after the tray while there is
-//! more than one: its language, short, on a key, and a menu of them all to
-//! switch to.
+//! more than one: its language, short, as the bar's other words are, and a
+//! menu of them all to switch to.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -24,7 +24,13 @@ pub struct KeyboardLayout {
 
 impl KeyboardLayout {
     pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
-        let label = gtk::Label::new(None);
+        // Two letters wide whatever the language, so that switching moves
+        // nothing beside it, and in the middle of that.
+        let label = gtk::Label::builder()
+            .width_chars(2)
+            .xalign(0.5)
+            .justify(gtk::Justification::Center)
+            .build();
         let menu = gio::Menu::new();
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         let widget = gtk::MenuButton::builder()

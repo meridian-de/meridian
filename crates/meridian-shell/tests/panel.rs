@@ -1061,6 +1061,39 @@ fn the_layout_menu_reads_at_the_size_of_other_menus() {
 }
 
 #[test]
+fn the_layout_s_name_is_in_the_middle_of_its_button() {
+    let panel = with_two_layouts();
+    let compositor = panel.session.compositor();
+    compositor.move_pointer(KEYBOARD_LAYOUT.0, KEYBOARD_LAYOUT.1);
+    compositor.settle();
+    let image = panel.screenshot();
+    // The name inks light; the button lit under the pointer, dim.
+    let (mut name, mut button) = (Vec::new(), Vec::new());
+    for x in 860..920 {
+        for y in 0..32 {
+            match image.pixel(x, y)[0] {
+                0x81.. => name.push((x, y)),
+                0x1A..=0x80 => button.push((x, y)),
+                _ => {}
+            }
+        }
+    }
+    let middle = |points: &[(i32, i32)], axis: fn(&(i32, i32)) -> i32| {
+        let low = points.iter().map(axis).min().expect("something drawn");
+        let high = points.iter().map(axis).max().expect("something drawn");
+        f64::from(low + high) / 2.0
+    };
+    let across = middle(&name, |point| point.0) - middle(&button, |point| point.0);
+    let down = middle(&name, |point| point.1) - middle(&button, |point| point.1);
+    assert!(across.abs() <= 1.0, "{across} px aside");
+    assert!(down.abs() <= 1.5, "{down} px up or down");
+    // Letters alone, with no ring drawn around them.
+    let tall = name.iter().map(|point| point.1).max().unwrap_or_default()
+        - name.iter().map(|point| point.1).min().unwrap_or_default();
+    assert!(tall <= 12, "{tall} px tall");
+}
+
+#[test]
 fn a_single_keyboard_layout_is_not_shown() {
     let panel = Panel::start();
     std::thread::sleep(std::time::Duration::from_millis(500));
