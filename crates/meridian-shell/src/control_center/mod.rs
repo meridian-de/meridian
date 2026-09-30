@@ -304,7 +304,7 @@ impl ControlCenter {
         self.network.replace(Some(Network::new(self)));
         self.bluetooth.replace(Some(Bluetooth::new(self)));
         self.connect_services();
-        menu::glass_tooltips(&self.shell, self.frame.upcast_ref());
+        menu::glass_tooltips(&self.shell.glass, self.frame.upcast_ref());
     }
 
     fn build(self: &Rc<Self>, brightness_row: &gtk::Box, sound_row: &gtk::Box) {

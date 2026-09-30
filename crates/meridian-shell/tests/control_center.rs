@@ -1194,6 +1194,56 @@ fn a_card_faded_in_has_all_of_its_glass() {
 }
 
 #[test]
+fn the_menu_s_tooltips_are_glass() {
+    let center = Center::start_with(&[
+        ("org/meridian/appearance", "glass", "true"),
+        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
+    ]);
+    let compositor = center.session.compositor();
+    let red_window = Window::open(compositor, "red");
+    let red = compositor.wait_window("red");
+    red_window.paint(0xe0_20_20);
+    compositor.resize_window(red.id, 300, 200);
+    compositor.move_window(red.id, 440, 40);
+    compositor.settle();
+    let shut = center.screenshot();
+    center.click(STATUS);
+    wait_until("the menu to open", || {
+        center.screenshot().pixel(MENU.0, MENU.1) != shut.pixel(MENU.0, MENU.1)
+    });
+    thread::sleep(Duration::from_millis(300));
+    compositor.settle();
+    let before = center.screenshot();
+    compositor.move_pointer(SCREENSHOT.0, SCREENSHOT.1);
+    let mut text = None;
+    wait_until("the tooltip", || {
+        let image = center.screenshot();
+        let white: Vec<(i32, i32)> = (SCREENSHOT.1 + 14..SCREENSHOT.1 + 60)
+            .flat_map(|y| (SCREENSHOT.0 - 80..SCREENSHOT.0 + 80).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                image.pixel(x, y) != before.pixel(x, y)
+                    && image.pixel(x, y).iter().all(|&channel| channel > 235)
+            })
+            .collect();
+        text = white
+            .iter()
+            .map(|&(x, _)| x)
+            .min()
+            .zip(white.iter().map(|&(_, y)| y).min())
+            .zip(white.iter().map(|&(_, y)| y).max())
+            .map(|((left, low), high)| (left, low.midpoint(high)));
+        text.is_some()
+    });
+    compositor.settle();
+    let (left, middle) = text.expect("the tooltip's text");
+    let pixel = center.screenshot().pixel(left - 4, middle);
+    assert!(
+        pixel[0] > 90 && i32::from(pixel[0]) - i32::from(pixel[1]) > 40,
+        "the tooltip is {pixel:?} beside its text"
+    );
+}
+
+#[test]
 fn a_long_network_name_leaves_the_menu_its_width() {
     let center = Center::start();
     center.open_menu();

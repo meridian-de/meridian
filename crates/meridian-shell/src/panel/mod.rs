@@ -131,6 +131,7 @@ impl Panel {
             .end_widget(&end)
             .build();
         window.set_child(Some(&bar));
+        menu::glass_tooltips(&shell.glass, bar.upcast_ref());
 
         let panel = Rc::new(Self {
             shell: Rc::clone(shell),

@@ -836,6 +836,49 @@ fn a_click_on_the_bar_off_its_menus_only_closes_the_one_open() {
 }
 
 #[test]
+fn the_bar_s_tooltips_are_glass() {
+    let panel = Panel::start_with(&[
+        ("org/meridian/appearance", "glass", "true"),
+        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
+    ]);
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let red_window = Window::open(compositor, "red");
+    let red = compositor.wait_window("red");
+    red_window.paint(0xe0_20_20);
+    compositor.resize_window(red.id, 300, 200);
+    compositor.move_window(red.id, width - 300, panel.usable_top());
+    compositor.settle();
+    compositor.move_pointer(width - 30, panel.usable_top() / 2);
+    let mut text = None;
+    wait_until("the tooltip", || {
+        text = tooltip_text(&panel.screenshot(), panel.usable_top(), width);
+        text.is_some()
+    });
+    compositor.settle();
+    let (left, middle) = text.expect("the tooltip's text");
+    let [red, green, _] = panel.screenshot().pixel(left - 4, middle);
+    assert!(
+        red > 100 && i32::from(red) - i32::from(green) > 50,
+        "the tooltip is {:?} beside its text",
+        panel.screenshot().pixel(left - 4, middle)
+    );
+}
+
+fn tooltip_text(image: &Image, top: i32, width: i32) -> Option<(i32, i32)> {
+    let white: Vec<(i32, i32)> = (top + 2..top + 60)
+        .flat_map(|y| (width - 240..width).map(move |x| (x, y)))
+        .filter(|&(x, y)| image.pixel(x, y).iter().all(|&channel| channel > 235))
+        .collect();
+    let left = white.iter().map(|&(x, _)| x).min()?;
+    let (low, high) = (
+        white.iter().map(|&(_, y)| y).min()?,
+        white.iter().map(|&(_, y)| y).max()?,
+    );
+    Some((left, low.midpoint(high)))
+}
+
+#[test]
 fn the_calendar_fades_out_as_it_closes() {
     let panel = Panel::start_with(&[("org/gnome/desktop/interface", "enable-animations", "true")]);
     let compositor = panel.session.compositor();

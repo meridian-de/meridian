@@ -240,6 +240,7 @@ impl Tray {
             is_menu: Cell::new(false),
             subscriptions: RefCell::default(),
         });
+        menu::glass_tooltips(&self.shell.glass, item.button.upcast_ref());
         self.follow(&connection, &item);
         self.items.borrow_mut().push(Rc::clone(&item));
         self.emit("StatusNotifierItemRegistered", &item.key());

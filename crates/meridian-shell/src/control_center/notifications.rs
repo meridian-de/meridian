@@ -24,6 +24,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use super::alerts;
 use crate::{
+    menu,
     motion::{self, Spring, settings_if_installed},
     schedule::{Keys, Schedule},
     slide::{Pose, Slide},
@@ -688,6 +689,7 @@ impl Notifications {
             .valign(gtk::Align::Start)
             .tooltip_text("Dismiss")
             .build();
+        menu::glass_tooltips(&self.glass, dismiss.upcast_ref());
         let (weak, id) = (Rc::downgrade(self), notification.id);
         dismiss.connect_clicked(move |_| {
             if let Some(notifications) = weak.upgrade() {

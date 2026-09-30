@@ -20,6 +20,7 @@ use glib::variant::ObjectPath;
 
 use super::{ControlCenter, parts::Tile};
 use crate::{
+    menu,
     question::{Answer, Question},
     symbol,
 };
@@ -446,6 +447,9 @@ impl Network {
                     network.set_wifi_on(switch.is_active());
                 }
             });
+            if let Some(center) = self.center.upgrade() {
+                menu::glass_tooltips(&center.shell.glass, switch.upcast_ref());
+            }
             heading.append(&switch);
         }
         if !snapshot.wifi_on {
