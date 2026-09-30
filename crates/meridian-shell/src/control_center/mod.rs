@@ -61,7 +61,7 @@ const BRIGHTNESS_OSD: &str = "brightness-osd";
 const KEY_HOLD_USEC: i64 = 1_000_000;
 const MENU_FADE: Spring = Spring::SWIFT;
 const PAGE_RESIZE_MSEC: u32 = 160;
-const PAGE_SHIFT: f64 = 12.0;
+const PAGE_FOLDED: f64 = 0.9;
 
 const PROFILES: &[(&str, &str, &str)] = &[
     (
@@ -136,6 +136,7 @@ pub struct ControlCenter {
     frame: gtk::Box,
     card: gtk::Box,
     pages: gtk::Stack,
+    page_from: Cell<(f64, f64)>,
     indicators: gtk::Box,
     last_indicator: RefCell<Option<gtk::Widget>>,
     battery_indicator: gtk::Box,
@@ -207,6 +208,7 @@ impl ControlCenter {
             frame: gtk::Box::new(gtk::Orientation::Vertical, 0),
             card,
             pages,
+            page_from: Cell::default(),
             indicators: gtk::Box::new(gtk::Orientation::Horizontal, 8),
             last_indicator: RefCell::default(),
             battery_indicator: gtk::Box::builder().spacing(4).visible(false).build(),
@@ -420,9 +422,9 @@ impl ControlCenter {
         }
         let power = circle_button("system-shutdown-symbolic", "Power Off or Log Out");
         let weak = Rc::downgrade(self);
-        power.connect_clicked(move |_| {
+        power.connect_clicked(move |power| {
             if let Some(center) = weak.upgrade() {
-                center.open_page(&center.power_page);
+                center.open_page(&center.power_page, power);
             }
         });
         top.append(&power);
@@ -653,9 +655,9 @@ impl ControlCenter {
         });
         row.append(&self.volume);
         let weak = Rc::downgrade(self);
-        self.outputs_button.connect_clicked(move |_| {
+        self.outputs_button.connect_clicked(move |button| {
             if let Some(center) = weak.upgrade() {
-                center.open_page(&center.outputs);
+                center.open_page(&center.outputs, button);
             }
         });
         row.append(&self.outputs_button);
@@ -697,9 +699,9 @@ impl ControlCenter {
         });
         self.add_page(&tile.page);
         let (weak, page) = (Rc::downgrade(self), tile.page.clone());
-        tile.opener.connect_clicked(move |_| {
+        tile.opener.connect_clicked(move |opener| {
             if let Some(center) = weak.upgrade() {
-                center.open_page(&page);
+                center.open_page(&page, opener);
             }
         });
         tile
@@ -715,21 +717,27 @@ impl ControlCenter {
         image
     }
 
-    fn open_page(&self, page: &Page) {
+    fn open_page(&self, page: &Page, opener: &impl IsA<gtk::Widget>) {
+        let middle =
+            gtk::graphene::Point::new(opener.width() as f32 / 2.0, opener.height() as f32 / 2.0);
+        if let Some(from) = opener.compute_point(&self.pages, &middle) {
+            self.page_from
+                .set((f64::from(from.x()), f64::from(from.y())));
+        }
         if let Some(slide) = page.widget.parent().and_downcast::<Slide>() {
-            self.switch_page(&slide, PAGE_SHIFT);
+            self.switch_page(&slide, Turn::Out);
         }
     }
 
-    fn show_card(&self, slide: bool) {
+    fn show_card(&self, turning: bool) {
         if let Some(card) = self.pages.child_by_name("card").and_downcast::<Slide>() {
-            self.switch_page(&card, if slide { -PAGE_SHIFT } else { 0.0 });
+            self.switch_page(&card, if turning { Turn::Back } else { Turn::AtOnce });
         }
     }
 
-    fn switch_page(&self, page: &Slide, from: f64) {
+    fn switch_page(&self, page: &Slide, turn: Turn) {
         let shown = self.pages.visible_child().and_downcast::<Slide>();
-        let Some(shown) = shown.filter(|shown| from != 0.0 && shown != page) else {
+        let Some(shown) = shown.filter(|shown| turn != Turn::AtOnce && shown != page) else {
             // The one shown may be on its way out, to show another once
             // gone.
             if let Some(shown) = self.pages.visible_child().and_downcast::<Slide>() {
@@ -747,14 +755,26 @@ impl ControlCenter {
             .set_transition_type(gtk::StackTransitionType::Crossfade);
         self.pages
             .set_transition_duration(motion::at_speed(PAGE_RESIZE_MSEC));
+        let from = self.page_from.get();
+        let going = if turn == Turn::Back {
+            folded(&shown, from)
+        } else {
+            Pose::default()
+        };
         let (pages, page) = (self.pages.clone(), page.clone());
-        shown.show(false, Pose::default(), Spring::QUICK, move || {
+        shown.show(false, going, Spring::QUICK, move || {
             page.set_shown(false);
             pages.set_visible_child(&page);
             once_switched(&pages, move |pages| {
-                if pages.visible_child().as_ref() == Some(page.upcast_ref()) {
-                    page.show(true, Pose::moved(from, 0.0), Spring::QUICK, || ());
+                if pages.visible_child().as_ref() != Some(page.upcast_ref()) {
+                    return;
                 }
+                let coming = if turn == Turn::Out {
+                    folded(&page, from)
+                } else {
+                    Pose::default()
+                };
+                page.show(true, coming, Spring::QUICK, || ());
             });
         });
     }
@@ -1333,6 +1353,18 @@ impl Drop for ControlCenter {
             inhibitor.destroy();
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    AtOnce,
+    Out,
+    Back,
+}
+
+fn folded(page: &Slide, from: (f64, f64)) -> Pose {
+    let size = (f64::from(page.width()), f64::from(page.height()));
+    Pose::scaled_about(PAGE_FOLDED, from, size)
 }
 
 fn card_parts() -> (gtk::Box, gtk::Stack, motion::Unfold) {

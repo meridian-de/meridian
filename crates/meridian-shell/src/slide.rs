@@ -37,6 +37,15 @@ impl Pose {
         }
     }
 
+    /// Scaled about `anchor`, a point of a slide of this `size`.
+    pub fn scaled_about(scale: f64, anchor: (f64, f64), size: (f64, f64)) -> Self {
+        Self {
+            x: (anchor.0 - size.0 / 2.0) * (1.0 - scale),
+            y: (anchor.1 - size.1 / 2.0) * (1.0 - scale),
+            scale,
+        }
+    }
+
     /// This `away` of the way from the child in its place.
     #[must_use]
     pub fn by(self, away: f64) -> Self {

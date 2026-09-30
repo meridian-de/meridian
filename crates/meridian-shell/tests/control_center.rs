@@ -983,6 +983,38 @@ fn a_page_comes_in_once_the_card_is_gone() {
 }
 
 #[test]
+fn a_page_grows_out_of_its_tile() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    center.open_menu();
+    center.click(NETWORK_PAGE);
+    // The left end of what is on the card around the switch.
+    let left_end = |image: &Image| {
+        (800..940).find(|&x| (60..95).any(|y| !close_to(image.pixel(x, y), MENU_COLOR, 12)))
+    };
+    let mut bare = false;
+    let mut coming = Vec::new();
+    wait_until("the page's switch", || {
+        let image = center.screenshot();
+        let end = left_end(&image);
+        // What the card had there goes first.
+        bare |= end.is_none();
+        if bare {
+            coming.extend(end);
+        }
+        close_to(image.pixel(SWITCH_ON.0, SWITCH_ON.1), ACCENT, 8)
+    });
+    center.session.compositor().settle();
+    let at_rest = left_end(&center.screenshot()).expect("the switch");
+    assert!(
+        coming.iter().any(|&end| end < at_rest - 6),
+        "{coming:?} on the way to {at_rest}"
+    );
+}
+
+#[test]
 fn the_card_comes_before_what_is_on_it_and_goes_after() {
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),
