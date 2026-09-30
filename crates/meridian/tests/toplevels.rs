@@ -186,6 +186,36 @@ fn the_dock_raises_minimizes_and_closes_windows() {
 }
 
 #[test]
+fn a_window_the_dock_brings_back_over_the_overview_closes_it() {
+    let Docked {
+        session,
+        left,
+        dock,
+        _clients,
+        ..
+    } = docked();
+    dock.heard().wait_for("right", told("right", ACTIVATED, 1));
+    let overview_open = || match session.request(Request::Overview(None)) {
+        meridian::control::Response::Overview { active, .. } => active,
+        other => panic!("overview: {other:?}"),
+    };
+    session.minimize(left.id, Switch::On);
+    session.settle();
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(overview_open, "the overview open");
+
+    dock.ask("left", Ask::Unminimize);
+    wait_until(|| session.window(left.id).focused, "left back");
+    assert!(!overview_open(), "the overview stayed open");
+    assert!(!session.window(left.id).minimized);
+
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(overview_open, "the overview open again");
+    dock.ask("right", Ask::Activate);
+    wait_until(|| !overview_open(), "the overview closed for right");
+}
+
+#[test]
 fn windows_leave_the_outputs_they_are_moved_off() {
     let Docked {
         session,

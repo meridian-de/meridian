@@ -129,6 +129,11 @@ impl State {
             return;
         }
         match request {
+            // A window asked for over the overview is gone back to, as one
+            // chosen there is.
+            Request::Activate | Request::Minimize(false) if self.overview_active() => {
+                self.close_overview(Some(id));
+            }
             Request::Activate | Request::Minimize(false) => self.focus(Some(id)),
             Request::Minimize(true) => self.set_minimized(id, true),
             Request::Maximize(maximized) => self.set_maximized(id, maximized),
