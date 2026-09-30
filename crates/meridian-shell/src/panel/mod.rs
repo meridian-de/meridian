@@ -1,5 +1,5 @@
-//! The bar across the top of the display: the workspaces and the focused
-//! window, whose app's menu it opens, on the left; the clock in the
+//! The bar across the top of the display: Search, the workspaces and the
+//! focused window, whose app's menu it opens, on the left; the clock in the
 //! middle, and beside it what apps listen to or watch; the tray, the
 //! keyboard layout and the Control Center on the right.
 
@@ -20,7 +20,7 @@ use crate::{
     menu::{self, Opens},
     motion::{self, has_key, settings_if_installed},
     question::{Answer, Question},
-    room, session,
+    room, search_card, session,
     wayland::{Change, ListenerId, Window},
 };
 use meridian_glass::{Corners, Tier};
@@ -101,9 +101,7 @@ impl Panel {
             .child(&app_content)
             .css_classes(["panel-app"])
             .build();
-        let start = gtk::Box::builder().css_classes(["panel-island"]).build();
-        start.append(&dots.widget);
-        start.append(&app);
+        let start = start_island(&dots.widget, &app);
 
         let time = gtk::Label::new(None);
         let calendar_popover = calendar_popover();
@@ -542,6 +540,20 @@ impl Panel {
             }
         });
     }
+}
+
+fn start_island(workspaces: &impl IsA<gtk::Widget>, app: &gtk::MenuButton) -> gtk::Box {
+    let search = gtk::Button::builder()
+        .icon_name("system-search-symbolic")
+        .tooltip_text("Search")
+        .action_name(format!("app.{}", search_card::ACTION))
+        .css_classes(["panel-search"])
+        .build();
+    let start = gtk::Box::builder().css_classes(["panel-island"]).build();
+    start.append(&search);
+    start.append(workspaces);
+    start.append(app);
+    start
 }
 
 fn calendar_popover() -> gtk::Popover {

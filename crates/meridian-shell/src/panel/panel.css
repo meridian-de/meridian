@@ -134,7 +134,8 @@ calendar.panel-calendar > grid > label.day-number.today {
     color: var(--accent-fg-color);
     font-weight: bold;
 }
-button.tray-item {
+button.tray-item,
+button.panel-search {
     min-height: 0;
     min-width: 0;
     padding: 2px 6px;
@@ -145,10 +146,12 @@ button.tray-item {
     box-shadow: none;
     transition: background-color 150ms ease;
 }
-button.tray-item:hover {
+button.tray-item:hover,
+button.panel-search:hover {
     background-color: alpha(currentColor, 0.17);
 }
-button.tray-item:active {
+button.tray-item:active,
+button.panel-search:active {
     background-color: alpha(currentColor, 0.28);
 }
 .panel-bar .tray > menubutton > button {

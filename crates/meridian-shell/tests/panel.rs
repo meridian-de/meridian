@@ -197,7 +197,7 @@ impl Panel {
         let image = self.screenshot();
         let y = self.usable_top() / 2;
         let mut runs: Vec<(i32, i32)> = Vec::new();
-        for x in 0..160 {
+        for x in 40..200 {
             let light = image
                 .pixel(x, y)
                 .iter()
@@ -454,6 +454,54 @@ fn lock_and_suspend_are_asked_of_logind() {
     panel.wait_called("Suspend");
     let suspend = panel.logind.calls_to("Suspend");
     assert_eq!(suspend[0].parameters.get::<(bool,)>(), Some((true,)));
+}
+
+fn search_shown(panel: &Panel) -> bool {
+    let image = panel.screenshot();
+    let width = i32::try_from(image.width).expect("a width");
+    let height = i32::try_from(image.height).expect("a height");
+    Panel::on_card(&image, width / 2 + 200, height * 22 / 100 + 28)
+}
+
+#[test]
+fn the_magnifier_first_on_the_bar_opens_search_and_closes_it() {
+    let panel = Panel::start();
+    let compositor = panel.session.compositor();
+    let magnifier = (20, panel.usable_top() / 2);
+    compositor.click(magnifier.0, magnifier.1);
+    wait_until("Search to open", || search_shown(&panel));
+    compositor.click(magnifier.0, magnifier.1);
+    wait_until("Search to close", || !search_shown(&panel));
+}
+
+#[test]
+fn search_finds_what_the_session_can_be_asked_to_do() {
+    let panel = Panel::start();
+    let compositor = panel.session.compositor();
+    compositor.chord(&["Super_L", "x"]);
+    wait_until("Search to open", || search_shown(&panel));
+    compositor.type_text("sleep");
+    compositor.settle();
+    compositor.key("Return", KeyAction::Tap);
+    panel.wait_called("Suspend");
+    wait_until("Search to close", || !search_shown(&panel));
+
+    // What closes every window asks first, as from the bar's menu.
+    let beside = (20, panel.usable_top() + 20);
+    let undimmed = compositor.screenshot().pixel(beside.0, beside.1);
+    compositor.chord(&["Super_L", "x"]);
+    wait_until("Search to open", || search_shown(&panel));
+    compositor.type_text("restart");
+    compositor.settle();
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("the question", || {
+        compositor.screenshot().pixel(beside.0, beside.1) != undimmed
+    });
+    compositor.settle();
+    assert!(!search_shown(&panel));
+    assert!(panel.logind.calls_to("Reboot").is_empty());
+    compositor.key("Return", KeyAction::Tap);
+    panel.wait_called("Reboot");
 }
 
 #[test]
