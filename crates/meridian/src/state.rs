@@ -225,6 +225,9 @@ pub struct State {
     /// The press in the menus their hold on the pointer answers to since,
     /// for a drag out of them.
     pub menu_press: Option<smithay::utils::Serial>,
+    /// The button whose press only closed the menus, and whose release goes
+    /// nowhere either.
+    pub closing_press: Option<u32>,
 }
 
 /// The windows and outputs, apart from the rest so that rendering can borrow
@@ -601,6 +604,7 @@ impl State {
             popups: PopupManager::default(),
             popup_grab: None,
             menu_press: None,
+            closing_press: None,
             seat_state,
             seat,
             display: dh,

@@ -133,3 +133,36 @@ fn a_menu_holds_the_desktop_until_it_closes() {
     session.click(20, session.size.1 - 20);
     assert_eq!(try_everything(&session).len(), 5);
 }
+
+#[test]
+fn a_click_off_a_menu_only_closes_it() {
+    let session = Session::start();
+    let (beside, other) =
+        session.open_window(Solid::new("beside", 0x00FF00).size(300, 200).with_input());
+    session.move_window(other.id, 560, 100);
+    let (app, window) = session.open_window(Solid::new("app", 0xFF0000).size(300, 200).with_menu());
+    session.move_window(window.id, 100, 100);
+    session.settle();
+    session.click(250, 250);
+    app.heard()
+        .wait_for("the menu", |heard| *heard == Heard::PopupShown);
+    session.settle();
+    let pressed = |client: &Running| {
+        client
+            .heard()
+            .heard()
+            .iter()
+            .any(|heard| matches!(heard, Heard::Pressed { .. }))
+    };
+    let (x, y) = session.window(other.id).center();
+    session.click(x, y);
+    session.settle();
+    assert!(!pressed(&beside), "the click went on to the window beside");
+    assert!(session.window(window.id).focused);
+
+    // With the menu gone, the next click is the window's.
+    session.click(x, y);
+    beside
+        .heard()
+        .wait_for("the click", |heard| matches!(heard, Heard::Pressed { .. }));
+}

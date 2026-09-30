@@ -234,7 +234,17 @@ impl State {
         self.seat_used();
         if state == ButtonState::Pressed {
             self.super_tap = SuperTap::Up;
-            self.close_menus_elsewhere(time);
+            if self.close_menus_elsewhere(time) {
+                self.closing_press = Some(button);
+                return;
+            }
+            // Its release was lost, as it is when a device goes away.
+            if self.closing_press == Some(button) {
+                self.closing_press = None;
+            }
+        } else if self.closing_press == Some(button) {
+            self.closing_press = None;
+            return;
         }
         if self.switcher_shown() {
             self.switcher_button(state == ButtonState::Pressed);
@@ -294,10 +304,11 @@ impl State {
         pointer.frame(self);
     }
 
-    fn close_menus_elsewhere(&mut self, time: InputTime) {
+    fn close_menus_elsewhere(&mut self, time: InputTime) -> bool {
         let Some(grab) = &self.popup_grab else {
-            return;
+            return false;
         };
+        let open = !grab.has_ended();
         let menu = grab.current_grab();
         let inside = menu
             .zip(self.surface_under(self.shell.pointer))
@@ -305,9 +316,11 @@ impl State {
                 menu.client()
                     .is_some_and(|client| surface.client() == Some(client))
             });
-        if !inside {
-            self.release_menus(time);
+        if inside {
+            return false;
         }
+        self.release_menus(time);
+        open
     }
 
     fn release_closed_menus(&mut self, time: InputTime) {
