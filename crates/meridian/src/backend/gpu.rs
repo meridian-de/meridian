@@ -343,11 +343,12 @@ impl Gpu {
             .map(|output| output.current_scale().fractional_scale())
             .fold(1.0, f64::max);
         let window = shell.windows.iter_mut().find(|window| window.id == id)?;
-        let snapshot = Snapshot::shadowed(
+        let snapshot = Snapshot::take(
             &mut self.renderer,
             &self.assets,
             &shell.desktop.look,
             window,
+            false,
             scale,
         )
         .inspect_err(|error| tracing::warn!("could not picture a window: {error}"))

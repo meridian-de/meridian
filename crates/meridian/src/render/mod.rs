@@ -534,7 +534,7 @@ impl Painter<'_> {
             self.dim(window, &framing, dimmed);
         }
         self.surfaces(window, &framing);
-        if window.decorated && pose.round > 0.0 {
+        if window.gets_shadow() && pose.round > 0.0 {
             self.shadow(window, &framing);
         }
     }

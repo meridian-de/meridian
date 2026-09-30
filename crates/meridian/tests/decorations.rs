@@ -18,6 +18,11 @@ fn light(color: [u8; 3]) -> bool {
     color.iter().all(|&channel| channel >= 230)
 }
 
+fn background_or_shaded(color: [u8; 3]) -> bool {
+    let [r, g, b] = color;
+    r.abs_diff(g) <= 6 && g.abs_diff(b) <= 6 && r <= BACKGROUND[0] + 6
+}
+
 fn darker(color: [u8; 3], than: [u8; 3]) -> bool {
     color
         .iter()
@@ -112,6 +117,18 @@ fn a_server_side_frame_casts_a_shadow() {
 }
 
 #[test]
+fn a_window_drawing_no_frame_casts_a_shadow_too() {
+    let session = Session::start();
+    for decorations in [Decorations::Client, Decorations::Rounded] {
+        let (_client, window) = open(&session, decorations);
+        let below = session
+            .screenshot()
+            .pixel(window.x + window.width / 2, window.y + window.height + 3);
+        assert!(darker(below, BACKGROUND), "{decorations:?}: {below:02x?}");
+    }
+}
+
+#[test]
 fn a_maximized_frame_is_square() {
     // Maximized for real: while windows tile at the edges, maximizing
     // tiles them over the screen with room around them.
@@ -169,7 +186,7 @@ fn a_client_side_window_is_as_round_as_the_others() {
     for (dx, dy) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
         let corner = at(&image, &window, dx, dy);
         assert!(
-            close_to(corner, BACKGROUND),
+            background_or_shaded(corner),
             "{corner:02x?} at ({dx}, {dy})"
         );
     }
@@ -200,7 +217,7 @@ fn a_rounded_client_side_window_keeps_its_clear_corners() {
     let image = session.screenshot();
     for (dx, dy) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
         assert!(
-            close_to(at(&image, &window, dx, dy), BACKGROUND),
+            background_or_shaded(at(&image, &window, dx, dy)),
             "({dx}, {dy})"
         );
     }

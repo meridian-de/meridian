@@ -84,8 +84,8 @@ fn what_is_behind_shows_blurred() {
             "red and blue do not run into each other under the glass: {color:02x?}"
         );
     }
-    // Beside the glass the edge stays sharp.
-    assert!(close_to(shot.pixel(398, 100), rgb(RED)));
+    // Beside the glass the edge stays sharp, blue's shadow on the red.
+    assert!(!mixed(shot.pixel(398, 100)));
     assert!(close_to(shot.pixel(403, 100), rgb(BLUE)));
 }
 

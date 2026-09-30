@@ -1790,7 +1790,9 @@ fn glass() -> Dock {
 }
 
 fn plate_top(dock: &Dock, image: &Image) -> i32 {
-    let backdrop = color_of(image.pixel(dock.width / 2 + 100, dock.height - 40));
+    // In the column looked down, above the plate: a window's shadow
+    // there is not the plate.
+    let backdrop = color_of(image.pixel(dock.width / 2 + 6, dock.usable_bottom() - 30));
     (dock.usable_bottom() - 20..dock.height)
         .find(|&y| !close_to(image.pixel(dock.width / 2 + 6, y), backdrop, 12))
         .expect("the plate's top")

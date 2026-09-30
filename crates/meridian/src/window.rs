@@ -23,6 +23,7 @@ use smithay::{
 use crate::{
     animation::{Animated, Motion, Pose},
     control::Image,
+    glass::glass_of,
     grabs::Edges,
     render::{lamp::Lamp, shadow::SliceIds, snapshot::Reshaped},
     tiling::Tile,
@@ -308,6 +309,15 @@ impl Window {
     /// dragged away, back to its own size.
     pub fn fitted(&self) -> bool {
         self.fills() || self.tile.is_some()
+    }
+
+    /// Given Meridian's shadow: framed by it, or drawing nothing around its
+    /// window, neither frame nor shadow, as frameless apps do; unless it
+    /// has glass, whose panes are as round as the client has them.
+    pub fn gets_shadow(&self) -> bool {
+        self.decorated
+            || (self.surface.geometry().loc == Point::default()
+                && glass_of(self.wl_surface()).is_none())
     }
 
     /// Square, without a shadow: filling an output, or tiled against

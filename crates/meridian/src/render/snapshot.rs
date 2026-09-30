@@ -23,7 +23,7 @@ use smithay::{
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
-use super::{Assets, Framing, Painter, Place, whole};
+use super::{Assets, Painter, Place, whole};
 use crate::{
     animation::Pose,
     settings::Look,
@@ -54,44 +54,9 @@ impl Snapshot {
         blocked: bool,
         scale: f64,
     ) -> Result<Self, GlesError> {
-        Self::drawn(renderer, assets, look, window, blocked, scale, false)
-    }
-
-    /// As [`Self::take`], with a shadow of Meridian's around a window
-    /// that has none, neither of Meridian's nor drawn by its client.
-    ///
-    /// # Errors
-    /// When the renderer cannot make or draw into the texture.
-    pub fn shadowed(
-        renderer: &mut GlesRenderer,
-        assets: &Assets,
-        look: &Look,
-        window: &mut Window,
-        scale: f64,
-    ) -> Result<Self, GlesError> {
-        let shadowless = !window.decorated && window.surface.geometry().loc == Point::default();
-        Self::drawn(renderer, assets, look, window, false, scale, shadowless)
-    }
-
-    fn drawn(
-        renderer: &mut GlesRenderer,
-        assets: &Assets,
-        look: &Look,
-        window: &mut Window,
-        blocked: bool,
-        scale: f64,
-        shadow: bool,
-    ) -> Result<Self, GlesError> {
         let pose = window.rest_pose();
         let frame = window.frame();
-        let mut area = drawn_area(window, assets);
-        if shadow {
-            let margin = assets.shadows.margin();
-            area = area.merge(Rectangle::new(
-                frame.loc - Point::from((margin, margin)),
-                frame.size + Size::from((2 * margin, 2 * margin)),
-            ));
-        }
+        let area = drawn_area(window, assets);
         let size: Size<i32, Physical> = area.size.to_f64().to_physical(scale).to_i32_ceil();
 
         let mut painter = Painter {
@@ -106,9 +71,6 @@ impl Snapshot {
             elements: Vec::new(),
         };
         painter.window(window, pose, f32::from(u8::from(blocked)));
-        if shadow {
-            painter.shadow(window, &Framing::new(window, pose));
-        }
         let elements = painter.elements;
         Ok(Self {
             id: Id::new(),
@@ -407,7 +369,7 @@ fn drawn_area(window: &Window, assets: &Assets) -> Rectangle<i32, Logical> {
     let geometry = window.surface.geometry();
     let mut surfaces = window.surface.bbox();
     surfaces.loc += window.content_origin() - geometry.loc;
-    let framed = if window.decorated {
+    let framed = if window.gets_shadow() {
         let margin = assets.shadows.margin();
         Rectangle::new(
             frame.loc - Point::from((margin, margin)),
