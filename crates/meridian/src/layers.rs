@@ -37,7 +37,6 @@ use crate::{
 pub const ABOVE: [Layer; 2] = [Layer::Overlay, Layer::Top];
 /// The layers drawn under the windows, topmost first.
 pub const BELOW: [Layer; 2] = [Layer::Bottom, Layer::Background];
-const MENU_SHIFT: f64 = 8.0;
 
 struct OnPrimary;
 
@@ -155,11 +154,8 @@ impl State {
             };
             (origin, None)
         };
-        let (geometry, anchor) = popup.with_committed_state(|state| {
-            state.map_or_else(Default::default, |state| {
-                (state.geometry, state.positioner.anchor_rect)
-            })
-        });
+        let geometry = popup
+            .with_committed_state(|state| state.map(|state| state.geometry).unwrap_or_default());
         let offset = get_popup_toplevel_coords(&kind) + geometry.loc;
         let origin = root_origin + offset - kind.geometry().loc;
         let Some(snapshot) =
@@ -170,13 +166,7 @@ impl State {
             return;
         };
         let from = snapshot.pose();
-        let above = geometry.loc.y + geometry.size.h / 2 < anchor.loc.y + anchor.size.h / 2;
-        let back = if above { MENU_SHIFT } else { -MENU_SHIFT };
-        let to = Pose {
-            frame: Rectangle::new(from.frame.loc + Point::from((0.0, back)), from.frame.size),
-            alpha: 0.0,
-            ..from
-        };
+        let to = Pose { alpha: 0.0, ..from };
         let glass = glass_of(popup.wl_surface()).map(|glass| {
             let drawn = bbox_from_surface_tree(popup.wl_surface(), origin);
             (glass, origin - drawn.loc)

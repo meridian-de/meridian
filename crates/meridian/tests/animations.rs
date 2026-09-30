@@ -303,6 +303,31 @@ fn a_menu_of_a_window_fades_out_rather_than_going_at_once() {
 }
 
 #[test]
+fn a_menu_fades_out_where_it_is() {
+    let session = Session::start();
+    let (_client, menu) = window_with_its_menu_open(&session);
+    press_beside(&session);
+    let mut fading = 0;
+    wait_until(
+        || {
+            let image = session.screenshot();
+            let middle = image.pixel(menu.0 + 60, menu.1 + 40);
+            if middle != MENU && !close_to(middle, RED) {
+                fading += 1;
+                // Its last rows fade as its middle does, and nothing of it
+                // shows past its first.
+                let last = image.pixel(menu.0 + 60, menu.1 + 78);
+                assert!(close_to(last, middle), "{last:02x?} under {middle:02x?}");
+                assert_color(&image, (menu.0 + 60, menu.1 - 3), RED);
+            }
+            close_to(middle, RED)
+        },
+        "the menu to go",
+    );
+    assert!(fading > 2, "caught fading {fading} times");
+}
+
+#[test]
 fn a_menu_fading_out_stays_with_its_window_under_one_raised_over_it() {
     let session = Session::start();
     let (_other_client, other) = session.open_window(Solid::new("other", 0x00FF00));
