@@ -1633,7 +1633,7 @@ fn show_apps(dock: &Dock) -> (i32, i32) {
 
 #[test]
 fn show_apps_on_the_dock_opens_the_apps_and_a_click_there_closes_them() {
-    let dock = Dock::start();
+    let dock = Dock::start_with(tall());
     let button = show_apps(&dock);
     dock.click(button);
     wait_until("the apps gone", || !grid_shown(&dock));
@@ -1641,7 +1641,7 @@ fn show_apps_on_the_dock_opens_the_apps_and_a_click_there_closes_them() {
 
 #[test]
 fn super_a_opens_the_apps_and_closes_them() {
-    let dock = Dock::start();
+    let dock = Dock::start_with(tall());
     open_grid(&dock);
     dock.session.compositor().chord(&["Super_L", "a"]);
     wait_until("the apps gone", || !grid_shown(&dock));
@@ -1649,7 +1649,7 @@ fn super_a_opens_the_apps_and_closes_them() {
 
 #[test]
 fn a_click_on_nothing_closes_the_apps() {
-    let dock = Dock::start();
+    let dock = Dock::start_with(tall());
     open_grid(&dock);
     dock.click((10, dock.usable().y + 10));
     wait_until("the apps gone", || !grid_shown(&dock));
@@ -2026,6 +2026,10 @@ fn a_window_of_no_installed_app_shows_the_icon_it_set() {
     });
 }
 
+fn tall() -> SessionBuilder {
+    Dock::builder().size(1600, 1200)
+}
+
 fn in_a_folder(builder: SessionBuilder) -> SessionBuilder {
     builder
         .setting(
@@ -2046,7 +2050,7 @@ fn in_a_folder(builder: SessionBuilder) -> SessionBuilder {
 }
 
 fn with_a_folder() -> Dock {
-    Dock::start_with(in_a_folder(Dock::builder()))
+    Dock::start_with(in_a_folder(tall()))
 }
 
 fn grid_shown(dock: &Dock) -> bool {
@@ -2061,11 +2065,11 @@ fn open_grid(dock: &Dock) {
 }
 
 fn folder_open(dock: &Dock) -> bool {
-    dock.screenshot().pixel(640, 360)[0] < 55
+    dock.screenshot().pixel(800, 600)[0] < 55
 }
 
-const TOOLS: (i32, i32) = (177, 195);
-const TOOLS_ALPHA: (i32, i32) = (577, 405);
+const TOOLS: (i32, i32) = (212, 360);
+const TOOLS_ALPHA: (i32, i32) = (721, 605);
 
 #[test]
 fn show_apps_finds_an_app_typed_and_starts_it() {
@@ -2114,7 +2118,7 @@ fn two_pages_kept(order: &str) -> Dock {
     let names: Vec<String> = (0..40).map(|number| format!("00page{number:02}")).collect();
     let apps: Vec<&str> = names.iter().map(String::as_str).collect();
     Dock::start_installed(
-        Dock::builder()
+        tall()
             .setting("org/gnome/desktop/app-folders", "folder-children", "@as []")
             .setting("org/meridian/dock", "app-grid-order", order),
         &apps,
@@ -2123,12 +2127,12 @@ fn two_pages_kept(order: &str) -> Dock {
 }
 
 fn tile(column: i32, row: i32) -> (i32, i32) {
-    (164 + 136 * column, 195 + 124 * row)
+    (212 + 168 * column, 360 + 152 * row)
 }
 
 fn names_of_first_row(dock: &Dock) -> Vec<[u8; 3]> {
     let image = dock.screenshot();
-    let y = tile(0, 0).1 + 42;
+    let y = tile(0, 0).1 + 52;
     (tile(0, 0).0 - 60..tile(7, 0).0 + 60)
         .map(|x| image.pixel(x, y))
         .collect()
@@ -2139,7 +2143,7 @@ fn grid_order(dock: &Dock) -> String {
 }
 
 fn first_tile_light(dock: &Dock) -> u8 {
-    dock.screenshot().pixel(TOOLS.0 - 52, TOOLS.1)[0]
+    dock.screenshot().pixel(TOOLS.0 - 62, TOOLS.1)[0]
 }
 
 #[test]
@@ -2209,7 +2213,7 @@ fn the_arrows_go_into_a_folder_with_enter_and_back_out_with_escape() {
 
 #[test]
 fn the_arrows_choose_among_what_was_found() {
-    let dock = Dock::start();
+    let dock = Dock::start_with(tall());
     open_grid(&dock);
     let compositor = dock.session.compositor();
     compositor.type_text("org.example");
@@ -2222,7 +2226,7 @@ fn the_arrows_choose_among_what_was_found() {
 
 /// How far under the middle of a tile the items of its menu are: the
 /// first, and each after it; a rule between two adds a little.
-const MENU_FIRST: i32 = 106;
+const MENU_FIRST: i32 = 113;
 const MENU_NEXT: i32 = 44;
 const MENU_RULE: i32 = 9;
 const SORT_UNDER: i32 = 50;
@@ -2263,7 +2267,7 @@ fn a_tile_s_menu_opens_its_app_and_pins_it_to_the_dock() {
 fn a_tile_s_menu_has_what_its_app_s_entry_offers() {
     let greeted = |session: &Session| session.directory().join("greeted");
     let dock = Dock::start_running(
-        Dock::builder().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
+        tall().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
         |session| {
             install(
                 session,
@@ -2344,12 +2348,12 @@ fn folder_key(dock: &Dock, id: &str, key: &str) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-const FIRST_FOUND: (i32, i32) = (177, 195);
-const SECOND_FOUND: (i32, i32) = (313, 195);
+const FIRST_FOUND: (i32, i32) = (212, 360);
+const SECOND_FOUND: (i32, i32) = (380, 360);
 
 #[test]
 fn an_app_dropped_on_another_makes_a_folder_of_both() {
-    let dock = Dock::start_with(Dock::builder().setting(
+    let dock = Dock::start_with(tall().setting(
         "org/gnome/desktop/app-folders",
         "folder-children",
         "@as []",
@@ -2378,7 +2382,7 @@ fn an_app_dragged_out_of_its_folder_leaves_it() {
     dock.click(TOOLS);
     wait_until("the folder open", || folder_open(&dock));
     dock.settle();
-    dock.session.compositor().drag(TOOLS_ALPHA, (640, 700));
+    dock.session.compositor().drag(TOOLS_ALPHA, (400, 950));
     wait_until("Alpha out of the folder", || {
         folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")
     });
@@ -2392,7 +2396,7 @@ fn a_folder_is_renamed_from_its_title() {
     wait_until("the folder open", || folder_open(&dock));
     dock.settle();
     let compositor = dock.session.compositor();
-    compositor.click(640, 335);
+    compositor.click(748, 521);
     dock.settle();
     compositor.chord(&["Control_L", "a"]);
     compositor.type_text("Work");
@@ -2449,7 +2453,7 @@ fn the_menu_of_the_pages_sorts_the_icons_by_name_again() {
 #[test]
 fn a_folder_is_dragged_among_the_icons_as_they_are() {
     let dock = Dock::start_installed(
-        in_a_folder(Dock::builder()),
+        in_a_folder(tall()),
         &[ALPHA, BETA, "00delta", "00gamma"],
         |session| session.command(SHELL),
     );

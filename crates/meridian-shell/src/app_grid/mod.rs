@@ -36,11 +36,11 @@ use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("app_grid.css");
 const OVERLAY: &str = "apps";
-const ICON_SIZE: i32 = 72;
-const PREVIEW_SIZE: i32 = 18;
+const ICON_SIZE: i32 = 96;
+const PREVIEW_SIZE: i32 = 24;
 const PREVIEWED: usize = 9;
-const TILE_WIDTH: i32 = 136;
-const TILE_HEIGHT: i32 = 124;
+const TILE_WIDTH: i32 = 168;
+const TILE_HEIGHT: i32 = 152;
 const MARGIN_X: i32 = 96;
 const ROOM_ABOVE: i32 = 132;
 const ROOM_BELOW: i32 = 150;
@@ -881,7 +881,7 @@ fn place(grid: &gtk::Grid, widget: &impl IsA<gtk::Widget>, index: usize, columns
 
 fn fitting(width: i32, height: i32) -> (usize, usize) {
     let columns = ((width - 2 * MARGIN_X) / TILE_WIDTH).clamp(3, 8);
-    let rows = ((height - ROOM_ABOVE - ROOM_BELOW) / TILE_HEIGHT).clamp(2, 6);
+    let rows = ((height - ROOM_ABOVE - ROOM_BELOW) / TILE_HEIGHT).clamp(2, 4);
     (columns as usize, rows as usize)
 }
 

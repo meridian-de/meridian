@@ -24,7 +24,7 @@ entry.app-grid-search:focus-within {
 }
 button.app-grid-tile {
     padding: 6px;
-    border-radius: 20px;
+    border-radius: 24px;
     background: none;
     box-shadow: none;
     color: white;
@@ -46,7 +46,7 @@ button.app-grid-tile label {
     text-shadow: 0 1px 3px alpha(black, 0.5);
 }
 .app-grid-folder-icon {
-    border-radius: 20px;
+    border-radius: 26px;
     background-color: alpha(white, 0.2);
     box-shadow: inset 0 1px alpha(white, 0.2);
 }
