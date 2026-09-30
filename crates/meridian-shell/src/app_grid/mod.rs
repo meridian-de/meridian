@@ -54,6 +54,8 @@ const BEHIND_SHOWS: f64 = 0.3;
 const FOLDER_CLOSED: Pose = Pose::scaled(0.86);
 const DOCK_REACH: f64 = 120.0;
 
+type ShownListener = Box<dyn Fn(bool)>;
+
 #[derive(Clone)]
 enum Tile {
     App(gio_unix::DesktopAppInfo),
@@ -103,6 +105,7 @@ pub struct AppGrid {
     closing: Rc<Cell<bool>>,
     aside: Cell<bool>,
     folders: Option<gio::Settings>,
+    shown_listener: RefCell<Option<ShownListener>>,
 }
 
 impl Tile {
@@ -210,6 +213,7 @@ impl AppGrid {
             closing: Rc::default(),
             aside: Cell::new(false),
             folders: folders::settings(),
+            shown_listener: RefCell::default(),
             shell: Rc::clone(shell),
         });
         shell
@@ -326,7 +330,7 @@ impl AppGrid {
         });
         self.folder_layer.add_controller(clicks);
 
-        self.steps_aside_near_the_dock(&self.root);
+        // The dock is over the pages, but under an open folder.
         self.steps_aside_near_the_dock(&self.folder_layer);
     }
 
@@ -346,6 +350,17 @@ impl AppGrid {
 
     pub fn shown(&self) -> bool {
         self.window.is_visible() && !self.closing.get()
+    }
+
+    /// Runs `listener` as it opens, with true, and as it closes.
+    pub fn connect_shown(&self, listener: impl Fn(bool) + 'static) {
+        self.shown_listener.replace(Some(Box::new(listener)));
+    }
+
+    fn tell_shown(&self, shown: bool) {
+        if let Some(listener) = &*self.shown_listener.borrow() {
+            listener(shown);
+        }
     }
 
     pub fn toggle(self: &Rc<Self>, monitor: Option<&gdk::Monitor>) {
@@ -387,6 +402,7 @@ impl AppGrid {
         overlays::hold(&self.window);
         self.search.grab_focus();
         self.unfold.to(true, || ());
+        self.tell_shown(true);
     }
 
     fn step_aside(self: &Rc<Self>, drag: Option<gdk::Drag>) {
@@ -407,6 +423,7 @@ impl AppGrid {
                 grid.window.set_visible(false);
                 grid.folder_window.set_visible(false);
                 grid.shell.overlays.closed(OVERLAY);
+                grid.tell_shown(false);
             }
         };
         let (done, cancelled) = (gone.clone(), gone);
@@ -431,15 +448,16 @@ impl AppGrid {
         overlays::let_through(&self.window);
         overlays::let_through(&self.folder_window);
         self.closing.set(true);
-        let (window, folder_window, closing) = (
-            self.window.clone(),
-            self.folder_window.clone(),
-            Rc::clone(&self.closing),
-        );
+        let weak = Rc::downgrade(self);
+        // Told once gone, so that what goes back under it meanwhile, as the
+        // dock does, is not covered as it fades.
         self.unfold.to(false, move || {
-            closing.set(false);
-            window.set_visible(false);
-            folder_window.set_visible(false);
+            if let Some(grid) = weak.upgrade() {
+                grid.closing.set(false);
+                grid.window.set_visible(false);
+                grid.folder_window.set_visible(false);
+                grid.tell_shown(false);
+            }
         });
     }
 

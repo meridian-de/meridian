@@ -161,6 +161,7 @@ pub struct Dock {
     drag_inside: Cell<bool>,
     menu_open: Cell<bool>,
     in_overview: Cell<bool>,
+    over_app_grid: Cell<bool>,
     hide_timeout: RefCell<Option<glib::SourceId>>,
     sunk: Sprung,
     arrivals: RefCell<HashMap<gtk::Widget, Arrival>>,
@@ -227,7 +228,29 @@ impl Dock {
             }
         });
         application.add_action(&overview);
+        let weak = Rc::downgrade(&dock);
+        app_grid.connect_shown(move |shown| {
+            if let Some(dock) = weak.upgrade() {
+                dock.show_over_app_grid(shown);
+            }
+        });
         dock
+    }
+
+    /// Goes over the app grid while it is open, shown whether or not it
+    /// hides otherwise, for the apps to be started from and dragged onto.
+    fn show_over_app_grid(self: &Rc<Self>, shown: bool) {
+        if self.over_app_grid.replace(shown) == shown {
+            return;
+        }
+        // Moved to another layer, it goes over what is on that one.
+        self.window
+            .set_layer(if shown { Layer::Overlay } else { Layer::Top });
+        if shown {
+            self.reveal(true);
+        } else if self.visibility.get() != Visibility::Always {
+            self.keep_clear();
+        }
     }
 
     fn new(
@@ -308,6 +331,7 @@ impl Dock {
             drag_inside: Cell::new(false),
             menu_open: Cell::new(false),
             in_overview: Cell::new(false),
+            over_app_grid: Cell::new(false),
             hide_timeout: RefCell::default(),
             sunk,
             arrivals: RefCell::default(),
@@ -1200,6 +1224,7 @@ impl Dock {
         match item.kind {
             Kind::Trash => {
                 self.hop(item);
+                self.app_grid.close();
                 open_uri(&self.window, "trash:///");
                 return;
             }
@@ -1208,6 +1233,7 @@ impl Dock {
                 return;
             }
             Kind::Device => {
+                self.app_grid.close();
                 self.open_device(item);
                 return;
             }
@@ -1533,6 +1559,7 @@ impl Dock {
                     || dock.drag_inside.get()
                     || dock.menu_open.get()
                     || dock.in_overview.get()
+                    || dock.over_app_grid.get()
                     || dock.dragging();
                 if hide && !held {
                     dock.reveal(false);

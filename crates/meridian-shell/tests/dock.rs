@@ -2804,7 +2804,6 @@ fn an_app_dragged_from_show_apps_to_the_dock_is_pinned() {
     dock.settle();
     let (x, y) = dock.dock_centre();
     compositor.hold_dragged(FIRST_FOUND, (x + 16, y));
-    wait_until("the apps out of the way", || !grid_shown(&dock));
     compositor.move_pointer(x + 18, y);
     dock.settle();
     compositor.release();
@@ -2813,5 +2812,70 @@ fn an_app_dragged_from_show_apps_to_the_dock_is_pinned() {
             == format!("['{ALPHA}.desktop', '{BETA}.desktop']")
     });
     dock.settle();
-    assert!(!grid_shown(&dock));
+    assert!(grid_shown(&dock), "the apps went with the drop");
+}
+
+#[test]
+fn an_app_dragged_from_a_folder_to_the_dock_is_pinned() {
+    let dock = with_a_folder();
+    let (x, y) = dock.dock_centre();
+    open_grid(&dock);
+    dock.click(TOOLS);
+    wait_until("the folder open", || folder_open(&dock));
+    dock.settle();
+    let compositor = dock.session.compositor();
+    // Over the folder, which the dock is under, the apps step aside for it.
+    compositor.hold_dragged((TOOLS_ALPHA.0 + 156, TOOLS_ALPHA.1), (x + 16, y));
+    compositor.move_pointer(x + 18, y);
+    dock.settle();
+    compositor.release();
+    wait_until("Beta pinned", || {
+        dock.setting("org.meridian.dock", "favorite-apps")
+            == format!("['{ALPHA}.desktop', '{BETA}.desktop']")
+    });
+    wait_until("the apps gone", || !grid_shown(&dock));
+}
+
+#[test]
+fn a_hidden_dock_shows_over_show_apps_and_starts_what_is_clicked() {
+    let dock = Dock::start_with(tall());
+    let alpha = dock.dock_centre();
+    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    wait_until("the dock to give its room back", || {
+        dock.usable_bottom() == dock.height
+    });
+    dock.move_pointer(dock.width / 2, dock.height / 2);
+    pause(1000);
+    open_grid(&dock);
+    dock.click(alpha);
+    wait_until("Alpha started", || dock.launches(ALPHA) == 1);
+    wait_until("the apps gone", || !grid_shown(&dock));
+}
+
+#[test]
+fn the_dock_stays_over_show_apps_as_it_goes() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/gnome/desktop/interface",
+        "enable-animations",
+        "true",
+    ));
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let icon = centre(dock.resting_icon(alpha.id));
+    open_grid(&dock);
+    pause(1500);
+    let over = dock.screenshot().pixel(icon.0, icon.1);
+    dock.session.compositor().key("Escape", KeyAction::Tap);
+    let mut frames = 0;
+    while grid_shown(&dock) {
+        let now = dock.screenshot().pixel(icon.0, icon.1);
+        assert!(
+            now.iter()
+                .zip(over)
+                .all(|(&now, over)| now.abs_diff(over) <= 12),
+            "the icon went from {over:02x?} to {now:02x?} as the apps went"
+        );
+        frames += 1;
+    }
+    assert!(frames >= 2, "the apps were gone at once");
 }
