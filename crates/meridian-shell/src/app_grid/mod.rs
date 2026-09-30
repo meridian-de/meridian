@@ -3,10 +3,12 @@
 //! first among them. Typing searches all the apps. The arrow keys move a
 //! highlight among the icons, turning the page at its edge, and Enter opens
 //! the one it is on; the scroll wheel and a swipe turn the pages too. A
-//! click on nothing, or Escape, closes an open folder and then the whole.
+//! secondary click on an icon opens its menu. A click on nothing, or Escape,
+//! closes an open folder and then the whole.
 
 mod folders;
 mod keys;
+mod menus;
 
 use std::{
     cell::{Cell, RefCell},
@@ -84,6 +86,7 @@ pub struct AppGrid {
     in_folder: RefCell<Vec<Placed>>,
     page: Cell<usize>,
     chosen: RefCell<Option<gtk::Button>>,
+    menu_open: Cell<bool>,
     /// Apps were installed or removed, or folders changed, since the pages
     /// were made.
     stale: Cell<bool>,
@@ -91,6 +94,17 @@ pub struct AppGrid {
     closing: Rc<Cell<bool>>,
     aside: Cell<bool>,
     folders: Option<gio::Settings>,
+}
+
+impl Tile {
+    fn key(&self) -> String {
+        match self {
+            Self::App(app) => gio::prelude::AppInfoExt::id(app)
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
+            Self::Folder(folder) => format!("folder:{}", folder.id),
+        }
+    }
 }
 
 impl AppGrid {
@@ -178,6 +192,7 @@ impl AppGrid {
             in_folder: RefCell::default(),
             page: Cell::new(0),
             chosen: RefCell::default(),
+            menu_open: Cell::new(false),
             stale: Cell::new(true),
             size: Cell::new((0, 0)),
             closing: Rc::default(),
@@ -193,6 +208,7 @@ impl AppGrid {
             .glass
             .make(&grid.folder_card, Corners::Radius(28), Tier::Card);
         grid.connect(shell);
+        grid.add_actions();
         grid
     }
 
@@ -521,6 +537,7 @@ impl AppGrid {
             .map(|app| {
                 let tile = Tile::App(app.clone());
                 let button = self.tile(&tile);
+                self.offers_menu(&button, &tile, true);
                 lets_drag(&button, app);
                 self.folder_tiles.append(&button);
                 Placed { tile, button }
@@ -536,6 +553,7 @@ impl AppGrid {
 
     fn movable_tile(self: &Rc<Self>, tile: &Tile) -> gtk::Button {
         let button = self.tile(tile);
+        self.offers_menu(&button, tile, false);
         if let Tile::App(app) = tile {
             lets_drag(&button, app);
         }

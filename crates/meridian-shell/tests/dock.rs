@@ -2196,6 +2196,116 @@ fn the_arrows_choose_among_what_was_found() {
     assert_eq!(dock.launches(ALPHA), 0);
 }
 
+/// How far under the middle of a tile the items of its menu are: the
+/// first, and each after it; a rule between two adds a little.
+const MENU_FIRST: i32 = 106;
+const MENU_NEXT: i32 = 44;
+const MENU_RULE: i32 = 9;
+
+#[test]
+fn a_tile_s_menu_opens_its_app_and_pins_it_to_the_dock() {
+    let dock = two_pages();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    let pin = MENU_FIRST + 2 * MENU_NEXT + MENU_RULE;
+    compositor.right_click(TOOLS.0, TOOLS.1);
+    dock.settle();
+    dock.click((TOOLS.0, TOOLS.1 + pin));
+    wait_until("the app pinned", || {
+        dock.setting("org.meridian.dock", "favorite-apps")
+            .contains("00page00.desktop")
+    });
+    assert!(grid_shown(&dock), "pinning closed the apps");
+    // The same place unpins it.
+    dock.settle();
+    compositor.right_click(TOOLS.0, TOOLS.1);
+    dock.settle();
+    dock.click((TOOLS.0, TOOLS.1 + pin));
+    wait_until("the app unpinned", || {
+        !dock
+            .setting("org.meridian.dock", "favorite-apps")
+            .contains("00page00.desktop")
+    });
+    dock.settle();
+    compositor.right_click(TOOLS.0, TOOLS.1);
+    dock.settle();
+    dock.click((TOOLS.0, TOOLS.1 + MENU_FIRST));
+    dock.wait_launched("00page00");
+    wait_until("the apps gone", || !grid_shown(&dock));
+}
+
+#[test]
+fn a_tile_s_menu_has_what_its_app_s_entry_offers() {
+    let greeted = |session: &Session| session.directory().join("greeted");
+    let dock = Dock::start_running(
+        Dock::builder().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
+        |session| {
+            install(
+                session,
+                "00greeter",
+                "true",
+                &format!(
+                    "Actions=greet;\n\n[Desktop Action greet]\nName=Greet\n\
+                     Exec=sh -c \"echo >> {}\"\n",
+                    greeted(session).display()
+                ),
+            );
+            session.command(SHELL)
+        },
+    );
+    open_grid(&dock);
+    dock.session.compositor().right_click(TOOLS.0, TOOLS.1);
+    dock.settle();
+    dock.click((TOOLS.0, TOOLS.1 + MENU_FIRST + 2 * MENU_NEXT + MENU_RULE));
+    wait_until("the app's own action run", || {
+        greeted(&dock.session).exists()
+    });
+    wait_until("the apps gone", || !grid_shown(&dock));
+}
+
+#[test]
+fn an_app_leaves_its_folder_from_its_menu() {
+    let dock = with_a_folder();
+    open_grid(&dock);
+    dock.click(TOOLS);
+    wait_until("the folder open", || folder_open(&dock));
+    dock.settle();
+    dock.session
+        .compositor()
+        .right_click(TOOLS_ALPHA.0, TOOLS_ALPHA.1);
+    dock.settle();
+    // Past Open and New Window, and Unpin from Dock: Alpha is pinned.
+    dock.click((
+        TOOLS_ALPHA.0,
+        TOOLS_ALPHA.1 + MENU_FIRST + 3 * MENU_NEXT + MENU_RULE + 7,
+    ));
+    wait_until("Alpha out of the folder", || {
+        folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")
+    });
+}
+
+#[test]
+fn escape_closes_a_tile_s_menu_and_leaves_the_apps_open() {
+    let dock = two_pages();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    let on_menu = || {
+        close_to(
+            dock.screenshot().pixel(TOOLS.0 + 40, TOOLS.1 + MENU_FIRST),
+            CARD,
+            8,
+        )
+    };
+    compositor.right_click(TOOLS.0, TOOLS.1);
+    wait_until("the menu open", on_menu);
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the menu closed", || !on_menu());
+    dock.settle();
+    assert!(grid_shown(&dock));
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the apps gone", || !grid_shown(&dock));
+}
+
 fn folder_key(dock: &Dock, id: &str, key: &str) -> String {
     let mut command = dock.session.command("gsettings");
     command.args([

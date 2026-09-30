@@ -11,7 +11,7 @@ use super::{AppGrid, FOLDER_COLUMNS, Placed};
 
 impl AppGrid {
     pub(super) fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
-        if self.folder_title.is_editing() {
+        if self.folder_title.is_editing() || self.menu_open.get() {
             return glib::Propagation::Proceed;
         }
         match key {
