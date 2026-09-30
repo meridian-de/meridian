@@ -157,6 +157,20 @@ fn a_child_window_stays_above_its_parent() {
 }
 
 #[test]
+fn a_surface_reaching_out_of_its_window_is_not_cut_at_the_window_corner() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(
+        Solid::new("menu", 0xFF0000)
+            .decorations(Decorations::Client)
+            .size(300, 200)
+            .with_overhang(0x0000FF),
+    );
+    session.settle();
+    let corner = (window.x + window.width - 1, window.y + window.height - 1);
+    assert_color(&session.screenshot(), corner, [0x00, 0x00, 0xFF]);
+}
+
+#[test]
 fn a_client_rounding_its_own_corners_keeps_its_shadow_in_them() {
     const SHADOW: u32 = 0x20_20_20;
     let session = Session::start();

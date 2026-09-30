@@ -1358,18 +1358,29 @@ impl Painter<'_> {
         let in_place = moved == Point::default() && stretch == Scale::from(1.0);
         let conversions = conversions(window.wl_surface());
         let own = Id::from_wayland_resource(window.wl_surface());
+        let real_shape = place
+            .physical_rect(framing.real_content.to_f64())
+            .to_i32_round::<i32>();
         let surfaces = surfaces.into_iter().map(|element| {
             let conversion = conversions
                 .iter()
                 .find(|(id, _)| id == element.id())
                 .map(|&(_, conversion)| conversion);
             let window_shadow = shadowed && *element.id() == own;
+            // A surface reaching out of the window, a menu some clients draw
+            // on a surface of its own, is not the window's to round.
+            let reaching_out =
+                *element.id() != own && !lies_within(element.geometry(place.scale), real_shape);
             posed(
                 RoundedSurface::new(
                     element,
                     shaders,
                     shape,
-                    radii,
+                    if reaching_out {
+                        Radii::default()
+                    } else {
+                        radii
+                    },
                     in_place,
                     window_shadow,
                     conversion,
@@ -1508,6 +1519,14 @@ fn conversions(root: &WlSurface) -> Vec<(Id, Conversion)> {
         |_, _, ()| true,
     );
     found
+}
+
+fn lies_within(surface: Rectangle<i32, Physical>, content: Rectangle<i32, Physical>) -> bool {
+    Rectangle::new(
+        content.loc - Point::from((1, 1)),
+        content.size + Size::from((2, 2)),
+    )
+    .contains_rect(surface)
 }
 
 fn posed<E: Element>(

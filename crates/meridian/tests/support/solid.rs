@@ -21,7 +21,8 @@ use wayland_client::{
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region,
-        wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch,
+        wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
+        wl_touch,
     },
 };
 use wayland_protocols::wp::color_management::v1::client::{
@@ -130,6 +131,9 @@ pub struct Solid {
     /// Keeps to its own size whatever it is asked for, as a dialog shaped
     /// to what it shows does.
     pub own_size: bool,
+    /// A surface of its own in this color over the window's bottom right
+    /// corner, reaching out past it, as some toolkits draw their menus.
+    pub overhang: Option<u32>,
     /// Takes a size asked of it only in a state holding it to that size:
     /// maximized, fullscreen, tiled or resized by hand. Otherwise it keeps
     /// the size it has, as some toolkits do.
@@ -275,6 +279,7 @@ impl Solid {
             resizing: Vec::new(),
             own_size: false,
             held_sizes_only: false,
+            overhang: None,
             modal: false,
             input: false,
             inhibit_shortcuts: false,
@@ -447,6 +452,11 @@ impl Solid {
         self
     }
 
+    pub fn with_overhang(mut self, color: u32) -> Self {
+        self.overhang = Some(color);
+        self
+    }
+
     pub fn with_input(mut self) -> Self {
         self.input = true;
         self
@@ -584,6 +594,7 @@ impl Role {
 struct Client {
     options: Solid,
     compositor: wl_compositor::WlCompositor,
+    subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     shm: wl_shm::WlShm,
     wm_base: xdg_wm_base::XdgWmBase,
     decorations: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
@@ -632,6 +643,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
     let handle = queue.handle();
     let mut client = Client {
         compositor: globals.bind(&handle, 4..=6, ()).expect("wl_compositor"),
+        subcompositor: globals.bind(&handle, 1..=1, ()).ok(),
         shm: globals.bind(&handle, 1..=1, ()).expect("wl_shm"),
         wm_base: globals.bind(&handle, 1..=6, ()).expect("xdg_wm_base"),
         decorations: globals.bind(&handle, 1..=1, ()).ok(),
@@ -1110,6 +1122,38 @@ impl Client {
         buffer
     }
 
+    fn overhang(
+        &self,
+        parent: &wl_surface::WlSurface,
+        (x, y): (i32, i32),
+        handle: &QueueHandle<Self>,
+    ) {
+        const SIDE: i32 = 80;
+        let (Some(color), Some(subcompositor)) = (self.options.overhang, &self.subcompositor)
+        else {
+            return;
+        };
+        let surface = self.compositor.create_surface(handle, self.turns.clone());
+        let overhang = subcompositor.get_subsurface(&surface, parent, handle, ());
+        overhang.set_position(x - SIDE / 2, y - SIDE / 2);
+        overhang.set_desync();
+        let pixels = (0xFF00_0000 | color)
+            .to_le_bytes()
+            .repeat((SIDE * SIDE) as usize);
+        let stride = SIDE * 4;
+        let mut file = tempfile::tempfile().expect("a file for shared memory");
+        file.write_all(&pixels).expect("pixels written");
+        let pool = self
+            .shm
+            .create_pool(file.as_fd(), stride * SIDE, handle, ());
+        let buffer =
+            pool.create_buffer(0, SIDE, SIDE, stride, wl_shm::Format::Argb8888, handle, ());
+        pool.destroy();
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, SIDE, SIDE);
+        surface.commit();
+    }
+
     fn draw(&mut self, index: usize, handle: &QueueHandle<Self>) {
         let margin = self.options.margin;
         let rounded = self.options.decorations == Decorations::Rounded;
@@ -1142,6 +1186,10 @@ impl Client {
                 };
                 pixels.extend_from_slice(&pixel.to_le_bytes());
             }
+        }
+        if !window.drawn && index == 0 {
+            let surface = window.surface.clone();
+            self.overhang(&surface, (margin + width, margin + height), handle);
         }
         let buffer = self.buffer(index, (buffer_width, buffer_height), &pixels, handle);
         let window = &mut self.windows[index];
@@ -1946,6 +1994,8 @@ ignore_events!(
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
     xdg_positioner::XdgPositioner,
     wl_compositor::WlCompositor,
+    wl_subcompositor::WlSubcompositor,
+    wl_subsurface::WlSubsurface,
     wl_shm::WlShm,
     wl_shm_pool::WlShmPool,
     wl_region::WlRegion,
