@@ -16,7 +16,8 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 use meridian_testing::{
-    Call, Client, Image, KeyAction, Properties, Service, ServiceBuilder, Session, wait_until,
+    Call, Client, Image, KeyAction, Properties, Service, ServiceBuilder, Session, Window,
+    wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -1015,7 +1016,7 @@ fn a_page_grows_out_of_its_tile() {
 }
 
 #[test]
-fn the_card_and_what_is_on_it_come_and_go_as_one() {
+fn the_card_is_there_at_once_and_goes_as_one_with_what_is_on_it() {
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),
         ("org/meridian/appearance", "animation-speed", "0.25"),
@@ -1046,7 +1047,7 @@ fn the_card_and_what_is_on_it_come_and_go_as_one() {
         seen_faded |= faded(&image);
         close_to(image.pixel(switch.0, switch.1), ACCENT, 8)
     });
-    assert!(seen_faded, "the card was there at once");
+    assert!(!seen_faded, "the card faded in");
     assert!(!seen_bare, "the card came before its tiles");
     center.session.compositor().settle();
 
@@ -1064,7 +1065,7 @@ fn the_card_and_what_is_on_it_come_and_go_as_one() {
 }
 
 #[test]
-fn the_card_fades_where_it_is() {
+fn the_card_fades_out_where_it_is() {
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),
         ("org/meridian/appearance", "animation-speed", "0.25"),
@@ -1093,18 +1094,18 @@ fn the_card_fades_where_it_is() {
             )
         })
     };
-    center.click(STATUS);
+    center.open_menu();
+    let rests = starts(&center.screenshot()).expect("a card");
+    center.key("Escape");
     let mut on_the_way = Vec::new();
-    wait_until("the menu to open", || {
+    wait_until("the menu to close", || {
         let image = center.screenshot();
         on_the_way.extend(starts(&image));
-        close_to(image.pixel(MENU.0, MENU.1), MENU_COLOR, 8)
+        close_to(image.pixel(MENU.0, MENU.1), behind.pixel(MENU.0, MENU.1), 4)
     });
-    center.session.compositor().settle();
-    let rests = starts(&center.screenshot()).expect("a card");
     assert!(
         on_the_way.len() > 2 && on_the_way.iter().all(|&started| started == rests),
-        "{on_the_way:?} on the way to {rests:?}"
+        "{on_the_way:?} on the way from {rests:?}"
     );
 }
 
@@ -1116,20 +1117,26 @@ fn a_card_faded_in_has_all_of_its_glass() {
         ("org/gnome/desktop/interface", "enable-animations", "true"),
     ]);
     let compositor = center.session.compositor();
-    let backdrop = center.screenshot().pixel(MENU.0, MENU.1);
-    center.click(STATUS);
-    wait_until("the card", || {
-        !close_to(center.screenshot().pixel(MENU.0, MENU.1), backdrop, 8)
-    });
-    thread::sleep(Duration::from_millis(800));
+    // Up to a little way in from the left of where the card comes.
+    let red_window = Window::open(compositor, "red");
+    let red = compositor.wait_window("red");
+    red_window.paint(0xe0_20_20);
+    compositor.resize_window(red.id, 252, 300);
+    compositor.move_window(red.id, 0, 170);
     compositor.settle();
+    let middle = (480, 320);
+    let backdrop = center.screenshot().pixel(middle.0, middle.1);
+    compositor.chord(&["Super_L", "v"]);
+    wait_until("the clipboard history", || {
+        !close_to(center.screenshot().pixel(middle.0, middle.1), backdrop, 8)
+    });
+    thread::sleep(Duration::from_secs(1));
     let faded_in = center.screenshot();
     for glass in ["false", "true"] {
         let mut command = center.session.command("gsettings");
         command.args(["set", "org.meridian.appearance", "glass", glass]);
         assert!(command.status().expect("gsettings runs").success());
-        thread::sleep(Duration::from_millis(500));
-        compositor.settle();
+        thread::sleep(Duration::from_millis(700));
     }
     let afresh = center.screenshot();
     // Under the bar, whose clock may go on a minute meanwhile.

@@ -782,7 +782,7 @@ impl ControlCenter {
         });
     }
 
-    /// Fades what is on the card out, then the card.
+    /// Fades the card out.
     pub fn close(self: &Rc<Self>) {
         if self.popover.is_visible() {
             self.fold();
@@ -818,8 +818,8 @@ impl ControlCenter {
                 notifications.refresh_times();
                 notifications.hide_banners(true);
             }
-            center.unfold.set(false);
-            center.unfold.to(true, || ());
+            // As a menu of the bar's, there at once.
+            center.unfold.set(true);
         });
         // Opened again, it starts on the card.
         let weak = Rc::downgrade(self);
