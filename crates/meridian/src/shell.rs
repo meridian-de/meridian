@@ -758,15 +758,18 @@ impl State {
         window.tile = Some(tile);
         // Kept apart, it is drawn as a window on its own, not squared
         // against the others.
-        window.gapped = gaps != TileGaps::default();
+        let gapped = gaps != TileGaps::default();
+        window.gapped = gapped;
         window.toplevel().with_pending_state(|state| {
             state.states.unset(XdgState::Maximized);
+            // Tiled all round with room around it too: Meridian draws its
+            // corners and shadow, and some clients take the size asked of
+            // them only while tiled.
             for tiled in TILED {
-                state.states.unset(tiled);
-            }
-            if gaps == TileGaps::default() {
-                for tiled in tile.states() {
+                if gapped || tile.states().any(|edge| edge == tiled) {
                     state.states.set(tiled);
+                } else {
+                    state.states.unset(tiled);
                 }
             }
         });

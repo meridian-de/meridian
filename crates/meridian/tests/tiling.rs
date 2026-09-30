@@ -109,6 +109,24 @@ fn dropped_at_the_top_a_window_covers_the_screen() {
 }
 
 #[test]
+fn a_window_taking_only_sizes_it_is_held_to_fills_its_tile_all_the_same() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(
+        Solid::new("held", 0xFF0000)
+            .size(300, 200)
+            .taking_only_held_sizes(),
+    );
+    session.move_window(window.id, 300, 200);
+    session.settle();
+    session.drag((450, 220), (0, 300));
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 3), (0, 6)));
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 6), (0, 6)));
+}
+
+#[test]
 fn without_room_around_tiles_a_window_dropped_at_the_top_maximizes() {
     let session = Session::configured(|config| {
         config.desktop.behaviour.tile_gaps = TileGaps::default();

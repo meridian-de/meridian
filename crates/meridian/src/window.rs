@@ -328,12 +328,13 @@ impl Window {
         self.fills() || self.tile.is_some()
     }
 
-    /// Given Meridian's shadow: framed by it, or drawing nothing around its
-    /// window, neither frame nor shadow, as frameless apps do; unless it
-    /// has glass, whose panes are as round as the client has them.
+    /// Given Meridian's shadow: framed by it, tiled and so told to draw no
+    /// shadow of its own, or drawing nothing around its window, neither
+    /// frame nor shadow, as frameless apps do; unless it has glass, whose
+    /// panes are as round as the client has them.
     pub fn gets_shadow(&self) -> bool {
         self.decorated
-            || (self.surface.geometry().loc == Point::default()
+            || ((self.surface.geometry().loc == Point::default() || self.tile.is_some())
                 && glass_of(self.wl_surface()).is_none())
     }
 

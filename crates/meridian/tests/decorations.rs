@@ -129,6 +129,25 @@ fn a_window_drawing_no_frame_casts_a_shadow_too() {
 }
 
 #[test]
+fn a_tiled_window_keeping_room_for_a_shadow_it_no_longer_draws_is_shaded() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(
+        Solid::new("solid", 0xFF0000)
+            .decorations(Decorations::Client)
+            .margin(20)
+            .size(300, 200),
+    );
+    session.focus(window.id);
+    session.chord(&["Super_L", "Left"]);
+    session.settle();
+    let tiled = session.window(window.id);
+    let below = session
+        .screenshot()
+        .pixel(tiled.x + tiled.width / 2, tiled.y + tiled.height + 3);
+    assert!(darker(below, BACKGROUND), "{below:02x?}");
+}
+
+#[test]
 fn a_maximized_frame_is_square() {
     // Maximized for real: while windows tile at the edges, maximizing
     // tiles them over the screen with room around them.

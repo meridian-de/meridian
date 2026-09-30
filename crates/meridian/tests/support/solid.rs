@@ -130,6 +130,10 @@ pub struct Solid {
     /// Keeps to its own size whatever it is asked for, as a dialog shaped
     /// to what it shows does.
     pub own_size: bool,
+    /// Takes a size asked of it only in a state holding it to that size:
+    /// maximized, fullscreen, tiled or resized by hand. Otherwise it keeps
+    /// the size it has, as some toolkits do.
+    pub held_sizes_only: bool,
     /// Says it is modal, with no parent, as a dialog of a program with no
     /// window of its own does.
     pub modal: bool,
@@ -270,6 +274,7 @@ impl Solid {
             min_size: None,
             resizing: Vec::new(),
             own_size: false,
+            held_sizes_only: false,
             modal: false,
             input: false,
             inhibit_shortcuts: false,
@@ -434,6 +439,11 @@ impl Solid {
 
     pub fn keeping_its_own_size(mut self) -> Self {
         self.own_size = true;
+        self
+    }
+
+    pub fn taking_only_held_sizes(mut self) -> Self {
+        self.held_sizes_only = true;
         self
     }
 
@@ -1309,8 +1319,36 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            xdg_toplevel::Event::Configure { width, height, .. } => {
-                client.windows[index].configured = Some((width, height));
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } => {
+                let held = states
+                    .chunks_exact(4)
+                    .filter_map(|state| {
+                        xdg_toplevel::State::try_from(u32::from_ne_bytes(state.try_into().ok()?))
+                            .ok()
+                    })
+                    .any(|state| {
+                        use xdg_toplevel::State::{
+                            Fullscreen, Maximized, Resizing, TiledBottom, TiledLeft, TiledRight,
+                            TiledTop,
+                        };
+                        matches!(
+                            state,
+                            Maximized
+                                | Fullscreen
+                                | Resizing
+                                | TiledLeft
+                                | TiledRight
+                                | TiledTop
+                                | TiledBottom
+                        )
+                    });
+                if held || !client.options.held_sizes_only {
+                    client.windows[index].configured = Some((width, height));
+                }
             }
             xdg_toplevel::Event::Close => {
                 let window = &mut client.windows[index];
