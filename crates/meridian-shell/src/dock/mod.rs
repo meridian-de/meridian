@@ -6,6 +6,7 @@
 
 mod actions;
 mod devices;
+mod dot;
 mod items;
 mod preview;
 mod row;
@@ -1188,11 +1189,9 @@ impl Dock {
         item.set_name(&name);
         let running = !windows.is_empty() && item.kind != Kind::Minimized;
         set_class(&item.dot, "running", running);
-        set_class(
-            &item.dot,
-            "focused",
-            windows.iter().any(|window| window.activated),
-        );
+        let focused = windows.iter().any(|window| window.activated);
+        set_class(&item.dot, "focused", focused);
+        item.dot.set_long(running && focused);
     }
 
     fn on_clicked(self: &Rc<Self>, item: &Rc<Item>) {
@@ -1739,16 +1738,14 @@ fn sized_style(factor: f64) -> String {
     let px = |size: f64| format!("{}px", size * factor);
     format!(
         "button.dock-item {{ padding: {} {} {} {}; }}\n\
-         .dock-dot {{ margin-top: {}; min-width: {}; min-height: {}; }}\n\
-         .dock-dot.running.focused {{ min-width: {}; }}\n",
+         .dock-dot {{ margin-top: {}; min-width: {}; min-height: {}; }}\n",
         px(4.0),
         px(4.0),
         px(2.0),
         px(4.0),
         px(2.0),
-        px(4.0),
-        px(4.0),
-        px(12.0)
+        px(12.0),
+        px(4.0)
     )
 }
 

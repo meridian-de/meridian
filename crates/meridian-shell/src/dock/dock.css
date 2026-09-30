@@ -32,10 +32,9 @@ button.dock-item.drop-target {
     background-color: alpha(white, 0.2);
 }
 .dock-dot {
-    border-radius: 99px;
-    background-color: white;
+    color: white;
     opacity: 0;
-    transition: opacity 200ms ease, min-width 200ms ease;
+    transition: opacity 200ms ease;
 }
 .dock-dot.running {
     opacity: 0.45;
@@ -91,7 +90,7 @@ window.glass-light .dock-show-apps {
     color: #1c1c20;
 }
 window.glass-light .dock-dot {
-    background-color: #1c1c20;
+    color: #1c1c20;
 }
 window.glass-light separator.dock-separator {
     background-color: alpha(black, 0.15);
@@ -99,9 +98,4 @@ window.glass-light separator.dock-separator {
 separator.dock-separator {
     margin: 10px 5px;
     background-color: alpha(white, 0.2);
-}
-@media (prefers-reduced-motion: reduce) {
-    .dock-dot {
-        transition: opacity 200ms ease;
-    }
 }

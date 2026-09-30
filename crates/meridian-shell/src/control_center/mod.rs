@@ -41,7 +41,7 @@ use self::{
 use crate::{
     Shell, menu,
     motion::{self, Spring},
-    slide::Slide,
+    slide::{Pose, Slide},
 };
 use meridian_glass::{Corners, Tier};
 
@@ -751,12 +751,12 @@ impl ControlCenter {
         self.pages
             .set_transition_duration(motion::at_speed(PAGE_RESIZE_MSEC));
         let (pages, page) = (self.pages.clone(), page.clone());
-        shown.show(false, (0.0, 0.0), Spring::QUICK, move || {
+        shown.show(false, Pose::default(), Spring::QUICK, move || {
             page.set_shown(false);
             pages.set_visible_child(&page);
             once_switched(&pages, move |pages| {
                 if pages.visible_child().as_ref() == Some(page.upcast_ref()) {
-                    page.show(true, (from, 0.0), Spring::QUICK, || ());
+                    page.show(true, Pose::moved(from, 0.0), Spring::QUICK, || ());
                 }
             });
         });
@@ -1349,10 +1349,7 @@ fn card_parts() -> (gtk::Box, Slide, gtk::Stack, motion::Unfold) {
         .vhomogeneous(false)
         .interpolate_size(true)
         .build();
-    let unfold = motion::Unfold::moving(&card, &pages, {
-        let slide = slide.clone();
-        move |shown| slide.set_offset(0.0, SLIDE * (shown - 1.0))
-    });
+    let unfold = motion::Unfold::rising(&slide, Pose::moved(0.0, -SLIDE), &card, &pages);
     (card, slide, pages, unfold)
 }
 

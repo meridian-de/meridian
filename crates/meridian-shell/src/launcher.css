@@ -9,11 +9,6 @@ window.launcher {
     color: white;
     border: 1px solid #424247;
     box-shadow: 0 4px 16px alpha(black, 0.35);
-    transform: translateY(8px) scale(0.96);
-    transition: transform 240ms cubic-bezier(0.2, 0, 0, 1);
-}
-.launcher-card.shown {
-    transform: none;
 }
 entry.launcher-search {
     min-height: 44px;
@@ -96,10 +91,4 @@ button.launcher-session {
 }
 button.launcher-session:hover {
     background-color: alpha(currentColor, 0.08);
-}
-@media (prefers-reduced-motion: reduce) {
-    .launcher-card {
-        transform: none;
-        transition: none;
-    }
 }

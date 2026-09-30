@@ -13,6 +13,16 @@ use adw::prelude::*;
 use meridian_motion::Animated;
 pub use meridian_motion::Spring;
 
+use crate::slide::{Pose, Slide};
+
+/// How the cards in the middle of a display are drawn before they come: a
+/// little down and small.
+pub const RISING: Pose = Pose {
+    x: 0.0,
+    y: 8.0,
+    scale: 0.96,
+};
+
 /// A schema's settings, or none when it is not installed.
 pub fn settings_if_installed(id: &str) -> Option<gio::Settings> {
     gio::SettingsSchemaSource::default()?.lookup(id, true)?;
@@ -302,6 +312,19 @@ impl Unfold {
         Self::moving(plate, content, |_| ())
     }
 
+    /// The card, in `slide`, coming to its place from how `aside` has it.
+    pub fn rising(
+        slide: &Slide,
+        aside: Pose,
+        plate: &impl IsA<gtk::Widget>,
+        content: &impl IsA<gtk::Widget>,
+    ) -> Self {
+        let slide = slide.clone();
+        Self::moving(plate, content, move |shown| {
+            slide.set_pose(aside.by(1.0 - shown));
+        })
+    }
+
     /// With `moved` told how far in the card is as it comes and goes.
     pub fn moving(
         plate: &impl IsA<gtk::Widget>,
@@ -358,7 +381,12 @@ fn pose(plate: &gtk::Widget, content: &gtk::Widget, moved: &dyn Fn(f64), shown: 
     let (plate_in, content_in) = staged(shown);
     plate.set_opacity(plate_in);
     content.set_opacity(content_in);
-    moved(plate_in);
+    // All the way on the spring, to come to rest as it does.
+    moved(if reduced() {
+        plate_in
+    } else {
+        shown.clamp(0.0, 1.0)
+    });
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@ use crate::{
     motion::{self, Unfold},
     overlays,
     search::{NOT_FOUND, SETTINGS_PAGES, Searchable, finds, recent, remember_started},
+    slide::Slide,
     wayland::Rect,
 };
 use meridian_glass::{Corners, Tier};
@@ -266,8 +267,9 @@ impl Launcher {
         inside.append(&body);
         inside.append(&foot);
         card.append(&inside);
-        window.set_child(Some(&card));
-        let unfold = Unfold::new(&card, &inside);
+        let slide = Slide::new(&card);
+        window.set_child(Some(&slide));
+        let unfold = Unfold::rising(&slide, motion::RISING, &card, &inside);
         unfold.set(false);
 
         let launcher = Rc::new(Self {
@@ -430,11 +432,6 @@ impl Launcher {
             surface.set_input_region(Some(&input));
         }
         self.search.grab_focus();
-        // Once drawn as it starts, so that it comes in from there.
-        self.card.add_tick_callback(|card, _| {
-            card.add_css_class("shown");
-            glib::ControlFlow::Break
-        });
         self.unfold.to(true, || ());
     }
 
@@ -444,7 +441,6 @@ impl Launcher {
             return;
         }
         self.shell.overlays.closed(OVERLAY);
-        self.card.remove_css_class("shown");
         overlays::let_through(&self.window);
         self.closing.set(true);
         let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));

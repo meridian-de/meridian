@@ -26,7 +26,7 @@ use super::alerts;
 use crate::{
     motion::{self, Spring, settings_if_installed},
     schedule::{Keys, Schedule},
-    slide::Slide,
+    slide::{Pose, Slide},
 };
 use meridian_glass::{Corners, Glass, Tier};
 
@@ -773,7 +773,9 @@ impl Notifications {
                 self.list
                     .insert_child_after(&listed.revealer, previous.as_ref());
                 listed.revealer.set_reveal_child(true);
-                listed.slide.show(true, (0.0, 0.0), Spring::SWIFT, || ());
+                listed
+                    .slide
+                    .show(true, Pose::default(), Spring::SWIFT, || ());
                 listed
             };
             previous = Some(listed.revealer.clone().upcast());
@@ -843,18 +845,23 @@ impl Notifications {
             revealer, slide, ..
         } = listed;
         let weak = Rc::downgrade(self);
-        slide.show(false, (ROW_SHIFT, 0.0), Spring::QUICK, move || {
-            let Some(notifications) = weak.upgrade() else {
-                return;
-            };
-            // The last to go close up with the heading over them, as one.
-            if notifications.rows.borrow().is_empty() {
-                notifications.waiting.borrow_mut().push(revealer.clone());
-                notifications.reveal_section(false);
-            } else {
-                notifications.close_up(&revealer);
-            }
-        });
+        slide.show(
+            false,
+            Pose::moved(ROW_SHIFT, 0.0),
+            Spring::QUICK,
+            move || {
+                let Some(notifications) = weak.upgrade() else {
+                    return;
+                };
+                // The last to go close up with the heading over them, as one.
+                if notifications.rows.borrow().is_empty() {
+                    notifications.waiting.borrow_mut().push(revealer.clone());
+                    notifications.reveal_section(false);
+                } else {
+                    notifications.close_up(&revealer);
+                }
+            },
+        );
     }
 
     fn close_up(self: &Rc<Self>, revealer: &gtk::Revealer) {
@@ -936,7 +943,7 @@ impl Notifications {
             slide,
             move |room| {
                 if room.reveals_child() && room.is_child_revealed() {
-                    slide.show(true, (BANNER_SHIFT, 0.0), Spring::SWIFT, || ());
+                    slide.show(true, Pose::moved(BANNER_SHIFT, 0.0), Spring::SWIFT, || ());
                 }
             }
         ));
@@ -997,35 +1004,40 @@ impl Notifications {
                 continue;
             };
             let (weak, card) = (Rc::downgrade(self), shown.card);
-            slide.show(false, (BANNER_SHIFT, 0.0), Spring::QUICK, move || {
-                let Some(notifications) = weak.upgrade() else {
-                    return;
-                };
-                notifications.glass.unmake(&card);
-                let gone = glib::clone!(
-                    #[weak]
-                    notifications,
-                    #[weak]
-                    room,
-                    move || {
-                        if room.parent().is_some() {
-                            notifications.banners.remove(&room);
+            slide.show(
+                false,
+                Pose::moved(BANNER_SHIFT, 0.0),
+                Spring::QUICK,
+                move || {
+                    let Some(notifications) = weak.upgrade() else {
+                        return;
+                    };
+                    notifications.glass.unmake(&card);
+                    let gone = glib::clone!(
+                        #[weak]
+                        notifications,
+                        #[weak]
+                        room,
+                        move || {
+                            if room.parent().is_some() {
+                                notifications.banners.remove(&room);
+                            }
+                            notifications.show_banner_window();
                         }
-                        notifications.show_banner_window();
+                    );
+                    room.set_transition_duration(motion::at_speed(BANNER_ROOM_MSEC));
+                    room.set_reveal_child(false);
+                    if room.is_child_revealed() {
+                        room.connect_child_revealed_notify(move |room| {
+                            if !room.is_child_revealed() {
+                                gone();
+                            }
+                        });
+                    } else {
+                        gone();
                     }
-                );
-                room.set_transition_duration(motion::at_speed(BANNER_ROOM_MSEC));
-                room.set_reveal_child(false);
-                if room.is_child_revealed() {
-                    room.connect_child_revealed_notify(move |room| {
-                        if !room.is_child_revealed() {
-                            gone();
-                        }
-                    });
-                } else {
-                    gone();
-                }
-            });
+                },
+            );
         }
     }
 

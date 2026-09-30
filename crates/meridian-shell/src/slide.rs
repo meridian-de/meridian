@@ -1,4 +1,4 @@
-//! A widget holding one child, drawn moved by an offset from where it is
+//! A widget holding one child, drawn moved and scaled from where it is
 //! laid out: moving it is only allocating it again, never measuring it, and
 //! it can move by less than a pixel.
 
@@ -8,17 +8,57 @@ use gtk::{glib, graphene, gsk, prelude::*, subclass::prelude::*};
 
 use crate::motion::{Spring, Sprung};
 
+/// How a slide's child is drawn, from how it is laid out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pose {
+    /// Right and down of its place.
+    pub x: f64,
+    pub y: f64,
+    /// About the middle of the slide.
+    pub scale: f64,
+}
+
+impl Default for Pose {
+    fn default() -> Self {
+        Self::moved(0.0, 0.0)
+    }
+}
+
+impl Pose {
+    pub const fn moved(x: f64, y: f64) -> Self {
+        Self { x, y, scale: 1.0 }
+    }
+
+    pub const fn scaled(scale: f64) -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            scale,
+        }
+    }
+
+    /// This `away` of the way from the child in its place.
+    #[must_use]
+    pub fn by(self, away: f64) -> Self {
+        Self {
+            x: self.x * away,
+            y: self.y * away,
+            scale: 1.0 + (self.scale - 1.0) * away,
+        }
+    }
+}
+
 mod imp {
-    use super::{Cell, OnceCell, Sprung, glib, graphene, gsk};
+    use super::{Cell, OnceCell, Pose, Sprung, glib, graphene, gsk};
     use gtk::{prelude::*, subclass::prelude::*};
 
     #[derive(Default)]
     pub struct Slide {
-        pub offset: Cell<(f64, f64)>,
-        /// How much the child shows, from 0 to 1, and how far aside of its
-        /// place it is when it does not.
+        pub pose: Cell<Pose>,
+        /// How much the child shows, from 0 to 1, and how it is drawn when
+        /// it does not.
         pub shown: OnceCell<Sprung>,
-        pub aside: Cell<(f64, f64)>,
+        pub aside: Cell<Pose>,
     }
 
     #[glib::object_subclass]
@@ -55,10 +95,16 @@ mod imp {
 
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             if let Some(child) = self.obj().first_child() {
-                let (x, y) = self.offset.get();
-                let moved =
-                    gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));
-                child.allocate(width, height, baseline, Some(moved));
+                let pose = self.pose.get();
+                let middle = graphene::Point::new(width as f32 / 2.0, height as f32 / 2.0);
+                let drawn = gsk::Transform::new()
+                    .translate(&graphene::Point::new(
+                        pose.x as f32 + middle.x(),
+                        pose.y as f32 + middle.y(),
+                    ))
+                    .scale(pose.scale as f32, pose.scale as f32)
+                    .translate(&graphene::Point::new(-middle.x(), -middle.y()));
+                child.allocate(width, height, baseline, Some(drawn));
             }
         }
     }
@@ -79,14 +125,17 @@ impl Slide {
 
     /// Draws the child `x` right and `y` down from where it is laid out.
     pub fn set_offset(&self, x: f64, y: f64) {
+        self.set_pose(Pose::moved(x, y));
+    }
+
+    pub fn set_pose(&self, pose: Pose) {
         // Asked for less motion, the child only fades where it is.
-        let (x, y) = if crate::motion::reduced() {
-            (0.0, 0.0)
+        let pose = if crate::motion::reduced() {
+            Pose::default()
         } else {
-            (x, y)
+            pose
         };
-        let (was_x, was_y) = self.imp().offset.replace((x, y));
-        if (was_x - x).abs() > f64::EPSILON || (was_y - y).abs() > f64::EPSILON {
+        if self.imp().pose.replace(pose) != pose {
             self.queue_allocate();
         }
     }
@@ -96,15 +145,9 @@ impl Slide {
         self.shown().set(if shown { 1.0 } else { 0.0 });
     }
 
-    /// Fades the child in as it comes to its place from `aside` of it, or
-    /// out as it goes there, from wherever it is; then runs `done`.
-    pub fn show(
-        &self,
-        shown: bool,
-        aside: (f64, f64),
-        spring: Spring,
-        done: impl FnOnce() + 'static,
-    ) {
+    /// Fades the child in as it comes to its place from how `aside` has
+    /// it, or out as it goes there, from wherever it is; then runs `done`.
+    pub fn show(&self, shown: bool, aside: Pose, spring: Spring, done: impl FnOnce() + 'static) {
         self.imp().aside.set(aside);
         self.shown().to(if shown { 1.0 } else { 0.0 }, spring, done);
     }
@@ -114,8 +157,7 @@ impl Slide {
             let slide = self.downgrade();
             Sprung::new(self, self.opacity(), move |shown| {
                 if let Some(slide) = slide.upgrade() {
-                    let (x, y) = slide.imp().aside.get();
-                    slide.set_offset(x * (1.0 - shown), y * (1.0 - shown));
+                    slide.set_pose(slide.imp().aside.get().by(1.0 - shown));
                     slide.set_opacity(shown.clamp(0.0, 1.0));
                 }
             })

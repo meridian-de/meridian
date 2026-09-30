@@ -19,9 +19,10 @@ use self::folders::Folder;
 use crate::{
     Shell,
     launcher::{self, shared_category},
-    motion::{self, Unfold},
+    motion::{self, Spring, Sprung, Unfold},
     overlays,
     search::{Searchable, remember_started},
+    slide::{Pose, Slide},
 };
 use meridian_glass::{Corners, Tier};
 
@@ -35,7 +36,12 @@ const MARGIN_X: i32 = 96;
 const ROOM_ABOVE: i32 = 132;
 const ROOM_BELOW: i32 = 150;
 const FOLDER_COLUMNS: u32 = 4;
-const FADE_MSEC: u32 = 220;
+/// How the pages are drawn before they come: a little large.
+const ZOOMED: Pose = Pose::scaled(1.06);
+const BEHIND: Pose = Pose::scaled(0.97);
+const BEHIND_SHOWS: f64 = 0.3;
+/// How a folder's card is drawn before it opens: small.
+const FOLDER_CLOSED: Pose = Pose::scaled(0.86);
 const DOCK_REACH: f64 = 120.0;
 
 #[derive(Clone)]
@@ -49,13 +55,14 @@ pub struct AppGrid {
     settings: Option<gio::Settings>,
     window: gtk::Window,
     root: gtk::Overlay,
-    content: gtk::Box,
     search: gtk::SearchEntry,
     shown_part: gtk::Stack,
     carousel: adw::Carousel,
     dots: adw::CarouselIndicatorDots,
     found_page: gtk::Box,
+    behind: Sprung,
     folder_layer: gtk::Box,
+    folder_slide: Slide,
     folder_card: gtk::Box,
     folder_title: gtk::EditableLabel,
     folder_tiles: gtk::FlowBox,
@@ -133,28 +140,32 @@ impl AppGrid {
         content.append(&shown_part);
         content.append(&dots);
 
-        let (folder_layer, folder_card, folder_title, folder_tiles) = folder_parts();
+        let (folder_layer, folder_slide, folder_card, folder_title, folder_tiles) = folder_parts();
 
+        let dimmed = Slide::new(&content);
+        let zoomed = Slide::new(&dimmed);
         let root = gtk::Overlay::new();
         root.set_child(Some(&backdrop));
-        root.add_overlay(&content);
+        root.add_overlay(&zoomed);
         root.add_overlay(&folder_layer);
         window.set_child(Some(&root));
-        let unfold = Unfold::new(&root, &content);
+        let unfold = Unfold::rising(&zoomed, ZOOMED, &root, &content);
         unfold.set(false);
+        let behind = goes_behind(dimmed);
 
         let grid = Rc::new(Self {
             settings: settings.cloned(),
             unfold,
             window,
             root,
-            content,
             search,
             shown_part,
             carousel,
             dots,
             found_page,
+            behind,
             folder_layer,
+            folder_slide,
             folder_card,
             folder_title,
             folder_tiles,
@@ -344,15 +355,9 @@ impl AppGrid {
             self.carousel.scroll_to(&self.carousel.nth_page(0), false);
         }
         self.close_folder_now();
-        self.content.remove_css_class("shown");
         self.window.present();
         overlays::hold(&self.window);
         self.search.grab_focus();
-        // Once drawn as it starts, so that it comes in from there.
-        self.content.add_tick_callback(|content, _| {
-            content.add_css_class("shown");
-            glib::ControlFlow::Break
-        });
         self.unfold.to(true, || ());
     }
 
@@ -390,7 +395,6 @@ impl AppGrid {
         }
         self.shell.overlays.closed(launcher::OVERLAY);
         overlays::let_through(&self.window);
-        self.content.remove_css_class("shown");
         self.closing.set(true);
         let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
         self.unfold.to(false, move || {
@@ -516,11 +520,9 @@ impl AppGrid {
         self.show_folder(folder);
         self.folder_shown.set(true);
         self.folder_layer.set_visible(true);
-        self.content.add_css_class("behind");
-        self.folder_card.add_tick_callback(|card, _| {
-            card.add_css_class("open");
-            glib::ControlFlow::Break
-        });
+        self.behind.to(1.0, Spring::SWIFT, || ());
+        self.folder_slide
+            .show(true, FOLDER_CLOSED, Spring::SWIFT, || ());
     }
 
     fn show_folder(self: &Rc<Self>, folder: &Rc<Folder>) {
@@ -699,25 +701,18 @@ impl AppGrid {
 
     fn close_folder(&self) {
         self.folder_shown.set(false);
-        self.content.remove_css_class("behind");
-        self.folder_card.remove_css_class("open");
+        self.behind.to(0.0, Spring::QUICK, || ());
         let layer = self.folder_layer.clone();
-        let shown = Rc::clone(&self.folder_shown);
-        glib::timeout_add_local_once(
-            std::time::Duration::from_millis(u64::from(motion::at_speed(FADE_MSEC))),
-            move || {
-                // Unless opened again meanwhile.
-                if !shown.get() {
-                    layer.set_visible(false);
-                }
-            },
-        );
+        self.folder_slide
+            .show(false, FOLDER_CLOSED, Spring::QUICK, move || {
+                layer.set_visible(false);
+            });
     }
 
     fn close_folder_now(&self) {
         self.folder_shown.set(false);
-        self.content.remove_css_class("behind");
-        self.folder_card.remove_css_class("open");
+        self.behind.set(0.0);
+        self.folder_slide.set_shown(false);
         self.folder_layer.set_visible(false);
     }
 
@@ -764,7 +759,14 @@ impl AppGrid {
     }
 }
 
-fn folder_parts() -> (gtk::Box, gtk::Box, gtk::EditableLabel, gtk::FlowBox) {
+fn goes_behind(dimmed: Slide) -> Sprung {
+    Sprung::new(&dimmed.clone(), 0.0, move |behind| {
+        dimmed.set_pose(BEHIND.by(behind));
+        dimmed.set_opacity(1.0 - (1.0 - BEHIND_SHOWS) * behind.clamp(0.0, 1.0));
+    })
+}
+
+fn folder_parts() -> (gtk::Box, Slide, gtk::Box, gtk::EditableLabel, gtk::FlowBox) {
     let title = gtk::EditableLabel::builder()
         .halign(gtk::Align::Center)
         .css_classes(["app-grid-folder-title"])
@@ -790,9 +792,12 @@ fn folder_parts() -> (gtk::Box, gtk::Box, gtk::EditableLabel, gtk::FlowBox) {
         .build();
     card.append(&title);
     card.append(&scrolled);
+    let slide = Slide::new(&card);
+    slide.set_hexpand(true);
+    slide.set_opacity(0.0);
     let layer = gtk::Box::builder().visible(false).build();
-    layer.append(&card);
-    (layer, card, title, tiles)
+    layer.append(&slide);
+    (layer, slide, card, title, tiles)
 }
 
 fn lets_drag(button: &gtk::Button, app: &gio_unix::DesktopAppInfo) {

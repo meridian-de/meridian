@@ -12,7 +12,7 @@ use std::{
 use adw::prelude::*;
 use gtk::{gdk, graphene};
 
-use super::{Dock, preview::Preview, stack::Folder};
+use super::{Dock, dot::Dot, preview::Preview, stack::Folder};
 use crate::{motion, wayland::Window};
 use meridian_glass::{Corners, Tier};
 
@@ -54,7 +54,7 @@ pub struct Item {
     /// Over the corner of a folder's icon, the icon of what is newest in
     /// it.
     pub badge: Option<gtk::Image>,
-    pub dot: gtk::Box,
+    pub dot: Dot,
     /// The name over the icon while the pointer is on it: a tooltip would
     /// open below, over the dock.
     pub name: gtk::Popover,
@@ -177,10 +177,7 @@ impl Dock {
         let button = gtk::Button::builder().css_classes(["dock-item"]).build();
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let image = gtk::Image::new();
-        let dot = gtk::Box::builder()
-            .css_classes(["dock-dot"])
-            .halign(gtk::Align::Center)
-            .build();
+        let dot = Dot::new();
         let mut preview = None;
         let mut badge = None;
         match kind {

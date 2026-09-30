@@ -6,17 +6,6 @@ window.app-grid {
 }
 .app-grid-content {
     color: white;
-    opacity: 0;
-    transform: scale(1.06);
-    transition: transform 280ms cubic-bezier(0.2, 0, 0, 1), opacity 200ms ease-out;
-}
-.app-grid-content.shown {
-    opacity: 1;
-    transform: none;
-}
-.app-grid-content.shown.behind {
-    opacity: 0.3;
-    transform: scale(0.97);
 }
 entry.app-grid-search {
     min-width: 280px;
@@ -75,13 +64,6 @@ button.app-grid-tile label {
     background-color: alpha(#2a2a30, 0.94);
     color: white;
     box-shadow: 0 16px 48px alpha(black, 0.35);
-    opacity: 0;
-    transform: scale(0.86);
-    transition: transform 280ms cubic-bezier(0.2, 0, 0, 1), opacity 180ms ease-out;
-}
-.app-grid-folder.open {
-    opacity: 1;
-    transform: none;
 }
 editablelabel.app-grid-folder-title {
     margin-bottom: 14px;
@@ -98,12 +80,6 @@ editablelabel.app-grid-folder-title:hover {
     background: none;
 }
 @media (prefers-reduced-motion: reduce) {
-    .app-grid-content,
-    .app-grid-content.shown,
-    .app-grid-content.shown.behind {
-        transform: none;
-        transition: opacity 200ms ease-out;
-    }
     button.app-grid-tile {
         transition: background-color 150ms ease;
     }

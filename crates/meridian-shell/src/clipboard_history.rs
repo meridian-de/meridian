@@ -18,6 +18,7 @@ use crate::{
     Shell,
     motion::{self, Unfold},
     overlays, session,
+    slide::Slide,
     wayland::Change,
 };
 use meridian_glass::{Corners, Tier};
@@ -99,8 +100,9 @@ impl ClipboardHistory {
         inside.append(&scrolled);
         inside.append(&empty);
         card.append(&inside);
-        window.set_child(Some(&card));
-        let unfold = Unfold::new(&card, &inside);
+        let slide = Slide::new(&card);
+        window.set_child(Some(&slide));
+        let unfold = Unfold::rising(&slide, motion::RISING, &card, &inside);
         unfold.set(false);
 
         let history = Rc::new(Self {
@@ -304,11 +306,6 @@ impl ClipboardHistory {
         if let Some(first) = self.list.row_at_index(0) {
             first.grab_focus();
         }
-        // Once drawn as it starts, so that it comes in from there.
-        self.card.add_tick_callback(|card, _| {
-            card.add_css_class("shown");
-            glib::ControlFlow::Break
-        });
         self.unfold.to(true, || ());
     }
 
@@ -317,7 +314,6 @@ impl ClipboardHistory {
             return;
         }
         self.shell.overlays.closed(ACTION);
-        self.card.remove_css_class("shown");
         overlays::let_through(&self.window);
         self.closing.set(true);
         let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
