@@ -9,7 +9,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     rc::Rc,
-    time::Duration,
 };
 
 use adw::prelude::*;
@@ -18,7 +17,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
     Shell, apps, calculator,
-    motion::{self, Fade},
+    motion::{self, Fade, Spring},
     search::{SETTINGS_PAGES, Searchable, SettingsPage, Usage, find_apps, finds, remember_started},
     session,
 };
@@ -31,7 +30,6 @@ const WIDTH: i32 = 640;
 const TILE_WIDTH: i32 = 96;
 const TOP: i32 = 88;
 const SHADOW_ROOM: i32 = 36;
-const FADE_MSEC: u32 = 200;
 const MAX_APPS: usize = 6;
 const MAX_ROWS: usize = 5;
 const ICON_SIZE: i32 = 56;
@@ -91,7 +89,6 @@ pub struct OverviewSearch {
     fade: Fade,
     active: Cell<bool>,
     shown: Cell<bool>,
-    turn: Cell<u32>,
     text: RefCell<String>,
     apps: RefCell<Vec<(String, gio_unix::DesktopAppInfo, Searchable)>>,
     stale: Cell<bool>,
@@ -165,7 +162,7 @@ impl OverviewSearch {
         window.set_default_size(WIDTH + 2 * SHADOW_ROOM, -1);
         keep_input_to(&window, &card);
         let fade = Fade::new(&card);
-        fade.to(false, 0);
+        fade.set(false);
         shell.glass.make(&card, Corners::Radius(24), Tier::Card);
         shell.glass.make(&field_box, Corners::Pill, Tier::Inset);
 
@@ -180,7 +177,6 @@ impl OverviewSearch {
             fade,
             active: Cell::new(false),
             shown: Cell::new(false),
-            turn: Cell::new(0),
             text: RefCell::default(),
             apps: RefCell::default(),
             stale: Cell::new(true),
@@ -252,31 +248,19 @@ impl OverviewSearch {
     }
 
     fn show(&self) {
-        self.turn.set(self.turn.get().wrapping_add(1));
         if !self.window.is_visible() {
-            self.fade.to(false, 0);
+            self.fade.set(false);
             self.window.present();
         }
-        self.fade.to(true, FADE_MSEC);
+        self.fade.to(true, Spring::SWIFT, || ());
         self.shown.set(true);
     }
 
-    fn vanish(self: &Rc<Self>) {
-        let turn = self.turn.get().wrapping_add(1);
-        self.turn.set(turn);
+    fn vanish(&self) {
         self.shown.set(false);
-        self.fade.to(false, FADE_MSEC);
-        let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(
-            Duration::from_millis(u64::from(motion::at_speed(FADE_MSEC)) + 30),
-            move || {
-                if let Some(search) = weak.upgrade()
-                    && search.turn.get() == turn
-                {
-                    search.window.set_visible(false);
-                }
-            },
-        );
+        let window = self.window.clone();
+        self.fade
+            .to(false, Spring::SWIFT, move || window.set_visible(false));
     }
 
     fn dismiss(self: &Rc<Self>) {

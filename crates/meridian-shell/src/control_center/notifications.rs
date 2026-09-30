@@ -24,7 +24,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use super::alerts;
 use crate::{
-    motion::{self, settings_if_installed},
+    motion::{self, Spring, settings_if_installed},
     schedule::{Keys, Schedule},
     slide::Slide,
 };
@@ -60,15 +60,12 @@ const STYLE: &str = include_str!("notifications.css");
 const BANNER_MSEC: u32 = 5000;
 const MOST_BANNERS: usize = 3;
 const BANNER_SHIFT: f64 = 12.0;
-const BANNER_IN_MSEC: u32 = 250;
-const BANNER_OUT_MSEC: u32 = 150;
 const BANNER_ROOM_MSEC: u32 = 200;
 const BANNER_SPACING: i32 = 8;
 const ICON_SIZE: i32 = 32;
 const LIST_HEIGHT: i32 = 320;
 const ROW_SPACING: i32 = 8;
 const ROW_IN_MSEC: u32 = 250;
-const ROW_OUT_MSEC: u32 = 150;
 const ROW_CLOSE_MSEC: u32 = 200;
 const ROW_SHIFT: f64 = 48.0;
 
@@ -776,7 +773,7 @@ impl Notifications {
                 self.list
                     .insert_child_after(&listed.revealer, previous.as_ref());
                 listed.revealer.set_reveal_child(true);
-                motion::Fade::new(&listed.slide).to(true, ROW_IN_MSEC);
+                listed.slide.show(true, (0.0, 0.0), Spring::SWIFT, || ());
                 listed
             };
             previous = Some(listed.revealer.clone().upcast());
@@ -845,24 +842,8 @@ impl Notifications {
         let Listed {
             revealer, slide, ..
         } = listed;
-        let target = adw::CallbackAnimationTarget::new(glib::clone!(
-            #[weak]
-            slide,
-            move |shown| {
-                slide.set_offset(ROW_SHIFT * (1.0 - shown), 0.0);
-                slide.set_opacity(shown);
-            }
-        ));
-        let animation = adw::TimedAnimation::new(
-            &slide,
-            slide.opacity(),
-            0.0,
-            motion::at_speed(ROW_OUT_MSEC),
-            target,
-        );
-        animation.set_easing(adw::Easing::EaseInCubic);
         let weak = Rc::downgrade(self);
-        animation.connect_done(move |_| {
+        slide.show(false, (ROW_SHIFT, 0.0), Spring::QUICK, move || {
             let Some(notifications) = weak.upgrade() else {
                 return;
             };
@@ -874,7 +855,6 @@ impl Notifications {
                 notifications.close_up(&revealer);
             }
         });
-        animation.play();
     }
 
     fn close_up(self: &Rc<Self>, revealer: &gtk::Revealer) {
@@ -956,7 +936,7 @@ impl Notifications {
             slide,
             move |room| {
                 if room.reveals_child() && room.is_child_revealed() {
-                    move_banner(&slide, true, || {});
+                    slide.show(true, (BANNER_SHIFT, 0.0), Spring::SWIFT, || ());
                 }
             }
         ));
@@ -1017,7 +997,7 @@ impl Notifications {
                 continue;
             };
             let (weak, card) = (Rc::downgrade(self), shown.card);
-            move_banner(&slide, false, move || {
+            slide.show(false, (BANNER_SHIFT, 0.0), Spring::QUICK, move || {
                 let Some(notifications) = weak.upgrade() else {
                     return;
                 };
@@ -1166,27 +1146,6 @@ fn more_label(app: &str, more: usize, expanded: bool) -> String {
     } else {
         format!("{more} More from {app}")
     }
-}
-
-fn move_banner(slide: &Slide, showing: bool, done: impl Fn() + 'static) {
-    let target = adw::CallbackAnimationTarget::new(glib::clone!(
-        #[weak]
-        slide,
-        move |shown| {
-            slide.set_offset(BANNER_SHIFT * (1.0 - shown), 0.0);
-            slide.set_opacity(shown);
-        }
-    ));
-    let (to, msec, easing) = if showing {
-        (1.0, BANNER_IN_MSEC, adw::Easing::EaseOutCubic)
-    } else {
-        (0.0, BANNER_OUT_MSEC, adw::Easing::EaseInCubic)
-    };
-    let from = if showing { 0.0 } else { slide.opacity() };
-    let animation = adw::TimedAnimation::new(slide, from, to, motion::at_speed(msec), target);
-    animation.set_easing(easing);
-    animation.connect_done(move |_| done());
-    animation.play();
 }
 
 impl Drop for Notifications {

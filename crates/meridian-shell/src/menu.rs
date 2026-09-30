@@ -1,6 +1,5 @@
-//! The shell's menus and cards that come out of it: of glass while glass
-//! is on, sliding a little out of what they come from as they fade in, the
-//! card first and then what is on it.
+//! The shell's menus: on a card, of glass while glass is on, and there at
+//! once as they open.
 
 use std::{
     cell::OnceCell,
@@ -13,7 +12,6 @@ use crate::{Shell, motion, slide::Slide};
 use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("menu.css");
-const SHIFT: f64 = 8.0;
 const RADIUS: i32 = 36;
 
 pub fn load_style() {
@@ -34,7 +32,7 @@ pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<
     popover.set_has_arrow(false);
     let child = popover.child()?;
     // A menu of a model finds its pages through its own child, which is
-    // then the card, and the whole menu slides.
+    // then the card.
     let card = if popover.is::<gtk::PopoverMenu>() {
         child
     } else {
@@ -46,40 +44,9 @@ pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<
     card.add_css_class("shell-menu-card");
     card.set_overflow(gtk::Overflow::Hidden);
     shell.glass.make(&card, Corners::Radius(RADIUS), Tier::Menu);
-    let shift = match opens {
-        Opens::Upward => SHIFT,
-        Opens::Downward => {
-            popover.add_css_class("downward");
-            -SHIFT
-        }
-    };
-    // What is on the card: the child it slides, or the menu's pages.
-    let content = card
-        .downcast_ref::<gtk::ScrolledWindow>()
-        .and_then(gtk::ScrolledWindow::child)
-        .or_else(|| card.first_child())
-        .unwrap_or_else(|| card.clone());
-    let moved = glib::clone!(
-        #[weak]
-        card,
-        #[weak]
-        popover,
-        move |shown: f64| {
-            let offset = shift * (1.0 - shown);
-            match card.downcast_ref::<Slide>() {
-                Some(slide) => slide.set_offset(0.0, offset),
-                None => popover.set_offset(0, offset.round() as i32),
-            }
-        }
-    );
-    // The popover as a whole comes in first, its shadow with the card.
-    let unfold = Rc::new(motion::Unfold::moving(popover, &content, moved));
-    let showing = Rc::clone(&unfold);
-    popover.connect_map(move |_| {
-        showing.set(false);
-        showing.to(true, motion::UNFOLD_MSEC, || ());
-    });
-    popover.connect_unmap(move |_| unfold.stop());
+    if opens == Opens::Downward {
+        popover.add_css_class("downward");
+    }
     Some(card)
 }
 

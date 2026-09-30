@@ -196,7 +196,7 @@ impl Dock {
             // Laying out again sends a motion of its own.
             let pointer_x = x - f64::from(dock.window.width()) / 2.0;
             if (pointer_x - dock.pointer_x.get()).abs() > f64::EPSILON
-                && dock.zoom.get() > 0.0
+                && dock.zoom.value() > 0.0
                 && !dock.menu_open.get()
             {
                 dock.pointer_x.set(pointer_x);

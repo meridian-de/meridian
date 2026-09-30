@@ -38,7 +38,11 @@ use self::{
         Page, STEP, Tile, circle_button, set_class, slider, slider_button, slider_card, titled,
     },
 };
-use crate::{Shell, menu, motion, slide::Slide};
+use crate::{
+    Shell, menu,
+    motion::{self, Spring},
+    slide::Slide,
+};
 use meridian_glass::{Corners, Tier};
 
 const STYLE: &str = include_str!("control_center.css");
@@ -55,10 +59,8 @@ const KEY_ACTIONS: &[&str] = &[
 ];
 const BRIGHTNESS_OSD: &str = "brightness-osd";
 const KEY_HOLD_USEC: i64 = 1_000_000;
-const MENU_FADE_MSEC: u32 = 200;
-const PAGE_OUT_MSEC: u32 = 90;
+const MENU_FADE: Spring = Spring::SWIFT;
 const PAGE_RESIZE_MSEC: u32 = 160;
-const PAGE_IN_MSEC: u32 = 160;
 const PAGE_SHIFT: f64 = 12.0;
 const SLIDE: f64 = 8.0;
 
@@ -174,7 +176,6 @@ pub struct ControlCenter {
     key_volume: RefCell<KeyStep>,
     key_brightness: RefCell<KeyStep>,
     unfold: motion::Unfold,
-    page_switch: RefCell<Option<adw::TimedAnimation>>,
     after_close: RefCell<Option<Box<dyn FnOnce()>>>,
     starting: RefCell<Vec<glib::JoinHandle<()>>>,
     media: RefCell<Option<Rc<Media>>>,
@@ -271,7 +272,6 @@ impl ControlCenter {
             key_volume: RefCell::default(),
             key_brightness: RefCell::default(),
             unfold,
-            page_switch: RefCell::default(),
             after_close: RefCell::default(),
             starting: RefCell::default(),
             media: RefCell::default(),
@@ -731,56 +731,35 @@ impl ControlCenter {
     }
 
     fn switch_page(&self, page: &Slide, from: f64) {
-        if let Some(switch) = self.page_switch.take() {
-            switch.skip();
-        }
-        let (out, resize, fade_in) = (
-            motion::at_speed(PAGE_OUT_MSEC),
-            motion::at_speed(PAGE_RESIZE_MSEC),
-            motion::at_speed(PAGE_IN_MSEC),
-        );
         let shown = self.pages.visible_child().and_downcast::<Slide>();
-        if from == 0.0 || shown.as_ref().is_none_or(|shown| shown == page) {
+        let Some(shown) = shown.filter(|shown| from != 0.0 && shown != page) else {
+            // The one shown may be on its way out, to show another once
+            // gone.
+            if let Some(shown) = self.pages.visible_child().and_downcast::<Slide>() {
+                shown.set_shown(true);
+            }
             self.pages
                 .set_transition_type(gtk::StackTransitionType::None);
             self.pages.set_visible_child(page);
-            page.set_offset(0.0, 0.0);
-            page.set_opacity(1.0);
+            page.set_shown(true);
             return;
-        }
-        let shown = shown.expect("checked above");
+        };
         // Both hidden while the card changes size, so neither shows through
         // the other.
         self.pages
             .set_transition_type(gtk::StackTransitionType::Crossfade);
-        self.pages.set_transition_duration(resize);
-        let total = f64::from(out + resize + fade_in).max(1.0);
-        let (out_end, in_start) = (f64::from(out) / total, f64::from(out + resize) / total);
+        self.pages
+            .set_transition_duration(motion::at_speed(PAGE_RESIZE_MSEC));
         let (pages, page) = (self.pages.clone(), page.clone());
-        let switch = adw::TimedAnimation::new(
-            &self.pages,
-            0.0,
-            1.0,
-            out + resize + fade_in,
-            adw::CallbackAnimationTarget::new(move |along| {
-                if along < out_end {
-                    shown.set_opacity(1.0 - along / out_end);
-                    return;
+        shown.show(false, (0.0, 0.0), Spring::QUICK, move || {
+            page.set_shown(false);
+            pages.set_visible_child(&page);
+            once_switched(&pages, move |pages| {
+                if pages.visible_child().as_ref() == Some(page.upcast_ref()) {
+                    page.show(true, (from, 0.0), Spring::QUICK, || ());
                 }
-                shown.set_opacity(0.0);
-                if pages.visible_child().as_ref() != Some(page.upcast_ref()) {
-                    page.set_opacity(0.0);
-                    pages.set_visible_child(&page);
-                }
-                let coming = ((along - in_start) / (1.0 - in_start).max(f64::EPSILON)).max(0.0);
-                let eased = 1.0 - (1.0 - coming).powi(3);
-                page.set_opacity(eased);
-                page.set_offset(from * (1.0 - eased), 0.0);
-            }),
-        );
-        switch.set_easing(adw::Easing::Linear);
-        switch.play();
-        self.page_switch.replace(Some(switch));
+            });
+        });
     }
 
     /// Fades what is on the card out, then the card.
@@ -820,7 +799,7 @@ impl ControlCenter {
                 notifications.hide_banners(true);
             }
             center.unfold.set(false);
-            center.unfold.to(true, motion::UNFOLD_MSEC, || ());
+            center.unfold.to(true, || ());
         });
         // Opened again, it starts on the card.
         let weak = Rc::downgrade(self);
@@ -842,8 +821,7 @@ impl ControlCenter {
 
     fn fold(&self) {
         let popover = self.popover.clone();
-        self.unfold
-            .to(false, motion::FOLD_MSEC, move || popover.popdown());
+        self.unfold.to(false, move || popover.popdown());
     }
 
     fn follow_settings(self: &Rc<Self>) {
@@ -1146,12 +1124,12 @@ impl ControlCenter {
                 .and_then(|monitor| monitor.connector())
                 .map(|connector| connector.to_string());
             let fade = if center.bar.settings().is_gtk_enable_animations() {
-                motion::at_speed(MENU_FADE_MSEC)
+                motion::lingers(MENU_FADE)
             } else {
-                0
+                Duration::ZERO
             };
             let screenshots = Rc::clone(&center.shell.screenshots);
-            glib::timeout_add_local_once(Duration::from_millis(fade.into()), move || {
+            glib::timeout_add_local_once(fade, move || {
                 screenshots.open(connector);
             });
         });
@@ -1313,6 +1291,27 @@ impl ControlCenter {
         bus::call(backlight, "SetBrightness", Some((level,).to_variant()));
         self.show_level("display-brightness-symbolic", level);
     }
+}
+
+fn once_switched(pages: &gtk::Stack, then: impl FnOnce(&gtk::Stack) + 'static) {
+    if !pages.is_transition_running() {
+        then(pages);
+        return;
+    }
+    let handler = Rc::new(RefCell::new(None));
+    let (own, then) = (Rc::clone(&handler), RefCell::new(Some(then)));
+    let id = pages.connect_transition_running_notify(move |pages| {
+        if pages.is_transition_running() {
+            return;
+        }
+        if let Some(id) = own.take() {
+            pages.disconnect(id);
+        }
+        if let Some(then) = then.take() {
+            then(pages);
+        }
+    });
+    handler.replace(Some(id));
 }
 
 fn display_title(connector: &str) -> String {

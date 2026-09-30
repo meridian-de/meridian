@@ -1,13 +1,17 @@
-//! Meridian's own animations run at the speed set in
-//! `org.meridian.appearance`: the durations here are at speed 1.
+//! Meridian's own animations run on the springs the compositor's do, at
+//! the speed set in `org.meridian.appearance`: what is timed here instead
+//! is at speed 1.
 
 use gtk::gdk;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use adw::prelude::*;
+use meridian_motion::Animated;
+pub use meridian_motion::Spring;
 
 /// A schema's settings, or none when it is not installed.
 pub fn settings_if_installed(id: &str) -> Option<gio::Settings> {
@@ -35,6 +39,12 @@ fn speed() -> f64 {
     appearance().map_or(1.0, |settings| settings.double("animation-speed"))
 }
 
+/// How long what goes on `spring` still shows: next to nothing of it is
+/// left once its response is up.
+pub fn lingers(spring: Spring) -> Duration {
+    Duration::from_secs_f64(spring.at_speed(speed()).response)
+}
+
 /// `msec` at the speed of meridian's animations.
 pub fn at_speed(msec: u32) -> u32 {
     scaled(msec, speed())
@@ -46,12 +56,6 @@ pub fn reduced() -> bool {
     gtk::Settings::default().is_some_and(|settings| {
         settings.gtk_interface_reduced_motion() == gtk::ReducedMotion::Reduce
     })
-}
-
-/// How long something that moves or grows takes: it jumps under reduced
-/// motion.
-pub fn travel(msec: u32) -> u32 {
-    if reduced() { 0 } else { at_speed(msec) }
 }
 
 fn scaled(msec: u32, speed: f64) -> u32 {
@@ -116,48 +120,172 @@ fn timed(css: &str, speed: f64) -> String {
     out
 }
 
+fn enabled() -> bool {
+    gtk::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations())
+}
+
+const NEAR: f64 = 0.01;
+
+/// A number of a widget's on a spring: moved along with the widget's
+/// frames, and sent on from where it is, at the speed it has.
+#[derive(Clone)]
+pub struct Sprung {
+    widget: glib::WeakRef<gtk::Widget>,
+    inner: Rc<Inner>,
+}
+
+struct Inner {
+    value: Cell<Animated>,
+    at: Cell<f64>,
+    moved: Box<dyn Fn(f64)>,
+    moving: RefCell<Option<(gtk::TickCallbackId, glib::SignalHandlerId)>>,
+    done: RefCell<Option<Box<dyn FnOnce()>>>,
+}
+
+impl Inner {
+    fn tell(&self, value: f64) {
+        self.at.set(value);
+        (self.moved)(value);
+    }
+
+    fn halt(&self, widget: &gtk::Widget) {
+        if let Some((tick, unmapped)) = self.moving.take() {
+            tick.remove();
+            widget.disconnect(unmapped);
+        }
+    }
+
+    fn arrive(&self, widget: &gtk::Widget) {
+        self.halt(widget);
+        let to = self.value.get().target();
+        self.value.set(Animated::at(to));
+        self.tell(to);
+        if let Some(done) = self.done.take() {
+            done();
+        }
+    }
+}
+
+impl Sprung {
+    /// At `value`, with `moved` told of it as it moves.
+    pub fn new(widget: &impl IsA<gtk::Widget>, value: f64, moved: impl Fn(f64) + 'static) -> Self {
+        Self {
+            widget: widget.upcast_ref().downgrade(),
+            inner: Rc::new(Inner {
+                value: Cell::new(Animated::at(value)),
+                at: Cell::new(value),
+                moved: Box::new(moved),
+                moving: RefCell::default(),
+                done: RefCell::default(),
+            }),
+        }
+    }
+
+    /// Where it is as of the last frame, the same all through one.
+    pub fn value(&self) -> f64 {
+        self.inner.at.get()
+    }
+
+    /// Puts it at `value` at once.
+    pub fn set(&self, value: f64) {
+        self.stop();
+        self.inner.value.set(Animated::at(value));
+        self.inner.tell(value);
+    }
+
+    /// Stops where it is; what waited for it to arrive is not run.
+    pub fn stop(&self) {
+        if let Some(widget) = self.widget.upgrade() {
+            self.inner.halt(&widget);
+        }
+        self.inner.done.replace(None);
+        self.inner.value.set(Animated::at(self.value()));
+    }
+
+    /// Sends it to `to` on `spring` at the speed of meridian's animations,
+    /// then runs `done`: at once without animations, or while the widget is
+    /// not shown. Sent elsewhere first, `done` is not run.
+    pub fn to(&self, to: f64, spring: Spring, done: impl FnOnce() + 'static) {
+        let now = Instant::now();
+        let sent = self
+            .inner
+            .value
+            .get()
+            .toward(to, spring.at_speed(speed()), now);
+        let widget = self.widget.upgrade().filter(WidgetExt::is_mapped);
+        let Some(widget) = widget.filter(|_| enabled() && !sent.done(now)) else {
+            self.set(to);
+            done();
+            return;
+        };
+        self.inner.value.set(sent);
+        self.inner.done.replace(Some(Box::new(done)));
+        if self.inner.moving.borrow().is_some() {
+            return;
+        }
+        // Held by its frames, so that it arrives though nothing else keeps
+        // it.
+        let inner = Rc::clone(&self.inner);
+        let tick = widget.add_tick_callback(move |widget, _| {
+            let now = Instant::now();
+            let value = inner.value.get();
+            if value.near(now, NEAR) {
+                inner.arrive(widget);
+                return glib::ControlFlow::Break;
+            }
+            inner.tell(value.value(now));
+            glib::ControlFlow::Continue
+        });
+        // Off the screen it has no frames to move on, and is where it was
+        // going.
+        let inner = Rc::downgrade(&self.inner);
+        let unmapped = widget.connect_unmap(move |widget| {
+            if let Some(inner) = inner.upgrade() {
+                inner.arrive(widget);
+            }
+        });
+        self.inner.moving.replace(Some((tick, unmapped)));
+    }
+}
+
+/// `spring` for what moves or grows, which is there at once when less
+/// motion is asked for.
+pub fn travelling(spring: Spring) -> Spring {
+    if reduced() {
+        spring.at_speed(f64::INFINITY)
+    } else {
+        spring
+    }
+}
+
 /// Fades a widget in and out through its opacity, rather than a style's,
 /// so that glass under it fades along.
+#[derive(Clone)]
 pub struct Fade {
-    widget: gtk::Widget,
-    animation: RefCell<Option<adw::TimedAnimation>>,
+    opacity: Sprung,
 }
 
 impl Fade {
     pub fn new(widget: &impl IsA<gtk::Widget>) -> Self {
+        let faded = widget.clone().upcast::<gtk::Widget>();
         Self {
-            widget: widget.clone().upcast(),
-            animation: RefCell::default(),
+            opacity: Sprung::new(widget, faded.opacity(), move |opacity| {
+                faded.set_opacity(opacity.clamp(0.0, 1.0));
+            }),
         }
     }
 
-    /// From wherever it is, easing out over `msec`, or at once for none.
-    pub fn to(&self, shown: bool, msec: u32) {
-        if let Some(animation) = self.animation.take() {
-            animation.pause();
-        }
-        let target = if shown { 1.0 } else { 0.0 };
-        if msec == 0 {
-            self.widget.set_opacity(target);
-            return;
-        }
-        let widget = self.widget.clone();
-        let animation = adw::TimedAnimation::new(
-            &self.widget,
-            self.widget.opacity(),
-            target,
-            at_speed(msec),
-            adw::CallbackAnimationTarget::new(move |opacity| widget.set_opacity(opacity)),
-        );
-        animation.set_easing(adw::Easing::EaseOutQuad);
-        animation.play();
-        self.animation.replace(Some(animation));
+    /// Shown or not at once.
+    pub fn set(&self, shown: bool) {
+        self.opacity.set(if shown { 1.0 } else { 0.0 });
+    }
+
+    /// From wherever it is, on `spring`, then runs `done`.
+    pub fn to(&self, shown: bool, spring: Spring, done: impl FnOnce() + 'static) {
+        self.opacity.to(if shown { 1.0 } else { 0.0 }, spring, done);
     }
 }
 
-/// How long a card takes to come in, and to go.
-pub const UNFOLD_MSEC: u32 = 320;
-pub const FOLD_MSEC: u32 = 240;
 const PLATE_IN: f64 = 0.6;
 const CONTENT_FROM: f64 = 0.35;
 
@@ -166,11 +294,7 @@ const CONTENT_FROM: f64 = 0.35;
 /// One value from 0, gone, to 1, shown, moves both, so that turning back
 /// half way goes back the way it came.
 pub struct Unfold {
-    plate: gtk::Widget,
-    content: gtk::Widget,
-    moved: Rc<dyn Fn(f64)>,
-    shown: Rc<Cell<f64>>,
-    animation: RefCell<Option<adw::TimedAnimation>>,
+    shown: Sprung,
 }
 
 impl Unfold {
@@ -184,85 +308,61 @@ impl Unfold {
         content: &impl IsA<gtk::Widget>,
         moved: impl Fn(f64) + 'static,
     ) -> Self {
+        let (card, content) = (
+            plate.clone().upcast::<gtk::Widget>(),
+            content.clone().upcast::<gtk::Widget>(),
+        );
         Self {
-            plate: plate.clone().upcast(),
-            content: content.clone().upcast(),
-            moved: Rc::new(moved),
-            shown: Rc::new(Cell::new(1.0)),
-            animation: RefCell::default(),
+            shown: Sprung::new(plate, 1.0, move |shown| {
+                pose(&card, &content, &moved, shown);
+            }),
         }
     }
 
     /// Puts it at once where it is before it comes, or once it has.
     pub fn set(&self, shown: bool) {
-        self.stop();
-        self.show_at(if shown { 1.0 } else { 0.0 });
+        self.shown.set(if shown { 1.0 } else { 0.0 });
     }
 
-    /// Comes in, or goes, over `msec` of the whole way, then runs `done`.
-    pub fn to(&self, shown: bool, msec: u32, done: impl FnOnce() + 'static) {
-        self.stop();
-        let target = if shown { 1.0 } else { 0.0 };
-        let from = self.shown.get();
-        let length = (f64::from(at_speed(msec)) * (target - from).abs()).round() as u32;
-        if length == 0 {
-            self.show_at(target);
-            done();
-            return;
-        }
-        let (plate, content, moved, value) = (
-            self.plate.clone(),
-            self.content.clone(),
-            Rc::clone(&self.moved),
-            Rc::clone(&self.shown),
-        );
-        let animation = adw::TimedAnimation::new(
-            &self.plate,
-            from,
-            target,
-            length,
-            adw::CallbackAnimationTarget::new(move |shown| {
-                value.set(shown);
-                pose(&plate, &content, moved.as_ref(), shown);
-            }),
-        );
-        animation.set_easing(adw::Easing::Linear);
-        let done = RefCell::new(Some(done));
-        animation.connect_done(move |_| {
-            if let Some(done) = done.take() {
-                done();
-            }
-        });
-        animation.play();
-        self.animation.replace(Some(animation));
+    /// Comes in, or goes, from where it is, then runs `done`.
+    pub fn to(&self, shown: bool, done: impl FnOnce() + 'static) {
+        let spring = if shown { Spring::SWIFT } else { Spring::QUICK };
+        self.on(shown, spring, done);
+    }
+
+    fn on(&self, shown: bool, spring: Spring, done: impl FnOnce() + 'static) {
+        self.shown.to(if shown { 1.0 } else { 0.0 }, spring, done);
     }
 
     /// Stops where it is.
     pub fn stop(&self) {
-        if let Some(animation) = self.animation.take() {
-            animation.pause();
-        }
-    }
-
-    fn show_at(&self, shown: f64) {
-        self.shown.set(shown);
-        pose(&self.plate, &self.content, self.moved.as_ref(), shown);
+        self.shown.stop();
     }
 }
 
+/// How far in a card is, and what is on it, at `shown` of the way from
+/// gone to shown.
+pub fn staged(shown: f64) -> (f64, f64) {
+    // Asked for less motion, the card is there or not, where it comes to
+    // rest, and only what is on it fades: its glass is not faded into.
+    if reduced() {
+        return (f64::from(u8::from(shown > 0.0)), shown.clamp(0.0, 1.0));
+    }
+    (
+        (shown / PLATE_IN).clamp(0.0, 1.0),
+        ((shown - CONTENT_FROM) / (1.0 - CONTENT_FROM)).clamp(0.0, 1.0),
+    )
+}
+
 fn pose(plate: &gtk::Widget, content: &gtk::Widget, moved: &dyn Fn(f64), shown: f64) {
-    let ease = |part: f64| adw::Easing::EaseOutCubic.ease(part.clamp(0.0, 1.0));
-    let plate_in = ease(shown / PLATE_IN);
+    let (plate_in, content_in) = staged(shown);
     plate.set_opacity(plate_in);
-    content.set_opacity(ease((shown - CONTENT_FROM) / (1.0 - CONTENT_FROM)));
-    // Fading only, the card stays where it comes to rest.
-    moved(if reduced() { 1.0 } else { plate_in });
+    content.set_opacity(content_in);
+    moved(plate_in);
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::probe::{in_session, show, spin, spin_until};
 
@@ -279,19 +379,21 @@ mod tests {
     }
 
     #[test]
-    fn a_fade_turned_back_carries_on_from_where_it_was() {
+    fn a_fade_turned_back_carries_on_from_where_it_was_as_fast_as_it_went() {
         in_session(|| {
             let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let _window = show(&widget);
             let fade = Fade::new(&widget);
-            fade.to(false, 20_000);
+            let slow = Spring::new(4.0, 0.0);
+            fade.to(false, slow, || ());
             spin_until("the fade under way", || widget.opacity() < 0.9);
             let before = widget.opacity();
             assert!(before > 0.05 && before < 0.95, "{before}");
-            fade.to(true, 20_000);
+            fade.to(true, slow, || ());
             let after = widget.opacity();
             assert!((before - after).abs() < 0.01, "{before} then {after}");
-            spin_until("it going on to shown", || widget.opacity() > after);
+            spin_until("it going on down a moment", || widget.opacity() < after);
+            spin_until("it coming back", || widget.opacity() > after);
         });
     }
 
@@ -315,37 +417,33 @@ mod tests {
                 let done = Rc::clone(&done);
                 move || done.set(done.get() + 1)
             };
-            unfold.to(false, 60_000, counted());
+            unfold.on(false, Spring::new(60.0, 0.0), counted());
             spin(Duration::from_millis(100));
             assert_eq!(done.get(), 0, "still folding");
             let back = Rc::new(Cell::new(false));
             let turned = Rc::clone(&back);
-            unfold.to(true, 600, move || turned.set(true));
+            unfold.on(true, Spring::QUICK, move || turned.set(true));
             spin_until("it back in", || back.get());
             assert_eq!(done.get(), 0, "turned back before it ended");
-            unfold.to(false, 200, counted());
+            unfold.to(false, counted());
             spin_until("it folded", || done.get() == 1);
+            assert!(plate.opacity() <= 0.0);
         });
     }
 
     #[test]
-    fn a_fold_is_done_at_once_without_animations_or_length() {
+    fn a_fold_is_done_at_once_without_animations() {
         in_session(|| {
             let (plate, _content, unfold) = card();
             let _window = show(&plate);
-            let done = Rc::new(Cell::new(0));
-            let counted = || {
-                let done = Rc::clone(&done);
-                move || done.set(done.get() + 1)
-            };
-            unfold.to(false, 0, counted());
-            assert_eq!(done.get(), 1, "no length");
-            unfold.to(true, 0, || ());
+            let done = Rc::new(Cell::new(false));
             gtk::Settings::default()
                 .unwrap()
                 .set_gtk_enable_animations(false);
-            unfold.to(false, 600, counted());
-            assert_eq!(done.get(), 2, "no animations");
+            let folded = Rc::clone(&done);
+            unfold.to(false, move || folded.set(true));
+            assert!(done.get());
+            assert!(plate.opacity() <= 0.0);
         });
     }
 
@@ -359,7 +457,7 @@ mod tests {
             });
     }
 
-    fn least_shown_unfolding() -> f64 {
+    fn unfolding() -> (f64, f64) {
         let (plate, content) = (
             gtk::Box::new(gtk::Orientation::Vertical, 0),
             gtk::Box::new(gtk::Orientation::Vertical, 0),
@@ -372,20 +470,22 @@ mod tests {
         });
         let _window = show(&plate);
         unfold.set(false);
-        unfold.to(true, 30_000, || ());
-        spin_until("the card fading in", || plate.opacity() > 0.0);
-        assert!(plate.opacity() < 1.0, "the card fades in");
-        least.get()
+        least.set(1.0);
+        unfold.on(true, Spring::new(30.0, 0.0), || ());
+        spin_until("the card coming in", || plate.opacity() > 0.0);
+        (least.get(), plate.opacity())
     }
 
     #[test]
-    fn a_card_unfolding_moves_unless_less_motion_is_asked_for() {
+    fn a_card_unfolding_fades_in_and_moves_unless_less_motion_is_asked_for() {
         in_session(|| {
-            assert!(least_shown_unfolding() < 0.5, "it moves in");
+            let (moved, shows) = unfolding();
+            assert!(moved < 0.5 && shows < 1.0, "in by {moved}, showing {shows}");
             ask_for_less_motion(true);
+            let (moved, shows) = unfolding();
             assert!(
-                (least_shown_unfolding() - 1.0).abs() < 1e-9,
-                "it stays in place"
+                (moved - 1.0).abs() < 1e-9 && (shows - 1.0).abs() < 1e-9,
+                "in by {moved}, showing {shows}"
             );
         });
     }
@@ -408,12 +508,41 @@ mod tests {
         });
     }
 
+    fn sent(widget: &gtk::Box, spring: Spring) -> (Rc<Cell<f64>>, Rc<Cell<bool>>) {
+        let (at, done) = (Rc::new(Cell::new(0.0)), Rc::new(Cell::new(false)));
+        let seen = Rc::clone(&at);
+        let number = Sprung::new(widget, 0.0, move |value| seen.set(value));
+        let arrived = Rc::clone(&done);
+        number.to(1.0, spring, move || arrived.set(true));
+        (at, done)
+    }
+
     #[test]
-    fn what_travels_jumps_when_less_motion_is_asked_for() {
+    fn what_travels_is_there_at_once_when_less_motion_is_asked_for() {
         in_session(|| {
-            assert!(travel(250) > 0);
+            let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let _window = show(&widget);
+            let (_, done) = sent(&widget, travelling(Spring::SWIFT));
+            assert!(!done.get(), "on its way");
+            spin_until("it there", || done.get());
             ask_for_less_motion(true);
-            assert_eq!(travel(250), 0);
+            let (at, done) = sent(&widget, travelling(Spring::SWIFT));
+            assert!(done.get());
+            assert!((at.get() - 1.0).abs() < 1e-9);
+        });
+    }
+
+    #[test]
+    fn a_number_on_its_way_is_there_when_its_widget_leaves_the_screen() {
+        in_session(|| {
+            let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let window = show(&widget);
+            let (at, done) = sent(&widget, Spring::new(60.0, 0.0));
+            spin(Duration::from_millis(100));
+            assert!(!done.get() && at.get() < 0.5, "at {}", at.get());
+            window.set_visible(false);
+            assert!(done.get());
+            assert!((at.get() - 1.0).abs() < 1e-9);
         });
     }
 
@@ -433,29 +562,6 @@ mod tests {
             ask_for_less_motion(true);
             slide.set_offset(30.0, 0.0);
             spin_until("the child in place", || left().abs() < 0.5);
-        });
-    }
-
-    #[test]
-    fn an_animation_of_no_length_ends_at_its_end() {
-        in_session(|| {
-            let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            let _window = show(&widget);
-            let value = Rc::new(Cell::new(0.0));
-            let done = Rc::new(Cell::new(false));
-            let seen = Rc::clone(&value);
-            let animation = adw::TimedAnimation::new(
-                &widget,
-                0.0,
-                1.0,
-                0,
-                adw::CallbackAnimationTarget::new(move |along| seen.set(along)),
-            );
-            let finished = Rc::clone(&done);
-            animation.connect_done(move |_| finished.set(true));
-            animation.play();
-            spin_until("the animation done", || done.get());
-            assert!((value.get() - 1.0).abs() < 1e-9);
         });
     }
 }

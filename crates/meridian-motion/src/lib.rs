@@ -80,30 +80,30 @@ impl Spring {
         )
     }
 
-    fn settling(self, away: f64, velocity: f64) -> Duration {
-        if self.response <= 0.0 {
-            return Duration::ZERO;
-        }
+    fn within(self, away: f64, velocity: f64, after: f64) -> f64 {
         let pull = TAU / self.response;
         let damping = (1.0 - self.bounce).clamp(0.05, 1.0);
-        let reach = away.abs() + velocity.abs() / pull;
-        if reach == 0.0 {
+        let decay = (-damping * pull * after).exp();
+        if damping >= 1.0 {
+            (away.abs() + (velocity + pull * away).abs() * after) * decay
+        } else {
+            let swing = pull * (1.0 - damping * damping).sqrt();
+            away.hypot((velocity + damping * pull * away) / swing) * decay
+        }
+    }
+
+    fn reach(self, away: f64, velocity: f64) -> f64 {
+        away.abs() + velocity.abs() * self.response / TAU
+    }
+
+    fn settling(self, away: f64, velocity: f64) -> Duration {
+        let reach = self.reach(away, velocity);
+        if self.response <= 0.0 || reach == 0.0 {
             return Duration::ZERO;
         }
-        // What the swings stay within, which only ever shrinks past its
-        // one peak.
-        let within = |after: f64| {
-            let decay = (-damping * pull * after).exp();
-            if damping >= 1.0 {
-                (away.abs() + (velocity + pull * away).abs() * after) * decay
-            } else {
-                let swing = pull * (1.0 - damping * damping).sqrt();
-                away.hypot((velocity + damping * pull * away) / swing) * decay
-            }
-        };
         let step = self.response / 16.0;
         let mut after = step;
-        while within(after) > NEAR * reach && after < self.response * 20.0 {
+        while self.within(away, velocity, after) > NEAR * reach && after < self.response * 20.0 {
             after += step;
         }
         Duration::from_secs_f64(after)
@@ -181,6 +181,18 @@ impl Animated {
     /// Whether it has come to rest where it goes.
     pub fn done(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.start) >= self.length
+    }
+
+    /// Whether from `now` on it stays within `share` of how far it had to
+    /// go: sooner than it is done, for what need not be as near.
+    pub fn near(&self, now: Instant, share: f64) -> bool {
+        if self.done(now) {
+            return true;
+        }
+        let after = now.saturating_duration_since(self.start).as_secs_f64();
+        after >= self.spring.response / TAU
+            && self.spring.within(self.away, self.velocity, after)
+                <= share * self.spring.reach(self.away, self.velocity)
     }
 
     fn moving(&self, now: Instant) -> (f64, f64) {
@@ -278,6 +290,20 @@ mod tests {
             (doubled.value(after) - usual.value(later(start, 0.2))).abs() < 1e-9,
             "twice as fast is as far in half the time"
         );
+    }
+
+    #[test]
+    fn it_is_near_its_end_before_it_is_done() {
+        let start = Instant::now();
+        let value = Animated::at(0.0).toward(1.0, Spring::QUICK, start);
+        assert!(!value.near(later(start, 0.1), 0.01));
+        let nearly = later(start, 0.22);
+        assert!(value.near(nearly, 0.01) && !value.done(nearly));
+        assert!((value.value(nearly) - 1.0).abs() < 0.01);
+        // Thrown from its end, it has yet to go out and come back.
+        let thrown = Animated::let_go(1.0, 10.0, 1.0, Spring::QUICK, start);
+        assert!(!thrown.near(later(start, 0.001), 0.01));
+        assert!(thrown.near(later(start, 0.3), 0.01));
     }
 
     #[test]

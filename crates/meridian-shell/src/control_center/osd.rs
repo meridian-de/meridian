@@ -7,14 +7,13 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use adw::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use crate::motion::{self, Fade, settings_if_installed};
+use crate::motion::{self, Fade, Spring, settings_if_installed};
 use meridian_glass::{Corners, Glass, Tier};
 
 const STYLE: &str = include_str!("osd.css");
 /// Shown for this long after the last change, then faded out over the
 /// other.
 const SHOWN_MSEC: u32 = 1500;
-const FADE_MSEC: u32 = 150;
 const DOCK_ROOM: i32 = 32;
 const DOCK_ICON_SIZE: i32 = 48;
 
@@ -102,7 +101,7 @@ impl Osd {
         self.level.set_visible(level.is_some());
         self.level.set_value(level.unwrap_or(0.0).clamp(0.0, 1.0));
         self.window.present();
-        self.fade.to(true, motion::at_speed(FADE_MSEC));
+        self.fade.to(true, Spring::QUICK, || ());
         let osd = Rc::downgrade(self);
         self.wait(SHOWN_MSEC, move || {
             if let Some(osd) = osd.upgrade() {
@@ -112,13 +111,9 @@ impl Osd {
     }
 
     fn fade_out(self: &Rc<Self>) {
-        self.fade.to(false, motion::at_speed(FADE_MSEC));
-        let osd = Rc::downgrade(self);
-        self.wait(FADE_MSEC, move || {
-            if let Some(osd) = osd.upgrade() {
-                osd.window.set_visible(false);
-            }
-        });
+        let window = self.window.clone();
+        self.fade
+            .to(false, Spring::QUICK, move || window.set_visible(false));
     }
 
     fn wait(self: &Rc<Self>, msec: u32, then: impl FnOnce() + 'static) {

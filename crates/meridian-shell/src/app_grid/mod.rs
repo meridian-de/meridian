@@ -353,14 +353,14 @@ impl AppGrid {
             content.add_css_class("shown");
             glib::ControlFlow::Break
         });
-        self.unfold.to(true, motion::UNFOLD_MSEC, || ());
+        self.unfold.to(true, || ());
     }
 
     fn step_aside(self: &Rc<Self>, drag: Option<gdk::Drag>) {
         if self.aside.replace(true) {
             return;
         }
-        self.unfold.to(false, motion::FOLD_MSEC, || ());
+        self.unfold.to(false, || ());
         if let Some(surface) = self.window.surface() {
             surface.set_input_region(Some(&gtk::cairo::Region::create()));
         }
@@ -393,7 +393,7 @@ impl AppGrid {
         self.content.remove_css_class("shown");
         self.closing.set(true);
         let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
-        self.unfold.to(false, motion::FOLD_MSEC, move || {
+        self.unfold.to(false, move || {
             closing.set(false);
             window.set_visible(false);
         });

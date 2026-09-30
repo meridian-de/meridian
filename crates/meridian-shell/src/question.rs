@@ -86,7 +86,7 @@ impl Question {
                     return;
                 };
                 card.set_sensitive(false);
-                unfold.to(false, motion::FOLD_MSEC, move || layer.destroy());
+                unfold.to(false, move || layer.destroy());
             })
         };
         layer.set_default_widget(Some(if self.answer_by_default {
@@ -143,7 +143,7 @@ impl Question {
 
         self.glaze(shell, &card, &cancel, &answer);
         layer.present();
-        unfold.to(true, motion::UNFOLD_MSEC, || ());
+        unfold.to(true, || ());
         match &self.extra {
             Some(extra) => extra.grab_focus(),
             None if self.answer_by_default => answer.grab_focus(),

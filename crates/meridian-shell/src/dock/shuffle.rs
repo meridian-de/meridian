@@ -7,12 +7,11 @@ use adw::prelude::*;
 use gtk::gdk;
 
 use super::{
-    Arrival, Dock, GROW_MSEC, Landing, Slot,
+    Arrival, Dock, Landing, Slot,
     items::{Item, Kind},
+    laid_out_anew,
 };
-use crate::motion;
-
-const LAND_MSEC: u32 = 250;
+use crate::motion::{self, Spring, Sprung};
 
 impl Dock {
     pub(super) fn open_gaps_for_drags(self: &Rc<Self>) {
@@ -116,79 +115,46 @@ impl Dock {
     }
 
     fn move_apart(self: &Rc<Self>, widget: &gtk::Widget, opening: bool) {
-        let from = self.gaps.borrow_mut().remove(widget).map_or(0.0, |gap| {
-            gap.animation.pause();
-            gap.shown.get()
-        });
-        let shown = Rc::new(Cell::new(from));
-        let animation = self.animate(widget, &shown, opening);
-        if !opening {
-            let (weak, key) = (Rc::downgrade(self), widget.clone());
-            animation.connect_done(move |_| {
-                if let Some(dock) = weak.upgrade() {
-                    let mut gaps = dock.gaps.borrow_mut();
-                    if gaps.get(&key).is_some_and(|gap| !gap.coming) {
-                        gaps.remove(&key);
-                    }
-                }
-            });
-        }
-        self.gaps.borrow_mut().insert(
-            widget.clone(),
-            Arrival {
-                shown,
+        let shown = {
+            let mut gaps = self.gaps.borrow_mut();
+            let gap = gaps.entry(widget.clone()).or_insert_with(|| Arrival {
+                shown: laid_out_anew(&self.row, widget),
                 coming: opening,
-                animation: animation.clone(),
-            },
-        );
-        animation.play();
-    }
-
-    fn animate(
-        self: &Rc<Self>,
-        widget: &gtk::Widget,
-        shown: &Rc<Cell<f64>>,
-        up: bool,
-    ) -> adw::TimedAnimation {
-        let (value, weak) = (Rc::clone(shown), Rc::downgrade(self));
-        let animation = adw::TimedAnimation::new(
-            widget,
-            shown.get(),
-            if up { 1.0 } else { 0.0 },
-            motion::travel(GROW_MSEC),
-            adw::CallbackAnimationTarget::new(move |along| {
-                value.set(along);
-                if let Some(dock) = weak.upgrade() {
-                    dock.row.queue_allocate();
-                }
-            }),
-        );
-        animation.set_easing(adw::Easing::EaseOutCubic);
-        animation
+            });
+            gap.coming = opening;
+            gap.shown.clone()
+        };
+        let (weak, key) = (Rc::downgrade(self), widget.clone());
+        shift(&shown, opening, move || {
+            if let Some(dock) = weak.upgrade()
+                && !opening
+            {
+                dock.gaps.borrow_mut().remove(&key);
+            }
+        });
     }
 
     pub(super) fn gap_before(&self, widget: &gtk::Widget) -> f64 {
         self.gaps
             .borrow()
             .get(widget)
-            .map_or(0.0, |gap| gap.shown.get())
+            .map_or(0.0, |gap| gap.shown.value())
     }
 
     pub(super) fn carry(self: &Rc<Self>, widget: &gtk::Widget) {
         self.zoom_to(false);
         self.let_go.set(None);
         widget.set_opacity(0.0);
-        let shown = Rc::new(Cell::new(1.0));
-        let animation = self.animate(widget, &shown, false);
+        let shown = laid_out_anew(&self.row, widget);
+        shown.set(1.0);
+        shift(&shown, false, || ());
         self.carried.replace(Some((
             widget.clone(),
             Arrival {
                 shown,
                 coming: false,
-                animation: animation.clone(),
             },
         )));
-        animation.play();
     }
 
     pub(super) fn dragging(&self) -> bool {
@@ -205,7 +171,7 @@ impl Dock {
             .borrow()
             .as_ref()
             .filter(|(carried, _)| carried == widget)
-            .map_or(1.0, |(_, carried)| carried.shown.get())
+            .map_or(1.0, |(_, carried)| carried.shown.value())
     }
 
     pub(super) fn dropped(self: &Rc<Self>) {
@@ -214,11 +180,11 @@ impl Dock {
             .borrow_mut()
             .take_if(|(widget, carried)| !carried.coming && self.item_of(widget).is_some());
         if let Some((widget, carried)) = carried {
-            carried.animation.pause();
+            carried.shown.stop();
             self.land(&widget);
             self.gap.take();
             for (_, gap) in self.gaps.take() {
-                gap.animation.pause();
+                gap.shown.stop();
             }
             self.row.queue_allocate();
         } else {
@@ -230,10 +196,10 @@ impl Dock {
         let Some((widget, carried)) = self.carried.take() else {
             return;
         };
-        carried.animation.pause();
         widget.set_opacity(1.0);
         if self.item_of(&widget).is_none() {
             // Gone from the dock: it leaves from where it was left.
+            carried.shown.stop();
             self.carried.replace(Some((
                 widget,
                 Arrival {
@@ -243,28 +209,22 @@ impl Dock {
             )));
             return;
         }
-        let animation = self.animate(&widget, &carried.shown, true);
-        let (weak, key) = (Rc::downgrade(self), widget.clone());
-        animation.connect_done(move |_| {
-            if let Some(dock) = weak.upgrade() {
-                let mut carried = dock.carried.borrow_mut();
-                if carried
-                    .as_ref()
-                    .is_some_and(|(widget, back)| *widget == key && back.coming)
-                {
-                    carried.take();
-                }
-            }
-        });
+        let shown = carried.shown.clone();
         self.carried.replace(Some((
-            widget,
+            widget.clone(),
             Arrival {
-                shown: carried.shown,
                 coming: true,
-                animation: animation.clone(),
+                ..carried
             },
         )));
-        animation.play();
+        let weak = Rc::downgrade(self);
+        shift(&shown, true, move || {
+            if let Some(dock) = weak.upgrade() {
+                dock.carried
+                    .borrow_mut()
+                    .take_if(|(back, carried)| *back == widget && carried.coming);
+            }
+        });
     }
 
     fn land(self: &Rc<Self>, widget: &gtk::Widget) {
@@ -273,25 +233,21 @@ impl Dock {
             return;
         };
         if let Some(landing) = self.landing.take() {
-            landing.animation.pause();
+            landing.along.stop();
         }
-        let along = Rc::new(Cell::new(0.0));
-        let animation = self.animate(widget, &along, true);
-        animation.set_duration(motion::travel(LAND_MSEC));
-        let weak = Rc::downgrade(self);
-        animation.connect_done(move |_| {
-            if let Some(dock) = weak.upgrade() {
-                dock.landing.take();
-            }
-        });
+        let along = laid_out_anew(&self.row, widget);
         self.landing.replace(Some(Landing {
             widget: widget.clone(),
             let_go,
             from: Cell::new(None),
-            along,
-            animation: animation.clone(),
+            along: along.clone(),
         }));
-        animation.play();
+        let weak = Rc::downgrade(self);
+        shift(&along, true, move || {
+            if let Some(dock) = weak.upgrade() {
+                dock.landing.take();
+            }
+        });
     }
 
     pub(super) fn landing_offset(&self, slot: &Slot, y: f64) -> (f64, f64) {
@@ -314,7 +270,15 @@ impl Dock {
             landing.from.set(Some(from));
             from
         });
-        let left = 1.0 - landing.along.get();
+        let left = 1.0 - landing.along.value();
         (x * left, y * left)
     }
+}
+
+fn shift(shown: &Sprung, up: bool, done: impl FnOnce() + 'static) {
+    shown.to(
+        if up { 1.0 } else { 0.0 },
+        motion::travelling(Spring::SWIFT),
+        done,
+    );
 }

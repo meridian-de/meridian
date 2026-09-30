@@ -34,7 +34,9 @@ use crate::{
     app_grid::AppGrid,
     apps::{self, Apps},
     launcher::Launcher,
-    menu, motion, room, session,
+    menu,
+    motion::{self, Spring, Sprung},
+    room, session,
     wayland::{Change, ListenerId, Rect, Window},
 };
 use meridian_glass::{Corners, Tier};
@@ -45,16 +47,9 @@ const STACK_KEY: &str = "stack:";
 const LAUNCHER_KEY: &str = "launcher:";
 const TRASH_KEY: &str = "trash:";
 const HIDE_DELAY_MSEC: u64 = 400;
-const SHOW_MSEC: u32 = 250;
-const HIDE_MSEC: u32 = 300;
-const GROW_MSEC: u32 = 250;
-/// How long a restored window's picture fades as the window comes out of
-/// it, before its place closes.
-const EMPTY_MSEC: u32 = 200;
 const SPACING: f64 = 2.0;
 const PLATE_PADDING: i32 = 4;
 const REACH: f64 = 2.5;
-const ZOOM_MSEC: u32 = 150;
 const BOUNCE_HEIGHT: f64 = 0.4;
 const BOUNCE_MSEC: u32 = 700;
 const LAUNCH_USEC: i64 = 10_000_000;
@@ -94,17 +89,32 @@ struct Layout {
 }
 
 struct Arrival {
-    shown: Rc<Cell<f64>>,
+    shown: Sprung,
     coming: bool,
-    animation: adw::TimedAnimation,
+}
+
+/// Where what leaves the row with its room kept a moment has faded, and
+/// where its room has closed after: past 1, where it is in.
+const EMPTIED: f64 = 2.0;
+const CLOSED: f64 = 3.0;
+
+fn place(shown: f64) -> (f64, f64) {
+    if shown <= 1.0 {
+        motion::staged(shown)
+    } else if shown <= EMPTIED {
+        (1.0, EMPTIED - shown)
+    } else if motion::reduced() {
+        (f64::from(u8::from(shown < CLOSED)), 0.0)
+    } else {
+        ((CLOSED - shown).max(0.0), 0.0)
+    }
 }
 
 struct Landing {
     widget: gtk::Widget,
     let_go: (f64, f64),
     from: Cell<Option<(f64, f64)>>,
-    along: Rc<Cell<f64>>,
-    animation: adw::TimedAnimation,
+    along: Sprung,
 }
 
 struct Wanted {
@@ -144,13 +154,11 @@ pub struct Dock {
     menu_open: Cell<bool>,
     in_overview: Cell<bool>,
     hide_timeout: RefCell<Option<glib::SourceId>>,
-    sunk: Cell<f64>,
-    slide: RefCell<Option<adw::TimedAnimation>>,
+    sunk: Sprung,
     arrivals: RefCell<HashMap<gtk::Widget, Arrival>>,
     pointer_x: Cell<f64>,
-    zoom: Cell<f64>,
+    zoom: Sprung,
     zoom_in: Cell<bool>,
-    zoom_animation: RefCell<Option<adw::TimedAnimation>>,
     bouncing: RefCell<Option<gtk::TickCallbackId>>,
     dropped_here: Cell<bool>,
     carried: RefCell<Option<(gtk::Widget, Arrival)>>,
@@ -267,6 +275,7 @@ impl Dock {
         row.place(&separator, Some(plate.upcast_ref()));
         row.place(&applet_separator, Some(separator.upcast_ref()));
         window.set_child(Some(&row));
+        let (sunk, zoom) = (laid_out_anew(&row, &window), laid_out_anew(&row, &window));
 
         let dock = Rc::new(Self {
             shell: Rc::clone(shell),
@@ -298,13 +307,11 @@ impl Dock {
             menu_open: Cell::new(false),
             in_overview: Cell::new(false),
             hide_timeout: RefCell::default(),
-            sunk: Cell::new(0.0),
-            slide: RefCell::default(),
+            sunk,
             arrivals: RefCell::default(),
             pointer_x: Cell::new(0.0),
-            zoom: Cell::new(0.0),
+            zoom,
             zoom_in: Cell::new(false),
-            zoom_animation: RefCell::default(),
             bouncing: RefCell::default(),
             dropped_here: Cell::new(false),
             carried: RefCell::default(),
@@ -586,7 +593,7 @@ impl Dock {
         if layout.slots.is_empty() {
             layout.rest_height = self.icon_size();
         }
-        if self.zoom.get() > 0.0 && rest < 1.0 {
+        if self.zoom.value() > 0.0 && rest < 1.0 {
             self.magnify(&mut layout, rest);
         }
         let left = (f64::from(width) - layout.rest_width) / 2.0;
@@ -620,7 +627,7 @@ impl Dock {
                 let distance = (pointer - (slot.x + rest_width / 2.0)).abs();
                 if distance < reach {
                     slot.scale += (1.0 - rest)
-                        * self.zoom.get()
+                        * self.zoom.value()
                         * ((std::f64::consts::PI * distance / reach).cos() + 1.0)
                         / 2.0;
                 }
@@ -655,7 +662,7 @@ impl Dock {
         let layout = self.lay_out(width);
         let bottom = height - PLATE_PADDING;
         let top = bottom - layout.rest_height;
-        let sunk = self.sunk.get();
+        let sunk = self.sunk.value();
         let at = |x: f64, y: f64| {
             Some(
                 gsk::Transform::new().translate(&graphene::Point::new(x as f32, (y + sunk) as f32)),
@@ -718,32 +725,15 @@ impl Dock {
             return;
         }
         self.zoom_in.set(magnified);
-        if let Some(animation) = self.zoom_animation.take() {
-            animation.pause();
-        }
-        let weak = Rc::downgrade(self);
-        let animation = adw::TimedAnimation::new(
-            &self.window,
-            self.zoom.get(),
-            if magnified { 1.0 } else { 0.0 },
-            motion::at_speed(ZOOM_MSEC),
-            adw::CallbackAnimationTarget::new(move |zoom| {
-                if let Some(dock) = weak.upgrade() {
-                    dock.zoom.set(zoom);
-                    dock.row.queue_allocate();
-                }
-            }),
-        );
-        animation.set_easing(adw::Easing::EaseOutCubic);
-        animation.play();
-        self.zoom_animation.replace(Some(animation));
+        self.zoom
+            .to(if magnified { 1.0 } else { 0.0 }, Spring::QUICK, || ());
     }
 
     fn tell_reach(&self, height: i32) {
         let Some(plate) = self.plate.compute_bounds(&self.window) else {
             return;
         };
-        let resting = f64::from(plate.y()) - self.sunk.get();
+        let resting = f64::from(plate.y()) - self.sunk.value();
         let reach = (f64::from(height) - resting).round().max(0.0) as i32;
         if self.told_reach.replace(Some(reach)) != Some(reach) {
             session::tell_meridian(&format!("dock-reach {reach}"));
@@ -928,7 +918,7 @@ impl Dock {
         let (devices, shown_devices) = self.reuse_devices(&mut arrived);
         // A window coming back out of its picture leaves it in place a
         // moment, and the line before it; a closed one takes it along.
-        let mut line_wait = 0;
+        let mut line_kept = false;
         for gone in shown_items
             .into_iter()
             .chain(shown_minimized)
@@ -941,10 +931,9 @@ impl Dock {
                     .borrow()
                     .iter()
                     .any(|id| windows.iter().any(|window| window.id == *id));
-            let wait = if restored { EMPTY_MSEC } else { 0 };
-            line_wait = line_wait.max(wait);
+            line_kept |= restored;
             let button = gone.button.clone().upcast();
-            self.move_in_or_out(&button, false, wait, move || gone.remove());
+            self.move_in_or_out(&button, false, restored, move || gone.remove());
         }
         self.items.replace(items);
         self.minimized.replace(pictures);
@@ -961,12 +950,12 @@ impl Dock {
         // apps.
         let apps = show_apps || !self.items.borrow().is_empty();
         let minimized = !self.minimized.borrow().is_empty();
-        self.show_line(&self.separator, apps && minimized, line_wait);
+        self.show_line(&self.separator, apps && minimized, line_kept);
         self.show_line(
             &self.applet_separator,
             (trash || !self.stacks.borrow().is_empty() || !self.devices.borrow().is_empty())
                 && (apps || minimized),
-            line_wait,
+            line_kept,
         );
         if let Some(item) = self.show_apps.borrow().as_ref() {
             item.button.set_visible(show_apps);
@@ -1050,15 +1039,15 @@ impl Dock {
         self.arrivals
             .borrow()
             .get(widget)
-            .map_or(1.0, |arrival| arrival.shown.get())
+            .map_or(1.0, |arrival| place(arrival.shown.value()).0)
             * self.left_in_place(widget)
     }
 
     fn arrive(self: &Rc<Self>, widget: &gtk::Widget) {
-        self.move_in_or_out(widget, true, 0, || {});
+        self.move_in_or_out(widget, true, false, || {});
     }
 
-    fn show_line(self: &Rc<Self>, line: &gtk::Separator, shown: bool, wait: u32) {
+    fn show_line(self: &Rc<Self>, line: &gtk::Separator, shown: bool, kept: bool) {
         let widget: &gtk::Widget = line.upcast_ref();
         let going = self
             .arrivals
@@ -1070,7 +1059,7 @@ impl Dock {
             self.arrive(widget);
         } else if !shown && line.is_visible() && !going {
             let line = line.clone();
-            self.move_in_or_out(widget, false, wait, move || line.set_visible(false));
+            self.move_in_or_out(widget, false, kept, move || line.set_visible(false));
         }
     }
 
@@ -1078,74 +1067,43 @@ impl Dock {
         self: &Rc<Self>,
         widget: &gtk::Widget,
         coming: bool,
-        wait: u32,
+        kept: bool,
         gone: impl FnOnce() + 'static,
     ) {
-        let (from, to) = if coming { (0.0, 1.0) } else { (1.0, 0.0) };
-        let from = self
-            .arrivals
-            .borrow_mut()
-            .remove(widget)
-            .map_or(from, |arrival| {
-                arrival.animation.pause();
-                arrival.shown.get()
-            });
-        let shown = Rc::new(Cell::new(from));
-        let weak = Rc::downgrade(self);
-        let (value, faded) = (Rc::clone(&shown), widget.clone());
-        let (wait, grow) = (motion::at_speed(wait), motion::at_speed(GROW_MSEC));
-        let length = wait + grow;
-        let calm = motion::reduced();
-        let animation = adw::TimedAnimation::new(
-            widget,
-            0.0,
-            1.0,
-            length,
-            adw::CallbackAnimationTarget::new(move |time| {
-                let time = time * f64::from(length);
-                let moved = adw::Easing::EaseOutCubic
-                    .ease(((time - f64::from(wait)) / f64::from(grow.max(1))).clamp(0.0, 1.0));
-                let along = from + (to - from) * moved;
-                let emptied = if wait == 0 {
-                    0.0
-                } else {
-                    (time / f64::from(wait)).min(1.0)
-                };
-                // Asked for less motion, the room is there, or gone, at once,
-                // and only the icon fades.
-                let room = match (calm, coming, time >= f64::from(wait)) {
-                    (false, _, _) => along,
-                    (true, true, _) | (true, false, true) => to,
-                    (true, false, false) => from,
-                };
-                value.set(room);
-                faded.set_opacity(along * (1.0 - emptied));
-                if let Some(dock) = weak.upgrade() {
-                    dock.row.queue_allocate();
+        let shown = {
+            let mut arrivals = self.arrivals.borrow_mut();
+            let arrival = arrivals.entry(widget.clone()).or_insert_with(|| {
+                let (row, faded) = (self.row.clone(), widget.clone());
+                let shown = Sprung::new(widget, 1.0, move |shown| {
+                    faded.set_opacity(place(shown).1);
+                    row.queue_allocate();
+                });
+                if coming {
+                    shown.set(0.0);
                 }
-            }),
-        );
-        animation.set_easing(adw::Easing::Linear);
-        let weak = Rc::downgrade(self);
-        let (key, gone) = (widget.clone(), RefCell::new(Some(gone)));
-        animation.connect_done(move |_| {
+                Arrival { shown, coming }
+            });
+            arrival.coming = coming;
+            arrival.shown.clone()
+        };
+        let (weak, key) = (Rc::downgrade(self), widget.clone());
+        let arrived = move || {
             if let Some(dock) = weak.upgrade() {
                 dock.arrivals.borrow_mut().remove(&key);
                 dock.row.queue_allocate();
             }
-            if let Some(gone) = gone.take() {
-                gone();
-            }
-        });
-        self.arrivals.borrow_mut().insert(
-            widget.clone(),
-            Arrival {
-                shown,
-                coming,
-                animation: animation.clone(),
-            },
-        );
-        animation.play();
+            gone();
+        };
+        if coming {
+            shown.to(1.0, Spring::SMOOTH, arrived);
+        } else if kept || shown.value() > 1.0 {
+            let closing = shown.clone();
+            shown.to(EMPTIED, Spring::QUICK, move || {
+                closing.to(CLOSED, Spring::SWIFT, arrived);
+            });
+        } else {
+            shown.to(0.0, Spring::SWIFT, arrived);
+        }
     }
 
     fn stack_uris(&self) -> Vec<String> {
@@ -1571,7 +1529,7 @@ impl Dock {
         let resting = Rect {
             x: area.x() + (area.width() - self.window.width()) / 2 + plate.x() as i32,
             y: area.y() + area.height() - self.window.height()
-                + (f64::from(plate.y()) - self.sunk.get()) as i32,
+                + (f64::from(plate.y()) - self.sunk.value()) as i32,
             width: plate.width() as i32,
             height: plate.height() as i32,
         };
@@ -1625,9 +1583,6 @@ impl Dock {
             return;
         }
         self.settle();
-        if let Some(animation) = self.slide.take() {
-            animation.pause();
-        }
         // Down within its window, out of the display, rather than moving
         // the window, which the compositor would have to place anew each
         // frame.
@@ -1637,32 +1592,12 @@ impl Dock {
             f64::from(self.window.height())
         };
         let weak = Rc::downgrade(self);
-        let animation = adw::TimedAnimation::new(
-            &self.window,
-            self.sunk.get(),
-            target,
-            motion::travel(if shown { SHOW_MSEC } else { HIDE_MSEC }),
-            adw::CallbackAnimationTarget::new(move |sunk| {
+        self.sunk
+            .to(target, motion::travelling(Spring::SWIFT), move || {
                 if let Some(dock) = weak.upgrade() {
-                    dock.sunk.set(sunk);
-                    dock.row.queue_allocate();
+                    dock.settle();
                 }
-            }),
-        );
-        // Out quickly and settling, away gently at both ends.
-        animation.set_easing(if shown {
-            adw::Easing::EaseOutCubic
-        } else {
-            adw::Easing::EaseInOutCubic
-        });
-        let weak = Rc::downgrade(self);
-        animation.connect_done(move |_| {
-            if let Some(dock) = weak.upgrade() {
-                dock.settle();
-            }
-        });
-        animation.play();
-        self.slide.replace(Some(animation));
+            });
     }
 
     /// Pins the app at the place among the pinned ones that `x`, across the
@@ -1848,4 +1783,9 @@ fn set_class(widget: &impl IsA<gtk::Widget>, name: &str, set: bool) {
     } else {
         widget.remove_css_class(name);
     }
+}
+
+fn laid_out_anew(row: &DockRow, moving: &impl IsA<gtk::Widget>) -> Sprung {
+    let row = row.clone();
+    Sprung::new(moving, 0.0, move |_| row.queue_allocate())
 }

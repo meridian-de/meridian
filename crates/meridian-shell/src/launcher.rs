@@ -435,7 +435,7 @@ impl Launcher {
             card.add_css_class("shown");
             glib::ControlFlow::Break
         });
-        self.unfold.to(true, motion::UNFOLD_MSEC, || ());
+        self.unfold.to(true, || ());
     }
 
     /// Fades it away.
@@ -448,7 +448,7 @@ impl Launcher {
         overlays::let_through(&self.window);
         self.closing.set(true);
         let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
-        self.unfold.to(false, motion::FOLD_MSEC, move || {
+        self.unfold.to(false, move || {
             closing.set(false);
             window.set_visible(false);
         });
