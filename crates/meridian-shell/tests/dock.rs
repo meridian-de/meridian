@@ -1204,6 +1204,48 @@ fn icons_grown_shrink_as_a_drag_starts() {
 }
 
 #[test]
+fn an_icon_held_over_its_place_keeps_it() {
+    // Growing under the pointer, as icons do unless turned off.
+    let dock = Dock::start_with(
+        Dock::builder()
+            .setting("org/gnome/desktop/interface", "enable-animations", "true")
+            .setting(
+                "org/meridian/dock",
+                "favorite-apps",
+                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+            )
+            .setting("org/meridian/dock", "magnification", "true"),
+    );
+    let compositor = dock.session.compositor();
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_beta, beta) = dock.open(BETA);
+    compositor.move_window(alpha.id, 0, 0);
+    compositor.move_window(beta.id, 0, 0);
+    compositor.move_pointer(0, 0);
+    let beta_icon = dock.resting_icon(beta.id);
+    let (x, y) = centre(dock.resting_icon(alpha.id));
+    compositor.move_pointer(x, y);
+    wait_until("Beta to grow beside the pointer", || {
+        dock.icon_of(beta.id).width > beta_icon.width
+    });
+
+    compositor.hold_dragged((x, y), (x, y));
+    let mut seen = Vec::new();
+    for step in 1..=40 {
+        compositor.move_pointer(x + step.min(12), y - step.min(4));
+        seen.push(dock.icon_of(beta.id).x);
+        pause(16);
+    }
+    compositor.release();
+    // Shrinking back to its size at rest, and no further.
+    assert!(
+        seen.iter().all(|&at| at >= beta_icon.x - 2),
+        "Beta went into Alpha's place: {seen:?} from {}",
+        beta_icon.x
+    );
+}
+
+#[test]
 fn the_name_of_an_icon_taken_up_stays_away() {
     let dock = animated();
     let compositor = dock.session.compositor();

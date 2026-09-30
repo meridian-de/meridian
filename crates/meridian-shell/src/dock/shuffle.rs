@@ -28,13 +28,19 @@ impl Dock {
                 // Files come with their names as text too, which is no app.
                 let files = has(gdk::FileList::static_type());
                 let app = has(String::static_type()) && !files;
-                dock.open_gap(if app { dock.gap_at(x) } else { None });
+                let gap = if app { dock.gap_at(x) } else { None };
+                // Over its own place, an icon taken up keeps it rather than
+                // giving it up for a gap beside it.
+                let home = dock.at_home(gap.as_ref());
+                dock.keep_place(home);
+                dock.open_gap(gap.filter(|_| !home));
                 dock.mark_drop_target(files.then(|| dock.app_at(x)).flatten().as_deref());
             }
         });
         let weak = Rc::downgrade(self);
         motion.connect_leave(move |_| {
             if let Some(dock) = weak.upgrade() {
+                dock.keep_place(false);
                 dock.open_gap(None);
                 dock.mark_drop_target(None);
             }
@@ -64,6 +70,51 @@ impl Dock {
             .map(|item| item.key.clone())
             .unwrap_or_default();
         self.drop_place(x, &carried).and_then(|(_, next)| next)
+    }
+
+    /// Whether a gap before `gap` is where the icon taken up was: before the
+    /// icon after it, or none, past the pinned apps, for one not pinned.
+    fn at_home(&self, gap: Option<&gtk::Widget>) -> bool {
+        let carried = self.carried.borrow();
+        let Some(item) = carried
+            .as_ref()
+            .filter(|(_, carried)| !carried.coming)
+            .and_then(|(widget, _)| self.item_of(widget))
+        else {
+            return false;
+        };
+        if !item.pinned.get() {
+            return gap.is_none();
+        }
+        let widget: &gtk::Widget = item.button.upcast_ref();
+        let after = self
+            .row
+            .children()
+            .into_iter()
+            .skip_while(|child| child != widget)
+            .skip(1)
+            .filter(WidgetExt::should_layout)
+            .find(|child| {
+                child.is::<gtk::Separator>()
+                    || self
+                        .item_of(child)
+                        .is_some_and(|item| item.kind == Kind::App)
+            });
+        gap == Some(&after.unwrap_or_else(|| self.plate.clone().upcast()))
+    }
+
+    fn keep_place(&self, kept: bool) {
+        if self.keeps_place.replace(kept) == kept {
+            return;
+        }
+        if let Some((_, carried)) = self
+            .carried
+            .borrow()
+            .as_ref()
+            .filter(|(_, carried)| !carried.coming)
+        {
+            shift(&carried.shown, kept, || ());
+        }
     }
 
     /// Where app `id` dropped at `x` goes: after how many of the pinned
@@ -147,7 +198,7 @@ impl Dock {
         widget.set_opacity(0.0);
         let shown = laid_out_anew(&self.row, widget);
         shown.set(1.0);
-        shift(&shown, false, || ());
+        self.keeps_place.set(true);
         self.carried.replace(Some((
             widget.clone(),
             Arrival {
