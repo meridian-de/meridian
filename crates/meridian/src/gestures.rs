@@ -291,8 +291,7 @@ impl State {
             row.count().saturating_sub(1),
         );
         let moved = target != hold.start;
-        let spring = Spring::LIVELY.calmed(animations.reduced).at_speed(speed);
-        row.let_go(target, velocity, spring, now);
+        row.let_go(target, velocity, Spring::SMOOTH.at_speed(speed), now);
         self.tidy_workspaces();
         if moved {
             self.focus(self.front_on(&name));

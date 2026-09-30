@@ -2,8 +2,7 @@
    is. One among others, in a bar, a list or a menu, only tints: it has no
    room to move in. One with room around it, a tile or a round button,
    sinks a little while pressed. The thumb of a slider grows while held.
-   They move as a spring without bounce does, `Spring::QUICK`'s: that long,
-   on that curve. */
+   They move as `Spring::QUICK` does: that long, on that curve. */
 .sinks {
     transition: background-color 150ms ease, transform 210ms cubic-bezier(0.2, 0.05, 0.15, 1);
 }

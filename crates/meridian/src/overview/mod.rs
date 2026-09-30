@@ -641,7 +641,6 @@ impl State {
     pub(crate) fn overview_row_release(&mut self, cancelled: bool) {
         let now = Instant::now();
         let speed = self.spread_speed();
-        let reduced = self.shell.desktop.animations.reduced;
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
@@ -664,11 +663,11 @@ impl State {
             view.ids.len().saturating_sub(1),
         );
         view.held = None;
-        view.offset = Animated::let_go(
+        view.offset = Animated::landing(
             current,
             velocity,
             target as f64,
-            Spring::LIVELY.calmed(reduced).at_speed(speed),
+            Spring::SMOOTH.at_speed(speed),
             now,
         );
         if let Some(&workspace) = view.ids.get(target)

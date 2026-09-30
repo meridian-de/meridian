@@ -121,14 +121,14 @@ impl Row {
 
     /// Fingers let go of the row going `velocity` workspaces a second: the
     /// workspace at `index` becomes the one shown, the row settling on it
-    /// from that speed.
+    /// from that speed, without going past it.
     pub fn let_go(&mut self, index: usize, velocity: f64, spring: Spring, now: Instant) {
         let (Some(travel), Some(position)) = (self.travel, self.position(now)) else {
             return;
         };
         self.activate(index, None);
         self.travel = Some(Travel {
-            settle: Some(Animated::let_go(
+            settle: Some(Animated::landing(
                 position - self.active_index() as f64,
                 velocity,
                 0.0,
@@ -748,18 +748,27 @@ mod tests {
         let (first, second, _) = three(&mut workspaces);
         let now = Instant::now();
         workspaces.rows[0].hold(0.4, false);
-        workspaces.rows[0].let_go(1, 3.0, Spring::LIVELY, now);
+        workspaces.rows[0].let_go(1, 3.0, Spring::SMOOTH, now);
         let row = &workspaces.rows[0];
         assert!((row.position(now).unwrap() - 0.4).abs() < 1e-9);
         let soon = row.position(after(now, 10)).unwrap();
         assert!((soon - 0.43).abs() < 0.01, "{soon}");
+        assert_eq!(row.offset(first, after(now, 3000), 1000.0), None);
+        assert_eq!(row.offset(second, after(now, 3000), 1000.0), Some(0.0));
+    }
+
+    #[test]
+    fn a_row_let_go_never_goes_past_the_workspace_it_settles_on() {
+        let mut workspaces = Workspaces::default();
+        three(&mut workspaces);
+        let now = Instant::now();
+        workspaces.rows[0].hold(0.8, false);
+        workspaces.rows[0].let_go(1, 12.0, Spring::SMOOTH, now);
+        let row = &workspaces.rows[0];
         let furthest = (0..400)
             .map(|step| row.position(after(now, step * 5)).unwrap_or(1.0))
             .fold(0.0, f64::max);
-        assert!(furthest > 1.0 && furthest < 1.05, "{furthest}");
-        // Past the second, the first is out of sight and the third peeks in.
-        assert_eq!(row.offset(first, after(now, 3000), 1000.0), None);
-        assert_eq!(row.offset(second, after(now, 3000), 1000.0), Some(0.0));
+        assert!(furthest <= 1.0, "{furthest}");
     }
 
     #[test]

@@ -407,7 +407,7 @@ mod tests {
             let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let _window = show(&widget);
             let fade = Fade::new(&widget);
-            let slow = Spring::new(4.0, 0.0);
+            let slow = Spring::new(4.0);
             fade.to(false, slow, || ());
             spin_until("the fade under way", || widget.opacity() < 0.9);
             let before = widget.opacity();
@@ -440,7 +440,7 @@ mod tests {
                 let done = Rc::clone(&done);
                 move || done.set(done.get() + 1)
             };
-            unfold.on(false, Spring::new(60.0, 0.0), counted());
+            unfold.on(false, Spring::new(60.0), counted());
             spin(Duration::from_millis(100));
             assert_eq!(done.get(), 0, "still folding");
             let back = Rc::new(Cell::new(false));
@@ -494,7 +494,7 @@ mod tests {
         let _window = show(&plate);
         unfold.set(false);
         least.set(1.0);
-        unfold.on(true, Spring::new(30.0, 0.0), || ());
+        unfold.on(true, Spring::new(30.0), || ());
         spin_until("the card coming in", || plate.opacity() > 0.0);
         (least.get(), plate.opacity())
     }
@@ -560,7 +560,7 @@ mod tests {
         in_session(|| {
             let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let window = show(&widget);
-            let (at, done) = sent(&widget, Spring::new(60.0, 0.0));
+            let (at, done) = sent(&widget, Spring::new(60.0));
             spin(Duration::from_millis(100));
             assert!(!done.get() && at.get() < 0.5, "at {}", at.get());
             window.set_visible(false);
