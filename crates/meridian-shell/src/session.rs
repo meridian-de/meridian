@@ -174,10 +174,16 @@ async fn lock_session() -> Result<(), glib::Error> {
 
 /// The display the pointer is on, as meridian says.
 pub async fn pointer_output() -> Result<String, String> {
+    pointer_place().await.map(|(output, _)| output)
+}
+
+/// The display the pointer is on, as meridian says, and where on it the
+/// pointer is from its top left, when it says.
+pub async fn pointer_place() -> Result<(String, Option<(i32, i32)>), String> {
     let answer = ask_meridian(&["outputs"]).await?;
     let outputs: serde_json::Value =
         serde_json::from_str(&answer).map_err(|error| error.to_string())?;
-    outputs["outputs"]
+    let output = outputs["outputs"]
         .as_array()
         .and_then(|outputs| {
             outputs
@@ -185,7 +191,13 @@ pub async fn pointer_output() -> Result<String, String> {
                 .find(|output| output["pointer"] == true)
                 .or_else(|| outputs.first())
         })
-        .and_then(|output| output["name"].as_str())
-        .map(str::to_owned)
-        .ok_or_else(|| "no displays".to_owned())
+        .ok_or_else(|| "no displays".to_owned())?;
+    let name = output["name"]
+        .as_str()
+        .ok_or_else(|| "a display without a name".to_owned())?;
+    let at = output["pointer_at"].as_array().and_then(|at| {
+        let coordinate = |index: usize| at.get(index)?.as_i64()?.try_into().ok();
+        Some((coordinate(0)?, coordinate(1)?))
+    });
+    Ok((name.to_owned(), at))
 }

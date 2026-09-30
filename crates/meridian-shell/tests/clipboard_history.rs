@@ -5,6 +5,9 @@ use meridian_testing::{Client, Copier, KeyAction, Session, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const CARD: [u8; 3] = [0x36, 0x36, 0x3A];
+/// Where the pointer is as the history opens, and so the top left of its
+/// card.
+const POINTER: (i32, i32) = (240, 250);
 
 fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
     pixel
@@ -41,17 +44,19 @@ impl History {
         self.copier.wait_read(text);
     }
 
-    /// Whether the card is in the middle of the display, in its padding.
+    /// Whether the card is under the pointer, in its padding.
     fn shown(&self) -> bool {
+        self.shown_at(POINTER)
+    }
+
+    /// Whether the card's top left is at `corner`, by its padding.
+    fn shown_at(&self, corner: (i32, i32)) -> bool {
         let screenshot = self.session.compositor().screenshot();
-        let (width, height) = (
-            i32::try_from(screenshot.width).unwrap(),
-            i32::try_from(screenshot.height).unwrap(),
-        );
-        close_to(screenshot.pixel(width / 2 - 225, height / 2), CARD, 8)
+        close_to(screenshot.pixel(corner.0 + 15, corner.1 + 70), CARD, 8)
     }
 
     fn open(&self) {
+        self.session.compositor().move_pointer(POINTER.0, POINTER.1);
         self.session.compositor().chord(&["Super_L", "v"]);
         wait_until("the history shown", || self.shown());
         self.session.compositor().settle();
@@ -126,4 +131,26 @@ fn the_emoji_picker_opening_closes_it() {
     history.open();
     history.session.compositor().chord(&["Super_L", "period"]);
     wait_until("the history closed", || !history.shown());
+}
+
+#[test]
+fn it_opens_at_the_pointer_and_all_on_the_display() {
+    let history = History::start();
+    history.copy("something");
+    let compositor = history.session.compositor();
+    compositor.move_pointer(900, 600);
+    compositor.chord(&["Super_L", "v"]);
+    let screenshot = || compositor.screenshot();
+    wait_until("the card in the corner the pointer is near", || {
+        let shot = screenshot();
+        let (width, height) = (
+            i32::try_from(shot.width).unwrap(),
+            i32::try_from(shot.height).unwrap(),
+        );
+        // Its right and bottom edges, just inside, short of the display's.
+        close_to(shot.pixel(width - 30, height - 60), CARD, 8)
+            && !close_to(shot.pixel(width - 8, height - 60), CARD, 8)
+            && close_to(shot.pixel(width - 60, height - 30), CARD, 8)
+    });
+    assert!(!history.shown(), "in its old place too");
 }

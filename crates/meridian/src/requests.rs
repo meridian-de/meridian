@@ -449,10 +449,11 @@ impl State {
 
     fn outputs_info(&self) -> Vec<OutputInfo> {
         let primary = self.primary_output();
-        let under_pointer = self
+        let pointer = self
             .seat
             .get_pointer()
-            .and_then(|pointer| self.output_at(pointer.current_location()));
+            .map(|pointer| pointer.current_location());
+        let under_pointer = pointer.and_then(|at| self.output_at(at));
         self.heads
             .iter()
             .map(|head| {
@@ -482,6 +483,14 @@ impl State {
                     hdr: false,
                     tearing: self.tearing(output),
                     pointer: under_pointer.as_ref() == Some(output),
+                    pointer_at: pointer
+                        .filter(|_| under_pointer.as_ref() == Some(output))
+                        .map(|at| {
+                            (
+                                at.x.floor() as i32 - area.loc.x,
+                                at.y.floor() as i32 - area.loc.y,
+                            )
+                        }),
                     warmth: self.shell.warmth.shown.round() as u32,
                 }
             })

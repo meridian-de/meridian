@@ -1126,6 +1126,8 @@ fn a_card_faded_in_has_all_of_its_glass() {
     compositor.settle();
     let middle = (480, 320);
     let backdrop = center.screenshot().pixel(middle.0, middle.1);
+    // Where the card's top left comes.
+    compositor.move_pointer(240, 200);
     compositor.chord(&["Super_L", "v"]);
     wait_until("the clipboard history", || {
         !close_to(center.screenshot().pixel(middle.0, middle.1), backdrop, 8)

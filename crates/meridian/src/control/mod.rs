@@ -396,6 +396,9 @@ pub struct OutputInfo {
     /// Whether the pointer is on it.
     #[serde(default)]
     pub pointer: bool,
+    /// Where the pointer is on it, from its top left, while it is.
+    #[serde(default)]
+    pub pointer_at: Option<(i32, i32)>,
     /// How warm it is shown, in kelvin: 6500 as it is, lower for night
     /// light.
     #[serde(default)]

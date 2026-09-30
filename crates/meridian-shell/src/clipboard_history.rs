@@ -1,8 +1,8 @@
 //! The clipboard history: the text copied since the shell started, newest
 //! first, kept in memory only and without what password managers copy. It
-//! is shown in a card in the middle of the display the pointer is on, where
-//! Enter or a click puts an entry back on the clipboard, Delete forgets it,
-//! and Escape or a click anywhere else closes it.
+//! is shown in a card at the pointer, where Enter or a click puts an entry
+//! back on the clipboard, Delete forgets it, and Escape or a click anywhere
+//! else closes it.
 
 use std::{
     cell::{Cell, RefCell},
@@ -27,6 +27,7 @@ const STYLE: &str = include_str!("clipboard_history.css");
 const KEPT: usize = 25;
 const WIDTH: i32 = 480;
 const LIST_HEIGHT: i32 = 420;
+const EDGE: i32 = 12;
 const SHOWN_CHARS: usize = 300;
 
 pub struct ClipboardHistory {
@@ -274,14 +275,16 @@ impl ClipboardHistory {
         }
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let connector = session::pointer_output().await.ok();
+            let (connector, at) = session::pointer_place()
+                .await
+                .map_or((None, None), |(connector, at)| (Some(connector), at));
             if let Some(history) = weak.upgrade() {
-                history.open(connector.as_deref());
+                history.open(connector.as_deref(), at);
             }
         });
     }
 
-    fn open(self: &Rc<Self>, connector: Option<&str>) {
+    fn open(self: &Rc<Self>, connector: Option<&str>, at: Option<(i32, i32)>) {
         self.unfold.stop();
         self.closing.set(false);
         let weak = Rc::downgrade(self);
@@ -299,12 +302,31 @@ impl ClipboardHistory {
         });
         self.window.set_monitor(monitor.as_ref());
         self.show_entries();
+        self.place_card(monitor.as_ref(), at);
         self.window.present();
         overlays::hold(&self.window);
         if let Some(first) = self.list.row_at_index(0) {
             first.grab_focus();
         }
         self.unfold.to(true, || ());
+    }
+
+    fn place_card(&self, monitor: Option<&gdk::Monitor>, at: Option<(i32, i32)>) {
+        let (Some(monitor), Some((x, y))) = (monitor, at) else {
+            self.card.set_halign(gtk::Align::Center);
+            self.card.set_valign(gtk::Align::Center);
+            self.card.set_margin_start(0);
+            self.card.set_margin_top(0);
+            return;
+        };
+        let area = monitor.geometry();
+        let height = self.card.measure(gtk::Orientation::Vertical, WIDTH).1;
+        self.card.set_halign(gtk::Align::Start);
+        self.card.set_valign(gtk::Align::Start);
+        self.card
+            .set_margin_start(x.min(area.width() - WIDTH - EDGE).max(EDGE));
+        self.card
+            .set_margin_top(y.min(area.height() - height - EDGE).max(EDGE));
     }
 
     fn close(&self) {
