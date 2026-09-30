@@ -9,7 +9,7 @@ use crate::rows::{bind_choices, builder, installed_settings, object, write};
 
 const HIDING_MEANINGS: [&str; 3] = [
     "The dock is always shown",
-    "The dock hides while a window touches it",
+    "The dock hides while the window in use or a tiled window touches it",
     "The dock shows when the pointer reaches the bottom edge",
 ];
 

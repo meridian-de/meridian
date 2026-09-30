@@ -119,6 +119,8 @@ pub struct Window {
     pub frame: Option<Rect>,
     /// How round its corners are in the layout, 0 while they are square.
     pub corners: i32,
+    /// Tiled at an edge of its display.
+    pub tiled: bool,
     /// The icon it set for itself: a name from the icon theme, an image,
     /// both or neither.
     pub icon_name: Option<String>,
@@ -238,7 +240,7 @@ impl Wayland {
         let handle = queue.handle();
         let state = State {
             handle: handle.clone(),
-            boxes: globals.bind(&handle, 1..=2, ()).ok(),
+            boxes: globals.bind(&handle, 1..=3, ()).ok(),
             icons: globals.bind(&handle, 1..=3, ()).ok(),
             toplevels: Vec::new(),
             workspaces: Vec::new(),
@@ -580,6 +582,7 @@ impl State {
                 last_active: 0,
                 frame: None,
                 corners: 0,
+                tiled: false,
                 icon_name: None,
                 icon_image: None,
                 preview: None,
@@ -738,6 +741,7 @@ impl Dispatch<MeridianWindowBoxV1, u32> for State {
                 });
             }
             meridian_window_box_v1::Event::Corners { radius } => toplevel.window.corners = radius,
+            meridian_window_box_v1::Event::Tiled { tiled } => toplevel.window.tiled = tiled != 0,
         }
         let complete = toplevel.complete;
         state.changes.moved |= complete;

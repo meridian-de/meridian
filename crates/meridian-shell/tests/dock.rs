@@ -912,6 +912,39 @@ fn a_dodging_dock_hides_only_while_a_window_covers_it() {
 }
 
 #[test]
+fn a_dodging_dock_hides_under_a_tiled_window_out_of_use_too() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_beta, tiled) = dock.open(BETA);
+    let (_alpha, window) = dock.open(ALPHA);
+    compositor.move_window(tiled.id, 0, 0);
+    compositor.move_window(window.id, dock.width - window.width, 0);
+    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    wait_until("the dock to give its room back", || {
+        dock.usable_bottom() == dock.height
+    });
+    let shown = || {
+        let icon = dock.icon_of(window.id);
+        icon.y + icon.height <= dock.height
+    };
+    let hidden = || dock.icon_of(window.id).y >= dock.height;
+    dock.move_pointer(dock.width / 2, dock.height / 2);
+    pause(1000);
+    assert!(shown(), "the dock hid with nothing over it");
+
+    compositor.focus(tiled.id);
+    compositor.chord(&["Super_L", "Left"]);
+    wait_until("Beta tiled down the left half", || {
+        dock.info(tiled.id).height > dock.height / 2
+    });
+    compositor.focus(window.id);
+    wait_until("the dock to hide under the tile", hidden);
+
+    compositor.minimize(tiled.id, true);
+    wait_until("the dock to come back once the tile went", shown);
+}
+
+#[test]
 fn a_dock_out_over_a_window_stays_while_an_icon_is_dragged() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();

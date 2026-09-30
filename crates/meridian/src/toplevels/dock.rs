@@ -43,7 +43,7 @@ use crate::{
     window::{CORNER_RADIUS, Window, WindowId},
 };
 
-const BOXES_VERSION: u32 = 2;
+const BOXES_VERSION: u32 = 3;
 const ICONS_VERSION: u32 = 3;
 const LIVE_BUFFERS: usize = 3;
 
@@ -60,6 +60,7 @@ struct WindowBox {
     window: WindowId,
     told: Option<Rectangle<i32, Logical>>,
     told_corners: Option<i32>,
+    told_tiled: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -105,6 +106,11 @@ impl State {
             if window_box.resource.version() >= 2 && window_box.told_corners != Some(corners) {
                 window_box.told_corners = Some(corners);
                 window_box.resource.corners(corners);
+            }
+            let tiled = window.tile.is_some();
+            if window_box.resource.version() >= 3 && window_box.told_tiled != Some(tiled) {
+                window_box.told_tiled = Some(tiled);
+                window_box.resource.tiled(u32::from(tiled));
             }
             if window_box.told != Some(frame) {
                 window_box.told = Some(frame);
@@ -366,6 +372,7 @@ impl Dispatch2<MeridianWindowBoxesV1, State> for Boxes {
                     window,
                     told: None,
                     told_corners: None,
+                    told_tiled: None,
                 });
             }
         }

@@ -14,7 +14,7 @@
       </choices>
       <default>'always'</default>
       <summary>When the dock is shown</summary>
-      <description>"always" keeps it shown and windows clear of it; "autohide" hides it until the pointer reaches the bottom edge; "dodge" does so only while the window in use covers it.</description>
+      <description>"always" keeps it shown and windows clear of it; "autohide" hides it until the pointer reaches the bottom edge; "dodge" does so only while the window in use or a tiled window covers it.</description>
     </key>
     <key name="icon-size" type="i">
       <range min="16" max="128"/>

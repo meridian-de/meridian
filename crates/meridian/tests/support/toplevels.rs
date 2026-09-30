@@ -234,6 +234,11 @@ pub enum Told {
         app_id: String,
         radius: i32,
     },
+    /// Whether a window is tiled.
+    Tiled {
+        app_id: String,
+        tiled: bool,
+    },
     Icon {
         app_id: String,
         name: Option<String>,
@@ -341,7 +346,7 @@ impl Dock {
                 .bind(handle, 1..=3, ())
                 .expect("zwlr_foreign_toplevel_manager_v1");
             seat = Some(globals.bind(handle, 1..=9, ()).expect("wl_seat"));
-            boxes = globals.bind(handle, 1..=2, ()).ok();
+            boxes = globals.bind(handle, 1..=3, ()).ok();
             icons = globals.bind(handle, 1..=3, ()).ok();
             if bar {
                 let compositor: WlCompositor =
@@ -618,6 +623,10 @@ impl Dispatch<MeridianWindowBoxV1, ObjectId> for Docked {
                 frame: (x, y, width, height),
             },
             meridian_window_box_v1::Event::Corners { radius } => Told::Corners { app_id, radius },
+            meridian_window_box_v1::Event::Tiled { tiled } => Told::Tiled {
+                app_id,
+                tiled: tiled != 0,
+            },
         };
         let _ = docked.heard.send(told);
     }

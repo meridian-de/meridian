@@ -1499,10 +1499,11 @@ impl Dock {
             width: plate.width() as i32,
             height: plate.height() as i32,
         };
-        // Only the window in use: one beside it, under the dock, is not
-        // what the user is looking at.
+        // The window in use, and the tiled ones, which share the room
+        // between them: a window floating beside the one in use, under the
+        // dock, is not what the user is looking at.
         self.shell.wayland.windows().iter().any(|window| {
-            window.activated
+            (window.activated || window.tiled)
                 && !window.minimized
                 && window.frame.is_some_and(|frame| frame.intersects(&resting))
         })

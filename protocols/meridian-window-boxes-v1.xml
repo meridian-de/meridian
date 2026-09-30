@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_window_boxes_v1" version="2">
+  <interface name="meridian_window_boxes_v1" version="3">
     <description summary="where windows are">
       For a dock that gets out of the way of windows, or a screenshot tool
       outlining them: the box of each window listed by
@@ -41,7 +41,7 @@
     </request>
   </interface>
 
-  <interface name="meridian_window_box_v1" version="2">
+  <interface name="meridian_window_box_v1" version="3">
     <description summary="where one window is">
       Sends box at once and whenever the window moves or changes size,
       minimized or not. The box of a window on a workspace that is not shown
@@ -65,6 +65,14 @@
         the window fills its output or is tiled.
       </description>
       <arg name="radius" type="int"/>
+    </event>
+    <event name="tiled" since="3">
+      <description summary="whether the window is tiled">
+        Sent before the first box, and whenever it changes: 1 while the
+        window is tiled at an edge of its display, sharing the room with the
+        others; 0 otherwise.
+      </description>
+      <arg name="tiled" type="uint"/>
     </event>
   </interface>
 </protocol>
