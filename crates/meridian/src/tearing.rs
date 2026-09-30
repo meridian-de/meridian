@@ -1,6 +1,6 @@
 //! tearing-control: lets a surface present immediately after drawing
-//! without waiting for the next refresh, for low-latency games. Only a
-//! fullscreen window in front is shown so.
+//! without waiting for the next refresh, for low-latency games. Only a window
+//! in front over all of its output, fullscreen or covering it, is shown so.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -56,7 +56,8 @@ pub fn wants_tearing(surface: &WlSurface) -> bool {
 
 impl State {
     /// Whether an output shows what it shows as soon as it is drawn: its
-    /// front window fills it, fullscreen, and asked to be.
+    /// front window is over all of it, fullscreen or covering it, and asked
+    /// to be.
     pub fn tearing(&self, output: &Output) -> bool {
         let area = output_area(output);
         self.shell
@@ -64,7 +65,10 @@ impl State {
             .iter()
             .rev()
             .find(|window| self.shell.shows(window) && window.frame().overlaps(area))
-            .is_some_and(|window| window.fullscreen() && wants_tearing(window.wl_surface()))
+            .is_some_and(|window| {
+                (window.fullscreen() || window.covering.is_some())
+                    && wants_tearing(window.wl_surface())
+            })
     }
 }
 

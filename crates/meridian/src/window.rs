@@ -96,6 +96,9 @@ pub struct Window {
     pub tile: Option<Tile>,
     /// Tiled with room around it, so it keeps its corners and shadow.
     pub gapped: bool,
+    /// The output it lies bare over all of, as a game in a borderless window
+    /// does: square, and in front of the panels as a fullscreen window is.
+    pub covering: Option<Output>,
     pub titlebar: Titlebar,
     pub ids: ElementIds,
     pub motion: Option<Motion>,
@@ -176,6 +179,7 @@ impl Window {
             filling: None,
             tile: None,
             gapped: false,
+            covering: None,
             titlebar: Titlebar::default(),
             ids: ElementIds::default(),
             motion: None,
@@ -305,6 +309,19 @@ impl Window {
         self.maximized() || self.fullscreen()
     }
 
+    /// Drawing nothing around its window, neither Meridian's frame nor a
+    /// shadow of its own, as games do.
+    pub fn bare(&self) -> bool {
+        !self.decorated && self.surface.geometry().loc == Point::default()
+    }
+
+    /// Over all of `output`, in front of its panels: fullscreen on it, or
+    /// covering it.
+    pub fn covers(&self, output: &Output) -> bool {
+        (self.fullscreen() && self.filling.as_ref() == Some(output))
+            || self.covering.as_ref() == Some(output)
+    }
+
     /// Filling an output or tiled on it: square against its edges, and
     /// dragged away, back to its own size.
     pub fn fitted(&self) -> bool {
@@ -320,10 +337,10 @@ impl Window {
                 && glass_of(self.wl_surface()).is_none())
     }
 
-    /// Square, without a shadow: filling an output, or tiled against
-    /// others and the output's edges.
+    /// Square, without a shadow: filling or covering an output, or tiled
+    /// against others and the output's edges.
     pub fn square(&self) -> bool {
-        self.fills() || (self.tile.is_some() && !self.gapped)
+        self.fills() || self.covering.is_some() || (self.tile.is_some() && !self.gapped)
     }
 
     fn has_state(&self, state: XdgState) -> bool {

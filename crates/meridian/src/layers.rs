@@ -116,10 +116,10 @@ impl Shell {
         }
     }
 
-    /// Whether a fullscreen window is in front on an output. The topmost
-    /// window filling the output decides, as smaller ones in front of a
-    /// fullscreen one, its dialogs or a picture in picture, leave the rest
-    /// of it covering the output.
+    /// Whether a fullscreen window, or one covering the output, is in front
+    /// on an output. The topmost window filling the output decides, as
+    /// smaller ones in front of a fullscreen one, its dialogs or a picture
+    /// in picture, leave the rest of it covering the output.
     pub fn fullscreen_in_front(&self, output: &Output) -> bool {
         let area = output_area(output);
         self.windows
@@ -128,9 +128,28 @@ impl Shell {
             .find(|window| {
                 self.shows(window)
                     && window.frame().overlaps(area)
-                    && (window.fullscreen() || window.looks_maximized())
+                    && (window.fullscreen()
+                        || window.covering.is_some()
+                        || window.looks_maximized())
             })
-            .is_some_and(Window::fullscreen)
+            .is_some_and(|window| window.fullscreen() || window.covering.is_some())
+    }
+
+    /// Finds the windows lying bare over all of an output, not filling it
+    /// or tiled on it by Meridian.
+    pub fn find_covering(&mut self) {
+        let outputs = &self.outputs;
+        for window in &mut self.windows {
+            let frame = window.frame();
+            window.covering = if !window.bare() || window.fitted() {
+                None
+            } else {
+                outputs
+                    .iter()
+                    .find(|output| output_area(output) == frame)
+                    .cloned()
+            };
+        }
     }
 
     /// Whether the desktop's menus show on an output: not with a fullscreen

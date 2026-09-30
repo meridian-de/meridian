@@ -10,7 +10,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use support::{
-    BACKGROUND, Heard, Session, Solid, assert_color, close_to,
+    BACKGROUND, Decorations, Heard, Session, Solid, assert_color, close_to,
     solid::{Layered, Running, relayer},
     wait_until,
 };
@@ -138,6 +138,24 @@ fn a_fullscreen_window_in_front_covers_the_panels() {
     assert!(!panel_shown());
     session.fullscreen(game.id, Switch::Off);
     assert!(panel_shown(), "hidden once the window left fullscreen");
+}
+
+#[test]
+fn a_frameless_window_the_size_of_the_output_covers_it_as_a_fullscreen_one() {
+    let session = Session::start();
+    let _panel = panel(&session, 32);
+    let (width, height) = session.size;
+    let (_game_client, game) = session.open_window(
+        Solid::new("game", GREEN)
+            .decorations(Decorations::Client)
+            .size(width, height),
+    );
+    session.settle();
+    assert_eq!(frame(&session, game.id), (0, 0, width, height));
+    let shot = session.screenshot();
+    for (x, y) in [(width / 2, 16), (0, 0), (width - 1, height - 1)] {
+        assert_eq!(shot.pixel(x, y)[..3], [0x00, 0xFF, 0x00], "at ({x}, {y})");
+    }
 }
 
 #[test]

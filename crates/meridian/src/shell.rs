@@ -44,6 +44,15 @@ pub(crate) fn centered_on(
     ))
 }
 
+fn room_for(window: &Window, output: &Output) -> Rectangle<i32, Logical> {
+    let whole = output_area(output);
+    if window.bare() && window.frame().size == whole.size {
+        whole
+    } else {
+        usable_area(output)
+    }
+}
+
 /// Where an output sits in the layout, and how much of it: its mode, turned
 /// and scaled.
 pub fn output_area(output: &Output) -> Rectangle<i32, Logical> {
@@ -242,7 +251,7 @@ impl State {
         let size = window.frame().size;
         let Some(area) = self
             .output_at(centred.middle.to_f64())
-            .map(|output| usable_area(&output))
+            .map(|output| room_for(window, &output))
         else {
             return;
         };
@@ -264,7 +273,10 @@ impl State {
 
     fn map(&mut self, id: WindowId) {
         let pointer = self.shell.pointer;
-        let area = self.output_at(pointer).map(|output| usable_area(&output));
+        let area = self
+            .output_at(pointer)
+            .zip(self.shell.window(id))
+            .map(|(output, window)| room_for(window, &output));
         let parent = self.shell.window(id).and_then(|window| {
             let parent = self
                 .shell
@@ -308,6 +320,7 @@ impl State {
             self.apply_window_rule(id);
             self.follow_display(id);
             self.keep_picture_in_picture(id);
+            self.shell.find_covering();
         }
         // A window made for a drag opens under the pointer.
         if opening {

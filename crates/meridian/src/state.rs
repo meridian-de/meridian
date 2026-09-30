@@ -899,6 +899,7 @@ impl State {
 
     pub(crate) fn frame(&mut self) {
         self.carry_window();
+        self.shell.find_covering();
         let now = Instant::now();
         self.last_frame = now;
         let scale = self

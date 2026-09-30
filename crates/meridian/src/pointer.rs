@@ -198,11 +198,11 @@ impl State {
             return;
         }
         hot.armed = false;
-        let filled = self.shell.windows.iter().any(|window| {
-            window.fullscreen()
-                && window.filling.as_ref() == Some(&output)
-                && self.shell.shows(window)
-        });
+        let filled = self
+            .shell
+            .windows
+            .iter()
+            .any(|window| window.covers(&output) && self.shell.shows(window));
         if !self.locked() && !filled {
             self.toggle_overview();
         }

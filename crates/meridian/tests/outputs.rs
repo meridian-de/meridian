@@ -14,7 +14,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use support::{
-    BACKGROUND, Heard, Session, Solid, close_to,
+    BACKGROUND, Decorations, Heard, Session, Solid, close_to,
     displays::{self, Ask, Outcome},
     solid::{Layered, Running},
     wait_until,
@@ -634,6 +634,20 @@ fn a_fullscreen_window_that_asks_is_shown_as_soon_as_it_is_drawn() {
     session.fullscreen(game.id, Switch::Off);
     session.settle();
     assert!(!tearing(&session));
+}
+
+#[test]
+fn a_frameless_window_over_all_the_output_that_asks_is_shown_as_soon_as_it_is_drawn() {
+    let session = Session::start();
+    let (width, height) = session.size;
+    let _game = session.open_window(
+        Solid::new("game", 0x00FF00)
+            .tearing()
+            .decorations(Decorations::Client)
+            .size(width, height),
+    );
+    session.settle();
+    assert!(tearing(&session));
 }
 
 #[test]

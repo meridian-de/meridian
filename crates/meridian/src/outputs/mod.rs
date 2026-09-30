@@ -264,9 +264,7 @@ impl State {
                 && self.enabled(&output)
                 && (always
                     || self.shell.windows.iter().any(|window| {
-                        window.fullscreen()
-                            && window.filling.as_ref() == Some(&output)
-                            && content_of(window.wl_surface()) != Type::Photo
+                        window.covers(&output) && content_of(window.wl_surface()) != Type::Photo
                     }));
             if on != self.heads[index].refresh_following
                 && self.backend.use_variable_refresh_rate(&output, on)
