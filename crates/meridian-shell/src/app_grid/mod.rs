@@ -701,10 +701,10 @@ impl AppGrid {
 
     fn close_folder(&self) {
         self.folder_shown.set(false);
-        self.behind.to(0.0, Spring::QUICK, || ());
+        self.behind.to(0.0, Spring::SWIFT, || ());
         let layer = self.folder_layer.clone();
         self.folder_slide
-            .show(false, FOLDER_CLOSED, Spring::QUICK, move || {
+            .show(false, FOLDER_CLOSED, Spring::SWIFT, move || {
                 layer.set_visible(false);
             });
     }

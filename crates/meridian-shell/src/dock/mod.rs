@@ -1105,7 +1105,7 @@ impl Dock {
             gone();
         };
         if coming {
-            shown.to(1.0, Spring::SMOOTH, arrived);
+            shown.to(1.0, Spring::SWIFT, arrived);
         } else if kept || shown.value() > 1.0 {
             let closing = shown.clone();
             shown.to(EMPTIED, Spring::QUICK, move || {

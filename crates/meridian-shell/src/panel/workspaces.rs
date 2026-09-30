@@ -169,7 +169,7 @@ impl DotRow {
                     dot.leaving = true;
                     let (there, row, id) = (dot.there.clone(), self.downgrade(), dot.id);
                     moves.push(Box::new(move || {
-                        there.to(0.0, motion::travelling(Spring::QUICK), move || {
+                        there.to(0.0, motion::travelling(Spring::SWIFT), move || {
                             if let Some(row) = row.upgrade() {
                                 row.imp().dots.borrow_mut().retain(|dot| dot.id != id);
                                 row.queue_resize();

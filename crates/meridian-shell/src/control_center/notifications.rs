@@ -848,7 +848,7 @@ impl Notifications {
         slide.show(
             false,
             Pose::moved(ROW_SHIFT, 0.0),
-            Spring::QUICK,
+            Spring::SWIFT,
             move || {
                 let Some(notifications) = weak.upgrade() else {
                     return;
@@ -1007,7 +1007,7 @@ impl Notifications {
             slide.show(
                 false,
                 Pose::moved(BANNER_SHIFT, 0.0),
-                Spring::QUICK,
+                Spring::SWIFT,
                 move || {
                     let Some(notifications) = weak.upgrade() else {
                         return;
