@@ -528,7 +528,8 @@ async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -
     question.answer().await.granted
 }
 
-fn app_name(app_id: &str) -> String {
+/// The name an app goes by, from its desktop entry.
+pub fn app_name(app_id: &str) -> String {
     if app_id.is_empty() {
         return "An application".to_owned();
     }
@@ -575,7 +576,8 @@ fn accelerator_of(trigger: &str) -> Option<String> {
     Some(gtk::accelerator_name(key, modifiers).to_string())
 }
 
-fn label(accelerator: &str) -> String {
+/// How an accelerator is shown to the user.
+pub fn label(accelerator: &str) -> String {
     gtk::accelerator_parse(accelerator)
         .map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers).to_string())
         .unwrap_or_default()

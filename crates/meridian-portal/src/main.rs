@@ -7,6 +7,7 @@ mod clipboard;
 mod compose;
 mod global_shortcuts;
 mod gpu;
+mod input_capture;
 mod options;
 mod params;
 mod pipewire;

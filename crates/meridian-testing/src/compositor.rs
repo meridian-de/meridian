@@ -230,6 +230,11 @@ impl Compositor {
         }));
     }
 
+    /// Moves the pointer by a relative delta like a physical mouse.
+    pub fn move_pointer_by(&self, dx: f64, dy: f64) {
+        self.request(Request::Pointer(PointerAction::MoveBy { dx, dy }));
+    }
+
     pub fn click(&self, x: i32, y: i32) {
         self.click_with(BTN_LEFT, x, y);
     }

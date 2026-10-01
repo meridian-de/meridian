@@ -10,6 +10,7 @@ use crate::{
     access::Access,
     clipboard::Clipboard,
     global_shortcuts::GlobalShortcuts,
+    input_capture::InputCapture,
     remotedesktop::RemoteDesktop,
     screencast::{Recorder, ScreenCast},
     screenshot::Screenshot,
@@ -82,6 +83,7 @@ pub struct Portal {
     _remote_desktop: RemoteDesktop,
     _clipboard: Clipboard,
     _global_shortcuts: GlobalShortcuts,
+    _input_capture: InputCapture,
 }
 
 impl Portal {
@@ -101,6 +103,7 @@ impl Portal {
             _remote_desktop: RemoteDesktop::export(connection, &recorder)?,
             _clipboard: Clipboard::export(connection, &sessions)?,
             _global_shortcuts: GlobalShortcuts::export(connection, wayland)?,
+            _input_capture: InputCapture::export(connection, wayland)?,
         })
     }
 }
