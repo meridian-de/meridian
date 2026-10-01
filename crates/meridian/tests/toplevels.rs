@@ -737,3 +737,50 @@ fn a_window_only_shrinks_into_its_icon_otherwise() {
     session.settle();
     assert!(!iconic.seen_bent(&session, true, [0x30, 0x60, 0xC0]));
 }
+
+#[test]
+fn a_window_coming_back_out_of_its_icon_casts_its_shadow_no_further_than_at_rest() {
+    let session = slowed(MinimizeEffect::MagicLamp);
+    let iconic = Iconic::new(&session, 0x3060C0);
+    session.settle();
+    let window = &iconic.window;
+    // How far above a top what shows differs from the ground beside the
+    // window.
+    let reach = |shot: &meridian::control::Image, top: i32| {
+        let ground = shot.pixel(window.x - 120, window.y + 50);
+        (1..80)
+            .filter(|&up| {
+                (window.x - 80..window.x + window.width + 80).any(|x| {
+                    let pixel = shot.pixel(x, top - up);
+                    pixel.iter().zip(ground).any(|(a, b)| a.abs_diff(b) > 2)
+                })
+            })
+            .max()
+            .unwrap_or(0)
+    };
+    let at_rest = reach(&session.screenshot(), window.y);
+    session.minimize(window.id, Switch::On);
+    session.settle();
+    session.request(Request::Focus(window.id));
+    let white = |pixel: [u8; 3]| pixel.iter().all(|&channel| channel > 240);
+    let middle = window.x + window.width / 2;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut seen = 0;
+    while Instant::now() < deadline && seen < 5 {
+        let shot = session.screenshot();
+        // Its top while it still pours out of the icon, below where it
+        // rests.
+        let Some(top) = (window.y + 10..window.y + window.height)
+            .find(|&y| white(shot.pixel(middle, y)) && white(shot.pixel(middle, y + 4)))
+        else {
+            continue;
+        };
+        seen += 1;
+        let bent = reach(&shot, top);
+        assert!(
+            bent <= at_rest + 2,
+            "the shadow reaches {bent} above the top bent, {at_rest} at rest"
+        );
+    }
+    assert!(seen > 0, "never seen coming back");
+}

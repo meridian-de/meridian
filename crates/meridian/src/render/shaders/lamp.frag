@@ -10,7 +10,7 @@ uniform vec2 icon_origin;
 uniform vec2 icon_size;
 // What the picture of the window at rest covers, from the frame's top
 // left, in the output's pixels: the frame, its shadow and what the client
-// draws around it, which bend along with it.
+// draws around it.
 uniform vec2 picture_origin;
 uniform vec2 picture_size;
 // How far it is on its way into the icon, from 0 to 1.
@@ -25,12 +25,14 @@ float row_at(float down, float pour) {
     return mix(frame_origin.y + down * frame_size.y, icon_origin.y + down * icon_size.y, moved);
 }
 
-// How many of the output's rows a row of the window takes there.
-float stretch_at(float down, float pour) {
-    float step = 0.001;
-    float above = row_at(max(down - step, 0.0), pour);
-    float below = row_at(min(down + step, 1.0), pour);
-    return max((below - above) / ((min(down + step, 1.0) - max(down - step, 0.0)) * frame_size.y), 1e-3);
+// Where the window's left and right are at a row of the output: as wide as
+// the funnel is there.
+vec2 sides_at(float row, float funnel) {
+    float reach = max(1.0, icon_origin.y + icon_size.y * 0.5 - frame_origin.y);
+    float narrowed = smoothstep(0.0, 1.0, (row - frame_origin.y) / reach) * funnel;
+    return vec2(
+        mix(frame_origin.x, icon_origin.x, narrowed),
+        mix(frame_origin.x + frame_size.x, icon_origin.x + icon_size.x, narrowed));
 }
 
 void main() {
@@ -51,30 +53,33 @@ void main() {
         }
     }
     float down = (above + below) * 0.5;
-    float stretch = stretch_at(down, pour);
-    // Past its top and bottom, how far out, for the shadow there and for
-    // the edges to be smooth.
-    float y = down * frame_size.y;
     float top = row_at(0.0, pour);
     float bottom = row_at(1.0, pour);
+
+    // Beside the window, and past its top and bottom beside the row
+    // nearest, the shadow and what the client draws around the frame shrink
+    // with that row rather than stretching along the height, and keep their
+    // depth across a leaning side rather than along the row.
+    float row = clamp(at.y, top, bottom);
+    vec2 sides = sides_at(row, funnel);
+    vec2 lean = sides_at(row + 1.0, funnel) - sides;
+    float squeeze = max((sides.y - sides.x) / frame_size.x, 1e-3);
+    float x = (at.x - sides.x) / squeeze;
+    if (at.x < sides.x) {
+        x *= inversesqrt(1.0 + lean.x * lean.x);
+    } else if (at.x > sides.y) {
+        x = frame_size.x + (at.x - sides.y) * inversesqrt(1.0 + lean.y * lean.y) / squeeze;
+    }
+    float y = down * frame_size.y;
     if (at.y < top) {
-        y = (at.y - top) / stretch;
+        y = (at.y - top) / squeeze;
     } else if (at.y > bottom) {
-        y = frame_size.y + (at.y - bottom) / stretch;
+        y = frame_size.y + (at.y - bottom) / squeeze;
     }
 
-    // As wide as the funnel is at the row.
-    float reach = max(1.0, icon_origin.y + icon_size.y * 0.5 - frame_origin.y);
-    float narrowed = smoothstep(0.0, 1.0, (at.y - frame_origin.y) / reach) * funnel;
-    float left = mix(frame_origin.x, icon_origin.x, narrowed);
-    float right = mix(frame_origin.x + frame_size.x, icon_origin.x + icon_size.x, narrowed);
-    float squeeze = max((right - left) / frame_size.x, 1e-3);
-    vec2 p = vec2((at.x - left) / squeeze, y);
-
     // Coverage taken where the picture is drawn, as squeezed as it is there.
-    vec2 scale = vec2(squeeze, stretch);
-    vec2 in_picture = p - picture_origin;
-    float covered = coverage(in_picture * scale, picture_size * scale, vec4(0.0));
+    vec2 in_picture = vec2(x, y) - picture_origin;
+    float covered = coverage(in_picture * squeeze, picture_size * squeeze, vec4(0.0));
     vec2 coords = clamp(in_picture / picture_size, 0.0, 1.0);
     vec4 color = texture2D(tex, coords) * alpha * covered;
 
