@@ -139,23 +139,29 @@ fn another_card_s_shortcut_leaves_it_open_and_its_own_closes_it() {
 }
 
 #[test]
-fn it_opens_at_the_pointer_and_all_on_the_display() {
+fn it_opens_with_a_corner_at_the_pointer_away_from_the_edges() {
     let history = History::start();
     history.copy("something");
     let compositor = history.session.compositor();
-    compositor.move_pointer(900, 600);
+    let (x, y) = (900, 600);
+    compositor.move_pointer(x, y);
     compositor.chord(&["Super_L", "v"]);
     let screenshot = || compositor.screenshot();
-    wait_until("the card in the corner the pointer is near", || {
+    wait_until("the card's bottom right at the pointer", || {
         let shot = screenshot();
-        let (width, height) = (
-            i32::try_from(shot.width).unwrap(),
-            i32::try_from(shot.height).unwrap(),
-        );
-        // Its right and bottom edges, just inside, short of the display's.
-        close_to(shot.pixel(width - 30, height - 60), CARD, 8)
-            && !close_to(shot.pixel(width - 8, height - 60), CARD, 8)
-            && close_to(shot.pixel(width - 60, height - 30), CARD, 8)
+        close_to(shot.pixel(x - 30, y - 30), CARD, 8)
+            && !close_to(shot.pixel(x + 4, y - 60), CARD, 8)
+            && !close_to(shot.pixel(x - 60, y + 4), CARD, 8)
     });
-    assert!(!history.shown(), "in its old place too");
+    compositor.chord(&["Super_L", "v"]);
+    wait_until("the history closed", || !history.shown());
+    let (x, y) = (200, 150);
+    compositor.move_pointer(x, y);
+    compositor.chord(&["Super_L", "v"]);
+    wait_until("the card's top left at the pointer", || {
+        let shot = screenshot();
+        close_to(shot.pixel(x + 30, y + 30), CARD, 8)
+            && !close_to(shot.pixel(x - 4, y + 60), CARD, 8)
+            && !close_to(shot.pixel(x + 60, y - 4), CARD, 8)
+    });
 }

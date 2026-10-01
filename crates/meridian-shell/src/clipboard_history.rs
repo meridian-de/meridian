@@ -316,17 +316,40 @@ impl ClipboardHistory {
             self.card.set_halign(gtk::Align::Center);
             self.card.set_valign(gtk::Align::Center);
             self.card.set_margin_start(0);
+            self.card.set_margin_end(0);
             self.card.set_margin_top(0);
+            self.card.set_margin_bottom(0);
             return;
         };
         let area = monitor.geometry();
         let height = self.card.measure(gtk::Orientation::Vertical, WIDTH).1;
-        self.card.set_halign(gtk::Align::Start);
-        self.card.set_valign(gtk::Align::Start);
-        self.card
-            .set_margin_start(x.min(area.width() - WIDTH - EDGE).max(EDGE));
-        self.card
-            .set_margin_top(y.min(area.height() - height - EDGE).max(EDGE));
+        let leftward = x + WIDTH > area.width() - EDGE && x - WIDTH >= EDGE;
+        let upward = y + height > area.height() - EDGE && y - height >= EDGE;
+        // Where neither corner fits, as on a display too small for it, as
+        // near as it is all on the display.
+        let (start, end) = if leftward {
+            (0, area.width() - x)
+        } else {
+            (x.min(area.width() - WIDTH - EDGE).max(EDGE), 0)
+        };
+        let (top, bottom) = if upward {
+            (0, area.height() - y)
+        } else {
+            (y.min(area.height() - height - EDGE).max(EDGE), 0)
+        };
+        let align = |end| {
+            if end {
+                gtk::Align::End
+            } else {
+                gtk::Align::Start
+            }
+        };
+        self.card.set_halign(align(leftward));
+        self.card.set_valign(align(upward));
+        self.card.set_margin_start(start);
+        self.card.set_margin_end(end);
+        self.card.set_margin_top(top);
+        self.card.set_margin_bottom(bottom);
     }
 
     fn close(&self) {
