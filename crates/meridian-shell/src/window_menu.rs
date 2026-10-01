@@ -131,7 +131,16 @@ impl WindowMenu {
         menu::dress(&self.shell, popover.upcast_ref(), opens);
         self.shown.replace(Some(layer.clone()));
         layer.present();
-        popover.popup();
+        let weak = Rc::downgrade(self);
+        let shown = layer.clone();
+        menu::when_laid_out(&layer, move || {
+            let open = weak
+                .upgrade()
+                .is_some_and(|menu| menu.shown.borrow().as_ref() == Some(&shown));
+            if open {
+                popover.popup();
+            }
+        });
     }
 
     fn close(&self) {

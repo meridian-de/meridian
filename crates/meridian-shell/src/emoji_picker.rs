@@ -5,10 +5,7 @@
 //! made once and kept: made again, the chooser would lay out and style its
 //! thousands of emoji anew each time it opens.
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
 use gtk::gdk;
@@ -112,30 +109,19 @@ impl EmojiPicker {
         self.layer.set_monitor(Some(&monitor));
         self.shown.set(true);
         self.layer.present();
-        // Popped up in a layer not sized yet, it would stay in its corner.
-        if let Some(surface) = self.layer.surface() {
-            let (weak, handler) = (Rc::downgrade(self), Rc::new(RefCell::new(None)));
-            let once = Rc::clone(&handler);
-            let id = surface.connect_layout(move |surface, width, _| {
-                if width <= 0 {
-                    return;
+        let weak = Rc::downgrade(self);
+        menu::when_laid_out(&self.layer, move || {
+            if let Some(picker) = weak.upgrade()
+                && picker.shown.get()
+            {
+                picker.chooser.popup();
+                if !picker.picks_on_enter.get() {
+                    picker
+                        .picks_on_enter
+                        .set(pick_first_on_enter(&picker.chooser));
                 }
-                if let Some(id) = once.take() {
-                    surface.disconnect(id);
-                }
-                if let Some(picker) = weak.upgrade()
-                    && picker.shown.get()
-                {
-                    picker.chooser.popup();
-                    if !picker.picks_on_enter.get() {
-                        picker
-                            .picks_on_enter
-                            .set(pick_first_on_enter(&picker.chooser));
-                    }
-                }
-            });
-            handler.replace(Some(id));
-        }
+            }
+        });
     }
 
     fn close(&self) {

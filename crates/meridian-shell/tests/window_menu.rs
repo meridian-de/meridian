@@ -70,6 +70,29 @@ fn beside_rows(x: i32, y: i32) -> (i32, i32) {
 }
 
 #[test]
+fn it_opens_at_the_pointer_not_its_corner_first() {
+    let menu = Menu::start();
+    let compositor = menu.session.compositor();
+    let window = compositor.window(menu.id);
+    let (x, y) = (window.x + window.width / 2, window.y + window.height / 4);
+    compositor.move_pointer(x, y);
+    compositor.key("Super_L", KeyAction::Press);
+    compositor.middle_click(x, y);
+    compositor.key("Super_L", KeyAction::Release);
+    let mut first = None;
+    wait_until("the menu shown", || {
+        let shot = compositor.screenshot();
+        // Each inside the card where it is, and outside where it is not.
+        let corner = close_to(shot.pixel(60, 100), CARD, 8);
+        let (beside_x, beside_y) = beside_rows(x, y);
+        let at_pointer = close_to(shot.pixel(beside_x, beside_y), CARD, 8);
+        first = (corner || at_pointer).then_some(at_pointer);
+        first.is_some()
+    });
+    assert_eq!(first, Some(true), "first shown in the top left corner");
+}
+
+#[test]
 fn chosen_always_on_top_keeps_the_window_above() {
     let menu = Menu::start();
     let compositor = menu.session.compositor();
