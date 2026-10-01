@@ -101,6 +101,7 @@ use crate::{
     priority::Priority,
     realtime,
     render::snapshot::Snapshot,
+    scratchpad::Scratchpad,
     screen_time::{self, ScreenTime},
     security::unsandboxed,
     session::{self, DesktopSession, ShellActions},
@@ -266,6 +267,7 @@ pub struct Shell {
     pub wallpaper_fade: Option<wallpaper::Fade>,
     pub desktop: Desktop,
     pub workspaces: Workspaces,
+    pub scratchpad: Scratchpad,
     /// The windows spread out to pick one from, and while they go back.
     pub overview: Option<Overview>,
     /// How far the dock's plate at rest reaches up from the bottom of its
@@ -346,6 +348,7 @@ impl Shell {
         Self {
             desktop,
             workspaces,
+            scratchpad: Scratchpad::default(),
             cursor,
             ..Self::default()
         }

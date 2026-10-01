@@ -226,6 +226,8 @@ impl State {
             Action::SwitchWindowsBackward => self.switch_windows(true, false, held),
             Action::SwitchGroup => self.switch_windows(false, true, held),
             Action::SwitchGroupBackward => self.switch_windows(true, true, held),
+            Action::Scratchpad => self.toggle_scratchpad(),
+            Action::MoveToScratchpad => self.move_to_scratchpad(),
             Action::Minimize => {
                 if let Some(id) = focused {
                     self.set_minimized(id, true);

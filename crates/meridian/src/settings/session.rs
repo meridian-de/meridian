@@ -408,13 +408,13 @@ impl Store {
                 })
                 .collect::<Vec<_>>()
         };
+        // Meridian's own first, which win where the window manager's
+        // settings name the same keys: the system's switch-group takes
+        // Super with the key above Tab, the scratchpad's.
         input.shortcuts = shortcuts_of(
-            accelerators(&self.keybindings, window_bindings())
+            accelerators(&self.meridian_keybindings, meridian_bindings())
                 .into_iter()
-                .chain(accelerators(
-                    &self.meridian_keybindings,
-                    meridian_bindings(),
-                )),
+                .chain(accelerators(&self.keybindings, window_bindings())),
         );
         if let Some(meridian) = &self.meridian_keybindings {
             let custom: Vec<(String, String, String)> =

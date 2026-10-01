@@ -23,6 +23,10 @@ pub use self::list::WorkspaceList;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WorkspaceId(u64);
 
+/// The workspace in no row whose windows show, floating, over the one a
+/// display shows while it is called up.
+pub const SCRATCHPAD: WorkspaceId = WorkspaceId(u64::MAX);
+
 /// The workspaces of one display.
 #[derive(Debug)]
 pub struct Row {
@@ -242,6 +246,7 @@ impl Row {
 pub struct Workspaces {
     rows: Vec<Row>,
     next: u64,
+    scratchpad: Option<String>,
 }
 
 impl Default for Workspaces {
@@ -258,6 +263,7 @@ impl Default for Workspaces {
                 leaving: None,
             }],
             next: 1,
+            scratchpad: None,
         }
     }
 }
@@ -285,14 +291,31 @@ impl Workspaces {
         self.rows.iter_mut().find(|row| row.order.contains(&id))
     }
 
-    /// The name of the display a workspace is on.
+    /// The name of the display a workspace is on; the scratchpad's while
+    /// it shows.
     pub fn output_of(&self, id: WorkspaceId) -> Option<&str> {
+        if id == SCRATCHPAD {
+            return self.scratchpad.as_deref();
+        }
         self.row_of(id).map(|row| row.output.as_str())
     }
 
-    /// Whether a workspace is the one its display shows.
+    /// Whether a workspace is the one its display shows, or the scratchpad
+    /// called up.
     pub fn is_active(&self, id: WorkspaceId) -> bool {
+        if id == SCRATCHPAD {
+            return self.scratchpad.is_some();
+        }
         self.row_of(id).is_some_and(|row| row.active == id)
+    }
+
+    /// The display the scratchpad shows over, while it is called up.
+    pub fn scratchpad(&self) -> Option<&str> {
+        self.scratchpad.as_deref()
+    }
+
+    pub(crate) fn set_scratchpad(&mut self, output: Option<String>) {
+        self.scratchpad = output;
     }
 
     /// Whether a window is on a workspace: its own, or any on its display
@@ -316,6 +339,9 @@ impl Workspaces {
     pub fn window_offset(&self, window: &Window, output: &Output, now: Instant) -> Option<f64> {
         if window.sticky {
             return Some(0.0);
+        }
+        if window.workspace == SCRATCHPAD {
+            return self.scratchpad.is_some().then_some(0.0);
         }
         let row = self.row_of(window.workspace)?;
         let width = f64::from(output_area(output).size.w);
@@ -363,7 +389,7 @@ impl Workspaces {
     /// Adds workspaces at the end of a display's row until there are
     /// `count`.
     pub fn grow_to(&mut self, output: &str, count: usize) {
-        let Self { rows, next } = self;
+        let Self { rows, next, .. } = self;
         if let Some(row) = rows.iter_mut().find(|row| row.output == output) {
             while row.order.len() < count {
                 row.add(next);
@@ -378,7 +404,7 @@ impl Workspaces {
         count: WorkspaceCount,
         occupied: impl Fn(WorkspaceId) -> bool,
     ) -> Vec<(WorkspaceId, WorkspaceId)> {
-        let Self { rows, next } = self;
+        let Self { rows, next, .. } = self;
         rows.iter_mut()
             .flat_map(|row| row.tidy(next, count, &occupied))
             .collect()
@@ -539,8 +565,14 @@ impl State {
             .window(id)
             .filter(|window| !window.sticky)
             .map(|window| window.workspace);
-        if let Some(workspace) = workspace {
-            self.show_workspace(workspace);
+        match workspace {
+            Some(SCRATCHPAD) if self.shell.workspaces.scratchpad.is_none() => {
+                if let Some(output) = self.current_output() {
+                    self.show_scratchpad(&output);
+                }
+            }
+            Some(workspace) => self.show_workspace(workspace),
+            None => {}
         }
     }
 
@@ -614,7 +646,9 @@ impl State {
             return;
         };
         let workspaces = &self.shell.workspaces;
-        if workspaces.output_of(window.workspace) == Some(output.name().as_str()) {
+        if window.workspace == SCRATCHPAD
+            || workspaces.output_of(window.workspace) == Some(output.name().as_str())
+        {
             return;
         }
         let Some(target) = workspaces.row(&output.name()).map(Row::active) else {

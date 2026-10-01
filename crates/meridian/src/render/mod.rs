@@ -65,7 +65,7 @@ use crate::{
     theme_fade::ThemeFade,
     tiling::Snapping,
     window::{CORNER_RADIUS, Window, WindowId},
-    workspaces::{Row, WorkspaceId},
+    workspaces::{Row, SCRATCHPAD, WorkspaceId},
 };
 
 const DIM: f32 = 0.3;
@@ -271,9 +271,26 @@ pub fn output_elements(
     // there over the rest, its highlight right under it.
     let above = |id| overview.is_some_and(|overview| overview.above(id, now));
     let lifted = |id| selected.is_some_and(|(selected, _, _)| selected == id);
+    // The scratchpad's windows go over the rest, glass between.
+    let scratch = |window: &Window| window.workspace == SCRATCHPAD;
+    let mut scratchpad =
+        (workspaces.scratchpad() == Some(output.name().as_str())).then_some(&shell.scratchpad.pane);
+    let glass = shell.desktop.glass;
     let mut order: Vec<_> = windows.iter_mut().zip(dimmed).rev().collect();
-    order.sort_by_key(|(window, _)| (!above(window.id), !lifted(window.id), !window.minimized));
+    order.sort_by_key(|(window, _)| {
+        (
+            !above(window.id),
+            !lifted(window.id),
+            !scratch(window),
+            !window.minimized,
+        )
+    });
     for (window, dimmed) in order {
+        if !scratch(window)
+            && let Some(pane) = scratchpad.take()
+        {
+            painter.scratchpad_glass(output, pane, glass);
+        }
         leaving_over(&mut painter, Some(window.id));
         let spread = overview.and_then(|open| open.pose(window.id, now, window.pose(now)));
         let offset = workspaces.window_offset(window, output, now);
@@ -290,6 +307,9 @@ pub fn output_elements(
             painter.snap_preview(snapping);
         }
         closings_under(&mut painter, Some(window.id));
+    }
+    if let Some(pane) = scratchpad {
+        painter.scratchpad_glass(output, pane, glass);
     }
     if let Some(overview) = overview {
         let ringed = [
@@ -408,6 +428,7 @@ struct Painter<'a> {
 }
 
 const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+const SCRATCHPAD_DIM: [f32; 4] = [0.0, 0.0, 0.0, 0.4];
 
 struct Covered {
     workspace: WorkspaceId,
@@ -513,6 +534,23 @@ impl Painter<'_> {
         if window.gets_shadow() && pose.round > 0.0 {
             self.shadow(window, &framing);
         }
+    }
+
+    fn scratchpad_glass(&mut self, output: &Output, pane: &Id, glass: bool) {
+        let area = Rectangle::from_size(output_area(output).size.to_f64());
+        let tint = if glass {
+            CardGlass::of(self.look.dark).tint
+        } else {
+            SCRATCHPAD_DIM
+        };
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            pane.clone(),
+            &self.assets.shaders,
+            area,
+            tint,
+            Radii::default(),
+            1.0,
+        )));
     }
 
     fn blacked_out(&mut self, window: &Window, pose: Pose) {

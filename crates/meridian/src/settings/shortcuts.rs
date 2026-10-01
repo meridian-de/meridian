@@ -52,6 +52,10 @@ pub enum Action {
     Overview,
     /// Moves the windows aside to show the desktop, or brings them back.
     ShowDesktop,
+    /// Calls the scratchpad up, or sends it away.
+    Scratchpad,
+    /// Sends the focused window into the scratchpad, or back out of it.
+    MoveToScratchpad,
     SwitchWorkspace(WorkspaceTarget),
     /// Takes the focused window, and the workspace shown, to another.
     MoveToWorkspace(WorkspaceTarget),
@@ -289,15 +293,11 @@ pub fn window_bindings() -> Vec<Binding> {
             Action::SwitchWindowsBackward,
             &[],
         ),
-        binding(
-            "switch-group",
-            Action::SwitchGroup,
-            &["<Super>Above_Tab", "<Alt>Above_Tab"],
-        ),
+        binding("switch-group", Action::SwitchGroup, &["<Alt>Above_Tab"]),
         binding(
             "switch-group-backward",
             Action::SwitchGroupBackward,
-            &["<Shift><Super>Above_Tab", "<Shift><Alt>Above_Tab"],
+            &["<Shift><Alt>Above_Tab"],
         ),
         binding("minimize", Action::Minimize, &["<Super>h"]),
         binding("maximize", Action::Maximize, &["<Super>Up"]),
@@ -373,6 +373,12 @@ pub fn meridian_bindings() -> Vec<Binding> {
         binding("lock-screen", Action::LockScreen, &["<Super>l"]),
         binding("overview", Action::Overview, &["<Super>s"]),
         binding("show-desktop", Action::ShowDesktop, &["<Super>d"]),
+        binding("scratchpad", Action::Scratchpad, &["<Super>Above_Tab"]),
+        binding(
+            "move-to-scratchpad",
+            Action::MoveToScratchpad,
+            &["<Shift><Super>Above_Tab"],
+        ),
         binding("tile-left", Action::Tile(Side::Left), &["<Super>Left"]),
         binding("tile-right", Action::Tile(Side::Right), &["<Super>Right"]),
         binding("toggle-fullscreen", Action::ToggleFullscreen, &["<Super>f"]),
@@ -452,12 +458,13 @@ pub fn command_shortcuts(entries: impl IntoIterator<Item = (String, String)>) ->
         .collect()
 }
 
-/// The shortcuts every binding has by default.
+/// The shortcuts every binding has by default, Meridian's own first: the
+/// first that matches the keys held is the one they run.
 pub fn default_shortcuts() -> Vec<Shortcut> {
     shortcuts_of(
-        window_bindings()
+        meridian_bindings()
             .into_iter()
-            .chain(meridian_bindings())
+            .chain(window_bindings())
             .map(|binding| {
                 let defaults = binding
                     .defaults

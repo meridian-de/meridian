@@ -135,7 +135,15 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
             ),
             size: layouts.panel.size,
         });
-    switchers.chain(layouts).collect()
+    let scratchpad = (shell.workspaces.scratchpad() == Some(output.name().as_str())).then(|| {
+        let size = crate::shell::output_area(output).size;
+        Panel {
+            id: &shell.scratchpad.pane,
+            glass: card.under(size, 0),
+            size: size.to_f64(),
+        }
+    });
+    switchers.chain(layouts).chain(scratchpad).collect()
 }
 
 /// The glass of a surface that is gone, on a picture of it: a menu that

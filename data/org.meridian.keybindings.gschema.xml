@@ -39,6 +39,15 @@
       <default><![CDATA[['<Super>f']]]></default>
       <summary>Make the window fullscreen, or put it back</summary>
     </key>
+    <key name="scratchpad" type="as">
+      <default><![CDATA[['<Super>Above_Tab']]]></default>
+      <summary>Call the scratchpad up, or send it away</summary>
+      <description>A workspace of its own shown over the one on the display with the pointer, its windows floating.</description>
+    </key>
+    <key name="move-to-scratchpad" type="as">
+      <default><![CDATA[['<Shift><Super>Above_Tab']]]></default>
+      <summary>Send the window into the scratchpad, or back out of it</summary>
+    </key>
     <key name="show-apps" type="as">
       <default><![CDATA[['<Super>a']]]></default>
       <summary>Show the apps</summary>

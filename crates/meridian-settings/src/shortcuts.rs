@@ -35,7 +35,7 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
     }
 }
 
-const ACTIONS: [Action; 52] = [
+const ACTIONS: [Action; 54] = [
     action("close", "Close Window", "windows"),
     action("switch-applications", "Switch Windows", "windows"),
     action(
@@ -128,6 +128,12 @@ const ACTIONS: [Action; 52] = [
     action(
         "move-to-workspace-last",
         "Move Window to Last Workspace",
+        "workspaces",
+    ),
+    meridian("scratchpad", "Show or Hide the Scratchpad", "workspaces"),
+    meridian(
+        "move-to-scratchpad",
+        "Move Window to or From the Scratchpad",
         "workspaces",
     ),
     action("switch-input-source", "Next Input Source", "typing"),

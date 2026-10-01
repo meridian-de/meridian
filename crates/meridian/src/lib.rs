@@ -44,6 +44,7 @@ mod render;
 mod requests;
 mod root_drop;
 mod scales;
+mod scratchpad;
 mod screen_time;
 mod security;
 mod session;

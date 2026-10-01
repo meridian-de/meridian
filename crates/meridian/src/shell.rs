@@ -32,6 +32,7 @@ use crate::{
     tiling::Tile,
     titlebar::Titlebar,
     window::{Centred, Window, WindowId, center},
+    workspaces::SCRATCHPAD,
 };
 
 const CASCADE: i32 = crate::titlebar::HEIGHT;
@@ -483,6 +484,13 @@ impl State {
         if id.is_some() {
             self.end_show_desktop();
         }
+        // Turning to a window outside the scratchpad sends it away.
+        let outside = id
+            .and_then(|id| self.shell.window(id))
+            .is_none_or(|window| window.workspace != SCRATCHPAD);
+        if outside {
+            self.hide_scratchpad(false);
+        }
         let previous = self.focused();
         self.layer_focus = None;
         let Some(mut id) = id else {
@@ -575,7 +583,7 @@ impl State {
         family
     }
 
-    fn raise(&mut self, id: WindowId) {
+    pub(crate) fn raise(&mut self, id: WindowId) {
         let Some(index) = self.shell.windows.iter().position(|window| window.id == id) else {
             return;
         };
