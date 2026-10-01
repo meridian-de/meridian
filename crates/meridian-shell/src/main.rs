@@ -13,6 +13,7 @@ mod motion;
 mod overlays;
 mod painted;
 mod panel;
+mod picker;
 #[cfg(test)]
 mod probe;
 mod protocols;
@@ -144,6 +145,7 @@ fn main() -> glib::ExitCode {
         std::mem::forget(application.hold());
         let style = follow_style();
         menu::load_style();
+        picker::load_style();
         question::load_style();
         motion::add_timed_style(include_str!("pointer.css"));
         symbol::load_style();

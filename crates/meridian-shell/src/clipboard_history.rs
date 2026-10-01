@@ -12,12 +12,12 @@ use std::{
 
 use adw::prelude::*;
 use gtk::gdk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::LayerShell;
 
 use crate::{
     Shell,
     motion::{self, Unfold},
-    overlays, session,
+    overlays, picker, session,
     wayland::Change,
 };
 use meridian_glass::{Corners, Tier};
@@ -27,7 +27,6 @@ const STYLE: &str = include_str!("clipboard_history.css");
 const KEPT: usize = 25;
 const WIDTH: i32 = 480;
 const LIST_HEIGHT: i32 = 420;
-const EDGE: i32 = 12;
 const SHOWN_CHARS: usize = 300;
 
 pub struct ClipboardHistory {
@@ -44,21 +43,7 @@ pub struct ClipboardHistory {
 impl ClipboardHistory {
     pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
         motion::add_timed_style(STYLE);
-        let window = gtk::Window::builder()
-            .application(application)
-            .title("Clipboard History")
-            .css_classes(["clipboard-history"])
-            .build();
-        window.init_layer_shell();
-        window.set_namespace(Some("clipboard-history"));
-        window.set_layer(Layer::Overlay);
-        // All of the display, so that a click anywhere but on the card
-        // closes it.
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            window.set_anchor(edge, true);
-        }
-        window.set_exclusive_zone(-1);
-        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        let window = picker::layer(application, "Clipboard History", "clipboard-history");
 
         let title = gtk::Label::builder()
             .label("Clipboard")
@@ -90,7 +75,7 @@ impl ClipboardHistory {
             .build();
         let card = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .css_classes(["clipboard-history-card"])
+            .css_classes(["picker-card"])
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .width_request(WIDTH)
@@ -169,23 +154,12 @@ impl ClipboardHistory {
         });
         self.window.add_controller(keys);
 
-        let outside = gtk::GestureClick::builder().button(0).build();
         let weak = Rc::downgrade(self);
-        outside.connect_pressed(move |_, _, x, y| {
-            let Some(history) = weak.upgrade() else {
-                return;
-            };
-            let inside = history
-                .card
-                .compute_bounds(&history.window)
-                .is_some_and(|card| {
-                    card.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
-                });
-            if !inside {
+        picker::close_outside(&self.window, &self.card, move || {
+            if let Some(history) = weak.upgrade() {
                 history.close();
             }
         });
-        self.window.add_controller(outside);
     }
 
     fn read_copied(self: &Rc<Self>) {
@@ -293,63 +267,16 @@ impl ClipboardHistory {
                 history.close();
             }
         });
-        let monitor = gdk::Display::default().and_then(|display| {
-            display
-                .monitors()
-                .iter::<gdk::Monitor>()
-                .flatten()
-                .find(|monitor| monitor.connector().as_deref() == connector)
-        });
+        let monitor = picker::monitor_named(connector);
         self.window.set_monitor(monitor.as_ref());
         self.show_entries();
-        self.place_card(monitor.as_ref(), at);
+        picker::put_corner_at(&self.card, monitor.as_ref(), at);
         self.window.present();
         overlays::hold(&self.window);
         if let Some(first) = self.list.row_at_index(0) {
             first.grab_focus();
         }
         self.unfold.set(true);
-    }
-
-    fn place_card(&self, monitor: Option<&gdk::Monitor>, at: Option<(i32, i32)>) {
-        let (Some(monitor), Some((x, y))) = (monitor, at) else {
-            self.card.set_halign(gtk::Align::Center);
-            self.card.set_valign(gtk::Align::Center);
-            self.card.set_margin_start(0);
-            self.card.set_margin_end(0);
-            self.card.set_margin_top(0);
-            self.card.set_margin_bottom(0);
-            return;
-        };
-        let area = monitor.geometry();
-        let height = self.card.measure(gtk::Orientation::Vertical, WIDTH).1;
-        let leftward = x + WIDTH > area.width() - EDGE && x - WIDTH >= EDGE;
-        let upward = y + height > area.height() - EDGE && y - height >= EDGE;
-        // Where neither corner fits, as on a display too small for it, as
-        // near as it is all on the display.
-        let (start, end) = if leftward {
-            (0, area.width() - x)
-        } else {
-            (x.min(area.width() - WIDTH - EDGE).max(EDGE), 0)
-        };
-        let (top, bottom) = if upward {
-            (0, area.height() - y)
-        } else {
-            (y.min(area.height() - height - EDGE).max(EDGE), 0)
-        };
-        let align = |end| {
-            if end {
-                gtk::Align::End
-            } else {
-                gtk::Align::Start
-            }
-        };
-        self.card.set_halign(align(leftward));
-        self.card.set_valign(align(upward));
-        self.card.set_margin_start(start);
-        self.card.set_margin_end(end);
-        self.card.set_margin_top(top);
-        self.card.set_margin_bottom(bottom);
     }
 
     fn close(&self) {

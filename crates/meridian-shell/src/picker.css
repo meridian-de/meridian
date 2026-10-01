@@ -1,0 +1,12 @@
+window.picker {
+    background: none;
+}
+.picker-card {
+    margin: 8px;
+    padding: 12px;
+    border-radius: 24px;
+    background-color: #36363a;
+    color: white;
+    border: 1px solid #424247;
+    box-shadow: 0 4px 16px alpha(black, 0.35);
+}
