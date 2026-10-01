@@ -784,3 +784,24 @@ fn a_window_coming_back_out_of_its_icon_casts_its_shadow_no_further_than_at_rest
     }
     assert!(seen > 0, "never seen coming back");
 }
+
+#[test]
+fn a_window_coming_back_out_of_its_icon_follows_a_drag_at_once() {
+    let session = slowed(MinimizeEffect::MagicLamp);
+    let iconic = Iconic::new(&session, 0x3060C0);
+    session.settle();
+    let window = &iconic.window;
+    session.minimize(window.id, Switch::On);
+    session.settle();
+    session.minimize(window.id, Switch::Off);
+    // Nearly out, the rest of the way slow enough to drag it in.
+    std::thread::sleep(Duration::from_millis(1500));
+    let (x, y) = (window.x + 100, window.y + 20);
+    session.drag((x, y), (x + 150, y));
+    let shot = session.screenshot();
+    let (right, row) = (window.x + window.width + 75, window.y + 60);
+    assert!(
+        close_to(shot.pixel(right, row), [0x30, 0x60, 0xC0]),
+        "not drawn where it was dragged"
+    );
+}

@@ -710,10 +710,14 @@ impl State {
         if to != grab.origin {
             self.last_titlebar_click = None;
         }
-        if let Some(window) = self.shell.window_mut(grab.window)
-            && let Some(motion) = &mut window.motion
-        {
-            motion.shift((to - window.location).to_f64());
+        if let Some(window) = self.shell.window_mut(grab.window) {
+            let by = (to - window.location).to_f64();
+            if let Some(motion) = &mut window.motion {
+                motion.shift(by);
+            }
+            if let Some(lamp) = &mut window.lamp {
+                lamp.shift(by);
+            }
         }
         self.move_to(grab.window, to);
         self.hold_against_edges(grab.window, location);

@@ -52,6 +52,7 @@ pub struct Lamp {
     id: Id,
     snapshot: Snapshot,
     icon: AnimatedRect,
+    moved: Point<f64, Logical>,
 }
 
 impl Lamp {
@@ -60,7 +61,13 @@ impl Lamp {
             id: Id::new(),
             snapshot,
             icon: AnimatedRect::at(icon),
+            moved: Point::default(),
         }
+    }
+
+    /// Moves along with a window dragged by `by` on its way.
+    pub fn shift(&mut self, by: Point<f64, Logical>) {
+        self.moved += by;
     }
 
     /// Goes into the icon somewhere else, moving over to it on `spring`
@@ -82,7 +89,8 @@ impl Lamp {
         along: f64,
         now: Instant,
     ) -> LampElement {
-        let frame = self.snapshot.pose().frame;
+        let mut frame = self.snapshot.pose().frame;
+        frame.loc += self.moved;
         let icon = self.icon.value(now);
         // The shadow and what the client draws around the frame bend with
         // it, shrunk into the icon about as much as the frame is.
