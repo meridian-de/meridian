@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use anyhow::bail;
 use smithay::{
+    backend::drm::DrmDeviceFd,
     desktop::utils::OutputPresentationFeedback,
     input::keyboard::LedState,
     output::{Mode, Output},
@@ -35,6 +36,14 @@ impl Backend {
             Self::Headless(headless) => &headless.gpu,
             Self::Nested(nested) => &nested.gpu,
             Self::Tty(tty) => &tty.gpu,
+        }
+    }
+
+    /// The device a client's timelines for explicit sync are imported on.
+    pub fn syncobj_device(&self) -> Option<DrmDeviceFd> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => Some(tty.syncobj_device()),
         }
     }
 

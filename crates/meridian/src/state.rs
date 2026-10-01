@@ -568,7 +568,7 @@ impl State {
             BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle)?)),
         };
         let mut state = Self {
-            buffers: Buffers::new(&dh, backend.gpu()),
+            buffers: Buffers::new(&dh, backend.gpu(), backend.syncobj_device()),
             backend,
             compositor_state: CompositorState::new_v6::<Self>(&dh),
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
@@ -903,6 +903,9 @@ impl State {
     }
 
     pub(crate) fn frame(&mut self) {
+        if !self.backend.awaits_frame() {
+            self.buffers.release_replaced();
+        }
         self.carry_window();
         self.shell.find_covering();
         let now = Instant::now();

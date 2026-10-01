@@ -91,7 +91,12 @@ impl CompositorHandler for State {
             .compositor_state
     }
 
+    fn new_surface(&mut self, surface: &WlSurface) {
+        Self::wait_for_buffers_drawn(surface);
+    }
+
     fn commit(&mut self, surface: &WlSurface) {
+        self.buffers.keep_replaced(surface);
         on_commit_buffer_handler::<Self>(surface);
         if let Some(icon) = self
             .shell

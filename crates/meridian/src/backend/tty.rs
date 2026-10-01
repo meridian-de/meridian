@@ -326,6 +326,10 @@ impl Tty {
         Some((screen.scanout.as_ref()?, self.sampled.as_ref()?))
     }
 
+    pub fn syncobj_device(&self) -> DrmDeviceFd {
+        self.outputs.device().device_fd().clone()
+    }
+
     /// Whether a frame waits for an output's display to show it.
     pub fn awaits_frame_on(&self, output: &Output) -> bool {
         self.screens
