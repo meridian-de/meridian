@@ -52,6 +52,7 @@ use smithay::{
         output::OutputManagerState,
         pointer_constraints::PointerConstraintsState,
         pointer_gestures::PointerGesturesState,
+        pointer_warp::PointerWarpManager,
         presentation::Refresh,
         relative_pointer::RelativePointerManagerState,
         security_context::{SecurityContext, SecurityContextState},
@@ -558,6 +559,7 @@ impl State {
         CursorShapeManagerState::new::<Self>(&dh);
         PointerConstraintsState::new::<Self>(&dh);
         RelativePointerManagerState::new::<Self>(&dh);
+        PointerWarpManager::new::<Self>(&dh);
         PointerGesturesState::new::<Self>(&dh);
         TextInputManagerState::new::<Self>(&dh);
         FifoManagerState::new::<Self>(&dh);

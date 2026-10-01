@@ -120,6 +120,8 @@ pub enum Heard {
     },
     /// Whether its window holds the pointer, locked or confined.
     Held(bool),
+    /// The compositor took up its asking to move the pointer.
+    Warped,
     Touch(Touching),
     /// What a drawing tablet's pen did over its windows, over tablet-v2.
     Pen(Penning),

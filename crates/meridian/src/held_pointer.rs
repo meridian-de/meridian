@@ -1,17 +1,20 @@
 //! Windows that hold the pointer, as games do: locked where it is, the
 //! window told only how it moves, or kept within the window or a part of
 //! it. Only the window in use holds it, from when the pointer is where it
-//! asked, until it is used no more.
+//! asked, until it is used no more. A surface the pointer is over can also
+//! move it to another point of itself.
 
 use smithay::{
+    backend::input::InputTime,
     input::pointer::PointerHandle,
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point},
+    reexports::wayland_server::protocol::{wl_pointer::WlPointer, wl_surface::WlSurface},
+    utils::{Logical, Point, Serial},
     wayland::{
         compositor::{RegionAttributes, get_parent},
         pointer_constraints::{
             ConstraintRemove, PointerConstraint, PointerConstraintsHandler, with_pointer_constraint,
         },
+        pointer_warp::PointerWarpHandler,
     },
 };
 
@@ -153,5 +156,33 @@ impl PointerConstraintsHandler for State {
         {
             self.shell.pointer = at;
         }
+    }
+}
+
+impl PointerWarpHandler for State {
+    fn warp_pointer(
+        &mut self,
+        surface: WlSurface,
+        _pointer: WlPointer,
+        at: Point<f64, Logical>,
+        serial: Serial,
+    ) {
+        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
+        if pointer.last_enter() != Some(serial) {
+            return;
+        }
+        let Some((under, origin)) = self.surface_under(self.shell.pointer) else {
+            return;
+        };
+        let to = origin + at;
+        let stays = self
+            .surface_under(to)
+            .is_some_and(|(there, _)| there == surface);
+        if under != surface || !stays {
+            return;
+        }
+        self.shell.pointer = to;
+        self.repoint(InputTime::now());
+        self.queue_frame();
     }
 }

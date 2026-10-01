@@ -53,6 +53,7 @@ use wayland_protocols::wp::pointer_constraints::zv1::client::{
 use wayland_protocols::wp::pointer_gestures::zv1::client::{
     zwp_pointer_gesture_pinch_v1, zwp_pointer_gesture_swipe_v1, zwp_pointer_gestures_v1,
 };
+use wayland_protocols::wp::pointer_warp::v1::client::wp_pointer_warp_v1;
 use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
 use wayland_protocols::wp::relative_pointer::zv1::client::{
     zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
@@ -167,6 +168,9 @@ pub struct Solid {
     pub text_field: bool,
     /// Asks to hold the pointer once it comes over its window.
     pub holding: Option<Holding>,
+    /// Asks to move the pointer to this point of its surface once it comes
+    /// over it, over pointer-warp.
+    pub warp: Option<(f64, f64)>,
     /// Creates a layer surface instead of an xdg toplevel window.
     pub layered: Option<Layered>,
     /// Asks to be shown as soon as it is drawn.
@@ -310,6 +314,7 @@ impl Solid {
             gestures: false,
             text_field: false,
             holding: None,
+            warp: None,
             layered: None,
             tearing: false,
             content: None,
@@ -555,6 +560,11 @@ impl Solid {
         self.hearing_relative_motion()
     }
 
+    pub fn warping_pointer_to(mut self, x: f64, y: f64) -> Self {
+        self.warp = Some((x, y));
+        self.hearing_pointer()
+    }
+
     pub fn inhibiting_idle(mut self) -> Self {
         self.input = true;
         self.inhibit_idle = true;
@@ -675,6 +685,7 @@ struct Client {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
+    warper: Option<wp_pointer_warp_v1::WpPointerWarpV1>,
     relative_pointers: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
     gestures: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
     text_inputs: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
@@ -724,6 +735,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         keyboard: None,
         pointer: None,
         constraints: globals.bind(&handle, 1..=1, ()).ok(),
+        warper: globals.bind(&handle, 1..=1, ()).ok(),
         relative_pointers: globals.bind(&handle, 1..=1, ()).ok(),
         gestures: globals.bind(&handle, 1..=3, ()).ok(),
         text_inputs: globals.bind(&handle, 1..=1, ()).ok(),
@@ -1829,7 +1841,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
         pointer: &wl_pointer::WlPointer,
         event: wl_pointer::Event,
         (): &(),
-        _: &Connection,
+        connection: &Connection,
         handle: &QueueHandle<Self>,
     ) {
         if let wl_pointer::Event::Enter {
@@ -1840,6 +1852,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
         {
             client.set_cursor(pointer, serial, handle);
             client.hold(pointer, surface, handle);
+            if let Some((x, y)) = client.options.warp.take() {
+                let warper = client.warper.as_ref().expect("wp_pointer_warp_v1");
+                warper.warp_pointer(surface, pointer, x, y, serial);
+                connection.display().sync(handle, Warped);
+            }
         }
         if client.options.pointer
             && let Some(pointing) = pointing(&event)
@@ -2157,6 +2174,7 @@ ignore_events!(
     zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
     zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
+    wp_pointer_warp_v1::WpPointerWarpV1,
     zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
     wp_color_manager_v1::WpColorManagerV1,
     wp_color_management_surface_v1::WpColorManagementSurfaceV1,
@@ -2194,6 +2212,23 @@ ignore_events!(
     wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 );
+
+struct Warped;
+
+impl Dispatch<wl_callback::WlCallback, Warped> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _: &Warped,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            client.hear(Heard::Warped);
+        }
+    }
+}
 
 impl Dispatch<wl_callback::WlCallback, ()> for Client {
     fn event(

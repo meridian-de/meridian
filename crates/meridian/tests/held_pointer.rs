@@ -1,6 +1,6 @@
 //! Windows holding the pointer, as games do: locked, the window told only
 //! how it moves; confined, kept within the window; only while the window
-//! is in use.
+//! is in use. And windows moving it within themselves.
 
 mod support;
 
@@ -117,4 +117,45 @@ fn a_window_not_in_use_does_not_hold_the_pointer() {
             .iter()
             .any(|heard| matches!(heard, Heard::Held(true)))
     );
+}
+
+fn warping(session: &Session, to: (f64, f64)) -> Running {
+    let (client, window) = session.open_window(
+        Solid::new("drawing", 0xFF0000)
+            .size(300, HEIGHT)
+            .warping_pointer_to(to.0, to.1),
+    );
+    session.move_window(window.id, 200, 150);
+    session.settle();
+    let (x, y) = middle(&session.window(window.id));
+    pointer(session, PointerAction::MoveTo { x, y });
+    client
+}
+
+#[test]
+fn a_window_moves_the_pointer_within_itself() {
+    let session = Session::start();
+    let client = warping(&session, (30.0, 40.0));
+    client.heard().wait_for("the pointer moved there", |heard| {
+        *heard == Heard::Pointer(Pointing::Motion(30.0, 40.0))
+    });
+    pointer(&session, PointerAction::MoveBy { dx: 10.0, dy: 0.0 });
+    client
+        .heard()
+        .wait_for("the pointer moved on from there", |heard| {
+            *heard == Heard::Pointer(Pointing::Motion(40.0, 40.0))
+        });
+}
+
+#[test]
+fn a_window_cannot_move_the_pointer_off_itself() {
+    let session = Session::start();
+    let client = warping(&session, (30.0, -60.0));
+    client
+        .heard()
+        .wait_for("the warp taken up", |heard| *heard == Heard::Warped);
+    pointer(&session, PointerAction::MoveBy { dx: 10.0, dy: 0.0 });
+    client.heard().wait_for("the pointer moved on", |heard| {
+        *heard == Heard::Pointer(Pointing::Motion(160.0, 100.0))
+    });
 }
