@@ -3,6 +3,12 @@
 //! (`RLIMIT_RTTIME`), which is the whole process's, which what it starts
 //! inherits, and which only privileges raise again. The spawner is started
 //! before the limit is set, so what it starts has none.
+//!
+//! Meridian keeps open as many files as it may, as every app's connection
+//! and every buffer it hands over is one, and the usual limit of 1024 runs
+//! out with many windows open. What it runs keeps the limit the session
+//! started with: some programs still wait on files with `select`, which
+//! goes no further than 1024.
 
 use std::{
     cell::Cell,
@@ -15,6 +21,7 @@ use std::{
     },
     path::Path,
     process::{Command, ExitCode, Stdio},
+    sync::OnceLock,
     thread,
     time::Duration,
 };
@@ -25,7 +32,7 @@ use rustix::{
         AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags,
         SendAncillaryBuffer, SendAncillaryMessage, SendFlags, SocketFlags, SocketType,
     },
-    process::{Pid, PidfdFlags},
+    process::{Pid, PidfdFlags, Resource, Rlimit},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tracing::warn;
@@ -35,6 +42,27 @@ const FDS: usize = 4;
 const LONGEST: usize = 1 << 20;
 /// How long starting a program may take before Meridian starts it itself.
 const PATIENCE: Duration = Duration::from_secs(2);
+
+static OPEN_FILES: OnceLock<Rlimit> = OnceLock::new();
+
+/// Raises the limit on files Meridian may keep open as far as it goes; once
+/// the spawner is started, which keeps the limit it was started with.
+pub fn raise_open_files() {
+    let limit = rustix::process::getrlimit(Resource::Nofile);
+    if limit.current == limit.maximum {
+        return;
+    }
+    let raised = Rlimit {
+        current: limit.maximum,
+        ..limit
+    };
+    match rustix::process::setrlimit(Resource::Nofile, raised) {
+        Ok(()) => {
+            OPEN_FILES.get_or_init(|| limit);
+        }
+        Err(error) => warn!("open files stay limited to {:?}: {error}", limit.current),
+    }
+}
 
 /// A program to run, with the environment set on top of the running
 /// process's own, and descriptors it is handed from 3 on, in order.
@@ -189,6 +217,7 @@ impl Program {
             .map(|fd| rustix::io::fcntl_dupfd_cloexec(fd, above))
             .collect::<Result<Vec<_>, _>>()?;
         hand_over(&mut command, &moved);
+        give_open_files_back(&mut command);
         let mut child = command.spawn()?;
         drop(moved);
         let pid = child.id();
@@ -205,6 +234,19 @@ impl Program {
             Err(error) => warn!("{} was lost: {error}", name.display()),
         });
         Ok(Started { pid, ended: ended? })
+    }
+}
+
+fn give_open_files_back(command: &mut Command) {
+    let Some(&limit) = OPEN_FILES.get() else {
+        return;
+    };
+    // SAFETY: only setrlimit runs between fork and exec, a system call that
+    // is safe there.
+    unsafe {
+        command.pre_exec(move || {
+            rustix::process::setrlimit(Resource::Nofile, limit).map_err(io::Error::from)
+        });
     }
 }
 

@@ -684,6 +684,7 @@ impl State {
                 .inspect_err(|error| tracing::warn!("no spawner: {error}"))
                 .ok()
         });
+        spawner::raise_open_files();
         if config.realtime {
             let bus = session::bus_address(&config.environment, gio::BusType::System);
             realtime::start(&state.loop_handle, bus);
