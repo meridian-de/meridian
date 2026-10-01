@@ -44,7 +44,8 @@ const TILE_HEIGHT: i32 = 152;
 const MARGIN_X: i32 = 96;
 const ROOM_ABOVE: i32 = 132;
 const ROOM_BELOW: i32 = 150;
-const FOLDER_COLUMNS: u32 = 4;
+const FOLDER_COLUMNS: usize = 3;
+const FOLDER_ROWS: usize = 3;
 const FOLDER: &str = "folder:";
 /// How the pages are drawn before they come: a little large.
 const ZOOMED: Pose = Pose::scaled(1.06);
@@ -84,7 +85,8 @@ pub struct AppGrid {
     folder_slide: Slide,
     folder_card: gtk::Box,
     folder_title: gtk::EditableLabel,
-    folder_tiles: gtk::FlowBox,
+    folder_pages: adw::Carousel,
+    folder_dots: adw::CarouselIndicatorDots,
     open_folder: RefCell<Option<Rc<Folder>>>,
     shown_folders: RefCell<Vec<Rc<Folder>>>,
     folder_shown: Rc<Cell<bool>>,
@@ -166,7 +168,8 @@ impl AppGrid {
         content.append(&shown_part);
         content.append(&dots);
 
-        let (folder_layer, folder_slide, folder_card, folder_title, folder_tiles) = folder_parts();
+        let (folder_layer, folder_slide, folder_card, folder_title, folder_pages, folder_dots) =
+            folder_parts();
         let folder_window = window_over_all(application, "app-grid-folder");
         folder_window.set_child(Some(&folder_layer));
 
@@ -195,7 +198,8 @@ impl AppGrid {
             folder_slide,
             folder_card,
             folder_title,
-            folder_tiles,
+            folder_pages,
+            folder_dots,
             folder_shown: Rc::default(),
             open_folder: RefCell::default(),
             shown_folders: RefCell::default(),
@@ -639,25 +643,43 @@ impl AppGrid {
         self.open_folder.replace(Some(Rc::clone(folder)));
         self.folder_title.set_text(&folder.name);
         self.choose(None);
-        self.folder_tiles.remove_all();
-        let placed = folder
-            .apps
-            .iter()
-            .map(|app| {
+        while self.folder_pages.n_pages() > 0 {
+            self.folder_pages.remove(&self.folder_pages.nth_page(0));
+        }
+        let (columns, rows) = folder_size(folder.apps.len());
+        let mut placed = Vec::new();
+        for chunk in folder.apps.chunks(columns * rows) {
+            let page = TilePage::new(columns, rows);
+            for (index, app) in chunk.iter().enumerate() {
                 let tile = Tile::App(app.clone());
                 let button = self.tile(&tile);
                 self.offers_menu(&button, &tile, true);
                 self.lets_drag(&button, &tile, false);
-                self.folder_tiles.append(&button);
-                Placed { tile, button }
-            })
-            .collect();
+                page.add(&button, index);
+                placed.push(Placed { tile, button });
+            }
+            self.folder_pages.append(&page);
+        }
         self.in_folder.replace(placed);
-        self.folder_tiles.set_min_children_per_line(
-            u32::try_from(folder.apps.len())
-                .unwrap_or(FOLDER_COLUMNS)
-                .clamp(1, FOLDER_COLUMNS),
-        );
+        self.folder_dots
+            .set_visible(self.folder_pages.n_pages() > 1);
+    }
+
+    pub(super) fn show_chosen_in_folder(&self) {
+        let chosen = self.chosen.borrow().clone();
+        let at = chosen.and_then(|chosen| {
+            self.in_folder
+                .borrow()
+                .iter()
+                .position(|placed| placed.button == chosen)
+        });
+        let (columns, rows) = folder_size(self.in_folder.borrow().len());
+        if let Some(page) = at.and_then(|at| u32::try_from(at / (columns * rows)).ok())
+            && page < self.folder_pages.n_pages()
+        {
+            self.folder_pages
+                .scroll_to(&self.folder_pages.nth_page(page), true);
+        }
     }
 
     fn movable_tile(self: &Rc<Self>, tile: &Tile, on_pages: bool) -> gtk::Button {
@@ -765,20 +787,6 @@ impl AppGrid {
     }
 
     fn reorders_folder(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.folder_tiles.set_sort_func(move |first, second| {
-            let Some(grid) = weak.upgrade() else {
-                return gtk::Ordering::Equal;
-            };
-            let in_folder = grid.in_folder.borrow();
-            let place = |child: &gtk::FlowBoxChild| {
-                let button = child.child();
-                in_folder
-                    .iter()
-                    .position(|placed| Some(placed.button.upcast_ref()) == button.as_ref())
-            };
-            place(first).cmp(&place(second)).into()
-        });
         let target = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
         target.set_preload(true);
         let weak = Rc::downgrade(self);
@@ -798,7 +806,7 @@ impl AppGrid {
             };
             grid.keep_folder_order(&dropped)
         });
-        self.folder_tiles.add_controller(target);
+        self.folder_pages.add_controller(target);
     }
 
     fn move_in_folder(&self, carried: &str, x: f64, y: f64) -> bool {
@@ -809,20 +817,31 @@ impl AppGrid {
         else {
             return false;
         };
-        let under = self
-            .folder_tiles
-            .child_at_pos(x as i32, y as i32)
-            .and_then(|child| child.child());
-        let to = under.and_then(|under| {
-            in_folder
-                .iter()
-                .position(|placed| *placed.button.upcast_ref::<gtk::Widget>() == under)
-        });
-        if let Some(to) = to.filter(|&to| to != from) {
+        let (columns, rows) = folder_size(in_folder.len());
+        let per_page = columns * rows;
+        let shown = self.folder_pages.position().round() as usize;
+        let page = u32::try_from(shown)
+            .ok()
+            .filter(|&page| page < self.folder_pages.n_pages())
+            .and_then(|page| self.folder_pages.nth_page(page).downcast::<TilePage>().ok());
+        let (Some(page), true) = (page, from / per_page == shown) else {
+            return true;
+        };
+        let Some(point) = self
+            .folder_pages
+            .compute_point(&page, &gtk::graphene::Point::new(x as f32, y as f32))
+        else {
+            return true;
+        };
+        let first = shown * per_page;
+        let last = (first + per_page).min(in_folder.len()) - 1;
+        let to = (first + page.slot_at(f64::from(point.x()), f64::from(point.y())).0).min(last);
+        if to != from {
             let moved = in_folder.remove(from);
             in_folder.insert(to, moved);
-            drop(in_folder);
-            self.folder_tiles.invalidate_sort();
+            for (index, placed) in in_folder.iter().enumerate().take(last + 1).skip(first) {
+                page.put(&placed.button, Some(index - first));
+            }
         }
         true
     }
@@ -1009,22 +1028,25 @@ fn goes_behind(dimmed: Slide) -> Sprung {
     })
 }
 
-fn folder_parts() -> (gtk::Box, Slide, gtk::Box, gtk::EditableLabel, gtk::FlowBox) {
+fn folder_parts() -> (
+    gtk::Box,
+    Slide,
+    gtk::Box,
+    gtk::EditableLabel,
+    adw::Carousel,
+    adw::CarouselIndicatorDots,
+) {
     let title = gtk::EditableLabel::builder()
         .halign(gtk::Align::Center)
         .css_classes(["app-grid-folder-title"])
         .build();
-    let tiles = gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .max_children_per_line(FOLDER_COLUMNS)
-        .min_children_per_line(1)
-        .homogeneous(true)
+    let pages = adw::Carousel::builder()
+        .allow_scroll_wheel(true)
+        .allow_mouse_drag(true)
         .build();
-    let scrolled = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_height(true)
-        .max_content_height(TILE_HEIGHT * 3)
-        .child(&tiles)
+    let dots = adw::CarouselIndicatorDots::builder()
+        .carousel(&pages)
+        .css_classes(["app-grid-folder-dots"])
         .build();
     let card = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -1034,13 +1056,19 @@ fn folder_parts() -> (gtk::Box, Slide, gtk::Box, gtk::EditableLabel, gtk::FlowBo
         .css_classes(["app-grid-folder"])
         .build();
     card.append(&title);
-    card.append(&scrolled);
+    card.append(&pages);
+    card.append(&dots);
     let slide = Slide::new(&card);
     slide.set_hexpand(true);
     slide.set_opacity(0.0);
     let layer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     layer.append(&slide);
-    (layer, slide, card, title, tiles)
+    (layer, slide, card, title, pages, dots)
+}
+
+fn folder_size(apps: usize) -> (usize, usize) {
+    let columns = apps.clamp(1, FOLDER_COLUMNS);
+    (columns, apps.div_ceil(columns).clamp(1, FOLDER_ROWS))
 }
 
 fn folder_key(id: &str) -> String {
@@ -1075,12 +1103,15 @@ fn app_icon(app: &gio_unix::DesktopAppInfo) -> gtk::Image {
 }
 
 fn folder_icon(folder: &Folder) -> gtk::Box {
+    const SPACING: i32 = 4;
+    let inset = (ICON_SIZE - 3 * PREVIEW_SIZE - 2 * SPACING) / 2;
     let grid = gtk::Grid::builder()
-        .row_spacing(4)
-        .column_spacing(4)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .hexpand(true)
+        .row_spacing(SPACING)
+        .column_spacing(SPACING)
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Start)
+        .margin_start(inset)
+        .margin_top(inset)
         .build();
     for (index, app) in folder.apps.iter().take(PREVIEWED).enumerate() {
         let image = app_icon(app);

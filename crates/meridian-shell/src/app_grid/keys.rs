@@ -34,7 +34,7 @@ impl AppGrid {
         let columns = self.size.get().0;
         if self.folder_shown.get() {
             let tiles = self.in_folder.borrow().clone();
-            let across = tiles.len().clamp(1, FOLDER_COLUMNS as usize);
+            let across = tiles.len().clamp(1, FOLDER_COLUMNS);
             (tiles, across)
         } else if self.search.text().is_empty() {
             let page = self.pages.borrow().get(self.page.get()).cloned();
@@ -84,6 +84,9 @@ impl AppGrid {
             _ => at,
         };
         self.choose(Some(&tiles[next].button));
+        if self.folder_shown.get() {
+            self.show_chosen_in_folder();
+        }
     }
 
     fn turn_page_on_row(&self, forward: bool, row: usize) {

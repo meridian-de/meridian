@@ -3087,3 +3087,87 @@ fn a_pinned_icon_let_go_past_the_others_goes_to_their_end() {
         favorites() == format!("['{BETA}.desktop']")
     });
 }
+
+fn in_a_full_folder(builder: SessionBuilder, names: &[String]) -> SessionBuilder {
+    let listed: Vec<String> = [ALPHA, BETA]
+        .into_iter()
+        .chain(names.iter().map(String::as_str))
+        .map(|app| format!("'{app}.desktop'"))
+        .collect();
+    builder
+        .setting(
+            "org/gnome/desktop/app-folders",
+            "folder-children",
+            "['Tools']",
+        )
+        .setting(
+            "org/gnome/desktop/app-folders/folders/Tools",
+            "name",
+            "'Tools'",
+        )
+        .setting(
+            "org/gnome/desktop/app-folders/folders/Tools",
+            "apps",
+            &format!("[{}]", listed.join(", ")),
+        )
+}
+
+fn full_folder_open() -> (Dock, Vec<String>) {
+    let names: Vec<String> = (0..12)
+        .map(|number| format!("00infolder{number:02}"))
+        .collect();
+    let apps: Vec<&str> = [ALPHA, BETA]
+        .into_iter()
+        .chain(names.iter().map(String::as_str))
+        .collect();
+    let dock = Dock::start_installed(in_a_full_folder(tall(), &names), &apps, |session| {
+        session.command(SHELL)
+    });
+    open_grid(&dock);
+    dock.click(TOOLS);
+    // Between the first two columns of its icons.
+    wait_until("the folder open", || {
+        dock.screenshot().pixel(716, 600)[0] < 55
+    });
+    dock.settle();
+    (dock, names)
+}
+
+const FULL_FIRST: (i32, i32) = (632, 440);
+
+#[test]
+fn a_full_folder_turns_its_page_with_the_wheel() {
+    let (dock, names) = full_folder_open();
+    let compositor = dock.session.compositor();
+    compositor.move_pointer(800, 600);
+    compositor.scroll(0.0, 1.0);
+    dock.settle();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    dock.click(FULL_FIRST);
+    dock.wait_launched(&names[7]);
+    assert_eq!(dock.launches(ALPHA), 0);
+}
+
+#[test]
+fn the_arrows_turn_a_full_folder_s_page() {
+    let (dock, names) = full_folder_open();
+    let compositor = dock.session.compositor();
+    for _ in 0..4 {
+        compositor.key("Down", KeyAction::Tap);
+    }
+    dock.settle();
+    compositor.key("Return", KeyAction::Tap);
+    dock.wait_launched(&names[7]);
+}
+
+#[test]
+fn a_folder_s_icon_shows_its_apps_from_the_top_left() {
+    let dock = with_a_folder();
+    open_grid(&dock);
+    let shot = dock.screenshot();
+    let blue = |[red, _, blue]: [u8; 3]| blue > red + 60;
+    // Alpha and Beta at the top of the icon, its middle left clear.
+    assert!(blue(shot.pixel(184, 319)), "{:?}", shot.pixel(184, 319));
+    assert!(blue(shot.pixel(212, 319)), "{:?}", shot.pixel(212, 319));
+    assert!(!blue(shot.pixel(212, 346)), "{:?}", shot.pixel(212, 346));
+}

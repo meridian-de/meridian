@@ -96,9 +96,8 @@ editablelabel.app-grid-folder-title {
 editablelabel.app-grid-folder-title:hover {
     background-color: alpha(currentColor, 0.08);
 }
-.app-grid-folder flowbox > flowboxchild {
-    padding: 0;
-    background: none;
+.app-grid-folder-dots {
+    margin-top: 8px;
 }
 @media (prefers-reduced-motion: reduce) {
     button.app-grid-tile.drop-target {
