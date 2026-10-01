@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use anyhow::bail;
 use smithay::{
+    desktop::utils::OutputPresentationFeedback,
     input::keyboard::LedState,
     output::{Mode, Output},
     utils::{Physical, Size},
@@ -110,6 +111,28 @@ impl Backend {
         match self {
             Self::Headless(_) | Self::Nested(_) => false,
             Self::Tty(tty) => tty.awaits_frame(),
+        }
+    }
+
+    /// Whether a frame waits for an output's display to show it.
+    pub fn awaits_frame_on(&self, output: &Output) -> bool {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => false,
+            Self::Tty(tty) => tty.awaits_frame_on(output),
+        }
+    }
+
+    /// Keeps what clients asked to hear of the frame queued on an output
+    /// until its display shows it; gives it back, to be told at once, where
+    /// no frame waits to be shown.
+    pub fn hold_feedback(
+        &mut self,
+        output: &Output,
+        feedback: OutputPresentationFeedback,
+    ) -> Option<OutputPresentationFeedback> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => Some(feedback),
+            Self::Tty(tty) => tty.hold_feedback(output, feedback),
         }
     }
 

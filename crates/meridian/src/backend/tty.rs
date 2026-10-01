@@ -15,7 +15,8 @@ use smithay::{
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
         drm::{
-            DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType, Planes, VrrSupport,
+            DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode, NodeType,
+            Planes, VrrSupport,
             compositor::{DrmCompositor, FrameFlags, PrimaryPlaneElement},
             exporter::gbm::GbmFramebufferExporter,
             output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
@@ -27,6 +28,7 @@ use smithay::{
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
     },
+    desktop::utils::OutputPresentationFeedback,
     input::keyboard::LedState,
     output::{Mode, Output, PhysicalProperties},
     reexports::{
@@ -40,8 +42,10 @@ use smithay::{
             DeviceCapability, Libinput, ScrollMethod, SendEventsMode,
         },
         rustix::fs::OFlags,
+        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
     },
-    utils::{DeviceFd, Transform},
+    utils::{Clock, DeviceFd, Monotonic, Time, Transform},
+    wayland::presentation::Refresh,
 };
 use smithay_drm_extras::{
     display_info,
@@ -57,7 +61,7 @@ use crate::{
     night_light,
     render::{OutputElement, glass::Panes},
     settings::{AccelProfile, ClickMethod, Input, SendEvents},
-    state::{Shell, State},
+    state::{FRAME, Shell, State, refresh_period},
 };
 
 type Allocator = GbmAllocator<DrmDeviceFd>;
@@ -105,6 +109,7 @@ struct Screen {
     modes: Vec<smithay::reexports::drm::control::Mode>,
     drm: DrmOutput<Allocator, Exporter, (), DrmDeviceFd>,
     queued: bool,
+    feedback: Option<OutputPresentationFeedback>,
     dark: bool,
     captures: Vec<Capture>,
     panes: Panes,
@@ -183,8 +188,8 @@ impl Tty {
         insert(handle, notifier, |event, (), state| {
             state.tty_session(event);
         })?;
-        insert(handle, drm_events, |event, _, state| match event {
-            DrmEvent::VBlank(crtc) => state.tty_shown(crtc),
+        insert(handle, drm_events, |event, metadata, state| match event {
+            DrmEvent::VBlank(crtc) => state.tty_shown(crtc, metadata.take()),
             DrmEvent::Error(error) => warn!("the GPU failed: {error}"),
         })?;
         let dev_id = node.dev_id();
@@ -261,7 +266,7 @@ impl Tty {
                 &DrmOutputRenderElements::<GlesRenderer, OutputElement>::default(),
             )
             .map_err(|error| anyhow!("{error}"))?;
-        screen.queued = false;
+        screen.forget_queued();
         Ok(())
     }
 
@@ -307,6 +312,33 @@ impl Tty {
         self.session.is_active() && self.screens.iter().any(|screen| screen.queued)
     }
 
+    /// Whether a frame waits for an output's display to show it.
+    pub fn awaits_frame_on(&self, output: &Output) -> bool {
+        self.screens
+            .iter()
+            .any(|screen| screen.output == *output && screen.queued)
+    }
+
+    /// Keeps what clients asked to hear of the frame queued on an output,
+    /// to tell them once the display shows it; gives it back when none is.
+    pub fn hold_feedback(
+        &mut self,
+        output: &Output,
+        feedback: OutputPresentationFeedback,
+    ) -> Option<OutputPresentationFeedback> {
+        match self
+            .screens
+            .iter_mut()
+            .find(|screen| screen.output == *output && screen.queued)
+        {
+            Some(screen) => {
+                screen.feedback = Some(feedback);
+                None
+            }
+            None => Some(feedback),
+        }
+    }
+
     pub fn capture(&mut self, output: &Output, capture: Capture) {
         match self
             .screens
@@ -345,7 +377,7 @@ impl Tty {
                     .output_elements(&screen.output, shell, now, true, &mut screen.panes);
             if screen.dark {
                 screen.dark = false;
-                screen.queued = false;
+                screen.forget_queued();
                 screen.drm.reset_buffers();
             }
             if !screen.queued && screen.draw(&mut self.gpu.renderer, &elements, clear) {
@@ -439,6 +471,11 @@ impl Tty {
 }
 
 impl Screen {
+    fn forget_queued(&mut self) {
+        self.queued = false;
+        self.feedback = None;
+    }
+
     fn draw(
         &mut self,
         renderer: &mut GlesRenderer,
@@ -593,7 +630,7 @@ impl State {
                     warn!("the displays did not come back: {error}");
                 }
                 for screen in &mut tty.screens {
-                    screen.queued = false;
+                    screen.forget_queued();
                     screen.drm.reset_buffers();
                     warm(tty.outputs.device(), screen.crtc, tty.warmth);
                 }
@@ -626,7 +663,7 @@ impl State {
         }
     }
 
-    fn tty_shown(&mut self, crtc: crtc::Handle) {
+    fn tty_shown(&mut self, crtc: crtc::Handle, flip: Option<DrmEventMetadata>) {
         let Some(tty) = self.tty() else {
             return;
         };
@@ -635,6 +672,29 @@ impl State {
                 warn!("{} did not show its frame: {error}", screen.output.name());
             }
             screen.queued = false;
+            if let Some(mut feedback) = screen.feedback.take() {
+                let period = refresh_period(&screen.output).unwrap_or(FRAME);
+                let refresh = if screen
+                    .drm
+                    .with_compositor(|compositor| compositor.vrr_enabled())
+                {
+                    Refresh::Variable(period)
+                } else {
+                    Refresh::fixed(period)
+                };
+                let (time, flags) = match flip.map(|flip| flip.time) {
+                    Some(DrmEventTime::Monotonic(time)) => (
+                        Time::<Monotonic>::from(time),
+                        Kind::Vsync | Kind::HwClock | Kind::HwCompletion,
+                    ),
+                    _ => (
+                        Clock::<Monotonic>::new().now(),
+                        Kind::Vsync | Kind::HwCompletion,
+                    ),
+                };
+                let sequence = flip.map_or(0, |flip| u64::from(flip.sequence));
+                feedback.presented(time, refresh, sequence, flags);
+            }
         }
         self.shell.performance.shown(Instant::now());
         self.frame();
@@ -714,6 +774,7 @@ impl Tty {
             modes,
             drm,
             queued: false,
+            feedback: None,
             dark: false,
             captures: Vec::new(),
             panes: Panes::default(),

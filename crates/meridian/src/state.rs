@@ -120,7 +120,7 @@ use crate::{
 };
 
 /// The frame clock's tick while no output has a refresh rate.
-const FRAME: Duration = Duration::from_micros(16_667);
+pub(crate) const FRAME: Duration = Duration::from_micros(16_667);
 
 /// Everything Meridian knows, handed to every callback of its event loop.
 pub struct State {
@@ -937,7 +937,7 @@ impl State {
         self.shell.finish_animations(now);
         let live = self.draw_live_pictures();
         self.tell_outputs();
-        self.tell_drawn(live);
+        self.tell_drawn(live, &changed);
         let period = self
             .shell
             .outputs
@@ -983,7 +983,7 @@ impl State {
         });
     }
 
-    fn tell_drawn(&self, live: bool) {
+    fn tell_drawn(&mut self, live: bool, changed: &[Output]) {
         let time = self.started.elapsed();
         let shown = Clock::<Monotonic>::new().now();
         let sequence = u64::try_from(time.as_nanos() / FRAME.as_nanos()).unwrap_or(u64::MAX);
@@ -1005,10 +1005,14 @@ impl State {
             .overview
             .as_ref()
             .is_some_and(|overview| overview.active);
+        let mut feedbacks = Vec::new();
         for output in &self.shell.outputs {
             let mut feedback = OutputPresentationFeedback::new(output);
             let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
             let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
+            // Commits since a frame still waiting to be shown go with the
+            // next one drawn there.
+            let taking = !self.backend.awaits_frame_on(output) || changed.contains(output);
             for window in self
                 .shell
                 .windows
@@ -1018,13 +1022,17 @@ impl State {
                 window
                     .surface
                     .send_frame(output, time, Some(Duration::ZERO), on_output);
-                window
-                    .surface
-                    .take_presentation_feedback(&mut feedback, on_output, flags);
+                if taking {
+                    window
+                        .surface
+                        .take_presentation_feedback(&mut feedback, on_output, flags);
+                }
             }
             for layer in layer_map_for_output(output).layers() {
                 layer.send_frame(output, time, Some(Duration::ZERO), on_output);
-                layer.take_presentation_feedback(&mut feedback, on_output, flags);
+                if taking {
+                    layer.take_presentation_feedback(&mut feedback, on_output, flags);
+                }
             }
             let lock = self
                 .shell
@@ -1038,14 +1046,28 @@ impl State {
             };
             for surface in lock.into_iter().chain(icon).chain(cursor) {
                 send_frames_surface_tree(surface, output, time, Some(Duration::ZERO), on_output);
-                take_presentation_feedback_surface_tree(surface, &mut feedback, on_output, flags);
+                if taking {
+                    take_presentation_feedback_surface_tree(
+                        surface,
+                        &mut feedback,
+                        on_output,
+                        flags,
+                    );
+                }
             }
-            feedback.presented(
-                shown,
-                Refresh::fixed(refresh_period(output).unwrap_or(FRAME)),
-                sequence,
-                wp_presentation_feedback::Kind::empty(),
-            );
+            if taking {
+                feedbacks.push((output.clone(), feedback));
+            }
+        }
+        for (output, feedback) in feedbacks {
+            if let Some(mut feedback) = self.backend.hold_feedback(&output, feedback) {
+                feedback.presented(
+                    shown,
+                    Refresh::fixed(refresh_period(&output).unwrap_or(FRAME)),
+                    sequence,
+                    wp_presentation_feedback::Kind::empty(),
+                );
+            }
         }
     }
 
@@ -1076,7 +1098,7 @@ fn start_frame_clock(handle: &LoopHandle<'static, State>) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn refresh_period(output: &Output) -> Option<Duration> {
+pub(crate) fn refresh_period(output: &Output) -> Option<Duration> {
     let millihertz = u64::try_from(output.current_mode()?.refresh)
         .ok()
         .filter(|&millihertz| millihertz > 0)?;
