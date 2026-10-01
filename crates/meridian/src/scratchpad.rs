@@ -2,9 +2,16 @@
 //! one the display with the pointer shows, its windows floating over glass,
 //! and sent away the same way.
 
-use smithay::{backend::renderer::element::Id, output::Output};
+use std::time::Instant;
+
+use smithay::{
+    backend::renderer::element::Id,
+    output::Output,
+    utils::{Logical, Point},
+};
 
 use crate::{
+    animation::Spring,
     layers::usable_area,
     outputs::carried,
     shell::output_area,
@@ -32,9 +39,14 @@ impl Default for Scratchpad {
 
 impl State {
     pub(crate) fn toggle_scratchpad(&mut self) {
+        let empty = !self
+            .shell
+            .windows
+            .iter()
+            .any(|window| window.workspace == SCRATCHPAD && window.mapped);
         if self.shell.workspaces.scratchpad().is_some() {
             self.hide_scratchpad(true);
-        } else if let Some(output) = self.current_output() {
+        } else if !empty && let Some(output) = self.current_output() {
             self.show_scratchpad(&output);
         }
     }
@@ -42,7 +54,7 @@ impl State {
     pub(crate) fn show_scratchpad(&mut self, output: &Output) {
         self.close_overview(None);
         self.shell.scratchpad.before = self.focused();
-        self.shell.workspaces.set_scratchpad(Some(output.name()));
+        self.shell.workspaces.call_scratchpad_up(output.name());
         let area = usable_area(output);
         let held: Vec<WindowId> = self
             .shell
@@ -79,7 +91,10 @@ impl State {
         let Some(output) = self.shell.workspaces.scratchpad().map(str::to_owned) else {
             return;
         };
-        self.shell.workspaces.set_scratchpad(None);
+        let spring = self.shell.desktop.animations.spring(Spring::SWIFT);
+        self.shell
+            .workspaces
+            .send_scratchpad_away(spring, Instant::now());
         let before = self.shell.scratchpad.before.take();
         if give_back {
             let back = before
@@ -92,6 +107,11 @@ impl State {
             self.focus(back);
         }
         self.queue_frame();
+    }
+
+    pub(crate) fn scratchpad_glass_at(&self, point: Point<f64, Logical>) -> bool {
+        self.output_at(point)
+            .is_some_and(|output| self.shell.scratchpad_over(&output))
     }
 
     pub(crate) fn move_to_scratchpad(&mut self) {

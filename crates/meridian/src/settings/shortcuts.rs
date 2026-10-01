@@ -80,6 +80,29 @@ impl Action {
             _ => false,
         }
     }
+
+    /// Whether it works while the scratchpad is called up, which keeps the
+    /// rest of the desktop out of reach: what works with the desktop held,
+    /// sending the scratchpad away, and what acts on its windows or types
+    /// into them.
+    pub fn works_over_scratchpad(&self) -> bool {
+        self.works_held(None)
+            || matches!(
+                self,
+                Self::Scratchpad
+                    | Self::MoveToScratchpad
+                    | Self::Close
+                    | Self::Minimize
+                    | Self::Maximize
+                    | Self::Unmaximize
+                    | Self::Tile(_)
+                    | Self::ToggleMaximized
+                    | Self::ToggleFullscreen
+                    | Self::RestoreShortcuts
+                    | Self::PerformanceOverlay
+                    | Self::Shell(ShellAction::ClipboardHistory | ShellAction::EmojiPicker)
+            )
+    }
 }
 
 /// A half of an output.

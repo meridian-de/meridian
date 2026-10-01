@@ -114,7 +114,7 @@ impl State {
         self.tell_keyboard_layout();
         if self.super_tap == SuperTap::Tapped {
             self.super_tap = SuperTap::Up;
-            if !self.desktop_held() {
+            if !self.desktop_out_of_reach() {
                 self.toggle_overview();
             }
         }
@@ -193,6 +193,7 @@ impl State {
             let inhibited = self.shortcuts_inhibited();
             let locked = self.locked();
             let holding = self.desktop_held();
+            let scratchpad = self.shell.workspaces.scratchpad().is_some();
             let holder = self
                 .holding_layer()
                 .map(|layer| layer.namespace().to_owned());
@@ -211,6 +212,7 @@ impl State {
                     (!locked || matches!(action, Action::Shell(_)))
                         && (!inhibited || *action == Action::RestoreShortcuts)
                         && (!holding || action.works_held(holder.as_deref()))
+                        && (!scratchpad || action.works_over_scratchpad())
                 })
                 .map(|action| Taken::Shortcut(action, held))
                 .or_else(|| {

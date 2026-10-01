@@ -7,7 +7,7 @@ mod backdrop;
 mod chain;
 mod pane;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Instant};
 
 use smithay::{
     backend::{
@@ -135,14 +135,17 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
             ),
             size: layouts.panel.size,
         });
-    let scratchpad = (shell.workspaces.scratchpad() == Some(output.name().as_str())).then(|| {
-        let size = crate::shell::output_area(output).size;
-        Panel {
-            id: &shell.scratchpad.pane,
-            glass: card.under(size, 0),
-            size: size.to_f64(),
-        }
-    });
+    let scratchpad = shell
+        .workspaces
+        .scratchpad_shown(&output.name(), Instant::now())
+        .map(|_| {
+            let size = crate::shell::output_area(output).size;
+            Panel {
+                id: &shell.scratchpad.pane,
+                glass: card.under(size, 0),
+                size: size.to_f64(),
+            }
+        });
     switchers.chain(layouts).chain(scratchpad).collect()
 }
 

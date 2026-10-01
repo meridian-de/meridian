@@ -247,6 +247,7 @@ pub struct Workspaces {
     rows: Vec<Row>,
     next: u64,
     scratchpad: Option<String>,
+    scratchpad_leaving: Option<(String, Animated)>,
 }
 
 impl Default for Workspaces {
@@ -264,6 +265,7 @@ impl Default for Workspaces {
             }],
             next: 1,
             scratchpad: None,
+            scratchpad_leaving: None,
         }
     }
 }
@@ -314,8 +316,28 @@ impl Workspaces {
         self.scratchpad.as_deref()
     }
 
-    pub(crate) fn set_scratchpad(&mut self, output: Option<String>) {
-        self.scratchpad = output;
+    pub(crate) fn call_scratchpad_up(&mut self, output: String) {
+        self.scratchpad = Some(output);
+        self.scratchpad_leaving = None;
+    }
+
+    pub(crate) fn send_scratchpad_away(&mut self, spring: Spring, now: Instant) {
+        self.scratchpad_leaving = self
+            .scratchpad
+            .take()
+            .map(|output| (output, Animated::at(1.0).toward(0.0, spring, now)));
+    }
+
+    /// How much of the scratchpad's glass shows over `output` at `now`:
+    /// all of it called up there, less as it fades away.
+    pub fn scratchpad_shown(&self, output: &str, now: Instant) -> Option<f32> {
+        if self.scratchpad.as_deref() == Some(output) {
+            return Some(1.0);
+        }
+        self.scratchpad_leaving
+            .as_ref()
+            .filter(|(leaving, _)| leaving == output)
+            .map(|(_, fade)| fade.value(now).clamp(0.0, 1.0) as f32)
     }
 
     /// Whether a window is on a workspace: its own, or any on its display
@@ -341,7 +363,7 @@ impl Workspaces {
             return Some(0.0);
         }
         if window.workspace == SCRATCHPAD {
-            return self.scratchpad.is_some().then_some(0.0);
+            return (self.scratchpad.is_some() || self.scratchpad_leaving.is_some()).then_some(0.0);
         }
         let row = self.row_of(window.workspace)?;
         let width = f64::from(output_area(output).size.w);
@@ -355,19 +377,32 @@ impl Workspaces {
         if window.sticky {
             return 1.0;
         }
+        if window.workspace == SCRATCHPAD {
+            return match &self.scratchpad_leaving {
+                Some((_, fade)) if self.scratchpad.is_none() => {
+                    fade.value(now).clamp(0.0, 1.0) as f32
+                }
+                _ => 1.0,
+            };
+        }
         self.row_of(window.workspace)
             .map_or(1.0, |row| row.opacity(window.workspace, now))
     }
 
     pub fn sliding(&self) -> bool {
-        self.rows
-            .iter()
-            .any(|row| row.leaving.is_some() || row.travel.is_some())
+        self.scratchpad_leaving.is_some()
+            || self
+                .rows
+                .iter()
+                .any(|row| row.leaving.is_some() || row.travel.is_some())
     }
 
     /// Lets go of the slides that have played; whether one did.
     pub fn finish_slides(&mut self, now: Instant) -> bool {
-        let mut finished = false;
+        let mut finished = self
+            .scratchpad_leaving
+            .take_if(|(_, fade)| fade.done(now))
+            .is_some();
         for row in &mut self.rows {
             finished |= row.leaving.take_if(|(_, fade)| fade.done(now)).is_some();
             finished |= row

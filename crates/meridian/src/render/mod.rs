@@ -234,6 +234,10 @@ pub fn output_elements(
         painter.desktop_menus(output, shell);
     }
     painter.layers(output, shell.layers_above(output), shell);
+    // Under the scratchpad's glass, out of reach while it is called up.
+    let before = painter.elements.len();
+    painter.layers(output, shell.layers_under_scratchpad(output), shell);
+    let mut under_glass: Vec<OutputElement> = painter.elements.drain(before..).collect();
     let bounds = shell
         .outputs
         .iter()
@@ -276,8 +280,9 @@ pub fn output_elements(
     let lifted = |id| selected.is_some_and(|(selected, _, _)| selected == id);
     // The scratchpad's windows go over the rest, glass between.
     let scratch = |window: &Window| window.workspace == SCRATCHPAD;
-    let mut scratchpad =
-        (workspaces.scratchpad() == Some(output.name().as_str())).then_some(&shell.scratchpad.pane);
+    let mut scratchpad = workspaces
+        .scratchpad_shown(&output.name(), now)
+        .map(|alpha| (&shell.scratchpad.pane, alpha));
     let glass = shell.desktop.glass;
     let mut order: Vec<_> = windows.iter_mut().zip(dimmed).rev().collect();
     order.sort_by_key(|(window, _)| {
@@ -293,6 +298,7 @@ pub fn output_elements(
             && let Some(pane) = scratchpad.take()
         {
             painter.scratchpad_glass(output, pane, glass);
+            painter.elements.append(&mut under_glass);
         }
         leaving_over(&mut painter, Some(window.id));
         let spread = overview.and_then(|open| open.pose(window.id, now, window.pose(now)));
@@ -313,6 +319,7 @@ pub fn output_elements(
     }
     if let Some(pane) = scratchpad {
         painter.scratchpad_glass(output, pane, glass);
+        painter.elements.append(&mut under_glass);
     }
     if let Some(overview) = overview {
         let ringed = [
@@ -539,7 +546,7 @@ impl Painter<'_> {
         }
     }
 
-    fn scratchpad_glass(&mut self, output: &Output, pane: &Id, glass: bool) {
+    fn scratchpad_glass(&mut self, output: &Output, (pane, alpha): (&Id, f32), glass: bool) {
         let area = Rectangle::from_size(output_area(output).size.to_f64());
         let tint = if glass {
             CardGlass::of(self.look.dark).tint
@@ -552,7 +559,7 @@ impl Painter<'_> {
             area,
             tint,
             Radii::default(),
-            1.0,
+            alpha,
         )));
     }
 

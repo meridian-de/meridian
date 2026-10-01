@@ -187,7 +187,7 @@ impl State {
             || !cornered
             || pushed == 0.0
             || !self.shell.desktop.behaviour.hot_corner
-            || self.desktop_held()
+            || self.desktop_out_of_reach()
         {
             return;
         }
@@ -366,7 +366,7 @@ impl State {
             return;
         }
         let held = self.desktop_held();
-        if self.super_held() && !self.locked() && !held {
+        if self.super_held() && !self.locked() && !self.desktop_out_of_reach() {
             self.super_tap = SuperTap::Up;
             self.scroll_workspaces(&frame);
             return;
@@ -437,6 +437,7 @@ impl State {
         }
         match self.window_under(point) {
             Some((id, hit)) => hit.filter(|_| self.shell.modal_child(id).is_none()),
+            None if self.scratchpad_glass_at(point) => None,
             None => self.layer_below(point).map(|(_, hit)| hit),
         }
     }
@@ -465,6 +466,11 @@ impl State {
             return true;
         }
         let Some((id, surface)) = self.window_under(point) else {
+            // Pressed on its glass, the scratchpad goes, and the press with it.
+            if self.scratchpad_glass_at(point) {
+                self.hide_scratchpad(true);
+                return true;
+            }
             if let Some((layer, _)) = self.layer_below(point) {
                 self.press_layer(&layer);
             }

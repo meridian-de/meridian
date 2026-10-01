@@ -1122,11 +1122,16 @@ impl State {
     ) -> Option<(WindowId, Option<SurfaceHit>)> {
         // A window carried by a drag is not what the drag is over.
         let carried = self.carried_window();
+        let glass = self.scratchpad_glass_at(point);
         self.shell
             .windows
             .iter()
             .rev()
-            .filter(|window| self.shell.shows(window) && Some(window.id) != carried)
+            .filter(|window| {
+                self.shell.shows(window)
+                    && Some(window.id) != carried
+                    && (!glass || window.workspace == SCRATCHPAD)
+            })
             .find_map(|window| {
                 if let Some(hit) = crate::render::surface_under(window, point) {
                     return Some((window.id, Some(hit)));

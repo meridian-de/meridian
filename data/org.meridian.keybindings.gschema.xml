@@ -42,7 +42,7 @@
     <key name="scratchpad" type="as">
       <default><![CDATA[['<Super>Above_Tab']]]></default>
       <summary>Call the scratchpad up, or send it away</summary>
-      <description>A workspace of its own shown over the one on the display with the pointer, its windows floating.</description>
+      <description>A workspace of its own shown over the one on the display with the pointer, its windows floating; the rest of the desktop is out of reach under its glass until it is sent away. It does not come up while it holds no window.</description>
     </key>
     <key name="move-to-scratchpad" type="as">
       <default><![CDATA[['<Shift><Super>Above_Tab']]]></default>

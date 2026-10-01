@@ -113,11 +113,30 @@ impl Shell {
     /// fullscreen window in front covers all but the overlay, unless the
     /// overview is over it.
     pub fn layers_above(&self, output: &Output) -> &'static [Layer] {
-        if self.fullscreen_in_front(output) && self.overview.is_none() {
+        if self.fullscreen_in_front(output) && self.overview.is_none()
+            || self.scratchpad_over(output)
+        {
             &ABOVE[..1]
         } else {
             &ABOVE
         }
+    }
+
+    /// The layers left under the scratchpad's glass while it is called up
+    /// over an output: the panels and the dock, out of reach until it goes.
+    pub fn layers_under_scratchpad(&self, output: &Output) -> &'static [Layer] {
+        if self.scratchpad_over(output)
+            && !(self.fullscreen_in_front(output) && self.overview.is_none())
+        {
+            &ABOVE[1..]
+        } else {
+            &[]
+        }
+    }
+
+    /// Whether the scratchpad is called up over an output.
+    pub fn scratchpad_over(&self, output: &Output) -> bool {
+        self.workspaces.scratchpad() == Some(output.name().as_str())
     }
 
     /// Whether a fullscreen window, or one covering the output, is in front
@@ -457,6 +476,10 @@ impl State {
             let root = find_popup_root_surface(&popup).ok()?;
             self.layer_of(&root).map(|(_, layer)| layer)
         })
+    }
+
+    pub(crate) fn desktop_out_of_reach(&self) -> bool {
+        self.desktop_held() || self.shell.workspaces.scratchpad().is_some()
     }
 
     pub(crate) fn desktop_held(&self) -> bool {
