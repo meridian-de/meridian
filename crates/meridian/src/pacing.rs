@@ -2,23 +2,32 @@
 //! is shown (fifo), as games presenting in FIFO mode ask, or until a time
 //! (commit-timing), as video players ask. What is due is let through as
 //! each frame is drawn, for windows not shown too, whose apps would
-//! otherwise stall.
+//! otherwise stall. Windows out of sight are let to draw too, only about
+//! once a second.
 
 use std::time::{Duration, Instant};
 
 use smithay::{
-    desktop::{PopupManager, layer_map_for_output},
+    desktop::{PopupManager, layer_map_for_output, utils::OutputPresentationFeedback},
     input::pointer::CursorImageStatus,
-    reexports::wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
+    reexports::{
+        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
+        wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
+    },
     utils::{Clock, Monotonic, Time},
     wayland::{
         commit_timing::{CommitTimerBarrierStateUserData, Timestamp},
-        compositor::{TraversalAction, with_surface_tree_downward},
+        compositor::{SurfaceAttributes, SurfaceData, TraversalAction, with_surface_tree_downward},
         fifo::FifoBarrierCachedState,
     },
 };
 
-use crate::state::{ClientState, State};
+use crate::{
+    state::{ClientState, State},
+    window::WindowId,
+};
+
+const HIDDEN_PACE: Duration = Duration::from_secs(1);
 
 impl State {
     pub(crate) fn release_due_updates(&mut self, period: Duration) -> (bool, Option<Instant>) {
@@ -74,6 +83,36 @@ impl State {
         (any, next)
     }
 
+    pub(crate) fn tell_hidden(&mut self, hidden: &[WindowId]) -> Option<Instant> {
+        let output = self.shell.outputs.first()?.clone();
+        let windows = || {
+            self.shell
+                .windows
+                .iter()
+                .filter(|window| hidden.contains(&window.id))
+        };
+        let now = Instant::now();
+        if now >= self.hidden_told + HIDDEN_PACE {
+            self.hidden_told = now;
+            let time = self.started.elapsed();
+            let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
+            let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
+            let mut feedback = OutputPresentationFeedback::new(&output);
+            for window in windows() {
+                window
+                    .surface
+                    .send_frame(&output, time, Some(Duration::ZERO), on_output);
+                window
+                    .surface
+                    .take_presentation_feedback(&mut feedback, on_output, flags);
+            }
+            feedback.discarded();
+        }
+        windows()
+            .any(|window| awaits_frame(window.wl_surface()))
+            .then_some(self.hidden_told + HIDDEN_PACE)
+    }
+
     fn client_roots(&self) -> Vec<WlSurface> {
         let mut roots: Vec<WlSurface> = self
             .shell
@@ -112,4 +151,23 @@ impl State {
         roots.extend(popups);
         roots
     }
+}
+
+fn awaits_frame(surface: &WlSurface) -> bool {
+    let mut waits = false;
+    with_surface_tree_downward(
+        surface,
+        (),
+        |_, _, ()| TraversalAction::DoChildren(()),
+        |_, states, ()| {
+            waits |= !states
+                .cached_state
+                .get::<SurfaceAttributes>()
+                .current()
+                .frame_callbacks
+                .is_empty();
+        },
+        |_, _, ()| true,
+    );
+    waits
 }

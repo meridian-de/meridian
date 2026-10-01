@@ -141,6 +141,20 @@ impl Shell {
             .filter(|window| window.fullscreen() || window.covering.is_some())
     }
 
+    /// Whether a window is out of sight under the window covering a
+    /// display in front: on that display, below it, and that window drawn
+    /// opaque all over.
+    pub fn covered(&self, window: &Window) -> bool {
+        let place = |id| self.windows.iter().position(|window| window.id == id);
+        let frame = window.frame();
+        self.outputs.iter().any(|output| {
+            output_area(output).contains_rect(frame)
+                && self
+                    .covering_in_front(output)
+                    .is_some_and(|cover| place(window.id) < place(cover.id) && drawn_opaque(cover))
+        })
+    }
+
     /// Finds the windows lying bare over all of an output, not filling it
     /// or tiled on it by Meridian.
     pub fn find_covering(&mut self) {
@@ -493,4 +507,15 @@ fn layer_under(
             Some((surface, (hit, origin)))
         })
     })
+}
+
+fn drawn_opaque(window: &Window) -> bool {
+    with_renderer_surface_state(window.wl_surface(), |state| {
+        let (Some(size), Some(opaque)) = (state.surface_size(), state.opaque_regions()) else {
+            return false;
+        };
+        let whole = Rectangle::from_size(size);
+        opaque.iter().any(|region| region.contains_rect(whole))
+    })
+    .unwrap_or(false)
 }

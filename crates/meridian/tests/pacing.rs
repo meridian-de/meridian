@@ -1,11 +1,16 @@
 //! Updates that wait before they are shown: games presenting in FIFO mode
 //! have each frame shown, one a refresh, and players timing their frames
-//! have them shown no sooner than asked.
+//! have them shown no sooner than asked. Windows out of sight are let to
+//! draw about once a second.
 
 mod support;
 
 use std::time::{Duration, Instant};
 
+use meridian::{
+    control::{Request, Switch},
+    settings::WorkspaceCount,
+};
 use support::{Heard, Session, Solid, pacing, solid::Running};
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -44,4 +49,67 @@ fn an_update_timed_for_later_is_shown_no_sooner() {
     assert_eq!(shown.presented, 1, "{shown:?}");
     let took = shown.last.expect("shown") - started;
     assert!(took >= Duration::from_millis(280), "shown after {took:?}");
+}
+
+fn framed_in(client: &Running, span: Duration) -> usize {
+    let mark = client.heard().mark();
+    std::thread::sleep(span);
+    client.heard().heard()[mark..]
+        .iter()
+        .filter(|heard| matches!(heard, Heard::Framed))
+        .count()
+}
+
+#[test]
+fn a_window_on_another_workspace_draws_about_once_a_second() {
+    let session = Session::configured(|config| {
+        config.desktop.workspaces = WorkspaceCount::Fixed(2);
+    });
+    let client = session.open(Solid::new("video", 0x3060C0).playing().with_input());
+    session.wait_count(1);
+    let window = session.windows()[0].id;
+    let shown = framed_in(&client, Duration::from_secs(1));
+    session.request(Request::MoveToWorkspace {
+        window,
+        workspace: 2,
+    });
+    session.request(Request::Workspaces(Some(1)));
+    std::thread::sleep(Duration::from_millis(500));
+    let hidden = framed_in(&client, Duration::from_secs(3));
+    session.request(Request::Workspaces(Some(2)));
+    std::thread::sleep(Duration::from_millis(500));
+    let back = framed_in(&client, Duration::from_secs(1));
+    assert_about_once_a_second(shown, hidden, back);
+}
+
+#[test]
+fn a_window_under_a_fullscreen_one_draws_about_once_a_second() {
+    let session = Session::start();
+    let video_client = session.open(Solid::new("video", 0x3060C0).playing().with_input());
+    session.wait_count(1);
+    let shown = framed_in(&video_client, Duration::from_secs(1));
+    let _game_client = session.open(Solid::new("game", 0x30C060));
+    session.wait_count(2);
+    let game = session
+        .windows()
+        .into_iter()
+        .find(|window| window.app_id == "game")
+        .expect("the game");
+    session.fullscreen(game.id, Switch::On);
+    std::thread::sleep(Duration::from_millis(500));
+    let covered = framed_in(&video_client, Duration::from_secs(3));
+    session.fullscreen(game.id, Switch::Off);
+    std::thread::sleep(Duration::from_millis(500));
+    let uncovered = framed_in(&video_client, Duration::from_secs(1));
+    assert_about_once_a_second(shown, covered, uncovered);
+}
+
+#[track_caller]
+fn assert_about_once_a_second(shown: usize, hidden: usize, back: usize) {
+    assert!(shown >= 60, "{shown} in a second shown");
+    assert!(
+        hidden > 0 && hidden * 10 <= shown,
+        "{hidden} in 3 s hidden, {shown} in a second shown"
+    );
+    assert!(back > shown / 2, "{back} in a second back, {shown} before");
 }

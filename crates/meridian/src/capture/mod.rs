@@ -555,6 +555,12 @@ impl State {
             .retain(|session| exists(&session.source()));
     }
 
+    pub(crate) fn captured(&self, id: WindowId) -> bool {
+        self.captures.sessions.iter().any(|session| {
+            matches!(target(&session.source()), Some(Target::Window(captured)) if captured == id)
+        })
+    }
+
     fn window_of(&self, handle: &ForeignToplevelHandle) -> Option<WindowId> {
         self.toplevels.window_of(handle)
     }

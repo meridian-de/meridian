@@ -131,6 +131,7 @@ pub struct State {
     pub started: Instant,
     last_frame: Instant,
     next_frame: Option<Instant>,
+    pub(crate) hidden_told: Instant,
     early_frame: bool,
     pub backend: Backend,
     pub shell: Shell,
@@ -618,6 +619,7 @@ impl State {
             started: Instant::now(),
             last_frame: Instant::now(),
             next_frame: Some(Instant::now()),
+            hidden_told: Instant::now(),
             early_frame: false,
             shell: Shell {
                 screen_time: ScreenTime::load(config.screen_time.clone()),
@@ -1036,7 +1038,10 @@ impl State {
         self.shell.finish_animations(now);
         let live = self.draw_live_pictures();
         self.tell_outputs();
-        self.tell_drawn(live, &changed);
+        let hidden = self.tell_drawn(live, &changed);
+        if let Some(next) = self.tell_hidden(&hidden) {
+            self.frame_at(next);
+        }
         self.tell_buffer_preferences();
         let period = self.refresh();
         let (released, timed) = self.release_due_updates(period);
@@ -1082,7 +1087,7 @@ impl State {
         });
     }
 
-    fn tell_drawn(&mut self, live: bool, changed: &[Output]) {
+    fn tell_drawn(&mut self, live: bool, changed: &[Output]) -> Vec<WindowId> {
         let time = self.started.elapsed();
         let shown = Clock::<Monotonic>::new().now();
         let sequence = u64::try_from(time.as_nanos() / FRAME.as_nanos()).unwrap_or(u64::MAX);
@@ -1104,6 +1109,17 @@ impl State {
             .overview
             .as_ref()
             .is_some_and(|overview| overview.active);
+        let (told, hidden): (Vec<&Window>, Vec<&Window>) = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| window.mapped && !(live && window.minimized))
+            .partition(|window| {
+                self.shell.shows(window) && !self.shell.covered(window)
+                    || pictured && window.shown()
+                    || self.captured(window.id)
+            });
+        let hidden = hidden.iter().map(|window| window.id).collect();
         let mut feedbacks = Vec::new();
         for output in &self.shell.outputs {
             let mut feedback = OutputPresentationFeedback::new(output);
@@ -1112,12 +1128,7 @@ impl State {
             // Commits since a frame still waiting to be shown go with the
             // next one drawn there.
             let taking = !self.backend.awaits_frame_on(output) || changed.contains(output);
-            for window in self
-                .shell
-                .windows
-                .iter()
-                .filter(|window| self.shell.shows(window) || pictured && window.shown())
-            {
+            for window in &told {
                 window
                     .surface
                     .send_frame(output, time, Some(Duration::ZERO), on_output);
@@ -1168,6 +1179,7 @@ impl State {
                 );
             }
         }
+        hidden
     }
 
     /// Tells the window covering a display in front to hand over buffers
