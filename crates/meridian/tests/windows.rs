@@ -1,6 +1,11 @@
 mod support;
 
-use meridian::control::{Request, Switch};
+use std::time::{Duration, Instant};
+
+use meridian::{
+    control::{Request, Switch},
+    settings::Animations,
+};
 
 use support::{BACKGROUND, BLUE, Decorations, RED, Session, Solid, assert_color, close_to, frame};
 
@@ -131,6 +136,160 @@ fn fullscreen_round_trips_keep_the_window_as_it_was() {
     session.maximize(window.id, Switch::Off);
     session.settle();
     assert_eq!(frame(&session.window(window.id)), floating);
+}
+
+#[test]
+fn going_fullscreen_and_back_dips_to_black_with_the_window_in_place() {
+    let session = Session::configured(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.25,
+            ..Animations::default()
+        };
+    });
+    let (_client, window) = session.open_window(Solid::new("blue", 0x3060C0).size(300, 200));
+    session.settle();
+    let floating = frame(&window);
+    let (width, height) = session.size;
+    // Just beside the window, and the corner of the output farthest from
+    // it: never one in the window's color without the other, as the
+    // window only ever shows at either size.
+    let near = (floating.0 + floating.2 + 6, floating.1 + floating.3 / 2);
+    let far = if floating.0 + floating.2 / 2 > width / 2 {
+        (4, 4)
+    } else {
+        (width - 4, height - 4)
+    };
+    let blue = |[red, green, blue]: [u8; 3]| blue > red + 40 && blue > green + 20;
+    let dark = |pixel: [u8; 3]| pixel.iter().all(|&channel| channel < 0x30);
+    for (switch, end) in [(Switch::On, [0x30, 0x60, 0xC0]), (Switch::Off, BACKGROUND)] {
+        session.fullscreen(window.id, switch);
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut dipped = false;
+        loop {
+            let shot = session.screenshot();
+            let (near, far) = (shot.pixel(near.0, near.1), shot.pixel(far.0, far.1));
+            assert_eq!(blue(near), blue(far), "{switch:?}: between sizes");
+            dipped |= dark(far);
+            if dipped && close_to(far, end) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{switch:?}: dipped {dipped}");
+        }
+    }
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), floating);
+}
+
+#[test]
+fn going_fullscreen_and_back_is_black_at_once() {
+    let session = Session::configured(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.25,
+            ..Animations::default()
+        };
+    });
+    let (_client, window) = session.open_window(Solid::new("blue", 0x3060C0).size(300, 200));
+    session.settle();
+    let (width, height) = session.size;
+    let dark = |pixel: [u8; 3]| pixel.iter().all(|&channel| channel < 0x30);
+    for switch in [Switch::On, Switch::Off] {
+        session.fullscreen(window.id, switch);
+        let shot = session.screenshot();
+        assert!(dark(shot.pixel(width - 4, height - 4)), "{switch:?}");
+        session.settle();
+    }
+}
+
+#[test]
+fn the_fullscreen_key_dips_and_the_black_holds_after_a_quick_window() {
+    let session = Session::configured(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.25,
+            ..Animations::default()
+        };
+    });
+    let (_client, window) = session.open_window(Solid::new("blue", 0x3060C0).size(300, 200));
+    session.focus(window.id);
+    session.settle();
+    let (width, height) = session.size;
+    session.chord(&["Super_L", "f"]);
+    // Long since the window took its new shape, and well short of the hold
+    // at a quarter of the pace.
+    std::thread::sleep(Duration::from_millis(600));
+    let pixel = session.screenshot().pixel(width - 4, height - 4);
+    assert!(pixel.iter().all(|&channel| channel < 0x08), "{pixel:?}");
+}
+
+#[test]
+fn a_dip_lifts_once_the_window_took_its_new_size() {
+    let session = Session::configured(|config| config.desktop.animations.enabled = true);
+    let (_client, window) =
+        session.open_window(Solid::new("blue", 0x3060C0).size(300, 200).lagging(40));
+    session.settle();
+    let floating = frame(&window);
+    let (width, height) = session.size;
+    let far = if floating.0 + floating.2 / 2 > width / 2 {
+        (4, 4)
+    } else {
+        (width - 4, height - 4)
+    };
+    let dark = |pixel: [u8; 3]| pixel.iter().all(|&channel| channel < 0x30);
+    let blue = |[red, green, blue]: [u8; 3]| blue > red + 40 && blue > green + 20;
+    for switch in [Switch::On, Switch::Off] {
+        session.fullscreen(window.id, switch);
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut dipped = false;
+        loop {
+            let shot = session.screenshot();
+            let far = shot.pixel(far.0, far.1);
+            let at = session.window(window.id);
+            let sized = if switch == Switch::On {
+                (at.width, at.height) == (width, height)
+            } else {
+                frame(&at) == floating
+            };
+            dipped |= dark(far);
+            // Out of the dark only at the new size.
+            assert!(
+                !dipped || dark(far) || sized,
+                "{switch:?}: lifted at {:?}",
+                frame(&at)
+            );
+            if dipped && !dark(far) && sized && blue(far) == (switch == Switch::On) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{switch:?}: dipped {dipped}");
+        }
+    }
+}
+
+#[test]
+fn asked_to_stay_out_of_fullscreen_as_it_maximizes_a_window_does_not_dip() {
+    let session = Session::configured(|config| config.desktop.animations.enabled = true);
+    let (_client, window) = session.open_window(Solid::new("blue", 0x3060C0).size(300, 200));
+    session.settle();
+    let (width, height) = session.size;
+    let floating = frame(&window);
+    let far = if floating.0 + floating.2 / 2 > width / 2 {
+        (4, 4)
+    } else {
+        (width - 4, height - 4)
+    };
+    let dark = |pixel: [u8; 3]| pixel.iter().all(|&channel| channel < 0x30);
+    // As toolkits ask with each change of state.
+    session.maximize(window.id, Switch::On);
+    session.fullscreen(window.id, Switch::Off);
+    let deadline = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < deadline {
+        let shot = session.screenshot();
+        assert!(!dark(shot.pixel(far.0, far.1)), "dipped");
+    }
+    session.settle();
+    let (_, _, grown, _) = frame(&session.window(window.id));
+    assert!(grown > floating.2, "not maximized");
 }
 
 #[test]

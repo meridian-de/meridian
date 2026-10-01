@@ -814,13 +814,25 @@ impl State {
     }
 
     pub fn set_fullscreen(&mut self, id: WindowId, fullscreen: bool) {
-        self.reshape(id);
         let Some(window) = self.shell.window(id) else {
             return;
         };
+        // Toolkits ask for what a window is already with each change of
+        // state, maximizing too: answered as it is, without a dip.
+        if window.fullscreen() == fullscreen {
+            window.toplevel().send_configure();
+            return;
+        }
         // Taken before fullscreen hides the titlebar the frame counts.
         let frame = window.frame();
+        let dipped = window.drawn() && self.dip(id, fullscreen, center(frame));
+        if !dipped {
+            self.reshape(id);
+        }
         let output = self.output_at(center(frame));
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
         window.toplevel().with_pending_state(|state| {
             if fullscreen {
                 state.states.set(XdgState::Fullscreen);
@@ -841,6 +853,11 @@ impl State {
                 self.fill(id, &output);
             }
             _ => self.leave_fill(id),
+        }
+        // In the dark, it takes its new shape where it is.
+        if dipped && let Some(window) = self.shell.window_mut(id) {
+            window.set_out(None);
+            window.reshaped = None;
         }
     }
 

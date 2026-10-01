@@ -1,25 +1,42 @@
 //! Black over every output, the pointer too, that the session comes out
 //! from under as it starts and as its terminal comes back to the front, and
 //! goes under as it ends: from one session to the next, the displays go
-//! through black instead of cutting directly from one to the other.
+//! through black instead of cutting directly from one to the other. And black over one
+//! output at once, but for the pointer, as a window there goes fullscreen
+//! or comes back, which it does in the dark, where it is, the black then
+//! fading.
 
 use std::time::{Duration, Instant};
 
 use smithay::{
     backend::renderer::{element::Id, utils::with_renderer_surface_state},
     desktop::layer_map_for_output,
-    reexports::calloop::EventLoop,
+    output::Output,
+    reexports::{
+        calloop::EventLoop, wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
+    },
+    utils::{Logical, Point, Size},
 };
 use tracing::warn;
 
 use crate::{
     animation::{Animated, Spring},
     state::State,
+    window::WindowId,
 };
 
 /// How long a session starting waits for its desktop to draw before it
 /// comes out anyway.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// How long a dip waits for its window to draw its new shape before it
+/// lifts anyway.
+const DIP_PATIENCE: Duration = Duration::from_millis(1500);
+/// How long a window keeps its new size before the dip lifts: browsers lay
+/// their page out again in the frames after they take it.
+const DIP_SETTLE: Duration = Duration::from_millis(200);
+/// How long a dip stays black at least, so that it reads as one for a
+/// window quick to take its new shape too.
+const DIP_HOLD: Duration = Duration::from_millis(350);
 
 #[derive(Debug)]
 pub struct Curtain {
@@ -64,7 +81,94 @@ impl Curtain {
     }
 }
 
+/// Black over one output while a window there goes fullscreen or back.
+#[derive(Debug)]
+pub struct Dip {
+    pub id: Id,
+    pub output: Output,
+    window: WindowId,
+    fullscreen: bool,
+    black: Animated,
+    lifting: bool,
+    started: Instant,
+    settled: Option<(Size<i32, Logical>, Instant)>,
+}
+
+impl Dip {
+    /// How much black there is at `now`, from 0 to 1.
+    pub fn alpha(&self, now: Instant) -> f32 {
+        self.black.value(now).clamp(0.0, 1.0) as f32
+    }
+
+    /// Whether it is lifted all the way.
+    pub fn gone(&self, now: Instant) -> bool {
+        self.lifting && self.black.done(now)
+    }
+}
+
 impl State {
+    pub(crate) fn dip(&mut self, id: WindowId, fullscreen: bool, at: Point<f64, Logical>) -> bool {
+        let animations = self.shell.desktop.animations;
+        let Some(output) = self.output_at(at).filter(|_| animations.enabled) else {
+            return false;
+        };
+        let now = Instant::now();
+        self.shell.dip = Some(Dip {
+            id: Id::new(),
+            output,
+            window: id,
+            fullscreen,
+            black: Animated::at(1.0),
+            lifting: false,
+            started: now,
+            settled: None,
+        });
+        true
+    }
+
+    pub(crate) fn lift_dip(&mut self, now: Instant) {
+        let spring = self.shell.desktop.animations.spring(Spring::SLOW);
+        let Some(dip) = self.shell.dip.as_ref().filter(|dip| !dip.lifting) else {
+            return;
+        };
+        let taken = self.shell.window(dip.window).map(|window| {
+            let toplevel = window.toplevel();
+            let state = toplevel.with_committed_state(|state| {
+                state.is_some_and(|state| {
+                    state.states.contains(XdgState::Fullscreen) == dip.fullscreen
+                })
+            });
+            let size = window.surface.geometry().size;
+            let asked = toplevel.with_pending_state(|state| state.size);
+            (state && asked.is_none_or(|asked| asked == size)).then_some(size)
+        });
+        let Some(dip) = self.shell.dip.as_mut() else {
+            return;
+        };
+        let settled = match taken {
+            None => true,
+            Some(None) => {
+                dip.settled = None;
+                false
+            }
+            Some(Some(size)) => {
+                let since = match dip.settled {
+                    Some((settled, since)) if settled == size => since,
+                    _ => now,
+                };
+                dip.settled = Some((size, since));
+                now.saturating_duration_since(since) >= DIP_SETTLE
+            }
+        };
+        let since = now.saturating_duration_since(dip.started);
+        let held = since >= DIP_HOLD.div_f64(self.shell.desktop.animations.speed.max(0.01));
+        let waited = since >= DIP_PATIENCE;
+        if dip.black.done(now) && settled && held || waited {
+            dip.black = dip.black.toward(0.0, spring, now);
+            dip.lifting = true;
+        }
+    }
+
     pub(crate) fn draw_curtain(&mut self) {
         if self.shell.desktop.animations.enabled {
             self.shell.curtain = Some(Curtain::held(Instant::now()));

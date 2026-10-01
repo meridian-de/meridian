@@ -192,6 +192,9 @@ pub struct Solid {
     /// Draws again each time it is told to, in its color and the inverse
     /// of it by turns, the way a video plays.
     pub playing: bool,
+    /// How many frames a size asked of it waits before it takes it, its
+    /// state taken at once, the way browsers go fullscreen.
+    pub lag: u32,
     /// What the pointer looks like over its windows.
     pub cursor: Option<PointerImage>,
     /// The color space its window says it is drawn in.
@@ -304,6 +307,7 @@ impl Solid {
             scales: false,
             frames: false,
             playing: false,
+            lag: 0,
             cursor: None,
             color_space: None,
         }
@@ -335,6 +339,12 @@ impl Solid {
     pub fn hearing_frames(mut self) -> Self {
         self.input = true;
         self.frames = true;
+        self
+    }
+
+    pub fn lagging(mut self, frames: u32) -> Self {
+        self.frames = true;
+        self.lag = frames;
         self
     }
 
@@ -564,6 +574,8 @@ struct Window {
     /// Asked for until configured otherwise.
     size: (i32, i32),
     configured: Option<(i32, i32)>,
+    drawn_size: Option<(i32, i32)>,
+    lagged: u32,
     drawn: bool,
     closed: bool,
 }
@@ -845,6 +857,8 @@ impl Client {
             color: if child { 0xF0_F0F0 } else { self.options.color },
             size: if child { (200, 120) } else { self.options.size },
             configured: None,
+            drawn_size: None,
+            lagged: 0,
             drawn: false,
             closed: false,
         });
@@ -932,6 +946,8 @@ impl Client {
             color: self.options.color,
             size: self.options.size,
             configured: None,
+            drawn_size: None,
+            lagged: 0,
             drawn: false,
             closed: false,
         });
@@ -970,6 +986,8 @@ impl Client {
             color: 0xF0_F0F0,
             size: (120, 80),
             configured: None,
+            drawn_size: None,
+            lagged: 0,
             drawn: false,
             closed: false,
         });
@@ -1160,11 +1178,21 @@ impl Client {
         let (tint, pane) = (self.options.tint, self.options.glass);
         let shadow = self.options.shadow;
         let own_size = self.options.own_size;
+        let lag = self.options.lag;
         let window = &mut self.windows[index];
-        let (width, height) = match window.configured {
+        let mut size = match window.configured {
             Some((width, height)) if width > 0 && height > 0 && !own_size => (width, height),
             _ => window.size,
         };
+        match window.drawn_size {
+            Some(drawn) if drawn != size && window.lagged < lag => {
+                window.lagged += 1;
+                size = drawn;
+            }
+            _ => window.lagged = 0,
+        }
+        window.drawn_size = Some(size);
+        let (width, height) = size;
         let (buffer_width, buffer_height) = (width + 2 * margin, height + 2 * margin);
         let mut pixels = Vec::with_capacity((buffer_width * 4 * buffer_height) as usize);
         for y in 0..buffer_height {
@@ -2032,8 +2060,14 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
     ) {
         if let wl_callback::Event::Done { .. } = event {
             client.hear(Heard::Framed);
+            let lagging = client
+                .windows
+                .first()
+                .is_some_and(|window| window.lagged > 0);
             if client.options.playing && client.windows.first().is_some_and(|window| window.drawn) {
                 client.windows[0].color ^= 0xFF_FFFF;
+                client.draw(0, handle);
+            } else if lagging {
                 client.draw(0, handle);
             }
         }

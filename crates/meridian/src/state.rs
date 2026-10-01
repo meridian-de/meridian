@@ -84,7 +84,7 @@ use crate::{
     config::{BackendKind, Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
     cursor::Cursor,
-    curtain::Curtain,
+    curtain::{Curtain, Dip},
     desktop_icons::DesktopIcons,
     eis::Eis,
     glass::{self, Glass},
@@ -285,6 +285,8 @@ pub struct Shell {
     pub theme_fade: Option<ThemeFade>,
     /// Black over everything, as the session starts, comes back or ends.
     pub curtain: Option<Curtain>,
+    /// Black over an output a window goes fullscreen on, or back.
+    pub dip: Option<Dip>,
     pub performance: Performance,
     pub places: Places,
     pub screen_time: ScreenTime,
@@ -389,6 +391,7 @@ impl Shell {
                 .any(|layouts| layouts.animating(Instant::now()))
             || self.theme_fade.is_some()
             || self.curtain.is_some()
+            || self.dip.is_some()
             || self.wallpaper_fade.is_some()
             || self
                 .locked
@@ -425,6 +428,7 @@ impl Shell {
         self.overview.take_if(|overview| overview.over(now));
         self.theme_fade.take_if(|fade| fade.alpha(now).is_none());
         self.curtain.take_if(|curtain| curtain.gone(now));
+        self.dip.take_if(|dip| dip.gone(now));
         self.wallpaper_fade
             .take_if(|fade| fade.alpha(now).is_none());
         self.switcher_leaving
@@ -916,6 +920,7 @@ impl State {
         self.draw_switcher();
         self.draw_overview();
         self.lift_curtain(now);
+        self.lift_dip(now);
         self.shell.performance.write(now);
         let started = Instant::now();
         let changed = self.backend.render(&mut self.shell, now);
