@@ -187,6 +187,7 @@ const ACTIONS: [Action; 54] = [
 ];
 
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
+const APP_SHORTCUTS: &str = "app-shortcuts";
 const ABOVE_TAB: &str = "Above_Tab";
 
 const MODIFIERS: gdk::ModifierType = gdk::ModifierType::SHIFT_MASK
@@ -198,12 +199,21 @@ const MODIFIERS: gdk::ModifierType = gdk::ModifierType::SHIFT_MASK
 enum Holder {
     Action(usize),
     Custom(usize),
+    App(usize),
 }
 
 #[derive(Clone, glib::Variant)]
 struct CustomShortcut {
     name: String,
     command: String,
+    accelerator: String,
+}
+
+#[derive(Clone, glib::Variant)]
+struct AppShortcut {
+    app_id: String,
+    id: String,
+    description: String,
     accelerator: String,
 }
 
@@ -220,10 +230,12 @@ impl CustomShortcut {
 struct Shortcuts {
     page: gtk::Widget,
     custom_group: adw::PreferencesGroup,
+    apps_group: adw::PreferencesGroup,
     keybindings: Option<gio::Settings>,
     meridian: Option<gio::Settings>,
     labels: Vec<(usize, adw::ShortcutLabel)>,
     custom_rows: RefCell<Vec<adw::ActionRow>>,
+    app_rows: RefCell<Vec<adw::ActionRow>>,
 }
 
 struct Taken {
@@ -275,10 +287,12 @@ pub fn page() -> gtk::Widget {
     let shortcuts = Rc::new(Shortcuts {
         page: page.clone(),
         custom_group: object(&builder, "custom"),
+        apps_group: object(&builder, "apps"),
         keybindings,
         meridian,
         labels,
         custom_rows: RefCell::default(),
+        app_rows: RefCell::default(),
     });
     for (index, row) in rows {
         let weak = Rc::downgrade(&shortcuts);
@@ -293,6 +307,7 @@ pub fn page() -> gtk::Widget {
     }
     if shortcuts.meridian.is_some() {
         shortcuts.show_custom_shortcuts();
+        shortcuts.show_app_shortcuts();
     } else {
         shortcuts.custom_group.set_visible(false);
     }
@@ -307,6 +322,10 @@ pub fn page() -> gtk::Widget {
             };
             if on_meridian && key == CUSTOM_SHORTCUTS {
                 shortcuts.show_custom_shortcuts();
+                return;
+            }
+            if on_meridian && key == APP_SHORTCUTS {
+                shortcuts.show_app_shortcuts();
                 return;
             }
             for (index, _) in &shortcuts.labels {
@@ -354,6 +373,14 @@ impl Shortcuts {
                 .filter(|accelerator| !accelerator.is_empty())
                 .into_iter()
                 .collect(),
+            Holder::App(index) => self
+                .app_shortcuts()
+                .into_iter()
+                .nth(index)
+                .map(|shortcut| shortcut.accelerator)
+                .filter(|accelerator| !accelerator.is_empty())
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -374,6 +401,13 @@ impl Shortcuts {
                     self.set_custom_shortcuts(&shortcuts);
                 }
             }
+            Holder::App(index) => {
+                let mut shortcuts = self.app_shortcuts();
+                if let Some(shortcut) = shortcuts.get_mut(index) {
+                    shortcut.accelerator = accelerators.first().cloned().unwrap_or_default();
+                    self.set_app_shortcuts(&shortcuts);
+                }
+            }
         }
     }
 
@@ -384,6 +418,11 @@ impl Shortcuts {
                 .custom_shortcuts()
                 .get(index)
                 .map(|shortcut| shortcut.title().to_owned())
+                .unwrap_or_default(),
+            Holder::App(index) => self
+                .app_shortcuts()
+                .get(index)
+                .map(|shortcut| shortcut.description.clone())
                 .unwrap_or_default(),
         }
     }
@@ -398,6 +437,19 @@ impl Shortcuts {
     fn set_custom_shortcuts(&self, shortcuts: &[CustomShortcut]) {
         if let Some(meridian) = &self.meridian {
             write(meridian, CUSTOM_SHORTCUTS, &shortcuts.to_variant());
+        }
+    }
+
+    fn app_shortcuts(&self) -> Vec<AppShortcut> {
+        self.meridian
+            .as_ref()
+            .map(|meridian| meridian.get(APP_SHORTCUTS))
+            .unwrap_or_default()
+    }
+
+    fn set_app_shortcuts(&self, shortcuts: &[AppShortcut]) {
+        if let Some(meridian) = &self.meridian {
+            write(meridian, APP_SHORTCUTS, &shortcuts.to_variant());
         }
     }
 
@@ -456,6 +508,46 @@ impl Shortcuts {
         self.custom_rows.replace(rows);
     }
 
+    fn show_app_shortcuts(self: &Rc<Self>) {
+        for row in self.app_rows.take() {
+            self.apps_group.remove(&row);
+        }
+        let mut rows = Vec::new();
+        for (index, shortcut) in self.app_shortcuts().into_iter().enumerate() {
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(&shortcut.description)
+                .subtitle(app_name(&shortcut.app_id))
+                .activatable(true)
+                .build();
+            row.add_suffix(&shortcut_label(&shown(
+                &self.accelerators_of(Holder::App(index)),
+            )));
+            let remove = row_button("user-trash-symbolic", "Remove");
+            row.add_suffix(&remove);
+            let weak = Rc::downgrade(self);
+            row.connect_activated(move |_| {
+                if let Some(shortcuts) = weak.upgrade() {
+                    shortcuts.choose_shortcut(Holder::App(index));
+                }
+            });
+            let weak = Rc::downgrade(self);
+            remove.connect_clicked(move |_| {
+                if let Some(shortcuts) = weak.upgrade() {
+                    let mut kept = shortcuts.app_shortcuts();
+                    if index < kept.len() {
+                        kept.remove(index);
+                        shortcuts.set_app_shortcuts(&kept);
+                    }
+                }
+            });
+            self.apps_group.add(&row);
+            rows.push(row);
+        }
+        self.apps_group.set_visible(!rows.is_empty());
+        self.app_rows.replace(rows);
+    }
+
     fn holder_of(&self, accelerator: &str, except: Holder) -> Option<Holder> {
         let holds = |holder: Holder| {
             holder != except
@@ -466,7 +558,11 @@ impl Shortcuts {
         };
         let actions = self.labels.iter().map(|(index, _)| Holder::Action(*index));
         let custom = (0..self.custom_shortcuts().len()).map(Holder::Custom);
-        actions.chain(custom).find(|holder| holds(*holder))
+        let apps = (0..self.app_shortcuts().len()).map(Holder::App);
+        actions
+            .chain(custom)
+            .chain(apps)
+            .find(|holder| holds(*holder))
     }
 
     fn release(&self, holder: Holder, accelerator: &str) {
@@ -517,14 +613,14 @@ impl Shortcuts {
         });
         recording.status.set_title(&self.title_of(target));
 
-        // A custom shortcut has no default to go back to.
+        // A custom or an app's shortcut has no default to go back to.
         let reset: gtk::Button = object(&builder, "reset");
         let customized = match target {
             Holder::Action(index) => {
                 let action = &ACTIONS[index];
                 self.settings_of(action).user_value(action.key).is_some()
             }
-            Holder::Custom(_) => false,
+            Holder::Custom(_) | Holder::App(_) => false,
         };
         reset.set_sensitive(customized);
         let (weak, dialog) = (Rc::downgrade(self), recording.dialog.downgrade());
@@ -721,6 +817,11 @@ impl Shortcuts {
         });
         dialog.present(Some(&self.page));
     }
+}
+
+fn app_name(app_id: &str) -> String {
+    gio_unix::DesktopAppInfo::new(&format!("{app_id}.desktop"))
+        .map_or_else(|| app_id.to_owned(), |app| app.display_name().to_string())
 }
 
 fn accelerator_of(event: &gdk::KeyEvent, keycode: u32, state: gdk::ModifierType) -> Option<String> {

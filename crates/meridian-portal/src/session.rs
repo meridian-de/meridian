@@ -163,6 +163,28 @@ impl Drop for Session {
     }
 }
 
+/// Puts a session up at `path`, the path the frontend chose for it, with
+/// `closed` run once the frontend closes it.
+pub fn export(
+    connection: &DBusConnection,
+    path: &str,
+    closed: impl Fn(&str) + 'static,
+) -> Result<Registration, glib::Error> {
+    let id = connection
+        .register_object(path, &portal::interface(INTERFACE, NAME))
+        .method_call(move |_, _, path, _, method, _, invocation| {
+            if method != "Close" {
+                invocation.return_gerror(portal::unknown_method(method));
+                return;
+            }
+            invocation.return_value(None);
+            closed(path);
+        })
+        .property(|_, _, _, _, _| 1u32.to_variant())
+        .build()?;
+    Ok(Registration::new(connection, id))
+}
+
 /// Every session there is, by path.
 pub struct Sessions {
     connection: DBusConnection,
@@ -211,21 +233,11 @@ impl Sessions {
             ));
         }
         let weak = self.weak.clone();
-        let id = self
-            .connection
-            .register_object(path, &portal::interface(INTERFACE, NAME))
-            .method_call(move |_, _, path, _, method, _, invocation| {
-                if method != "Close" {
-                    invocation.return_gerror(portal::unknown_method(method));
-                    return;
-                }
-                invocation.return_value(None);
-                if let Some(sessions) = weak.upgrade() {
-                    sessions.close(path, false);
-                }
-            })
-            .property(|_, _, _, _, _| 1u32.to_variant())
-            .build()?;
+        let registration = export(&self.connection, path, move |path| {
+            if let Some(sessions) = weak.upgrade() {
+                sessions.close(path, false);
+            }
+        })?;
         self.held.borrow_mut().insert(
             path.to_owned(),
             Rc::new(Session {
@@ -234,7 +246,7 @@ impl Sessions {
                 selection: RefCell::default(),
                 starting: std::cell::Cell::new(false),
                 started: RefCell::default(),
-                _registration: Registration::new(&self.connection, id),
+                _registration: registration,
             }),
         );
         Ok(())

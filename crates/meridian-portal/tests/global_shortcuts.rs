@@ -1,0 +1,304 @@
+//! Global shortcuts: an app's shortcuts working whatever window has the
+//! keyboard, once the user allows them, and changed in Settings.
+
+mod support;
+
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use gio::{DBusSignalFlags, prelude::*};
+use glib::{Variant, VariantDict, variant::ObjectPath};
+use meridian_testing::wait_until;
+use support::{BACKEND, OBJECT, Portal, response};
+
+const INTERFACE: &str = "GlobalShortcuts";
+const APP: &str = "org.example.Talk";
+const KEPT: &str = "app-shortcuts";
+const SCHEMA: &str = "org.meridian.keybindings";
+
+type Described = Vec<(String, HashMap<String, Variant>)>;
+
+struct Shortcuts {
+    portal: Portal,
+    asked: std::cell::Cell<u32>,
+    heard: Heard,
+}
+
+impl Shortcuts {
+    fn start() -> Self {
+        let portal = Portal::start();
+        let heard = Heard::listen(&portal);
+        Self {
+            portal,
+            asked: std::cell::Cell::new(0),
+            heard,
+        }
+    }
+
+    fn path(&self, what: &str) -> String {
+        self.asked.set(self.asked.get() + 1);
+        format!("{OBJECT}/{what}/test/{}", self.asked.get())
+    }
+
+    fn create(&self, app_id: &str) -> String {
+        let (handle, session) = (self.path("request"), self.path("session"));
+        let answer = self.portal.call(
+            INTERFACE,
+            "CreateSession",
+            (
+                ObjectPath::try_from(handle).unwrap(),
+                ObjectPath::try_from(session.clone()).unwrap(),
+                app_id,
+                VariantDict::new(None),
+            )
+                .to_variant(),
+        );
+        assert_eq!(response(&answer).0, 0);
+        session
+    }
+
+    fn bind(
+        &self,
+        session: &str,
+        shortcuts: &[(&str, &str, &str)],
+        keys: Option<&[&str]>,
+    ) -> (u32, Described) {
+        let asked: Vec<(String, VariantDict)> = shortcuts
+            .iter()
+            .map(|(id, description, trigger)| {
+                let details = VariantDict::new(None);
+                details.insert("description", *description);
+                if !trigger.is_empty() {
+                    details.insert("preferred_trigger", *trigger);
+                }
+                ((*id).to_owned(), details)
+            })
+            .collect();
+        let answer = self.portal.call(
+            INTERFACE,
+            "BindShortcuts",
+            (
+                ObjectPath::try_from(self.path("request")).unwrap(),
+                ObjectPath::try_from(session).unwrap(),
+                asked,
+                "",
+                VariantDict::new(None),
+            )
+                .to_variant(),
+        );
+        if let Some(keys) = keys {
+            self.portal.answer("Shortcuts", keys);
+        }
+        let (code, results) = response(&answer);
+        let described = results
+            .get("shortcuts")
+            .and_then(Variant::get::<Described>)
+            .unwrap_or_default();
+        (code, described)
+    }
+
+    fn close(&self, session: &str) {
+        let closed = self.portal.call_at(session, "Session", "Close", None);
+        closed
+            .recv_timeout(meridian_testing::PATIENCE)
+            .expect("an answer")
+            .expect("closed");
+    }
+
+    fn kept(&self) -> String {
+        let mut command = self.portal.session.command("gsettings");
+        command.args(["get", SCHEMA, KEPT]);
+        let output = command.output().expect("gsettings runs");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+}
+
+fn triggers(described: &Described) -> Vec<(String, String)> {
+    described
+        .iter()
+        .map(|(id, details)| {
+            let trigger = details
+                .get("trigger_description")
+                .and_then(Variant::get::<String>)
+                .unwrap_or_default();
+            (id.clone(), trigger)
+        })
+        .collect()
+}
+
+fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(id, trigger)| ((*id).to_owned(), (*trigger).to_owned()))
+        .collect()
+}
+
+struct Heard {
+    context: glib::MainContext,
+    signals: Rc<RefCell<Vec<(String, Variant)>>>,
+    _subscription: gio::SignalSubscription,
+}
+
+impl Heard {
+    fn listen(portal: &Portal) -> Self {
+        let context = glib::MainContext::new();
+        let signals: Rc<RefCell<Vec<(String, Variant)>>> = Rc::default();
+        let hearing = Rc::clone(&signals);
+        let subscription = context
+            .with_thread_default(|| {
+                portal.connection.subscribe_to_signal(
+                    Some(BACKEND),
+                    Some("org.freedesktop.impl.portal.GlobalShortcuts"),
+                    None,
+                    Some(OBJECT),
+                    None,
+                    DBusSignalFlags::NONE,
+                    move |signal| {
+                        hearing
+                            .borrow_mut()
+                            .push((signal.signal_name.to_owned(), signal.parameters.clone()));
+                    },
+                )
+            })
+            .expect("the context taken");
+        // The match rule reaches the bus before anything to hear does.
+        portal.version(INTERFACE);
+        Self {
+            context,
+            signals,
+            _subscription: subscription,
+        }
+    }
+
+    fn wait_used(&self, session: &str, id: &str, count: usize) -> Vec<String> {
+        let mut used = Vec::new();
+        wait_until("the shortcut used", || {
+            while self.context.iteration(false) {}
+            used = self
+                .signals
+                .borrow()
+                .iter()
+                .filter(|(_, parameters)| {
+                    parameters
+                        .get::<(ObjectPath, String, u64, HashMap<String, Variant>)>()
+                        .is_some_and(|(path, used, ..)| path.as_str() == session && used == id)
+                })
+                .map(|(name, _)| name.clone())
+                .collect();
+            used.len() >= count
+        });
+        used
+    }
+
+    fn wait_changed(&self, session: &str) -> Described {
+        let mut found = None;
+        wait_until("the shortcuts changed", || {
+            while self.context.iteration(false) {}
+            found = self.signals.borrow().iter().find_map(|(name, parameters)| {
+                let (path, described) = parameters.get::<(ObjectPath, Described)>()?;
+                (name == "ShortcutsChanged" && path.as_str() == session).then_some(described)
+            });
+            found.is_some()
+        });
+        found.expect("found")
+    }
+}
+
+#[test]
+fn shortcuts_allowed_work_in_any_window() {
+    let shortcuts = Shortcuts::start();
+    let compositor = shortcuts.portal.session.compositor();
+    let session = shortcuts.create(APP);
+    let (code, described) = shortcuts.bind(
+        &session,
+        &[
+            ("mute", "Mute", "CTRL+ALT+m"),
+            ("menu", "Open the menu", ""),
+        ],
+        Some(&["Tab", "space"]),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(
+        triggers(&described),
+        pairs(&[("mute", "Ctrl+Alt+M"), ("menu", "")])
+    );
+    compositor.chord(&["Control_L", "Alt_L", "m"]);
+    assert_eq!(
+        shortcuts.heard.wait_used(&session, "mute", 2),
+        ["Activated", "Deactivated"]
+    );
+}
+
+#[test]
+fn an_app_allowed_once_is_not_asked_again() {
+    let shortcuts = Shortcuts::start();
+    let first = shortcuts.create(APP);
+    shortcuts.bind(
+        &first,
+        &[("mute", "Mute", "CTRL+ALT+m")],
+        Some(&["Tab", "space"]),
+    );
+    shortcuts.close(&first);
+    assert!(shortcuts.kept().contains("'<Control><Alt>m'"));
+
+    let second = shortcuts.create(APP);
+    let (code, described) = shortcuts.bind(&second, &[("mute", "Mute", "CTRL+ALT+k")], None);
+    assert_eq!(code, 0);
+    assert_eq!(triggers(&described), pairs(&[("mute", "Ctrl+Alt+M")]));
+    assert_eq!(shortcuts.portal.dialogs("Shortcuts"), 0);
+}
+
+#[test]
+fn shortcuts_not_allowed_are_neither_bound_nor_kept() {
+    let shortcuts = Shortcuts::start();
+    let compositor = shortcuts.portal.session.compositor();
+    let session = shortcuts.create(APP);
+    let (code, _) = shortcuts.bind(
+        &session,
+        &[("mute", "Mute", "CTRL+ALT+m")],
+        Some(&["Escape"]),
+    );
+    assert_eq!(code, 1);
+    assert_eq!(shortcuts.kept(), "@a(ssss) []");
+    compositor.chord(&["Control_L", "Alt_L", "m"]);
+    compositor.settle();
+    shortcuts.portal.version(INTERFACE);
+    while shortcuts.heard.context.iteration(false) {}
+    assert!(shortcuts.heard.signals.borrow().is_empty());
+}
+
+#[test]
+fn a_shortcut_changed_in_settings_moves_to_its_new_keys() {
+    let shortcuts = Shortcuts::start();
+    let compositor = shortcuts.portal.session.compositor();
+    let session = shortcuts.create(APP);
+    shortcuts.bind(
+        &session,
+        &[("mute", "Mute", "CTRL+ALT+m")],
+        Some(&["Tab", "space"]),
+    );
+    shortcuts.portal.set(
+        SCHEMA,
+        KEPT,
+        &format!("[('{APP}', 'mute', 'Mute', '<Control><Alt>j')]"),
+    );
+    let described = shortcuts.heard.wait_changed(&session);
+    assert_eq!(triggers(&described), pairs(&[("mute", "Ctrl+Alt+J")]));
+    compositor.chord(&["Control_L", "Alt_L", "j"]);
+    assert_eq!(
+        shortcuts.heard.wait_used(&session, "mute", 2),
+        ["Activated", "Deactivated"]
+    );
+}
+
+#[test]
+fn a_shortcut_meridian_has_is_left_without_keys() {
+    let shortcuts = Shortcuts::start();
+    let session = shortcuts.create(APP);
+    let (code, described) = shortcuts.bind(
+        &session,
+        &[("terminal", "Open a terminal", "LOGO+Return")],
+        Some(&["Tab", "space"]),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(triggers(&described), pairs(&[("terminal", "")]));
+}

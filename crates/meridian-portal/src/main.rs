@@ -5,6 +5,7 @@ mod access;
 mod capture;
 mod clipboard;
 mod compose;
+mod global_shortcuts;
 mod gpu;
 mod options;
 mod params;

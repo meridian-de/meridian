@@ -62,9 +62,15 @@ use wayland_protocols::{
 
 use crate::{
     LOG_DOMAIN,
-    protocols::eis::{
-        meridian_eis_session_v1::{self, MeridianEisSessionV1},
-        meridian_eis_v1::MeridianEisV1,
+    protocols::{
+        eis::{
+            meridian_eis_session_v1::{self, MeridianEisSessionV1},
+            meridian_eis_v1::MeridianEisV1,
+        },
+        shortcuts::{
+            meridian_shortcut_v1::{self, MeridianShortcutV1},
+            meridian_shortcuts_v1::MeridianShortcutsV1,
+        },
     },
 };
 
@@ -119,6 +125,7 @@ pub struct Globals {
     pub seat: Option<WlSeat>,
     pub eis: Option<MeridianEisV1>,
     pub data_control: Option<ExtDataControlManagerV1>,
+    shortcuts: Option<MeridianShortcutsV1>,
 }
 
 pub struct Wayland {
@@ -267,6 +274,23 @@ impl Wayland {
         )
     }
 
+    /// Takes the keys of `accelerator` from the session, `sink` told
+    /// whether they were and when they are pressed; none when the
+    /// compositor cannot take them.
+    pub fn bind_shortcut(
+        &self,
+        accelerator: &str,
+        sink: Sink<meridian_shortcut_v1::Event>,
+    ) -> Option<MeridianShortcutV1> {
+        let shortcut =
+            self.globals
+                .shortcuts
+                .as_ref()?
+                .bind(accelerator.to_owned(), &self.handle(), sink);
+        self.flush();
+        Some(shortcut)
+    }
+
     /// Hands `sink` the answer once the compositor has seen through what
     /// was asked before.
     pub fn sync(&self, sink: Sink<wl_callback::Event>) {
@@ -327,6 +351,7 @@ impl Globals {
             seat: list.bind(handle, 1..=9, ()).ok(),
             eis: list.bind(handle, 1..=1, ()).ok(),
             data_control: list.bind(handle, 1..=1, ()).ok(),
+            shortcuts: list.bind(handle, 1..=1, ()).ok(),
         })
     }
 }
@@ -479,6 +504,7 @@ sink_events!(
     ExtImageCopyCaptureFrameV1 => ext_image_copy_capture_frame_v1::Event,
     ExtImageCopyCaptureCursorSessionV1 => ext_image_copy_capture_cursor_session_v1::Event,
     MeridianEisSessionV1 => meridian_eis_session_v1::Event,
+    MeridianShortcutV1 => meridian_shortcut_v1::Event,
     WlCallback => wl_callback::Event,
     ExtDataControlSourceV1 => ext_data_control_source_v1::Event,
 );
@@ -611,4 +637,5 @@ wayland_client::delegate_noop!(State: ExtOutputImageCaptureSourceManagerV1);
 wayland_client::delegate_noop!(State: ExtImageCaptureSourceV1);
 wayland_client::delegate_noop!(State: ZxdgOutputManagerV1);
 wayland_client::delegate_noop!(State: MeridianEisV1);
+wayland_client::delegate_noop!(State: MeridianShortcutsV1);
 wayland_client::delegate_noop!(State: ExtDataControlManagerV1);

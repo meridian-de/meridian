@@ -819,6 +819,10 @@ mod shortcuts {
     const EDIT_CUSTOM_X: i32 = 805;
     const REMOVE_CUSTOM_X: i32 = 845;
     const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1918);
+    // An app's shortcut, below the custom ones, none of which there are.
+    const APPS_HEIGHT: i32 = 3745;
+    const APP_SHORTCUT: i32 = 3517;
+    const REMOVE_APP_X: i32 = 851;
 
     fn settings() -> Settings {
         let settings = Settings::standard();
@@ -984,6 +988,36 @@ mod shortcuts {
             "custom-shortcuts",
             "[('Htop', 'foot -e htop', '')]",
         );
+    }
+
+    fn apps() -> Settings {
+        let settings = Settings::start(Session::builder().size(1600, APPS_HEIGHT).setting(
+            "org/meridian/keybindings",
+            "app-shortcuts",
+            "[('org.example.Talk', 'mute', 'Mute', '<Control><Alt>m')]",
+        ))
+        .tall(APPS_HEIGHT);
+        settings.open(Page::Shortcuts);
+        settings
+    }
+
+    #[test]
+    fn an_apps_shortcut_is_recorded() {
+        let settings = apps();
+        settings.click_to_open(ROW_X, APP_SHORTCUT);
+        settings.chord(&["Control_L", "Alt_L", "j"]);
+        settings.wait_value(
+            MERIDIAN_KEYBINDINGS,
+            "app-shortcuts",
+            "[('org.example.Talk', 'mute', 'Mute', '<Control><Alt>j')]",
+        );
+    }
+
+    #[test]
+    fn an_apps_shortcut_removed_is_asked_for_again() {
+        let settings = apps();
+        settings.click(REMOVE_APP_X, APP_SHORTCUT);
+        settings.wait_value(MERIDIAN_KEYBINDINGS, "app-shortcuts", "@a(ssss) []");
     }
 }
 

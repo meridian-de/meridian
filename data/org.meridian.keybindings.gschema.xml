@@ -139,5 +139,10 @@
       <summary>Shortcuts that run a command</summary>
       <description>Each is a name, a command run by /bin/sh, and a shortcut such as '&lt;Super&gt;b'; an empty shortcut turns it off.</description>
     </key>
+    <key name="app-shortcuts" type="a(ssss)">
+      <default>[]</default>
+      <summary>Shortcuts apps have in any app</summary>
+      <description>Each is an app's ID, the app's name for the shortcut, what it does, and a shortcut such as '&lt;Control&gt;&lt;Alt&gt;m'; an empty shortcut leaves it unbound. An app is asked about once, the first time it asks for a shortcut through the portal.</description>
+    </key>
   </schema>
 </schemalist>

@@ -1469,6 +1469,7 @@ dependencies = [
  "gbm",
  "gdk4-wayland",
  "gio",
+ "gio-unix",
  "glib",
  "glib-unix",
  "gtk4",
