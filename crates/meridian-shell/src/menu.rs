@@ -161,6 +161,19 @@ fn tooltip_label(glass: &Weak<Glass>) -> gtk::Label {
     label
 }
 
+/// A menu of `sections`, those with no items left out.
+pub fn sections(sections: &[&[gio::MenuItem]]) -> gio::Menu {
+    let menu = gio::Menu::new();
+    for items in sections.iter().filter(|items| !items.is_empty()) {
+        let section = gio::Menu::new();
+        for item in *items {
+            section.append_item(item);
+        }
+        menu.append_section(None, &section);
+    }
+    menu
+}
+
 /// Keeps the labels in `widget` to `chars`, ending in an ellipsis.
 pub fn cut_short(widget: &gtk::Widget, chars: i32) {
     if let Some(label) = widget.downcast_ref::<gtk::Label>() {

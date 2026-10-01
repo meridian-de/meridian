@@ -83,16 +83,8 @@ impl AppGrid {
                 }
             }
             "pin" | "unpin" => {
-                let mut pinned = self.pinned();
-                pinned.retain(|kept| kept != key);
-                if action == "pin" {
-                    pinned.push(key.to_owned());
-                }
                 if let Some(settings) = &self.settings {
-                    let pinned: Vec<&str> = pinned.iter().map(String::as_str).collect();
-                    if let Err(error) = settings.set_strv(PINNED, pinned) {
-                        glib::g_warning!(crate::LOG_DOMAIN, "cannot pin {key}: {error}");
-                    }
+                    apps::pin_to_dock(settings, key, action == "pin");
                 }
             }
             "take-out" => {
@@ -150,7 +142,6 @@ impl AppGrid {
     }
 
     fn menu_of(&self, tile: &Tile, in_folder: bool) -> gio::Menu {
-        let menu = gio::Menu::new();
         let key = tile.key();
         let item = |label: &str, action: &str| {
             let item = gio::MenuItem::new(Some(label), None);
@@ -160,40 +151,19 @@ impl AppGrid {
             );
             item
         };
-        let opening = gio::Menu::new();
-        opening.append_item(&item("Open", "open"));
-        menu.append_section(None, &opening);
+        let open = item("Open", "open");
         let Tile::App(app) = tile else {
+            let menu = gio::Menu::new();
+            menu.append_item(&open);
             return menu;
         };
-        if apps::opens_more_windows(app) {
-            opening.append_item(&item("New Window", "new-window"));
-        }
-        let own = gio::Menu::new();
-        for action in app.list_actions() {
-            if action != "new-window" {
-                let item = gio::MenuItem::new(Some(&app.action_name(&action)), None);
-                item.set_action_and_target_value(
-                    Some("grid.run"),
-                    Some(&(key.as_str(), action.as_str()).to_variant()),
-                );
-                own.append_item(&item);
-            }
-        }
-        if own.n_items() > 0 {
-            menu.append_section(None, &own);
-        }
-        let keeping = gio::Menu::new();
-        if self.pinned().contains(&key) {
-            keeping.append_item(&item("Unpin from Dock", "unpin"));
-        } else if self.settings.is_some() {
-            keeping.append_item(&item("Pin to Dock", "pin"));
-        }
-        if in_folder {
-            keeping.append_item(&item("Remove from Folder", "take-out"));
-        }
-        menu.append_section(None, &keeping);
-        menu
+        let leaving: &[gio::MenuItem] = if in_folder {
+            &[item("Remove from Folder", "take-out")]
+        } else {
+            &[]
+        };
+        let pinned = self.settings.as_ref().map(|_| self.pinned().contains(&key));
+        apps::app_menu(app, &key, "grid", &[open], pinned, leaving)
     }
 
     pub(super) fn offer_sorting(self: &Rc<Self>, x: f64, y: f64) {

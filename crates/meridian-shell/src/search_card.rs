@@ -19,7 +19,7 @@ use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
-    Shell, apps, calculator,
+    Shell, apps, calculator, menu,
     motion::{self, Spring, Sprung, Unfold},
     search::{
         SESSION_ACTIONS, SETTINGS_PAGES, Searchable, Usage, find_apps, finds, remember_started,
@@ -129,6 +129,7 @@ pub struct SearchCard {
     hits: RefCell<Vec<Hit>>,
     widgets: RefCell<Vec<gtk::Widget>>,
     selected: Cell<usize>,
+    menu_open: Cell<bool>,
     reports: Rc<Reports>,
 }
 
@@ -216,6 +217,7 @@ impl SearchCard {
             hits: RefCell::default(),
             widgets: RefCell::default(),
             selected: Cell::new(0),
+            menu_open: Cell::new(false),
             reports: Rc::default(),
         });
         search.connect(shell);
@@ -242,7 +244,7 @@ impl SearchCard {
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
         keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(search) = weak.upgrade() else {
+            let Some(search) = weak.upgrade().filter(|search| !search.menu_open.get()) else {
                 return glib::Propagation::Proceed;
             };
             match key {
@@ -334,6 +336,66 @@ impl SearchCard {
             }
         });
         self.application.add_action(&end);
+        self.add_app_actions();
+    }
+
+    fn add_app_actions(self: &Rc<Self>) {
+        let actions = gio::SimpleActionGroup::new();
+        for name in ["open", "new-window", "pin", "unpin"] {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |action, id| {
+                if let (Some(search), Some(id)) =
+                    (weak.upgrade(), id.and_then(glib::Variant::get::<String>))
+                {
+                    search.run_app_action(&action.name(), &id);
+                }
+            });
+            actions.add_action(&action);
+        }
+        let run = gio::SimpleAction::new("run", glib::VariantTy::new("(ss)").ok());
+        let weak = Rc::downgrade(self);
+        run.connect_activate(move |_, chosen| {
+            if let (Some(search), Some((id, action))) = (
+                weak.upgrade(),
+                chosen.and_then(glib::Variant::get::<(String, String)>),
+            ) && let Some(app) = search.app(&id)
+            {
+                let display = WidgetExt::display(&search.window);
+                app.launch_action(&action, Some(&apps::launch_context(&display)));
+                search.started(&app);
+            }
+        });
+        actions.add_action(&run);
+        self.window.insert_action_group("search", Some(&actions));
+    }
+
+    fn run_app_action(&self, action: &str, id: &str) {
+        if let ("pin" | "unpin", Some(settings)) = (action, &self.settings) {
+            apps::pin_to_dock(settings, id, action == "pin");
+        } else if let Some(app) = self.app(id) {
+            apps::launch(
+                &app,
+                action == "new-window",
+                &WidgetExt::display(&self.window),
+            );
+            self.started(&app);
+        }
+    }
+
+    fn started(&self, app: &gio_unix::DesktopAppInfo) {
+        if let Some(settings) = &self.settings {
+            remember_started(settings, app);
+        }
+        self.done();
+    }
+
+    fn app(&self, id: &str) -> Option<gio_unix::DesktopAppInfo> {
+        self.apps
+            .borrow()
+            .iter()
+            .find(|(kept, _, _)| kept == id)
+            .map(|(_, app, _)| app.clone())
     }
 
     fn toggle(self: &Rc<Self>) {
@@ -674,6 +736,9 @@ impl SearchCard {
                     }
                 });
                 row.add_controller(click);
+                if let Opens::App(app) = &hit.opens {
+                    self.offer_menu(&row, index, app);
+                }
                 self.rows.append(&row);
                 row
             })
@@ -689,6 +754,64 @@ impl SearchCard {
         drop(hits);
         self.widgets.replace(widgets);
         self.select(0);
+    }
+
+    fn offer_menu(
+        self: &Rc<Self>,
+        row: &gtk::Widget,
+        index: usize,
+        app: &gio_unix::DesktopAppInfo,
+    ) {
+        let click = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .build();
+        let (weak, app) = (Rc::downgrade(self), app.clone());
+        click.connect_pressed(move |click, _, x, y| {
+            let (Some(search), Some(row), Some(id)) = (
+                weak.upgrade(),
+                click.widget(),
+                gio::prelude::AppInfoExt::id(&app),
+            ) else {
+                return;
+            };
+            click.set_state(gtk::EventSequenceState::Claimed);
+            search.select(index);
+            let pinned = search.settings.as_ref().map(|settings| {
+                settings
+                    .strv("favorite-apps")
+                    .iter()
+                    .any(|pinned| *pinned == id)
+            });
+            let open = gio::MenuItem::new(Some("Open"), None);
+            open.set_action_and_target_value(Some("search.open"), Some(&id.to_variant()));
+            let model = apps::app_menu(&app, &id, "search", &[open], pinned, &[]);
+            let popover = gtk::PopoverMenu::from_model(Some(&model));
+            popover.set_parent(&row);
+            popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+            popover.set_position(gtk::PositionType::Bottom);
+            popover.set_halign(gtk::Align::Start);
+            search.show_menu(popover.upcast_ref());
+        });
+        row.add_controller(click);
+    }
+
+    fn show_menu(self: &Rc<Self>, popover: &gtk::Popover) {
+        let weak = Rc::downgrade(self);
+        // Unparented once closed, after the item it chose has run.
+        popover.connect_closed(move |popover| {
+            if let Some(search) = weak.upgrade() {
+                search.menu_open.set(false);
+            }
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        });
+        self.menu_open.set(true);
+        menu::dress(&self.shell, popover, menu::Opens::Downward);
+        popover.popup();
     }
 
     fn select(&self, index: usize) {
@@ -750,6 +873,10 @@ impl SearchCard {
             }
         }
         drop(hits);
+        self.done();
+    }
+
+    fn done(&self) {
         match self.way.get() {
             Way::Alone => self.close(),
             Way::Overview => {

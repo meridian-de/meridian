@@ -1382,7 +1382,7 @@ impl Dock {
     }
 
     fn show_menu(self: &Rc<Self>, item: &Rc<Item>) {
-        let menu = gio::Menu::new();
+        let mut menu = gio::Menu::new();
         let windows = self.windows_of(item);
         match item.kind {
             Kind::Launcher => return,
@@ -1424,61 +1424,43 @@ impl Dock {
                     &window.id.to_variant(),
                 ));
             }
-            Kind::App => self.append_app_items(&menu, item, &windows),
+            Kind::App => menu = self.app_menu(item, &windows),
         }
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         menu::cut_short(popover.upcast_ref(), MENU_CHARS);
         self.show_popover(item, popover.upcast_ref());
     }
 
-    fn append_app_items(&self, menu: &gio::Menu, item: &Item, windows: &[crate::wayland::Window]) {
-        if !windows.is_empty() {
-            let section = gio::Menu::new();
-            for window in windows {
+    fn app_menu(&self, item: &Item, windows: &[crate::wayland::Window]) -> gio::Menu {
+        let focusing: Vec<gio::MenuItem> = windows
+            .iter()
+            .map(|window| {
                 let title = if window.title.is_empty() {
                     &window.app_id
                 } else {
                     &window.title
                 };
-                section.append_item(&menu_item(title, "dock.focus", &window.id.to_variant()));
-            }
-            menu.append_section(None, &section);
-        }
-        if let Some(app) = item.app.borrow().as_ref() {
-            let own = gio::Menu::new();
-            for action in app.list_actions() {
-                if action != "new-window" {
-                    let entry = gio::MenuItem::new(Some(&app.action_name(&action)), None);
-                    entry.set_action_and_target_value(
-                        Some("dock.run"),
-                        Some(&(item.key.as_str(), action.as_str()).to_variant()),
-                    );
-                    own.append_item(&entry);
-                }
-            }
-            if own.n_items() > 0 {
-                menu.append_section(None, &own);
-            }
-        }
-        let section = gio::Menu::new();
-        let key = item.key.to_variant();
-        if item.app.borrow().is_some() {
-            section.append_item(&menu_item("New Window", "dock.new-window", &key));
-            if item.pinned.get() {
-                section.append_item(&menu_item("Unpin from Dock", "dock.unpin", &key));
-            } else if self.settings.is_some() {
-                section.append_item(&menu_item("Pin to Dock", "dock.pin", &key));
-            }
-        }
-        if !windows.is_empty() {
-            let label = if windows.len() == 1 {
-                "Quit"
-            } else {
-                "Quit All Windows"
-            };
-            section.append_item(&menu_item(label, "dock.quit", &key));
-        }
-        menu.append_section(None, &section);
+                menu_item(title, "dock.focus", &window.id.to_variant())
+            })
+            .collect();
+        let quit = if windows.len() > 1 {
+            "Quit All Windows"
+        } else {
+            "Quit"
+        };
+        let quitting: Vec<gio::MenuItem> = (!windows.is_empty())
+            .then(|| menu_item(quit, "dock.quit", &item.key.to_variant()))
+            .into_iter()
+            .collect();
+        let Some(app) = item.app.borrow().clone() else {
+            return menu::sections(&[&focusing, &quitting]);
+        };
+        let pinned = if item.pinned.get() {
+            Some(true)
+        } else {
+            self.settings.as_ref().map(|_| false)
+        };
+        apps::app_menu(&app, &item.key, "dock", &focusing, pinned, &quitting)
     }
 
     fn show_popover(self: &Rc<Self>, item: &Item, popover: &gtk::Popover) {

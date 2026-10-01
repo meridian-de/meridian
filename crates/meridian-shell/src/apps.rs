@@ -246,6 +246,63 @@ fn unit_escape(name: &str) -> String {
         .collect()
 }
 
+/// The menu of `app` the dock, Show Apps and Search all give it: `lead`,
+/// then New Window, where the app can have another, with what its desktop
+/// entry offers, then Pin to Dock or Unpin from Dock as `pinned` says, or
+/// neither with no dock to pin to, and `last`. Its own items run the
+/// actions of `group` on `key`: `new-window`, `pin`, `unpin`, and `run`
+/// with the name of the entry's action too.
+pub fn app_menu(
+    app: &gio_unix::DesktopAppInfo,
+    key: &str,
+    group: &str,
+    lead: &[gio::MenuItem],
+    pinned: Option<bool>,
+    last: &[gio::MenuItem],
+) -> gio::Menu {
+    let item = |label: &str, action: &str, target: glib::Variant| {
+        let item = gio::MenuItem::new(Some(label), None);
+        item.set_action_and_target_value(Some(&format!("{group}.{action}")), Some(&target));
+        item
+    };
+    let mut doing = Vec::new();
+    if opens_more_windows(app) {
+        doing.push(item("New Window", "new-window", key.to_variant()));
+    }
+    for action in app.list_actions() {
+        if action != "new-window" {
+            let target = (key, action.as_str()).to_variant();
+            doing.push(item(&app.action_name(&action), "run", target));
+        }
+    }
+    let mut keeping = Vec::new();
+    match pinned {
+        Some(true) => keeping.push(item("Unpin from Dock", "unpin", key.to_variant())),
+        Some(false) => keeping.push(item("Pin to Dock", "pin", key.to_variant())),
+        None => {}
+    }
+    keeping.extend_from_slice(last);
+    crate::menu::sections(&[lead, &doing, &keeping])
+}
+
+/// Pins the app whose desktop file is `id` to the dock, at its end, or
+/// unpins it, in `org.meridian.dock`.
+pub fn pin_to_dock(settings: &gio::Settings, id: &str, pinned: bool) {
+    let mut ids: Vec<String> = settings
+        .strv("favorite-apps")
+        .iter()
+        .map(ToString::to_string)
+        .filter(|kept| kept != id)
+        .collect();
+    if pinned {
+        ids.push(id.to_owned());
+    }
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    if let Err(error) = settings.set_strv("favorite-apps", ids) {
+        glib::g_warning!(crate::LOG_DOMAIN, "cannot pin {id}: {error}");
+    }
+}
+
 /// Starts `app` on `files`.
 pub fn open_with(app: &gio_unix::DesktopAppInfo, files: &[gio::File], display: &gdk::Display) {
     if let Err(error) = app.launch(files, Some(&launch_context(display))) {

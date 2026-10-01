@@ -763,9 +763,8 @@ fn an_icon_s_menu_has_what_its_app_s_entry_offers() {
     compositor.right_click(x, y);
     wait_until("the menu to open", || dock.card_width() > 0);
     dock.settle();
-    // The app's own action comes first, with no window open, at the top
-    // of the three.
-    dock.click((x, y - 170));
+    // The app's own action comes after New Window, with no window open.
+    dock.click((x, y - 126));
     wait_until("the app's own action run", || {
         greeted(&dock.session).exists()
     });
@@ -2523,7 +2522,7 @@ fn a_tile_s_menu_opens_its_app_and_pins_it_to_the_dock() {
     let dock = two_pages();
     open_grid(&dock);
     let compositor = dock.session.compositor();
-    let pin = MENU_FIRST + 2 * MENU_NEXT + MENU_RULE;
+    let pin = MENU_FIRST + 2 * MENU_NEXT + 2 * MENU_RULE;
     compositor.right_click(TOOLS.0, TOOLS.1);
     dock.settle();
     dock.click((TOOLS.0, TOOLS.1 + pin));
@@ -2590,7 +2589,7 @@ fn an_app_leaves_its_folder_from_its_menu() {
     // Past Open and New Window, and Pin to Dock.
     dock.click((
         TOOLS_ALPHA.0,
-        TOOLS_ALPHA.1 + MENU_FIRST + 3 * MENU_NEXT + MENU_RULE + 7,
+        TOOLS_ALPHA.1 + MENU_FIRST + 3 * MENU_NEXT + 2 * MENU_RULE,
     ));
     wait_until("Alpha out of the folder", || {
         folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")

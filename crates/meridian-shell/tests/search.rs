@@ -347,6 +347,85 @@ fn a_click_on_a_row_opens_it() {
     assert_eq!(searching.launches(ALPHA), 0);
 }
 
+const MENU_FIRST: i32 = 43;
+const MENU_NEXT: i32 = 44;
+const MENU_RULE: i32 = 9;
+
+fn row_menu(searching: &Searching, text: &str) -> (i32, i32) {
+    searching.open();
+    let card = searching.typed(text);
+    let at = (card.x + 200, card.y + 56 + 8 + 22);
+    let compositor = searching.session.compositor();
+    compositor.right_click(at.0, at.1);
+    compositor.settle();
+    at
+}
+
+#[test]
+fn the_menu_of_an_app_s_row_has_what_its_entry_offers() {
+    let searching = Searching::start();
+    let greeted = searching.session.directory().join("greeted");
+    install(
+        &searching.session,
+        "org.example.Greeter",
+        "true",
+        &format!(
+            "Actions=greet;\n\n[Desktop Action greet]\nName=Greet\n\
+             Exec=sh -c \"echo >> {}\"\n",
+            greeted.display()
+        ),
+    );
+    let (x, y) = row_menu(&searching, "greeter");
+    // Past Open, and New Window.
+    searching
+        .session
+        .compositor()
+        .click(x + 60, y + MENU_FIRST + 2 * MENU_NEXT + MENU_RULE);
+    wait_until("the app's own action run", || greeted.exists());
+    wait_until("the card gone", || !searching.field_shown());
+}
+
+#[test]
+fn an_app_is_pinned_to_the_dock_from_its_row_s_menu() {
+    let searching = Searching::start();
+    let (x, y) = row_menu(&searching, "beta");
+    // Past Open, and New Window.
+    searching
+        .session
+        .compositor()
+        .click(x + 60, y + MENU_FIRST + 2 * MENU_NEXT + 2 * MENU_RULE);
+    wait_until("Beta pinned", || {
+        searching
+            .setting("favorite-apps")
+            .contains(&format!("'{BETA}.desktop'"))
+    });
+    assert!(searching.field_shown(), "pinning closed the card");
+    assert_eq!(searching.launches(BETA), 0);
+}
+
+#[test]
+fn escape_closes_a_row_s_menu_and_leaves_the_card_open() {
+    let searching = Searching::start();
+    let compositor = searching.session.compositor();
+    searching.open();
+    let card = searching.typed("beta");
+    let before = compositor.screenshot();
+    let (x, y) = (card.x + 200, card.y + 56 + 8 + 22);
+    let under = (x + 60, y + MENU_FIRST + MENU_NEXT + MENU_RULE);
+    let on_menu = || {
+        let now = compositor.screenshot();
+        (0..10).any(|dx| now.pixel(under.0 + dx, under.1) != before.pixel(under.0 + dx, under.1))
+    };
+    compositor.right_click(x, y);
+    wait_until("the menu open", on_menu);
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the menu closed", || !on_menu());
+    compositor.settle();
+    assert!(searching.field_shown(), "Escape closed the card too");
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the card gone", || !searching.field_shown());
+}
+
 fn unlike(image: &Image, first: (i32, i32), second: (i32, i32), size: i32) -> usize {
     (0..size)
         .flat_map(|dy| (0..size).map(move |dx| (dx, dy)))
