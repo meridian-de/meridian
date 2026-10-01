@@ -45,6 +45,10 @@ button.app-grid-tile.drop-target {
 button.app-grid-tile label {
     text-shadow: 0 1px 3px alpha(black, 0.5);
 }
+/* A tile's menu is in the tile, but is not drawn over the wallpaper. */
+button.app-grid-tile popover label {
+    text-shadow: none;
+}
 button.app-grid-tile image.sandboxed {
     -gtk-icon-size: 20px;
     color: white;

@@ -2,6 +2,7 @@ window.window-menu {
     background: none;
 }
 popover.card-menu > contents {
+    min-width: 0;
     margin: 16px 12px 8px;
     padding: 0;
     background: none;
