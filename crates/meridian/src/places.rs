@@ -191,7 +191,11 @@ impl State {
     }
 
     pub(crate) fn put_where_last(&mut self, id: WindowId) {
-        let Some(window) = self.shell.window(id) else {
+        let Some(window) = self
+            .shell
+            .window(id)
+            .filter(|window| window.filling.is_none())
+        else {
             return;
         };
         let Some(app) = kept_app(window) else {

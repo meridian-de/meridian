@@ -17,7 +17,7 @@ use smithay::{
 };
 
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle, WEnum,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region,
@@ -191,6 +191,9 @@ pub struct Solid {
     /// Tells the test the outputs its window is on and the scales it is
     /// asked to draw at.
     pub scales: bool,
+    /// Asks to be fullscreen on the output of this name before it first
+    /// draws, as games do.
+    pub fullscreen_on: Option<String>,
     /// Asks, each time it draws, to be told when to draw next, and tells
     /// the test when it is.
     pub frames: bool,
@@ -311,6 +314,7 @@ impl Solid {
             single_pixel: false,
             presentation: false,
             scales: false,
+            fullscreen_on: None,
             frames: false,
             playing: false,
             lag: 0,
@@ -339,6 +343,11 @@ impl Solid {
     pub fn hearing_scales(mut self) -> Self {
         self.input = true;
         self.scales = true;
+        self
+    }
+
+    pub fn fullscreen_on(mut self, output: &str) -> Self {
+        self.fullscreen_on = Some(output.to_owned());
         self
     }
 
@@ -655,9 +664,11 @@ struct Client {
     xkb: Option<xkb::State>,
     heard: Option<Sender<Heard>>,
     windows: Vec<Window>,
+    outputs: Vec<(wl_output::WlOutput, String)>,
     turns: Turns,
 }
 
+#[allow(clippy::too_many_lines)]
 fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
     let Ok(connection) = Connection::from_socket(stream) else {
         return;
@@ -702,6 +713,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         xkb: None,
         heard,
         windows: Vec::new(),
+        outputs: Vec::new(),
         turns: Turns::default(),
         options,
     };
@@ -724,8 +736,8 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         client.presentation = Some(globals.bind(&handle, 1..=2, ()).expect("wp_presentation"));
     }
     client.take_tablets(&globals, &handle);
-    if client.options.scales {
-        client.listen_for_scales(&globals, &handle);
+    if !client.listen_for_outputs(&globals, &mut queue) {
+        return;
     }
     if let Some(PointerImage::Shape(_)) = client.options.cursor {
         client.cursor_shapes = Some(
@@ -762,23 +774,29 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
 }
 
 impl Client {
-    fn listen_for_scales(&mut self, globals: &GlobalList, handle: &QueueHandle<Self>) {
-        self.fractional_scales = Some(
-            globals
-                .bind(handle, 1..=1, ())
-                .expect("wp_fractional_scale_manager_v1"),
-        );
+    fn listen_for_outputs(&mut self, globals: &GlobalList, queue: &mut EventQueue<Self>) -> bool {
+        let handle = queue.handle();
+        if self.options.scales {
+            self.fractional_scales = Some(
+                globals
+                    .bind(&handle, 1..=1, ())
+                    .expect("wp_fractional_scale_manager_v1"),
+            );
+        } else if self.options.fullscreen_on.is_none() {
+            return true;
+        }
         // Entering an output is told by the client's own object for it.
         globals.contents().with_list(|list| {
             for global in list.iter().filter(|global| global.interface == "wl_output") {
                 globals.registry().bind::<wl_output::WlOutput, _, _>(
                     global.name,
                     global.version.min(4),
-                    handle,
+                    &handle,
                     (),
                 );
             }
         });
+        self.options.fullscreen_on.is_none() || queue.roundtrip(self).is_ok()
     }
 
     fn window_surface(&self, handle: &QueueHandle<Self>) -> wl_surface::WlSurface {
@@ -804,6 +822,12 @@ impl Client {
         toplevel.set_parent(parent);
         if let Some((width, height)) = self.options.min_size.filter(|_| !child) {
             toplevel.set_min_size(width, height);
+        }
+        let fullscreen_on = self.options.fullscreen_on.as_ref().filter(|_| !child);
+        if let Some((output, _)) =
+            fullscreen_on.and_then(|name| self.outputs.iter().find(|(_, named)| named == name))
+        {
+            toplevel.set_fullscreen(Some(output));
         }
         let modal = if child {
             self.options.child == Some(Child::Modal)
@@ -2084,7 +2108,6 @@ ignore_events!(
     wp_viewport::WpViewport,
     wp_presentation::WpPresentation,
     wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
-    wl_output::WlOutput,
     wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 );
@@ -2125,6 +2148,21 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Client {
     ) {
         if let wp_presentation_feedback::Event::Presented { refresh, .. } = event {
             client.hear(Heard::Presented { refresh });
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for Client {
+    fn event(
+        client: &mut Self,
+        output: &wl_output::WlOutput,
+        event: wl_output::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event {
+            client.outputs.push((output.clone(), name));
         }
     }
 }

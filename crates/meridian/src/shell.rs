@@ -312,15 +312,19 @@ impl State {
                 window.sticky = sticky;
             }
             let size = window.frame().size;
+            let filling = window.filling.is_some();
             window.location = match (over_parent, area) {
+                // Over the output it was filled on before it opened.
+                _ if filling => window.location,
                 (Some(over), _) => over,
                 (None, Some(area)) => centered_on(size, area),
                 (None, None) => Point::default(),
             };
-            window.centred = (over_parent.is_none() && area.is_some()).then(|| Centred {
-                at: window.location,
-                middle: window.location + Point::from((size.w / 2, size.h / 2)),
-            });
+            window.centred =
+                (!filling && over_parent.is_none() && area.is_some()).then(|| Centred {
+                    at: window.location,
+                    middle: window.location + Point::from((size.w / 2, size.h / 2)),
+                });
         }
         if opening && parent.is_none() {
             self.put_where_last(id);
@@ -806,22 +810,37 @@ impl State {
     }
 
     pub fn set_fullscreen(&mut self, id: WindowId, fullscreen: bool) {
+        self.set_fullscreen_on(id, fullscreen, None);
+    }
+
+    pub(crate) fn set_fullscreen_on(
+        &mut self,
+        id: WindowId,
+        fullscreen: bool,
+        on: Option<&Output>,
+    ) {
         let Some(window) = self.shell.window(id) else {
             return;
         };
         // Toolkits ask for what a window is already with each change of
         // state, maximizing too: answered as it is, without a dip.
-        if window.fullscreen() == fullscreen {
+        let staying = window.fullscreen() == fullscreen
+            && (!fullscreen || on.is_none_or(|on| window.filling.as_ref() == Some(on)));
+        if staying {
             window.toplevel().send_configure();
             return;
         }
         // Taken before fullscreen hides the titlebar the frame counts.
         let frame = window.frame();
-        let dipped = window.drawn() && self.dip(id, fullscreen, center(frame));
+        let mapped = window.mapped;
+        let output = on.cloned().or_else(|| self.output_at(center(frame)));
+        let middle = output
+            .as_ref()
+            .map_or(center(frame), |output| center(output_area(output)));
+        let dipped = window.drawn() && self.dip(id, fullscreen, middle);
         if !dipped {
             self.reshape(id);
         }
-        let output = self.output_at(center(frame));
         let Some(window) = self.shell.window(id) else {
             return;
         };
@@ -839,7 +858,7 @@ impl State {
             .is_some_and(|window| window.fills() || window.tile.is_some());
         match output {
             Some(output) if fills => {
-                if let Some(window) = self.shell.window_mut(id) {
+                if mapped && let Some(window) = self.shell.window_mut(id) {
                     window.restore.get_or_insert(frame);
                 }
                 self.fill(id, &output);
@@ -863,8 +882,10 @@ impl State {
             Some(tile) if !window.maximized() => tile.area(usable_area(output), gaps),
             _ => usable_area(output),
         };
-        let frame = window.frame();
-        window.restore.get_or_insert(frame);
+        // Filled before it opened, it has no frame of its own to go back to.
+        if window.mapped {
+            window.restore.get_or_insert(window.frame());
+        }
         window.filling = Some(output.clone());
         window.location = area.loc;
         window.resize_anchor = None;
@@ -890,20 +911,27 @@ impl State {
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
-        window.filling = None;
+        let filled = window.filling.take().is_some();
         window.gapped = false;
         if window.tile.take().is_some() {
             window.tell_maximized(false);
             window.tell_tiled();
         }
-        if let Some(restore) = window.restore.take() {
-            window.location = restore.loc;
-            window.resize_anchor = None;
-            let size: Size<i32, Logical> =
-                (restore.size.w, restore.size.h - window.titlebar_height()).into();
-            window
+        match window.restore.take() {
+            Some(restore) => {
+                window.location = restore.loc;
+                window.resize_anchor = None;
+                let size: Size<i32, Logical> =
+                    (restore.size.w, restore.size.h - window.titlebar_height()).into();
+                window
+                    .toplevel()
+                    .with_pending_state(|state| state.size = Some(size));
+            }
+            // Filled since before it opened: its client picks its size.
+            None if filled => window
                 .toplevel()
-                .with_pending_state(|state| state.size = Some(size));
+                .with_pending_state(|state| state.size = None),
+            None => {}
         }
         window.toplevel().send_pending_configure();
     }

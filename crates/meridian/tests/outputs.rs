@@ -637,6 +637,36 @@ fn a_fullscreen_window_that_asks_is_shown_as_soon_as_it_is_drawn() {
 }
 
 #[test]
+fn a_window_goes_fullscreen_on_the_output_it_asks_for() {
+    let (session, left, right) = two_outputs();
+    let left = session.output(&left);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(left.x + WIDTH / 2),
+        y: f64::from(left.y + HEIGHT / 2),
+    }));
+    let (_client, game) = session.open_window(
+        Solid::new("game", 0x00FF00)
+            .size(300, 200)
+            .fullscreen_on(&right),
+    );
+    let right = session.output(&right);
+    wait_until(
+        || frame(&placed(&session, game.id)) == area(&right),
+        "fullscreen on the output asked for",
+    );
+
+    // Fullscreen since before it opened, it takes a size of its own after.
+    session.fullscreen(game.id, Switch::Off);
+    wait_until(
+        || {
+            let window = placed(&session, game.id);
+            (window.width, window.height) == (300, 240) && inside(&window, &right)
+        },
+        "its own size on the output",
+    );
+}
+
+#[test]
 fn a_frameless_window_over_all_the_output_that_asks_is_shown_as_soon_as_it_is_drawn() {
     let session = Session::start();
     let (width, height) = session.size;

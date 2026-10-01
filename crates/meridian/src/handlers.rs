@@ -14,6 +14,7 @@ use smithay::{
         keyboard::LedState,
         pointer::{CursorImageStatus, Focus, PointerHandle},
     },
+    output::Output,
     reexports::{
         wayland_protocols::xdg::{
             decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
@@ -448,13 +449,14 @@ impl XdgShellHandler for State {
         }
     }
 
-    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, output: Option<WlOutput>) {
         if let Some(id) = self
             .shell
             .window_by_surface(surface.wl_surface())
             .map(|window| window.id)
         {
-            self.set_fullscreen(id, true);
+            let output = output.as_ref().and_then(Output::from_resource);
+            self.set_fullscreen_on(id, true, output.as_ref());
         }
     }
 
