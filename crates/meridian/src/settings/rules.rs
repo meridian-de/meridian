@@ -1,5 +1,5 @@
-//! Rules for windows as they open, by app and title: which workspace they
-//! go to, how large and where, and how they are kept.
+//! Rules for windows as they open, by app, title and tag: which workspace
+//! they go to, how large and where, and how they are kept.
 
 use glib::{Variant, VariantDict};
 
@@ -11,6 +11,10 @@ pub struct WindowRule {
     pub app_id: String,
     /// Found anywhere in the title; empty matches every title.
     pub title: String,
+    /// Matched whole: the tag the app gives the window over
+    /// xdg-toplevel-tag, which stays as its title changes; empty matches
+    /// every window.
+    pub tag: String,
     /// Counted from one.
     pub workspace: Option<usize>,
     /// Of what the client draws, the titlebar aside.
@@ -32,9 +36,10 @@ pub struct WindowRule {
 const LEAST_OPACITY: f64 = 0.1;
 
 impl WindowRule {
-    fn matches(&self, app_id: &str, title: &str) -> bool {
+    fn matches(&self, app_id: &str, title: &str, tag: &str) -> bool {
         (self.app_id.is_empty() || self.app_id.eq_ignore_ascii_case(app_id))
             && title.contains(&self.title)
+            && (self.tag.is_empty() || self.tag == tag)
     }
 
     fn from_dict(dict: &VariantDict) -> Self {
@@ -49,6 +54,11 @@ impl WindowRule {
                 .unwrap_or_default(),
             title: dict
                 .lookup::<String>("title")
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+            tag: dict
+                .lookup::<String>("tag")
                 .ok()
                 .flatten()
                 .unwrap_or_default(),
@@ -88,10 +98,15 @@ pub fn read_window_rules(value: &Variant) -> Vec<WindowRule> {
 
 /// Every rule matching a window, taken together: later rules over earlier
 /// ones where both say.
-pub fn window_rule(rules: &[WindowRule], app_id: &str, title: &str) -> Option<WindowRule> {
+pub fn window_rule(
+    rules: &[WindowRule],
+    app_id: &str,
+    title: &str,
+    tag: &str,
+) -> Option<WindowRule> {
     rules
         .iter()
-        .filter(|rule| rule.matches(app_id, title))
+        .filter(|rule| rule.matches(app_id, title, tag))
         .cloned()
         .reduce(|earlier, later| WindowRule {
             workspace: later.workspace.or(earlier.workspace),
@@ -175,16 +190,31 @@ mod tests {
                 ..WindowRule::default()
             },
         ];
-        let rule = window_rule(&rules, "ORG.example.chat", "Call with a friend").unwrap();
+        let rule = window_rule(&rules, "ORG.example.chat", "Call with a friend", "").unwrap();
         assert_eq!(rule.workspace, Some(4));
         assert_eq!(rule.size, Some((400, 300)));
         assert!(rule.sticky && !rule.above);
         assert_eq!(
-            window_rule(&rules, "org.example.Chat", "Messages")
+            window_rule(&rules, "org.example.Chat", "Messages", "")
                 .unwrap()
                 .workspace,
             Some(2)
         );
-        assert!(window_rule(&rules, "org.example.Mail", "Inbox").is_none());
+        assert!(window_rule(&rules, "org.example.Mail", "Inbox", "").is_none());
+    }
+
+    #[test]
+    fn a_rule_with_a_tag_matches_only_windows_given_it() {
+        let rules = [WindowRule {
+            app_id: "org.example.Mail".to_owned(),
+            tag: "composer".to_owned(),
+            above: true,
+            ..WindowRule::default()
+        }];
+        let matched = |title, tag| window_rule(&rules, "org.example.Mail", title, tag).is_some();
+        assert!(matched("New Message", "composer"));
+        assert!(matched("Re: Lunch", "composer"));
+        assert!(!matched("Inbox", "main window"));
+        assert!(!matched("Inbox", ""));
     }
 }

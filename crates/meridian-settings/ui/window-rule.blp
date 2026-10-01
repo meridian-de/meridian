@@ -30,7 +30,7 @@ Adw.Dialog dialog {
 
     content: Adw.PreferencesPage {
       Adw.PreferencesGroup {
-        description: "Windows matching both; leave one empty to match any";
+        description: "Windows matching all three; leave one empty to match any";
 
         Adw.EntryRow app_id {
           title: "App ID";
@@ -66,6 +66,10 @@ Adw.Dialog dialog {
 
         Adw.EntryRow title {
           title: "Title Contains";
+        }
+
+        Adw.EntryRow tag {
+          title: "Tag";
         }
       }
 

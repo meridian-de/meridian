@@ -74,6 +74,7 @@ use wayland_protocols::xdg::{
     dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1},
     shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base},
     toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1, xdg_toplevel_icon_v1},
+    toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1,
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
@@ -179,6 +180,8 @@ pub struct Solid {
     pub content: Option<wp_content_type_v1::Type>,
     /// An icon from the theme, set over xdg-toplevel-icon.
     pub icon_name: Option<String>,
+    /// What it calls its window, over xdg-toplevel-tag.
+    pub tag: Option<String>,
     /// A 16 by 16 icon of this color, 0xRRGGBB.
     pub icon_color: Option<u32>,
     /// What it is drawn with in place of its color, 0xAARRGGBB,
@@ -319,6 +322,7 @@ impl Solid {
             tearing: false,
             content: None,
             icon_name: None,
+            tag: None,
             icon_color: None,
             tint: None,
             glass: None,
@@ -414,6 +418,11 @@ impl Solid {
     pub fn contrast(mut self, contrast: meridian_glass_v1::Contrast) -> Self {
         let pane = self.glass.as_mut().expect("glass to set the contrast of");
         pane.contrast = contrast;
+        self
+    }
+
+    pub fn tagged(mut self, tag: &str) -> Self {
+        self.tag = Some(tag.to_owned());
         self
     }
 
@@ -670,6 +679,7 @@ struct Client {
         Option<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1>,
     idle_inhibitors: Option<zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1>,
     icons: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
+    tags: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
     glass: Option<meridian_glass_manager_v1::MeridianGlassManagerV1>,
     dmabufs: Option<(zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, GbmDevice<File>)>,
     single_pixel: Option<(
@@ -721,6 +731,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         idle_inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         icons: globals.bind(&handle, 1..=1, ()).ok(),
+        tags: globals.bind(&handle, 1..=1, ()).ok(),
         glass: globals.bind(&handle, 1..=1, ()).ok(),
         dmabufs: None,
         single_pixel: None,
@@ -893,6 +904,10 @@ impl Client {
         }
         if !child {
             self.set_icon(&toplevel, handle);
+            if let Some(tag) = &self.options.tag {
+                let tags = self.tags.as_ref().expect("xdg_toplevel_tag_manager_v1");
+                tags.set_toplevel_tag(&toplevel, tag.clone());
+            }
         }
         if self.options.inhibit_idle && !child {
             let inhibitors = self
@@ -2199,6 +2214,7 @@ ignore_events!(
     zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
+    xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1,
     xdg_toplevel_icon_v1::XdgToplevelIconV1,
     meridian_glass_manager_v1::MeridianGlassManagerV1,
     meridian_glass_v1::MeridianGlassV1,

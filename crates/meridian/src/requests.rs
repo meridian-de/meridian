@@ -202,7 +202,10 @@ impl State {
         let Some(window) = self.shell.window(id).map(|window| self.window_info(window)) else {
             return;
         };
-        let event = Event::Window { change, window };
+        let event = Event::Window {
+            change,
+            window: Box::new(window),
+        };
         self.subscribers
             .retain_mut(|subscriber| subscriber.tell(&event));
     }
@@ -277,6 +280,7 @@ impl State {
             id: window.id,
             app_id: window.app_id(),
             title: window.title(),
+            tag: window.tag(),
             pid,
             focused: self.focused() == Some(window.id),
             minimized: window.minimized,

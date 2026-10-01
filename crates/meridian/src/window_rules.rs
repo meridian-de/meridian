@@ -22,6 +22,7 @@ impl State {
             &self.shell.desktop.window_rules,
             &window.app_id(),
             &window.title(),
+            &window.tag(),
         )
     }
 
@@ -118,8 +119,13 @@ impl State {
                 continue;
             };
             let dialog = window.parent().is_some();
-            let was = crate::settings::window_rule(before, &window.app_id(), &window.title())
-                .unwrap_or_default();
+            let was = crate::settings::window_rule(
+                before,
+                &window.app_id(),
+                &window.title(),
+                &window.tag(),
+            )
+            .unwrap_or_default();
             let rule = self.rule_of(id).unwrap_or_default();
             if rule.titlebar != was.titlebar {
                 self.apply_titlebar_rule(id);

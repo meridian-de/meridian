@@ -38,6 +38,7 @@ impl Shell {
                         &self.desktop.window_rules,
                         &window.app_id(),
                         &window.title(),
+                        &window.tag(),
                     )
                     .is_some_and(|rule| rule.hidden_from_captures)
             })

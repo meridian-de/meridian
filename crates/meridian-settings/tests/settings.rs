@@ -1374,8 +1374,10 @@ mod window_rules {
     const REMOVE_FIRST: (i32, i32) = (845, 153);
     // In the rule's dialog.
     const SAVE: (i32, i32) = (673, 42);
-    const NEXT_WORKSPACE: (i32, i32) = (663, 321);
-    const ABOVE: (i32, i32) = (658, 603);
+    // In the rule's dialog, with the window 900 tall.
+    const SAVE_LOWER: (i32, i32) = (673, 67);
+    const NEXT_WORKSPACE: (i32, i32) = (663, 401);
+    const ABOVE: (i32, i32) = (658, 683);
 
     fn with_a_rule() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -1411,14 +1413,14 @@ mod window_rules {
 
     #[test]
     fn adding_a_rule() {
-        let settings = with_a_rule();
+        let settings = with_a_rule().tall(900);
         settings.click_to_open(ADD.0, ADD.1);
         settings.session.compositor().type_text("org.example.Notes");
         settings.click(NEXT_WORKSPACE.0, NEXT_WORKSPACE.1);
         settings.click(NEXT_WORKSPACE.0, NEXT_WORKSPACE.1);
         settings.click(NEXT_WORKSPACE.0, NEXT_WORKSPACE.1);
         settings.click(ABOVE.0, ABOVE.1);
-        settings.click(SAVE.0, SAVE.1);
+        settings.click(SAVE_LOWER.0, SAVE_LOWER.1);
         wait_rules(&settings, "the rule added after the first", |rules| {
             let added = rules.find("'org.example.Notes'");
             added > rules.find("'org.example.Chat'")
@@ -1428,11 +1430,26 @@ mod window_rules {
     }
 
     #[test]
+    fn a_rule_for_the_windows_an_app_tags() {
+        const TAG: (i32, i32) = (480, 283);
+        let settings = with_a_rule().tall(900);
+        settings.click_to_open(ADD.0, ADD.1);
+        settings.session.compositor().type_text("org.example.Mail");
+        settings.click(TAG.0, TAG.1);
+        settings.session.compositor().type_text("composer");
+        settings.click(ABOVE.0, ABOVE.1);
+        settings.click(SAVE_LOWER.0, SAVE_LOWER.1);
+        wait_rules(&settings, "a rule for the composer", |rules| {
+            rules.contains("'app-id': <'org.example.Mail'>, 'tag': <'composer'>")
+        });
+    }
+
+    #[test]
     fn editing_a_rule() {
-        let settings = with_a_rule();
+        let settings = with_a_rule().tall(900);
         settings.click_to_open(FIRST_RULE.0, FIRST_RULE.1);
         settings.click(ABOVE.0, ABOVE.1);
-        settings.click(SAVE.0, SAVE.1);
+        settings.click(SAVE_LOWER.0, SAVE_LOWER.1);
         wait_rules(&settings, "the rule kept above too", |rules| {
             rules.contains("'workspace': <uint32 2>")
                 && rules.contains("'above': <true>")
@@ -1443,8 +1460,8 @@ mod window_rules {
     #[test]
     fn a_rule_hides_an_app_from_screen_captures() {
         // With the whole dialog shown, in a window taller still.
-        const HIDDEN: (i32, i32) = (658, 1015);
-        const SAVE_TALL: (i32, i32) = (671, 156);
+        const HIDDEN: (i32, i32) = (658, 1035);
+        const SAVE_TALL: (i32, i32) = (671, 136);
         let settings = Settings::start(Session::builder().size(1600, 1200).setting(
             "org/meridian/behaviour",
             "window-rules",

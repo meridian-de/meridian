@@ -1,5 +1,5 @@
-//! Window rules: windows of an app, or with a title, opening where and how
-//! the rule says; others as they would.
+//! Window rules: windows of an app, with a title or with a tag, opening
+//! where and how the rule says; others as they would.
 
 mod support;
 
@@ -47,6 +47,29 @@ fn a_rule_sizes_and_places_the_windows_of_its_app() {
     assert_eq!((other.width, other.height), (200, 150 + 40));
     // Kept above the window opened after it, which is in front of the rest.
     assert_color(&session.screenshot(), (other.x + 20, other.y + 60), RED);
+}
+
+#[test]
+fn a_rule_with_a_tag_keeps_only_the_window_given_it() {
+    let session = ruled(WindowRule {
+        app_id: "mail".to_owned(),
+        tag: "composer".to_owned(),
+        above: true,
+        ..WindowRule::default()
+    });
+    let _composer = session.open(Solid::new("mail", 0xFF0000).tagged("composer"));
+    let _inbox = session.open(Solid::new("mail", 0x0000FF).tagged("main window"));
+    session.wait_count(2);
+    session.settle();
+    let above = |tag: &str| {
+        session
+            .windows()
+            .iter()
+            .find(|window| window.tag == tag)
+            .map(|window| window.above)
+    };
+    assert_eq!(above("composer"), Some(true));
+    assert_eq!(above("main window"), Some(false));
 }
 
 #[test]

@@ -271,7 +271,7 @@ impl Response {
 pub enum Event {
     Window {
         change: WindowChange,
-        window: WindowInfo,
+        window: Box<WindowInfo>,
     },
     /// The keyboard's layouts, or the one in use, changed; the active one
     /// is counted from 1.
@@ -335,6 +335,9 @@ pub struct WindowInfo {
     pub id: WindowId,
     pub app_id: String,
     pub title: String,
+    /// What the app calls the window, which stays as its title changes.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tag: String,
     pub pid: i32,
     pub focused: bool,
     pub minimized: bool,

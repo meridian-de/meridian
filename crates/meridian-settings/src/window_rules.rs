@@ -16,6 +16,7 @@ const RULES: &str = "window-rules";
 struct Rule {
     app_id: String,
     title: String,
+    tag: String,
     workspace: u32,
     size: Option<(i32, i32)>,
     position: Option<(i32, i32)>,
@@ -32,6 +33,7 @@ impl Default for Rule {
         Self {
             app_id: String::new(),
             title: String::new(),
+            tag: String::new(),
             workspace: 0,
             size: None,
             position: None,
@@ -61,6 +63,7 @@ impl Rule {
         Self {
             app_id: text("app-id"),
             title: text("title"),
+            tag: text("tag"),
             workspace: dict.lookup::<u32>("workspace").ok().flatten().unwrap_or(0),
             size: pair("width", "height"),
             position: pair("x", "y"),
@@ -75,7 +78,11 @@ impl Rule {
 
     fn to_variant(&self) -> Variant {
         let dict = VariantDict::new(None);
-        for (key, text) in [("app-id", &self.app_id), ("title", &self.title)] {
+        for (key, text) in [
+            ("app-id", &self.app_id),
+            ("title", &self.title),
+            ("tag", &self.tag),
+        ] {
             if !text.is_empty() {
                 dict.insert(key, text.as_str());
             }
@@ -123,6 +130,9 @@ impl Rule {
         let mut parts = Vec::new();
         if !self.title.is_empty() {
             parts.push(format!("Titled “{}”", self.title));
+        }
+        if !self.tag.is_empty() {
+            parts.push(format!("Tagged “{}”", self.tag));
         }
         if self.workspace > 0 {
             parts.push(format!("Workspace {}", self.workspace));
@@ -283,6 +293,7 @@ struct Form {
     save: gtk::Button,
     app_id: adw::EntryRow,
     title: adw::EntryRow,
+    tag: adw::EntryRow,
     workspace: adw::SpinRow,
     size: adw::ExpanderRow,
     width: adw::SpinRow,
@@ -307,6 +318,7 @@ impl Form {
             save: object(&builder, "save"),
             app_id: object(&builder, "app_id"),
             title: object(&builder, "title"),
+            tag: object(&builder, "tag"),
             workspace: object(&builder, "workspace"),
             size: object(&builder, "size"),
             width: object(&builder, "width"),
@@ -323,19 +335,17 @@ impl Form {
         };
         form.pick_windows(&builder);
         // A rule for every window of every app is none the user means.
-        for entry in [&form.app_id, &form.title] {
-            let (save, app_id, title) = (
-                form.save.downgrade(),
-                form.app_id.downgrade(),
-                form.title.downgrade(),
-            );
+        let entries = [&form.app_id, &form.title, &form.tag];
+        for entry in entries {
+            let save = form.save.downgrade();
+            let entries = entries.map(ObjectExt::downgrade);
             entry.connect_changed(move |_| {
-                if let (Some(save), Some(app_id), Some(title)) =
-                    (save.upgrade(), app_id.upgrade(), title.upgrade())
-                {
-                    save.set_sensitive(
-                        !app_id.text().trim().is_empty() || !title.text().trim().is_empty(),
-                    );
+                if let Some(save) = save.upgrade() {
+                    save.set_sensitive(entries.iter().any(|entry| {
+                        entry
+                            .upgrade()
+                            .is_some_and(|entry| !entry.text().trim().is_empty())
+                    }));
                 }
             });
         }
@@ -345,6 +355,7 @@ impl Form {
     fn fill(&self, rule: &Rule) {
         self.app_id.set_text(&rule.app_id);
         self.title.set_text(&rule.title);
+        self.tag.set_text(&rule.tag);
         self.workspace.set_value(f64::from(rule.workspace));
         if let Some((width, height)) = rule.size {
             self.size.set_enable_expansion(true);
@@ -407,7 +418,11 @@ impl Form {
                         } else {
                             &window.title
                         })
-                        .subtitle(&window.app_id)
+                        .subtitle(if window.tag.is_empty() {
+                            window.app_id.clone()
+                        } else {
+                            format!("{}, tagged “{}”", window.app_id, window.tag)
+                        })
                         .activatable(true)
                         .build();
                     let (picks, app_id, title) = (picks.clone(), app_id.clone(), title.clone());
@@ -440,6 +455,7 @@ impl Form {
         Rule {
             app_id: self.app_id.text().trim().to_owned(),
             title: self.title.text().trim().to_owned(),
+            tag: self.tag.text().trim().to_owned(),
             workspace: self.workspace.value() as u32,
             size: pair(&self.size, &self.width, &self.height),
             position: pair(&self.position, &self.x, &self.y),
@@ -461,6 +477,8 @@ impl Form {
 struct OpenWindow {
     app_id: String,
     title: String,
+    #[serde(default)]
+    tag: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -494,6 +512,7 @@ mod tests {
         let dict = VariantDict::new(Some(&stored));
         for key in [
             "title",
+            "tag",
             "x",
             "y",
             "maximized",

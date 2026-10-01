@@ -112,7 +112,9 @@ fn windows_text(windows: &[WindowInfo]) -> String {
         windows
             .iter()
             .map(|window| {
+                let tagged = format!("tagged {:?}", window.tag);
                 let states: Vec<&str> = [
+                    (!window.tag.is_empty(), tagged.as_str()),
                     (window.focused, "focused"),
                     (window.minimized, "minimized"),
                     (window.maximized, "maximized"),

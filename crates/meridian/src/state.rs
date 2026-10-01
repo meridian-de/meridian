@@ -75,6 +75,7 @@ use smithay::{
         xdg_foreign::XdgForeignState,
         xdg_system_bell::XdgSystemBellState,
         xdg_toplevel_icon::XdgToplevelIconManager,
+        xdg_toplevel_tag::XdgToplevelTagManager,
     },
 };
 
@@ -560,6 +561,7 @@ impl State {
         PointerConstraintsState::new::<Self>(&dh);
         RelativePointerManagerState::new::<Self>(&dh);
         PointerWarpManager::new::<Self>(&dh);
+        XdgToplevelTagManager::new::<Self>(&dh);
         PointerGesturesState::new::<Self>(&dh);
         TextInputManagerState::new::<Self>(&dh);
         FifoManagerState::new::<Self>(&dh);
