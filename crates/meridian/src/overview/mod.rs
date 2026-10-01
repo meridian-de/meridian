@@ -99,6 +99,7 @@ pub struct Overview {
 #[derive(Debug)]
 struct Riding {
     output: Output,
+    workspace: WorkspaceId,
     offset: f64,
     moved: f64,
 }
@@ -1039,6 +1040,7 @@ impl State {
             .find(|view| view.index(workspace).is_some())
             .map(|view| Riding {
                 output: view.output.clone(),
+                workspace,
                 offset: view.offset_at(now),
                 moved: 0.0,
             });
@@ -1046,12 +1048,14 @@ impl State {
 
     /// Takes the pointer along with the row as it slides, so that it stays
     /// over the same spot of the workspace it waited on, and with it the
-    /// window it holds.
+    /// window it holds; moved off that workspace's card, as up to the
+    /// strip, it is left where it is put.
     fn ride(&mut self, now: Instant) {
         let pointer = self.shell.pointer;
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
+        let (progress, reduced) = (overview.progress(now), overview.reduced);
         let Some(riding) = overview.riding.as_mut() else {
             return;
         };
@@ -1067,6 +1071,14 @@ impl State {
         let area = output_area(&riding.output).to_f64();
         let x =
             (pointer.x + along - riding.moved).clamp(area.loc.x, area.loc.x + area.size.w - 1.0);
+        let on_card = view
+            .cards(progress, reduced, now)
+            .iter()
+            .any(|card| card.workspace == riding.workspace && card.frame.contains((x, pointer.y)));
+        if !on_card {
+            overview.riding = None;
+            return;
+        }
         riding.moved += x - pointer.x;
         if view.offset.done(now) {
             overview.riding = None;

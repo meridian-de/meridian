@@ -2240,3 +2240,41 @@ fn the_layers_under_the_windows_shrink_with_the_card_as_it_opens() {
         half_end - half_start
     );
 }
+
+#[test]
+fn the_pointer_moved_off_the_card_it_rides_with_stays_where_it_is_put() {
+    let overview = with_blue_next_door(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.3,
+            ..Animations::default()
+        };
+    });
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let red = overview.window("red").id;
+    let from = overview.place(red).center();
+    let pointer = |action| overview.session.request(Request::Pointer(action));
+    let to = |(x, y): (i32, i32)| PointerAction::MoveTo {
+        x: f64::from(x),
+        y: f64::from(y),
+    };
+    pointer(to(from));
+    pointer(PointerAction::Press(BTN_LEFT));
+    pointer(to(PEEK_AT));
+    wait_until(
+        || workspaces(&overview.session) == (3, 2),
+        "the row sliding over",
+    );
+    // Up to the strip while the row still slides.
+    let picture = in_strip_of(3, 0, (480, 320));
+    pointer(to(picture));
+    for _ in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(
+            overview.session.outputs()[0].pointer_at,
+            Some(picture),
+            "the pointer went on with the row"
+        );
+    }
+    pointer(PointerAction::Release(BTN_LEFT));
+}
