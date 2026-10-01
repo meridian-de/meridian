@@ -29,7 +29,7 @@ use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, placed_pose, strip}
 pub use self::row::CardShown;
 use self::row::View;
 use self::search::Search;
-pub(crate) use self::title::draw_title;
+pub(crate) use self::title::{DARK_INK, WHITE_INK, draw_title};
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
 use crate::gestures::{Hold, rubber, snap};
 use crate::{
@@ -1390,7 +1390,7 @@ impl State {
             .and_then(|id| self.shell.windows.iter().find(|window| window.id == id))
             .map(Window::title)
             .filter(|title| !title.is_empty())
-            .map(|title| draw_title(&title, &look.title_font));
+            .map(|title| draw_title(&title, &look.title_font, WHITE_INK));
     }
 }
 

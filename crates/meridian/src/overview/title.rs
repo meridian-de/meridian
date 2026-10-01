@@ -19,13 +19,17 @@ const TITLE_MAX_WIDTH: f64 = 360.0;
 /// The selected window's title, drawn in a pill.
 #[derive(Debug)]
 pub struct Title {
-    /// The text alone, white; the GPU paints the pill under it.
+    /// The text alone, in its ink; the GPU paints the pill under it, if
+    /// any.
     pub text: MemoryRenderBuffer,
     pub size: Size<i32, Logical>,
     pub pill: Id,
 }
 
-pub(crate) fn draw_title(title: &str, font: &str) -> Title {
+pub(crate) const WHITE_INK: [f64; 3] = [1.0, 1.0, 1.0];
+pub(crate) const DARK_INK: [f64; 3] = [0.11, 0.11, 0.125];
+
+pub(crate) fn draw_title(title: &str, font: &str, [red, green, blue]: [f64; 3]) -> Title {
     let measure =
         cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).expect("a one pixel image");
     let context = cairo::Context::new(&measure).expect("a context on an image");
@@ -49,7 +53,7 @@ pub(crate) fn draw_title(title: &str, font: &str) -> Title {
     {
         let cr = cairo::Context::new(&surface).expect("a context on an image");
         pangocairo::functions::update_layout(&cr, &layout);
-        cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+        cr.set_source_rgba(red, green, blue, 1.0);
         pangocairo::functions::show_layout(&cr, &layout);
     }
     surface.flush();

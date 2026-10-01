@@ -477,7 +477,7 @@ impl Gpu {
             .into_iter()
             .flatten()
             .filter(|switcher| shell.desktop.glass && &switcher.output == output)
-            .map(|switcher| (switcher, switcher.glass()))
+            .map(|switcher| (switcher, switcher.glass(shell.desktop.look.dark)))
             .collect();
         let pictured: Vec<Pictured<'_>> = shell
             .leaving

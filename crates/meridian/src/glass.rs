@@ -32,6 +32,38 @@ const VERSION: u32 = 1;
 pub const MOST_FROST: u32 = 6;
 const DEFAULT_FROST: u32 = 4;
 
+/// The glass of a card the shell draws, as data/glass.css gives it, for
+/// what Meridian draws on glass itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CardGlass {
+    /// Premultiplied.
+    pub tint: [f32; 4],
+    /// How white its rim is, and the shine inside it along the top and
+    /// the bottom.
+    pub rim: [f32; 3],
+    pub contrast: Contrast,
+}
+
+impl CardGlass {
+    pub fn of(dark: bool) -> Self {
+        if dark {
+            Self {
+                // #1c1c20 at 0.15.
+                tint: [0.0165, 0.0165, 0.0188, 0.15],
+                rim: [0.12, 0.2, 0.05],
+                contrast: Contrast::Dark,
+            }
+        } else {
+            Self {
+                // #fbfbfd at 0.05.
+                tint: [0.0492, 0.0492, 0.0496, 0.05],
+                rim: [0.4, 0.7, 0.15],
+                contrast: Contrast::Light,
+            }
+        }
+    }
+}
+
 /// What shows through glass is kept within reach of what goes over it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Contrast {

@@ -174,3 +174,51 @@ fn the_key_above_tab_keeps_to_the_app_in_use() {
     session.settle();
     assert_eq!(title(&session), "second twin");
 }
+
+fn glass_switcher(session: &Session, dark: bool) -> meridian::control::Image {
+    session.change_settings(|desktop| {
+        desktop.glass = true;
+        desktop.look.dark = dark;
+    });
+    session.key("Alt_L", KeyAction::Press);
+    session.key("Tab", KeyAction::Tap);
+    wait_until(|| shows(session, THIRD, RED), "the row");
+    session.settle();
+    let shot = session.screenshot();
+    session.key("Escape", KeyAction::Tap);
+    session.key("Alt_L", KeyAction::Release);
+    wait_until(|| !shows(session, THIRD, RED), "the row gone");
+    shot
+}
+
+fn lightness([red, green, blue]: [u8; 3]) -> i32 {
+    i32::from(red) + i32::from(green) + i32::from(blue)
+}
+
+#[test]
+fn the_glass_is_light_or_dark_as_the_style_is() {
+    let session = Session::start();
+    let _windows = three(&session);
+    let beside = (158, 300);
+    let light = lightness(glass_switcher(&session, false).pixel(beside.0, beside.1));
+    let dark = lightness(glass_switcher(&session, true).pixel(beside.0, beside.1));
+    assert!(light > dark + 120, "light {light}, dark {dark}");
+}
+
+#[test]
+fn the_glass_has_a_rim() {
+    let session = Session::start();
+    let _windows = three(&session);
+    for dark in [true, false] {
+        let shot = glass_switcher(&session, dark);
+        let rim = (207..=208)
+            .map(|y| lightness(shot.pixel(480, y)))
+            .max()
+            .unwrap_or(0);
+        let inside = lightness(shot.pixel(480, 214));
+        assert!(
+            rim > inside + 30,
+            "the rim {rim}, inside {inside}, dark {dark}"
+        );
+    }
+}

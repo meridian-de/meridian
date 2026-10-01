@@ -67,6 +67,9 @@ impl Shaders {
                 UniformName::new("color", UniformType::_4f),
                 shape[0].clone(),
                 shape[1].clone(),
+                UniformName::new("hollow", UniformType::_1f),
+                UniformName::new("inset", UniformType::_4f),
+                UniformName::new("inner_radii", UniformType::_4f),
             ],
         )?;
         Ok(Self {
@@ -499,6 +502,7 @@ pub struct RoundedRect {
     color: [f32; 4],
     radii: Radii,
     alpha: f32,
+    hollow: Option<[f64; 4]>,
 }
 
 impl RoundedRect {
@@ -519,6 +523,17 @@ impl RoundedRect {
             color,
             radii,
             alpha,
+            hollow: None,
+        }
+    }
+
+    /// Only what of it is left with itself moved in by `inset`, from the
+    /// left, top, right and bottom, cut out: by 1 all round its rim, by 1
+    /// at the top a shine along it.
+    pub fn hollowed(self, inset: [f64; 4]) -> Self {
+        Self {
+            hollow: Some(inset),
+            ..self
         }
     }
 }
@@ -560,6 +575,16 @@ impl RenderElement<GlesRenderer> for RoundedRect {
         _cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
         let scale = f64::from(dst.size.w) / self.area.size.w.max(1.0);
+        let radii = self.radii.scaled(scale);
+        let inset = self.hollow.unwrap_or_default().map(|by| by * scale);
+        // Moved in all round, it is as much less round; moved along, as
+        // round.
+        let inner = Radii {
+            top_left: (radii.top_left - inset[0].min(inset[1]).max(0.0)).max(0.0),
+            top_right: (radii.top_right - inset[2].min(inset[1]).max(0.0)).max(0.0),
+            bottom_right: (radii.bottom_right - inset[2].min(inset[3]).max(0.0)).max(0.0),
+            bottom_left: (radii.bottom_left - inset[0].min(inset[3]).max(0.0)).max(0.0),
+        };
         frame.render_pixel_shader_to(
             &self.program,
             src,
@@ -570,7 +595,10 @@ impl RenderElement<GlesRenderer> for RoundedRect {
             &[
                 Uniform::new("color", self.color),
                 Uniform::new("shape_size", (dst.size.w as f32, dst.size.h as f32)),
-                Uniform::new("radii", self.radii.scaled(scale).uniform()),
+                Uniform::new("radii", radii.uniform()),
+                Uniform::new("hollow", f32::from(u8::from(self.hollow.is_some()))),
+                Uniform::new("inset", inset.map(|by| by as f32)),
+                Uniform::new("inner_radii", inner.uniform()),
             ],
         )
     }

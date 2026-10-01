@@ -54,6 +54,7 @@ use crate::{
     color::{Conversion, management::SurfaceColor},
     cursor::Cursor,
     curtain::Curtain,
+    glass::CardGlass,
     layers::{BELOW, stacked},
     lock::Locked,
     overview::{self, CardShown, Overview},
@@ -651,16 +652,52 @@ impl Painter<'_> {
                 alpha,
             )));
         }
+        let panel = Rectangle::new(switcher.panel.loc - origin, switcher.panel.size);
+        let radii = Radii::all(switcher::PANEL_RADIUS);
+        if glass {
+            self.glass_card(&switcher.panel_id, &switcher.rim_ids, panel, radii, alpha);
+        } else {
+            self.elements.push(OutputElement::Shape(RoundedRect::new(
+                switcher.panel_id.clone(),
+                &self.assets.shaders,
+                panel,
+                switcher::PANEL_COLOR,
+                radii,
+                alpha,
+            )));
+        }
+    }
+
+    fn glass_card(
+        &mut self,
+        tint: &Id,
+        rims: &[Id; 3],
+        area: Rectangle<f64, Logical>,
+        radii: Radii,
+        alpha: f32,
+    ) {
+        let glass = CardGlass::of(self.look.dark);
+        // All round, then moved down and up by a pixel.
+        let insets = [[1.0; 4], [0.0, 1.0, 0.0, -1.0], [0.0, -1.0, 0.0, 1.0]];
+        for ((id, white), inset) in rims.iter().zip(glass.rim).zip(insets) {
+            self.elements.push(OutputElement::Shape(
+                RoundedRect::new(
+                    id.clone(),
+                    &self.assets.shaders,
+                    area,
+                    [white; 4],
+                    radii,
+                    alpha,
+                )
+                .hollowed(inset),
+            ));
+        }
         self.elements.push(OutputElement::Shape(RoundedRect::new(
-            switcher.panel_id.clone(),
+            tint.clone(),
             &self.assets.shaders,
-            Rectangle::new(switcher.panel.loc - origin, switcher.panel.size),
-            if glass {
-                switcher::GLASS_PANEL_COLOR
-            } else {
-                switcher::PANEL_COLOR
-            },
-            Radii::all(switcher::PANEL_RADIUS),
+            area,
+            glass.tint,
+            radii,
             alpha,
         )));
     }

@@ -16,9 +16,9 @@ use smithay::{
 
 use crate::{
     animation::{Animated, AnimatedRect, Spring},
-    glass::{Contrast, Glass, Shape},
+    glass::{CardGlass, Glass, Shape},
     layers::usable_area,
-    overview::{Title, draw_title},
+    overview::{DARK_INK, Title, WHITE_INK, draw_title},
     settings::Modifiers,
     state::State,
     window::{Window, WindowId},
@@ -39,8 +39,6 @@ pub const HIGHLIGHT_RADIUS: f64 = 14.0;
 pub const PANEL_RADIUS: f64 = 28.0;
 /// Premultiplied: the shell's cards, nearly opaque.
 pub const PANEL_COLOR: [f32; 4] = [0.2, 0.2, 0.213, 0.94];
-/// Premultiplied: the tint of the shell's dark glass, #1c1c20 at 0.15.
-pub const GLASS_PANEL_COLOR: [f32; 4] = [0.0165, 0.0165, 0.0188, 0.15];
 
 #[derive(Debug)]
 pub struct Switcher {
@@ -60,6 +58,8 @@ pub struct Switcher {
     pub title: Option<Title>,
     pub panel_id: Id,
     pub highlight_id: Id,
+    /// Of its rim on glass, and the shine at its top and bottom.
+    pub rim_ids: [Id; 3],
 }
 
 /// A window's picture in the row.
@@ -94,15 +94,16 @@ impl Switcher {
         !self.fade.done(now) || !self.highlight.done(now)
     }
 
-    /// The glass under the panel, as under the shell's cards.
-    pub fn glass(&self) -> Glass {
+    /// The glass under the panel, as under the shell's cards, dark or
+    /// light.
+    pub fn glass(&self, dark: bool) -> Glass {
         Glass {
             shapes: vec![Shape {
                 rect: Rectangle::from_size(self.panel.size.to_i32_round()),
                 radius: PANEL_RADIUS as i32,
                 opacity: 1.0,
             }],
-            contrast: Contrast::Dark,
+            contrast: CardGlass::of(dark).contrast,
             ..Glass::default()
         }
     }
@@ -182,6 +183,7 @@ impl State {
             title: None,
             panel_id: Id::new(),
             highlight_id: Id::new(),
+            rim_ids: [Id::new(), Id::new(), Id::new()],
         });
         self.title_switcher();
     }
@@ -237,6 +239,11 @@ impl State {
 
     fn title_switcher(&mut self) {
         let font = self.shell.desktop.look.title_font.clone();
+        let ink = if self.shell.desktop.glass && !self.shell.desktop.look.dark {
+            DARK_INK
+        } else {
+            WHITE_INK
+        };
         let Some(switcher) = self.shell.switcher.as_ref() else {
             return;
         };
@@ -246,7 +253,7 @@ impl State {
             .and_then(|&id| self.shell.window(id))
             .map(Window::title)
             .filter(|title| !title.is_empty())
-            .map(|title| draw_title(&title, &font));
+            .map(|title| draw_title(&title, &font, ink));
         let quick = self.shell.desktop.animations.travel(Spring::QUICK);
         if let Some(switcher) = self.shell.switcher.as_mut() {
             switcher.title = title;
