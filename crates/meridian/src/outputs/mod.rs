@@ -1,6 +1,7 @@
 //! The displays: which are in the layout, where, at what mode, scale and
 //! turn, and which are lit. Windows follow the displays they are on.
 
+pub mod gamma;
 pub mod management;
 pub mod power;
 
@@ -302,6 +303,7 @@ impl State {
         }
         self.shell.unlit.retain(|other| other != output);
         self.power_gone(output);
+        self.gamma_gone(output);
         self.unplace_layers(output);
         let Some(global) = self
             .heads

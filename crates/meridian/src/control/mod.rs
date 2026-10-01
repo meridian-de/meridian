@@ -409,6 +409,9 @@ pub struct OutputInfo {
     /// light.
     #[serde(default)]
     pub warmth: u32,
+    /// Whether an app set its gamma ramps, shown in place of night light.
+    #[serde(default)]
+    pub app_gamma: bool,
 }
 
 /// How the focused app is prioritized for one resource.

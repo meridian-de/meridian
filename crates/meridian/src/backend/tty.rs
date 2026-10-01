@@ -62,6 +62,7 @@ use super::{
 };
 use crate::{
     night_light,
+    outputs::gamma::Ramps,
     render::{OutputElement, glass::Panes},
     settings::{AccelProfile, ClickMethod, Input, SendEvents},
     state::{FRAME, Shell, State, refresh_period},
@@ -117,6 +118,7 @@ struct Screen {
     feedback: Option<OutputPresentationFeedback>,
     scanout: Option<DmabufFeedback>,
     dark: bool,
+    gamma: Option<Ramps>,
     captures: Vec<Capture>,
     panes: Panes,
 }
@@ -225,15 +227,44 @@ impl Tty {
         })
     }
 
-    /// Shows every display at a warmth, through its gamma ramp.
+    /// Shows every display at a warmth, through its gamma ramp, but those
+    /// an app set the ramps of.
     pub fn set_warmth(&mut self, kelvin: f64) {
         self.warmth = kelvin;
         if !self.session.is_active() {
             return;
         }
-        for screen in &self.screens {
+        for screen in self.screens.iter().filter(|screen| screen.gamma.is_none()) {
             warm(self.outputs.device(), screen.crtc, kelvin);
         }
+    }
+
+    pub fn gamma_size(&self, output: &Output) -> Option<usize> {
+        let screen = self
+            .screens
+            .iter()
+            .find(|screen| screen.output == *output)?;
+        let size = self
+            .outputs
+            .device()
+            .get_crtc(screen.crtc)
+            .ok()?
+            .gamma_length();
+        (size > 0).then_some(size as usize)
+    }
+
+    /// Shows a display through an app's gamma ramps, or with none at the
+    /// night light's warmth again.
+    pub fn set_gamma(&mut self, output: &Output, ramps: Option<Ramps>) -> bool {
+        let Some(screen) = self
+            .screens
+            .iter_mut()
+            .find(|screen| screen.output == *output)
+        else {
+            return false;
+        };
+        screen.gamma = ramps;
+        !self.session.is_active() || shade(self.outputs.device(), screen, self.warmth)
     }
 
     pub fn change_vt(&mut self, vt: i32) {
@@ -663,7 +694,7 @@ impl State {
                 for screen in &mut tty.screens {
                     screen.forget_queued();
                     screen.drm.reset_buffers();
-                    warm(tty.outputs.device(), screen.crtc, tty.warmth);
+                    shade(tty.outputs.device(), screen, tty.warmth);
                 }
                 tty.hold_leases(false);
                 self.tty_scan();
@@ -823,6 +854,7 @@ impl Tty {
             feedback: None,
             scanout,
             dark: false,
+            gamma: None,
             captures: Vec::new(),
             panes: Panes::default(),
         });
@@ -860,6 +892,17 @@ fn shown_mode(
         return None;
     }
     device.get_crtc(crtc).ok()?.mode()
+}
+
+fn shade(device: &DrmDevice, screen: &Screen, kelvin: f64) -> bool {
+    let Some([red, green, blue]) = &screen.gamma else {
+        warm(device, screen.crtc, kelvin);
+        return true;
+    };
+    device
+        .set_gamma(screen.crtc, red, green, blue)
+        .inspect_err(|error| warn!("{:?} kept its colours: {error}", screen.crtc))
+        .is_ok()
 }
 
 fn warm(device: &DrmDevice, crtc: crtc::Handle, kelvin: f64) {

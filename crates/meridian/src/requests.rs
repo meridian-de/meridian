@@ -497,6 +497,7 @@ impl State {
                             )
                         }),
                     warmth: self.shell.warmth.shown.round() as u32,
+                    app_gamma: self.gamma.held(output),
                 }
             })
             .collect()

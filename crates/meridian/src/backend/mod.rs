@@ -23,7 +23,7 @@ use headless::Headless;
 use nested::Nested;
 use tty::Tty;
 
-use crate::{settings::Input, state::Shell};
+use crate::{outputs::gamma::Ramps, settings::Input, state::Shell};
 
 pub enum Backend {
     Headless(Box<Headless>),
@@ -196,6 +196,26 @@ impl Backend {
     pub fn set_warmth(&mut self, kelvin: f64) {
         if let Self::Tty(tty) = self {
             tty.set_warmth(kelvin);
+        }
+    }
+
+    /// How many entries each of an output's gamma ramps has; none where an
+    /// app cannot set them.
+    pub fn gamma_size(&self, output: &Output) -> Option<usize> {
+        match self {
+            Self::Headless(headless) => headless.gamma_size(output),
+            Self::Nested(_) => None,
+            Self::Tty(tty) => tty.gamma_size(output),
+        }
+    }
+
+    /// Shows an output through an app's gamma ramps, or with none at the
+    /// night light's warmth again; false where they could not be set.
+    pub fn set_gamma(&mut self, output: &Output, ramps: Option<Ramps>) -> bool {
+        match self {
+            Self::Headless(headless) => headless.gamma_size(output).is_some(),
+            Self::Nested(_) => false,
+            Self::Tty(tty) => tty.set_gamma(output, ramps),
         }
     }
 

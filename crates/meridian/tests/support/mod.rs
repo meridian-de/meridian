@@ -11,6 +11,7 @@ pub mod color;
 pub mod displays;
 pub mod dnd;
 pub mod eis;
+pub mod gamma;
 pub mod glass;
 pub mod handoff;
 pub mod hdr;

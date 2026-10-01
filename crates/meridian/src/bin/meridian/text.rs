@@ -154,11 +154,12 @@ fn outputs_text(outputs: &[OutputInfo]) -> String {
                     (output.adaptive_sync, "adaptive sync"),
                     (output.hdr, "HDR"),
                     (output.tearing, "tearing"),
+                    (output.app_gamma, "gamma set by an app"),
                 ]
                 .into_iter()
                 .filter_map(|(on, name)| on.then_some(name.to_owned()))
                 .chain(
-                    (output.warmth > 0 && output.warmth < 6500)
+                    (!output.app_gamma && output.warmth > 0 && output.warmth < 6500)
                         .then(|| format!("night light {} K", output.warmth)),
                 )
                 .collect();

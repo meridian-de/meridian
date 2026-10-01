@@ -19,6 +19,9 @@ use crate::{render::glass::Panes, state::Shell};
 
 const DEFAULT_SIZE: (i32, i32) = (1280, 720);
 const REFRESH_MILLIHERTZ: i32 = 60_000;
+/// How many entries an output's gamma ramps have: it takes them as a
+/// display does, though nothing of them shows in memory.
+const GAMMA_SIZE: usize = 256;
 
 pub struct Headless {
     pub gpu: Gpu,
@@ -86,6 +89,13 @@ impl Headless {
 
     pub fn remove_output(&mut self, output: &Output) {
         self.outputs.retain(|screen| screen.output != *output);
+    }
+
+    pub fn gamma_size(&self, output: &Output) -> Option<usize> {
+        self.outputs
+            .iter()
+            .any(|screen| screen.output == *output)
+            .then_some(GAMMA_SIZE)
     }
 
     /// Gives an output a mode of its own choosing: any size will do for one

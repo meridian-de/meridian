@@ -1,5 +1,6 @@
 //! Night light: the displays shown warmer as the settings say, moving to a
-//! new warmth over a moment.
+//! new warmth over a moment; and giving way to an app that sets a display's
+//! gamma ramps itself.
 
 mod support;
 
@@ -7,7 +8,11 @@ use std::{thread, time::Duration};
 
 use meridian::settings::NightLight;
 
-use support::{Session, wait_until};
+use support::{
+    Session,
+    gamma::{Gamma, Told},
+    wait_until,
+};
 
 fn warmth(session: &Session) -> u32 {
     session.outputs()[0].warmth
@@ -40,4 +45,36 @@ fn a_new_warmth_is_reached_over_a_moment() {
     let midway = warmth(&session);
     assert!(2500 < midway && midway < 6500, "{midway} K");
     wait_until(|| warmth(&session) == 2500, "night light at 2500 K");
+}
+
+fn app_gamma(session: &Session) -> bool {
+    session.outputs()[0].app_gamma
+}
+
+#[test]
+fn an_app_holds_a_display_s_gamma_ramps_until_it_lets_go() {
+    let session = Session::start();
+    let mut tool = Gamma::connect(session.connect());
+    let (control, told) = tool.control();
+    assert_eq!(told, [Told::Size(256)]);
+    assert!(tool.set(&control, &[0x8000; 3 * 256]));
+    assert!(app_gamma(&session));
+
+    let mut other = Gamma::connect(session.connect());
+    let (_, told) = other.control();
+    assert_eq!(told, [Told::Failed]);
+
+    tool.destroy(&control);
+    assert!(!app_gamma(&session));
+    let (_, told) = other.control();
+    assert_eq!(told, [Told::Size(256)]);
+}
+
+#[test]
+fn gamma_ramps_of_another_size_are_refused() {
+    let session = Session::start();
+    let mut tool = Gamma::connect(session.connect());
+    let (control, _) = tool.control();
+    assert!(!tool.set(&control, &[0x8000; 3 * 100]));
+    wait_until(|| !app_gamma(&session), "the ramps let go with the app");
 }
