@@ -10,14 +10,15 @@ use adw::prelude::*;
 use gtk::{gdk, graphene};
 
 use super::{
-    AppGrid, FOLDER, ICON_SIZE, Tile,
+    AppGrid, FOLDER, ICON_SIZE, TILE_WIDTH, Tile,
     order::{self, Aim},
     page::TilePage,
 };
 use crate::motion;
 
-/// How near a side of the display a tile held there turns the page, and
-/// how long it is held there before each.
+/// How near a side of the display a tile held there turns the page at
+/// least, all the room beside the tiles doing so; and how long it is held
+/// there before each.
 const EDGE: f64 = 48.0;
 const EDGE_WAIT: Duration = Duration::from_millis(700);
 
@@ -235,10 +236,13 @@ impl AppGrid {
     }
 
     fn turn_at_edge(self: &Rc<Self>, x: Option<f64>) {
+        let width = f64::from(self.root.width());
+        let (columns, _) = self.size.get();
+        let beside = ((width - columns as f64 * f64::from(TILE_WIDTH)) / 2.0).max(EDGE);
         let forward = x.and_then(|x| {
-            if x < EDGE {
+            if x < beside {
                 Some(false)
-            } else if x > f64::from(self.root.width()) - EDGE {
+            } else if x > width - beside {
                 Some(true)
             } else {
                 None

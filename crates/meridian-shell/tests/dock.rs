@@ -2383,14 +2383,6 @@ fn a_sandboxed_app_is_marked_on_its_icon_in_show_apps() {
     });
 }
 
-fn names_of_first_row(dock: &Dock) -> Vec<[u8; 3]> {
-    let image = dock.screenshot();
-    let y = tile(0, 0).1 + 52;
-    (tile(0, 0).0 - 60..tile(7, 0).0 + 60)
-        .map(|x| image.pixel(x, y))
-        .collect()
-}
-
 fn grid_order(dock: &Dock) -> String {
     dock.setting("org.meridian.dock", "app-grid-order")
 }
@@ -2744,13 +2736,12 @@ fn an_icon_held_at_the_side_turns_the_page_and_stays_on_the_next() {
     let dock = two_pages();
     open_grid(&dock);
     let compositor = dock.session.compositor();
-    compositor.hold_dragged(tile(0, 0), (dock.width - 100, 400));
+    compositor.hold_dragged(tile(0, 0), (dock.width / 2, 400));
     dock.settle();
-    let first_page = names_of_first_row(&dock);
-    compositor.move_pointer(dock.width - 10, 400);
-    wait_until("the page turned", || {
-        names_of_first_row(&dock) != first_page
-    });
+    // Beside the last column, well off the display's edge, long enough for
+    // the page to turn once but not twice.
+    compositor.move_pointer(dock.width - 100, 400);
+    pause(1000);
     // Away from the side before the page turns again: before the first of
     // this one, by its near side.
     let (x, y) = tile(0, 0);
