@@ -203,6 +203,13 @@ pub struct Solid {
     /// How many frames a size asked of it waits before it takes it, its
     /// state taken at once, the way browsers go fullscreen.
     pub lag: u32,
+    /// While it lags, says it has the size asked already, its old buffer
+    /// short of that.
+    pub geometry_first: bool,
+    /// Draws its window on a subsurface over all of it, the way browsers
+    /// do, which lags as the window resizes while the surface under it
+    /// takes the size at once.
+    pub on_subsurface: bool,
     /// What the pointer looks like over its windows.
     pub cursor: Option<PointerImage>,
     /// The color space its window says it is drawn in.
@@ -318,6 +325,8 @@ impl Solid {
             frames: false,
             playing: false,
             lag: 0,
+            geometry_first: false,
+            on_subsurface: false,
             cursor: None,
             color_space: None,
         }
@@ -360,6 +369,16 @@ impl Solid {
     pub fn lagging(mut self, frames: u32) -> Self {
         self.frames = true;
         self.lag = frames;
+        self
+    }
+
+    pub fn on_subsurface(mut self) -> Self {
+        self.on_subsurface = true;
+        self
+    }
+
+    pub fn geometry_first(mut self) -> Self {
+        self.geometry_first = true;
         self
     }
 
@@ -598,6 +617,7 @@ struct Window {
     maximized: bool,
     drawn_size: Option<(i32, i32)>,
     lagged: u32,
+    content: Option<(wl_surface::WlSurface, wl_subsurface::WlSubsurface)>,
     drawn: bool,
     closed: bool,
 }
@@ -897,6 +917,7 @@ impl Client {
             maximized: false,
             drawn_size: None,
             lagged: 0,
+            content: None,
             drawn: false,
             closed: false,
         });
@@ -987,6 +1008,7 @@ impl Client {
             maximized: false,
             drawn_size: None,
             lagged: 0,
+            content: None,
             drawn: false,
             closed: false,
         });
@@ -1028,6 +1050,7 @@ impl Client {
             maximized: false,
             drawn_size: None,
             lagged: 0,
+            content: None,
             drawn: false,
             closed: false,
         });
@@ -1212,6 +1235,46 @@ impl Client {
         surface.commit();
     }
 
+    fn draw_on_subsurface(
+        &mut self,
+        index: usize,
+        (width, height): (i32, i32),
+        pixels: &[u8],
+        handle: &QueueHandle<Self>,
+    ) {
+        let Some(subcompositor) = &self.subcompositor else {
+            return;
+        };
+        if self.windows[index].content.is_none() {
+            let surface = self.compositor.create_surface(handle, self.turns.clone());
+            let subsurface =
+                subcompositor.get_subsurface(&surface, &self.windows[index].surface, handle, ());
+            self.windows[index].content = Some((surface, subsurface));
+        }
+        let stride = width * 4;
+        let mut file = tempfile::tempfile().expect("a file for shared memory");
+        file.write_all(pixels).expect("pixels written");
+        let pool = self
+            .shm
+            .create_pool(file.as_fd(), stride * height, handle, ());
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            stride,
+            wl_shm::Format::Argb8888,
+            handle,
+            (),
+        );
+        pool.destroy();
+        let Some((surface, _)) = &self.windows[index].content else {
+            return;
+        };
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, width, height);
+        surface.commit();
+    }
+
     fn press_own_maximize(&mut self, handle: &QueueHandle<Self>) {
         let own = self.options.size;
         let window = &mut self.windows[0];
@@ -1229,27 +1292,34 @@ impl Client {
         self.draw(0, handle);
     }
 
+    fn sizes(&mut self, index: usize) -> ((i32, i32), (i32, i32)) {
+        let (own_size, lag) = (self.options.own_size, self.options.lag);
+        let window = &mut self.windows[index];
+        let asked = match window.configured {
+            Some((width, height)) if width > 0 && height > 0 && !own_size => (width, height),
+            _ => window.size,
+        };
+        let size = match window.drawn_size {
+            Some(drawn) if drawn != asked && window.lagged < lag => {
+                window.lagged += 1;
+                drawn
+            }
+            _ => {
+                window.lagged = 0;
+                asked
+            }
+        };
+        window.drawn_size = Some(size);
+        (asked, size)
+    }
+
     fn draw(&mut self, index: usize, handle: &QueueHandle<Self>) {
         let margin = self.options.margin;
         let rounded = self.options.decorations == Decorations::Rounded;
         let (tint, pane) = (self.options.tint, self.options.glass);
         let shadow = self.options.shadow;
-        let own_size = self.options.own_size;
-        let lag = self.options.lag;
+        let (geometry, (width, height)) = self.sizes(index);
         let window = &mut self.windows[index];
-        let mut size = match window.configured {
-            Some((width, height)) if width > 0 && height > 0 && !own_size => (width, height),
-            _ => window.size,
-        };
-        match window.drawn_size {
-            Some(drawn) if drawn != size && window.lagged < lag => {
-                window.lagged += 1;
-                size = drawn;
-            }
-            _ => window.lagged = 0,
-        }
-        window.drawn_size = Some(size);
-        let (width, height) = size;
         let (buffer_width, buffer_height) = (width + 2 * margin, height + 2 * margin);
         let mut pixels = Vec::with_capacity((buffer_width * 4 * buffer_height) as usize);
         for y in 0..buffer_height {
@@ -1276,9 +1346,22 @@ impl Client {
             let surface = window.surface.clone();
             self.overhang(&surface, (margin + width, margin + height), handle);
         }
+        let on_subsurface = self.options.on_subsurface;
+        let (pixels, buffer_width, buffer_height) = if on_subsurface {
+            self.draw_on_subsurface(index, (buffer_width, buffer_height), &pixels, handle);
+            let (width, height) = (geometry.0 + 2 * margin, geometry.1 + 2 * margin);
+            (vec![0; (width * height * 4) as usize], width, height)
+        } else {
+            (pixels, buffer_width, buffer_height)
+        };
         let buffer = self.buffer(index, (buffer_width, buffer_height), &pixels, handle);
         let window = &mut self.windows[index];
         if let Some(xdg) = window.role.xdg() {
+            let (width, height) = if self.options.geometry_first || on_subsurface {
+                geometry
+            } else {
+                (width, height)
+            };
             xdg.set_window_geometry(margin, margin, width, height);
         }
         // What the compositor tells a rounded client-side window by.
@@ -1295,7 +1378,7 @@ impl Client {
                 opaque.subtract(x, y, RADIUS, RADIUS);
             }
         }
-        if tint.is_none_or(|tint| tint >> 24 == 0xFF) {
+        if tint.is_none_or(|tint| tint >> 24 == 0xFF) && !on_subsurface {
             window.surface.set_opaque_region(Some(&opaque));
         }
         opaque.destroy();

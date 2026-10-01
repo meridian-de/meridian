@@ -1361,7 +1361,14 @@ impl Painter<'_> {
 
         self.titlebar(window, framing);
 
-        let shape = place.physical_rect(framing.content);
+        let in_place = moved == Point::default() && stretch == Scale::from(1.0);
+        // A tile whose client has yet to take a smaller size asked of it is
+        // cut to that size, not drawn over the tiles beside it.
+        let asked = window
+            .asked_content()
+            .filter(|_| in_place)
+            .and_then(|asked| framing.content.intersection(asked.to_f64()));
+        let shape = place.physical_rect(asked.unwrap_or(framing.content));
         // A window with glass of its own draws its own shape and shadow.
         let own_shape = !window.gets_shadow();
         let radii = if own_shape {
@@ -1380,7 +1387,6 @@ impl Painter<'_> {
             alpha,
         );
         let shaders = &self.assets.shaders;
-        let in_place = moved == Point::default() && stretch == Scale::from(1.0);
         let conversions = conversions(window.wl_surface());
         let own = Id::from_wayland_resource(window.wl_surface());
         let real_shape = place
@@ -1393,9 +1399,13 @@ impl Painter<'_> {
                 .find(|(id, _)| id == element.id())
                 .map(|&(_, conversion)| conversion);
             // A surface reaching out of the window, a menu some clients draw
-            // on a surface of its own, is not the window's to round or cut.
-            let reaching_out =
-                *element.id() != own && !lies_within(element.geometry(place.scale), real_shape);
+            // on a surface of its own, is not the window's to round or cut;
+            // one over most of it is what the client draws its window on, as
+            // browsers do, larger than it for a while as it shrinks.
+            let geometry = element.geometry(place.scale);
+            let reaching_out = *element.id() != own
+                && !lies_within(geometry, real_shape)
+                && !covers_most(geometry, real_shape);
             let element = posed(
                 RoundedSurface::new(
                     element,
@@ -1539,6 +1549,13 @@ fn conversions(root: &WlSurface) -> Vec<(Id, Conversion)> {
         |_, _, ()| true,
     );
     found
+}
+
+fn covers_most(surface: Rectangle<i32, Physical>, content: Rectangle<i32, Physical>) -> bool {
+    let area = |rect: Rectangle<i32, Physical>| i64::from(rect.size.w) * i64::from(rect.size.h);
+    surface
+        .intersection(content)
+        .is_some_and(|both| 2 * area(both) > area(content))
 }
 
 fn lies_within(surface: Rectangle<i32, Physical>, content: Rectangle<i32, Physical>) -> bool {

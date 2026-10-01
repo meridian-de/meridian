@@ -286,6 +286,14 @@ impl Window {
         }
     }
 
+    /// Where the client's window is asked to be while it fills a tile.
+    pub fn asked_content(&self) -> Option<Rectangle<i32, Logical>> {
+        self.filling.as_ref()?;
+        self.tile?;
+        let size = self.toplevel().with_pending_state(|state| state.size)?;
+        Some(Rectangle::new(self.content_origin(), size))
+    }
+
     /// Being resized by hand.
     pub fn resizing(&self) -> bool {
         self.has_state(XdgState::Resizing)

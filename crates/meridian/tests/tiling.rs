@@ -335,6 +335,60 @@ fn windows_tiled_side_by_side_resize_together() {
     );
 }
 
+fn lagging_beside(session: &Session, solid: Solid) -> (Running, Running, WindowInfo) {
+    let (lagging_client, lagging) = session.open_window(solid.size(300, 200));
+    session.move_window(lagging.id, 300, 200);
+    session.settle();
+    session.drag((450, 220), (0, 300));
+    let (x, y, width, height) = tile((0, 3), (0, 6));
+    support::wait_until(
+        || frame(&session.window(lagging.id)) == (x, y, width, height),
+        "the lagging window in its tile",
+    );
+    let (right_client, right) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(right.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (WIDTH - 1, 300));
+    session.settle();
+    session.focus(lagging.id);
+    session.settle();
+    (lagging_client, right_client, lagging)
+}
+
+#[test]
+fn a_tile_slow_to_shrink_is_not_drawn_over_the_one_beside_it() {
+    let session = Session::start();
+    let (_lagging, _right, window) =
+        lagging_beside(&session, Solid::new("lagging", 0xFF0000).lagging(60));
+    let (x, _, width, _) = tile((0, 3), (0, 6));
+    session.drag((x + width + 3, HEIGHT / 2), (x + width - 57, HEIGHT / 2));
+    thread::sleep(Duration::from_millis(100));
+    let shot = session.screenshot();
+    assert_eq!(
+        session.window(window.id).width,
+        width,
+        "it took its size at once"
+    );
+    support::assert_color(&shot, (x + width - 20, HEIGHT / 2), [0x00, 0xFF, 0x00]);
+}
+
+#[test]
+fn a_tile_drawn_on_a_subsurface_slow_to_shrink_is_cut_round_to_its_tile() {
+    let session = Session::start();
+    let (_lagging, _right, _) = lagging_beside(
+        &session,
+        Solid::new("lagging", 0xFF0000).lagging(60).on_subsurface(),
+    );
+    let (x, y, width, height) = tile((0, 3), (0, 6));
+    session.drag((x + width + 3, HEIGHT / 2), (x + width - 57, HEIGHT / 2));
+    thread::sleep(Duration::from_millis(100));
+    let shot = session.screenshot();
+    // Its corner where its tile ends now, and nothing of it past that.
+    let corner = shot.pixel(x + width - 61, y + height - 1);
+    assert!(!close_to(corner, [0xFF, 0x00, 0x00]), "square: {corner:?}");
+    support::assert_color(&shot, (x + width - 20, HEIGHT / 2), [0x00, 0xFF, 0x00]);
+}
+
 #[test]
 fn dropped_at_a_side_a_window_takes_the_room_a_quarter_there_leaves() {
     let session = Session::start();
