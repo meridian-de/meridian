@@ -43,6 +43,7 @@ use smithay::{
         },
         rustix::fs::OFlags,
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
+        wayland_server::DisplayHandle,
     },
     utils::{Clock, DeviceFd, Monotonic, Time, Transform},
     wayland::dmabuf::DmabufFeedback,
@@ -57,6 +58,7 @@ use tracing::{info, warn};
 use super::{
     Backend,
     gpu::{Capture, Gpu},
+    lease::Leases,
 };
 use crate::{
     night_light,
@@ -85,9 +87,10 @@ pub struct Tty {
     sampled: Option<DmabufFeedback>,
     session: LibSeatSession,
     libinput: Libinput,
-    outputs: DrmOutputManager<Allocator, Exporter, (), DrmDeviceFd>,
-    scanner: DrmScanner,
+    pub(super) outputs: DrmOutputManager<Allocator, Exporter, (), DrmDeviceFd>,
+    pub(super) scanner: DrmScanner,
     screens: Vec<Screen>,
+    pub(super) leases: Option<Leases>,
     devices: Vec<libinput::Device>,
     console: Console,
     warmth: f64,
@@ -121,7 +124,10 @@ struct Screen {
 impl Tty {
     /// Takes the seat, draws with the GPU its displays hang off and reads
     /// its input devices, their events handled on `handle`.
-    pub fn new(handle: &LoopHandle<'static, State>) -> anyhow::Result<Self> {
+    pub fn new(
+        handle: &LoopHandle<'static, State>,
+        display: &DisplayHandle,
+    ) -> anyhow::Result<Self> {
         let (mut session, notifier) =
             LibSeatSession::new().map_err(|error| anyhow!("taking the seat: {error}"))?;
         let seat = session.seat();
@@ -212,6 +218,7 @@ impl Tty {
             outputs,
             scanner: DrmScanner::new(),
             screens: Vec::new(),
+            leases: Leases::new(display, &node),
             devices: Vec::new(),
             console,
             warmth: f64::from(night_light::NEUTRAL),
@@ -580,8 +587,12 @@ impl State {
                     crtc: Some(crtc),
                 } => plugged.extend(tty.connect(&connector, crtc)),
                 DrmScanEvent::Disconnected {
-                    crtc: Some(crtc), ..
-                } => unplugged.extend(tty.disconnect(crtc)),
+                    connector,
+                    crtc: Some(crtc),
+                } => {
+                    tty.withdraw(connector.handle());
+                    unplugged.extend(tty.disconnect(crtc));
+                }
                 _ => {}
             }
         }
@@ -630,6 +641,7 @@ impl State {
             SessionEvent::PauseSession => {
                 info!("the session is paused");
                 tty.libinput.suspend();
+                tty.hold_leases(true);
                 // Whoever has the displays next finds them as they are.
                 for screen in &tty.screens {
                     warm(
@@ -653,6 +665,7 @@ impl State {
                     screen.drm.reset_buffers();
                     warm(tty.outputs.device(), screen.crtc, tty.warmth);
                 }
+                tty.hold_leases(false);
                 self.tty_scan();
                 self.tty_take_up_undriven();
                 self.curtain_returning();
@@ -731,7 +744,7 @@ impl Tty {
         );
         let device = self.outputs.device();
         if non_desktop(device, connector.handle()) {
-            info!(name, "a display not for the desktop is left alone");
+            self.offer(connector, name);
             return None;
         }
         let modes = connector.modes().to_vec();

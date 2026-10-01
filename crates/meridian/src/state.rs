@@ -575,7 +575,7 @@ impl State {
         let backend = match config.backend {
             BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),
             BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),
-            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle)?)),
+            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle, &dh)?)),
         };
         let mut state = Self {
             buffers: Buffers::new(&dh, backend.gpu(), backend.syncobj_device()),

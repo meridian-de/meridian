@@ -2,6 +2,7 @@
 
 pub mod gpu;
 pub mod headless;
+mod lease;
 pub mod nested;
 pub mod tty;
 
