@@ -239,17 +239,7 @@ impl Dots {
             wayland: Rc::clone(wayland),
             widget: DotRow::new(),
         });
-        let scroll = gtk::EventControllerScroll::new(
-            gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
-        );
-        let weak = Rc::downgrade(&dots);
-        scroll.connect_scroll(move |_, dx, dy| {
-            if let Some(dots) = weak.upgrade() {
-                dots.step(if dy == 0.0 { dx } else { dy });
-            }
-            glib::Propagation::Stop
-        });
-        dots.widget.add_controller(scroll);
+        step_on_scroll(wayland, &dots.widget);
         let click = gtk::GestureClick::new();
         click.connect_released(|_, _, _, _| tell_meridian("overview toggle"));
         dots.widget.add_controller(click);
@@ -269,38 +259,54 @@ impl Dots {
         dots
     }
 
-    fn workspaces(&self) -> Vec<Workspace> {
-        let output: Option<WlOutput> = self
-            .widget
-            .native()
-            .and_then(|native| native.surface())
-            .and_then(|surface| WidgetExt::display(&self.widget).monitor_at_surface(&surface))
-            .and_downcast::<gdk_wayland::WaylandMonitor>()
-            .and_then(|monitor| monitor.wl_output());
-        self.wayland.workspaces_on(output.as_ref())
-    }
-
     /// Shows the workspaces as they are now.
     pub fn show(&self) {
-        self.widget.show(self.workspaces());
+        self.widget
+            .show(workspaces_of(&self.wayland, self.widget.upcast_ref()));
     }
+}
 
-    fn step(&self, by: f64) {
-        let workspaces = self.workspaces();
-        let Some(active) = workspaces.iter().position(|workspace| workspace.active) else {
-            return;
-        };
-        let next = if by > 0.0 {
-            workspaces.get(active + 1)
-        } else if by < 0.0 {
-            active
-                .checked_sub(1)
-                .and_then(|index| workspaces.get(index))
-        } else {
-            None
-        };
-        if let Some(next) = next {
-            self.wayland.activate_workspace(next);
+fn workspaces_of(wayland: &Wayland, widget: &gtk::Widget) -> Vec<Workspace> {
+    let output: Option<WlOutput> = widget
+        .native()
+        .and_then(|native| native.surface())
+        .and_then(|surface| WidgetExt::display(widget).monitor_at_surface(&surface))
+        .and_downcast::<gdk_wayland::WaylandMonitor>()
+        .and_then(|monitor| monitor.wl_output());
+    wayland.workspaces_on(output.as_ref())
+}
+
+/// Has a scroll over `widget` go to the workspace after the one shown on
+/// its display, or before it.
+pub fn step_on_scroll(wayland: &Rc<Wayland>, widget: &impl IsA<gtk::Widget>) {
+    let scroll = gtk::EventControllerScroll::new(
+        gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
+    );
+    let wayland = Rc::clone(wayland);
+    scroll.connect_scroll(move |scroll, dx, dy| {
+        if let Some(widget) = scroll.widget() {
+            step(&wayland, &widget, if dy == 0.0 { dx } else { dy });
         }
+        glib::Propagation::Stop
+    });
+    widget.add_controller(scroll);
+}
+
+fn step(wayland: &Wayland, widget: &gtk::Widget, by: f64) {
+    let workspaces = workspaces_of(wayland, widget);
+    let Some(active) = workspaces.iter().position(|workspace| workspace.active) else {
+        return;
+    };
+    let next = if by > 0.0 {
+        workspaces.get(active + 1)
+    } else if by < 0.0 {
+        active
+            .checked_sub(1)
+            .and_then(|index| workspaces.get(index))
+    } else {
+        None
+    };
+    if let Some(next) = next {
+        wayland.activate_workspace(next);
     }
 }

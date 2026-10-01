@@ -159,6 +159,15 @@ impl Compositor {
         }
     }
 
+    /// The number of the workspace shown on the display the pointer is on,
+    /// counted from 1.
+    pub fn shown_workspace(&self) -> usize {
+        match self.request(Request::Workspaces(None)) {
+            Response::Workspaces { active, .. } => active,
+            other => panic!("workspaces: {other:?}"),
+        }
+    }
+
     /// Shows the workspace of `number`, counted from 1, on the display the
     /// pointer is on.
     pub fn show_workspace(&self, number: usize) {

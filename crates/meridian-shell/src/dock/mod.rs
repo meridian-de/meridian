@@ -36,6 +36,7 @@ use crate::{
     apps::{self, Apps},
     menu,
     motion::{self, Spring, Sprung},
+    panel::workspaces,
     room, session,
     wayland::{Change, ListenerId, Rect, Window},
 };
@@ -364,6 +365,7 @@ impl Dock {
                 "the compositor does not let the dock manage windows, so it only starts apps"
             );
         }
+        workspaces::step_on_scroll(&self.shell.wayland, &self.window);
         let show_apps = self.make_item(LAUNCHER_KEY.to_owned(), Kind::Launcher);
         show_apps.image.add_css_class("dock-show-apps");
         show_apps.set_name("Show Apps");

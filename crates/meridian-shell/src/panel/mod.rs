@@ -6,7 +6,7 @@
 mod layout;
 mod privacy;
 mod tray;
-mod workspaces;
+pub mod workspaces;
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 

@@ -609,6 +609,24 @@ fn only_apps_on_the_workspace_shown_when_set() {
 }
 
 #[test]
+fn the_wheel_over_the_dock_goes_between_workspaces() {
+    let dock = Dock::start();
+    let (_green_window, _) = dock.open("green");
+    let compositor = dock.session.compositor();
+    wait_until("a second workspace", || compositor.workspaces() >= 2);
+    let (x, y) = dock.dock_centre();
+    compositor.move_pointer(x, y);
+    compositor.scroll(0.0, 1.0);
+    wait_until("the second workspace shown", || {
+        compositor.shown_workspace() == 2
+    });
+    compositor.scroll(0.0, -1.0);
+    wait_until("the first workspace shown again", || {
+        compositor.shown_workspace() == 1
+    });
+}
+
+#[test]
 fn a_minimized_window_is_pictured_live_when_set() {
     let dock =
         Dock::start_with(Dock::builder().setting("org/meridian/dock", "live-previews", "true"));
