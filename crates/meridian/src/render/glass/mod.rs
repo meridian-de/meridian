@@ -34,7 +34,7 @@ use self::{
     pane::{Placed, pane_uniforms},
 };
 use super::{OutputElement, bounded::Bounded, spliced};
-use crate::glass::{Contrast, Glass, glass_of};
+use crate::glass::{CardGlass, Contrast, Glass, glass_of};
 
 /// What is behind is drawn this much further out than the blur reaches, so
 /// that glass growing a little, as a dock does while its icons grow, keeps
@@ -98,6 +98,44 @@ struct Glazed {
     ids: Vec<Id>,
     shown: Vec<Placed>,
     contrast: Contrast,
+}
+
+/// A panel Meridian draws on glass itself, as Alt+Tab's and the snap
+/// layouts' are: its tint's element, its glass and its size.
+pub struct Panel<'a> {
+    pub id: &'a Id,
+    pub glass: Glass,
+    pub size: Size<f64, Logical>,
+}
+
+/// The panels Meridian draws on glass on `output`, while glass is on.
+pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<'a>> {
+    if !shell.desktop.glass {
+        return Vec::new();
+    }
+    let card = CardGlass::of(shell.desktop.look.dark);
+    let switchers = [&shell.switcher, &shell.switcher_leaving]
+        .into_iter()
+        .flatten()
+        .filter(|switcher| &switcher.output == output)
+        .map(|switcher| Panel {
+            id: &switcher.panel_id,
+            glass: switcher.glass(shell.desktop.look.dark),
+            size: switcher.panel.size,
+        });
+    let layouts = [&shell.snap_layouts, &shell.snap_layouts_leaving]
+        .into_iter()
+        .flatten()
+        .filter(|layouts| &layouts.output == output)
+        .map(|layouts| Panel {
+            id: &layouts.panel_id,
+            glass: card.under(
+                layouts.panel.size.to_i32_round(),
+                crate::snap_layouts::PANEL_RADIUS as i32,
+            ),
+            size: layouts.panel.size,
+        });
+    switchers.chain(layouts).collect()
 }
 
 /// The glass of a surface that is gone, on a picture of it: a menu that

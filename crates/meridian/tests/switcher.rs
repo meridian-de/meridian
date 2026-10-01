@@ -220,5 +220,15 @@ fn the_glass_has_a_rim() {
             rim > inside + 30,
             "the rim {rim}, inside {inside}, dark {dark}"
         );
+        // The highlight around the second picture is a pane of its own.
+        let highlight = (218..=220)
+            .map(|y| lightness(shot.pixel(SECOND.0, y)))
+            .max()
+            .unwrap_or(0);
+        let in_it = lightness(shot.pixel(SECOND.0, 224));
+        assert!(
+            highlight > in_it + 20,
+            "the highlight's rim {highlight}, in it {in_it}, dark {dark}"
+        );
     }
 }

@@ -16,7 +16,7 @@ use smithay::{
 
 use crate::{
     animation::{Animated, AnimatedRect, Spring},
-    glass::{CardGlass, Glass, Shape},
+    glass::{CardGlass, Glass},
     layers::usable_area,
     overview::{DARK_INK, Title, WHITE_INK, draw_title},
     settings::Modifiers,
@@ -58,8 +58,10 @@ pub struct Switcher {
     pub title: Option<Title>,
     pub panel_id: Id,
     pub highlight_id: Id,
-    /// Of its rim on glass, and the shine at its top and bottom.
+    /// Of its rim on glass, and the shine at its top and bottom; and the
+    /// highlight's.
     pub rim_ids: [Id; 3],
+    pub highlight_rim_ids: [Id; 3],
 }
 
 /// A window's picture in the row.
@@ -97,15 +99,7 @@ impl Switcher {
     /// The glass under the panel, as under the shell's cards, dark or
     /// light.
     pub fn glass(&self, dark: bool) -> Glass {
-        Glass {
-            shapes: vec![Shape {
-                rect: Rectangle::from_size(self.panel.size.to_i32_round()),
-                radius: PANEL_RADIUS as i32,
-                opacity: 1.0,
-            }],
-            contrast: CardGlass::of(dark).contrast,
-            ..Glass::default()
-        }
+        CardGlass::of(dark).under(self.panel.size.to_i32_round(), PANEL_RADIUS as i32)
     }
 
     pub fn selected_slot(&self) -> Option<Rectangle<f64, Logical>> {
@@ -184,6 +178,7 @@ impl State {
             panel_id: Id::new(),
             highlight_id: Id::new(),
             rim_ids: [Id::new(), Id::new(), Id::new()],
+            highlight_rim_ids: [Id::new(), Id::new(), Id::new()],
         });
         self.title_switcher();
     }

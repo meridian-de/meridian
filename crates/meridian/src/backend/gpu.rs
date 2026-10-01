@@ -473,12 +473,7 @@ impl Gpu {
     ) -> Vec<OutputElement> {
         let (mut elements, wallpaper) =
             render::output_elements(&mut self.renderer, &self.assets, output, shell, now, cursor);
-        let switchers: Vec<_> = [&shell.switcher, &shell.switcher_leaving]
-            .into_iter()
-            .flatten()
-            .filter(|switcher| shell.desktop.glass && &switcher.output == output)
-            .map(|switcher| (switcher, switcher.glass(shell.desktop.look.dark)))
-            .collect();
+        let drawn_panels = glass::panels(shell, output);
         let pictured: Vec<Pictured<'_>> = shell
             .leaving
             .iter()
@@ -491,11 +486,11 @@ impl Gpu {
                     size: leaving.snapshot.pose().frame.size,
                 })
             })
-            .chain(switchers.iter().map(|(switcher, glass)| Pictured {
-                id: &switcher.panel_id,
-                glass,
+            .chain(drawn_panels.iter().map(|panel| Pictured {
+                id: panel.id,
+                glass: &panel.glass,
                 surface: Point::default(),
-                size: switcher.panel.size,
+                size: panel.size,
             }))
             .collect();
         glass::frost(

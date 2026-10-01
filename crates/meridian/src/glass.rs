@@ -9,7 +9,7 @@ use smithay::{
         Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId,
         protocol::wl_surface::WlSurface,
     },
-    utils::{Logical, Rectangle},
+    utils::{Logical, Rectangle, Size},
     wayland::{
         Dispatch2, GlobalDispatch2,
         background_effect::{BackgroundEffectSurfaceCachedState, ExtBackgroundEffectHandler},
@@ -41,6 +41,9 @@ pub struct CardGlass {
     /// How white its rim is, and the shine inside it along the top and
     /// the bottom.
     pub rim: [f32; 3],
+    /// Premultiplied: the tint of a part on it selected, its text's color
+    /// at 0.1.
+    pub selected: [f32; 4],
     pub contrast: Contrast,
 }
 
@@ -51,6 +54,7 @@ impl CardGlass {
                 // #1c1c20 at 0.15.
                 tint: [0.0165, 0.0165, 0.0188, 0.15],
                 rim: [0.12, 0.2, 0.05],
+                selected: [0.1, 0.1, 0.1, 0.1],
                 contrast: Contrast::Dark,
             }
         } else {
@@ -58,8 +62,23 @@ impl CardGlass {
                 // #fbfbfd at 0.05.
                 tint: [0.0492, 0.0492, 0.0496, 0.05],
                 rim: [0.4, 0.7, 0.15],
+                // #1c1c20 at 0.1.
+                selected: [0.011, 0.011, 0.0125, 0.1],
                 contrast: Contrast::Light,
             }
+        }
+    }
+
+    /// The glass under a card of `size` rounded by `radius`.
+    pub fn under(&self, size: Size<i32, Logical>, radius: i32) -> Glass {
+        Glass {
+            shapes: vec![Shape {
+                rect: Rectangle::from_size(size),
+                radius,
+                opacity: 1.0,
+            }],
+            contrast: self.contrast,
+            ..Glass::default()
         }
     }
 }

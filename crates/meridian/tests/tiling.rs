@@ -551,3 +551,28 @@ fn without_edge_tiling_a_window_maximized_fills_the_screen() {
     assert!(maximized.maximized);
     assert_eq!(frame(&maximized), (0, 0, WIDTH, HEIGHT));
 }
+
+#[test]
+fn snap_layouts_are_on_glass_as_the_shell_is() {
+    let session = Session::start();
+    with_maximize_buttons(&session);
+    let (_client, _window, _) = open(&session);
+    let between = (425, 270);
+    let mut redness = Vec::new();
+    for glass in [false, true] {
+        session.change_settings(|desktop| desktop.glass = glass);
+        rest_on_maximize(&session);
+        let [red, green, _] = session.screenshot().pixel(between.0, between.1);
+        redness.push(i32::from(red) - i32::from(green));
+        point_at(&session, (100, 600));
+        session.settle();
+    }
+    assert!(
+        redness[0] < 40,
+        "the solid panel shows the window: {redness:?}"
+    );
+    assert!(
+        redness[1] > 80,
+        "the red does not show through: {redness:?}"
+    );
+}
