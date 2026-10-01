@@ -293,6 +293,14 @@ impl State {
         if !initial_configure_sent {
             layer.layer_surface().send_configure();
         }
+        // Show Apps opened over the overview takes its place: the overview
+        // closes under it.
+        if layer.namespace().starts_with("app-grid")
+            && has_buffer(surface)
+            && self.overview_active()
+        {
+            self.close_overview(None);
+        }
         self.layers_changed(&output);
         true
     }

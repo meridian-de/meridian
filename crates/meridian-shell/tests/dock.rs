@@ -2930,3 +2930,18 @@ fn the_dock_stays_over_show_apps_as_it_goes() {
     }
     assert!(frames >= 2, "the apps were gone at once");
 }
+
+#[test]
+fn show_apps_opened_over_the_overview_closes_it_underneath() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    dock.settle();
+    compositor.key("Super_L", KeyAction::Tap);
+    wait_until("the overview open", || compositor.overview_shown());
+    dock.settle();
+    compositor.chord(&["Super_L", "a"]);
+    wait_until("the apps to show", || grid_shown(&dock));
+    wait_until("the overview closed", || !compositor.overview_shown());
+    dock.settle();
+    assert!(grid_shown(&dock), "the apps went with it");
+}
