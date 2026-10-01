@@ -599,7 +599,6 @@ impl AppGrid {
         );
         let button = gtk::Button::builder()
             .child(&content)
-            .tooltip_text(&name)
             .focusable(false)
             .width_request(TILE_WIDTH - 12)
             .height_request(TILE_HEIGHT - 12)
