@@ -295,6 +295,13 @@ impl State {
             Action::SwitchWorkspace(target) => self.workspace_shortcut(target, false),
             Action::MoveToWorkspace(target) => self.workspace_shortcut(target, true),
             Action::Command(command) => self.spawn(&command),
+            // Over the overview, Search is the overview's own, and the
+            // pickers, which type into a window, wait for it to close.
+            Action::Shell(ShellAction::Search) if self.overview_active() => {
+                self.begin_overview_search();
+            }
+            Action::Shell(ShellAction::ClipboardHistory | ShellAction::EmojiPicker)
+                if self.overview_active() => {}
             Action::Shell(action) => self.shell_actions.activate(action.name()),
         }
     }

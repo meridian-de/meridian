@@ -100,6 +100,24 @@ impl State {
         true
     }
 
+    pub(crate) fn begin_overview_search(&mut self) {
+        let Some(output) = self.current_output().map(|output| output.name()) else {
+            return;
+        };
+        let Some(overview) = self
+            .shell
+            .overview
+            .as_mut()
+            .filter(|overview| overview.active && !overview.search.active)
+        else {
+            return;
+        };
+        overview.search.active = true;
+        self.shell_actions
+            .activate_with("overview-search-begin", Some(output.to_variant()));
+        self.follow_search(SearchSignal::Filled);
+    }
+
     pub(crate) fn overview_search_signal(&mut self, signal: SearchSignal) -> Response {
         self.follow_search(signal);
         Response::Done

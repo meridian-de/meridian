@@ -1941,6 +1941,32 @@ fn shortcut_keys_are_not_typed() {
 }
 
 #[test]
+fn super_x_in_the_overview_opens_its_search_over_glass_and_the_pickers_wait() {
+    let searching = Searching::start();
+    searching.overview.open();
+    for chord in [["Super_L", "period"], ["Super_L", "v"]] {
+        searching.overview.session.chord(&chord);
+    }
+    searching.overview.session.chord(&["Super_L", "x"]);
+    searching.overview.session.settle();
+    searching.told_are(&[("overview-search-begin", &searching.output())]);
+    assert!(!searching.shown_at_red(), "the windows still shown");
+    let others: Vec<String> = searching
+        .shell
+        .calls_to("Activate")
+        .iter()
+        .filter_map(|call| call.parameters.child_value(0).get::<String>())
+        .filter(|action| ["search", "clipboard-history", "emoji-picker"].contains(&action.as_str()))
+        .collect();
+    assert!(others.is_empty(), "told the shell {others:?}");
+    searching.overview.session.type_text("f");
+    searching.told_are(&[
+        ("overview-search-begin", &searching.output()),
+        ("overview-search-key", "f"),
+    ]);
+}
+
+#[test]
 fn the_windows_fade_out_for_results_and_back() {
     let searching = Searching::start();
     searching.overview.open();
