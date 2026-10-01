@@ -1,12 +1,16 @@
 //! The emoji picker, shown on Super+period, and the emoji picked put on the
-//! clipboard. Searched for an emoji that fonts other than emoji ones draw,
-//! as the picker leaves out what no font has.
+//! clipboard. The emoji are the toolkit's list, nine to a line: the faces
+//! first, a globe the first of the places, and the snowflake among them.
 
 use meridian_testing::{Client, KeyAction, Session, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const CARD: [u8; 3] = [0x36, 0x36, 0x3A];
 const POINTER: (i32, i32) = (262, 110);
+const FIRST: (i32, i32) = (POINTER.0 + 41, POINTER.1 + 129);
+const LINE: i32 = 40;
+const BAR: (i32, i32) = (POINTER.0 + 21, POINTER.1 + 413);
+const BAR_WIDTH: i32 = 360;
 
 fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
     pixel
@@ -15,74 +19,139 @@ fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
         .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
 }
 
+fn yellow([red, green, blue]: [u8; 3]) -> bool {
+    red > 0xD0 && green > 0x90 && blue < 0x60
+}
+
 struct Picker {
     session: Session,
     _shell: Client,
 }
 
 impl Picker {
-    fn open() -> Self {
+    fn start() -> Self {
         let session = Session::start();
         let shell = session.client(session.command(SHELL));
+        Self::on_bus(session, shell)
+    }
+
+    fn on_bus(session: Session, shell: Client) -> Self {
         let bus = session.session_bus();
         let connection = bus.connect();
         wait_until("the shell on the bus", || {
             bus.has_owner(&connection, "org.meridian.Shell")
         });
-        let picker = Self {
+        session.compositor().settle();
+        Self {
             session,
             _shell: shell,
-        };
-        let compositor = picker.session.compositor();
+        }
+    }
+
+    fn open() -> Self {
+        let picker = Self::start();
+        picker.open_again();
+        picker
+    }
+
+    fn open_again(&self) {
+        let compositor = self.session.compositor();
         compositor.move_pointer(POINTER.0, POINTER.1);
         compositor.chord(&["Super_L", "period"]);
-        wait_until("the picker shown", || picker.shown());
-        picker.session.compositor().settle();
-        picker
+        wait_until("the picker shown", || self.shown());
+        compositor.settle();
     }
 
     /// Whether the card is under the pointer, in its padding.
     fn shown(&self) -> bool {
         let screenshot = self.session.compositor().screenshot();
-        close_to(screenshot.pixel(POINTER.0 + 23, POINTER.1 + 210), CARD, 8)
+        close_to(screenshot.pixel(POINTER.0 + 15, POINTER.1 + 210), CARD, 8)
+    }
+
+    fn keys(&self, keysyms: &[&str]) {
+        let compositor = self.session.compositor();
+        for keysym in keysyms {
+            compositor.key(keysym, KeyAction::Tap);
+        }
+        compositor.settle();
+    }
+
+    fn pasted(&self) -> Vec<u8> {
+        let mut paste = self.session.command("wl-paste");
+        paste.arg("--no-newline");
+        paste
+            .output()
+            .map(|pasted| pasted.stdout)
+            .unwrap_or_default()
+    }
+
+    #[track_caller]
+    fn wait_pasted(&self, emoji: &str) {
+        wait_until(&format!("{emoji} on the clipboard"), || {
+            self.pasted() == emoji.as_bytes()
+        });
     }
 }
 
 #[test]
 fn an_emoji_found_is_copied_with_enter() {
     let picker = Picker::open();
-    let compositor = picker.session.compositor();
-    compositor.type_text("snowflake");
-    compositor.settle();
-    compositor.key("Return", KeyAction::Tap);
-    wait_until("the snowflake on the clipboard", || {
-        let mut paste = picker.session.command("wl-paste");
-        paste.arg("--no-newline");
-        paste
-            .output()
-            .is_ok_and(|pasted| pasted.stdout == "\u{2744}\u{fe0f}".as_bytes())
-    });
+    picker.session.compositor().type_text("snowflake");
+    picker.keys(&["Return"]);
+    picker.wait_pasted("\u{2744}\u{fe0f}");
     wait_until("the picker closed", || !picker.shown());
+}
+
+#[test]
+fn the_arrows_choose_what_enter_picks() {
+    let picker = Picker::open();
+    // The second face, the eleventh under it, and the tenth before that.
+    picker.keys(&["Right", "Down", "Left", "Return"]);
+    picker.wait_pasted("\u{1F643}");
+}
+
+#[test]
+fn an_emoji_clicked_is_copied() {
+    let picker = Picker::open();
+    picker
+        .session
+        .compositor()
+        .click(FIRST.0 + 2 * LINE, FIRST.1 + LINE);
+    picker.wait_pasted("\u{1F609}");
+    wait_until("the picker closed", || !picker.shown());
+}
+
+#[test]
+fn a_group_s_button_goes_to_its_group_from_a_search_too() {
+    let picker = Picker::open();
+    let compositor = picker.session.compositor();
+    compositor.type_text("food");
+    compositor.settle();
+    // The places, the fifth of nine.
+    compositor.click(BAR.0 + BAR_WIDTH / 2, BAR.1);
+    compositor.settle();
+    compositor.click(FIRST.0, FIRST.1);
+    picker.wait_pasted("\u{1F30D}");
 }
 
 #[test]
 fn escape_closes_it() {
     let picker = Picker::open();
-    picker.session.compositor().key("Escape", KeyAction::Tap);
+    picker.keys(&["Escape"]);
+    wait_until("the picker closed", || !picker.shown());
+}
+
+#[test]
+fn its_keys_again_close_it() {
+    let picker = Picker::open();
+    picker.session.compositor().chord(&["Super_L", "period"]);
     wait_until("the picker closed", || !picker.shown());
 }
 
 #[test]
 fn it_opens_at_the_pointer_not_its_corner_first() {
-    let session = Session::start();
-    let _shell = session.client(session.command(SHELL));
-    let bus = session.session_bus();
-    let connection = bus.connect();
-    wait_until("the shell on the bus", || {
-        bus.has_owner(&connection, "org.meridian.Shell")
-    });
-    let compositor = session.compositor();
-    compositor.settle();
+    let picker = Picker::start();
+    let compositor = picker.session.compositor();
     let pointer = (500, 150);
     compositor.move_pointer(pointer.0, pointer.1);
     compositor.chord(&["Super_L", "period"]);
@@ -91,7 +160,7 @@ fn it_opens_at_the_pointer_not_its_corner_first() {
         let screenshot = compositor.screenshot();
         // Each inside the card where it is, and outside where it is not.
         let corner = close_to(screenshot.pixel(40, 300), CARD, 8);
-        let at_pointer = close_to(screenshot.pixel(pointer.0 + 23, pointer.1 + 300), CARD, 8);
+        let at_pointer = close_to(screenshot.pixel(pointer.0 + 15, pointer.1 + 300), CARD, 8);
         first = (corner || at_pointer).then_some(at_pointer);
         first.is_some()
     });
@@ -100,20 +169,12 @@ fn it_opens_at_the_pointer_not_its_corner_first() {
 
 #[test]
 fn it_opens_filled_in_rather_than_filling_in_as_it_shows() {
-    // Left of the ring of the magnifier of "No Results Found", in the
-    // middle of the card.
-    const NOTHING_FOUND: (i32, i32) = (440, 310);
     let session = Session::builder()
         .setting("org/gnome/desktop/interface", "enable-animations", "true")
         .start();
-    let _shell = session.client(session.command(SHELL));
-    let bus = session.session_bus();
-    let connection = bus.connect();
-    wait_until("the shell on the bus", || {
-        bus.has_owner(&connection, "org.meridian.Shell")
-    });
-    let compositor = session.compositor();
-    compositor.settle();
+    let shell = session.client(session.command(SHELL));
+    let picker = Picker::on_bus(session, shell);
+    let compositor = picker.session.compositor();
     compositor.move_pointer(POINTER.0, POINTER.1);
     compositor.chord(&["Super_L", "period"]);
     let mut frames = 0;
@@ -121,59 +182,48 @@ fn it_opens_filled_in_rather_than_filling_in_as_it_shows() {
     wait_until("the picker shown a while", || {
         let screenshot = compositor.screenshot();
         // In the card's padding, as in Picker::shown.
-        if close_to(screenshot.pixel(285, 320), CARD, 8) {
+        if close_to(screenshot.pixel(POINTER.0 + 15, POINTER.1 + 210), CARD, 8) {
             frames += 1;
-            let gray = |[red, green, blue]: [u8; 3]| {
-                red > 0x60 && red.abs_diff(green) < 6 && green.abs_diff(blue) < 6
-            };
-            empty += usize::from(
-                (0..30).any(|dx| gray(screenshot.pixel(NOTHING_FOUND.0 + dx, NOTHING_FOUND.1))),
-            );
+            let faces = (0..LINE)
+                .flat_map(|dx| (-12..12).map(move |dy| (dx, dy)))
+                .filter(|&(dx, dy)| yellow(screenshot.pixel(FIRST.0 - LINE / 2 + dx, FIRST.1 + dy)))
+                .count();
+            empty += usize::from(faces < 20);
         }
         frames >= 10
     });
-    assert_eq!(empty, 0, "{empty} of {frames} frames found nothing");
+    assert_eq!(
+        empty, 0,
+        "{empty} of {frames} frames without the first face"
+    );
 }
 
 #[test]
 fn the_emoji_picked_last_are_there_from_the_first_frame() {
-    // Top left in the list, over the categories, while the search is empty.
-    const RECENT: (i32, i32) = (318, 199);
     let picker = Picker::open();
     let compositor = picker.session.compositor();
     compositor.type_text("snowflake");
-    compositor.settle();
-    compositor.key("Return", KeyAction::Tap);
+    picker.keys(&["Return"]);
     wait_until("the picker closed", || !picker.shown());
     compositor.chord(&["Super_L", "period"]);
     // The card comes in before what is on it: the first frame with an
-    // emoji there has to have the snowflake's white, even faded in part,
-    // rather than the colors of another's.
+    // emoji first under the first title has to have the snowflake's white
+    // and blue, even partially faded, instead of a face's yellow.
     let mut first = None;
     wait_until("the list shown again", || {
         let screenshot = compositor.screenshot();
-        if !close_to(screenshot.pixel(480, 320), CARD, 8) {
-            return false;
-        }
         let drawn: Vec<[u8; 3]> = (-8..=8)
             .flat_map(|dx| (-8..=8).map(move |dy| (dx, dy)))
-            .map(|(dx, dy)| screenshot.pixel(RECENT.0 + dx, RECENT.1 + dy))
-            .filter(|pixel| pixel.iter().any(|&channel| channel > 0x60))
+            .map(|(dx, dy)| screenshot.pixel(FIRST.0 + dx, FIRST.1 + dy))
+            .filter(|pixel| {
+                !close_to(*pixel, CARD, 24) && pixel.iter().any(|&channel| channel > 0x60)
+            })
             .collect();
         if drawn.is_empty() {
             return false;
         }
-        first = Some(drawn.iter().any(|&[red, green, blue]| {
-            blue.saturating_add(8) >= red && blue.saturating_add(8) >= green
-        }));
+        first = Some(drawn.iter().all(|&pixel| !yellow(pixel)));
         true
     });
-    assert_eq!(first, Some(true), "the snowflake came after the categories");
-}
-
-#[test]
-fn its_keys_again_close_it() {
-    let picker = Picker::open();
-    picker.session.compositor().chord(&["Super_L", "period"]);
-    wait_until("the picker closed", || !picker.shown());
+    assert_eq!(first, Some(true), "the faces came before the snowflake");
 }

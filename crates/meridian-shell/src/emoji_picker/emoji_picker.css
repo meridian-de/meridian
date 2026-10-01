@@ -1,0 +1,56 @@
+.emoji-field {
+    min-height: 40px;
+    margin: 0 4px 8px;
+    padding: 0 12px;
+    border-radius: 14px;
+    background-color: alpha(currentColor, 0.08);
+}
+.emoji-field > image {
+    opacity: 0.7;
+}
+.emoji-field > text > placeholder {
+    opacity: 0.55;
+}
+listview.emoji-lines {
+    background: none;
+    color: inherit;
+}
+listview.emoji-lines > row {
+    padding: 0;
+    min-height: 0;
+    background: none;
+}
+.emoji-title {
+    margin: 0 8px 4px;
+    font-size: smaller;
+    font-weight: bold;
+    opacity: 0.7;
+}
+.emoji-cell {
+    border-radius: 10px;
+    font-size: 24px;
+}
+.emoji-cell:hover {
+    background-color: alpha(currentColor, 0.1);
+}
+.emoji-cell.chosen {
+    background-color: var(--accent-bg-color);
+}
+.emoji-none {
+    padding: 0 24px;
+    opacity: 0.7;
+}
+.emoji-bar {
+    margin-top: 8px;
+}
+button.emoji-group {
+    min-height: 32px;
+    padding: 0;
+    border-radius: 10px;
+    color: inherit;
+    opacity: 0.6;
+}
+button.emoji-group.in-sight {
+    opacity: 1;
+    background-color: alpha(currentColor, 0.1);
+}

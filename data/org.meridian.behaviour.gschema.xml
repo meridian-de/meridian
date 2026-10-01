@@ -88,5 +88,10 @@
       <summary>Whether screenshots show the pointer</summary>
       <description>Set from the screenshot tool, for the shots after too.</description>
     </key>
+    <key name="emoji-recent" type="as">
+      <default>[]</default>
+      <summary>The emoji picked last</summary>
+      <description>The emoji picker's, the last one picked first.</description>
+    </key>
   </schema>
 </schemalist>
