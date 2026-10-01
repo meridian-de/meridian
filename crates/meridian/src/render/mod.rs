@@ -256,7 +256,7 @@ pub fn output_elements(
     // passing to them raised; a window dragged in the overview, or going
     // into a workspace's picture, goes over them all, and the one selected
     // there over the rest, its highlight right under it.
-    let above = |id| overview.is_some_and(|overview| overview.above(id));
+    let above = |id| overview.is_some_and(|overview| overview.above(id, now));
     let lifted = |id| selected.is_some_and(|(selected, _, _)| selected == id);
     let mut order: Vec<_> = windows.iter_mut().zip(dimmed).rev().collect();
     order.sort_by_key(|(window, _)| (!above(window.id), !lifted(window.id), !window.minimized));

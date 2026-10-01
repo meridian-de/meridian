@@ -83,6 +83,10 @@ pub struct Overview {
     /// more than one.
     pub strip: Vec<WorkspaceThumbnail>,
     flights: Vec<Flight>,
+    landing: Option<WindowId>,
+    /// The window the pointer was last over: one is selected as the
+    /// pointer comes over it, so keys can select another under it.
+    under_pointer: Option<WindowId>,
     hold: Option<Hold>,
     held: Option<f64>,
     waiting: Option<(WorkspaceId, Instant)>,
@@ -276,10 +280,24 @@ impl Overview {
             .map(|flight| flight.motion.pose(now, here))
     }
 
-    /// Whether a window goes over the rest: dragged, or on its way into a
-    /// workspace's picture.
-    pub fn above(&self, id: WindowId) -> bool {
-        self.dragged() == Some(id) || self.flights.iter().any(|flight| flight.id == id)
+    /// Whether a window goes over the rest: dragged, on its way into a
+    /// workspace's picture, or back to its place once let go.
+    pub fn above(&self, id: WindowId, now: Instant) -> bool {
+        self.dragged() == Some(id)
+            || self.flights.iter().any(|flight| flight.id == id)
+            || self.landing(now) == Some(id)
+    }
+
+    fn open_still(&self, now: Instant) -> bool {
+        self.active && self.held.is_none() && self.shown.done(now)
+    }
+
+    fn landing(&self, now: Instant) -> Option<WindowId> {
+        self.landing.filter(|&id| {
+            self.places
+                .iter()
+                .any(|place| place.id == id && !place.motion.done(now))
+        })
     }
 
     pub fn selected(&self) -> Option<WindowId> {
@@ -354,7 +372,7 @@ impl Overview {
             })
             .min_by_key(|window| {
                 (
-                    !self.above(window.id),
+                    !self.above(window.id, now),
                     self.selected != Some(window.id),
                     !window.minimized,
                 )
@@ -500,6 +518,8 @@ impl State {
             views: Vec::new(),
             strip: Vec::new(),
             flights: Vec::new(),
+            landing: None,
+            under_pointer: None,
             hold: None,
             held: held.then_some(at),
             waiting: None,
@@ -792,6 +812,13 @@ impl State {
             }
         }
         let now = Instant::now();
+        // Not while it opens or closes: windows on their way would be
+        // picked out and lifted as they pass under the pointer.
+        if !overview.open_still(now) {
+            overview.closer = None;
+            overview.under_pointer = None;
+            return;
+        }
         let hovered = overview.place_at(&self.shell.windows, point, now);
         let kept = overview.closer.filter(|&id| {
             self.shell
@@ -801,7 +828,9 @@ impl State {
                 .is_some_and(|window| overview.on_close_button(id, window.pose(now), now, point))
         });
         overview.closer = kept.or(hovered);
-        if let Some(hovered) = hovered {
+        if std::mem::replace(&mut overview.under_pointer, hovered) != hovered
+            && let Some(hovered) = hovered
+        {
             self.select(Some(hovered));
         }
     }
@@ -942,6 +971,9 @@ impl State {
             self.tidy_workspaces();
         }
         if target == shown {
+            if let Some(overview) = self.shell.overview.as_mut() {
+                overview.landing = Some(id);
+            }
             // Let go over another window, it comes before it.
             self.focus(Some(id));
             self.spread_again(if from.is_some() { Some(id) } else { selected });
@@ -1055,6 +1087,21 @@ impl State {
             self.overview_workspace(workspace);
         }
         self.ride(now);
+        if let Some(overview) = self.shell.overview.as_mut()
+            && overview.landing(now).is_none()
+        {
+            overview.landing = None;
+        }
+        // What is under the pointer is found again as windows move under it
+        // without it moving.
+        if self
+            .shell
+            .overview
+            .as_ref()
+            .is_some_and(|overview| overview.pressed.is_none())
+        {
+            self.overview_hover(self.shell.pointer);
+        }
         let Some(mut overview) = self.shell.overview.take_if(|overview| overview.active) else {
             return;
         };

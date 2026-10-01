@@ -1213,6 +1213,55 @@ fn a_window_clicked_as_the_row_slides_to_it_is_chosen() {
 }
 
 #[test]
+fn a_window_let_go_over_another_stays_in_front_of_it_while_the_other_is_selected() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.3;
+    });
+    overview.open();
+    let (red, green) = (overview.window("red").id, overview.window("green").id);
+    let (from, over) = (overview.place(red).center(), overview.place(green).center());
+    let pointer = |action| overview.session.request(Request::Pointer(action));
+    let to = |(x, y): (i32, i32)| PointerAction::MoveTo {
+        x: f64::from(x),
+        y: f64::from(y),
+    };
+    pointer(to(from));
+    pointer(PointerAction::Press(BTN_LEFT));
+    for step in 1..=4 {
+        pointer(to((
+            from.0 + (over.0 - from.0) * step / 4,
+            from.1 + (over.1 - from.1) * step / 4,
+        )));
+    }
+    pointer(PointerAction::Release(BTN_LEFT));
+    // On its way back it stays in front of green, which is selected once
+    // red has left the pointer, before red is back in its place.
+    let shot = overview.session.screenshot();
+    assert!(
+        close_to(shot.pixel(over.0, over.1), rgb(WINDOWS[0].1)),
+        "green over red: {:?}",
+        shot.pixel(over.0, over.1)
+    );
+    wait_until(
+        || overview.shown(None).selected == Some(green),
+        "green selected",
+    );
+    // The edge of red's place away from green, which red covers last.
+    let home = overview.place(red);
+    let edge = if over.0 > from.0 {
+        (home.x + 3, from.1)
+    } else {
+        (home.x + home.width - 3, from.1)
+    };
+    let shot = overview.session.screenshot();
+    assert!(
+        !close_to(shot.pixel(edge.0, edge.1), rgb(WINDOWS[0].1)),
+        "red already back in its place"
+    );
+}
+
+#[test]
 fn a_click_where_windows_still_overlap_as_it_opens_chooses_the_front_one() {
     let overview = Overview::configured(|config| {
         config.desktop.animations.enabled = true;
