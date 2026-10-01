@@ -38,6 +38,8 @@ enum Taken {
     GiveUpColorPick,
     CloseMenus,
     Release,
+    Captured,
+    GiveInputBack,
 }
 
 /// Super pressed and let go with nothing else in between opens and closes
@@ -102,7 +104,10 @@ impl State {
             Some(Taken::CloseMenus) => self.release_menus(time),
             Some(Taken::Overview(keysym, typed)) => self.overview_key(keysym, typed),
             Some(Taken::Switcher(keysym)) => self.switcher_key(keysym),
-            Some(Taken::Release) | None => {}
+            Some(Taken::Captured) => self.capture_key(code.raw() - 8, true, time),
+            Some(Taken::GiveInputBack) => self.give_input_back(None),
+            Some(Taken::Release) => self.capture_key(code.raw() - 8, false, time),
+            None => {}
         }
         self.switcher_modifiers(&keyboard.modifier_state());
         // A key can switch layouts by the keymap's own options too.
@@ -160,6 +165,17 @@ impl State {
             Some(Taken::Quit)
         } else if let Some(vt) = modified.iter().find_map(|&sym| virtual_terminal(sym)) {
             Some(Taken::SwitchVt(vt))
+        } else if self.input_capture.taken() {
+            let restoring = self.shell.desktop.input.shortcuts.iter().any(|shortcut| {
+                shortcut.action == Action::RestoreShortcuts
+                    && shortcut.modifiers == held
+                    && modified.iter().any(|&sym| lower(sym) == shortcut.keysym)
+            });
+            Some(if restoring {
+                Taken::GiveInputBack
+            } else {
+                Taken::Captured
+            })
         } else if self.picking_color() && modified.contains(&Keysym::Escape) {
             Some(Taken::GiveUpColorPick)
         } else {

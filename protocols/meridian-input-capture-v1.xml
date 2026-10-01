@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="meridian_input_capture_v1">
+  <copyright>
+    Copyright (c) 2026 sachesi
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <interface name="meridian_input_capture_v1" version="1">
+    <description summary="the keyboard and pointer taken for a client">
+      Lets a client that decides who may have them, such as the input
+      capture portal, take the keyboard and pointer from the session once
+      the pointer crosses a barrier at the edge of the layout, as an app
+      sharing them with another computer does.
+    </description>
+
+    <enum name="capability" bitfield="true">
+      <entry name="keyboard" value="1"/>
+      <entry name="pointer" value="2"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Sessions made from it are left alone.
+      </description>
+    </request>
+
+    <request name="create_session">
+      <arg name="id" type="new_id" interface="meridian_input_capture_session_v1"/>
+      <arg name="capabilities" type="uint" enum="capability"/>
+    </request>
+  </interface>
+
+  <interface name="meridian_input_capture_session_v1" version="1">
+    <description summary="what a client may take of the input, and when">
+      Positions are in the layout's logical pixels. A barrier lies on the
+      top edge of the pixels of its row, or the left edge of those of its
+      column, and spans from its first to its last pixel, both included.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="end the session">
+        The input goes back to the session, and every connection made from
+        the session is disconnected.
+      </description>
+    </request>
+
+    <request name="barrier">
+      <description summary="a barrier for the next commit_barriers"/>
+      <arg name="barrier_id" type="uint"/>
+      <arg name="x1" type="int"/>
+      <arg name="y1" type="int"/>
+      <arg name="x2" type="int"/>
+      <arg name="y2" type="int"/>
+    </request>
+
+    <request name="commit_barriers">
+      <description summary="take the barriers given since the last commit">
+        They replace those there were, and the session is disabled. Each
+        refused is told with barrier_refused, then barriers_done comes. One
+        is refused unless it is horizontal or vertical, lies wholly on the
+        edge of one output, and has no output on its other side.
+      </description>
+    </request>
+
+    <request name="enable">
+      <description summary="have crossing a barrier take the input"/>
+    </request>
+
+    <request name="disable">
+      <description summary="no longer take the input">
+        The input goes back to the session if it was taken.
+      </description>
+    </request>
+
+    <request name="release">
+      <description summary="give the input back, the pointer where it is"/>
+      <arg name="activation_id" type="uint"/>
+    </request>
+
+    <request name="release_at">
+      <description summary="give the input back, the pointer moved"/>
+      <arg name="activation_id" type="uint"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </request>
+
+    <request name="connect">
+      <description summary="make a connection">
+        Answered with a connection event, the client end of a new EIS
+        connection for a libei receiver, or with failed. Answers come in
+        the order of the requests.
+      </description>
+    </request>
+
+    <event name="barrier_refused">
+      <arg name="barrier_id" type="uint"/>
+    </event>
+
+    <event name="barriers_done"/>
+
+    <event name="activated">
+      <description summary="the input is taken">
+        The pointer crossed the barrier at the position given; input goes to
+        the session's connections until deactivated.
+      </description>
+      <arg name="activation_id" type="uint"/>
+      <arg name="barrier_id" type="uint"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </event>
+
+    <event name="deactivated">
+      <description summary="the input is back with the session"/>
+      <arg name="activation_id" type="uint"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </event>
+
+    <event name="disabled">
+      <description summary="the barriers are gone">
+        The layout changed, so the barriers no longer lie where they were
+        meant to. New ones are needed, then enable.
+      </description>
+    </event>
+
+    <event name="connection">
+      <arg name="fd" type="fd"/>
+    </event>
+
+    <event name="failed"/>
+  </interface>
+</protocol>

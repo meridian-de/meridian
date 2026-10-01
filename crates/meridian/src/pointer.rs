@@ -122,6 +122,11 @@ impl State {
         unaccelerated: Point<f64, Logical>,
         time: InputTime,
     ) {
+        if self.input_capture.taken() {
+            self.seat_used();
+            self.capture_motion(delta, time);
+            return;
+        }
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let under = self.surface_under(self.shell.pointer);
         pointer.relative_motion(
@@ -155,8 +160,10 @@ impl State {
                 .y
                 .clamp(bounds.loc.y, bounds.loc.y + bounds.size.h - 1.0),
         ));
+        let from = self.shell.pointer;
         self.push_corner(kept, moved - kept);
         self.pointer_moved(kept, time);
+        self.cross_barriers(from, moved);
     }
 
     fn push_corner(&mut self, at: Point<f64, Logical>, past: Point<f64, Logical>) {
@@ -211,7 +218,12 @@ impl State {
     pub(crate) fn repoint(&mut self, time: InputTime) {
         self.release_closed_menus(time);
         let location = self.shell.pointer;
-        let focus = self.surface_under(location);
+        // Taken by an app, the pointer is over nothing here.
+        let focus = if self.input_capture.taken() {
+            None
+        } else {
+            self.surface_under(location)
+        };
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         if !pointer.is_grabbed() {
             let edge = self.edge_under(location, focus.is_some());
@@ -232,6 +244,9 @@ impl State {
 
     pub(crate) fn pointer_button(&mut self, button: u32, state: ButtonState, time: InputTime) {
         self.seat_used();
+        if self.capture_button(button, state == ButtonState::Pressed, time) {
+            return;
+        }
         if state == ButtonState::Pressed {
             self.super_tap = SuperTap::Up;
             if self.close_menus_elsewhere(time) {
@@ -344,6 +359,9 @@ impl State {
 
     pub(crate) fn pointer_scrolled(&mut self, frame: AxisFrame) {
         self.seat_used();
+        if self.capture_scroll(&frame) {
+            return;
+        }
         if self.switcher_shown() {
             return;
         }

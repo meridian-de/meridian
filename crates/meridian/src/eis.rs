@@ -246,7 +246,7 @@ impl Dispatch2<MeridianEisSessionV1, State> for SessionId {
 
 /// The keymap keys are pressed through, so a client can tell which keys
 /// make the symbols it wants.
-fn keymap(state: &State) -> Option<KeymapFile> {
+pub(crate) fn keymap(state: &State) -> Option<KeymapFile> {
     let layout = &state.shell.desktop.input.layout;
     let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
     let keymap = xkb::Keymap::new_from_names(

@@ -26,6 +26,7 @@ pub struct Cursor {
     scale: i32,
     shapes: HashMap<CursorIcon, Shape>,
     started: Instant,
+    away: bool,
 }
 
 #[derive(Debug)]
@@ -73,6 +74,7 @@ impl Default for Cursor {
             scale: 1,
             shapes: HashMap::new(),
             started: Instant::now(),
+            away: false,
         };
         cursor.load(CursorIcon::Default);
         cursor
@@ -99,8 +101,15 @@ impl Cursor {
 
     /// What is shown now.
     pub fn shown(&self) -> CursorImageStatus {
+        if self.away {
+            return CursorImageStatus::Hidden;
+        }
         self.held
             .map_or_else(|| self.status.clone(), CursorImageStatus::Named)
+    }
+
+    pub fn set_away(&mut self, away: bool) {
+        self.away = away;
     }
 
     /// Whether what is shown plays frames in turn.

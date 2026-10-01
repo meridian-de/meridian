@@ -26,6 +26,7 @@ mod held_pointer;
 mod icons;
 mod idle;
 mod input;
+mod input_capture;
 mod instance;
 mod keyboard;
 mod layers;

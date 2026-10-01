@@ -17,6 +17,7 @@ pub mod handoff;
 pub mod hdr;
 pub mod heard;
 pub mod idle;
+pub mod input_capture;
 pub mod input_method;
 pub mod locker;
 pub mod pacing;

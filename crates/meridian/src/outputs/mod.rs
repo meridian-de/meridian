@@ -332,6 +332,7 @@ impl State {
         }
         self.fit_lock();
         self.eis_outputs_changed();
+        self.input_capture_outputs_changed();
         let Some(first) = self.shell.outputs.first().cloned() else {
             return;
         };

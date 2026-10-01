@@ -120,6 +120,7 @@ impl SessionLockHandler for State {
             spring: Spring::SMOOTH.at_speed(animations.speed),
         });
         self.pressed_button = None;
+        self.give_input_back(None);
         self.close_overview(None);
         self.cancel_touches();
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
