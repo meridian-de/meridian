@@ -3,14 +3,15 @@
 //! Unicode emoji list, and a row of the groups to go to. Enter or
 //! a click picks one, the arrows move among them; the emoji picked is typed
 //! into the window in use once the card is gone. The list is read once,
-//! while nothing else is going on, and only the lines in sight have
-//! widgets.
+//! while nothing else is going on, and has widgets for a couple of hundred
+//! lines around those in sight rather than for all of them.
 
 mod emoji;
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 use adw::prelude::*;
@@ -33,6 +34,11 @@ const LINES: i32 = 8;
 /// Of the card: its lines, and its padding and border as picker.css has
 /// them.
 const WIDTH: i32 = COLUMNS as i32 * LINE + 26;
+/// How long after it starts the emoji are measured ahead: clear of what the
+/// session does as it starts.
+const LAID_OUT_AFTER: Duration = Duration::from_secs(3);
+/// How big an emoji is, as `emoji_picker.css` has it.
+const EMOJI_SIZE: i32 = 24;
 const RECENT: usize = 2 * COLUMNS as usize;
 
 #[derive(Clone)]
@@ -145,13 +151,13 @@ impl EmojiPicker {
             }
         });
         application.add_action(&action);
-        // Read ahead, for the first opening to be as quick as the rest.
+        // Read and measured ahead, for the first opening to be as quick as
+        // the rest.
         let weak = Rc::downgrade(&picker);
-        glib::idle_add_local_full(glib::Priority::LOW, move || {
+        glib::timeout_add_local_once(LAID_OUT_AFTER, move || {
             if let Some(picker) = weak.upgrade() {
-                picker.groups();
+                picker.warm_up();
             }
-            glib::ControlFlow::Break
         });
         picker
     }
@@ -307,6 +313,27 @@ impl EmojiPicker {
                     .is_none_or(|fontset| fontset.font(u32::from(point)).has_char(point))
             })
         })
+    }
+
+    fn warm_up(self: &Rc<Self>) {
+        let context = self.window.pango_context();
+        let mut font = context.font_description().unwrap_or_default();
+        font.set_absolute_size(f64::from(EMOJI_SIZE * gtk::pango::SCALE));
+        let layout = gtk::pango::Layout::new(&context);
+        layout.set_font_description(Some(&font));
+        let mut left: Vec<String> = self
+            .groups()
+            .iter()
+            .flat_map(|group| group.emoji.iter().map(|emoji| emoji.text.clone()))
+            .collect();
+        glib::idle_add_local(move || {
+            let Some(emoji) = left.pop() else {
+                return glib::ControlFlow::Break;
+            };
+            layout.set_text(&emoji);
+            layout.pixel_size();
+            glib::ControlFlow::Continue
+        });
     }
 
     fn recent(&self) -> Vec<String> {
