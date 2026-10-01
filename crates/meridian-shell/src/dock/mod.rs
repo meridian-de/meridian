@@ -491,6 +491,22 @@ impl Dock {
         }
     }
 
+    fn over_trash(&self, x: f64) -> bool {
+        self.trash
+            .borrow()
+            .as_ref()
+            .filter(|trash| trash.button.is_mapped())
+            .and_then(|trash| trash.button.compute_bounds(&self.row))
+            .is_some_and(|bounds| {
+                let middle = f64::from(bounds.x() + bounds.width() / 2.0);
+                if self.row.direction() == gtk::TextDirection::Rtl {
+                    x < middle
+                } else {
+                    x > middle
+                }
+            })
+    }
+
     fn unpin(&self, key: &str) {
         let mut ids = self.pinned();
         ids.retain(|id| id != key);
@@ -1611,7 +1627,8 @@ impl Dock {
     }
 
     /// Pins the app at the place among the pinned ones that `x`, across the
-    /// row, falls on; past them, unpins it.
+    /// row, falls on; one running and not pinned, let go past them, stays
+    /// so.
     fn drop_app(&self, id: &str, x: f64) {
         let mut ids = self.pinned();
         ids.retain(|kept| kept != id);

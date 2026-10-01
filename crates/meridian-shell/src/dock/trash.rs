@@ -4,7 +4,7 @@
 use std::{path::PathBuf, rc::Rc};
 
 use adw::prelude::*;
-use gtk::gdk;
+use gtk::{gdk, graphene};
 
 use super::{Dock, items::Item};
 use crate::{
@@ -52,21 +52,31 @@ impl Dock {
         }
         self.trash_monitor.replace(monitor);
 
-        // Files dropped on it go to the Trash; an app dropped on it leaves
-        // the dock.
+        // Files dropped on it go to the Trash; an app dropped on its far
+        // half leaves the dock, on the half by the apps goes after them.
         let drop = gtk::DropTarget::new(
             glib::Type::INVALID,
             gdk::DragAction::MOVE | gdk::DragAction::COPY,
         );
         drop.set_types(&[String::static_type(), gdk::FileList::static_type()]);
         let dock = Rc::downgrade(self);
-        drop.connect_drop(move |_, value, _, _| {
+        drop.connect_drop(move |target, value, x, _| {
             let Some(dock) = dock.upgrade() else {
                 return false;
             };
             dock.dropped_here.set(true);
             if let Ok(key) = value.get::<String>() {
-                dock.unpin(&key);
+                let across = target
+                    .widget()
+                    .and_then(|button| {
+                        button.compute_point(&dock.row, &graphene::Point::new(x as f32, 0.0))
+                    })
+                    .map_or(x, |point| f64::from(point.x()));
+                if dock.over_trash(across) {
+                    dock.unpin(&key);
+                } else {
+                    dock.drop_app(&key, across);
+                }
                 return true;
             }
             if let Ok(files) = value.get::<gdk::FileList>() {

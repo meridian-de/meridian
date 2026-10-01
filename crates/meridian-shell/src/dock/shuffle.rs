@@ -28,7 +28,11 @@ impl Dock {
                 // Files come with their names as text too, which is no app.
                 let files = has(gdk::FileList::static_type());
                 let app = has(String::static_type()) && !files;
-                let gap = if app { dock.gap_at(x) } else { None };
+                let gap = if app && !dock.over_trash(x) {
+                    dock.gap_at(x)
+                } else {
+                    None
+                };
                 // Over its own place, an icon taken up keeps it rather than
                 // giving it up for a gap beside it.
                 let home = dock.at_home(gap.as_ref());
@@ -119,9 +123,10 @@ impl Dock {
 
     /// Where app `id` dropped at `x` goes: after how many of the pinned
     /// apps, and before which icon, the plate standing for the end of the
-    /// row; none past the pinned apps, where it is not pinned. Icons are
-    /// taken where they would be without the gaps, so that a gap opening
-    /// does not move where it is.
+    /// row. Past the apps, anywhere on the dock, it goes after the pinned
+    /// ones, but for a running app not pinned, which keeps its place there
+    /// and gets none. Icons are taken where they would be without the gaps,
+    /// so that a gap opening does not move where it is.
     pub(super) fn drop_place(&self, x: f64, id: &str) -> Option<(usize, Option<gtk::Widget>)> {
         let layout = self.lay_out(self.row.width());
         let (mut apart, mut before, mut next) = (0.0, 0, None);
@@ -129,10 +134,14 @@ impl Dock {
             apart += slot.gap;
             let centre = slot.x - apart + f64::from(slot.width) * slot.scale / 2.0;
             if slot.separator {
-                if x > centre {
-                    return None;
-                }
                 next.get_or_insert_with(|| slot.widget.clone());
+                if x > centre {
+                    let unpinned = self
+                        .all_items()
+                        .iter()
+                        .any(|item| item.key == id && item.kind == Kind::App && !item.pinned.get());
+                    return (!unpinned).then_some((before, next));
+                }
                 continue;
             }
             let Some(item) = self.item_of(&slot.widget) else {

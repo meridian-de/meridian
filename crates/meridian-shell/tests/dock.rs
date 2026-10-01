@@ -2945,3 +2945,73 @@ fn show_apps_opened_over_the_overview_closes_it_underneath() {
     dock.settle();
     assert!(grid_shown(&dock), "the apps went with it");
 }
+
+/// Let go anywhere on the dock past the pinned apps, by the separator or
+/// on the near half of the Trash, a pinned icon moves to the end instead
+/// of unpinning; on the Trash's far half it unpins.
+#[test]
+fn a_pinned_icon_let_go_past_the_others_goes_to_their_end() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    install(
+        &dock.session,
+        "org.example.Trash",
+        &mark(&dock.session, "trash"),
+        "MimeType=x-scheme-handler/trash;\n",
+    );
+    handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
+    fs::create_dir_all(dock.session.directory().join("data/Trash/files")).expect("the Trash");
+    dock.gsettings("org.meridian.dock", "show-trash", "true");
+    let both = format!("['{ALPHA}.desktop', '{BETA}.desktop']");
+    dock.gsettings("org.meridian.dock", "favorite-apps", &both);
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_beta, beta) = dock.open(BETA);
+    for window in [&alpha, &beta] {
+        compositor.move_window(window.id, 0, 0);
+    }
+    pause(1000);
+    dock.settle();
+    let favorites = || dock.setting("org.meridian.dock", "favorite-apps");
+    let last = dock.icon_of(beta.id);
+    let (x, y) = centre(last);
+    // The middle of the Trash, the green right of the last app.
+    let image = dock.screenshot();
+    let green = |x: i32| {
+        let [red, green, blue] = image.pixel(x, y + 10);
+        green > red.saturating_add(40) && green > blue.saturating_add(20)
+    };
+    let trash_from = (last.x + last.width..dock.width)
+        .find(|&x| green(x))
+        .expect("the Trash");
+    let trash_to = (trash_from..dock.width)
+        .find(|&x| !green(x))
+        .unwrap_or(dock.width);
+    let trash = i32::midpoint(trash_from, trash_to);
+    let let_go = |at: i32| {
+        dock.settle();
+        compositor.hold_dragged(centre(dock.icon_of(alpha.id)), (x, y - 20));
+        dock.settle();
+        compositor.move_pointer(at, y);
+        dock.settle();
+        compositor.move_pointer(at + 1, y);
+        dock.settle();
+        compositor.release();
+    };
+    for (what, at) in [
+        ("by the separator", last.x + last.width + 12),
+        ("on the Trash's near half", trash - 18),
+    ] {
+        let_go(at);
+        wait_until(&format!("alpha last, still pinned, {what}"), || {
+            favorites() == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+        });
+        dock.gsettings("org.meridian.dock", "favorite-apps", &both);
+        wait_until("alpha first again", || {
+            dock.icon_of(alpha.id).x < dock.icon_of(beta.id).x
+        });
+    }
+    let_go(trash + 18);
+    wait_until("alpha unpinned", || {
+        favorites() == format!("['{BETA}.desktop']")
+    });
+}
