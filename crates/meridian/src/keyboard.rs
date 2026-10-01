@@ -14,6 +14,7 @@ use tracing::warn;
 
 use crate::{
     control::KeyAction,
+    protocols::shortcuts::meridian_shortcut_v1::MeridianShortcutV1,
     settings::{Action, KeyboardLayout, Modifiers, ShellAction, Side, lower},
     state::State,
     tiling::Tile,
@@ -31,6 +32,7 @@ enum Taken {
     Quit,
     SwitchVt(i32),
     Shortcut(Action, Modifiers),
+    Global(MeridianShortcutV1),
     Overview(Keysym, Option<char>),
     Switcher(Keysym),
     GiveUpColorPick,
@@ -76,7 +78,7 @@ impl State {
                     meridian.taken_keys.insert(code);
                     return FilterResult::Intercept(Taken::CloseMenus);
                 }
-                match meridian.take_key(code, pressed, modifiers, &keysym) {
+                match meridian.take_key(code, pressed, modifiers, &keysym, time) {
                     Some(taken) => FilterResult::Intercept(taken),
                     None => FilterResult::Forward,
                 }
@@ -92,6 +94,9 @@ impl State {
                     self.repeat_shell_action(action);
                 }
                 self.run_action(action, held);
+            }
+            Some(Taken::Global(shortcut)) => {
+                self.global_shortcuts.press(code, shortcut, time.millis());
             }
             Some(Taken::GiveUpColorPick) => self.give_up_color_pick(time),
             Some(Taken::CloseMenus) => self.release_menus(time),
@@ -128,9 +133,14 @@ impl State {
         pressed: bool,
         modifiers: &ModifiersState,
         keysym: &KeysymHandle<'_>,
+        time: InputTime,
     ) -> Option<Taken> {
         if !pressed {
-            return self.taken_keys.remove(&code).then_some(Taken::Release);
+            let taken = self.taken_keys.remove(&code);
+            if taken {
+                self.global_shortcuts.release(code, time.millis());
+            }
+            return taken.then_some(Taken::Release);
         }
         let held = Modifiers {
             shift: modifiers.shift,
@@ -157,12 +167,13 @@ impl State {
             // and Tab is found on the unshifted level. Shortcuts name Latin
             // keys, looked for in the other layouts on a key that has none in
             // the active one.
-            let candidates = modified
+            let candidates: Vec<Keysym> = modified
                 .into_iter()
                 .chain(keysym.raw_syms())
                 .chain(keysym.raw_latin_sym_or_raw_current_sym())
                 .chain((code.raw() == ABOVE_TAB).then_some(Keysym::grave))
-                .map(lower);
+                .map(lower)
+                .collect();
             let inhibited = self.shortcuts_inhibited();
             let locked = self.locked();
             let holding = self.desktop_held();
@@ -170,7 +181,8 @@ impl State {
                 .holding_layer()
                 .map(|layer| layer.namespace().to_owned());
             candidates
-                .filter_map(|sym| {
+                .iter()
+                .filter_map(|&sym| {
                     self.shell
                         .desktop
                         .input
@@ -185,6 +197,14 @@ impl State {
                         && (!holding || action.works_held(holder.as_deref()))
                 })
                 .map(|action| Taken::Shortcut(action, held))
+                .or_else(|| {
+                    candidates
+                        .iter()
+                        .filter(|_| !locked && !inhibited && !holding)
+                        .find_map(|&sym| self.global_shortcuts.bound_to(held, sym))
+                        .cloned()
+                        .map(Taken::Global)
+                })
                 .or_else(|| {
                     let keysym = keysym.modified_sym();
                     if locked || holding || is_modifier(keysym) {

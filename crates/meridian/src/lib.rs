@@ -18,6 +18,7 @@ mod dialogs;
 mod eis;
 mod gestures;
 mod glass;
+mod global_shortcuts;
 mod grabs;
 mod handlers;
 mod hdr;

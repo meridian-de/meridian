@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="meridian_shortcuts_v1">
+  <copyright>
+    Copyright (c) 2026 sachesi
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <interface name="meridian_shortcuts_v1" version="1">
+    <description summary="keys taken from the session for a client">
+      Lets a client that decides who may have shortcuts working in any app,
+      such as the global shortcuts portal, take keys held together from the
+      session: while the shortcut is bound, pressing its keys tells the
+      client, and the focused window does not get them.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Shortcuts bound from it are left alone.
+      </description>
+    </request>
+
+    <request name="bind">
+      <description summary="take a shortcut">
+        Takes the keys of an accelerator, each modifier in angle brackets
+        before the key's name, answered with bound or refused. One is refused when it names no key,
+        when its key types a character and Control, Alt or Super are not
+        held with it, or when Meridian or another bound shortcut has the
+        same keys.
+      </description>
+      <arg name="id" type="new_id" interface="meridian_shortcut_v1"/>
+      <arg name="accelerator" type="string"/>
+    </request>
+  </interface>
+
+  <interface name="meridian_shortcut_v1" version="1">
+    <description summary="keys taken for a client">
+      Pressed and released come while the session is unlocked, and while
+      the focused window has not asked to keep the shortcuts.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="give the keys back"/>
+    </request>
+
+    <event name="bound">
+      <description summary="the keys are the client's"/>
+    </event>
+
+    <event name="refused">
+      <description summary="the keys cannot be taken">
+        The shortcut is inert, and only destroying it is left.
+      </description>
+    </event>
+
+    <event name="pressed">
+      <arg name="time" type="uint" summary="milliseconds, of an undefined base"/>
+    </event>
+
+    <event name="released">
+      <arg name="time" type="uint" summary="milliseconds, of an undefined base"/>
+    </event>
+  </interface>
+</protocol>

@@ -46,6 +46,7 @@ const PRIVILEGED: &[&str] = &[
     "zwp_input_method_manager_v2",
     "zwlr_virtual_pointer_manager_v1",
     "meridian_eis_v1",
+    "meridian_shortcuts_v1",
     "ext_workspace_manager_v1",
     "meridian_window_boxes_v1",
     "meridian_window_icons_v1",
