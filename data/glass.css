@@ -13,7 +13,7 @@
      glass-card      4   a card of its own
      glass-menu      4   a menu's or tooltip's card; the popover casts the shadow
      glass-dialog    4   a card body text goes over
-     glass-backdrop  6   all of the screen; its surface stays dark
+     glass-backdrop  6   all of the screen
      glass-inset     1   a part set into another's glass, sent after it,
                          keeping its own colours (no "glass" class)
 
@@ -55,4 +55,7 @@
 .glass.glass-backdrop {
     --glass-background: alpha(#101014, 0.25);
     --glass-shine: inset 0 0 transparent;
+}
+.glass.glass-backdrop.light {
+    --glass-background: alpha(#fbfbfd, 0.08);
 }

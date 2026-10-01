@@ -61,8 +61,7 @@ pub enum Tier {
     Menu,
     /// A card body text goes over, tinted enough to read it over anything.
     Dialog,
-    /// All of the screen, under light content whatever the style: it keeps
-    /// what shows through dark, and so does the rest of its window.
+    /// All of the screen.
     Backdrop,
     /// A part set into another's glass, as a tile into a card, which keeps
     /// its own colors: the glass under it has its own rim.
@@ -111,7 +110,6 @@ struct Part {
 struct Pane {
     window: glib::WeakRef<gtk::Widget>,
     parts: Vec<Part>,
-    over_backdrop: bool,
     surface: Option<WlSurface>,
     glass: Option<MeridianGlassV1>,
     sent: Option<Sent>,
@@ -126,12 +124,6 @@ struct Sent {
 }
 
 impl Pane {
-    fn dark(&self) -> bool {
-        adw::StyleManager::default().is_dark()
-            || self.over_backdrop
-            || self.parts.iter().any(|part| part.tier == Tier::Backdrop)
-    }
-
     fn frost(&self) -> u32 {
         self.parts
             .iter()
@@ -282,14 +274,6 @@ impl Glass {
         self.style(&pane.borrow());
     }
 
-    /// Has the glass of `window` go over the backdrop of a window under
-    /// it, and be dark as that is.
-    pub fn over_backdrop(self: &Rc<Self>, window: &impl IsA<gtk::Widget>) {
-        let pane = self.pane_of(window.as_ref());
-        pane.borrow_mut().over_backdrop = true;
-        self.style(&pane.borrow());
-    }
-
     /// Takes the glass off `widget`.
     pub fn unmake(&self, widget: &impl IsA<gtk::Widget>) {
         let widget = widget.as_ref();
@@ -323,7 +307,6 @@ impl Glass {
         let pane = Rc::new(RefCell::new(Pane {
             window: window.downgrade(),
             parts: Vec::new(),
-            over_backdrop: false,
             surface: None,
             glass: None,
             sent: None,
@@ -346,7 +329,7 @@ impl Glass {
 
     fn style(&self, pane: &Pane) {
         let on = self.on();
-        let light = on && !pane.dark();
+        let light = on && !dark();
         for part in &pane.parts {
             if let Some(widget) = part.widget.upgrade() {
                 unstyle(&widget);
@@ -401,7 +384,7 @@ impl Glass {
             } else {
                 Vec::new()
             },
-            contrast: if pane.dark() {
+            contrast: if dark() {
                 Contrast::Dark
             } else {
                 Contrast::Light
@@ -550,4 +533,8 @@ fn set_class(widget: &gtk::Widget, name: &str, set: bool) {
     } else {
         widget.remove_css_class(name);
     }
+}
+
+fn dark() -> bool {
+    adw::StyleManager::default().is_dark()
 }

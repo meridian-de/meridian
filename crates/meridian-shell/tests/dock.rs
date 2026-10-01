@@ -1950,6 +1950,39 @@ fn a_shell_kept_dark_stays_dark_in_the_light_style() {
     });
 }
 
+#[test]
+fn show_apps_is_of_light_glass_in_the_light_style_and_dark_in_the_dark() {
+    let dock = Dock::start_with(tall().setting("org/meridian/appearance", "glass", "true"));
+    let beside = (40, dock.height / 2);
+    let brightness = |image: &Image| {
+        image
+            .pixel(beside.0, beside.1)
+            .iter()
+            .map(|&channel| u32::from(channel))
+            .sum::<u32>()
+    };
+    let before = brightness(&dock.screenshot());
+    dock.settle();
+    dock.session.compositor().chord(&["Super_L", "a"]);
+    wait_until("the apps shown", || {
+        brightness(&dock.screenshot()) != before
+    });
+    dock.settle();
+    let light = brightness(&dock.screenshot());
+    assert!(
+        light > 3 * 150,
+        "the backdrop dark in the light style: {light}"
+    );
+    dock.gsettings(
+        "org.gnome.desktop.interface",
+        "color-scheme",
+        "'prefer-dark'",
+    );
+    wait_until("the backdrop to darken in the dark style", || {
+        brightness(&dock.screenshot()) + 150 < light
+    });
+}
+
 fn animated() -> Dock {
     Dock::start_with(Dock::builder().setting(
         "org/gnome/desktop/interface",
@@ -2224,6 +2257,16 @@ fn with_a_folder() -> Dock {
     Dock::start_with(in_a_folder(tall()))
 }
 
+fn dark_glass(builder: SessionBuilder) -> SessionBuilder {
+    builder
+        .setting("org/meridian/appearance", "glass", "true")
+        .setting(
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "'prefer-dark'",
+        )
+}
+
 fn grid_shown(dock: &Dock) -> bool {
     dock.screenshot().pixel(40, dock.height / 2)[0] < 120
 }
@@ -2289,11 +2332,9 @@ fn a_folder_s_card_is_glass_over_the_icons_behind_it() {
         .into_iter()
         .chain(names.iter().map(String::as_str))
         .collect();
-    let dock = Dock::start_installed(
-        in_a_folder(tall()).setting("org/meridian/appearance", "glass", "true"),
-        &apps,
-        |session| session.command(SHELL),
-    );
+    let dock = Dock::start_installed(dark_glass(in_a_folder(tall())), &apps, |session| {
+        session.command(SHELL)
+    });
     open_grid(&dock);
     dock.click(TOOLS);
     dock.settle();
@@ -2344,7 +2385,7 @@ fn unlike(image: &Image, first: (i32, i32), second: (i32, i32), size: i32) -> us
 
 #[test]
 fn show_apps_shows_the_wallpaper_alone_under_its_glass() {
-    let dock = Dock::start_with(tall().setting("org/meridian/appearance", "glass", "true"));
+    let dock = Dock::start_with(dark_glass(tall()));
     let compositor = dock.session.compositor();
     let (red_window, red) = dock.open(BETA);
     compositor.resize_window(red.id, 600, 600);

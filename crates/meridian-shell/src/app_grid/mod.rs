@@ -223,7 +223,6 @@ impl AppGrid {
         shell
             .glass
             .make(&grid.folder_card, Corners::Radius(28), Tier::Card);
-        shell.glass.over_backdrop(&grid.folder_window);
         grid.connect(shell);
         grid.add_actions();
         grid
