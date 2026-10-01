@@ -129,10 +129,16 @@ impl State {
             .find(|window| window.drawn())
             .map(|window| window.id);
         let kept_out = self.shell.kept_out().contains(&id);
+        let modal = window.modal();
         let Some(snapshot) = self.backend.gpu_mut().snapshot(&mut self.shell, id) else {
             return;
         };
-        let to = Pose { alpha: 0.0, ..from };
+        // A modal dialog goes as it came.
+        let to = if modal {
+            from.shrunk()
+        } else {
+            Pose { alpha: 0.0, ..from }
+        };
         if let Some(motion) = self.shell.motion(Kind::Close, from, Some(to)) {
             self.shell.closing.push(Closing {
                 snapshot,
@@ -368,6 +374,19 @@ impl State {
         // A window made for a drag opens under the pointer.
         if opening {
             self.carry_window();
+        }
+        if opening && parent.is_some() {
+            let appearing = self
+                .shell
+                .window(id)
+                .filter(|window| window.modal())
+                .and_then(|window| {
+                    let here = window.target_pose();
+                    self.shell.motion(Kind::Appear, here.shrunk(), None)
+                });
+            if let Some(window) = self.shell.window_mut(id) {
+                window.set_out(appearing.as_ref());
+            }
         }
         self.shell.focus_order.insert(0, id);
         self.notify(WindowChange::Open, id);

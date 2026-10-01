@@ -9,6 +9,7 @@ pub use meridian_motion::{Animated, Spring};
 use smithay::utils::{Logical, Point, Rectangle};
 
 const DOCKED: f64 = 0.2;
+const DIALOG_ZOOM: f64 = 0.95;
 
 /// Where and how a window shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +46,25 @@ impl Pose {
                 (
                     output.loc.x + (output.size.w - w) / 2.0,
                     output.loc.y + output.size.h - h,
+                )
+                    .into(),
+                (w, h).into(),
+            ),
+            alpha: 0.0,
+            ..self
+        }
+    }
+
+    /// A little smaller about its middle, and unseen: where a modal dialog
+    /// comes from and goes to.
+    pub fn shrunk(self) -> Self {
+        let frame = self.frame;
+        let (w, h) = (frame.size.w * DIALOG_ZOOM, frame.size.h * DIALOG_ZOOM);
+        Self {
+            frame: Rectangle::new(
+                (
+                    frame.loc.x + (frame.size.w - w) / 2.0,
+                    frame.loc.y + (frame.size.h - h) / 2.0,
                 )
                     .into(),
                 (w, h).into(),
@@ -116,12 +136,15 @@ pub enum Kind {
     Unbend,
     /// A drag's icon going back where it was taken from.
     Return,
+    /// A modal dialog coming over its parent, growing a little as it fades
+    /// in.
+    Appear,
 }
 
 impl Kind {
     fn spring(self) -> Spring {
         match self {
-            Self::Close => Spring::SWIFT,
+            Self::Close | Self::Appear => Spring::SWIFT,
             Self::Reshape | Self::Spread | Self::Minimize | Self::Restore | Self::Return => {
                 Spring::SMOOTH
             }
@@ -297,7 +320,7 @@ impl Motion {
                 alpha: alpha(self.from.alpha, to.alpha),
                 ..self.from
             },
-            Kind::Restore | Kind::Unbend => Pose {
+            Kind::Restore | Kind::Unbend | Kind::Appear => Pose {
                 alpha: alpha(self.from.alpha, to.alpha),
                 ..to
             },
@@ -317,7 +340,7 @@ impl Motion {
             return self.faded(to, along.clamp(0.0, 1.0));
         }
         let faded = match self.kind {
-            Kind::Close | Kind::Spread | Kind::Reshape => along,
+            Kind::Close | Kind::Spread | Kind::Reshape | Kind::Appear => along,
             // Fading only once it is small, and seen as soon as it comes.
             Kind::Minimize | Kind::Bend | Kind::Return => smoothstep(0.5, 1.0, along),
             Kind::Restore | Kind::Unbend => smoothstep(0.0, 0.25, along),

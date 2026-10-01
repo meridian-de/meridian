@@ -211,3 +211,32 @@ fn a_modal_dialog_stays_on_the_display_its_parent_leaves() {
     assert!(dialog.x + dialog.width <= output.width, "{dialog:?}");
     assert!(dialog.x >= output.width - 100 - dialog.width, "{dialog:?}");
 }
+
+#[test]
+fn a_modal_dialog_fades_in_growing_over_its_parent() {
+    let session = Session::configured(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.25,
+            ..Animations::default()
+        };
+    });
+    let _client = session.open(
+        Solid::new("solid", 0xFF0000)
+            .size(400, 300)
+            .with_modal_child(),
+    );
+    session.wait_count(2);
+    let dialog = session
+        .windows()
+        .into_iter()
+        .find(|window| window.parent != 0)
+        .expect("the dialog");
+    let middle = (dialog.x + dialog.width / 2, dialog.y + dialog.height / 2);
+    let shown = |pixel: [u8; 3]| close_to(pixel, [0xF0, 0xF0, 0xF0]);
+    let first = session.screenshot().pixel(middle.0, middle.1);
+    assert!(!shown(first), "{first:?}");
+    session.settle();
+    let last = session.screenshot().pixel(middle.0, middle.1);
+    assert!(shown(last), "{last:?}");
+}
