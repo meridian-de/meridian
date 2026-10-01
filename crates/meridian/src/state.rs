@@ -47,7 +47,6 @@ use smithay::{
         content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         fifo::FifoManagerState,
-        input_method::InputMethodManagerState,
         keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
         pointer_constraints::PointerConstraintsState,
@@ -69,7 +68,6 @@ use smithay::{
         shm::ShmState,
         socket::ListeningSocketSource,
         tablet_manager::TabletManagerState,
-        text_input::TextInputManagerState,
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
@@ -113,6 +111,7 @@ use crate::{
     spawner::{self, Program, Spawner, Started},
     switcher::Switcher,
     tablet::Pen,
+    text_input::{self, TextInput},
     theme_fade::ThemeFade,
     tiling::Snapping,
     toplevels::{Dock, Toplevels},
@@ -262,6 +261,8 @@ pub struct Shell {
     pub pointer: Point<f64, Logical>,
     /// What a client drags, drawn at the pointer.
     pub drag_icon: Option<DragIcon>,
+    /// Apps' text fields and the input method typing into them.
+    pub text_input: TextInput,
     /// The wallpaper's picture: the one shown, and the URI of the one
     /// wanted, which replaces it once loaded.
     pub picture: Option<Arc<Picture>>,
@@ -562,9 +563,9 @@ impl State {
         PointerConstraintsState::new::<Self>(&dh);
         RelativePointerManagerState::new::<Self>(&dh);
         PointerWarpManager::new::<Self>(&dh);
+        text_input::create_globals(&dh);
         XdgToplevelTagManager::new::<Self>(&dh);
         PointerGesturesState::new::<Self>(&dh);
-        TextInputManagerState::new::<Self>(&dh);
         FifoManagerState::new::<Self>(&dh);
         AlphaModifierState::new::<Self>(&dh);
         XdgSystemBellState::new::<Self>(&dh);
@@ -572,7 +573,6 @@ impl State {
         CommitTimingManagerState::new::<Self>(&dh);
         ContentTypeState::new::<Self>(&dh);
         TabletManagerState::new::<Self>(&dh);
-        InputMethodManagerState::new::<Self, _>(&dh, unsandboxed);
         let backend = match config.backend {
             BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),
             BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),
@@ -1165,7 +1165,13 @@ impl State {
                 CursorImageStatus::Surface(surface) => Some(surface),
                 _ => None,
             };
-            for surface in lock.into_iter().chain(icon).chain(cursor) {
+            let method = self
+                .shell
+                .text_input
+                .popups()
+                .iter()
+                .map(|popup| &popup.surface);
+            for surface in lock.into_iter().chain(icon).chain(cursor).chain(method) {
                 send_frames_surface_tree(surface, output, time, Some(Duration::ZERO), on_output);
                 if taking {
                     take_presentation_feedback_surface_tree(

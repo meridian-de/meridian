@@ -111,6 +111,13 @@ pub enum Heard {
     Pointer(Pointing),
     /// Text an input method typed into its text field, over text-input.
     Typed(String),
+    /// Text an input method shows in its text field as being composed.
+    Composing(String),
+    /// Bytes an input method took out of its text field around the cursor.
+    Deleted {
+        before: u32,
+        after: u32,
+    },
     /// A touchpad gesture over its window, over pointer-gestures.
     Gesture(Gesturing),
     /// How the pointer moved, over relative-pointer.

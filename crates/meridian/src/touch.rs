@@ -161,6 +161,9 @@ impl State {
             }
             return hit.map_or(Finger::Nothing, |hit| Finger::Surface(hit, at));
         }
+        if let Some(hit) = self.shell.method_popup_under(at) {
+            return Finger::Surface(hit, at);
+        }
         if let Some((layer, hit)) = self.layer_above(at) {
             self.press_layer(&layer);
             return Finger::Surface(hit, at);

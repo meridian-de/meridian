@@ -65,6 +65,9 @@ use wayland_protocols::wp::tablet::zv2::client::{
 use wayland_protocols::wp::tearing_control::v1::client::{
     wp_tearing_control_manager_v1, wp_tearing_control_v1,
 };
+use wayland_protocols::wp::text_input::zv1::client::{
+    zwp_text_input_manager_v1, zwp_text_input_v1,
+};
 use wayland_protocols::wp::text_input::zv3::client::{
     zwp_text_input_manager_v3, zwp_text_input_v3,
 };
@@ -167,6 +170,9 @@ pub struct Solid {
     /// Has a text field in use while it has the keyboard, and tells the
     /// test what an input method types into it.
     pub text_field: bool,
+    /// Its text field speaks the older text-input, version 1, as browsers
+    /// do.
+    pub old_text_field: bool,
     /// Asks to hold the pointer once it comes over its window.
     pub holding: Option<Holding>,
     /// Asks to move the pointer to this point of its surface once it comes
@@ -246,6 +252,9 @@ pub enum PointerImage {
 /// How large a square cursor is.
 pub const SQUARE: i32 = 8;
 
+/// Where the text cursor of its text field is on its window.
+pub const TEXT_CURSOR: (i32, i32, i32, i32) = (40, 30, 2, 18);
+
 /// Glass across all of a window.
 #[derive(Debug, Clone, Copy)]
 pub struct Pane {
@@ -316,6 +325,7 @@ impl Solid {
             relative: false,
             gestures: false,
             text_field: false,
+            old_text_field: false,
             holding: None,
             warp: None,
             layered: None,
@@ -559,6 +569,11 @@ impl Solid {
         self.with_input()
     }
 
+    pub fn with_old_text_field(mut self) -> Self {
+        self.old_text_field = true;
+        self.with_text_field()
+    }
+
     pub fn hearing_gestures(mut self) -> Self {
         self.gestures = true;
         self.hearing_pointer()
@@ -699,7 +714,11 @@ struct Client {
     relative_pointers: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
     gestures: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
     text_inputs: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+    old_text_inputs: Option<zwp_text_input_manager_v1::ZwpTextInputManagerV1>,
+    old_text_input: Option<zwp_text_input_v1::ZwpTextInputV1>,
     typing: Option<String>,
+    composing: Option<String>,
+    deleting: Option<(u32, u32)>,
     holds: bool,
     touch: Option<wl_touch::WlTouch>,
     xkb: Option<xkb::State>,
@@ -750,7 +769,11 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         relative_pointers: globals.bind(&handle, 1..=1, ()).ok(),
         gestures: globals.bind(&handle, 1..=3, ()).ok(),
         text_inputs: globals.bind(&handle, 1..=1, ()).ok(),
+        old_text_inputs: globals.bind(&handle, 1..=1, ()).ok(),
+        old_text_input: None,
         typing: None,
+        composing: None,
+        deleting: None,
         holds: false,
         touch: None,
         xkb: None,
@@ -1698,6 +1721,18 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Client {
 }
 
 impl Client {
+    fn hear_composed(&mut self) {
+        if let Some((before, after)) = self.deleting.take() {
+            self.hear(Heard::Deleted { before, after });
+        }
+        if let Some(text) = self.typing.take() {
+            self.hear(Heard::Typed(text));
+        }
+        if let Some(text) = self.composing.take().filter(|text| !text.is_empty()) {
+            self.hear(Heard::Composing(text));
+        }
+    }
+
     fn hear(&self, heard: Heard) {
         if let Some(sender) = &self.heard {
             let _ = sender.send(heard);
@@ -1742,7 +1777,15 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
         };
         if capabilities.contains(wl_seat::Capability::Keyboard) && client.keyboard.is_none() {
             client.keyboard = Some(seat.get_keyboard(handle, ()));
-            if client.options.text_field {
+            if client.options.old_text_field {
+                client.old_text_input = Some(
+                    client
+                        .old_text_inputs
+                        .as_ref()
+                        .expect("zwp_text_input_manager_v1")
+                        .create_text_input(handle, ()),
+                );
+            } else if client.options.text_field {
                 client
                     .text_inputs
                     .as_ref()
@@ -1803,7 +1846,19 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
                 .expect("a keymap xkbcommon reads");
                 client.xkb = Some(xkb::State::new(&keymap));
             }
-            wl_keyboard::Event::Enter { .. } => client.hear(Heard::Focus(true)),
+            wl_keyboard::Event::Enter { surface, .. } => {
+                if let (Some(field), Some(seat)) = (&client.old_text_input, &client.seat) {
+                    field.activate(seat, &surface);
+                    field.set_content_type(
+                        zwp_text_input_v1::ContentHint::None,
+                        zwp_text_input_v1::ContentPurpose::Normal,
+                    );
+                    let (x, y, width, height) = TEXT_CURSOR;
+                    field.set_cursor_rectangle(x, y, width, height);
+                    field.commit_state(0);
+                }
+                client.hear(Heard::Focus(true));
+            }
             wl_keyboard::Event::Leave { .. } => client.hear(Heard::Focus(false)),
             wl_keyboard::Event::Key { key, state, .. } => {
                 let pressed = state == WEnum::Value(wl_keyboard::KeyState::Pressed);
@@ -2123,13 +2178,43 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for Client {
                     zwp_text_input_v3::ContentHint::None,
                     zwp_text_input_v3::ContentPurpose::Normal,
                 );
+                let (x, y, width, height) = TEXT_CURSOR;
+                text_input.set_cursor_rectangle(x, y, width, height);
                 text_input.commit();
             }
+            zwp_text_input_v3::Event::DeleteSurroundingText {
+                before_length,
+                after_length,
+            } => client.deleting = Some((before_length, after_length)),
             zwp_text_input_v3::Event::CommitString { text } => client.typing = text,
-            zwp_text_input_v3::Event::Done { .. } => {
-                if let Some(text) = client.typing.take() {
-                    client.hear(Heard::Typed(text));
-                }
+            zwp_text_input_v3::Event::PreeditString { text, .. } => client.composing = text,
+            zwp_text_input_v3::Event::Done { .. } => client.hear_composed(),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_text_input_v1::ZwpTextInputV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zwp_text_input_v1::ZwpTextInputV1,
+        event: zwp_text_input_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_text_input_v1::Event::DeleteSurroundingText { index, length } => {
+                let before = index.unsigned_abs();
+                client.deleting = Some((before, length - before));
+            }
+            zwp_text_input_v1::Event::CommitString { text, .. } => {
+                client.typing = Some(text).filter(|text| !text.is_empty());
+                client.hear_composed();
+            }
+            zwp_text_input_v1::Event::PreeditString { text, .. } => {
+                client.composing = Some(text);
+                client.hear_composed();
             }
             _ => {}
         }
@@ -2187,6 +2272,7 @@ ignore_events!(
     zwp_tablet_v2::ZwpTabletV2,
     zwp_tablet_pad_v2::ZwpTabletPadV2,
     zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+    zwp_text_input_manager_v1::ZwpTextInputManagerV1,
     zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
     zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
     wp_pointer_warp_v1::WpPointerWarpV1,

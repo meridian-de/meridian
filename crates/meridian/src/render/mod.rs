@@ -197,6 +197,9 @@ pub fn output_elements(
     if let Some(icon) = &shell.drag_icon {
         painter.drag_icon(icon, shell.pointer);
     }
+    for placed in shell.method_popups() {
+        painter.method_popup(&placed.popup.surface, placed.place.loc);
+    }
     // A window's menu goes right over it, under what is over the window.
     let leaving = &shell.leaving;
     let leaving_over = |painter: &mut Painter, window: Option<WindowId>| {
@@ -1503,6 +1506,28 @@ impl Painter<'_> {
             render_elements_from_surface_tree(
                 self.renderer,
                 &icon.surface,
+                origin,
+                place.scale,
+                1.0,
+                Kind::Unspecified,
+            );
+        self.elements.extend(surfaces.into_iter().map(|element| {
+            OutputElement::Surface(posed(
+                element,
+                Point::default(),
+                Scale::from(1.0),
+                Point::default(),
+            ))
+        }));
+    }
+
+    fn method_popup(&mut self, surface: &WlSurface, at: Point<i32, Logical>) {
+        let place = self.place;
+        let origin = (at - place.origin).to_physical_precise_round(place.scale);
+        let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            render_elements_from_surface_tree(
+                self.renderer,
+                surface,
                 origin,
                 place.scale,
                 1.0,

@@ -143,6 +143,13 @@ impl State {
         if let CursorImageStatus::Surface(surface) = &self.shell.cursor.status {
             roots.push(surface.clone());
         }
+        roots.extend(
+            self.shell
+                .text_input
+                .popups()
+                .iter()
+                .map(|popup| popup.surface.clone()),
+        );
         let popups: Vec<WlSurface> = roots
             .iter()
             .flat_map(PopupManager::popups_for_surface)

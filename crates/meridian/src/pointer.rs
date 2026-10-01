@@ -405,6 +405,9 @@ impl State {
         if self.locked() {
             return self.lock_surface_under(point);
         }
+        if let Some(hit) = self.shell.method_popup_under(point) {
+            return Some(hit);
+        }
         if self.switcher_shown() || self.snap_layouts_under(point) {
             return None;
         }
@@ -424,6 +427,9 @@ impl State {
         let point = self.shell.pointer;
         if self.locked() {
             self.press_lock(point);
+            return false;
+        }
+        if self.shell.method_popup_under(point).is_some() {
             return false;
         }
         if self.snap_layouts_press(point) {

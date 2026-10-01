@@ -115,6 +115,7 @@ impl CompositorHandler for State {
             icon.offset += moved.unwrap_or_default();
         }
         self.popups.commit(surface);
+        self.method_popup_committed(surface);
         if !is_sync_subsurface(surface) {
             let mut root = surface.clone();
             while let Some(parent) = get_parent(&root) {
@@ -162,6 +163,7 @@ impl SeatHandler for State {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        self.text_input_focus(focused);
         let client = focused.and_then(|surface| self.display.get_client(surface.id()).ok());
         self.show_selection_to_x11_beside(client);
         // A window given the shortcuts back has them to itself again once it

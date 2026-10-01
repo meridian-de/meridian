@@ -75,6 +75,11 @@ impl State {
                 tell_scale(&icon.surface, output);
             }
         }
+        for placed in self.shell.method_popups() {
+            if let Some(output) = self.output_of(placed.place.loc.to_f64()) {
+                tell_scale(&placed.popup.surface, output);
+            }
+        }
     }
 
     fn output_of(
