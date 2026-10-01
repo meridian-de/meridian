@@ -3182,3 +3182,43 @@ fn a_folder_s_icon_shows_its_apps_from_the_top_left() {
     assert!(blue(shot.pixel(212, 319)), "{:?}", shot.pixel(212, 319));
     assert!(!blue(shot.pixel(212, 346)), "{:?}", shot.pixel(212, 346));
 }
+
+#[test]
+fn a_folder_s_name_is_renamed_in_a_field_on_its_glass() {
+    let dock = Dock::start_with(dark_glass(in_a_folder(tall())));
+    open_grid(&dock);
+    dock.click(TOOLS);
+    // Its glass card is lighter than the plain one `folder_open` looks for.
+    pause(800);
+    dock.settle();
+    // Twice, to start renaming.
+    dock.click((800, 515));
+    dock.click((800, 515));
+    dock.settle();
+    pause(300);
+    // The field's left end, clear of the name in its middle: a field drawn
+    // as GTK's own is near black.
+    let field = dock.screenshot().pixel(730, 515);
+    assert!(field.iter().all(|&channel| channel > 0x40), "{field:?}");
+}
+
+#[test]
+fn an_icon_dragged_in_a_folder_draws_no_outline_around_its_icons() {
+    let dock = Dock::start_with(dark_glass(in_a_folder(tall())));
+    open_grid(&dock);
+    dock.click(TOOLS);
+    pause(800);
+    dock.settle();
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged(TOOLS_ALPHA, (TOOLS_BETA.0 - 30, TOOLS_BETA.1 + 10));
+    pause(300);
+    // Where the top of an outline would run, between the name and the
+    // icons.
+    let image = dock.screenshot();
+    compositor.release();
+    let blue = (700..900)
+        .flat_map(|x| (540..552).map(move |y| (x, y)))
+        .map(|(x, y)| image.pixel(x, y))
+        .find(|&[red, _, blue]| blue > red.saturating_add(60));
+    assert_eq!(blue, None);
+}

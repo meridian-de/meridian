@@ -1039,6 +1039,7 @@ fn folder_parts() -> (
         .halign(gtk::Align::Center)
         .css_classes(["app-grid-folder-title"])
         .build();
+    title.set_alignment(0.5);
     let pages = adw::Carousel::builder()
         .allow_scroll_wheel(true)
         .allow_mouse_drag(true)
