@@ -454,16 +454,18 @@ impl State {
             self.unminimize(id);
             id = dialog;
         }
-        self.unminimize(id);
         if previous != Some(id)
             && let Some(previous) = previous
         {
             self.set_activated(previous, false);
         }
+        // In use before it comes back, so that the picture it comes back
+        // out of the dock as has the shadow it ends with.
+        self.set_activated(id, true);
+        self.unminimize(id);
         self.raise(id);
         self.shell.focus_order.retain(|&other| other != id);
         self.shell.focus_order.insert(0, id);
-        self.set_activated(id, true);
         self.update_keyboard_focus();
         self.prioritize(Some(id));
         if previous != Some(id) {

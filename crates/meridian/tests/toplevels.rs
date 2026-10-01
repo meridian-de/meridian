@@ -607,6 +607,50 @@ fn a_magic_lamp_bends_the_shadow_along_with_the_window() {
     );
 }
 
+#[test]
+fn a_window_coming_back_out_of_its_icon_has_the_shadow_of_the_one_in_use() {
+    let session = slowed(MinimizeEffect::MagicLamp);
+    let iconic = Iconic::new(&session, 0x3060C0);
+    session.settle();
+    let window = &iconic.window;
+    let beside = |shot: &meridian::control::Image| {
+        (4..40)
+            .step_by(4)
+            .map(|out| shot.pixel(window.x - out, window.y + 50))
+            .collect::<Vec<_>>()
+    };
+    let in_use = beside(&session.screenshot());
+    session.minimize(window.id, Switch::On);
+    session.settle();
+    session.request(Request::Focus(window.id));
+    let color = [0x30, 0x60, 0xC0];
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let coming = loop {
+        assert!(Instant::now() < deadline, "never came back");
+        let shot = session.screenshot();
+        let across = |row: i32| {
+            (0..session.size.0)
+                .filter(|&x| close_to(shot.pixel(x, row), color))
+                .count()
+        };
+        let full = usize::try_from(window.width - 4).unwrap();
+        let bottom = across(window.y + window.height - 10);
+        if across(window.y + 50) >= full && bottom > 0 && bottom + 40 < full {
+            break beside(&shot);
+        }
+    };
+    // As deep as at rest or, bent, deeper; the shadow of a window not in
+    // use is lighter.
+    for (rest, now) in in_use.iter().zip(&coming) {
+        assert!(
+            rest.iter()
+                .zip(now)
+                .all(|(rest, now)| *now <= rest.saturating_add(3)),
+            "the shadow at rest {in_use:?}, coming back {coming:?}"
+        );
+    }
+}
+
 fn seen_minimizing_over_the_window_below(minimize: MinimizeEffect) -> bool {
     let session = slowed(minimize);
     let (_under, under) = session.open_window(Solid::new("under", 0xC06030).size(900, 700));
