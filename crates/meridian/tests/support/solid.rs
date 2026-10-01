@@ -138,6 +138,11 @@ pub struct Solid {
     /// maximized, fullscreen, tiled or resized by hand. Otherwise it keeps
     /// the size it has, as some toolkits do.
     pub held_sizes_only: bool,
+    /// A key pressed is its own maximize button, as Wine's frame has: told
+    /// it is maximized, it takes its own size back and asks to be put back;
+    /// otherwise it grows past the output by itself and asks to be
+    /// maximized.
+    pub own_maximize: bool,
     /// Says it is modal, with no parent, as a dialog of a program with no
     /// window of its own does.
     pub modal: bool,
@@ -282,6 +287,7 @@ impl Solid {
             resizing: Vec::new(),
             own_size: false,
             held_sizes_only: false,
+            own_maximize: false,
             overhang: None,
             modal: false,
             input: false,
@@ -462,6 +468,12 @@ impl Solid {
         self
     }
 
+    pub fn with_own_maximize_button(mut self) -> Self {
+        self.own_maximize = true;
+        self.input = true;
+        self
+    }
+
     pub fn with_overhang(mut self, color: u32) -> Self {
         self.overhang = Some(color);
         self
@@ -574,6 +586,7 @@ struct Window {
     /// Asked for until configured otherwise.
     size: (i32, i32),
     configured: Option<(i32, i32)>,
+    maximized: bool,
     drawn_size: Option<(i32, i32)>,
     lagged: u32,
     drawn: bool,
@@ -857,6 +870,7 @@ impl Client {
             color: if child { 0xF0_F0F0 } else { self.options.color },
             size: if child { (200, 120) } else { self.options.size },
             configured: None,
+            maximized: false,
             drawn_size: None,
             lagged: 0,
             drawn: false,
@@ -946,6 +960,7 @@ impl Client {
             color: self.options.color,
             size: self.options.size,
             configured: None,
+            maximized: false,
             drawn_size: None,
             lagged: 0,
             drawn: false,
@@ -986,6 +1001,7 @@ impl Client {
             color: 0xF0_F0F0,
             size: (120, 80),
             configured: None,
+            maximized: false,
             drawn_size: None,
             lagged: 0,
             drawn: false,
@@ -1170,6 +1186,23 @@ impl Client {
         surface.attach(Some(&buffer), 0, 0);
         surface.damage_buffer(0, 0, SIDE, SIDE);
         surface.commit();
+    }
+
+    fn press_own_maximize(&mut self, handle: &QueueHandle<Self>) {
+        let own = self.options.size;
+        let window = &mut self.windows[0];
+        let Role::Toplevel { toplevel, .. } = &window.role else {
+            return;
+        };
+        if window.maximized {
+            toplevel.unset_maximized();
+            window.size = own;
+        } else {
+            toplevel.set_maximized();
+            window.size = (4000, 3000);
+        }
+        window.configured = None;
+        self.draw(0, handle);
     }
 
     fn draw(&mut self, index: usize, handle: &QueueHandle<Self>) {
@@ -1400,6 +1433,10 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
                 height,
                 states,
             } => {
+                client.windows[index].maximized = states.chunks_exact(4).any(|state| {
+                    state.try_into().ok().map(u32::from_ne_bytes)
+                        == Some(xdg_toplevel::State::Maximized.into())
+                });
                 let held = states
                     .chunks_exact(4)
                     .filter_map(|state| {
@@ -1637,6 +1674,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
             wl_keyboard::Event::Key { key, state, .. } => {
                 let pressed = state == WEnum::Value(wl_keyboard::KeyState::Pressed);
                 client.hear(Heard::Key { code: key, pressed });
+                if pressed && client.options.own_maximize {
+                    client.press_own_maximize(handle);
+                }
                 if pressed && !client.options.resizing.is_empty() {
                     let last = client.windows.len() - 1;
                     client.windows[last].size = client.options.resizing.remove(0);

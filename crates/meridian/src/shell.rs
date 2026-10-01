@@ -723,13 +723,7 @@ impl State {
         };
         let output = self.output_at(center(window.frame()));
         let fullscreen = window.fullscreen();
-        window.toplevel().with_pending_state(|state| {
-            if maximized {
-                state.states.set(XdgState::Maximized);
-            } else {
-                state.states.unset(XdgState::Maximized);
-            }
-        });
+        window.tell_maximized(maximized);
         match output {
             Some(output) if maximized => self.fill(id, &output),
             _ if !fullscreen => self.leave_fill(id),
@@ -768,9 +762,7 @@ impl State {
         // Kept apart, it is drawn as a window on its own, not squared
         // against the others.
         window.gapped = gaps != TileGaps::default();
-        window
-            .toplevel()
-            .with_pending_state(|state| state.states.unset(XdgState::Maximized));
+        window.tell_maximized(tile == Tile::FULL);
         // Told so even with glass of its own: some clients take the size
         // asked of them only while tiled.
         window.tell_tiled();
@@ -901,6 +893,7 @@ impl State {
         window.filling = None;
         window.gapped = false;
         if window.tile.take().is_some() {
+            window.tell_maximized(false);
             window.tell_tiled();
         }
         if let Some(restore) = window.restore.take() {

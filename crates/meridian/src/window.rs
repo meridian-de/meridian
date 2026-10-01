@@ -288,9 +288,24 @@ impl Window {
         self.has_state(XdgState::Resizing)
     }
 
-    /// Maximized as last told to the client.
+    /// Tells the client it is maximized, or not; whether that changed.
+    pub fn tell_maximized(&self, maximized: bool) -> bool {
+        self.toplevel().with_pending_state(|state| {
+            let was = state.states.contains(XdgState::Maximized);
+            if maximized {
+                state.states.set(XdgState::Maximized);
+            } else {
+                state.states.unset(XdgState::Maximized);
+            }
+            was != maximized
+        })
+    }
+
+    /// Maximized over all of its output's room. A window tiled over it
+    /// with room around it is told it is maximized too, for its own button
+    /// to say it puts it back, but is not.
     pub fn maximized(&self) -> bool {
-        self.has_state(XdgState::Maximized)
+        self.has_state(XdgState::Maximized) && self.tile.is_none()
     }
 
     /// Maximized, or tiled over all of its output as maximizing does while

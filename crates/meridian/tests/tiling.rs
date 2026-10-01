@@ -541,6 +541,28 @@ fn maximized_while_windows_tile_at_the_edges_a_window_is_tiled_over_the_screen()
 }
 
 #[test]
+fn a_window_maximized_with_room_around_it_is_told_so_and_its_own_button_puts_it_back() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(
+        Solid::new("own", 0xFF0000)
+            .size(300, 200)
+            .taking_only_held_sizes()
+            .with_own_maximize_button(),
+    );
+    session.move_window(window.id, 300, 200);
+    session.settle();
+    let window = session.window(window.id);
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 6), (0, 6)));
+    // Told it is maximized, its button says it puts it back, and it takes
+    // its own size again without growing past the screen.
+    session.type_text("k");
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), frame(&window));
+}
+
+#[test]
 fn without_edge_tiling_a_window_maximized_fills_the_screen() {
     let session = Session::start();
     session.change_settings(|desktop| desktop.behaviour.edge_tiling = false);
