@@ -63,6 +63,7 @@ use crate::{Compositor, wait_until};
 
 /// A window's size, where the compositor leaves it to the window.
 const WINDOW_SIZE: (i32, i32) = (320, 240);
+const DIALOG_SIZE: (i32, i32) = (200, 120);
 
 type Area = (i32, i32, i32, i32);
 
@@ -206,6 +207,8 @@ pub struct Window {
     icons: XdgToplevelIconManagerV1,
     bell: XdgSystemBellV1,
     toplevel: XdgToplevel,
+    surfaces: WlCompositor,
+    wm_base: XdgWmBase,
     handle: QueueHandle<WindowClient>,
     running: Running,
 }
@@ -226,10 +229,8 @@ impl Window {
         let handle = queue.handle();
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
         let wm_base: XdgWmBase = globals.bind(&handle, 1..=6, ()).expect("xdg_wm_base");
-        let surface = globals
-            .bind::<WlCompositor, _, _>(&handle, 4..=6, ())
-            .expect("wl_compositor")
-            .create_surface(&handle, ());
+        let surfaces: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
+        let surface = surfaces.create_surface(&handle, ());
         let xdg_surface = wm_base.get_xdg_surface(&surface, &handle, ());
         let toplevel = xdg_surface.get_toplevel(&handle, ());
         toplevel.set_title(title.to_owned());
@@ -266,7 +267,7 @@ impl Window {
             keyboard: None,
             pointer: None,
             touch: None,
-            _wm_base: wm_base,
+            _wm_base: wm_base.clone(),
             xdg_surface,
             toplevel: toplevel.clone(),
             _decoration: decoration,
@@ -284,9 +285,26 @@ impl Window {
             icons,
             bell,
             toplevel,
+            surfaces,
+            wm_base,
             handle,
             running,
         }
+    }
+
+    /// Opens a dialog over it titled `title`, with no app ID of its own as
+    /// some toolkits' dialogs have, and waits until the compositor has it.
+    pub fn open_dialog(&self, compositor: &Compositor, title: &str) {
+        let surface = self.surfaces.create_surface(&self.handle, ());
+        let xdg_surface = self
+            .wm_base
+            .get_xdg_surface(&surface, &self.handle, surface.clone());
+        let toplevel = xdg_surface.get_toplevel(&self.handle, Dialog);
+        toplevel.set_title(title.to_owned());
+        toplevel.set_parent(Some(&self.toplevel));
+        surface.commit();
+        self.running.flush();
+        compositor.wait_window(title);
     }
 
     /// Rings the bell, as a terminal does for a program that rang it.
@@ -433,6 +451,39 @@ impl Dispatch<XdgSurface, ()> for WindowClient {
                 .damage_buffer(0, 0, canvas.size.0, canvas.size.1);
             client.surface.commit();
         }
+    }
+}
+
+struct Dialog;
+
+impl Dispatch<XdgSurface, WlSurface> for WindowClient {
+    fn event(
+        client: &mut Self,
+        xdg_surface: &XdgSurface,
+        event: xdg_surface::Event,
+        surface: &WlSurface,
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            xdg_surface.ack_configure(serial);
+            let buffer = solid(&client.shm, DIALOG_SIZE, 0xF0F0F0, handle);
+            surface.attach(Some(&buffer), 0, 0);
+            surface.damage_buffer(0, 0, DIALOG_SIZE.0, DIALOG_SIZE.1);
+            surface.commit();
+        }
+    }
+}
+
+impl Dispatch<XdgToplevel, Dialog> for WindowClient {
+    fn event(
+        _: &mut Self,
+        _: &XdgToplevel,
+        _: xdg_toplevel::Event,
+        _: &Dialog,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
     }
 }
 

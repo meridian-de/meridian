@@ -131,6 +131,8 @@ pub struct Window {
     /// Asked to be raised without input from the user, and waits to be
     /// focused.
     pub attention: bool,
+    /// The window it is a dialog of.
+    pub parent: Option<u32>,
 }
 
 struct Toplevel {
@@ -592,6 +594,7 @@ impl State {
                 icon_image: None,
                 preview: None,
                 attention: false,
+                parent: None,
             },
             handle,
             frame_watch,
@@ -680,6 +683,16 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
             }
             handle.destroy();
             state.changes.windows = true;
+            return;
+        }
+        if let Event::Parent { parent } = &event {
+            let parent = parent
+                .as_ref()
+                .and_then(|parent| state.toplevel(parent))
+                .map(|parent| parent.window.id);
+            if let Some(toplevel) = state.toplevel(handle) {
+                toplevel.window.parent = parent;
+            }
             return;
         }
         let activations = state.activations;

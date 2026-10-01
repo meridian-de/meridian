@@ -696,6 +696,17 @@ fn apps_that_are_not_pinned_join_the_dock_while_they_have_windows() {
 }
 
 #[test]
+fn a_dialog_goes_under_its_window_s_icon_rather_than_one_of_its_own() {
+    let dock = Dock::start();
+    let (window, info) = dock.open("stray");
+    let icon = dock.resting_icon(info.id);
+    window.open_dialog(dock.session.compositor(), "Dialog");
+    dock.settle();
+    pause(300);
+    assert_eq!(dock.resting_icon(info.id), icon);
+}
+
+#[test]
 fn a_long_window_title_is_cut_short_in_the_menu() {
     let dock = Dock::start();
     let (_window, window) =

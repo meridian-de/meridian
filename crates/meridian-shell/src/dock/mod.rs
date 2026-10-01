@@ -873,7 +873,13 @@ impl Dock {
                     .any(|window| window.id == *id && window.minimized)
             })
             .collect();
-        for window in &windows {
+        // A dialog goes under the icon of the window it is over.
+        let dialog = |window: &&Window| {
+            window
+                .parent
+                .is_some_and(|parent| windows.iter().any(|other| other.id == parent))
+        };
+        for window in windows.iter().copied().filter(|window| !dialog(window)) {
             let app = self.apps().for_app_id(&window.app_id);
             let mut key = app
                 .as_ref()
