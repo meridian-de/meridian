@@ -1428,6 +1428,22 @@ impl Dock {
             }
             menu.append_section(None, &section);
         }
+        if let Some(app) = item.app.borrow().as_ref() {
+            let own = gio::Menu::new();
+            for action in app.list_actions() {
+                if action != "new-window" {
+                    let entry = gio::MenuItem::new(Some(&app.action_name(&action)), None);
+                    entry.set_action_and_target_value(
+                        Some("dock.run"),
+                        Some(&(item.key.as_str(), action.as_str()).to_variant()),
+                    );
+                    own.append_item(&entry);
+                }
+            }
+            if own.n_items() > 0 {
+                menu.append_section(None, &own);
+            }
+        }
         let section = gio::Menu::new();
         let key = item.key.to_variant();
         if item.app.borrow().is_some() {

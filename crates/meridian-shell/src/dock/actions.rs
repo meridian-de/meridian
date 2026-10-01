@@ -8,7 +8,7 @@ use adw::prelude::*;
 use gtk::gdk;
 
 use super::{Dock, Visibility};
-use crate::menu;
+use crate::{apps, menu};
 
 impl Dock {
     fn open_through(self: &Rc<Self>, picked: &gtk::Widget, closed: &gtk::Widget, button: u32) {
@@ -131,6 +131,28 @@ impl Dock {
             });
             actions.add_action(&action);
         }
+        // One of the actions an app's desktop entry offers.
+        let run = gio::SimpleAction::new("run", glib::VariantTy::new("(ss)").ok());
+        let dock = Rc::downgrade(self);
+        run.connect_activate(move |_, parameter| {
+            let chosen = parameter.and_then(glib::Variant::get::<(String, String)>);
+            let (Some(dock), Some((key, action))) = (dock.upgrade(), chosen) else {
+                return;
+            };
+            let app = dock
+                .items
+                .borrow()
+                .iter()
+                .find(|item| item.key == key)
+                .and_then(|item| item.app.borrow().clone());
+            if let Some(app) = app {
+                app.launch_action(
+                    &action,
+                    Some(&apps::launch_context(&WidgetExt::display(&dock.window))),
+                );
+            }
+        });
+        actions.add_action(&run);
         self.window.insert_action_group("dock", Some(&actions));
     }
 

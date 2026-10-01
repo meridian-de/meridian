@@ -736,6 +736,42 @@ fn the_dock_shows_in_the_overview_over_a_fullscreen_window() {
 }
 
 #[test]
+fn an_icon_s_menu_has_what_its_app_s_entry_offers() {
+    let greeted = |session: &Session| session.directory().join("greeted");
+    let dock = Dock::start_running(
+        Dock::builder().setting(
+            "org/meridian/dock",
+            "favorite-apps",
+            "['00greeter.desktop']",
+        ),
+        |session| {
+            install(
+                session,
+                "00greeter",
+                "true",
+                &format!(
+                    "Actions=greet;\n\n[Desktop Action greet]\nName=Greet\n\
+                     Exec=sh -c \"echo >> {}\"\n",
+                    greeted(session).display()
+                ),
+            );
+            session.command(SHELL)
+        },
+    );
+    let compositor = dock.session.compositor();
+    let (x, y) = dock.dock_centre();
+    compositor.right_click(x, y);
+    wait_until("the menu to open", || dock.card_width() > 0);
+    dock.settle();
+    // The app's own action comes first, with no window open, at the top
+    // of the three.
+    dock.click((x, y - 170));
+    wait_until("the app's own action run", || {
+        greeted(&dock.session).exists()
+    });
+}
+
+#[test]
 fn a_menu_opens_with_no_item_lit() {
     let dock = Dock::start();
     let (_window, window) = dock.open(ALPHA);
