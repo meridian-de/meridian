@@ -2159,7 +2159,10 @@ fn a_window_of_no_installed_app_shows_the_icon_it_set() {
 }
 
 fn tall() -> SessionBuilder {
-    Dock::builder().size(1600, 1200)
+    // Nothing pinned, so that every app shows in the grid.
+    Dock::builder()
+        .size(1600, 1200)
+        .setting("org/meridian/dock", "favorite-apps", "@as []")
 }
 
 fn in_a_folder(builder: SessionBuilder) -> SessionBuilder {
@@ -2439,17 +2442,14 @@ fn a_tile_s_menu_opens_its_app_and_pins_it_to_the_dock() {
             .contains("00page00.desktop")
     });
     assert!(grid_shown(&dock), "pinning closed the apps");
-    // The same place unpins it.
+    // In the dock now, it leaves the grid, and comes back once unpinned.
     dock.settle();
     compositor.right_click(TOOLS.0, TOOLS.1);
     dock.settle();
-    dock.click((TOOLS.0, TOOLS.1 + pin));
-    wait_until("the app unpinned", || {
-        !dock
-            .setting("org.meridian.dock", "favorite-apps")
-            .contains("00page00.desktop")
-    });
-    dock.settle();
+    dock.click((TOOLS.0, TOOLS.1 + MENU_FIRST));
+    dock.wait_launched("00page01");
+    dock.gsettings("org.meridian.dock", "favorite-apps", "@as []");
+    open_grid(&dock);
     compositor.right_click(TOOLS.0, TOOLS.1);
     dock.settle();
     dock.click((TOOLS.0, TOOLS.1 + MENU_FIRST));
@@ -2497,7 +2497,7 @@ fn an_app_leaves_its_folder_from_its_menu() {
         .compositor()
         .right_click(TOOLS_ALPHA.0, TOOLS_ALPHA.1);
     dock.settle();
-    // Past Open and New Window, and Unpin from Dock: Alpha is pinned.
+    // Past Open and New Window, and Pin to Dock.
     dock.click((
         TOOLS_ALPHA.0,
         TOOLS_ALPHA.1 + MENU_FIRST + 3 * MENU_NEXT + MENU_RULE + 7,
@@ -2810,8 +2810,7 @@ fn an_app_dragged_from_show_apps_to_the_dock_is_pinned() {
     dock.settle();
     compositor.release();
     wait_until("Beta pinned", || {
-        dock.setting("org.meridian.dock", "favorite-apps")
-            == format!("['{ALPHA}.desktop', '{BETA}.desktop']")
+        dock.setting("org.meridian.dock", "favorite-apps") == format!("['{BETA}.desktop']")
     });
     dock.settle();
     assert!(grid_shown(&dock), "the apps went with the drop");
@@ -2832,15 +2831,18 @@ fn an_app_dragged_from_a_folder_to_the_dock_is_pinned() {
     dock.settle();
     compositor.release();
     wait_until("Beta pinned", || {
-        dock.setting("org.meridian.dock", "favorite-apps")
-            == format!("['{ALPHA}.desktop', '{BETA}.desktop']")
+        dock.setting("org.meridian.dock", "favorite-apps") == format!("['{BETA}.desktop']")
     });
     wait_until("the apps gone", || !grid_shown(&dock));
 }
 
 #[test]
 fn a_hidden_dock_shows_over_show_apps_and_starts_what_is_clicked() {
-    let dock = Dock::start_with(tall());
+    let dock = Dock::start_with(tall().setting(
+        "org/meridian/dock",
+        "favorite-apps",
+        &format!("['{ALPHA}.desktop']"),
+    ));
     let alpha = dock.dock_centre();
     dock.gsettings("org.meridian.dock", "visibility", "autohide");
     wait_until("the dock to give its room back", || {

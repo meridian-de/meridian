@@ -244,14 +244,7 @@ impl AppGrid {
                 }
             });
         }
-        if let Some(settings) = &self.settings {
-            let weak = Rc::downgrade(self);
-            settings.connect_changed(Some(order::KEY), move |_, _| {
-                if let Some(grid) = weak.upgrade() {
-                    grid.stale.set(true);
-                }
-            });
-        }
+        self.follow_dock_settings();
         let weak = Rc::downgrade(self);
         self.search.connect_search_changed(move |search| {
             if let Some(grid) = weak.upgrade() {
@@ -332,6 +325,36 @@ impl AppGrid {
 
         // The dock is over the pages, but under an open folder.
         self.steps_aside_near_the_dock(&self.folder_layer);
+    }
+
+    /// Lays the tiles out again as their order kept, or the apps pinned to
+    /// the dock, change.
+    fn follow_dock_settings(self: &Rc<Self>) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        settings.connect_changed(Some(order::KEY), move |_, _| {
+            if let Some(grid) = weak.upgrade() {
+                grid.stale.set(true);
+            }
+        });
+        // Pinned, an app leaves the grid for the dock; unpinned, it
+        // comes back. Pinned from its tile's menu, once the menu has
+        // let go of the tile.
+        let weak = Rc::downgrade(self);
+        settings.connect_changed(Some("favorite-apps"), move |_, _| {
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(grid) = weak.upgrade() {
+                    if grid.shown() {
+                        grid.refresh();
+                    } else {
+                        grid.stale.set(true);
+                    }
+                }
+            });
+        });
     }
 
     fn steps_aside_near_the_dock(self: &Rc<Self>, layer: &impl IsA<gtk::Widget>) {
@@ -472,8 +495,16 @@ impl AppGrid {
         self.apps.replace(apps);
     }
 
+    /// The folders and the apps in none of them, in the order kept: with
+    /// none, the folders first, by name, then the apps. An app pinned to the
+    /// dock is there instead, and a folder left with nothing to show goes.
     fn tiles(&self) -> Vec<Tile> {
         let apps = self.apps.borrow();
+        let pinned = self.pinned();
+        let in_dock = |app: &gio_unix::DesktopAppInfo| {
+            gio::prelude::AppInfoExt::id(app)
+                .is_some_and(|id| pinned.iter().any(|kept| *kept == id))
+        };
         let mut folders = self
             .folders
             .as_ref()
@@ -484,11 +515,15 @@ impl AppGrid {
             |app: &gio_unix::DesktopAppInfo| folders.iter().any(|folder| folder.apps.contains(app));
         let loose: Vec<Tile> = apps
             .iter()
-            .filter(|(app, _)| !in_folder(app))
+            .filter(|(app, _)| !in_folder(app) && !in_dock(app))
             .map(|(app, _)| Tile::App(app.clone()))
             .collect();
+        for folder in &mut folders {
+            folder.hide(in_dock);
+        }
         let by_name = folders
             .into_iter()
+            .filter(|folder| !folder.apps.is_empty())
             .map(|folder| Tile::Folder(Rc::new(folder)))
             .chain(loose)
             .collect();

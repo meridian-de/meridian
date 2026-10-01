@@ -31,6 +31,7 @@ pub struct Folder {
     pub id: String,
     pub name: String,
     pub apps: Vec<gio_unix::DesktopAppInfo>,
+    hidden: usize,
     settings: gio::Settings,
 }
 
@@ -78,6 +79,7 @@ pub fn read(
                 id: id.to_string(),
                 name: name_of(&folder),
                 apps: held,
+                hidden: 0,
                 settings: folder,
             })
         })
@@ -118,6 +120,13 @@ pub fn make(settings: &gio::Settings, first: &str, second: &str, name: Option<&s
 }
 
 impl Folder {
+    /// Leaves out of what it shows the apps `hides`.
+    pub fn hide(&mut self, hides: impl Fn(&gio_unix::DesktopAppInfo) -> bool) {
+        let before = self.apps.len();
+        self.apps.retain(|app| !hides(app));
+        self.hidden += before - self.apps.len();
+    }
+
     pub fn holds(&self, app_id: &str) -> bool {
         self.apps
             .iter()
@@ -146,10 +155,11 @@ impl Folder {
             excluded.push(app_id.to_owned());
             set_strings(&self.settings, "excluded-apps", &excluded);
         }
-        if self
-            .apps
-            .iter()
-            .all(|app| gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == app_id))
+        if self.hidden == 0
+            && self
+                .apps
+                .iter()
+                .all(|app| gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == app_id))
         {
             let mut children = strings(folders, CHILDREN);
             children.retain(|kept| *kept != self.id);

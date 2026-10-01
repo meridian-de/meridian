@@ -115,7 +115,7 @@ impl AppGrid {
             .cloned()
     }
 
-    fn pinned(&self) -> Vec<String> {
+    pub(super) fn pinned(&self) -> Vec<String> {
         self.settings.as_ref().map_or_else(Vec::new, |settings| {
             settings
                 .strv(PINNED)
