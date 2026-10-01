@@ -24,7 +24,7 @@ use smithay::{
         egl::{EGLDevice, EGLDisplay},
         input::InputEvent,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
-        renderer::{Color32F, gles::GlesRenderer},
+        renderer::{Color32F, element::RenderElementStates, gles::GlesRenderer},
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
     },
@@ -116,6 +116,7 @@ struct Screen {
     drm: DrmOutput<Allocator, Exporter, (), DrmDeviceFd>,
     queued: bool,
     feedback: Option<OutputPresentationFeedback>,
+    states: RenderElementStates,
     scanout: Option<DmabufFeedback>,
     dark: bool,
     gamma: Option<Ramps>,
@@ -395,6 +396,13 @@ impl Tty {
         }
     }
 
+    pub fn element_states(&self, output: &Output) -> Option<&RenderElementStates> {
+        self.screens
+            .iter()
+            .find(|screen| screen.output == *output)
+            .map(|screen| &screen.states)
+    }
+
     pub fn capture(&mut self, output: &Output, capture: Capture) {
         match self
             .screens
@@ -549,7 +557,9 @@ impl Screen {
                 {
                     let _ = element.sync.wait();
                 }
-                !frame.is_empty
+                let drawn = !frame.is_empty;
+                self.states = frame.states;
+                drawn
             }
             Err(error) => {
                 warn!("{} could not be drawn: {error}", self.output.name());
@@ -852,6 +862,7 @@ impl Tty {
             drm,
             queued: false,
             feedback: None,
+            states: RenderElementStates::default(),
             scanout,
             dark: false,
             gamma: None,

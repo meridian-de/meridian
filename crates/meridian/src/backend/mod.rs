@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use anyhow::bail;
 use smithay::{
-    backend::drm::DrmDeviceFd,
+    backend::{drm::DrmDeviceFd, renderer::element::RenderElementStates},
     desktop::utils::OutputPresentationFeedback,
     input::keyboard::LedState,
     output::{Mode, Output},
@@ -153,6 +153,15 @@ impl Backend {
         match self {
             Self::Headless(_) | Self::Nested(_) => Some(feedback),
             Self::Tty(tty) => tty.hold_feedback(output, feedback),
+        }
+    }
+
+    /// How each element of the frame last drawn on an output reached its
+    /// display; none where every frame is drawn whole.
+    pub fn element_states(&self, output: &Output) -> Option<&RenderElementStates> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.element_states(output),
         }
     }
 

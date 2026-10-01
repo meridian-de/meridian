@@ -9,10 +9,12 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
+    backend::renderer::element::RenderElementStates,
     desktop::{
         LayerSurface, PopupGrab, PopupManager, layer_map_for_output,
         utils::{
             OutputPresentationFeedback, send_frames_surface_tree,
+            surface_presentation_feedback_flags_from_states,
             take_presentation_feedback_surface_tree,
         },
     },
@@ -1141,7 +1143,8 @@ impl State {
         for output in &self.shell.outputs {
             let mut feedback = OutputPresentationFeedback::new(output);
             let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
-            let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
+            let states = self.backend.element_states(output);
+            let flags = |surface: &WlSurface, _: &SurfaceData| zero_copy(surface, states);
             // Commits since a frame still waiting to be shown go with the
             // next one drawn there.
             let taking = !self.backend.awaits_frame_on(output) || changed.contains(output);
@@ -1238,6 +1241,15 @@ impl State {
     pub fn flush(&mut self) {
         let _ = self.display.flush_clients();
     }
+}
+
+fn zero_copy(
+    surface: &WlSurface,
+    states: Option<&RenderElementStates>,
+) -> wp_presentation_feedback::Kind {
+    states.map_or(wp_presentation_feedback::Kind::empty(), |states| {
+        surface_presentation_feedback_flags_from_states(surface, None, states)
+    })
 }
 
 pub(crate) fn refresh_period(output: &Output) -> Option<Duration> {
