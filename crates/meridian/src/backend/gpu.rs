@@ -32,7 +32,10 @@ use smithay::{
         },
     },
     output::Output,
-    reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+    reexports::{
+        wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags,
+        wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+    },
     utils::{DeviceFd, Logical, Physical, Point, Rectangle, Size, Transform},
     wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, get_dmabuf},
 };
@@ -151,6 +154,22 @@ impl Gpu {
         DmabufFeedbackBuilder::new(self.node.dev_id(), self.renderer.dmabuf_formats())
             .build()
             .inspect_err(|error| tracing::warn!("no dmabuf feedback: {error}"))
+            .ok()
+    }
+
+    /// As `dmabuf_feedback`, the formats a display's plane shows as they
+    /// are put first, on the device `display` driving it.
+    pub fn scanout_feedback(
+        &self,
+        display: libc::dev_t,
+        plane: &FormatSet,
+    ) -> Option<DmabufFeedback> {
+        let formats = self.renderer.dmabuf_formats();
+        let scanout: Vec<_> = plane.intersection(&formats).copied().collect();
+        DmabufFeedbackBuilder::new(self.node.dev_id(), formats.iter().copied())
+            .add_preference_tranche(display, TrancheFlags::Scanout, scanout, 3..=6)
+            .build()
+            .inspect_err(|error| tracing::warn!("no scanout feedback: {error}"))
             .ok()
     }
 

@@ -45,6 +45,7 @@ use smithay::{
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
     },
     utils::{Clock, DeviceFd, Monotonic, Time, Transform},
+    wayland::dmabuf::DmabufFeedback,
     wayland::presentation::Refresh,
 };
 use smithay_drm_extras::{
@@ -81,6 +82,7 @@ const CLOSEFB: libc::c_ulong = 0xC008_64D0;
 
 pub struct Tty {
     pub gpu: Gpu,
+    sampled: Option<DmabufFeedback>,
     session: LibSeatSession,
     libinput: Libinput,
     outputs: DrmOutputManager<Allocator, Exporter, (), DrmDeviceFd>,
@@ -110,6 +112,7 @@ struct Screen {
     drm: DrmOutput<Allocator, Exporter, (), DrmDeviceFd>,
     queued: bool,
     feedback: Option<OutputPresentationFeedback>,
+    scanout: Option<DmabufFeedback>,
     dark: bool,
     captures: Vec<Capture>,
     panes: Panes,
@@ -202,6 +205,7 @@ impl Tty {
         })?;
 
         Ok(Self {
+            sampled: gpu.dmabuf_feedback(),
             gpu,
             session,
             libinput,
@@ -310,6 +314,16 @@ impl Tty {
 
     pub fn awaits_frame(&self) -> bool {
         self.session.is_active() && self.screens.iter().any(|screen| screen.queued)
+    }
+
+    /// The buffers a window covering an output is best handed over in, and
+    /// those for every other surface.
+    pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&DmabufFeedback, &DmabufFeedback)> {
+        let screen = self
+            .screens
+            .iter()
+            .find(|screen| screen.output == *output)?;
+        Some((screen.scanout.as_ref()?, self.sampled.as_ref()?))
     }
 
     /// Whether a frame waits for an output's display to show it.
@@ -768,6 +782,18 @@ impl Tty {
             .inspect_err(|error| warn!("{} cannot be driven: {error}", output.name()))
             .ok()?;
         warm(self.outputs.device(), crtc, self.warmth);
+        let scanout = self
+            .outputs
+            .device()
+            .device_fd()
+            .dev_id()
+            .ok()
+            .and_then(|display| {
+                let plane = drm.with_compositor(|compositor| {
+                    compositor.surface().plane_info().formats.clone()
+                });
+                self.gpu.scanout_feedback(display, &plane)
+            });
         self.screens.push(Screen {
             output: output.clone(),
             crtc,
@@ -775,6 +801,7 @@ impl Tty {
             drm,
             queued: false,
             feedback: None,
+            scanout,
             dark: false,
             captures: Vec::new(),
             panes: Panes::default(),

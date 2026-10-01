@@ -13,6 +13,7 @@ use smithay::{
     input::keyboard::LedState,
     output::{Mode, Output},
     utils::{Physical, Size},
+    wayland::dmabuf::DmabufFeedback,
 };
 
 pub use gpu::{BufferCopy, Capture, CaptureInto, Drawn, Gpu};
@@ -111,6 +112,15 @@ impl Backend {
         match self {
             Self::Headless(_) | Self::Nested(_) => false,
             Self::Tty(tty) => tty.awaits_frame(),
+        }
+    }
+
+    /// The buffers a window covering an output is best handed over in, and
+    /// those for every other surface, where they differ.
+    pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&DmabufFeedback, &DmabufFeedback)> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.dmabuf_feedback(output),
         }
     }
 

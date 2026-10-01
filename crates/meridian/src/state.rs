@@ -105,6 +105,7 @@ use crate::{
     security::unsandboxed,
     session::{self, DesktopSession, ShellActions},
     settings::{Desktop, Input, Wallpaper, Watcher, WindowButton},
+    shell::output_area,
     snap_layouts::SnapLayouts,
     spawner::{self, Program, Spawner, Started},
     switcher::Switcher,
@@ -938,6 +939,7 @@ impl State {
         let live = self.draw_live_pictures();
         self.tell_outputs();
         self.tell_drawn(live, &changed);
+        self.tell_buffer_preferences();
         let period = self
             .shell
             .outputs
@@ -1067,6 +1069,35 @@ impl State {
                     sequence,
                     wp_presentation_feedback::Kind::empty(),
                 );
+            }
+        }
+    }
+
+    /// Tells the window covering a display in front to hand over buffers
+    /// its plane shows as they are, so it is shown without being drawn
+    /// again, and every other window those the GPU draws from.
+    fn tell_buffer_preferences(&self) {
+        for output in &self.shell.outputs {
+            let Some((scanout, sampled)) = self.backend.dmabuf_feedback(output) else {
+                continue;
+            };
+            let front = self.shell.covering_in_front(output).map(|window| window.id);
+            let area = output_area(output);
+            let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
+            for window in self
+                .shell
+                .windows
+                .iter()
+                .filter(|window| self.shell.shows(window) && window.frame().overlaps(area))
+            {
+                let feedback = if front == Some(window.id) {
+                    scanout
+                } else {
+                    sampled
+                };
+                window
+                    .surface
+                    .send_dmabuf_feedback(output, on_output, |_, _| feedback);
             }
         }
     }
