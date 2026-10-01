@@ -189,6 +189,23 @@ fn light_glass_keeps_what_is_behind_light_enough() {
 }
 
 #[test]
+fn light_glass_over_a_dark_window_still_reads_light() {
+    let behind = Behind::start();
+    let (_dark_client, dark) = behind.session.open_window(
+        Solid::new("dark", 0x10_1010)
+            .decorations(Decorations::Client)
+            .size(800, 500),
+    );
+    behind.session.move_window(dark.id, 0, 0);
+    let _glass = behind.glass_at(300, Contrast::Light);
+    let color = behind.session.screenshot().pixel(450, 250);
+    assert!(
+        luminance(color) > 0.55,
+        "{color:02x?} is a grey, not light glass"
+    );
+}
+
+#[test]
 fn dark_glass_keeps_the_color_of_what_is_behind() {
     let behind = Behind::start();
     // All blue under it.

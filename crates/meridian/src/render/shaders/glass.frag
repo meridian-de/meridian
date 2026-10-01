@@ -24,12 +24,13 @@ const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 const float SATURATION = 1.6;
 const float CLEAR_SATURATION = 1.3;
 // How bright what shows through dark glass gets at most, and light glass
-// at least, as a share of white, encoded. Clear dark glass lets through
-// what is brighter, as far as white text with the tint over it still
-// reads at 4.5:1; dark text over light glass needs all of its floor.
+// at least, as a share of white, encoded: the one mirrors the other, so
+// that light glass over a dark window still reads light. Clear dark glass
+// lets through what is brighter, as far as white text with the tint over
+// it still reads at 4.5:1; dark text over light glass reads at 6:1.
 const float BRIGHTEST_UNDER_DARK = 0.4;
 const float BRIGHTEST_UNDER_CLEAR_DARK = 0.46;
-const float DARKEST_UNDER_LIGHT = 0.48;
+const float DARKEST_UNDER_LIGHT = 0.6;
 
 vec4 at(vec2 pixel) {
     vec2 texel = 1.0 / blur_size;
