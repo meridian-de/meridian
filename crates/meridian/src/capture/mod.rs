@@ -352,7 +352,7 @@ impl State {
                     Ok(None) => waiting.borrow_mut().push((session, frame)),
                     Err(_) => frame.fail(CaptureFailureReason::Unknown),
                 });
-                self.backend.capture(
+                self.capture_output(
                     &output,
                     Capture {
                         cursor,

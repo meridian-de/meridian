@@ -103,6 +103,17 @@ impl Cursor {
             .map_or_else(|| self.status.clone(), CursorImageStatus::Named)
     }
 
+    /// Whether what is shown plays frames in turn.
+    pub fn animated(&self) -> bool {
+        let CursorImageStatus::Named(icon) = self.shown() else {
+            return false;
+        };
+        self.shapes
+            .get(&icon)
+            .or_else(|| self.shapes.get(&CursorIcon::Default))
+            .is_some_and(|shape| shape.frames.len() > 1)
+    }
+
     /// Loads the shapes again when the outputs' largest scale changes.
     pub fn set_scale(&mut self, scale: f64) {
         let scale = (scale.ceil() as i32).max(1);

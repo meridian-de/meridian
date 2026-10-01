@@ -75,7 +75,7 @@ impl Instance {
                                     events.send(event.clone()).is_ok()
                                 }));
                             }
-                            Event::Closed => state.signal.stop(),
+                            Event::Closed => state.stop(),
                         })
                         .map_err(|error| anyhow::anyhow!("listening for requests: {error}"))?;
                     Ok((event_loop, state, sender))
@@ -84,9 +84,7 @@ impl Instance {
                     Ok((mut event_loop, mut state, sender)) => {
                         let x11 = state.x11.as_ref().map(X11Display::name);
                         let _ = started.send(Ok((sender, x11)));
-                        let ran = event_loop
-                            .run(None, &mut state, State::flush)
-                            .context("running the event loop");
+                        let ran = state.run(&mut event_loop);
                         state.stop_desktop_icons();
                         ran
                     }

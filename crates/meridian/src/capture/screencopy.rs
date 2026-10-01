@@ -187,7 +187,7 @@ impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
             let seconds = since.as_secs();
             frame.ready((seconds >> 32) as u32, seconds as u32, since.subsec_nanos());
         });
-        state.backend.capture(
+        state.capture_output(
             &output,
             Capture {
                 cursor: self.cursor,

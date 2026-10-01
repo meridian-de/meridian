@@ -4,15 +4,15 @@
 //! each frame is drawn, for windows not shown too, whose apps would
 //! otherwise stall.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use smithay::{
     desktop::{PopupManager, layer_map_for_output},
     input::pointer::CursorImageStatus,
     reexports::wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
-    utils::{Clock, Monotonic},
+    utils::{Clock, Monotonic, Time},
     wayland::{
-        commit_timing::CommitTimerBarrierStateUserData,
+        commit_timing::{CommitTimerBarrierStateUserData, Timestamp},
         compositor::{TraversalAction, with_surface_tree_downward},
         fifo::FifoBarrierCachedState,
     },
@@ -21,9 +21,11 @@ use smithay::{
 use crate::state::{ClientState, State};
 
 impl State {
-    pub(crate) fn release_due_updates(&mut self, period: Duration) {
-        let due = Clock::<Monotonic>::new().now() + period;
+    pub(crate) fn release_due_updates(&mut self, period: Duration) -> (bool, Option<Instant>) {
+        let now = Clock::<Monotonic>::new().now();
+        let due = now + period;
         let mut released: Vec<Client> = Vec::new();
+        let mut next: Option<Timestamp> = None;
         for root in self.client_roots() {
             with_surface_tree_downward(
                 &root,
@@ -39,10 +41,13 @@ impl State {
                     let mut signalled = barrier
                         .inspect(smithay::wayland::compositor::Barrier::signal)
                         .is_some();
-                    if let Some(timers) = states.data_map.get::<CommitTimerBarrierStateUserData>() {
-                        signalled |= timers
-                            .lock()
-                            .is_ok_and(|mut timers| timers.signal_until(due));
+                    if let Some(timers) = states.data_map.get::<CommitTimerBarrierStateUserData>()
+                        && let Ok(mut timers) = timers.lock()
+                    {
+                        signalled |= timers.signal_until(due);
+                        if let Some(deadline) = timers.next_deadline() {
+                            next = Some(next.map_or(deadline, |next| next.min(deadline)));
+                        }
                     }
                     if signalled
                         && let Some(client) = surface.client()
@@ -55,11 +60,18 @@ impl State {
             );
         }
         let display = self.display.clone();
+        let any = !released.is_empty();
         for client in released {
             if let Some(data) = client.get_data::<ClientState>() {
                 data.compositor_state.blocker_cleared(self, &display);
             }
         }
+        let next = next.map(|next| {
+            let left =
+                Duration::from(Time::<Monotonic>::from(next)).saturating_sub(Duration::from(now));
+            Instant::now() + left
+        });
+        (any, next)
     }
 
     fn client_roots(&self) -> Vec<WlSurface> {

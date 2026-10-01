@@ -83,7 +83,7 @@ impl State {
             },
         );
         match taken {
-            Some(Taken::Quit) => self.signal.stop(),
+            Some(Taken::Quit) => self.stop(),
             Some(Taken::SwitchVt(vt)) => self.backend.change_vt(vt),
             Some(Taken::Shortcut(action, held)) => {
                 if let Action::Shell(action) = action

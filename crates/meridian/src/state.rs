@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     ffi::OsString,
     os::unix::net::UnixStream,
@@ -23,7 +24,7 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::{
-            EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, channel,
+            EventLoop, Interest, LoopHandle, Mode, PostAction, channel,
             generic::Generic,
             timer::{TimeoutAction, Timer},
         },
@@ -125,10 +126,11 @@ pub(crate) const FRAME: Duration = Duration::from_micros(16_667);
 /// Everything Meridian knows, handed to every callback of its event loop.
 pub struct State {
     pub display: DisplayHandle,
-    pub signal: LoopSignal,
+    stopped: Cell<bool>,
     pub loop_handle: LoopHandle<'static, State>,
     pub started: Instant,
     last_frame: Instant,
+    next_frame: Option<Instant>,
     early_frame: bool,
     pub backend: Backend,
     pub shell: Shell,
@@ -611,10 +613,11 @@ impl State {
             seat_state,
             seat,
             display: dh,
-            signal: event_loop.get_signal(),
+            stopped: Cell::new(false),
             loop_handle: handle.clone(),
             started: Instant::now(),
             last_frame: Instant::now(),
+            next_frame: Some(Instant::now()),
             early_frame: false,
             shell: Shell {
                 screen_time: ScreenTime::load(config.screen_time.clone()),
@@ -683,7 +686,6 @@ impl State {
             state.follow_settings(config.settings.clone())?;
         }
         crate::dialogs::restrict_importer(&state.display, &state.xdg_foreign_state);
-        start_frame_clock(&handle)?;
         handle
             .insert_source(
                 Timer::from_duration(screen_time::SAVE_EVERY),
@@ -844,16 +846,16 @@ impl State {
     /// once when it cannot run.
     pub fn spawn_to_end(&self, command: &str) {
         let Some(started) = self.run_command(command) else {
-            self.signal.stop();
+            self.stop();
             return;
         };
         let (ended, heard) = smithay::reexports::calloop::channel::channel::<()>();
         let inserted = self.loop_handle.insert_source(heard, |_, (), state| {
-            state.signal.stop();
+            state.stop();
         });
         if inserted.is_err() {
             tracing::warn!("cannot follow {command}: quitting");
-            self.signal.stop();
+            self.stop();
             return;
         }
         std::thread::spawn(move || {
@@ -899,7 +901,103 @@ impl State {
         }
     }
 
+    /// Runs the event loop until it is stopped.
+    ///
+    /// # Errors
+    /// When waiting for events fails.
+    pub fn run(&mut self, event_loop: &mut EventLoop<'static, State>) -> anyhow::Result<()> {
+        while !self.stopped.get() {
+            self.turn(event_loop, None)?;
+        }
+        Ok(())
+    }
+
+    /// Ends the event loop after the turn at hand.
+    pub fn stop(&self) {
+        self.stopped.set(true);
+    }
+
+    /// One turn of the event loop: waits for something to happen, or for
+    /// the next frame, `most` at most, and draws the frame once it is due.
+    /// Whatever happened asks for a frame, so that nothing changed goes
+    /// undrawn, while with nothing happening and nothing moving the loop
+    /// sleeps.
+    ///
+    /// # Errors
+    /// When waiting for events fails.
+    pub fn turn(
+        &mut self,
+        event_loop: &mut EventLoop<'static, State>,
+        most: Option<Duration>,
+    ) -> anyhow::Result<()> {
+        let now = Instant::now();
+        // A display about to show a frame says when it has, and the next
+        // is drawn then; the refresh is only there in case it never does.
+        let due = self.next_frame.map(|due| {
+            if self.backend.awaits_frame() {
+                now + self.refresh()
+            } else {
+                due
+            }
+        });
+        let deadline = match (due, most.map(|most| now + most)) {
+            (Some(due), Some(most)) => Some(due.min(most)),
+            (due, most) => due.or(most),
+        };
+        event_loop
+            .dispatch(
+                deadline.map(|deadline| deadline.saturating_duration_since(now)),
+                self,
+            )
+            .context("running the event loop")?;
+        let now = Instant::now();
+        if deadline.is_none_or(|deadline| now < deadline) {
+            self.queue_frame();
+        }
+        if self.next_frame.is_some_and(|due| due <= now) && !self.backend.awaits_frame() {
+            self.frame();
+        }
+        self.flush();
+        Ok(())
+    }
+
+    pub(crate) fn capture_output(&mut self, output: &Output, capture: crate::backend::Capture) {
+        self.backend.capture(output, capture);
+        self.queue_frame();
+    }
+
+    pub(crate) fn queue_frame(&mut self) {
+        self.frame_at(self.last_frame + self.refresh());
+    }
+
+    fn frame_at(&mut self, at: Instant) {
+        self.next_frame = Some(self.next_frame.map_or(at, |due| due.min(at)));
+    }
+
+    pub(crate) fn frame_queued(&self) -> bool {
+        self.next_frame.is_some()
+    }
+
+    fn refresh(&self) -> Duration {
+        self.shell
+            .outputs
+            .iter()
+            .filter_map(refresh_period)
+            .min()
+            .unwrap_or(FRAME)
+    }
+
+    fn keeps_moving(&self) -> bool {
+        self.shell.animating()
+            || self.shell.performance.panel.is_some()
+            || self.shell.cursor.animated()
+            || self.buffers.holds_replaced()
+            || !self.waits.windows.is_empty()
+            || !self.waits.idle.is_empty()
+    }
+
     pub(crate) fn frame(&mut self) {
+        self.next_frame = None;
         if !self.backend.awaits_frame() {
             self.buffers.release_replaced();
         }
@@ -940,14 +1038,14 @@ impl State {
         self.tell_outputs();
         self.tell_drawn(live, &changed);
         self.tell_buffer_preferences();
-        let period = self
-            .shell
-            .outputs
-            .iter()
-            .filter_map(refresh_period)
-            .min()
-            .unwrap_or(FRAME);
-        self.release_due_updates(period);
+        let period = self.refresh();
+        let (released, timed) = self.release_due_updates(period);
+        if released {
+            self.queue_frame();
+        }
+        if let Some(timed) = timed {
+            self.frame_at(timed.checked_sub(period).unwrap_or(timed));
+        }
         self.popups.cleanup();
         // Before the toplevels, so a dock has the picture of a window
         // minimized before its handle says so.
@@ -956,6 +1054,12 @@ impl State {
         self.publish_workspaces();
         self.eis_windows_changed();
         self.resolve_waits();
+        if self.keeps_moving() {
+            self.queue_frame();
+        }
+        if let Some(idle) = self.next_idle() {
+            self.frame_at(idle);
+        }
     }
 
     /// Draws the next frame at once rather than at the next tick of the
@@ -971,14 +1075,7 @@ impl State {
         self.early_frame = true;
         self.loop_handle.insert_idle(move |state| {
             state.early_frame = false;
-            let period = state
-                .shell
-                .outputs
-                .iter()
-                .filter_map(refresh_period)
-                .min()
-                .unwrap_or(FRAME);
-            let rested = !half_a_refresh_on || state.last_frame.elapsed() >= period / 2;
+            let rested = !half_a_refresh_on || state.last_frame.elapsed() >= state.refresh() / 2;
             if !state.backend.awaits_frame() && rested {
                 state.frame();
             }
@@ -1106,27 +1203,6 @@ impl State {
     pub fn flush(&mut self) {
         let _ = self.display.flush_clients();
     }
-}
-
-fn start_frame_clock(handle: &LoopHandle<'static, State>) -> anyhow::Result<()> {
-    handle
-        .insert_source(Timer::from_duration(FRAME), |_, (), state| {
-            // A display about to show a frame ticks the clock itself.
-            if !state.backend.awaits_frame() {
-                state.frame();
-            }
-            TimeoutAction::ToDuration(
-                state
-                    .shell
-                    .outputs
-                    .iter()
-                    .filter_map(refresh_period)
-                    .min()
-                    .unwrap_or(FRAME),
-            )
-        })
-        .map_err(|error| anyhow::anyhow!("starting the frame clock: {error}"))?;
-    Ok(())
 }
 
 pub(crate) fn refresh_period(output: &Output) -> Option<Duration> {

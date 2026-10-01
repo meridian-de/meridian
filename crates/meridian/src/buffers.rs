@@ -119,6 +119,10 @@ impl Buffers {
         }
     }
 
+    pub(crate) fn holds_replaced(&self) -> bool {
+        !self.replaced.is_empty()
+    }
+
     pub(crate) fn release_replaced(&mut self) {
         self.replaced.clear();
     }

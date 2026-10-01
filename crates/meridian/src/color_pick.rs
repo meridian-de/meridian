@@ -81,7 +81,7 @@ impl State {
                 Err(error) => Response::error(error),
             });
         });
-        self.backend.capture(
+        self.capture_output(
             &output,
             Capture {
                 cursor: false,

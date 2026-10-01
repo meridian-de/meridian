@@ -43,7 +43,7 @@ impl State {
             Request::Plug => self.plug(),
             Request::Unplug(name) => self.unplug(&name),
             Request::Quit => {
-                self.signal.stop();
+                self.stop();
                 Response::Done
             }
             Request::Focus(id)
@@ -556,7 +556,7 @@ impl State {
         let done = Box::new(move |image: Result<crate::control::Image, &str>| {
             reply.send(image.map_or_else(Response::error, Response::Screenshot));
         });
-        self.backend.capture(
+        self.capture_output(
             &output,
             Capture {
                 cursor: false,

@@ -228,8 +228,9 @@ impl State {
         // A frame or so past its end, for the black to be shown.
         let deadline = curtain.black.ends() + Duration::from_millis(100);
         self.shell.curtain = Some(curtain);
+        self.queue_frame();
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            if let Err(error) = event_loop.dispatch(Some(left), self) {
+            if let Err(error) = self.turn(event_loop, Some(left)) {
                 warn!("the session did not go dark: {error}");
                 return;
             }

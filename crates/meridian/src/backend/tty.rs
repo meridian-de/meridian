@@ -716,7 +716,9 @@ impl State {
             }
         }
         self.shell.performance.shown(Instant::now());
-        self.frame();
+        if self.frame_queued() {
+            self.frame();
+        }
     }
 }
 

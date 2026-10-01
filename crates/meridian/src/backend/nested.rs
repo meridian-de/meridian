@@ -570,7 +570,7 @@ impl State {
             Ok(said) => said,
             Err(error) => {
                 warn!("the host is gone: {error}");
-                self.signal.stop();
+                self.stop();
                 return;
             }
         };
@@ -685,7 +685,7 @@ impl State {
         self.output_unplugged(&output);
         if empty {
             info!("the last window closed");
-            self.signal.stop();
+            self.stop();
         }
     }
 

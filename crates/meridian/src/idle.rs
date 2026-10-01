@@ -102,6 +102,24 @@ impl State {
         }
     }
 
+    pub(crate) fn next_idle(&self) -> Option<Instant> {
+        let Idle { used, held, .. } = self.idle;
+        self.idle
+            .notifications
+            .iter()
+            .filter_map(|notification| notification.data::<Watch>())
+            .filter(|watch| !watch.idle.load(Ordering::Relaxed))
+            .map(|watch| {
+                let since = match held {
+                    Some(held) if !watch.input_only => used.max(held),
+                    _ => used,
+                }
+                .max(watch.asked);
+                since + watch.timeout
+            })
+            .min()
+    }
+
     fn on_screen(&self, surface: &WlSurface) -> bool {
         let mut root = surface.clone();
         loop {

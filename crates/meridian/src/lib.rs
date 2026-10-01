@@ -119,9 +119,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         None => {}
     }
     state.desktop_icons_ready();
-    let ran = event_loop
-        .run(None, &mut state, State::flush)
-        .context("running the event loop");
+    let ran = state.run(&mut event_loop);
     if let Some(vt) = config.login_vt {
         state.go_under_curtain(&mut event_loop);
         state.leave_for(vt, &mut event_loop);
