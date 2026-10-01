@@ -272,6 +272,7 @@ impl AppGrid {
         });
         if self.folders.is_some() {
             self.takes_out_of_folders();
+            self.reorders_folder();
         }
         self.takes_carried();
 
@@ -762,6 +763,85 @@ impl AppGrid {
             true
         });
         self.folder_layer.add_controller(target);
+    }
+
+    fn reorders_folder(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.folder_tiles.set_sort_func(move |first, second| {
+            let Some(grid) = weak.upgrade() else {
+                return gtk::Ordering::Equal;
+            };
+            let in_folder = grid.in_folder.borrow();
+            let place = |child: &gtk::FlowBoxChild| {
+                let button = child.child();
+                in_folder
+                    .iter()
+                    .position(|placed| Some(placed.button.upcast_ref()) == button.as_ref())
+            };
+            place(first).cmp(&place(second)).into()
+        });
+        let target = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
+        target.set_preload(true);
+        let weak = Rc::downgrade(self);
+        target.connect_motion(move |target, x, y| {
+            let carried = target.value().and_then(|value| value.get::<String>().ok());
+            match (weak.upgrade(), carried) {
+                (Some(grid), Some(carried)) if grid.move_in_folder(&carried, x, y) => {
+                    gdk::DragAction::MOVE
+                }
+                _ => gdk::DragAction::empty(),
+            }
+        });
+        let weak = Rc::downgrade(self);
+        target.connect_drop(move |_, value, _, _| {
+            let (Some(grid), Ok(dropped)) = (weak.upgrade(), value.get::<String>()) else {
+                return false;
+            };
+            grid.keep_folder_order(&dropped)
+        });
+        self.folder_tiles.add_controller(target);
+    }
+
+    fn move_in_folder(&self, carried: &str, x: f64, y: f64) -> bool {
+        let mut in_folder = self.in_folder.borrow_mut();
+        let Some(from) = in_folder
+            .iter()
+            .position(|placed| placed.tile.key() == carried)
+        else {
+            return false;
+        };
+        let under = self
+            .folder_tiles
+            .child_at_pos(x as i32, y as i32)
+            .and_then(|child| child.child());
+        let to = under.and_then(|under| {
+            in_folder
+                .iter()
+                .position(|placed| *placed.button.upcast_ref::<gtk::Widget>() == under)
+        });
+        if let Some(to) = to.filter(|&to| to != from) {
+            let moved = in_folder.remove(from);
+            in_folder.insert(to, moved);
+            drop(in_folder);
+            self.folder_tiles.invalidate_sort();
+        }
+        true
+    }
+
+    fn keep_folder_order(self: &Rc<Self>, dropped: &str) -> bool {
+        let folder = self.open_folder.borrow().clone();
+        let Some(folder) = folder.filter(|folder| folder.holds(dropped)) else {
+            return false;
+        };
+        let order: Vec<String> = self
+            .in_folder
+            .borrow()
+            .iter()
+            .map(|placed| placed.tile.key())
+            .collect();
+        folder.set_order(&order);
+        self.refresh();
+        true
     }
 
     fn refresh(self: &Rc<Self>) {

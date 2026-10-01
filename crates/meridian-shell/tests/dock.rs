@@ -2241,6 +2241,7 @@ fn folder_open(dock: &Dock) -> bool {
 
 const TOOLS: (i32, i32) = (212, 360);
 const TOOLS_ALPHA: (i32, i32) = (721, 605);
+const TOOLS_BETA: (i32, i32) = (879, 605);
 
 #[test]
 fn show_apps_finds_an_app_typed_and_starts_it() {
@@ -2627,6 +2628,19 @@ fn an_app_dragged_out_of_its_folder_leaves_it() {
     dock.session.compositor().drag(TOOLS_ALPHA, (400, 950));
     wait_until("Alpha out of the folder", || {
         folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")
+    });
+}
+
+#[test]
+fn an_app_carried_onto_another_of_its_folder_takes_its_place() {
+    let dock = with_a_folder();
+    open_grid(&dock);
+    dock.click(TOOLS);
+    wait_until("the folder open", || folder_open(&dock));
+    dock.settle();
+    dock.session.compositor().drag(TOOLS_ALPHA, TOOLS_BETA);
+    wait_until("Beta first in the folder", || {
+        folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
     });
 }
 

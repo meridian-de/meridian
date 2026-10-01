@@ -63,18 +63,24 @@ pub fn read(
             let listed = folder.strv("apps");
             let categories = folder.strv("categories");
             let excluded = folder.strv("excluded-apps");
-            let held: Vec<gio_unix::DesktopAppInfo> = apps
+            let listed_at = |app: &gio_unix::DesktopAppInfo| {
+                let app_id = gio::prelude::AppInfoExt::id(app).unwrap_or_default();
+                listed.iter().position(|kept| *kept == app_id)
+            };
+            let mut held: Vec<gio_unix::DesktopAppInfo> = apps
                 .iter()
                 .filter(|(app, searchable)| {
                     let app_id = gio::prelude::AppInfoExt::id(app).unwrap_or_default();
                     !excluded.iter().any(|kept| *kept == app_id)
-                        && (listed.iter().any(|kept| *kept == app_id)
+                        && (listed_at(app).is_some()
                             || categories
                                 .iter()
                                 .any(|category| searchable.in_category(category)))
                 })
                 .map(|(app, _)| app.clone())
                 .collect();
+            // In the order it lists them, those held for a category after.
+            held.sort_by_key(|app| listed_at(app).unwrap_or(usize::MAX));
             (!held.is_empty()).then(|| Folder {
                 id: id.to_string(),
                 name: name_of(&folder),
@@ -142,6 +148,18 @@ impl Folder {
         let mut excluded = strings(&self.settings, "excluded-apps");
         excluded.retain(|kept| kept != app_id);
         set_strings(&self.settings, "excluded-apps", &excluded);
+    }
+
+    /// Lists the apps it shows in `order`, those it lists without showing
+    /// them, as apps kept in the dock, after.
+    pub fn set_order(&self, order: &[String]) {
+        let mut apps = order.to_vec();
+        apps.extend(
+            strings(&self.settings, "apps")
+                .into_iter()
+                .filter(|kept| !order.contains(kept)),
+        );
+        set_strings(&self.settings, "apps", &apps);
     }
 
     /// Takes the app out, and the folder away once nothing is left in it.
