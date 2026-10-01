@@ -1268,6 +1268,27 @@ impl State {
         crate::control::Response::Done
     }
 
+    fn spread_over(
+        &self,
+        windows: Vec<(WindowId, Rectangle<i32, Logical>)>,
+        area: Rectangle<i32, Logical>,
+    ) -> (Vec<Spread>, Vec<Spread>) {
+        let (dialogs, windows): (Vec<_>, Vec<_>) = windows
+            .into_iter()
+            .partition(|&(id, _)| self.attached_to(id).is_some());
+        let placed = lay_out(&windows, area);
+        let over_parents = dialogs
+            .into_iter()
+            .filter_map(|(id, dialog)| {
+                let parent = self.attached_to(id)?;
+                let (_, placed, row) = placed.iter().find(|(placed, ..)| *placed == parent)?;
+                let real = self.shell.window(parent)?.frame();
+                Some((id, over_placed_parent(dialog, real, *placed), *row))
+            })
+            .collect();
+        (placed, over_parents)
+    }
+
     fn lay_out_overview(&mut self) {
         let now = Instant::now();
         let speed = self.spread_speed();
@@ -1298,11 +1319,12 @@ impl State {
                     .map(|window| (window.id, window.frame()))
                     .collect();
                 let first = laid.len();
-                let placed = lay_out(&windows, inside(frame));
+                let (placed, over_parents) = self.spread_over(windows, inside(frame));
                 let group = first..first + placed.len();
                 laid.extend(
                     placed
                         .into_iter()
+                        .chain(over_parents)
                         .map(|(id, frame, row)| (id, frame, group.clone(), row, workspace, view)),
                 );
             }
@@ -1473,5 +1495,20 @@ pub fn close_button(frame: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
     Rectangle::new(
         middle - Point::from((CLOSE_SIZE / 2.0, CLOSE_SIZE / 2.0)),
         (CLOSE_SIZE, CLOSE_SIZE).into(),
+    )
+}
+
+type Spread = (WindowId, Rectangle<i32, Logical>, usize);
+
+fn over_placed_parent(
+    dialog: Rectangle<i32, Logical>,
+    parent: Rectangle<i32, Logical>,
+    placed: Rectangle<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    let scale = f64::from(placed.size.w) / f64::from(parent.size.w.max(1));
+    let offset = (dialog.loc - parent.loc).to_f64().upscale(scale);
+    Rectangle::new(
+        placed.loc + offset.to_i32_round(),
+        dialog.size.to_f64().upscale(scale).to_i32_round(),
     )
 }

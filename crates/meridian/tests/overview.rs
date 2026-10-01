@@ -2344,3 +2344,36 @@ fn the_pointer_moved_off_the_card_it_rides_with_stays_where_it_is_put() {
     }
     pointer(PointerAction::Release(BTN_LEFT));
 }
+
+#[test]
+fn a_modal_dialog_stays_over_its_parent() {
+    let overview = Overview::start(false);
+    let _client = overview.session.open(
+        Solid::new("parent", 0xFFFF00)
+            .size(400, 300)
+            .with_modal_child(),
+    );
+    overview.session.wait_count(5);
+    overview.session.settle();
+    let windows = overview.session.windows();
+    let parent = windows
+        .iter()
+        .find(|window| window.app_id == "parent" && window.parent == 0)
+        .expect("the parent");
+    let dialog = windows
+        .iter()
+        .find(|window| window.parent == parent.id.0)
+        .expect("the dialog");
+    overview.open();
+    let (over, under) = (overview.place(dialog.id), overview.place(parent.id));
+    let inside = over.x >= under.x
+        && over.y >= under.y
+        && over.x + over.width <= under.x + under.width
+        && over.y + over.height <= under.y + under.height;
+    assert!(inside, "{over:?} over {under:?}");
+    let shown = overview
+        .session
+        .screenshot()
+        .pixel(over.x + over.width / 2, over.y + over.height / 2);
+    assert!(close_to(shown, [0xF0, 0xF0, 0xF0]), "{shown:?}");
+}
