@@ -21,6 +21,7 @@ use smithay::{
             utils::with_renderer_surface_state,
         },
     },
+    desktop::{WindowSurfaceType, layer_map_for_output},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
@@ -115,7 +116,10 @@ struct Found {
     index: usize,
     glass: Glass,
     placed: Vec<Placed>,
+    walled: bool,
 }
+
+const WALLED: &str = "app-grid";
 
 fn reach(halvings: u32) -> i32 {
     2 << halvings
@@ -133,7 +137,8 @@ fn thinned(frost: u32, clarity: f64) -> (u32, f32) {
 
 /// Puts the blur of what is behind each glass surface, and each picture of
 /// one, among the elements right under it, bottom first, so that glass over
-/// glass shows it blurred.
+/// glass shows it blurred. The elements from `wallpaper` on are the
+/// wallpaper.
 #[allow(clippy::too_many_arguments)]
 pub fn frost(
     renderer: &mut GlesRenderer,
@@ -141,6 +146,7 @@ pub fn frost(
     output: &Output,
     glazed: &[WlSurface],
     pictured: &[Pictured<'_>],
+    mut wallpaper: usize,
     clear: Color32F,
     clarity: f64,
     panes: &mut Panes,
@@ -154,7 +160,7 @@ pub fn frost(
     let mut found: Vec<Found> = glazed
         .iter()
         .filter(|surface| surface.is_alive())
-        .filter_map(|surface| find(surface, elements, scale))
+        .filter_map(|surface| find(surface, output, elements, scale))
         .chain(
             pictured
                 .iter()
@@ -167,9 +173,13 @@ pub fn frost(
         .retain(|key, _| found.iter().any(|found| elements[found.index].id() == key));
 
     for found in found {
-        glaze(
-            renderer, shaders, scale, whole, clear, clarity, panes, elements, found,
+        let below = found.index < wallpaper;
+        let added = glaze(
+            renderer, shaders, scale, whole, clear, clarity, panes, elements, wallpaper, found,
         );
+        if below {
+            wallpaper += added;
+        }
     }
 }
 
@@ -183,23 +193,25 @@ fn glaze(
     clarity: f64,
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
+    wallpaper: usize,
     Found {
         index,
         glass,
         placed,
+        walled,
     }: Found,
-) {
+) -> usize {
     let key = elements[index].id().clone();
     let Some(bounds) = placed
         .iter()
         .map(|shape| shape.rect.to_i32_up::<i32>())
         .reduce(Rectangle::merge)
     else {
-        return;
+        return 0;
     };
     let (halvings, spread) = thinned(glass.frost, clarity);
     let Some(needed) = grown(bounds, reach(halvings)).intersection(whole) else {
-        return;
+        return 0;
     };
     let fits = panes.surfaces.get(&key).is_some_and(|glazed| {
         let backdrop = &glazed.backdrop;
@@ -208,7 +220,7 @@ fn glaze(
     });
     if !fits {
         let Some(area) = grown(needed, SLACK).intersection(whole) else {
-            return;
+            return 0;
         };
         let area = evened(area, 1 << halvings, whole);
         match Backdrop::new(renderer, area, (halvings, spread), scale) {
@@ -225,19 +237,21 @@ fn glaze(
             }
             Err(error) => {
                 tracing::warn!("cannot draw glass: {error}");
-                return;
+                return 0;
             }
         }
     }
     let Some(glazed) = panes.surfaces.get_mut(&key) else {
-        return;
+        return 0;
     };
-    if let Err(error) = glazed
-        .backdrop
-        .update(renderer, shaders, &elements[index + 1..], clear)
-    {
+    let behind = if walled {
+        &elements[wallpaper.max(index + 1)..]
+    } else {
+        &elements[index + 1..]
+    };
+    if let Err(error) = glazed.backdrop.update(renderer, shaders, behind, clear) {
         tracing::warn!("cannot blur what is behind glass: {error}");
-        return;
+        return 0;
     }
     if glazed.shown != placed || glazed.contrast != glass.contrast {
         glazed.shown.clone_from(&placed);
@@ -275,14 +289,24 @@ fn glaze(
         })
         .collect();
     let at = index + 1;
+    let added = panes.len();
     elements.splice(at..at, panes);
+    added
 }
 
-fn find(surface: &WlSurface, elements: &[OutputElement], scale: Scale<f64>) -> Option<Found> {
+fn find(
+    surface: &WlSurface,
+    output: &Output,
+    elements: &[OutputElement],
+    scale: Scale<f64>,
+) -> Option<Found> {
     let glass = glass_of(surface)?;
     let id = Id::from_wayland_resource(surface);
     let index = elements.iter().position(|element| *element.id() == id)?;
     let view = with_renderer_surface_state(surface, |state| state.view()).flatten()?;
+    let walled = layer_map_for_output(output)
+        .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+        .is_some_and(|layer| layer.namespace() == WALLED);
     place(
         index,
         &elements[index],
@@ -291,6 +315,7 @@ fn find(surface: &WlSurface, elements: &[OutputElement], scale: Scale<f64>) -> O
         view.dst.to_f64(),
         scale,
     )
+    .map(|found| Found { walled, ..found })
 }
 
 fn find_pictured(
@@ -352,6 +377,7 @@ fn place(
         index,
         glass,
         placed,
+        walled: false,
     })
 }
 

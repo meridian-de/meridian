@@ -2306,6 +2306,26 @@ fn unlike(image: &Image, first: (i32, i32), second: (i32, i32), size: i32) -> us
 }
 
 #[test]
+fn show_apps_shows_the_wallpaper_alone_under_its_glass() {
+    let dock = Dock::start_with(tall().setting("org/meridian/appearance", "glass", "true"));
+    let compositor = dock.session.compositor();
+    let (red_window, red) = dock.open(BETA);
+    compositor.resize_window(red.id, 600, 600);
+    red_window.paint(0xe0_20_20);
+    // Clear of where the grid is looked for.
+    compositor.move_window(red.id, 0, 700);
+    dock.settle();
+    let reddish = |[red, green, _]: [u8; 3]| red > green.saturating_add(30);
+    assert!(
+        reddish(dock.screenshot().pixel(40, 900)),
+        "the red window not there"
+    );
+    open_grid(&dock);
+    let pixel = dock.screenshot().pixel(40, 900);
+    assert!(!reddish(pixel), "the red window shows through: {pixel:?}");
+}
+
+#[test]
 fn a_sandboxed_app_is_marked_on_its_icon_in_show_apps() {
     let dock = Dock::start_installed(
         tall().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),

@@ -153,7 +153,8 @@ impl Place {
     }
 }
 
-/// What an output shows, the cursor too when `cursor`.
+/// What an output shows, the cursor too when `cursor`, and where among it
+/// the wallpaper starts.
 #[allow(clippy::too_many_lines)]
 pub fn output_elements(
     renderer: &mut GlesRenderer,
@@ -162,7 +163,7 @@ pub fn output_elements(
     shell: &mut Shell,
     now: Instant,
     cursor: bool,
-) -> Vec<OutputElement> {
+) -> (Vec<OutputElement>, usize) {
     let dimmed: Vec<f32> = shell
         .windows
         .iter()
@@ -188,7 +189,8 @@ pub fn output_elements(
     painter.performance(output, shell.performance.panel.as_ref());
     painter.theme_fade(output, shell.theme_fade.as_ref());
     if painter.lock(output, shell.locked.as_ref()) {
-        return painter.elements;
+        let none = painter.elements.len();
+        return (painter.elements, none);
     }
     if let Some(icon) = &shell.drag_icon {
         painter.drag_icon(icon, shell.pointer);
@@ -289,8 +291,9 @@ pub fn output_elements(
     if overview.is_none_or(|overview| overview.cards(output, now).is_empty()) {
         painter.layers(output, &BELOW, shell);
     }
+    let wallpaper = painter.elements.len();
     painter.wallpaper(output, shell, bounds);
-    painter.elements
+    (painter.elements, wallpaper)
 }
 
 /// The pointer's image by itself, its top left corner at the origin.

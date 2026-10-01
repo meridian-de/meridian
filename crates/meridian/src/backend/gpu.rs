@@ -471,7 +471,7 @@ impl Gpu {
         cursor: bool,
         panes: &mut Panes,
     ) -> Vec<OutputElement> {
-        let mut elements =
+        let (mut elements, wallpaper) =
             render::output_elements(&mut self.renderer, &self.assets, output, shell, now, cursor);
         let switchers: Vec<_> = [&shell.switcher, &shell.switcher_leaving]
             .into_iter()
@@ -504,6 +504,7 @@ impl Gpu {
             output,
             &shell.glazed,
             &pictured,
+            wallpaper,
             shell.desktop.look.wallpaper.primary.into(),
             shell.desktop.glass_clarity,
             panes,
