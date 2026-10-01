@@ -25,6 +25,7 @@ struct Rule {
     sticky: bool,
     opacity: u32,
     titlebar: Option<bool>,
+    shadow: Option<bool>,
     hidden_from_captures: bool,
 }
 
@@ -42,6 +43,7 @@ impl Default for Rule {
             sticky: false,
             opacity: 100,
             titlebar: None,
+            shadow: None,
             hidden_from_captures: false,
         }
     }
@@ -72,6 +74,7 @@ impl Rule {
             sticky: flag("sticky"),
             opacity: (opacity * 100.0).round().clamp(0.0, 100.0) as u32,
             titlebar: dict.lookup::<bool>("titlebar").ok().flatten(),
+            shadow: dict.lookup::<bool>("shadow").ok().flatten(),
             hidden_from_captures: flag("hidden-from-captures"),
         }
     }
@@ -114,6 +117,9 @@ impl Rule {
         }
         if let Some(titlebar) = self.titlebar {
             dict.insert("titlebar", titlebar);
+        }
+        if let Some(shadow) = self.shadow {
+            dict.insert("shadow", shadow);
         }
         dict.end()
     }
@@ -158,6 +164,11 @@ impl Rule {
         match self.titlebar {
             Some(true) => parts.push("With a Titlebar".to_owned()),
             Some(false) => parts.push("Without a Titlebar".to_owned()),
+            None => {}
+        }
+        match self.shadow {
+            Some(true) => parts.push("With Shadow and Corners".to_owned()),
+            Some(false) => parts.push("Without Shadow and Corners".to_owned()),
             None => {}
         }
         if self.hidden_from_captures {
@@ -306,6 +317,7 @@ struct Form {
     sticky: adw::SwitchRow,
     opacity: adw::SpinRow,
     titlebar: adw::ComboRow,
+    shadow: adw::ComboRow,
     hidden_from_captures: adw::SwitchRow,
 }
 
@@ -331,6 +343,7 @@ impl Form {
             sticky: object(&builder, "sticky"),
             opacity: object(&builder, "opacity"),
             titlebar: object(&builder, "titlebar"),
+            shadow: object(&builder, "shadow"),
             hidden_from_captures: object(&builder, "hidden_from_captures"),
         };
         form.pick_windows(&builder);
@@ -372,6 +385,11 @@ impl Form {
         self.sticky.set_active(rule.sticky);
         self.opacity.set_value(f64::from(rule.opacity));
         self.titlebar.set_selected(match rule.titlebar {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        });
+        self.shadow.set_selected(match rule.shadow {
             None => 0,
             Some(true) => 1,
             Some(false) => 2,
@@ -464,6 +482,11 @@ impl Form {
             sticky: self.sticky.is_active(),
             opacity: self.opacity.value() as u32,
             titlebar: match self.titlebar.selected() {
+                1 => Some(true),
+                2 => Some(false),
+                _ => None,
+            },
+            shadow: match self.shadow.selected() {
                 1 => Some(true),
                 2 => Some(false),
                 _ => None,

@@ -28,6 +28,9 @@ pub struct WindowRule {
     pub opacity: Option<f64>,
     /// Meridian's titlebar on it, or none, whatever the client asks for.
     pub titlebar: Option<bool>,
+    /// Meridian's shadow and corners on it, or none, whatever it looks
+    /// like.
+    pub shadow: Option<bool>,
     /// Black in screenshots, recordings and screen sharing.
     pub hidden_from_captures: bool,
 }
@@ -80,6 +83,7 @@ impl WindowRule {
                 .filter(|&opacity| opacity < 1.0)
                 .map(|opacity| opacity.max(LEAST_OPACITY)),
             titlebar: dict.lookup::<bool>("titlebar").ok().flatten(),
+            shadow: dict.lookup::<bool>("shadow").ok().flatten(),
             hidden_from_captures: flag("hidden-from-captures"),
         }
     }
@@ -117,6 +121,7 @@ pub fn window_rule(
             sticky: later.sticky || earlier.sticky,
             opacity: later.opacity.or(earlier.opacity),
             titlebar: later.titlebar.or(earlier.titlebar),
+            shadow: later.shadow.or(earlier.shadow),
             hidden_from_captures: later.hidden_from_captures || earlier.hidden_from_captures,
             ..later
         })

@@ -36,10 +36,12 @@ impl State {
     /// the app and title known by then, so a client that never asks about
     /// its decorations is framed as the rule says too.
     pub(crate) fn apply_titlebar_rule(&mut self, id: WindowId) {
-        let titlebar = self.rule_of(id).and_then(|rule| rule.titlebar);
+        let rule = self.rule_of(id);
+        let titlebar = rule.as_ref().and_then(|rule| rule.titlebar);
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
+        window.shadow = rule.and_then(|rule| rule.shadow);
         window.decorated = titlebar.is_some() || window.wants_frame;
         window.titlebar_off = titlebar == Some(false);
         let mode = if window.decorated {
@@ -129,6 +131,11 @@ impl State {
             let rule = self.rule_of(id).unwrap_or_default();
             if rule.titlebar != was.titlebar {
                 self.apply_titlebar_rule(id);
+            }
+            if rule.shadow != was.shadow
+                && let Some(window) = self.shell.window_mut(id)
+            {
+                window.shadow = rule.shadow;
             }
             // Dialogs go with their parents, as they open.
             if !dialog {

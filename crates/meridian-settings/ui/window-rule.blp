@@ -182,6 +182,19 @@ Adw.Dialog dialog {
             ]
           };
         }
+
+        Adw.ComboRow shadow {
+          title: "Shadow and Corners";
+          subtitle: "Always or never, the desktop rounds and shades it";
+
+          model: StringList {
+            strings [
+              "As the Window Looks",
+              "Always",
+              "Never",
+            ]
+          };
+        }
       }
 
       Adw.PreferencesGroup {

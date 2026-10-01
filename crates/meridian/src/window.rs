@@ -4,7 +4,7 @@ use std::{fmt, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use smithay::{
-    backend::renderer::element::Id,
+    backend::renderer::{buffer_has_alpha, element::Id, utils::RendererSurfaceStateUserData},
     desktop::Window as SurfaceWindow,
     output::Output,
     reexports::{
@@ -94,6 +94,10 @@ pub struct Window {
     pub decorated: bool,
     /// The client asked for server-side decorations.
     pub wants_frame: bool,
+    /// Made by an X11 app, through the satellite.
+    pub x11: bool,
+    /// A rule's word on Meridian's shadow and corners for it.
+    pub shadow: Option<bool>,
     /// A rule keeps the titlebar off its frame.
     pub titlebar_off: bool,
     /// Placed on its first map, and left where the user put it afterwards.
@@ -195,6 +199,8 @@ impl Window {
             activated: false,
             decorated: false,
             wants_frame: false,
+            x11: false,
+            shadow: None,
             titlebar_off: false,
             placed: false,
             restore: None,
@@ -376,11 +382,28 @@ impl Window {
         self.fills() || self.tile.is_some()
     }
 
-    /// Given Meridian's shadow and corners: every window but one with glass
-    /// of its own, whose panes are as round as the client has them and
-    /// which draws its own shadow, unless it is tiled.
+    /// Given Meridian's shadow and corners: every window framed or tiled,
+    /// and otherwise as a rule says, or every one but those drawing their
+    /// own shape: one with glass of its own, whose panes are as round as
+    /// the client has them and which draws its own shadow, and an X11
+    /// window with clear pixels and no frame, as launchers with ornate
+    /// edges are.
     pub fn gets_shadow(&self) -> bool {
-        self.decorated || self.tile.is_some() || glass_of(self.wl_surface()).is_none()
+        if self.decorated || self.tile.is_some() {
+            return true;
+        }
+        self.shadow.unwrap_or_else(|| {
+            glass_of(self.wl_surface()).is_none()
+                && !(self.x11 && !self.wants_frame && self.has_alpha())
+        })
+    }
+
+    fn has_alpha(&self) -> bool {
+        with_states(self.wl_surface(), |states| {
+            let data = states.data_map.get::<RendererSurfaceStateUserData>()?;
+            buffer_has_alpha(data.lock().ok()?.buffer()?)
+        })
+        .unwrap_or(false)
     }
 
     /// Tells the client it is tiled on every edge when it gets Meridian's

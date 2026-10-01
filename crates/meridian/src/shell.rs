@@ -100,8 +100,11 @@ impl State {
             .wl_surface()
             .client()
             .is_some_and(|client| self.is_prompt(&client));
+        let x11 = self.x11.as_ref().and_then(|x11| x11.satellite.as_ref());
+        let from_x11 = x11.is_some() && toplevel.wl_surface().client().as_ref() == x11;
         let mut window = Window::new(id, toplevel, workspace);
         window.prompt = prompt;
+        window.x11 = from_x11;
         self.shell.windows.push(window);
     }
 
