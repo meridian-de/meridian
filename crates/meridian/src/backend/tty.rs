@@ -500,10 +500,11 @@ impl Screen {
         elements: &[OutputElement],
         clear: Color32F,
     ) -> bool {
-        let drawn = match self
-            .drm
-            .render_frame(renderer, elements, clear, FrameFlags::DEFAULT)
-        {
+        // Overlay planes left out: a window going on and off one as what
+        // covers it changes flickers on some drivers, cursor and all.
+        let flags =
+            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT | FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT;
+        let drawn = match self.drm.render_frame(renderer, elements, clear, flags) {
             Ok(frame) => {
                 if frame.needs_sync()
                     && let PrimaryPlaneElement::Swapchain(element) = &frame.primary_element
