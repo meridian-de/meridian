@@ -956,12 +956,18 @@ impl State {
         self.resolve_waits();
     }
 
-    pub(crate) fn frame_early(&mut self) {
+    /// Draws the next frame at once rather than at the next tick of the
+    /// frame clock, which runs out of step with the displays while nothing
+    /// moves: on displays that show what is queued at their next refresh,
+    /// once none waits to show a frame. For input, once the last drawn is
+    /// half a refresh old too; for a frame a window covering its display
+    /// committed, whenever, so a variable refresh rate follows a game.
+    pub(crate) fn frame_early(&mut self, half_a_refresh_on: bool) {
         if self.early_frame || !matches!(self.backend, Backend::Tty(_)) {
             return;
         }
         self.early_frame = true;
-        self.loop_handle.insert_idle(|state| {
+        self.loop_handle.insert_idle(move |state| {
             state.early_frame = false;
             let period = state
                 .shell
@@ -970,7 +976,8 @@ impl State {
                 .filter_map(refresh_period)
                 .min()
                 .unwrap_or(FRAME);
-            if !state.backend.awaits_frame() && state.last_frame.elapsed() >= period / 2 {
+            let rested = !half_a_refresh_on || state.last_frame.elapsed() >= period / 2;
+            if !state.backend.awaits_frame() && rested {
                 state.frame();
             }
         });

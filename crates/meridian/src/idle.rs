@@ -67,7 +67,7 @@ impl State {
         self.idle.used = Instant::now();
         self.shell.performance.input_seen(self.idle.used);
         self.tell_idle();
-        self.frame_early();
+        self.frame_early(true);
     }
 
     pub(crate) fn tell_idle(&mut self) {

@@ -207,6 +207,14 @@ impl State {
             (true, false) => self.unmap(id),
             _ => {}
         }
+        let in_front = self.shell.outputs.iter().any(|output| {
+            self.shell
+                .covering_in_front(output)
+                .is_some_and(|window| window.id == id)
+        });
+        if in_front {
+            self.frame_early(false);
+        }
     }
 
     fn keep_resize_anchor(&mut self, id: WindowId) {

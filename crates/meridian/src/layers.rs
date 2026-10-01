@@ -121,6 +121,12 @@ impl Shell {
     /// smaller ones in front of a fullscreen one, its dialogs or a picture
     /// in picture, leave the rest of it covering the output.
     pub fn fullscreen_in_front(&self, output: &Output) -> bool {
+        self.covering_in_front(output).is_some()
+    }
+
+    /// The fullscreen window, or the one covering the output, in front on
+    /// it, as `fullscreen_in_front` has it.
+    pub fn covering_in_front(&self, output: &Output) -> Option<&Window> {
         let area = output_area(output);
         self.windows
             .iter()
@@ -132,7 +138,7 @@ impl Shell {
                         || window.covering.is_some()
                         || window.looks_maximized())
             })
-            .is_some_and(|window| window.fullscreen() || window.covering.is_some())
+            .filter(|window| window.fullscreen() || window.covering.is_some())
     }
 
     /// Finds the windows lying bare over all of an output, not filling it
