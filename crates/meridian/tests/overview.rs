@@ -2377,3 +2377,36 @@ fn a_modal_dialog_stays_over_its_parent() {
         .pixel(over.x + over.width / 2, over.y + over.height / 2);
     assert!(close_to(shown, [0xF0, 0xF0, 0xF0]), "{shown:?}");
 }
+
+#[test]
+fn a_window_dropped_on_the_picture_of_a_card_at_the_side_moves_into_its_place_in_that_card() {
+    let overview = with_blue_next_door(|config| {
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.3,
+            ..Animations::default()
+        };
+    });
+    let red = overview.window("red").id;
+    overview.session.settle();
+    let color = rgb(WINDOWS[0].1);
+    // How far down red's top is where the card peeks in.
+    let red_top = || {
+        let shot = overview.session.screenshot();
+        (100..600).find(|&y| close_to(shot.pixel(PEEK_AT.0, y), color))
+    };
+    overview
+        .session
+        .drag(overview.place(red).center(), in_strip_of(3, 1, (200, 320)));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let mut seen = Vec::new();
+    while std::time::Instant::now() < deadline {
+        seen.extend(red_top());
+    }
+    let rest = *seen.last().expect("red in the card at the side");
+    assert!(
+        seen.iter().any(|&top| top.abs_diff(rest) > 4),
+        "red came in at rest: {seen:?}"
+    );
+    assert_eq!(workspaces(&overview.session), (3, 1));
+}

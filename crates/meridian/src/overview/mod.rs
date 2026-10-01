@@ -257,6 +257,16 @@ impl Overview {
         })
     }
 
+    fn card_shows(&self, workspace: WorkspaceId, now: Instant) -> bool {
+        let progress = self.progress(now);
+        self.views.iter().any(|view| {
+            let area = output_area(&view.output).to_f64();
+            view.cards(progress, self.reduced, now)
+                .iter()
+                .any(|card| card.workspace == workspace && card.frame.overlaps(area))
+        })
+    }
+
     fn near_strip(&self, pose: Pose, here: Pose, pointer: Point<f64, Logical>) -> Pose {
         let Some(thumbnail) = self
             .strip
@@ -897,7 +907,7 @@ impl State {
         let workspace = overview
             .workspace_at(point)
             .or_else(|| overview.peek_at(point, now));
-        let peeking = overview.workspace_at(point).is_none() && workspace.is_some();
+        let in_view = workspace.is_some_and(|workspace| overview.card_shows(workspace, now));
         overview.waiting = None;
         overview.riding = None;
         // As it shows while it is held.
@@ -915,7 +925,7 @@ impl State {
         match (press.window, press.dragged, workspace) {
             (Some(id), Some(_), _) => {
                 let from = press.from.map(|(from, _)| from);
-                self.drop_on_workspace(id, from, workspace, carried, peeking);
+                self.drop_on_workspace(id, from, workspace, carried, in_view);
             }
             (_, _, Some(workspace)) => self.overview_workspace(workspace),
             _ => {
@@ -951,7 +961,7 @@ impl State {
         from: Option<WorkspaceId>,
         workspace: Option<WorkspaceId>,
         carried: Option<Pose>,
-        peeking: bool,
+        in_view: bool,
     ) {
         let Some(on) = self.shell.window(id).map(|window| window.workspace) else {
             return;
@@ -995,7 +1005,7 @@ impl State {
         }
         let selected = selected.filter(|&selected| selected != id);
         self.spread_again(selected.or_else(|| self.focused()));
-        if let Some(carried) = carried.filter(|_| !peeking) {
+        if let Some(carried) = carried.filter(|_| !in_view) {
             self.fly_into_picture(id, target, carried);
         }
     }
