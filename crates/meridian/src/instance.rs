@@ -87,7 +87,6 @@ impl Instance {
                         let ran = event_loop
                             .run(None, &mut state, State::flush)
                             .context("running the event loop");
-                        state.remember_places();
                         state.stop_desktop_icons();
                         ran
                     }

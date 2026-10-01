@@ -533,6 +533,23 @@ fn a_window_centred_as_it_opened_keeps_its_middle_as_it_resizes_itself() {
 }
 
 #[test]
+fn a_window_opens_in_the_middle_whatever_its_app_s_last_one_did() {
+    let session = Session::start();
+    let (width, height) = session.size;
+    let middle_of_screen = (width / 2, height / 2);
+    let (client, first) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    assert_eq!(middle(&first), middle_of_screen);
+    session.move_window(first.id, 100, 80);
+    session.settle();
+    session.request(Request::Close(first.id));
+    drop(client);
+    session.wait_count(0);
+    let (_client, again) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    session.settle();
+    assert_eq!(middle(&session.window(again.id)), middle_of_screen);
+}
+
+#[test]
 fn a_window_moved_by_hand_keeps_its_top_left_as_it_resizes_itself() {
     let session = Session::start();
     let (_client, opened) = session.open_window(

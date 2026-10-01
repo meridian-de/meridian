@@ -96,7 +96,6 @@ use crate::{
     outputs::{Head, management::OutputManagement, power::PowerManagement},
     overview::Overview,
     performance::Performance,
-    places::Places,
     pointer::HotCorner,
     priority::Priority,
     realtime,
@@ -289,7 +288,6 @@ pub struct Shell {
     /// Black over an output a window goes fullscreen on, or back.
     pub dip: Option<Dip>,
     pub performance: Performance,
-    pub places: Places,
     pub screen_time: ScreenTime,
     pub warmth: Warmth,
     /// Where a game that locked the pointer wants it once it lets go, in
@@ -619,7 +617,6 @@ impl State {
             last_frame: Instant::now(),
             early_frame: false,
             shell: Shell {
-                places: Places::load(config.places.clone()),
                 screen_time: ScreenTime::load(config.screen_time.clone()),
                 ..Shell::new(config.desktop.clone())
             },

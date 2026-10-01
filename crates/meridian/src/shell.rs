@@ -34,10 +34,7 @@ use crate::{
     window::{Centred, Window, WindowId, center},
 };
 
-pub(crate) fn centered_on(
-    size: Size<i32, Logical>,
-    area: Rectangle<i32, Logical>,
-) -> Point<i32, Logical> {
+fn centered_on(size: Size<i32, Logical>, area: Rectangle<i32, Logical>) -> Point<i32, Logical> {
     Point::from((
         area.loc.x + ((area.size.w - size.w) / 2).max(0),
         area.loc.y + ((area.size.h - size.h) / 2).max(0),
@@ -145,7 +142,6 @@ impl State {
         else {
             return;
         };
-        self.remember_place(id);
         self.play_closing(id);
         let Some(index) = self.shell.windows.iter().position(|window| window.id == id) else {
             return;
@@ -335,7 +331,6 @@ impl State {
                 });
         }
         if opening && parent.is_none() {
-            self.put_where_last(id);
             self.apply_window_rule(id);
             self.follow_display(id);
             self.keep_picture_in_picture(id);

@@ -35,7 +35,6 @@ mod overview;
 mod pacing;
 mod performance;
 mod picture_in_picture;
-mod places;
 mod pointer;
 mod priority;
 mod protocols;
@@ -128,7 +127,6 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         state.leave_for(vt, &mut event_loop);
     }
     state.stop_desktop_icons();
-    state.remember_places();
     state.keep_screen_time();
     if let Some(session) = state.session.take() {
         session.end();
