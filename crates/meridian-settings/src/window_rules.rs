@@ -24,6 +24,7 @@ struct Rule {
     sticky: bool,
     opacity: u32,
     titlebar: Option<bool>,
+    hidden_from_captures: bool,
 }
 
 impl Default for Rule {
@@ -39,6 +40,7 @@ impl Default for Rule {
             sticky: false,
             opacity: 100,
             titlebar: None,
+            hidden_from_captures: false,
         }
     }
 }
@@ -67,6 +69,7 @@ impl Rule {
             sticky: flag("sticky"),
             opacity: (opacity * 100.0).round().clamp(0.0, 100.0) as u32,
             titlebar: dict.lookup::<bool>("titlebar").ok().flatten(),
+            hidden_from_captures: flag("hidden-from-captures"),
         }
     }
 
@@ -93,6 +96,7 @@ impl Rule {
             ("maximized", self.maximized),
             ("above", self.above),
             ("sticky", self.sticky),
+            ("hidden-from-captures", self.hidden_from_captures),
         ] {
             if on {
                 dict.insert(key, true);
@@ -145,6 +149,9 @@ impl Rule {
             Some(true) => parts.push("With a Titlebar".to_owned()),
             Some(false) => parts.push("Without a Titlebar".to_owned()),
             None => {}
+        }
+        if self.hidden_from_captures {
+            parts.push("Hidden From Screen Captures".to_owned());
         }
         parts.join(" · ")
     }
@@ -288,6 +295,7 @@ struct Form {
     sticky: adw::SwitchRow,
     opacity: adw::SpinRow,
     titlebar: adw::ComboRow,
+    hidden_from_captures: adw::SwitchRow,
 }
 
 impl Form {
@@ -311,6 +319,7 @@ impl Form {
             sticky: object(&builder, "sticky"),
             opacity: object(&builder, "opacity"),
             titlebar: object(&builder, "titlebar"),
+            hidden_from_captures: object(&builder, "hidden_from_captures"),
         };
         form.pick_windows(&builder);
         // A rule for every window of every app is none the user means.
@@ -356,6 +365,8 @@ impl Form {
             Some(true) => 1,
             Some(false) => 2,
         });
+        self.hidden_from_captures
+            .set_active(rule.hidden_from_captures);
     }
 
     fn pick_windows(&self, builder: &gtk::Builder) {
@@ -441,6 +452,7 @@ impl Form {
                 2 => Some(false),
                 _ => None,
             },
+            hidden_from_captures: self.hidden_from_captures.is_active(),
         }
     }
 }
@@ -480,7 +492,14 @@ mod tests {
         };
         let stored = rule.to_variant();
         let dict = VariantDict::new(Some(&stored));
-        for key in ["title", "x", "y", "maximized", "sticky"] {
+        for key in [
+            "title",
+            "x",
+            "y",
+            "maximized",
+            "sticky",
+            "hidden-from-captures",
+        ] {
             assert!(!dict.contains(key), "{key} kept");
         }
         assert_eq!(Rule::from_variant(&stored), rule);

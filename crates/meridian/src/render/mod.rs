@@ -48,13 +48,14 @@ use self::{
 };
 use crate::{
     animation::Pose,
+    blackout::Prompt,
     color::{Conversion, management::SurfaceColor},
     cursor::Cursor,
     curtain::{Curtain, Dip},
     glass::CardGlass,
     layers::{BELOW, stacked},
     lock::Locked,
-    overview::{self, CardShown, Overview},
+    overview::{self, CardShown, Overview, WorkspaceThumbnail},
     performance,
     settings::Look,
     shell::output_area,
@@ -161,6 +162,7 @@ pub fn output_elements(
     shell: &mut Shell,
     now: Instant,
     cursor: bool,
+    blackout: Option<&[WindowId]>,
 ) -> (Vec<OutputElement>, usize) {
     let dimmed: Vec<f32> = shell
         .windows
@@ -179,6 +181,7 @@ pub fn output_elements(
         place,
         now,
         elements: Vec::new(),
+        blackout,
     };
     painter.curtain(output, shell.curtain.as_ref());
     if cursor {
@@ -197,6 +200,14 @@ pub fn output_elements(
     // A window's menu goes right over it, under what is over the window.
     let leaving = &shell.leaving;
     let leaving_over = |painter: &mut Painter, window: Option<WindowId>| {
+        let kept_out = |over: Option<WindowId>| {
+            painter
+                .blackout
+                .is_some_and(|out| over.is_some_and(|over| out.contains(&over)))
+        };
+        if kept_out(window) {
+            return;
+        }
         for leaving in leaving
             .iter()
             .rev()
@@ -244,7 +255,8 @@ pub fn output_elements(
             Some(id) if windows_ids.contains(&id) => Some(id) == above,
             _ => above.is_none(),
         };
-        for closing in gone.iter().rev().filter(stays) {
+        let shown = |closing: &&Closing| painter.blackout.is_none() || !closing.kept_out;
+        for closing in gone.iter().rev().filter(stays).filter(shown) {
             let pose = closing.motion.pose(painter.now, closing.snapshot.pose());
             let element = closing
                 .snapshot
@@ -321,6 +333,7 @@ pub fn cursor_image(
         },
         now,
         elements: Vec::new(),
+        blackout: None,
     };
     painter.cursor(&shell.cursor, Point::default());
     let area = painter
@@ -391,6 +404,15 @@ struct Painter<'a> {
     place: Place,
     now: Instant,
     elements: Vec<OutputElement>,
+    blackout: Option<&'a [WindowId]>,
+}
+
+const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+struct Covered {
+    workspace: WorkspaceId,
+    frame: Rectangle<i32, Logical>,
+    id: Id,
 }
 
 struct Framing {
@@ -467,6 +489,10 @@ impl Painter<'_> {
             alpha: pose.alpha * window.opacity,
             ..pose
         };
+        if self.blackout.is_some_and(|out| out.contains(&window.id)) {
+            self.blacked_out(window, pose);
+            return;
+        }
         let bent = window.motion.and_then(|motion| motion.bent(self.now));
         if let (Some(lamp), Some(along)) = (&window.lamp, bent) {
             let element = lamp.element(&self.assets.lamp, self.place, along, self.now);
@@ -484,6 +510,21 @@ impl Painter<'_> {
             self.dim(window, &framing, dimmed);
         }
         self.surfaces(window, &framing);
+        if window.gets_shadow() && pose.round > 0.0 {
+            self.shadow(window, &framing);
+        }
+    }
+
+    fn blacked_out(&mut self, window: &Window, pose: Pose) {
+        let framing = Framing::new(window, pose);
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            window.ids.blackout.clone(),
+            &self.assets.shaders,
+            Rectangle::new(pose.frame.loc - self.place.origin.to_f64(), pose.frame.size),
+            BLACK,
+            Radii::all(framing.radius()),
+            pose.alpha,
+        )));
         if window.gets_shadow() && pose.round > 0.0 {
             self.shadow(window, &framing);
         }
@@ -538,6 +579,44 @@ impl Painter<'_> {
         )));
     }
 
+    fn switcher_thumbnails(&mut self, switcher: &Switcher, alpha: f32) {
+        let origin = self.place.origin.to_f64();
+        for thumbnail in &switcher.thumbnails {
+            let Some(texture) = &thumbnail.texture else {
+                continue;
+            };
+            if self
+                .blackout
+                .is_some_and(|out| out.contains(&thumbnail.window))
+            {
+                self.elements.push(OutputElement::Shape(RoundedRect::new(
+                    thumbnail.element.clone(),
+                    &self.assets.shaders,
+                    Rectangle::new(thumbnail.frame.loc - origin, thumbnail.frame.size),
+                    BLACK,
+                    Radii::default(),
+                    alpha,
+                )));
+                continue;
+            }
+            self.elements.push(OutputElement::Texture(
+                TextureRenderElement::from_static_texture(
+                    thumbnail.element.clone(),
+                    self.renderer.context_id(),
+                    self.place.physical(thumbnail.frame.loc),
+                    texture.clone(),
+                    1,
+                    Transform::Normal,
+                    Some(alpha),
+                    Some(whole(texture)),
+                    Some(thumbnail.frame.size.to_i32_round()),
+                    None,
+                    Kind::Unspecified,
+                ),
+            ));
+        }
+    }
+
     fn switcher(&mut self, output: &Output, switcher: Option<&Switcher>, glass: bool) {
         let Some(switcher) = switcher.filter(|switcher| &switcher.output == output) else {
             return;
@@ -563,26 +642,7 @@ impl Painter<'_> {
                 self.elements.push(OutputElement::Buffer(element));
             }
         }
-        for thumbnail in &switcher.thumbnails {
-            let Some(texture) = &thumbnail.texture else {
-                continue;
-            };
-            self.elements.push(OutputElement::Texture(
-                TextureRenderElement::from_static_texture(
-                    thumbnail.element.clone(),
-                    self.renderer.context_id(),
-                    self.place.physical(thumbnail.frame.loc),
-                    texture.clone(),
-                    1,
-                    Transform::Normal,
-                    Some(alpha),
-                    Some(whole(texture)),
-                    Some(thumbnail.frame.size.to_i32_round()),
-                    None,
-                    Kind::Unspecified,
-                ),
-            ));
-        }
+        self.switcher_thumbnails(switcher, alpha);
         if switcher.selected_slot().is_some() {
             let slot = switcher.highlight.value(self.now);
             let reach = Point::from((switcher::HIGHLIGHT, switcher::HIGHLIGHT));
@@ -928,17 +988,11 @@ impl Painter<'_> {
         ringed: &[Option<WorkspaceId>],
     ) {
         let shown = overview.progress(self.now) as f32;
-        let wanting: Vec<WorkspaceId> = shell
-            .windows
-            .iter()
-            .filter(|window| window.attention)
-            .map(|window| window.workspace)
-            .collect();
         self.overview_strip(
             output,
             overview,
+            shell,
             ringed,
-            &wanting,
             overview.content(self.now) as f32,
         );
         let look = &shell.desktop.look;
@@ -1019,14 +1073,74 @@ impl Painter<'_> {
         }
     }
 
+    fn strip_marks(
+        &mut self,
+        thumbnail: &WorkspaceThumbnail,
+        wanting: bool,
+        covered: &[Covered],
+        shown: f32,
+    ) {
+        let origin = self.place.origin.to_f64();
+        let [r, g, b, _] = self.look.accent;
+        for covered in covered
+            .iter()
+            .filter(|covered| covered.workspace == thumbnail.workspace)
+        {
+            if let Some(picture) = thumbnail.picture_of(covered.frame) {
+                self.elements.push(OutputElement::Shape(RoundedRect::new(
+                    covered.id.clone(),
+                    &self.assets.shaders,
+                    Rectangle::new(picture.loc - origin, picture.size),
+                    BLACK,
+                    Radii::default(),
+                    shown,
+                )));
+            }
+        }
+        if wanting {
+            let (across, inset) = (overview::ATTENTION_MARK, overview::ATTENTION_INSET);
+            let frame = thumbnail.frame;
+            let corner = Point::from((
+                frame.loc.x + frame.size.w - inset - across,
+                frame.loc.y + inset,
+            ));
+            self.elements.push(OutputElement::Shape(RoundedRect::new(
+                thumbnail.mark.clone(),
+                &self.assets.shaders,
+                Rectangle::new(corner - origin, (across, across).into()),
+                [r, g, b, 1.0],
+                Radii::all(across / 2.0),
+                shown,
+            )));
+        }
+    }
+
     fn overview_strip(
         &mut self,
         output: &Output,
         overview: &Overview,
+        shell: &Shell,
         ringed: &[Option<WorkspaceId>],
-        wanting: &[WorkspaceId],
         shown: f32,
     ) {
+        let wanting: Vec<WorkspaceId> = shell
+            .windows
+            .iter()
+            .filter(|window| window.attention)
+            .map(|window| window.workspace)
+            .collect();
+        let covered: Vec<Covered> = self.blackout.map_or_else(Vec::new, |out| {
+            shell
+                .windows
+                .iter()
+                .filter(|window| out.contains(&window.id))
+                .map(|window| Covered {
+                    workspace: window.workspace,
+                    frame: window.frame(),
+                    id: window.ids.blackout_picture.clone(),
+                })
+                .collect()
+        });
         let origin = self.place.origin.to_f64();
         let [r, g, b, _] = self.look.accent;
         for thumbnail in overview
@@ -1035,22 +1149,12 @@ impl Painter<'_> {
             .filter(|thumbnail| &thumbnail.output == output && thumbnail.texture.is_some())
         {
             let radius = overview.picture_radius(thumbnail);
-            if wanting.contains(&thumbnail.workspace) {
-                let (across, inset) = (overview::ATTENTION_MARK, overview::ATTENTION_INSET);
-                let frame = thumbnail.frame;
-                let corner = Point::from((
-                    frame.loc.x + frame.size.w - inset - across,
-                    frame.loc.y + inset,
-                ));
-                self.elements.push(OutputElement::Shape(RoundedRect::new(
-                    thumbnail.mark.clone(),
-                    &self.assets.shaders,
-                    Rectangle::new(corner - origin, (across, across).into()),
-                    [r, g, b, 1.0],
-                    Radii::all(across / 2.0),
-                    shown,
-                )));
-            }
+            self.strip_marks(
+                thumbnail,
+                wanting.contains(&thumbnail.workspace),
+                &covered,
+                shown,
+            );
             if let Some(texture) = &thumbnail.texture {
                 let inner = TextureRenderElement::from_static_texture(
                     thumbnail.element.clone(),
@@ -1134,6 +1238,17 @@ impl Painter<'_> {
                 let Some(geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
                     continue;
                 };
+                if self.blackout.is_some() && surface.user_data().get::<Prompt>().is_some() {
+                    self.elements.push(OutputElement::Shape(RoundedRect::new(
+                        Id::from_wayland_resource(surface.wl_surface()),
+                        &self.assets.shaders,
+                        geometry.to_f64(),
+                        BLACK,
+                        Radii::default(),
+                        alpha,
+                    )));
+                    continue;
+                }
                 let origin = (geometry.loc - surface.geometry().loc)
                     .to_physical_precise_round(self.place.scale);
                 let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
@@ -1244,6 +1359,17 @@ impl Painter<'_> {
         let size = output_area(output)
             .size
             .to_physical_precise_round(self.place.scale);
+        if self.blackout.is_some() {
+            self.elements
+                .push(OutputElement::Solid(SolidColorRenderElement::new(
+                    locked.cover.clone(),
+                    Rectangle::from_size(size),
+                    0,
+                    BLACK,
+                    Kind::Unspecified,
+                )));
+            return true;
+        }
         if let Some(surface) = locked.surface_on(output) {
             let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                 render_elements_from_surface_tree(

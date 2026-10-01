@@ -561,6 +561,7 @@ impl State {
             &output,
             Capture {
                 cursor: false,
+                as_shown: true,
                 into: CaptureInto::Memory { region, done },
             },
         );

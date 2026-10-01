@@ -6,6 +6,7 @@ use meridian::{
     WindowId,
     config::BackendKind,
     control::{Image, Request, Switch},
+    settings::WindowRule,
 };
 use smithay::utils::Size;
 
@@ -13,6 +14,7 @@ use support::{
     BACKGROUND, Session, Solid,
     capture::{Capture, Captured, Source},
     close_to,
+    locker::Locker,
     screencopy::screencopy,
     solid::Running,
 };
@@ -21,6 +23,7 @@ const WIDTH: i32 = 800;
 const HEIGHT: i32 = 600;
 const RED: [u8; 3] = [0xCC, 0x00, 0x00];
 const GREEN: [u8; 3] = [0x00, 0xAA, 0x00];
+const BLACK: [u8; 3] = [0x00, 0x00, 0x00];
 
 fn share(image: &Image, color: [u8; 3]) -> usize {
     image
@@ -211,4 +214,55 @@ fn a_dark_output_is_not_copied() {
         false
     ));
     assert!(screencopy(session.connect(), &right, None, false).is_none());
+}
+
+const RED_ONLY: (i32, i32) = (150, 200);
+const GREEN_ONLY: (i32, i32) = (450, 350);
+
+#[test]
+fn a_window_kept_out_of_captures_is_black_in_them_and_shown_on_the_display() {
+    let (session, _windows) = windows();
+    session.change_settings(|desktop| {
+        desktop.window_rules = vec![WindowRule {
+            app_id: "red".to_owned(),
+            hidden_from_captures: true,
+            ..WindowRule::default()
+        }];
+    });
+    session.settle();
+    let output = session.outputs()[0].name.clone();
+    let image = Capture::new(session.connect(), &Source::Output(&output))
+        .take()
+        .image();
+    assert!(close_to(image.pixel(RED_ONLY.0, RED_ONLY.1), BLACK));
+    assert!(close_to(image.pixel(GREEN_ONLY.0, GREEN_ONLY.1), GREEN));
+    let copied = screencopy(session.connect(), &output, None, false).expect("a copy");
+    assert!(close_to(copied.pixel(RED_ONLY.0, RED_ONLY.1), BLACK));
+    let window = Capture::new(session.connect(), &Source::Window("red"))
+        .take()
+        .image();
+    assert!(close_to(window.pixel(150, 100), BLACK));
+    let shown = session.screenshot();
+    assert!(close_to(shown.pixel(RED_ONLY.0, RED_ONLY.1), RED));
+}
+
+#[test]
+fn a_locked_session_is_black_in_captures() {
+    let (session, _windows) = windows();
+    let locker = Locker::lock(session.connect(), 0x00C0_8020);
+    locker.wait_locked();
+    session.settle();
+    let output = session.outputs()[0].name.clone();
+    let copied = screencopy(session.connect(), &output, None, false).expect("a copy");
+    for (x, y) in [(10, 10), RED_ONLY, GREEN_ONLY] {
+        assert!(
+            close_to(copied.pixel(x, y), BLACK),
+            "{:?}",
+            copied.pixel(x, y)
+        );
+    }
+    assert!(close_to(
+        session.screenshot().pixel(10, 10),
+        [0xC0, 0x80, 0x20]
+    ));
 }

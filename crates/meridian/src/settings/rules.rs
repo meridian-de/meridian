@@ -24,6 +24,8 @@ pub struct WindowRule {
     pub opacity: Option<f64>,
     /// Meridian's titlebar on it, or none, whatever the client asks for.
     pub titlebar: Option<bool>,
+    /// Black in screenshots, recordings and screen sharing.
+    pub hidden_from_captures: bool,
 }
 
 /// The least opacity a rule can give, so a window is never lost.
@@ -68,6 +70,7 @@ impl WindowRule {
                 .filter(|&opacity| opacity < 1.0)
                 .map(|opacity| opacity.max(LEAST_OPACITY)),
             titlebar: dict.lookup::<bool>("titlebar").ok().flatten(),
+            hidden_from_captures: flag("hidden-from-captures"),
         }
     }
 }
@@ -99,6 +102,7 @@ pub fn window_rule(rules: &[WindowRule], app_id: &str, title: &str) -> Option<Wi
             sticky: later.sticky || earlier.sticky,
             opacity: later.opacity.or(earlier.opacity),
             titlebar: later.titlebar.or(earlier.titlebar),
+            hidden_from_captures: later.hidden_from_captures || earlier.hidden_from_captures,
             ..later
         })
 }

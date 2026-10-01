@@ -140,7 +140,10 @@ pub struct WorkspaceThumbnail {
 }
 
 impl WorkspaceThumbnail {
-    fn picture_of(&self, frame: Rectangle<i32, Logical>) -> Option<Rectangle<f64, Logical>> {
+    pub(crate) fn picture_of(
+        &self,
+        frame: Rectangle<i32, Logical>,
+    ) -> Option<Rectangle<f64, Logical>> {
         let area = output_area(&self.output);
         frame.overlaps(area).then(|| {
             let scale = self.frame.size.w / f64::from(area.size.w.max(1));

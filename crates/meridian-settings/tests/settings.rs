@@ -1433,6 +1433,27 @@ mod window_rules {
     }
 
     #[test]
+    fn a_rule_hides_an_app_from_screen_captures() {
+        // With the whole dialog shown, in a window taller still.
+        const HIDDEN: (i32, i32) = (658, 1015);
+        const SAVE_TALL: (i32, i32) = (671, 156);
+        let settings = Settings::start(Session::builder().size(1600, 1200).setting(
+            "org/meridian/behaviour",
+            "window-rules",
+            "[{'app-id': <'org.example.Chat'>, 'workspace': <uint32 2>}]",
+        ));
+        settings.open(Page::WindowRules);
+        let settings = settings.tall(1200);
+        settings.click_to_open(FIRST_RULE.0, FIRST_RULE.1);
+        settings.click(HIDDEN.0, HIDDEN.1);
+        settings.click(SAVE_TALL.0, SAVE_TALL.1);
+        wait_rules(&settings, "the rule hiding the app", |rules| {
+            rules.contains("'workspace': <uint32 2>")
+                && rules.contains("'hidden-from-captures': <true>")
+        });
+    }
+
+    #[test]
     fn removing_a_rule() {
         let settings = with_a_rule();
         settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);

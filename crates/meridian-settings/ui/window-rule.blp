@@ -179,6 +179,15 @@ Adw.Dialog dialog {
           };
         }
       }
+
+      Adw.PreferencesGroup {
+        title: "Privacy";
+
+        Adw.SwitchRow hidden_from_captures {
+          title: "Hidden From Screen Captures";
+          subtitle: "Black in screenshots, recordings and screen sharing";
+        }
+      }
     };
   };
 }

@@ -8,7 +8,7 @@ use smithay::{
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
-        wayland_server::protocol::wl_surface::WlSurface,
+        wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
     wayland::{
@@ -95,9 +95,13 @@ impl State {
             state.remove_window(surface);
         });
         let workspace = self.current_workspace();
-        self.shell
-            .windows
-            .push(Window::new(id, toplevel, workspace));
+        let prompt = toplevel
+            .wl_surface()
+            .client()
+            .is_some_and(|client| self.is_prompt(&client));
+        let mut window = Window::new(id, toplevel, workspace);
+        window.prompt = prompt;
+        self.shell.windows.push(window);
     }
 
     fn play_closing(&mut self, id: WindowId) {
@@ -123,6 +127,7 @@ impl State {
             .skip(1)
             .find(|window| window.drawn())
             .map(|window| window.id);
+        let kept_out = self.shell.kept_out().contains(&id);
         let Some(snapshot) = self.backend.gpu_mut().snapshot(&mut self.shell, id) else {
             return;
         };
@@ -132,6 +137,7 @@ impl State {
                 snapshot,
                 motion: rate.map_or(motion, |rate| motion.carrying(rate, now)),
                 under,
+                kept_out,
             });
         }
     }

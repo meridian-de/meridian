@@ -69,6 +69,7 @@ impl Snapshot {
             },
             now: Instant::now(),
             elements: Vec::new(),
+            blackout: None,
         };
         painter.window(window, pose, f32::from(u8::from(blocked)));
         let elements = painter.elements;
@@ -287,6 +288,7 @@ where
         },
         now: Instant::now(),
         elements: Vec::new(),
+        blackout: None,
     };
     painter.window(window, pose, f32::from(u8::from(blocked)));
     let elements = painter.elements;
@@ -342,6 +344,7 @@ where
         },
         now: Instant::now(),
         elements: Vec::new(),
+        blackout: None,
     };
     for (window, blocked) in shell.windows.iter_mut().zip(blocked).rev() {
         if shell.workspaces.holds(window, workspace)

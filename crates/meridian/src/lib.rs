@@ -2,6 +2,7 @@
 
 mod animation;
 mod backend;
+mod blackout;
 mod buffers;
 mod capture;
 mod color;

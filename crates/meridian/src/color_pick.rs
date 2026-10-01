@@ -85,6 +85,7 @@ impl State {
             &output,
             Capture {
                 cursor: false,
+                as_shown: true,
                 into: CaptureInto::Memory {
                     region: Rectangle::new(pixel, (1, 1).into()),
                     done,

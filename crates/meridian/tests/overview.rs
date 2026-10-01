@@ -5,7 +5,7 @@ use meridian::{
     control::{
         KeyAction, Place, PointerAction, Request, Response, SearchSignal, Switch, WindowInfo,
     },
-    settings::{Animations, KeyRepeat, WorkspaceCount},
+    settings::{Animations, KeyRepeat, WindowRule, WorkspaceCount},
 };
 
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -14,6 +14,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 
 use support::{
     BTN_LEFT, Decorations, Heard, Session, Solid, close_to, handoff,
+    screencopy::screencopy,
     solid::{Layered, Running},
     wait_until,
 };
@@ -587,6 +588,36 @@ fn a_workspace_with_a_window_wanting_attention_is_marked_in_the_strip() {
         overview.session.screenshot().pixel(x, y),
         [0x35, 0x84, 0xE4]
     ));
+}
+
+#[test]
+fn a_window_kept_out_of_captures_is_black_in_its_workspace_s_picture_in_them() {
+    let overview = Overview::start(false);
+    overview.session.change_settings(|desktop| {
+        desktop.window_rules = vec![WindowRule {
+            app_id: "red".to_owned(),
+            hidden_from_captures: true,
+            ..WindowRule::default()
+        }];
+    });
+    let red = overview.window("red").id;
+    overview.session.move_window(red, 100, 120);
+    overview.session.focus(red);
+    overview.session.settle();
+    let red = overview.session.window(red);
+    overview.open();
+    let (x, y) = in_strip(0, red.center());
+    wait_until(
+        || close_to(overview.session.screenshot().pixel(x, y), rgb(WINDOWS[0].1)),
+        "red in the first workspace's picture",
+    );
+    let output = overview.session.outputs()[0].name.clone();
+    let copied = screencopy(overview.session.connect(), &output, None, false).expect("a copy");
+    assert!(
+        close_to(copied.pixel(x, y), [0, 0, 0]),
+        "{:?}",
+        copied.pixel(x, y)
+    );
 }
 
 #[test]

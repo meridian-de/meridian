@@ -191,6 +191,7 @@ impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
             &output,
             Capture {
                 cursor: self.cursor,
+                as_shown: false,
                 into: CaptureInto::Memory {
                     region: self.region,
                     done,

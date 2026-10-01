@@ -123,14 +123,20 @@ impl State {
         });
         self.dock.boxes = boxes;
 
+        // The dock draws what it is given, and is captured as it shows:
+        // windows kept out of captures it is given no pictures of, live or
+        // not.
+        let kept_out = self.shell.kept_out();
         let mut icons = std::mem::take(&mut self.dock.icons);
         icons.retain_mut(|window_icon| {
             let Some(window) = self.shell.window(window_icon.window) else {
                 return false;
             };
             let icon = icon_of(window);
-            let preview = (window.minimized && window.minimizations != window_icon.previewed)
-                .then(|| (window.minimizations, window.preview.clone()));
+            let preview = (window.minimized
+                && window.minimizations != window_icon.previewed
+                && !kept_out.contains(&window.id))
+            .then(|| (window.minimizations, window.preview.clone()));
             let attention = window.attention;
             if window_icon.told.as_ref() != Some(&icon) {
                 self.tell_icon(&window_icon.resource, &icon);

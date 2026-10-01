@@ -78,6 +78,8 @@ pub struct Window {
     /// Asked to be raised without input from the user, which marks it
     /// until it has the focus.
     pub attention: bool,
+    /// One of Meridian's password prompts, black in every capture.
+    pub prompt: bool,
     /// How much of what is behind shows through, from a window rule.
     pub opacity: f32,
     /// A browser's video, kept in a corner.
@@ -148,6 +150,10 @@ pub struct ElementIds {
     pub titlebar: Id,
     /// The icons of the close, maximize and minimize buttons.
     pub buttons: [Id; 3],
+    /// What a capture shows in its place, and of its picture in the
+    /// overview's strip or the switcher, when it is kept out of captures.
+    pub blackout: Id,
+    pub blackout_picture: Id,
 }
 
 impl Default for ElementIds {
@@ -157,6 +163,8 @@ impl Default for ElementIds {
             dim: Id::new(),
             titlebar: Id::new(),
             buttons: std::array::from_fn(|_| Id::new()),
+            blackout: Id::new(),
+            blackout_picture: Id::new(),
         }
     }
 }
@@ -174,6 +182,7 @@ impl Window {
             above: false,
             sticky: false,
             attention: false,
+            prompt: false,
             opacity: 1.0,
             picture_in_picture: false,
             activated: false,

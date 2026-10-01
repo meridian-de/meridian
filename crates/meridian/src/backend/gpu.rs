@@ -64,6 +64,9 @@ pub struct Gpu {
 pub struct Capture {
     /// Whether the cursor is drawn into it.
     pub cursor: bool,
+    /// Read back for Meridian's own use, as the display shows it, with
+    /// nothing black that captures for clients show black.
+    pub as_shown: bool,
     pub into: CaptureInto,
 }
 
@@ -490,8 +493,27 @@ impl Gpu {
         cursor: bool,
         panes: &mut Panes,
     ) -> Vec<OutputElement> {
-        let (mut elements, wallpaper) =
-            render::output_elements(&mut self.renderer, &self.assets, output, shell, now, cursor);
+        self.elements_of(output, shell, now, cursor, None, panes)
+    }
+
+    fn elements_of(
+        &mut self,
+        output: &Output,
+        shell: &mut Shell,
+        now: Instant,
+        cursor: bool,
+        blackout: Option<&[WindowId]>,
+        panes: &mut Panes,
+    ) -> Vec<OutputElement> {
+        let (mut elements, wallpaper) = render::output_elements(
+            &mut self.renderer,
+            &self.assets,
+            output,
+            shell,
+            now,
+            cursor,
+            blackout,
+        );
         let drawn_panels = glass::panels(shell, output);
         let pictured: Vec<Pictured<'_>> = shell
             .leaving
@@ -595,9 +617,20 @@ impl Gpu {
             return;
         }
         let clear: Color32F = shell.desktop.look.wallpaper.primary.into();
+        let kept_out = shell.blacks_out(output).then(|| shell.kept_out());
         let mut bare = None;
+        // With the cursor and without; frosted afresh, so that no glass
+        // shows a window blurred that the capture shows black.
+        let mut blacked: [Option<Vec<OutputElement>>; 2] = [None, None];
         for capture in captures.drain(..) {
-            let shown = if capture.cursor || !cursor_shown {
+            let shown = if let Some(kept_out) = kept_out.as_ref().filter(|_| !capture.as_shown) {
+                blacked[usize::from(capture.cursor)]
+                    .get_or_insert_with(|| {
+                        let panes = &mut Panes::default();
+                        self.elements_of(output, shell, now, capture.cursor, Some(kept_out), panes)
+                    })
+                    .as_slice()
+            } else if capture.cursor || !cursor_shown {
                 elements
             } else {
                 bare.get_or_insert_with(|| self.output_elements(output, shell, now, false, panes))

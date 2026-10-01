@@ -356,6 +356,7 @@ impl State {
                     &output,
                     Capture {
                         cursor,
+                        as_shown: false,
                         into: CaptureInto::Buffer(BufferCopy { buffer, seen, done }),
                     },
                 );
@@ -383,9 +384,15 @@ impl State {
                 }
                 shown.commits.store(window.commits, Ordering::Relaxed);
                 let seen = shown.seen(geometry);
+                // Kept out of captures, it comes black.
+                let kept_out = self.shell.kept_out().contains(&id);
                 let gpu = self.backend.gpu_mut();
-                let elements = gpu.window_elements(window);
-                match gpu.copy(&buffer, &seen, &elements, Color32F::TRANSPARENT) {
+                let (elements, clear) = if kept_out {
+                    (Vec::new(), Color32F::BLACK)
+                } else {
+                    (gpu.window_elements(window), Color32F::TRANSPARENT)
+                };
+                match gpu.copy(&buffer, &seen, &elements, clear) {
                     Ok(Some(drawn)) => {
                         deliver(frame, &drawn, geometry, since, &self.loop_handle);
                         None

@@ -15,7 +15,10 @@ use smithay::{
         get_popup_toplevel_coords, layer_map_for_output, utils::bbox_from_surface_tree,
     },
     output::Output,
-    reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+    reexports::wayland_server::{
+        Resource,
+        protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+    },
     utils::{Logical, Point, Rectangle},
     wayland::{
         compositor::with_states,
@@ -32,6 +35,7 @@ use tracing::warn;
 
 use crate::{
     animation::{Kind, Pose},
+    blackout::Prompt,
     glass::glass_of,
     render::SurfaceHit,
     shell::output_area,
@@ -197,9 +201,16 @@ impl WlrLayerShellHandler for State {
             surface.send_close();
             return;
         };
+        let prompt = surface
+            .wl_surface()
+            .client()
+            .is_some_and(|client| self.is_prompt(&client));
         let layer = LayerSurface::new(surface, namespace);
         if chosen.is_none() {
             layer.user_data().insert_if_missing(|| OnPrimary);
+        }
+        if prompt {
+            layer.user_data().insert_if_missing(|| Prompt);
         }
         if let Err(error) = layer_map_for_output(&output).map_layer(&layer) {
             warn!("layer surface {} not placed: {error}", layer.namespace());

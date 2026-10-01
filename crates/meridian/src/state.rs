@@ -333,6 +333,8 @@ pub struct Closing {
     /// The window it stays under; on top of all when none, or once that
     /// one is gone too.
     pub under: Option<WindowId>,
+    /// Of a window kept out of captures, which leave it out.
+    pub kept_out: bool,
 }
 
 impl Shell {

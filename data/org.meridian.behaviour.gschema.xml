@@ -81,7 +81,7 @@
     <key name="window-rules" type="aa{sv}">
       <default>[]</default>
       <summary>Rules for windows as they open</summary>
-      <description>Each rule matches windows by app-id (s, whole, any case) and title (s, anywhere in it), empty for any, and sets what it has of: workspace (u, from one), width and height (i, both), x and y (i, both, from the top left of the display's free area), maximized, above and sticky (b), and opacity (d, below one). Later rules win over earlier ones.</description>
+      <description>Each rule matches windows by app-id (s, whole, any case) and title (s, anywhere in it), empty for any, and sets what it has of: workspace (u, from one), width and height (i, both), x and y (i, both, from the top left of the display's free area), maximized, above and sticky (b), hidden-from-captures (b, black in screenshots, recordings and screen sharing), and opacity (d, below one). Later rules win over earlier ones.</description>
     </key>
     <key name="screenshot-folder" type="s">
       <default>''</default>
