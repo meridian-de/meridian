@@ -11,6 +11,7 @@
 //! queue, which wakes the main loop to dispatch them.
 
 mod clipboard;
+mod typing;
 
 use gtk::gdk;
 use std::{
@@ -54,6 +55,10 @@ use wayland_protocols::{
         zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
         zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
     },
+};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
+    zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
 };
 use wayland_protocols_wlr::{
     foreign_toplevel::v1::client::{
@@ -228,6 +233,7 @@ pub struct Wayland {
     screencopy: Option<ZwlrScreencopyManagerV1>,
     shm: Option<WlShm>,
     clipboard: Option<Clipboard>,
+    keyboard: Option<ZwpVirtualKeyboardV1>,
     listeners: RefCell<Vec<(ListenerId, Listener)>>,
     next_listener: std::cell::Cell<u64>,
 }
@@ -272,6 +278,11 @@ impl Wayland {
                 .ok()
                 .zip(seat.as_ref())
                 .map(|(manager, seat)| Clipboard::new(manager, seat, &handle)),
+            keyboard: globals
+                .bind::<ZwpVirtualKeyboardManagerV1, _, _>(&handle, 1..=1, ())
+                .ok()
+                .zip(seat.as_ref())
+                .map(|(manager, seat)| manager.create_virtual_keyboard(seat, &handle, ())),
             connection,
             queue: RefCell::new(queue),
             state: RefCell::new(state),

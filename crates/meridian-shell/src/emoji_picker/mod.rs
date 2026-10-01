@@ -1,9 +1,10 @@
 //! The emoji picker: a card at the pointer with a field to find emoji by
 //! name, the emoji picked last and all the others in the groups of the
 //! Unicode emoji list, and a row of the groups to go to. Enter or
-//! a click picks one, the arrows move among them; the emoji picked goes on
-//! the clipboard, to paste where it is wanted. The list is read once, while
-//! nothing else is going on, and only the lines in sight have widgets.
+//! a click picks one, the arrows move among them; the emoji picked is typed
+//! into the window in use once the card is gone. The list is read once,
+//! while nothing else is going on, and only the lines in sight have
+//! widgets.
 
 mod emoji;
 
@@ -518,7 +519,6 @@ impl EmojiPicker {
         if text.is_empty() {
             return;
         }
-        self.shell.wayland.copy(text);
         if let Some(settings) = self
             .settings
             .as_ref()
@@ -533,7 +533,10 @@ impl EmojiPicker {
                 glib::g_warning!(crate::LOG_DOMAIN, "cannot keep {text} as picked: {error}");
             }
         }
-        self.close();
+        let (wayland, text) = (Rc::clone(&self.shell.wayland), text.to_owned());
+        self.close_and(move || {
+            wayland.type_text(&text);
+        });
     }
 
     fn shown(&self) -> bool {
@@ -580,6 +583,10 @@ impl EmojiPicker {
     }
 
     fn close(&self) {
+        self.close_and(|| {});
+    }
+
+    fn close_and(&self, then: impl FnOnce() + 'static) {
         if !self.shown() {
             return;
         }
@@ -590,6 +597,7 @@ impl EmojiPicker {
         self.unfold.to(false, move || {
             closing.set(false);
             window.set_visible(false);
+            then();
         });
     }
 }

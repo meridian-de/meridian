@@ -1,6 +1,9 @@
-//! The emoji picker, shown on Super+period, and the emoji picked put on the
-//! clipboard. The emoji are the toolkit's list, nine to a line: the faces
-//! first, a globe the first of the places, and the snowflake among them.
+//! The emoji picker, shown on Super+period, and the emoji picked typed into
+//! the window in use. The emoji are the toolkit's list, nine to a line: the
+//! faces first, a globe the first of the places, and the snowflake among
+//! them.
+
+use std::{fs, path::PathBuf, process::Command};
 
 use meridian_testing::{Client, KeyAction, Session, wait_until};
 
@@ -26,6 +29,8 @@ fn yellow([red, green, blue]: [u8; 3]) -> bool {
 struct Picker {
     session: Session,
     _shell: Client,
+    typed: PathBuf,
+    _terminal: Client,
 }
 
 impl Picker {
@@ -36,15 +41,35 @@ impl Picker {
     }
 
     fn on_bus(session: Session, shell: Client) -> Self {
+        Self::with_terminal(session, shell, |session, reading| {
+            let mut terminal = session.command("foot");
+            terminal.args(["--app-id", "terminal", "sh", "-c", reading]);
+            terminal
+        })
+    }
+
+    fn with_terminal(
+        session: Session,
+        shell: Client,
+        terminal: impl FnOnce(&Session, &str) -> Command,
+    ) -> Self {
         let bus = session.session_bus();
         let connection = bus.connect();
         wait_until("the shell on the bus", || {
             bus.has_owner(&connection, "org.meridian.Shell")
         });
-        session.compositor().settle();
+        let typed = session.directory().join("typed");
+        let reading = format!("stty raw -echo; exec cat > {}", typed.display());
+        let terminal = session.client(terminal(&session, &reading));
+        let compositor = session.compositor();
+        compositor.wait_window("terminal");
+        wait_until("the terminal reading", || typed.exists());
+        compositor.settle();
         Self {
             session,
             _shell: shell,
+            typed,
+            _terminal: terminal,
         }
     }
 
@@ -76,29 +101,20 @@ impl Picker {
         compositor.settle();
     }
 
-    fn pasted(&self) -> Vec<u8> {
-        let mut paste = self.session.command("wl-paste");
-        paste.arg("--no-newline");
-        paste
-            .output()
-            .map(|pasted| pasted.stdout)
-            .unwrap_or_default()
-    }
-
     #[track_caller]
-    fn wait_pasted(&self, emoji: &str) {
-        wait_until(&format!("{emoji} on the clipboard"), || {
-            self.pasted() == emoji.as_bytes()
+    fn wait_typed(&self, emoji: &str) {
+        wait_until(&format!("{emoji} typed"), || {
+            fs::read(&self.typed).is_ok_and(|typed| typed == emoji.as_bytes())
         });
     }
 }
 
 #[test]
-fn an_emoji_found_is_copied_with_enter() {
+fn an_emoji_found_is_typed_with_enter() {
     let picker = Picker::open();
     picker.session.compositor().type_text("snowflake");
     picker.keys(&["Return"]);
-    picker.wait_pasted("\u{2744}\u{fe0f}");
+    picker.wait_typed("\u{2744}\u{fe0f}");
     wait_until("the picker closed", || !picker.shown());
 }
 
@@ -107,18 +123,39 @@ fn the_arrows_choose_what_enter_picks() {
     let picker = Picker::open();
     // The second face, the eleventh under it, and the tenth before that.
     picker.keys(&["Right", "Down", "Left", "Return"]);
-    picker.wait_pasted("\u{1F643}");
+    picker.wait_typed("\u{1F643}");
 }
 
 #[test]
-fn an_emoji_clicked_is_copied() {
+fn an_emoji_clicked_is_typed_into_the_window_in_use() {
     let picker = Picker::open();
     picker
         .session
         .compositor()
         .click(FIRST.0 + 2 * LINE, FIRST.1 + LINE);
-    picker.wait_pasted("\u{1F609}");
+    picker.wait_typed("\u{1F609}");
     wait_until("the picker closed", || !picker.shown());
+    // The keyboard types its own keys again after.
+    picker.session.compositor().type_text("a");
+    picker.wait_typed("\u{1F609}a");
+}
+
+#[test]
+fn an_emoji_is_typed_into_an_x11_window_too() {
+    let session = Session::builder().x11().start();
+    let shell = session.client(session.command(SHELL));
+    let picker = Picker::with_terminal(session, shell, |session, reading| {
+        let mut terminal = session.command("xterm");
+        terminal.args(["-class", "terminal", "-e", "sh", "-c", reading]);
+        terminal
+    });
+    picker.open_again();
+    picker.session.compositor().type_text("snowflake");
+    picker.keys(&["Return"]);
+    picker.wait_typed("\u{2744}\u{fe0f}");
+    // Its own keys type as before.
+    picker.session.compositor().type_text("a");
+    picker.wait_typed("\u{2744}\u{fe0f}a");
 }
 
 #[test]
@@ -131,7 +168,7 @@ fn a_group_s_button_goes_to_its_group_from_a_search_too() {
     compositor.click(BAR.0 + BAR_WIDTH / 2, BAR.1);
     compositor.settle();
     compositor.click(FIRST.0, FIRST.1);
-    picker.wait_pasted("\u{1F30D}");
+    picker.wait_typed("\u{1F30D}");
 }
 
 #[test]
