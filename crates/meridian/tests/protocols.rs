@@ -19,7 +19,9 @@ use support::{
     heard::Shell,
     sandbox::{APP_ID, ENGINE, INSTANCE_ID, Sandbox, globals},
     solid::{Layered, Running},
+    toplevels::{Dock, Told},
     wait_until,
+    workspaces::Pager,
 };
 
 /// What a sandboxed client must not get: everything that reaches past its
@@ -123,7 +125,7 @@ fn an_activation_token_moves_focus() {
     assert!(session.window(beta_id).focused);
 
     let serial = click(&session, &beta, beta_id);
-    let token = handoff::token(&surface(&beta), serial);
+    let token = handoff::token(&surface(&beta), Some(serial));
     handoff::activate(&surface(&alpha), &token);
     wait_until(
         || session.window(alpha_id).focused,
@@ -148,10 +150,46 @@ fn a_window_cannot_take_the_focus_back_by_itself() {
     let serial = click(&session, &alpha, alpha_id);
     session.focus(beta_id);
     session.settle();
-    let token = handoff::token(&surface(&alpha), serial);
+    let token = handoff::token(&surface(&alpha), Some(serial));
     handoff::activate(&surface(&alpha), &token);
     session.settle();
     assert!(session.window(beta_id).focused);
+}
+
+#[test]
+fn a_window_asking_for_the_focus_by_itself_wants_attention_until_it_has_it() {
+    let session = Session::start();
+    let mut pager = Pager::new(session.connect());
+    let dock = Dock::new(session.connect());
+    let [(alpha, alpha_id), (_beta, beta_id)] = side_by_side(&session);
+    let wanting = |wanted: bool| {
+        move |told: &Told| {
+            matches!(told, Told::Attention { app_id, wanted: told }
+                if app_id == "alpha" && *told == wanted)
+        }
+    };
+    dock.heard()
+        .wait_for("alpha told it is not waiting", wanting(false));
+    let serial = click(&session, &alpha, alpha_id);
+    session.focus(beta_id);
+    session.settle();
+
+    let token = handoff::token(&surface(&alpha), Some(serial));
+    let mark = dock.heard().mark();
+    handoff::activate(&surface(&alpha), &token);
+    session.settle();
+    assert!(session.window(beta_id).focused);
+    assert!(session.window(alpha_id).attention);
+    assert!(pager.workspaces().iter().any(|workspace| workspace.urgent));
+    dock.heard().wait_since(mark, "alpha marked", wanting(true));
+
+    let mark = dock.heard().mark();
+    session.focus(alpha_id);
+    session.settle();
+    assert!(!session.window(alpha_id).attention);
+    assert!(pager.workspaces().iter().all(|workspace| !workspace.urgent));
+    dock.heard()
+        .wait_since(mark, "alpha unmarked", wanting(false));
 }
 
 #[test]

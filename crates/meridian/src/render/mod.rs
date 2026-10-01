@@ -928,7 +928,19 @@ impl Painter<'_> {
         ringed: &[Option<WorkspaceId>],
     ) {
         let shown = overview.progress(self.now) as f32;
-        self.overview_strip(output, overview, ringed, overview.content(self.now) as f32);
+        let wanting: Vec<WorkspaceId> = shell
+            .windows
+            .iter()
+            .filter(|window| window.attention)
+            .map(|window| window.workspace)
+            .collect();
+        self.overview_strip(
+            output,
+            overview,
+            ringed,
+            &wanting,
+            overview.content(self.now) as f32,
+        );
         let look = &shell.desktop.look;
         let picture =
             (shell.picture.as_ref()).filter(|_| look.wallpaper.picture_uri(look.dark).is_some());
@@ -1012,6 +1024,7 @@ impl Painter<'_> {
         output: &Output,
         overview: &Overview,
         ringed: &[Option<WorkspaceId>],
+        wanting: &[WorkspaceId],
         shown: f32,
     ) {
         let origin = self.place.origin.to_f64();
@@ -1022,6 +1035,22 @@ impl Painter<'_> {
             .filter(|thumbnail| &thumbnail.output == output && thumbnail.texture.is_some())
         {
             let radius = overview.picture_radius(thumbnail);
+            if wanting.contains(&thumbnail.workspace) {
+                let (across, inset) = (overview::ATTENTION_MARK, overview::ATTENTION_INSET);
+                let frame = thumbnail.frame;
+                let corner = Point::from((
+                    frame.loc.x + frame.size.w - inset - across,
+                    frame.loc.y + inset,
+                ));
+                self.elements.push(OutputElement::Shape(RoundedRect::new(
+                    thumbnail.mark.clone(),
+                    &self.assets.shaders,
+                    Rectangle::new(corner - origin, (across, across).into()),
+                    [r, g, b, 1.0],
+                    Radii::all(across / 2.0),
+                    shown,
+                )));
+            }
             if let Some(texture) = &thumbnail.texture {
                 let inner = TextureRenderElement::from_static_texture(
                     thumbnail.element.clone(),

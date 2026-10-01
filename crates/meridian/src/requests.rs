@@ -285,6 +285,7 @@ impl State {
             content: content_type::name(content_of(window.wl_surface())).to_owned(),
             above: window.above,
             sticky: window.sticky,
+            attention: window.attention,
             modal: window.modal(),
             parent,
             workspace: u32::try_from(self.workspace_number(window)).unwrap_or(0),

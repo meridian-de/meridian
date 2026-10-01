@@ -300,6 +300,7 @@ fn listed(name: &str, active: bool) -> Workspace {
         name: name.to_owned(),
         coordinates: vec![index - 1],
         active,
+        urgent: false,
     }
 }
 

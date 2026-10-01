@@ -1,4 +1,5 @@
-//! A dot for each workspace of the panel's display, the shown one's long.
+//! A dot for each workspace of the panel's display, the shown one's long,
+//! and those with a window wanting attention in the accent color.
 //! Dots grow in and shrink away as workspaces come and go, and the long one
 //! passes from dot to dot, on springs; a scroll over them goes through the
 //! workspaces, and a click opens the overview.
@@ -107,8 +108,15 @@ mod imp {
             let sizes = self.sizes();
             let all: f64 = sizes.iter().map(|(room, ..)| room).sum();
             let (color, middle) = (row.color(), f64::from(row.height()) / 2.0);
+            let accent = adw::StyleManager::default().accent_color_rgba();
+            let urgent: Vec<bool> = self
+                .dots
+                .borrow()
+                .iter()
+                .map(|dot| dot.workspace.urgent)
+                .collect();
             let mut x = (f64::from(row.width()) - all) / 2.0;
-            for (room, width, height, long) in sizes {
+            for ((room, width, height, long), urgent) in sizes.into_iter().zip(urgent) {
                 if width > 0.0 {
                     let bounds = graphene::Rect::new(
                         (x + (room - width) / 2.0) as f32,
@@ -121,7 +129,12 @@ mod imp {
                         bounds,
                         height as f32 / 2.0,
                     ));
-                    snapshot.append_color(&color.with_alpha(color.alpha() * shade as f32), &bounds);
+                    let color = if urgent {
+                        accent
+                    } else {
+                        color.with_alpha(color.alpha() * shade as f32)
+                    };
+                    snapshot.append_color(&color, &bounds);
                     snapshot.pop();
                 }
                 x += room;

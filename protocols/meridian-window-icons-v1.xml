@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_window_icons_v1" version="3">
+  <interface name="meridian_window_icons_v1" version="4">
     <description summary="the icons windows set for themselves">
       For a dock: the icon each window listed by wlr-foreign-toplevel-management
       set with xdg-toplevel-icon, which that protocol has no word for.
@@ -40,7 +40,7 @@
     </request>
   </interface>
 
-  <interface name="meridian_window_icon_v1" version="3">
+  <interface name="meridian_window_icon_v1" version="4">
     <description summary="the icon of one window">
       Describes the window's icon at once and whenever it changes: name and
       image for as much of it as there is, then done. A done alone means the
@@ -122,5 +122,14 @@
       </description>
       <arg name="index" type="uint"/>
     </request>
+
+    <event name="attention" since="4">
+      <description summary="whether the window wants attention">
+        Sent at once and whenever it changes: 1 while the window, having
+        asked to be raised without input from the user, waits to be
+        focused, 0 otherwise.
+      </description>
+      <arg name="wanted" type="uint"/>
+    </event>
   </interface>
 </protocol>

@@ -75,6 +75,9 @@ pub struct Window {
     pub above: bool,
     /// Shown on every workspace.
     pub sticky: bool,
+    /// Asked to be raised without input from the user, which marks it
+    /// until it has the focus.
+    pub attention: bool,
     /// How much of what is behind shows through, from a window rule.
     pub opacity: f32,
     /// A browser's video, kept in a corner.
@@ -170,6 +173,7 @@ impl Window {
             workspace,
             above: false,
             sticky: false,
+            attention: false,
             opacity: 1.0,
             picture_in_picture: false,
             activated: false,

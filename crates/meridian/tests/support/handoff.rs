@@ -33,15 +33,17 @@ pub fn beside<D: Dispatch<wl_registry::WlRegistry, GlobalListContents> + 'static
     registry_queue_init::<D>(&Connection::from_backend(backend)).expect("the globals")
 }
 
-/// A token for the input a window got with this serial.
-pub fn token(surface: &WlSurface, serial: u32) -> String {
+/// A token for the input a window got with this serial, or for none.
+pub fn token(surface: &WlSurface, serial: Option<u32>) -> String {
     let _turn = Turns::of(surface).hold();
     let (globals, mut queue) = beside::<Asking>(surface);
     let handle = queue.handle();
     let activation: XdgActivationV1 = globals.bind(&handle, 1..=1, ()).expect("xdg_activation_v1");
     let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
     let token = activation.get_activation_token(&handle, ());
-    token.set_serial(serial, &seat);
+    if let Some(serial) = serial {
+        token.set_serial(serial, &seat);
+    }
     token.set_surface(surface);
     token.commit();
     let mut asking = Asking::default();

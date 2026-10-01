@@ -487,6 +487,7 @@ impl State {
             return;
         };
         self.show_workspace_of(id);
+        self.heed(id);
         // Bounded, should parents ever be set in a loop.
         for _ in 0..self.shell.windows.len() {
             let Some(dialog) = self.shell.modal_child(id) else {
@@ -494,6 +495,7 @@ impl State {
             };
             self.unminimize(id);
             id = dialog;
+            self.heed(id);
         }
         if previous != Some(id)
             && let Some(previous) = previous
@@ -511,6 +513,23 @@ impl State {
         self.prioritize(Some(id));
         if previous != Some(id) {
             self.notify(WindowChange::Focus, id);
+        }
+    }
+
+    pub(crate) fn want_attention(&mut self, id: WindowId) {
+        if self.focused() == Some(id) {
+            return;
+        }
+        if let Some(window) = self.shell.window_mut(id).filter(|window| !window.attention) {
+            window.attention = true;
+            self.queue_frame();
+        }
+    }
+
+    fn heed(&mut self, id: WindowId) {
+        if let Some(window) = self.shell.window_mut(id).filter(|window| window.attention) {
+            window.attention = false;
+            self.queue_frame();
         }
     }
 

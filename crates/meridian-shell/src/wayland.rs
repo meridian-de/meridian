@@ -128,6 +128,9 @@ pub struct Window {
     /// How it looked when it was last minimized, or how it looks now when
     /// the compositor keeps minimized windows drawing.
     pub preview: Option<gdk::Texture>,
+    /// Asked to be raised without input from the user, and waits to be
+    /// focused.
+    pub attention: bool,
 }
 
 struct Toplevel {
@@ -157,6 +160,8 @@ pub struct Workspace {
     /// Where it is in the row, which they are shown in the order of.
     pub position: u32,
     pub active: bool,
+    /// A window on it wants attention.
+    pub urgent: bool,
     handle: ExtWorkspaceHandleV1,
     group: Option<ExtWorkspaceGroupHandleV1>,
 }
@@ -241,7 +246,7 @@ impl Wayland {
         let state = State {
             handle: handle.clone(),
             boxes: globals.bind(&handle, 1..=3, ()).ok(),
-            icons: globals.bind(&handle, 1..=3, ()).ok(),
+            icons: globals.bind(&handle, 1..=4, ()).ok(),
             toplevels: Vec::new(),
             workspaces: Vec::new(),
             groups: Vec::new(),
@@ -586,6 +591,7 @@ impl State {
                 icon_name: None,
                 icon_image: None,
                 preview: None,
+                attention: false,
             },
             handle,
             frame_watch,
@@ -835,6 +841,10 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
                 }
                 false
             }
+            meridian_window_icon_v1::Event::Attention { wanted } => {
+                toplevel.window.attention = wanted != 0;
+                complete
+            }
             meridian_window_icon_v1::Event::Done => {
                 toplevel.window.icon_name = toplevel.pending_icon_name.take();
                 toplevel.window.icon_image = toplevel.pending_icon_image.take();
@@ -863,6 +873,7 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for State {
                     name: String::new(),
                     position: 0,
                     active: false,
+                    urgent: false,
                     handle: workspace,
                     group: None,
                 });
@@ -954,10 +965,12 @@ impl Dispatch<ExtWorkspaceHandleV1, ()> for State {
                 }
             }
             ext_workspace_handle_v1::Event::State { state: flags } => {
-                workspace.active = matches!(
-                    flags,
-                    WEnum::Value(flags) if flags.contains(ext_workspace_handle_v1::State::Active)
-                );
+                let flags = match flags {
+                    WEnum::Value(flags) => flags,
+                    WEnum::Unknown(_) => ext_workspace_handle_v1::State::empty(),
+                };
+                workspace.active = flags.contains(ext_workspace_handle_v1::State::Active);
+                workspace.urgent = flags.contains(ext_workspace_handle_v1::State::Urgent);
             }
             _ => {}
         }

@@ -1235,6 +1235,8 @@ impl Dock {
         set_class(&item.dot, "running", running);
         let focused = windows.iter().any(|window| window.activated);
         set_class(&item.dot, "focused", focused);
+        let attention = windows.iter().any(|window| window.attention);
+        set_class(&item.dot, "attention", attention);
         item.dot.set_long(running && focused);
     }
 

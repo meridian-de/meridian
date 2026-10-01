@@ -30,6 +30,8 @@ pub struct Listed {
     pub id: WorkspaceId,
     pub index: usize,
     pub active: bool,
+    /// A window on it wants attention.
+    pub urgent: bool,
 }
 
 /// The workspaces of a display, by its name.
@@ -251,11 +253,10 @@ fn send(resource: &ExtWorkspaceHandleV1, listed: Listed) {
     resource.name((listed.index + 1).to_string());
     let coordinate = u32::try_from(listed.index).unwrap_or(u32::MAX);
     resource.coordinates(coordinate.to_ne_bytes().to_vec());
-    resource.state(if listed.active {
-        ext_workspace_handle_v1::State::Active
-    } else {
-        ext_workspace_handle_v1::State::empty()
-    });
+    let mut state = ext_workspace_handle_v1::State::empty();
+    state.set(ext_workspace_handle_v1::State::Active, listed.active);
+    state.set(ext_workspace_handle_v1::State::Urgent, listed.urgent);
+    resource.state(state);
 }
 
 impl State {
@@ -275,6 +276,11 @@ impl State {
                         id,
                         index,
                         active: id == row.active(),
+                        urgent: self
+                            .shell
+                            .windows
+                            .iter()
+                            .any(|window| window.attention && window.workspace == id),
                     })
                     .collect(),
             })

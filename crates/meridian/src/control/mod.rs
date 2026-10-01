@@ -345,6 +345,9 @@ pub struct WindowInfo {
     pub content: String,
     pub above: bool,
     pub sticky: bool,
+    /// Asked to be raised without input from the user.
+    #[serde(default)]
+    pub attention: bool,
     pub modal: bool,
     /// 0 for a window with no parent.
     pub parent: u32,

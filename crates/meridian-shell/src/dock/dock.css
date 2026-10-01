@@ -49,6 +49,12 @@ button.dock-item.drop-target {
 .dock-dot.running.focused {
     opacity: 1;
 }
+/* A window of the app asked to be raised and waits to be focused. */
+.dock-dot.attention,
+window.glass-light .dock-dot.attention {
+    color: var(--accent-color);
+    opacity: 1;
+}
 popover.dock-name > contents {
     padding: 0;
     margin: 8px;

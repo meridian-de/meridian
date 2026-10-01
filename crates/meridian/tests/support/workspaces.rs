@@ -20,6 +20,7 @@ pub struct Workspace {
     pub name: String,
     pub coordinates: Vec<u32>,
     pub active: bool,
+    pub urgent: bool,
 }
 
 pub struct Pager {
@@ -117,6 +118,7 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for Told {
                         name: String::new(),
                         coordinates: Vec::new(),
                         active: false,
+                        urgent: false,
                     },
                 ));
             }
@@ -186,8 +188,12 @@ impl Dispatch<ExtWorkspaceHandleV1, ()> for Told {
                     .collect();
             }
             ext_workspace_handle_v1::Event::State { state } => {
-                workspace.active = matches!(state, WEnum::Value(state)
-                    if state.contains(ext_workspace_handle_v1::State::Active));
+                let state = match state {
+                    WEnum::Value(state) => state,
+                    WEnum::Unknown(_) => ext_workspace_handle_v1::State::empty(),
+                };
+                workspace.active = state.contains(ext_workspace_handle_v1::State::Active);
+                workspace.urgent = state.contains(ext_workspace_handle_v1::State::Urgent);
             }
             _ => {}
         }

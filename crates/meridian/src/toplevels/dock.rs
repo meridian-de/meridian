@@ -44,7 +44,7 @@ use crate::{
 };
 
 const BOXES_VERSION: u32 = 3;
-const ICONS_VERSION: u32 = 3;
+const ICONS_VERSION: u32 = 4;
 const LIVE_BUFFERS: usize = 3;
 
 #[derive(Debug, Default)]
@@ -68,6 +68,7 @@ struct WindowIcon {
     resource: MeridianWindowIconV1,
     window: WindowId,
     told: Option<Icon>,
+    told_attention: Option<bool>,
     previewed: u64,
     live: Vec<LiveBuffer>,
     drawn: u64,
@@ -130,9 +131,15 @@ impl State {
             let icon = icon_of(window);
             let preview = (window.minimized && window.minimizations != window_icon.previewed)
                 .then(|| (window.minimizations, window.preview.clone()));
+            let attention = window.attention;
             if window_icon.told.as_ref() != Some(&icon) {
                 self.tell_icon(&window_icon.resource, &icon);
                 window_icon.told = Some(icon);
+            }
+            if window_icon.resource.version() >= 4 && window_icon.told_attention != Some(attention)
+            {
+                window_icon.told_attention = Some(attention);
+                window_icon.resource.attention(u32::from(attention));
             }
             if let Some((minimizations, preview)) = preview {
                 window_icon.previewed = minimizations;
@@ -442,6 +449,7 @@ impl Dispatch2<MeridianWindowIconsV1, State> for Icons {
                     resource,
                     window,
                     told: None,
+                    told_attention: None,
                     previewed: 0,
                     live: Vec::new(),
                     drawn: 0,

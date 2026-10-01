@@ -119,6 +119,7 @@ fn windows_text(windows: &[WindowInfo]) -> String {
                     (window.fullscreen, "fullscreen"),
                     (window.above, "on top"),
                     (window.sticky, "on every workspace"),
+                    (window.attention, "wants attention"),
                     (window.modal, "modal"),
                     (window.content != "none", window.content.as_str()),
                 ]

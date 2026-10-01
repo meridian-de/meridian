@@ -52,6 +52,10 @@ pub const BACKDROP_COLOR: [f32; 4] = [0.05, 0.05, 0.06, 1.0];
 /// How far the ring reaches out around the workspace shown, and the one a
 /// window would be dropped on.
 pub const WORKSPACE_RING: f64 = 3.0;
+/// Across the dot on a workspace with a window wanting attention, and how
+/// far in from the corner of its picture.
+pub const ATTENTION_MARK: f64 = 10.0;
+pub const ATTENTION_INSET: f64 = 6.0;
 /// The button closing the window the pointer is over, on its top right
 /// corner: how wide, and its color, premultiplied.
 pub const CLOSE_SIZE: f64 = 28.0;
@@ -130,6 +134,8 @@ pub struct WorkspaceThumbnail {
     /// New with each picture, for the output to see it changed.
     pub element: Id,
     pub ring: Id,
+    /// The dot of a workspace with a window wanting attention.
+    pub mark: Id,
     drawn: Option<u64>,
 }
 
@@ -1172,6 +1178,7 @@ impl State {
                         texture: None,
                         element: Id::new(),
                         ring: Id::new(),
+                        mark: Id::new(),
                         drawn: None,
                     },
                 });

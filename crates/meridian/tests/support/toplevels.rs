@@ -244,6 +244,12 @@ pub enum Told {
         name: Option<String>,
         image: Option<Picture>,
     },
+    /// Whether a window waits to be focused, having asked to be raised by
+    /// itself.
+    Attention {
+        app_id: String,
+        wanted: bool,
+    },
     /// A picture of a window as it was minimized.
     Preview {
         app_id: String,
@@ -347,7 +353,7 @@ impl Dock {
                 .expect("zwlr_foreign_toplevel_manager_v1");
             seat = Some(globals.bind(handle, 1..=9, ()).expect("wl_seat"));
             boxes = globals.bind(handle, 1..=3, ()).ok();
-            icons = globals.bind(handle, 1..=3, ()).ok();
+            icons = globals.bind(handle, 1..=4, ()).ok();
             if bar {
                 let compositor: WlCompositor =
                     globals.bind(handle, 4..=6, ()).expect("wl_compositor");
@@ -670,6 +676,13 @@ impl Dispatch<MeridianWindowIconV1, ObjectId> for Docked {
                     app_id,
                     name,
                     image,
+                });
+            }
+            Event::Attention { wanted } => {
+                let app_id = docked.app_id(handle);
+                let _ = docked.heard.send(Told::Attention {
+                    app_id,
+                    wanted: wanted != 0,
                 });
             }
             Event::Preview {

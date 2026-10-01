@@ -540,21 +540,26 @@ impl XdgDialogHandler for State {}
 
 const TOKEN_LIFETIME: Duration = Duration::from_secs(10);
 
+struct ForInput;
+
 impl XdgActivationHandler for State {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.xdg_activation_state
     }
 
     fn token_created(&mut self, _token: XdgActivationToken, data: XdgActivationTokenData) -> bool {
-        let Some((serial, seat)) = data.serial else {
-            return false;
-        };
         let last_enter = self
             .seat
             .get_keyboard()
             .and_then(|keyboard| keyboard.last_enter());
-        Seat::<Self>::from_resource(&seat).as_ref() == Some(&self.seat)
-            && last_enter.is_some_and(|entered| serial.is_no_older_than(&entered))
+        let for_input = data.serial.as_ref().is_some_and(|(serial, seat)| {
+            Seat::<Self>::from_resource(seat).as_ref() == Some(&self.seat)
+                && last_enter.is_some_and(|entered| serial.is_no_older_than(&entered))
+        });
+        if for_input {
+            data.user_data.insert_if_missing(|| ForInput);
+        }
+        true
     }
 
     fn request_activation(
@@ -570,10 +575,15 @@ impl XdgActivationHandler for State {
             .window_by_surface(&surface)
             .filter(|window| window.mapped)
             .map(|window| window.id);
-        if let Some(id) = window
+        let Some(id) = window else {
+            return;
+        };
+        if token_data.user_data.get::<ForInput>().is_some()
             && token_data.timestamp.elapsed() < TOKEN_LIFETIME
         {
             self.focus(Some(id));
+        } else {
+            self.want_attention(id);
         }
     }
 }

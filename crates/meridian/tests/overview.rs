@@ -13,7 +13,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use support::{
-    BTN_LEFT, Decorations, Heard, Session, Solid, close_to,
+    BTN_LEFT, Decorations, Heard, Session, Solid, close_to, handoff,
     solid::{Layered, Running},
     wait_until,
 };
@@ -552,6 +552,41 @@ fn the_workspaces_show_along_the_top() {
     for place in overview.shown(None).places {
         assert!(place.y >= 128, "{place:?} under the strip");
     }
+}
+
+#[test]
+fn a_workspace_with_a_window_wanting_attention_is_marked_in_the_strip() {
+    let overview = Overview::start(false);
+    let asking = overview
+        .session
+        .open(Solid::new("asking", 0xE0_A020).with_input());
+    let Heard::Opened { surface, .. } = asking
+        .heard()
+        .wait_for("a window", |heard| matches!(heard, Heard::Opened { .. }))
+    else {
+        unreachable!()
+    };
+    let asking_id = overview.session.wait_window("asking").id;
+    overview.session.focus(overview.window("blue").id);
+    overview.session.settle();
+    handoff::activate(&surface, &handoff::token(&surface, None));
+    wait_until(
+        || overview.session.window(asking_id).attention,
+        "the window wanting attention",
+    );
+    overview.open();
+    // In the top right corner of the first workspace's picture, in the
+    // accent color.
+    let (x, y) = (461, 35);
+    assert!(close_to(
+        overview.session.screenshot().pixel(x, y),
+        [0x35, 0x84, 0xE4]
+    ));
+    let (x, y) = in_strip(1, (900, 60));
+    assert!(!close_to(
+        overview.session.screenshot().pixel(x, y),
+        [0x35, 0x84, 0xE4]
+    ));
 }
 
 #[test]
