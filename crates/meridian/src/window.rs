@@ -70,6 +70,10 @@ pub struct Window {
     /// Moved aside to show the desktop; not minimized, so the dock and the
     /// tiles go on as they are.
     pub aside: bool,
+    /// A terminal hidden while a window opened from it takes its place.
+    pub swallowed: bool,
+    /// The terminal whose place it took, given back as it closes.
+    pub in_place_of: Option<WindowId>,
     pub workspace: WorkspaceId,
     /// Kept over the windows that are not.
     pub above: bool,
@@ -178,6 +182,8 @@ impl Window {
             mapped: false,
             minimized: false,
             aside: false,
+            swallowed: false,
+            in_place_of: None,
             workspace,
             above: false,
             sticky: false,
@@ -224,12 +230,14 @@ impl Window {
     /// Mapped and neither minimized nor aside: on screen, and taking input,
     /// when its workspace is the one shown.
     pub fn shown(&self) -> bool {
-        self.mapped && !self.minimized && !self.aside
+        self.mapped && !self.minimized && !self.aside && !self.swallowed
     }
 
     /// Drawn: shown, or still on its way to minimized or aside.
     pub fn drawn(&self) -> bool {
-        self.mapped && ((!self.minimized && !self.aside) || self.motion.is_some())
+        self.mapped
+            && !self.swallowed
+            && ((!self.minimized && !self.aside) || self.motion.is_some())
     }
 
     /// The window as it is, at rest.

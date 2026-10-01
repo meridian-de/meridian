@@ -197,6 +197,7 @@ impl State {
             .filter(|&id| {
                 self.shell.window(id).is_some_and(|window| {
                     self.shell.workspaces.shows(window)
+                        && !window.swallowed
                         && app.as_ref().is_none_or(|app| window.app_id() == *app)
                 })
             })

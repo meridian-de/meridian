@@ -95,7 +95,7 @@ impl State {
             .shell
             .windows
             .iter()
-            .filter(|window| window.mapped)
+            .filter(|window| window.mapped && !window.swallowed)
             .map(|window| (window.id, self.toplevel(window)))
             .collect();
         self.toplevels.publish(&toplevels);

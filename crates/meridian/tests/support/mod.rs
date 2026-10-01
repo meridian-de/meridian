@@ -144,6 +144,14 @@ impl Session {
         self.instance.connect().expect("a connection to meridian")
     }
 
+    /// Takes a connection a client made itself, as one accepted on a
+    /// Wayland socket, for Meridian to know its process by.
+    pub fn add_client(&self, stream: std::os::unix::net::UnixStream) {
+        self.instance
+            .add_client(stream)
+            .expect("a connection to meridian");
+    }
+
     pub fn open(&self, solid: Solid) -> solid::Running {
         solid.run(self.connect())
     }

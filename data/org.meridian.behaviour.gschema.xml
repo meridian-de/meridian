@@ -16,6 +16,11 @@
       <summary>Cascade new windows</summary>
       <description>A new window opens a step down and across from the last one opened, rather than in the middle of the display.</description>
     </key>
+    <key name="swallow-terminals" type="b">
+      <default>false</default>
+      <summary>Open windows in the terminal's place</summary>
+      <description>A window opened by a program run from a terminal takes the terminal's tile or place, the terminal hidden until the window closes and gives the place back.</description>
+    </key>
     <key name="screen-time" type="b">
       <default>false</default>
       <summary>Keep screen time</summary>

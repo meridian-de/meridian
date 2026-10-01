@@ -19,6 +19,7 @@ pub fn page() -> gtk::Widget {
                 ("edge-tiling", "edge_tiling"),
                 ("cascade-windows", "cascade_windows"),
                 ("snap-layouts", "snap_layouts"),
+                ("swallow-terminals", "swallow_terminals"),
                 ("hot-corner", "hot_corner"),
                 ("overview-hides-top-bar", "overview_hides_top_bar"),
                 ("overview-hides-dock", "overview_hides_dock"),

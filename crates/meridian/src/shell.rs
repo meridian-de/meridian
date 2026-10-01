@@ -159,6 +159,10 @@ impl State {
         if self.shell.windows[index].mapped {
             self.notify(WindowChange::Close, id);
         }
+        let terminal = self.give_terminal_back(id);
+        let Some(index) = self.shell.windows.iter().position(|window| window.id == id) else {
+            return;
+        };
         let window = self.shell.windows.remove(index);
         self.shell
             .leaving
@@ -167,7 +171,7 @@ impl State {
         self.switcher_forget(id);
         self.shell.focus_order.retain(|&id| id != window.id);
         if was_focused {
-            self.focus_front();
+            self.focus_back(terminal);
         }
         self.tidy_workspaces();
     }
@@ -189,9 +193,19 @@ impl State {
             window.commits += 1;
         }
         if !toplevel.is_initial_configure_sent() {
-            // The client picks its own size to start with, unless a rule does.
+            // The client picks its own size to start with, unless a rule
+            // does, or it opens in a terminal's place.
             self.apply_titlebar_rule(id);
-            let size = self.opening_size(id);
+            let in_place_of = self.terminal_to_swallow(id);
+            if let Some(window) = self.shell.window_mut(id) {
+                window.in_place_of = in_place_of;
+            }
+            let titlebar = self.shell.window(id).map_or(0, Window::titlebar_height);
+            let size = in_place_of
+                .and_then(|terminal| self.shell.window(terminal))
+                .map(Window::frame)
+                .map(|place| Size::from((place.size.w, place.size.h - titlebar)))
+                .or_else(|| self.opening_size(id));
             toplevel.with_pending_state(|state| state.size = size);
             if let Some(window) = self.shell.window(id) {
                 window.tell_tiled();
@@ -348,6 +362,7 @@ impl State {
             self.apply_window_rule(id);
             self.follow_display(id);
             self.keep_picture_in_picture(id);
+            self.swallow_terminal(id);
             self.shell.find_covering();
         }
         // A window made for a drag opens under the pointer.
@@ -392,6 +407,7 @@ impl State {
     fn unmap(&mut self, id: WindowId) {
         self.notify(WindowChange::Close, id);
         let was_focused = self.focused() == Some(id);
+        let terminal = self.give_terminal_back(id);
         if let Some(window) = self.shell.window_mut(id) {
             window.mapped = false;
             // Taken up again from the start once it maps again.
@@ -402,7 +418,7 @@ impl State {
         self.switcher_forget(id);
         self.shell.focus_order.retain(|&other| other != id);
         if was_focused {
-            self.focus_front();
+            self.focus_back(terminal);
         }
         self.tidy_workspaces();
     }
@@ -466,6 +482,14 @@ impl State {
         }
     }
 
+    fn focus_back(&mut self, terminal: Option<WindowId>) {
+        if terminal.is_some() {
+            self.focus(terminal);
+        } else {
+            self.focus_front();
+        }
+    }
+
     /// The window used last of those shown on the display named `output`.
     pub fn front_on(&self, output: &str) -> Option<WindowId> {
         self.shell.focus_order.iter().copied().find(|&id| {
@@ -493,7 +517,7 @@ impl State {
         }
         let previous = self.focused();
         self.layer_focus = None;
-        let Some(mut id) = id else {
+        let Some(mut id) = id.map(|id| self.in_terminal_place(id)) else {
             if let Some(previous) = previous {
                 self.set_activated(previous, false);
             }

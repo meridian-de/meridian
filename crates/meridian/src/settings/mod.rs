@@ -81,6 +81,9 @@ pub struct Behaviour {
     /// Opens each new window offset down and across from the previous one
     /// instead of centering it on the output.
     pub cascade_windows: bool,
+    /// A window opened by a program run from a terminal takes the
+    /// terminal's place until it closes.
+    pub swallow_terminals: bool,
     /// How long the screen is in use each day, and each app, is kept.
     pub screen_time: bool,
     /// The pointer resting on a maximize button shows the ways the window
@@ -113,6 +116,7 @@ impl Default for Behaviour {
             edge_tiling: true,
             tile_gaps: TileGaps { inner: 8, outer: 8 },
             cascade_windows: false,
+            swallow_terminals: false,
             screen_time: false,
             snap_layouts: true,
             hot_corner: true,

@@ -54,6 +54,7 @@ mod show_desktop;
 mod snap_layouts;
 pub mod spawner;
 mod state;
+mod swallowing;
 mod switcher;
 mod tablet;
 mod tearing;
