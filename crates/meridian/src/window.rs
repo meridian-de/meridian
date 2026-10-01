@@ -94,6 +94,8 @@ pub struct Window {
     pub filling: Option<Output>,
     /// The part of that output it was dropped on.
     pub tile: Option<Tile>,
+    /// Maximized over the screen from a tile: the tile it goes back to.
+    pub maximized_from: Option<Tile>,
     /// Tiled with room around it, so it keeps its corners and shadow.
     pub gapped: bool,
     /// The output it lies bare over all of, as a game in a borderless window
@@ -178,6 +180,7 @@ impl Window {
             restore: None,
             filling: None,
             tile: None,
+            maximized_from: None,
             gapped: false,
             covering: None,
             titlebar: Titlebar::default(),

@@ -541,6 +541,46 @@ fn maximized_while_windows_tile_at_the_edges_a_window_is_tiled_over_the_screen()
 }
 
 #[test]
+fn a_tiled_window_maximized_and_put_back_goes_back_to_its_tile() {
+    let session = Session::start();
+    let (_client, window, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    let half = tile((0, 3), (0, 6));
+    assert_eq!(frame(&session.window(window.id)), half);
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 6), (0, 6)));
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), half);
+    // Taken out of its tile, it takes its own size again.
+    session.drag((100, half.1 + 20), (500, 300));
+    session.settle();
+    let (_, _, width, height) = frame(&session.window(window.id));
+    assert_eq!((width, height), (frame(&window).2, frame(&window).3));
+}
+
+#[test]
+fn without_room_around_tiles_a_tiled_window_maximized_and_put_back_goes_back_to_its_tile() {
+    let session = Session::start();
+    session.change_settings(|desktop| desktop.behaviour.tile_gaps = TileGaps::default());
+    let (_client, window, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    let half = (0, 0, WIDTH / 2, HEIGHT);
+    assert_eq!(frame(&session.window(window.id)), half);
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    let maximized = session.window(window.id);
+    assert!(maximized.maximized);
+    assert_eq!(frame(&maximized), (0, 0, WIDTH, HEIGHT));
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), half);
+}
+
+#[test]
 fn a_window_maximized_with_room_around_it_is_told_so_and_its_own_button_puts_it_back() {
     let session = Session::start();
     let (_client, window) = session.open_window(

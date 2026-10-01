@@ -710,30 +710,40 @@ impl State {
 
     pub fn set_maximized(&mut self, id: WindowId, maximized: bool) {
         if self.maximizing_tiles(id) {
-            let full = self
-                .shell
-                .window(id)
-                .is_some_and(|window| window.tile == Some(Tile::FULL));
+            let Some(window) = self.shell.window(id) else {
+                return;
+            };
             if maximized {
-                let output = self
-                    .shell
-                    .window(id)
-                    .and_then(|window| self.output_at(center(window.frame())));
-                if let Some(output) = output {
+                let from = window.tile.filter(|tile| *tile != Tile::FULL);
+                if let Some(output) = self.output_at(center(window.frame())) {
                     self.tile(id, &output, Tile::FULL);
+                }
+                if let Some(window) = self.shell.window_mut(id) {
+                    window.maximized_from = from;
                 }
                 return;
             }
-            if full {
-                self.untile(id);
+            if window.tile == Some(Tile::FULL) {
+                if !self.back_to_tile(id) {
+                    self.untile(id);
+                }
                 return;
             }
         }
+        if !maximized && self.back_to_tile(id) {
+            return;
+        }
         self.reshape(id);
-        let Some(window) = self.shell.window(id) else {
+        let Some(frame) = self.shell.window(id).map(Window::frame) else {
             return;
         };
-        let output = self.output_at(center(window.frame()));
+        let output = self.output_at(center(frame));
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
+        };
+        if maximized && let Some(tile) = window.tile.take() {
+            window.maximized_from = Some(tile);
+        }
         let fullscreen = window.fullscreen();
         window.tell_maximized(maximized);
         match output {
@@ -741,6 +751,18 @@ impl State {
             _ if !fullscreen => self.leave_fill(id),
             _ => self.configure(id),
         }
+    }
+
+    fn back_to_tile(&mut self, id: WindowId) -> bool {
+        let back = self
+            .shell
+            .window_mut(id)
+            .and_then(|window| Some((window.maximized_from.take()?, window.filling.clone()?)));
+        let Some((tile, output)) = back else {
+            return false;
+        };
+        self.tile(id, &output, tile);
+        true
     }
 
     fn maximizing_tiles(&self, id: WindowId) -> bool {
@@ -771,6 +793,7 @@ impl State {
             return;
         };
         window.tile = Some(tile);
+        window.maximized_from = None;
         // Kept apart, it is drawn as a window on its own, not squared
         // against the others.
         window.gapped = gaps != TileGaps::default();
@@ -921,6 +944,7 @@ impl State {
         };
         let filled = window.filling.take().is_some();
         window.gapped = false;
+        window.maximized_from = None;
         if window.tile.take().is_some() {
             window.tell_maximized(false);
             window.tell_tiled();
