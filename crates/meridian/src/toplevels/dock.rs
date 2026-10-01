@@ -7,6 +7,7 @@ use std::{
     fs::File,
     io::{self, Write},
     os::fd::{AsFd, OwnedFd},
+    sync::Arc,
 };
 
 use smithay::{
@@ -41,6 +42,7 @@ use crate::{
     security::unsandboxed,
     state::State,
     window::{CORNER_RADIUS, Window, WindowId},
+    x11::ProgramIcon,
 };
 
 const BOXES_VERSION: u32 = 3;
@@ -81,10 +83,21 @@ struct LiveBuffer {
     held: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct Icon {
     name: Option<String>,
     buffers: Vec<(WlBuffer, i32)>,
+    program: Option<Arc<Image>>,
+}
+
+impl PartialEq for Icon {
+    fn eq(&self, other: &Self) -> bool {
+        let program = match (&self.program, &other.program) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (one, other) => one.is_none() && other.is_none(),
+        };
+        self.name == other.name && self.buffers == other.buffers && program
+    }
 }
 
 impl Dock {
@@ -127,12 +140,17 @@ impl State {
         // windows kept out of captures it is given no pictures of, live or
         // not.
         let kept_out = self.shell.kept_out();
+        let programs = self
+            .x11
+            .as_ref()
+            .map(|x11| x11.icons.clone())
+            .unwrap_or_default();
         let mut icons = std::mem::take(&mut self.dock.icons);
         icons.retain_mut(|window_icon| {
             let Some(window) = self.shell.window(window_icon.window) else {
                 return false;
             };
-            let icon = icon_of(window);
+            let icon = icon_of(window, &programs);
             let preview = (window.minimized
                 && window.minimizations != window_icon.previewed
                 && !kept_out.contains(&window.id))
@@ -181,8 +199,10 @@ impl State {
             })
             .max_by_key(|&(_, area)| area)
             .map(|(buffer, _)| buffer);
-        if let Some(image) = largest.and_then(|buffer| self.backend.gpu_mut().buffer_image(buffer))
-        {
+        let image = largest
+            .and_then(|buffer| self.backend.gpu_mut().buffer_image(buffer))
+            .or_else(|| icon.program.as_deref().cloned());
+        if let Some(image) = image {
             send_image(&image, |fd, width, height, stride| {
                 resource.image(fd, width, height, stride);
             });
@@ -313,15 +333,33 @@ fn give_buffer(resource: &MeridianWindowIconV1, index: u32, dmabuf: &Dmabuf) {
     );
 }
 
-fn icon_of(window: &Window) -> Icon {
-    with_states(window.wl_surface(), |states| {
+fn icon_of(window: &Window, programs: &[ProgramIcon]) -> Icon {
+    let (name, buffers) = with_states(window.wl_surface(), |states| {
         let mut cached = states.cached_state.get::<ToplevelIconCachedState>();
         let current = cached.current();
-        Icon {
-            name: current.icon_name().map(str::to_owned),
-            buffers: current.buffers().to_vec(),
-        }
-    })
+        (
+            current.icon_name().map(str::to_owned),
+            current.buffers().to_vec(),
+        )
+    });
+    let program = (window.x11 && name.is_none() && buffers.is_empty())
+        .then(|| program_icon(window, programs))
+        .flatten();
+    Icon {
+        name,
+        buffers,
+        program,
+    }
+}
+
+fn program_icon(window: &Window, programs: &[ProgramIcon]) -> Option<Arc<Image>> {
+    let app_id = window.app_id();
+    let title = window.title();
+    let of_class = || programs.iter().filter(|program| program.class == app_id);
+    of_class()
+        .find(|program| program.title == title)
+        .or_else(|| of_class().next())
+        .map(|program| Arc::clone(&program.image))
 }
 
 fn send_image(image: &Image, send: impl FnOnce(std::os::fd::BorrowedFd<'_>, u32, u32, u32)) {

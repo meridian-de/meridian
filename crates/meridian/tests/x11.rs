@@ -2,7 +2,10 @@
 
 use std::{fs, path::Path};
 
+mod support;
+
 use meridian_testing::{Copier, Session, Window, wait_until};
+use support::toplevels::{Dock, Told};
 
 #[test]
 fn an_x11_app_opens_a_window_of_its_own() {
@@ -87,108 +90,155 @@ fn the_x11_app_in_front_keeps_most_of_the_graphics_memory() {
 
 const BACKGROUND: [u8; 3] = [0xD0, 0xD0, 0xD0];
 
-fn x11_window(session: &Session, title: &'static str, argb: bool, frameless: bool) {
-    use x11rb::{
-        connection::Connection,
-        protocol::{Event, xproto::*},
-        wrapper::ConnectionExt as _,
-    };
-    let display = session
-        .environment()
-        .into_iter()
-        .find(|(name, _)| *name == "DISPLAY")
-        .map(|(_, display)| display)
-        .expect("an X11 display");
-    std::thread::spawn(move || {
-        let (connection, screen) = x11rb::connect(Some(&display)).expect("the X11 display");
-        let screen = connection.setup().roots[screen].clone();
-        let (width, height) = (240u16, 160u16);
-        let (depth, visual) = if argb {
-            let visual = screen
-                .allowed_depths
-                .iter()
-                .find(|allowed| allowed.depth == 32)
-                .and_then(|allowed| allowed.visuals.first())
-                .expect("a visual with alpha")
-                .visual_id;
-            (32, visual)
-        } else {
-            (screen.root_depth, screen.root_visual)
+#[derive(Default)]
+struct X11Window {
+    title: &'static str,
+    argb: bool,
+    frameless: bool,
+    class: Option<&'static str>,
+    icon: Option<u32>,
+}
+
+impl X11Window {
+    fn open(self, session: &Session) {
+        use x11rb::{
+            connection::Connection,
+            protocol::{Event, xproto::*},
+            wrapper::ConnectionExt as _,
         };
-        let colormap = connection.generate_id().unwrap();
-        connection
-            .create_colormap(ColormapAlloc::NONE, colormap, screen.root, visual)
-            .unwrap();
-        let window = connection.generate_id().unwrap();
-        connection
-            .create_window(
-                depth,
-                window,
-                screen.root,
-                0,
-                0,
-                width,
-                height,
-                0,
-                WindowClass::INPUT_OUTPUT,
-                visual,
-                &CreateWindowAux::new()
-                    .background_pixel(0)
-                    .border_pixel(0)
-                    .colormap(colormap)
-                    .event_mask(EventMask::EXPOSURE),
-            )
-            .unwrap();
-        connection
-            .change_property8(
-                PropMode::REPLACE,
-                window,
-                AtomEnum::WM_NAME,
-                AtomEnum::STRING,
-                title.as_bytes(),
-            )
-            .unwrap();
-        if frameless {
-            let motif = connection
-                .intern_atom(false, b"_MOTIF_WM_HINTS")
+        let display = session
+            .environment()
+            .into_iter()
+            .find(|(name, _)| *name == "DISPLAY")
+            .map(|(_, display)| display)
+            .expect("an X11 display");
+        std::thread::spawn(move || {
+            let (connection, screen) = x11rb::connect(Some(&display)).expect("the X11 display");
+            let screen = connection.setup().roots[screen].clone();
+            let (width, height) = (240u16, 160u16);
+            let (depth, visual) = if self.argb {
+                let visual = screen
+                    .allowed_depths
+                    .iter()
+                    .find(|allowed| allowed.depth == 32)
+                    .and_then(|allowed| allowed.visuals.first())
+                    .expect("a visual with alpha")
+                    .visual_id;
+                (32, visual)
+            } else {
+                (screen.root_depth, screen.root_visual)
+            };
+            let colormap = connection.generate_id().unwrap();
+            connection
+                .create_colormap(ColormapAlloc::NONE, colormap, screen.root, visual)
+                .unwrap();
+            let window = connection.generate_id().unwrap();
+            connection
+                .create_window(
+                    depth,
+                    window,
+                    screen.root,
+                    0,
+                    0,
+                    width,
+                    height,
+                    0,
+                    WindowClass::INPUT_OUTPUT,
+                    visual,
+                    &CreateWindowAux::new()
+                        .background_pixel(0)
+                        .border_pixel(0)
+                        .colormap(colormap)
+                        .event_mask(EventMask::EXPOSURE),
+                )
+                .unwrap();
+            connection
+                .change_property8(
+                    PropMode::REPLACE,
+                    window,
+                    AtomEnum::WM_NAME,
+                    AtomEnum::STRING,
+                    self.title.as_bytes(),
+                )
+                .unwrap();
+            self.describe(&connection, window);
+            let gc = connection.generate_id().unwrap();
+            connection
+                .create_gc(gc, window, &CreateGCAux::new())
+                .unwrap();
+            connection.map_window(window).unwrap();
+            connection.flush().unwrap();
+            // Blue, opaque, as 32 bit pixels in the server's byte order.
+            let pixels: Vec<u8> =
+                [0xC0u8, 0x60, 0x30, 0xFF].repeat(usize::from(width) * usize::from(height));
+            loop {
+                if let Ok(Event::Expose(_)) = connection.wait_for_event() {
+                    connection
+                        .put_image(
+                            ImageFormat::Z_PIXMAP,
+                            window,
+                            gc,
+                            width,
+                            height,
+                            0,
+                            0,
+                            0,
+                            depth,
+                            &pixels,
+                        )
+                        .unwrap();
+                    connection.flush().unwrap();
+                }
+            }
+        });
+    }
+
+    fn describe(&self, connection: &x11rb::rust_connection::RustConnection, window: u32) {
+        use x11rb::{
+            protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode},
+            wrapper::ConnectionExt as _,
+        };
+        let atom = |name: &str| {
+            connection
+                .intern_atom(false, name.as_bytes())
                 .unwrap()
                 .reply()
                 .unwrap()
-                .atom;
+                .atom
+        };
+        if self.frameless {
+            let motif = atom("_MOTIF_WM_HINTS");
             // Decorations named in the flags, and none of them.
             connection
                 .change_property32(PropMode::REPLACE, window, motif, motif, &[2, 0, 0, 0, 0])
                 .unwrap();
         }
-        let gc = connection.generate_id().unwrap();
-        connection
-            .create_gc(gc, window, &CreateGCAux::new())
-            .unwrap();
-        connection.map_window(window).unwrap();
-        connection.flush().unwrap();
-        // Blue, opaque, as 32 bit pixels in the server's byte order.
-        let pixels: Vec<u8> =
-            [0xC0u8, 0x60, 0x30, 0xFF].repeat(usize::from(width) * usize::from(height));
-        loop {
-            if let Ok(Event::Expose(_)) = connection.wait_for_event() {
-                connection
-                    .put_image(
-                        ImageFormat::Z_PIXMAP,
-                        window,
-                        gc,
-                        width,
-                        height,
-                        0,
-                        0,
-                        0,
-                        depth,
-                        &pixels,
-                    )
-                    .unwrap();
-                connection.flush().unwrap();
-            }
+        if let Some(class) = self.class {
+            let instance_and_class = format!("{class}\0{class}\0");
+            connection
+                .change_property8(
+                    PropMode::REPLACE,
+                    window,
+                    AtomEnum::WM_CLASS,
+                    AtomEnum::STRING,
+                    instance_and_class.as_bytes(),
+                )
+                .unwrap();
         }
-    });
+        if let Some(color) = self.icon {
+            let mut icon = vec![16, 16];
+            icon.extend(std::iter::repeat_n(0xFF00_0000 | color, 16 * 16));
+            connection
+                .change_property32(
+                    PropMode::REPLACE,
+                    window,
+                    atom("_NET_WM_ICON"),
+                    AtomEnum::CARDINAL,
+                    &icon,
+                )
+                .unwrap();
+        }
+    }
 }
 
 fn close(color: [u8; 3], expected: [u8; 3]) -> bool {
@@ -202,7 +252,13 @@ fn close(color: [u8; 3], expected: [u8; 3]) -> bool {
 fn a_frameless_x11_window_with_clear_pixels_is_left_bare() {
     let session = Session::builder().x11().start();
     let compositor = session.compositor();
-    x11_window(&session, "launcher", true, true);
+    X11Window {
+        title: "launcher",
+        argb: true,
+        frameless: true,
+        ..X11Window::default()
+    }
+    .open(&session);
     let window = compositor.wait_window("launcher");
     compositor.settle();
     let shot = compositor.screenshot();
@@ -217,7 +273,12 @@ fn a_frameless_x11_window_with_clear_pixels_is_left_bare() {
 fn a_frameless_x11_window_without_clear_pixels_keeps_its_shadow() {
     let session = Session::builder().x11().start();
     let compositor = session.compositor();
-    x11_window(&session, "client", false, true);
+    X11Window {
+        title: "client",
+        frameless: true,
+        ..X11Window::default()
+    }
+    .open(&session);
     let window = compositor.wait_window("client");
     compositor.settle();
     let shot = compositor.screenshot();
@@ -236,10 +297,34 @@ fn a_rule_gives_a_window_left_bare_its_shadow_back() {
         )
         .start();
     let compositor = session.compositor();
-    x11_window(&session, "launcher", true, true);
+    X11Window {
+        title: "launcher",
+        argb: true,
+        frameless: true,
+        ..X11Window::default()
+    }
+    .open(&session);
     let window = compositor.wait_window("launcher");
     compositor.settle();
     let shot = compositor.screenshot();
     let beside = shot.pixel(window.x + window.width + 4, window.y + window.height / 2);
     assert!(!close(beside, BACKGROUND), "no shadow: {beside:?}");
+}
+
+#[test]
+fn the_dock_is_given_the_icon_an_x11_program_set() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let dock = Dock::new(compositor.connect());
+    X11Window {
+        title: "game",
+        class: Some("game.exe"),
+        icon: Some(0x30_C060),
+        ..X11Window::default()
+    }
+    .open(&session);
+    compositor.wait_window("game");
+    dock.heard().wait_for("the program's icon", |told| {
+        matches!(told, Told::Icon { image: Some(picture), .. } if picture.middle == 0xFF30_C060)
+    });
 }

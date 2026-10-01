@@ -14,6 +14,7 @@ use std::{
         },
     },
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use smithay::reexports::{
@@ -25,6 +26,7 @@ use smithay::reexports::{
 use tracing::{info, warn};
 
 use crate::{
+    control::Image,
     spawner::{self, Program, Spawner},
     state::State,
 };
@@ -33,6 +35,24 @@ const SATELLITE: &str = "xwayland-satellite";
 const SOCKETS: &str = "/tmp/.X11-unix";
 /// Displays tried, from :0, before giving up.
 const DISPLAYS: u32 = 64;
+/// The largest of the icons an X11 window sets that is taken.
+const LARGEST_ICON: u32 = 256;
+
+/// The icon an X11 window set itself, as Wine gives a program's windows
+/// the one in its executable, which the satellite does not pass on.
+#[derive(Debug, Clone)]
+pub struct ProgramIcon {
+    /// The class of its `WM_CLASS`, which the satellite makes its app ID.
+    pub class: String,
+    pub title: String,
+    /// Premultiplied.
+    pub image: Arc<Image>,
+}
+
+enum Heard {
+    Active(Option<u32>),
+    Icons(Vec<ProgramIcon>),
+}
 
 pub struct X11Display {
     number: u32,
@@ -44,11 +64,12 @@ pub struct X11Display {
     satellite_pid: Option<u32>,
     /// The satellite's connection, once it has made it.
     pub satellite: Option<Client>,
-    active: Option<channel::Sender<Option<u32>>>,
+    active: Option<channel::Sender<Heard>>,
     /// The process with the X11 window in front, as the satellite last
     /// named it: every X11 window comes through the satellite's one
     /// connection, which tells nothing of whose it is.
     pub active_pid: Option<u32>,
+    pub icons: Vec<ProgramIcon>,
 }
 
 impl X11Display {
@@ -86,6 +107,7 @@ impl X11Display {
                 satellite: None,
                 active: None,
                 active_pid: None,
+                icons: Vec::new(),
             }),
             Err(error) => {
                 let _ = fs::remove_file(&socket);
@@ -109,6 +131,7 @@ impl X11Display {
                 x11.satellite_pid = None;
                 x11.satellite = None;
                 x11.active_pid = None;
+                x11.icons.clear();
                 x11.wait_for_clients(&handle);
             }
         });
@@ -118,11 +141,15 @@ impl X11Display {
         }
         let (active, named) = channel::channel();
         let inserted = handle.insert_source(named, |event, (), state: &mut State| {
-            if let channel::Event::Msg(pid) = event
-                && let Some(x11) = &mut state.x11
-            {
-                x11.active_pid = pid;
-                state.prioritize(state.focused());
+            let (channel::Event::Msg(heard), Some(x11)) = (event, &mut state.x11) else {
+                return;
+            };
+            match heard {
+                Heard::Active(pid) => {
+                    x11.active_pid = pid;
+                    state.prioritize(state.focused());
+                }
+                Heard::Icons(icons) => x11.icons = icons,
             }
         });
         match inserted {
@@ -237,36 +264,175 @@ impl X11Display {
     }
 }
 
-fn follow(
-    name: &str,
-    told: &channel::Sender<Option<u32>>,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn follow(name: &str, told: &channel::Sender<Heard>) -> Result<(), Box<dyn std::error::Error>> {
     use x11rb::{
         connection::Connection,
         protocol::{
             Event,
-            xproto::{ChangeWindowAttributesAux, ConnectionExt, EventMask},
+            xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask},
         },
     };
     let (connection, screen) = x11rb::connect(Some(name))?;
     let root = connection.setup().roots[screen].root;
-    let active = connection
-        .intern_atom(false, b"_NET_ACTIVE_WINDOW")?
-        .reply()?
-        .atom;
-    let watched = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+    let atom = |name: &[u8]| -> Result<u32, Box<dyn std::error::Error>> {
+        Ok(connection.intern_atom(false, name)?.reply()?.atom)
+    };
+    let atoms = Atoms {
+        active: atom(b"_NET_ACTIVE_WINDOW")?,
+        icon: atom(b"_NET_WM_ICON")?,
+        name: atom(b"_NET_WM_NAME")?,
+        utf8: atom(b"UTF8_STRING")?,
+    };
+    // Windows coming and going are heard of too, beside the satellite,
+    // which as the window manager is the one to place them.
+    let watched = ChangeWindowAttributesAux::new()
+        .event_mask(EventMask::PROPERTY_CHANGE | EventMask::SUBSTRUCTURE_NOTIFY);
     connection
         .change_window_attributes(root, &watched)?
         .check()?;
+    let (mut active, mut icons) = (true, true);
     loop {
-        if told.send(active_pid(&connection, root, active)).is_err() {
+        if active
+            && told
+                .send(Heard::Active(active_pid(&connection, root, atoms.active)))
+                .is_err()
+        {
             return Ok(());
         }
-        while !matches!(
-            connection.wait_for_event()?,
-            Event::PropertyNotify(changed) if changed.atom == active
-        ) {}
+        if icons
+            && told
+                .send(Heard::Icons(program_icons(&connection, root, &atoms)))
+                .is_err()
+        {
+            return Ok(());
+        }
+        (active, icons) = (false, false);
+        while !(active || icons) {
+            match connection.wait_for_event()? {
+                Event::PropertyNotify(changed) => {
+                    active = changed.atom == atoms.active;
+                    icons = [
+                        atoms.icon,
+                        atoms.name,
+                        AtomEnum::WM_NAME.into(),
+                        AtomEnum::WM_CLASS.into(),
+                    ]
+                    .contains(&changed.atom);
+                }
+                Event::MapNotify(_) | Event::UnmapNotify(_) | Event::DestroyNotify(_) => {
+                    icons = true;
+                }
+                _ => {}
+            }
+        }
     }
+}
+
+struct Atoms {
+    active: u32,
+    icon: u32,
+    name: u32,
+    utf8: u32,
+}
+
+fn program_icons(
+    connection: &x11rb::rust_connection::RustConnection,
+    root: u32,
+    atoms: &Atoms,
+) -> Vec<ProgramIcon> {
+    use x11rb::protocol::xproto::{
+        AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask, MapState,
+    };
+    let property = |window: u32, property: u32, kind: u32, longest: u32| {
+        connection
+            .get_property(false, window, property, kind, 0, longest)
+            .ok()?
+            .reply()
+            .ok()
+    };
+    let Some(tree) = connection
+        .query_tree(root)
+        .ok()
+        .and_then(|tree| tree.reply().ok())
+    else {
+        return Vec::new();
+    };
+    let shown = |window: u32| {
+        connection
+            .get_window_attributes(window)
+            .ok()
+            .and_then(|attributes| attributes.reply().ok())
+            .is_some_and(|attributes| attributes.map_state == MapState::VIEWABLE)
+    };
+    let watched = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+    tree.children
+        .into_iter()
+        .filter(|&window| shown(window))
+        .filter_map(|window| {
+            let _ = connection.change_window_attributes(window, &watched);
+            let icon = property(window, atoms.icon, AtomEnum::CARDINAL.into(), u32::MAX / 4)?;
+            let image = largest_icon(&icon.value32()?.collect::<Vec<u32>>())?;
+            let class = property(
+                window,
+                AtomEnum::WM_CLASS.into(),
+                AtomEnum::STRING.into(),
+                1024,
+            )
+            .and_then(|class| {
+                // The instance, then the class, each ended by a nul.
+                let mut parts = class.value.split(|&byte| byte == 0);
+                parts
+                    .nth(1)
+                    .map(|class| String::from_utf8_lossy(class).into_owned())
+            })
+            .unwrap_or_default();
+            let title = property(window, atoms.name, atoms.utf8, 1024)
+                .filter(|name| !name.value.is_empty())
+                .or_else(|| {
+                    property(
+                        window,
+                        AtomEnum::WM_NAME.into(),
+                        AtomEnum::STRING.into(),
+                        1024,
+                    )
+                })
+                .map(|name| String::from_utf8_lossy(&name.value).into_owned())
+                .unwrap_or_default();
+            Some(ProgramIcon {
+                class,
+                title,
+                image: Arc::new(image),
+            })
+        })
+        .collect()
+}
+
+fn largest_icon(numbers: &[u32]) -> Option<Image> {
+    let mut icons = Vec::new();
+    let mut rest = numbers;
+    while let [width, height, after @ ..] = rest {
+        let count = usize::try_from(width.checked_mul(*height)?).ok()?;
+        let pixels = after.get(..count)?;
+        icons.push((*width, *height, pixels));
+        rest = &after[count..];
+    }
+    let (width, height, pixels) = icons
+        .into_iter()
+        .filter(|&(width, height, _)| width > 0 && width <= LARGEST_ICON && height <= LARGEST_ICON)
+        .max_by_key(|&(width, height, _)| width * height)?;
+    let pixels = pixels
+        .iter()
+        .flat_map(|&argb| {
+            let [alpha, red, green, blue] = argb.to_be_bytes();
+            let times = |channel: u8| (u16::from(channel) * u16::from(alpha) / 255) as u8;
+            [times(red), times(green), times(blue), alpha]
+        })
+        .collect();
+    Some(Image {
+        width,
+        height,
+        pixels,
+    })
 }
 
 fn active_pid(
