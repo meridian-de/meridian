@@ -11,6 +11,11 @@
       <summary>Tile windows dropped at the screen's edges</summary>
       <description>A window dragged against the left or right edge of a display covers that half of it, against a corner that quarter, and against the top all of it.</description>
     </key>
+    <key name="cascade-windows" type="b">
+      <default>false</default>
+      <summary>Cascade new windows</summary>
+      <description>A new window opens a step down and across from the last one opened, rather than in the middle of the display.</description>
+    </key>
     <key name="screen-time" type="b">
       <default>false</default>
       <summary>Keep screen time</summary>

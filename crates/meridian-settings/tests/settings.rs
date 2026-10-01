@@ -1197,23 +1197,30 @@ mod behaviour {
     }
 
     #[test]
-    fn resizing_with_the_middle_button() {
+    fn windows_cascaded_as_they_open() {
         let settings = settings();
         settings.click(SWITCH_X, 137);
+        settings.wait_value(BEHAVIOUR, "cascade-windows", "true");
+    }
+
+    #[test]
+    fn resizing_with_the_middle_button() {
+        let settings = settings();
+        settings.click(SWITCH_X, 192);
         settings.wait_value(BEHAVIOUR, "resize-with-right-button", "false");
     }
 
     #[test]
     fn no_tiling_at_the_edges() {
         let settings = settings();
-        settings.click(SWITCH_X, 192);
+        settings.click(SWITCH_X, 247);
         settings.wait_value(BEHAVIOUR, "edge-tiling", "false");
     }
 
     #[test]
     fn more_room_around_tiled_windows() {
-        const MORE_BETWEEN: (i32, i32) = (846, 247);
-        const MORE_AROUND: (i32, i32) = (846, 302);
+        const MORE_BETWEEN: (i32, i32) = (846, 302);
+        const MORE_AROUND: (i32, i32) = (846, 357);
         let settings = settings();
         settings.click(MORE_BETWEEN.0, MORE_BETWEEN.1);
         settings.wait_value(BEHAVIOUR, "tile-gap-inner", "9");
@@ -1224,28 +1231,29 @@ mod behaviour {
     #[test]
     fn no_snap_layouts() {
         let settings = settings();
-        settings.click(SWITCH_X, 357);
+        settings.click(SWITCH_X, 412);
         settings.wait_value(BEHAVIOUR, "snap-layouts", "false");
     }
 
     #[test]
     fn no_hot_corner() {
         let settings = settings();
-        settings.click(SWITCH_X, 475);
+        settings.click(SWITCH_X, 530);
         settings.wait_value(BEHAVIOUR, "hot-corner", "false");
     }
 
     #[test]
     fn the_top_bar_hidden_in_the_overview() {
         let settings = settings();
-        settings.click(SWITCH_X, 530);
+        settings.click(SWITCH_X, 585);
         settings.wait_value(BEHAVIOUR, "overview-hides-top-bar", "true");
     }
 
     #[test]
     fn the_dock_hidden_in_the_overview() {
-        let settings = settings();
-        settings.click(SWITCH_X, 585);
+        let settings = Settings::standard().tall(970);
+        settings.open(Page::Behaviour);
+        settings.click(SWITCH_X, 640);
         settings.wait_value(BEHAVIOUR, "overview-hides-dock", "true");
     }
 
@@ -1253,14 +1261,14 @@ mod behaviour {
     fn frame_rates_shown() {
         let settings = Settings::standard().tall(970);
         settings.open(Page::Behaviour);
-        settings.click(SWITCH_X, 821);
+        settings.click(SWITCH_X, 876);
         settings.wait_value(BEHAVIOUR, "performance-overlay", "true");
     }
 
     /// Where the CPU row is, below the frame rates, and the VRAM row below
     /// it.
-    const CPU: i32 = 876;
-    const VRAM: i32 = 931;
+    const CPU: i32 = 931;
+    const VRAM: i32 = 986;
 
     #[test]
     fn cpu_not_prioritized_for_the_focused_app() {
@@ -1292,8 +1300,8 @@ mod behaviour {
 
     /// Where the desktop's switch is, below the frame rates, with the two
     /// priority rows hidden.
-    const DESKTOP_ICONS: i32 = 939;
-    const ICONS_IN_OVERVIEW: i32 = 993;
+    const DESKTOP_ICONS: i32 = 994;
+    const ICONS_IN_OVERVIEW: i32 = 1048;
 
     fn spiral_desktop_installed(session: &Session) {
         use std::os::unix::fs::PermissionsExt;
@@ -1340,7 +1348,7 @@ mod behaviour {
 
     #[test]
     fn screenshots_back_in_the_pictures() {
-        const RESET_FOLDER: (i32, i32) = (846, 703);
+        const RESET_FOLDER: (i32, i32) = (846, 758);
         let settings = Settings::standard().tall(970);
         settings.open(Page::Behaviour);
         settings.set(BEHAVIOUR, "screenshot-folder", "'/tmp/shots'");

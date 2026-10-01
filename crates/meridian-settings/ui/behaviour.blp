@@ -5,6 +5,11 @@ Adw.PreferencesPage page {
   Adw.PreferencesGroup windows_group {
     title: "Windows";
 
+    Adw.SwitchRow cascade_windows {
+      title: "Cascade New Windows";
+      subtitle: "Each opens a step down and across from the last, rather than in the middle";
+    }
+
     Adw.SwitchRow resize_with_right_button {
       title: "Resize with Right Button";
       subtitle: "Super and the right button resize a window; otherwise the middle button does";

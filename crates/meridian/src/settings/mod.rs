@@ -78,6 +78,9 @@ pub struct Behaviour {
     /// quarter at its corners, all of it at its top.
     pub edge_tiling: bool,
     pub tile_gaps: TileGaps,
+    /// Opens each new window offset down and across from the previous one
+    /// instead of centering it on the output.
+    pub cascade_windows: bool,
     /// How long the screen is in use each day, and each app, is kept.
     pub screen_time: bool,
     /// The pointer resting on a maximize button shows the ways the window
@@ -109,6 +112,7 @@ impl Default for Behaviour {
             resize_with_right_button: true,
             edge_tiling: true,
             tile_gaps: TileGaps { inner: 8, outer: 8 },
+            cascade_windows: false,
             screen_time: false,
             snap_layouts: true,
             hot_corner: true,

@@ -34,6 +34,8 @@ use crate::{
     window::{Centred, Window, WindowId, center},
 };
 
+const CASCADE: i32 = crate::titlebar::HEIGHT;
+
 fn centered_on(size: Size<i32, Logical>, area: Rectangle<i32, Logical>) -> Point<i32, Logical> {
     Point::from((
         area.loc.x + ((area.size.w - size.w) / 2).max(0),
@@ -301,6 +303,9 @@ impl State {
             ))
         });
         let over_parent = parent.map(|(over, ..)| over);
+        let cascaded = area
+            .filter(|_| parent.is_none() && self.shell.desktop.behaviour.cascade_windows)
+            .and_then(|area| self.cascaded(id, area));
         let active = self.current_workspace();
         let Some(window) = self.shell.window_mut(id) else {
             return;
@@ -321,14 +326,16 @@ impl State {
                 // Over the output it was filled on before it opened.
                 _ if filling => window.location,
                 (Some(over), _) => over,
-                (None, Some(area)) => centered_on(size, area),
+                (None, Some(area)) => cascaded.unwrap_or_else(|| centered_on(size, area)),
                 (None, None) => Point::default(),
             };
             window.centred =
-                (!filling && over_parent.is_none() && area.is_some()).then(|| Centred {
-                    at: window.location,
-                    middle: window.location + Point::from((size.w / 2, size.h / 2)),
-                });
+                (!filling && over_parent.is_none() && cascaded.is_none() && area.is_some()).then(
+                    || Centred {
+                        at: window.location,
+                        middle: window.location + Point::from((size.w / 2, size.h / 2)),
+                    },
+                );
         }
         if opening && parent.is_none() {
             self.apply_window_rule(id);
@@ -353,6 +360,26 @@ impl State {
             self.focus(Some(id));
         }
         self.tidy_workspaces();
+    }
+
+    fn cascaded(&self, id: WindowId, area: Rectangle<i32, Logical>) -> Option<Point<i32, Logical>> {
+        let size = self.shell.window(id)?.frame().size;
+        let last = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| {
+                window.id != id
+                    && self.shell.shows(window)
+                    && window.parent().is_none()
+                    && !window.fitted()
+                    && area.to_f64().contains(center(window.frame()))
+            })
+            .max_by_key(|window| window.id)?;
+        let at = last.location + Point::from((CASCADE, CASCADE));
+        let fits =
+            at.x + size.w <= area.loc.x + area.size.w && at.y + size.h <= area.loc.y + area.size.h;
+        Some(if fits { at } else { area.loc })
     }
 
     fn unmap(&mut self, id: WindowId) {

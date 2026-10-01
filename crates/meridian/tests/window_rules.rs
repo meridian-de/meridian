@@ -50,6 +50,23 @@ fn a_rule_sizes_and_places_the_windows_of_its_app() {
 }
 
 #[test]
+fn a_rule_s_place_wins_over_cascading() {
+    let session = Session::configured(|config| config.desktop.behaviour.cascade_windows = true);
+    session.change_settings(|desktop| {
+        desktop.window_rules = vec![WindowRule {
+            app_id: "ruled".to_owned(),
+            position: Some((40, 30)),
+            ..WindowRule::default()
+        }];
+    });
+    let (_other, _) = session.open_window(Solid::new("other", 0x0000FF).size(200, 150));
+    let (_ruled, window) = session.open_window(Solid::new("ruled", 0xFF0000).size(200, 150));
+    session.settle();
+    let window = session.window(window.id);
+    assert_eq!((window.x, window.y), (40, 30));
+}
+
+#[test]
 fn a_window_sent_to_another_workspace_leaves_the_user_where_they_are() {
     let session = ruled(WindowRule {
         title: "elsewhere".to_owned(),

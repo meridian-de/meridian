@@ -118,9 +118,10 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 14] = [
+const BEHAVIOUR_KEYS: [&str; 15] = [
     "resize-with-right-button",
     "edge-tiling",
+    "cascade-windows",
     "screen-time",
     "tile-gap-inner",
     "tile-gap-outer",
@@ -355,6 +356,7 @@ impl Store {
             desktop.behaviour.resize_with_right_button =
                 behaviour.boolean("resize-with-right-button");
             desktop.behaviour.edge_tiling = behaviour.boolean("edge-tiling");
+            desktop.behaviour.cascade_windows = behaviour.boolean("cascade-windows");
             desktop.behaviour.screen_time = behaviour.boolean("screen-time");
             desktop.behaviour.tile_gaps = super::TileGaps {
                 inner: behaviour.int("tile-gap-inner"),

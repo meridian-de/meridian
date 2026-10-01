@@ -549,6 +549,37 @@ fn a_window_opens_in_the_middle_whatever_its_app_s_last_one_did() {
     assert_eq!(middle(&session.window(again.id)), middle_of_screen);
 }
 
+fn cascading() -> Session {
+    Session::configured(|config| config.desktop.behaviour.cascade_windows = true)
+}
+
+#[test]
+fn cascaded_a_window_opens_a_step_down_and_across_from_the_last() {
+    let session = cascading();
+    let (width, height) = session.size;
+    let (_first_client, first) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    assert_eq!(
+        middle(&first),
+        (width / 2, height / 2),
+        "the first not in the middle"
+    );
+    let (_second_client, second) = session.open_window(Solid::new("blue", 0x0000FF).size(200, 100));
+    assert_eq!((second.x, second.y), (first.x + 40, first.y + 40));
+    let (_third_client, third) = session.open_window(Solid::new("green", 0x00FF00).size(300, 200));
+    assert_eq!((third.x, third.y), (second.x + 40, second.y + 40));
+}
+
+#[test]
+fn cascaded_a_window_past_the_edge_starts_again_at_the_top_left() {
+    let session = cascading();
+    let (width, height) = session.size;
+    let (_first_client, first) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    session.move_window(first.id, width - 320, height - 260);
+    session.settle();
+    let (_second_client, second) = session.open_window(Solid::new("blue", 0x0000FF).size(300, 200));
+    assert_eq!((second.x, second.y), (0, 0));
+}
+
 #[test]
 fn a_window_moved_by_hand_keeps_its_top_left_as_it_resizes_itself() {
     let session = Session::start();
