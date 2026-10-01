@@ -32,10 +32,7 @@ use smithay::{
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{
-        compositor::{
-            RectangleKind, SurfaceAttributes, TraversalAction, with_states,
-            with_surface_tree_downward,
-        },
+        compositor::{TraversalAction, with_states, with_surface_tree_downward},
         shell::wlr_layer::Layer,
     },
 };
@@ -434,58 +431,6 @@ impl Framing {
 
 fn whole(texture: &GlesTexture) -> Rectangle<f64, Logical> {
     Rectangle::from_size(texture.size().to_logical(1, Transform::Normal).to_f64())
-}
-
-const MOST_CLIENT_RADIUS: i32 = 32;
-
-fn square_corners(surface: &WlSurface, geometry: Rectangle<i32, Logical>) -> Radii {
-    let opaque = with_states(surface, |states| {
-        states
-            .cached_state
-            .get::<SurfaceAttributes>()
-            .current()
-            .opaque_region
-            .clone()
-    });
-    let Some(opaque) = opaque else {
-        return Radii::all(f64::from(CORNER_RADIUS));
-    };
-    let covers = |x: i32, y: i32| {
-        opaque.rects.iter().fold(false, |covered, &(kind, rect)| {
-            if rect.contains((x, y)) {
-                matches!(kind, RectangleKind::Add)
-            } else {
-                covered
-            }
-        })
-    };
-    let (left, top) = (geometry.loc.x, geometry.loc.y);
-    let (right, bottom) = (left + geometry.size.w - 1, top + geometry.size.h - 1);
-    // Along the top or bottom edge, from the corner in to where it is opaque.
-    let clear = |x: i32, y: i32, step: i32| {
-        (0..=MOST_CLIENT_RADIUS)
-            .find(|&n| covers(x + n * step, y))
-            .unwrap_or(MOST_CLIENT_RADIUS + 1)
-    };
-    let [top_left, top_right, bottom_right, bottom_left] = [
-        clear(left, top, 1),
-        clear(right, top, -1),
-        clear(right, bottom, -1),
-        clear(left, bottom, 1),
-    ];
-    let own = [top_left, top_right, bottom_right, bottom_left]
-        .into_iter()
-        .filter(|&clear| clear <= MOST_CLIENT_RADIUS)
-        .max()
-        .filter(|&radius| radius > 0)
-        .map_or(f64::from(CORNER_RADIUS), f64::from);
-    let cut = |clear: i32| if clear == 0 { own } else { 0.0 };
-    Radii {
-        top_left: cut(top_left),
-        top_right: cut(top_right),
-        bottom_right: cut(bottom_right),
-        bottom_left: cut(bottom_left),
-    }
 }
 
 impl Painter<'_> {
@@ -1199,7 +1144,7 @@ impl Painter<'_> {
                     );
                 self.elements.extend(elements.into_iter().map(|element| {
                     OutputElement::Content(posed(
-                        RoundedSurface::new(element, shaders, shape, radii, in_place, false, None),
+                        RoundedSurface::new(element, shaders, shape, radii, in_place, None),
                         Point::default(),
                         stretch,
                         moved,
@@ -1398,19 +1343,12 @@ impl Painter<'_> {
         self.titlebar(window, framing);
 
         let shape = place.physical_rect(framing.content);
-        // A client drawing around its window, its shadow, rounds its own
-        // corners: cutting them would cut its shadow there. Only those it
-        // leaves square are cut, its shadow bent round them. Around a frame
-        // of Meridian's, that is not shown anyway.
-        let shadowed = !window.decorated && framing.surface_offset != Point::default();
-        let radii = if window.decorated && framing.titlebar > 0.0 {
+        // A window with glass of its own draws its own shape and shadow.
+        let own_shape = !window.gets_shadow();
+        let radii = if own_shape {
+            Radii::default()
+        } else if window.decorated && framing.titlebar > 0.0 {
             Radii::bottom(framing.radius())
-        } else if shadowed {
-            let geometry = Rectangle::new(
-                Point::default() - framing.surface_offset,
-                framing.real_content.size,
-            );
-            square_corners(window.wl_surface(), geometry).scaled(framing.decor * framing.pose.round)
         } else {
             Radii::all(framing.radius())
         }
@@ -1429,17 +1367,17 @@ impl Painter<'_> {
         let real_shape = place
             .physical_rect(framing.real_content.to_f64())
             .to_i32_round::<i32>();
-        let surfaces = surfaces.into_iter().map(|element| {
+        let clip = shape.to_i32_round();
+        for element in surfaces {
             let conversion = conversions
                 .iter()
                 .find(|(id, _)| id == element.id())
                 .map(|&(_, conversion)| conversion);
-            let window_shadow = shadowed && *element.id() == own;
             // A surface reaching out of the window, a menu some clients draw
-            // on a surface of its own, is not the window's to round.
+            // on a surface of its own, is not the window's to round or cut.
             let reaching_out =
                 *element.id() != own && !lies_within(element.geometry(place.scale), real_shape);
-            posed(
+            let element = posed(
                 RoundedSurface::new(
                     element,
                     shaders,
@@ -1450,26 +1388,21 @@ impl Painter<'_> {
                         radii
                     },
                     in_place,
-                    window_shadow,
                     conversion,
                 ),
                 real_origin,
                 stretch,
                 moved,
-            )
-        });
-        if window.decorated {
-            // What a decorated client draws outside its geometry is not shown.
-            let clip = shape.to_i32_round();
-            self.elements.extend(
-                surfaces
-                    .filter_map(|element| {
-                        CropRenderElement::from_element(element, place.scale, clip)
-                    })
-                    .map(OutputElement::Clipped),
             );
-        } else {
-            self.elements.extend(surfaces.map(OutputElement::Content));
+            // What a client draws outside its geometry, a shadow or a
+            // margin of its own, is not shown.
+            if own_shape || reaching_out {
+                self.elements.push(OutputElement::Content(element));
+            } else if let Some(element) =
+                CropRenderElement::from_element(element, place.scale, clip)
+            {
+                self.elements.push(OutputElement::Clipped(element));
+            }
         }
     }
 

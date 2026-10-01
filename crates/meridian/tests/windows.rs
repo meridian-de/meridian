@@ -171,70 +171,43 @@ fn a_surface_reaching_out_of_its_window_is_not_cut_at_the_window_corner() {
 }
 
 #[test]
-fn a_client_rounding_its_own_corners_keeps_its_shadow_in_them() {
-    const SHADOW: u32 = 0x20_20_20;
+fn a_client_drawing_its_own_shadow_has_meridians_instead() {
+    const SHADOW: [u8; 3] = [0x20, 0x20, 0x20];
     let session = Session::start();
-    let (_client, window) = session.open_window(
-        Solid::new("shadowed", 0xFF0000)
-            .decorations(Decorations::Rounded)
-            .size(300, 200)
-            .margin(24)
-            .shadow(SHADOW),
-    );
-    let image = session.screenshot();
-    let (x, y) = (window.x, window.y);
-    for spot in [(x, y), (x + 2, y + 2), (x - 2, y - 2), (x - 2, y + 100)] {
-        assert_color(&image, spot, [0x20, 0x20, 0x20]);
-    }
-    assert_color(&image, (x + 20, y + 20), RED);
-}
-
-#[test]
-fn a_client_leaving_its_corners_square_under_its_shadow_has_them_rounded() {
-    const SHADOW: u32 = 0x20_20_20;
-    let session = Session::start();
-    let (_client, window) = session.open_window(
-        Solid::new("square", 0xFF0000)
-            .decorations(Decorations::Client)
-            .size(300, 200)
-            .margin(24)
-            .shadow(SHADOW),
-    );
-    let image = session.screenshot();
-    let (x, y) = (window.x, window.y);
-    for corner in [(x, y), (x + 299, y), (x, y + 199), (x + 299, y + 199)] {
-        assert_color(&image, corner, [0x20, 0x20, 0x20]);
-    }
-    for beyond in [(x - 20, y - 20), (x + 319, y + 219)] {
-        assert_color(&image, beyond, BACKGROUND);
-    }
-    assert_color(&image, (x + 150, y), RED);
-    assert_color(&image, (x - 2, y + 100), [0x20, 0x20, 0x20]);
-    assert_color(&image, (x - 20, y + 100), [0x20, 0x20, 0x20]);
-}
-
-#[test]
-fn a_client_shadowing_itself_without_an_opaque_region_is_rounded() {
-    const SHADOW: u32 = 0x20_20_20;
-    let session = Session::start();
-    let (_client, window) = session.open_window(
-        Solid::new("unmarked", 0xFF0000)
-            .decorations(Decorations::Client)
-            .size(300, 200)
-            .margin(24)
-            .shadow(SHADOW)
-            .tint(0xFEFF_0000),
-    );
-    let image = session.screenshot();
-    let (x, y) = (window.x, window.y);
-    for corner in [(x, y), (x + 299, y), (x, y + 199), (x + 299, y + 199)] {
-        let color = image.pixel(corner.0, corner.1);
-        assert!(
-            close_to(color, [0x20, 0x20, 0x20]),
-            "{color:02x?} at {corner:?}"
+    for decorations in [Decorations::Client, Decorations::Rounded] {
+        let (_client, window) = session.open_window(
+            Solid::new("shadowed", 0xFF0000)
+                .decorations(decorations)
+                .size(300, 200)
+                .margin(24)
+                .shadow(0x20_20_20),
         );
+        session.settle();
+        let image = session.screenshot();
+        let (x, y) = (window.x, window.y);
+        for beside in [(x - 20, y + 100), (x + 150, y + 219), (x - 2, y + 100)] {
+            let color = image.pixel(beside.0, beside.1);
+            assert!(
+                !close_to(color, SHADOW),
+                "{decorations:?}: {color:02x?} at {beside:?}"
+            );
+        }
+        let below = image.pixel(x + 150, y + 203);
+        assert!(
+            below[0] < BACKGROUND[0] - 4,
+            "{decorations:?}: {below:02x?}"
+        );
+        for corner in [(x, y), (x + 299, y), (x, y + 199), (x + 299, y + 199)] {
+            let color = image.pixel(corner.0, corner.1);
+            assert!(
+                !close_to(color, RED) && !close_to(color, SHADOW),
+                "{decorations:?}: {color:02x?} at {corner:?}"
+            );
+        }
+        assert_color(&image, (x + 150, y + 100), RED);
+        session.request(Request::Close(window.id));
+        session.wait_count(0);
     }
-    assert!(close_to(image.pixel(x + 150, y + 100), RED));
 }
 
 #[test]
@@ -253,8 +226,25 @@ fn a_client_side_frame_is_drawn_where_it_is_reported() {
     let (x, y) = (window.x, window.y);
     assert_color(&image, (x + 150, y), RED);
     assert_color(&image, (x + 299, y + 100), RED);
-    assert_color(&image, (x + 150, y - 1), BACKGROUND);
-    assert_color(&image, (x + 300, y + 100), BACKGROUND);
+    assert!(!close_to(image.pixel(x + 150, y - 1), RED));
+    assert!(!close_to(image.pixel(x + 300, y + 100), RED));
+}
+
+#[test]
+fn a_window_taking_only_sizes_held_to_takes_its_own_back_from_maximized() {
+    let session = Session::maximizing();
+    let (_client, window) = session.open_window(
+        Solid::new("held", 0xFF0000)
+            .size(300, 200)
+            .taking_only_held_sizes(),
+    );
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    assert!(session.window(window.id).width > 300);
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    let back = session.window(window.id);
+    assert_eq!((back.width, back.height), (window.width, window.height));
 }
 
 #[test]

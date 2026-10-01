@@ -23,7 +23,7 @@ use crate::{
 const EDGE: f64 = 2.0;
 const CORNER: f64 = 0.2;
 
-/// Every state a tile sets.
+/// The states telling a client it is tiled, one for each edge.
 pub const TILED: [XdgState; 4] = [
     XdgState::TiledLeft,
     XdgState::TiledRight,
@@ -225,20 +225,6 @@ impl Tile {
             bottom: edges.bottom && self.bottom.share() < 1.0,
             centred: false,
         }
-    }
-
-    /// The edges it keeps against the output's, for the client to square.
-    pub fn states(self) -> impl Iterator<Item = XdgState> {
-        let against = [
-            self.left.at == 0,
-            self.right.at == self.right.of,
-            self.top.at == 0,
-            self.bottom.at == self.bottom.of,
-        ];
-        TILED
-            .into_iter()
-            .zip(against)
-            .filter_map(|(state, against)| against.then_some(state))
     }
 }
 
@@ -610,10 +596,6 @@ mod tests {
         ] {
             assert_eq!(Tile::at(frame, area, gaps).area(area, gaps), frame);
         }
-        let states: Vec<XdgState> = Tile::at(Tile::LEFT.area(area, gaps), area, gaps)
-            .states()
-            .collect();
-        assert_eq!(states, Tile::LEFT.states().collect::<Vec<_>>());
     }
 
     #[test]

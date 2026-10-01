@@ -29,7 +29,7 @@ use crate::{
     render::snapshot::Reshaped,
     settings::{MinimizeEffect, TileGaps, WindowButton},
     state::{Closing, State},
-    tiling::{TILED, Tile},
+    tiling::Tile,
     titlebar::Titlebar,
     window::{Centred, Window, WindowId, center},
 };
@@ -188,8 +188,15 @@ impl State {
             self.apply_titlebar_rule(id);
             let size = self.opening_size(id);
             toplevel.with_pending_state(|state| state.size = size);
+            if let Some(window) = self.shell.window(id) {
+                window.tell_tiled();
+            }
             toplevel.send_configure();
             return;
+        }
+        // Glass a window takes on after it opened gives it its own shape.
+        if self.shell.window(id).is_some_and(Window::tell_tiled) {
+            toplevel.send_pending_configure();
         }
         self.keep_resize_anchor(id);
         self.keep_centred(id);
@@ -760,21 +767,13 @@ impl State {
         window.tile = Some(tile);
         // Kept apart, it is drawn as a window on its own, not squared
         // against the others.
-        let gapped = gaps != TileGaps::default();
-        window.gapped = gapped;
-        window.toplevel().with_pending_state(|state| {
-            state.states.unset(XdgState::Maximized);
-            // Tiled all round with room around it too: Meridian draws its
-            // corners and shadow, and some clients take the size asked of
-            // them only while tiled.
-            for tiled in TILED {
-                if gapped || tile.states().any(|edge| edge == tiled) {
-                    state.states.set(tiled);
-                } else {
-                    state.states.unset(tiled);
-                }
-            }
-        });
+        window.gapped = gaps != TileGaps::default();
+        window
+            .toplevel()
+            .with_pending_state(|state| state.states.unset(XdgState::Maximized));
+        // Told so even with glass of its own: some clients take the size
+        // asked of them only while tiled.
+        window.tell_tiled();
         self.fill(id, output);
     }
 
@@ -885,11 +884,7 @@ impl State {
         window.filling = None;
         window.gapped = false;
         if window.tile.take().is_some() {
-            window.toplevel().with_pending_state(|state| {
-                for tiled in TILED {
-                    state.states.unset(tiled);
-                }
-            });
+            window.tell_tiled();
         }
         if let Some(restore) = window.restore.take() {
             window.location = restore.loc;

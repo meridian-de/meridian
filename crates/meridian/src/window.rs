@@ -26,7 +26,7 @@ use crate::{
     glass::glass_of,
     grabs::Edges,
     render::{lamp::Lamp, shadow::SliceIds, snapshot::Reshaped},
-    tiling::Tile,
+    tiling::{TILED, Tile},
     titlebar::{self, Titlebar},
     workspaces::WorkspaceId,
 };
@@ -328,14 +328,29 @@ impl Window {
         self.fills() || self.tile.is_some()
     }
 
-    /// Given Meridian's shadow: framed by it, tiled and so told to draw no
-    /// shadow of its own, or drawing nothing around its window, neither
-    /// frame nor shadow, as frameless apps do; unless it has glass, whose
-    /// panes are as round as the client has them.
+    /// Given Meridian's shadow and corners: every window but one with glass
+    /// of its own, whose panes are as round as the client has them and
+    /// which draws its own shadow, unless it is tiled.
     pub fn gets_shadow(&self) -> bool {
-        self.decorated
-            || ((self.surface.geometry().loc == Point::default() || self.tile.is_some())
-                && glass_of(self.wl_surface()).is_none())
+        self.decorated || self.tile.is_some() || glass_of(self.wl_surface()).is_none()
+    }
+
+    /// Tells the client it is tiled on every edge when it gets Meridian's
+    /// shadow and corners, for it to draw square, with no shadow or margin
+    /// of its own around it. True when that changed.
+    pub fn tell_tiled(&self) -> bool {
+        let tiled = self.gets_shadow();
+        self.toplevel().with_pending_state(|state| {
+            let was = TILED.iter().all(|&edge| state.states.contains(edge));
+            for edge in TILED {
+                if tiled {
+                    state.states.set(edge);
+                } else {
+                    state.states.unset(edge);
+                }
+            }
+            was != tiled
+        })
     }
 
     /// Square, without a shadow: filling or covering an output, or tiled
