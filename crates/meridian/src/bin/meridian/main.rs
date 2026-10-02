@@ -81,8 +81,12 @@ struct Cli {
     greeter: bool,
 }
 
-fn parse_size(text: &str) -> Result<Size<i32, Physical>, String> {
-    let wrong = || format!("expected a size like 1600x900, got '{text}'");
+#[derive(Debug, thiserror::Error)]
+#[error("expected a size like 1600x900, got '{0}'")]
+struct SizeError(String);
+
+fn parse_size(text: &str) -> Result<Size<i32, Physical>, SizeError> {
+    let wrong = || SizeError(text.to_owned());
     let (width, height) = text.split_once('x').ok_or_else(wrong)?;
     let width: i32 = width.parse().map_err(|_| wrong())?;
     let height: i32 = height.parse().map_err(|_| wrong())?;

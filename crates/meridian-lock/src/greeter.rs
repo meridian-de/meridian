@@ -104,16 +104,27 @@ struct Monitor {
     curtain: gtk::Box,
 }
 
+#[derive(Debug, thiserror::Error)]
+enum StartError {
+    #[error("{} is not set", protocol::SOCKET_VARIABLE)]
+    NoSocket,
+    #[error("cannot reach {DM} at {path}: {source}")]
+    Unreachable {
+        path: String,
+        #[source]
+        source: glib::Error,
+    },
+}
+
 impl Greeter {
-    fn start(application: &adw::Application) -> Result<Rc<Self>, String> {
-        let path = std::env::var(protocol::SOCKET_VARIABLE)
-            .map_err(|_| format!("{} is not set", protocol::SOCKET_VARIABLE))?;
+    fn start(application: &adw::Application) -> Result<Rc<Self>, StartError> {
+        let path = std::env::var(protocol::SOCKET_VARIABLE).map_err(|_| StartError::NoSocket)?;
         let connection = SocketClientExt::connect(
             &gio::SocketClient::new(),
             &gio::UnixSocketAddress::new(std::path::Path::new(&path)),
             gio::Cancellable::NONE,
         )
-        .map_err(|error| format!("cannot reach {DM} at {path}: {error}"))?;
+        .map_err(|source| StartError::Unreachable { path, source })?;
         let input = gio::DataInputStream::new(&connection.input_stream());
         look::add_style();
         let greeter = Rc::new(Self {

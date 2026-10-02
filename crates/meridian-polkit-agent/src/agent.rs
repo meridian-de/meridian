@@ -38,6 +38,19 @@ const AUTHORITY: &str = "org.freedesktop.PolicyKit1.Authority";
 
 type Identities = Vec<(String, HashMap<String, Variant>)>;
 
+/// Why the agent is not taking polkit's requests.
+#[derive(Debug, thiserror::Error)]
+pub enum RegisterError {
+    #[error("no system bus: {0}")]
+    NoBus(#[source] glib::Error),
+    #[error("cannot find the login session: {0}")]
+    NoSession(#[source] glib::Error),
+    #[error("cannot put the agent on the bus: {0}")]
+    Export(#[source] glib::Error),
+    #[error("cannot register with polkitd: {0}")]
+    Refused(#[source] glib::Error),
+}
+
 pub struct Agent {
     shared: Rc<Shared>,
 }
@@ -52,13 +65,13 @@ struct Shared {
 
 impl Agent {
     /// Tells polkitd to send this login session's requests here.
-    pub async fn register() -> Result<Self, String> {
+    pub async fn register() -> Result<Self, RegisterError> {
         let system = gio::bus_get_future(BusType::System)
             .await
-            .map_err(|error| format!("no system bus: {error}"))?;
+            .map_err(RegisterError::NoBus)?;
         let session = login_session(&system)
             .await
-            .map_err(|error| format!("cannot find the login session: {error}"))?;
+            .map_err(RegisterError::NoSession)?;
         let subject = (
             "unix-session",
             HashMap::from([("session-id", session.to_variant())]),
@@ -97,7 +110,7 @@ impl Agent {
                 }
             })
             .build()
-            .map_err(|error| format!("cannot put the agent on the bus: {error}"))?;
+            .map_err(RegisterError::Export)?;
         shared.registration.set(Some(registration));
         let locale = std::env::var("LANG").unwrap_or_else(|_| "C".to_owned());
         system
@@ -116,7 +129,7 @@ impl Agent {
                 -1,
             )
             .await
-            .map_err(|error| format!("cannot register with polkitd: {error}"))?;
+            .map_err(RegisterError::Refused)?;
         Ok(Self { shared })
     }
 }

@@ -323,7 +323,15 @@ fn known_layouts() -> HashMap<String, String> {
     })
 }
 
-fn read_layouts(rules: &Path) -> Result<HashMap<String, String>, Box<dyn std::error::Error>> {
+#[derive(Debug, thiserror::Error)]
+enum RulesError {
+    #[error(transparent)]
+    Read(#[from] std::io::Error),
+    #[error(transparent)]
+    Parse(#[from] quick_xml::DeError),
+}
+
+fn read_layouts(rules: &Path) -> Result<HashMap<String, String>, RulesError> {
     let registry: Registry = quick_xml::de::from_str(&std::fs::read_to_string(rules)?)?;
     Ok(parse_layouts(registry))
 }
