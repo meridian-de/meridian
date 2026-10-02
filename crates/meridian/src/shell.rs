@@ -119,7 +119,15 @@ impl State {
             return;
         }
         let now = Instant::now();
-        let from = window.pose(now);
+        // Where it shows: spread out in the overview, when it is.
+        let shown = window.pose(now);
+        let from = self
+            .shell
+            .overview
+            .as_ref()
+            .filter(|overview| overview.active)
+            .and_then(|overview| overview.pose(id, now, shown))
+            .unwrap_or(shown);
         let rate = window
             .motion
             .map(|going| going.rate(now, window.target_pose()));

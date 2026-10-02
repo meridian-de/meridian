@@ -402,6 +402,44 @@ fn the_window_under_the_pointer_closes_from_its_button() {
 }
 
 #[test]
+fn a_window_closed_from_its_button_fades_where_it_is_spread() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.25;
+    });
+    overview.open();
+    let red = overview.window("red").id;
+    let place = overview.place(red);
+    let (width, height) = overview.session.size;
+    // Everywhere but red's place and a little round it.
+    let away: Vec<(i32, i32)> = (0..height)
+        .step_by(16)
+        .flat_map(|y| (0..width).step_by(16).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            !((place.x - 20..place.x + place.width + 20).contains(&x)
+                && (place.y - 20..place.y + place.height + 20).contains(&y))
+        })
+        .collect();
+    let (x, y) = place.center();
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(x),
+            y: f64::from(y),
+        }));
+    overview.session.settle();
+    overview.session.click(place.x + place.width, place.y);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(800);
+    while std::time::Instant::now() < deadline {
+        let shot = overview.session.screenshot();
+        let seen = away
+            .iter()
+            .find(|&&(x, y)| close_to(shot.pixel(x, y), rgb(WINDOWS[0].1)));
+        assert!(seen.is_none(), "red shown at {seen:?}, away from its place");
+    }
+}
+
+#[test]
 fn a_click_beside_the_windows_goes_back() {
     let overview = Overview::start(false);
     overview.open();
