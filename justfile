@@ -29,6 +29,8 @@ sysusersdir := destdir + prefix + "/lib/sysusers.d"
 tmpfilesdir := destdir + prefix + "/lib/tmpfiles.d"
 sysconfdir := destdir + "/etc"
 release := "target/release"
+schema_dir := "target/schemas"
+check_dir := "target/check"
 programs := "mdm meridian meridian-lock meridian-settings meridian-shell"
 helpers := "meridian-daemon meridian-dmem meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.
@@ -43,16 +45,31 @@ build:
 
 # Debug build.
 build-debug:
-    cargo build
+    cargo build --locked
 
-test:
-    cargo test --workspace
+# The settings schemas compiled into target/schemas, for running uninstalled.
+schemas:
+    mkdir -p {{schema_dir}}
+    cp data/*.gschema.xml {{schema_dir}}/
+    glib-compile-schemas --strict {{schema_dir}}
 
-# Lints: rustfmt, clippy and the schemas.
+# Run the compositor's debug build uninstalled, in a window of the session it is started from.
+run *args: schemas
+    GSETTINGS_SCHEMA_DIR={{schema_dir}} cargo run --locked -p meridian -- {{args}}
+
+# Formatting, clippy, Blueprint formatting, the schemas and the settings app's desktop entry.
 check:
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    blueprint-compiler format crates/meridian-settings/ui/*.blp
     glib-compile-schemas --strict --dry-run data
+    mkdir -p {{check_dir}}
+    {{paths}} data/org.meridian.Settings.desktop.in > {{check_dir}}/org.meridian.Settings.desktop
+    desktop-file-validate {{check_dir}}/org.meridian.Settings.desktop
+
+# Every crate's tests. They run a headless compositor on the GPU's render node.
+test:
+    cargo test --workspace --locked
 
 # Install the release build. Does not build: run `just build` first.
 install:
@@ -105,6 +122,7 @@ install:
     [ -n "{{destdir}}" ] || { modprobe i2c-dev && udevadm control --reload && udevadm trigger --subsystem-match=i2c-dev; } || true
     @echo "installed to {{prefix}}"
 
+# Remove what `install` put in place, with the same prefix.
 uninstall:
     systemctl disable --now meridian-dmem.service || true
     for program in {{programs}}; do rm -f {{bindir}}/$program; done
