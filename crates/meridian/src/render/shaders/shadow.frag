@@ -19,11 +19,14 @@ uniform float outline;
 // What each pixel lets through of what is under it, but for the window
 // itself: nothing is drawn under it, so a translucent one shows no slab.
 // The texture holds each layer's shape blurred across; this blurs it down.
+// It reaches a pixel in under the window's edge, so that a window drawn
+// scaled, its edge on other pixels than the shadow's, shows no line of
+// what is behind between the two.
 void main() {
     vec2 p = v_coords * image;
     vec2 blurs = blurred(p, vec2(0.0, 1.0), vec2(first.y, second.y), image);
     float kept = (1.0 - first.z * blurs.x) * (1.0 - second.z * blurs.y);
-    float window = coverage(p - vec2(margin), vec2(frame), vec4(radius));
+    float window = coverage(p - vec2(margin + 1.0), vec2(frame - 2.0), vec4(max(radius - 1.0, 0.0)));
     float line = coverage(p - vec2(margin - 1.0), vec2(frame + 2.0), vec4(radius + 1.0)) - window;
     float shadow = 1.0 - kept * (1.0 - outline * line);
     vec4 color = vec4(0.0, 0.0, 0.0, clamp(shadow * (1.0 - window), 0.0, 1.0)) * alpha;

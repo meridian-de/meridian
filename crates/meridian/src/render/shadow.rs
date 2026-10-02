@@ -407,12 +407,24 @@ impl Shadows {
             .zip(ids)
             .map(|(slice, id)| {
                 // Places edges directly instead of scaling sizes, so adjacent pieces
-                // that meet still do.
-                let edge = |at: i32, from: f64| (from + f64::from(at) * scale).round() as i32;
+                // that meet still do; those along the frame's own edges are
+                // taken in under it, so that no line of what is behind shows
+                // between a window drawn scaled and its shadow.
+                let edge = |at: i32, from: f64, far: i32| {
+                    let placed = from + f64::from(at) * scale;
+                    (if at == 0 {
+                        placed.ceil()
+                    } else if at == far {
+                        placed.floor()
+                    } else {
+                        placed.round()
+                    }) as i32
+                };
                 let dest = slice.dest;
-                let (left, top) = (edge(dest.loc.x, frame.loc.x), edge(dest.loc.y, frame.loc.y));
-                let right = edge(dest.loc.x + dest.size.w, frame.loc.x);
-                let bottom = edge(dest.loc.y + dest.size.h, frame.loc.y);
+                let left = edge(dest.loc.x, frame.loc.x, size.w);
+                let top = edge(dest.loc.y, frame.loc.y, size.h);
+                let right = edge(dest.loc.x + dest.size.w, frame.loc.x, size.w);
+                let bottom = edge(dest.loc.y + dest.size.h, frame.loc.y, size.h);
                 let location = Point::<i32, Logical>::from((left, top)) - origin;
                 TextureRenderElement::from_static_texture(
                     id.clone(),

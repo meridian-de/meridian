@@ -2411,6 +2411,29 @@ fn a_modal_dialog_stays_over_its_parent() {
 }
 
 #[test]
+fn no_line_of_the_backdrop_shows_between_a_spread_window_and_its_shadow() {
+    let overview = Overview::start(false);
+    overview.open();
+    let shot = overview.session.screenshot();
+    let light = |(x, y): (i32, i32)| shot.pixel(x, y).iter().map(|&c| u32::from(c)).sum::<u32>();
+    for (name, color, _) in WINDOWS {
+        let place = overview.place(overview.window(name).id);
+        let (cx, cy) = (place.x + place.width / 2, place.y + place.height / 2);
+        // The top is the window's titlebar, of another color.
+        for (dx, dy) in [(0, 1), (1, 0), (-1, 0)] {
+            let mut at = (cx, cy);
+            while close_to(shot.pixel(at.0, at.1), rgb(color)) {
+                at = (at.0 + dx, at.1 + dy);
+            }
+            // The shadow lightens going out; what is behind showing through
+            // at the edge is lighter than the shadow past it.
+            let (edge, past) = (light(at), light((at.0 + dx, at.1 + dy)));
+            assert!(edge <= past, "{name} past {at:?}: {edge} then {past}");
+        }
+    }
+}
+
+#[test]
 fn the_pointer_over_a_parent_picks_its_modal_dialog() {
     let overview = Overview::start(false);
     let _client = overview.session.open(
