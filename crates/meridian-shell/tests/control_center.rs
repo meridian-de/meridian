@@ -1965,6 +1965,7 @@ fn clear_all_closes_the_card_up_to_the_end() {
     });
     let notifier = Notifier::send(&session, false);
     let compositor = session.compositor();
+    wait_until("the bar", || compositor.outputs()[0].usable.y > 0);
     compositor.click(930, 16);
     let card_bottom = || {
         let image = compositor.screenshot();
@@ -2025,6 +2026,7 @@ fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
         .collect();
     let compositor = session.compositor();
     // Wherever the banners went, the notifications are listed.
+    wait_until("the bar", || compositor.outputs()[0].usable.y > 0);
     compositor.click(930, 16);
     let x = 760;
     let card_bottom = || {
@@ -2248,6 +2250,7 @@ fn an_app_s_notifications_go_together_until_all_are_asked_for() {
     let _testers: Vec<Notifier> = (0..3).map(|_| Notifier::send(&session, false)).collect();
     let _other = Notifier::send_from(&session, "Other", false);
     let compositor = session.compositor();
+    wait_until("the bar", || compositor.outputs()[0].usable.y > 0);
     compositor.click(930, 16);
     let card_bottom = || {
         let image = compositor.screenshot();
