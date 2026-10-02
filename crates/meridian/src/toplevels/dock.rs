@@ -115,23 +115,7 @@ impl State {
             let Some(window) = self.shell.window(window_box.window) else {
                 return false;
             };
-            let frame = self.box_of(window);
-            let corners = if window.square() { 0 } else { CORNER_RADIUS };
-            if window_box.resource.version() >= 2 && window_box.told_corners != Some(corners) {
-                window_box.told_corners = Some(corners);
-                window_box.resource.corners(corners);
-            }
-            let tiled = window.tile.is_some();
-            if window_box.resource.version() >= 3 && window_box.told_tiled != Some(tiled) {
-                window_box.told_tiled = Some(tiled);
-                window_box.resource.tiled(u32::from(tiled));
-            }
-            if window_box.told != Some(frame) {
-                window_box.told = Some(frame);
-                window_box
-                    .resource
-                    ._box(frame.loc.x, frame.loc.y, frame.size.w, frame.size.h);
-            }
+            self.tell_box(window_box, window);
             true
         });
         self.dock.boxes = boxes;
@@ -176,6 +160,26 @@ impl State {
             true
         });
         self.dock.icons = icons;
+    }
+
+    fn tell_box(&self, window_box: &mut WindowBox, window: &Window) {
+        let frame = self.box_of(window);
+        let corners = if window.square() { 0 } else { CORNER_RADIUS };
+        if window_box.resource.version() >= 2 && window_box.told_corners != Some(corners) {
+            window_box.told_corners = Some(corners);
+            window_box.resource.corners(corners);
+        }
+        let tiled = window.tile.is_some();
+        if window_box.resource.version() >= 3 && window_box.told_tiled != Some(tiled) {
+            window_box.told_tiled = Some(tiled);
+            window_box.resource.tiled(u32::from(tiled));
+        }
+        if window_box.told != Some(frame) {
+            window_box.told = Some(frame);
+            window_box
+                .resource
+                ._box(frame.loc.x, frame.loc.y, frame.size.w, frame.size.h);
+        }
     }
 
     fn box_of(&self, window: &Window) -> Rectangle<i32, Logical> {
@@ -418,13 +422,19 @@ impl Dispatch2<MeridianWindowBoxesV1, State> for Boxes {
         if let meridian_window_boxes_v1::Request::GetBox { id, toplevel } = request {
             let resource = data_init.init(id, BoxData);
             if let Some(window) = window_of(state, &toplevel) {
-                state.dock.boxes.push(WindowBox {
+                let mut window_box = WindowBox {
                     resource,
                     window,
                     told: None,
                     told_corners: None,
                     told_tiled: None,
-                });
+                };
+                // Sent immediately without waiting for the next frame, which may
+                // be a long way off when nothing moves.
+                if let Some(window) = state.shell.window(window) {
+                    state.tell_box(&mut window_box, window);
+                }
+                state.dock.boxes.push(window_box);
             }
         }
     }
