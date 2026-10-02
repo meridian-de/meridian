@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<schemalist>
+<schemalist gettext-domain="meridian">
   <schema id="org.meridian.behaviour" path="/org/meridian/behaviour/">
     <key name="resize-with-right-button" type="b">
       <default>true</default>

@@ -35,13 +35,17 @@ programs := "mdm meridian meridian-lock meridian-settings meridian-shell"
 helpers := "meridian-daemon meridian-dmem meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
+# A desktop entry with the translations of po/ merged in, on standard output.
+translated := "msgfmt --desktop -d po -o - --template"
+version := `sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1`
+issues := "https://github.com/sachesi/meridian/issues"
 
 default:
     @just --list
 
-# Release build of every program.
+# Release build of every program, looking for its translations under the install prefix.
 build:
-    cargo build --release --locked
+    LOCALEDIR={{prefix}}/share/locale cargo build --release --locked
 
 # Debug build.
 build-debug:
@@ -66,6 +70,7 @@ check:
     mkdir -p {{check_dir}}
     {{paths}} data/org.meridian.Settings.desktop.in > {{check_dir}}/org.meridian.Settings.desktop
     desktop-file-validate {{check_dir}}/org.meridian.Settings.desktop
+    for lang in $(cat po/LINGUAS); do msgfmt --check -o /dev/null po/$lang.po; done
 
 # Every crate's tests. They run a headless compositor on the GPU's render node.
 test:
@@ -74,6 +79,23 @@ test:
 # Advisories, licenses and sources of the dependencies.
 deny:
     cargo deny check
+
+# Regenerate po/meridian.pot from the sources, Blueprint files, desktop entries and schemas.
+pot:
+    xgettext --force-po --from-code=UTF-8 --package-name=meridian --package-version={{version}} \
+        --msgid-bugs-address={{issues}} --add-comments=Translators --sort-by-file \
+        --keyword=gettext_f --keyword=ngettext_f:1,2 --keyword=gettext_noop -o po/meridian.pot \
+        $(git ls-files 'crates/*/src/*.rs' 'crates/*/src/**/*.rs' | sort)
+    xgettext --join-existing --from-code=UTF-8 --language=C --keyword=_ --keyword=C_:1c,2 \
+        --add-comments=Translators --sort-by-file -o po/meridian.pot crates/meridian-settings/ui/*.blp
+    xgettext --join-existing --from-code=UTF-8 --language=Desktop --sort-by-file -o po/meridian.pot \
+        data/*.desktop.in data/desktop-menu/*.desktop.in
+    xgettext --join-existing --from-code=UTF-8 --sort-by-file -o po/meridian.pot data/*.gschema.xml
+
+# Merge the template into every po/<lang>.po listed in po/LINGUAS.
+po: pot
+    for lang in $(cat po/LINGUAS); do msgmerge --update --backup=none --quiet po/$lang.po po/meridian.pot; done
+    for lang in $(cat po/LINGUAS); do msgfmt --statistics -o /dev/null po/$lang.po; done
 
 # Install the release build. Does not build: run `just build` first.
 install:
@@ -102,19 +124,20 @@ install:
     # Started with the session, binding graphical-session.target.
     install -Dm644 data/meridian-session.target {{userunitdir}}/meridian-session.target
     # Display managers list the sessions they can start from wayland-sessions.
-    {{paths}} data/meridian.desktop.in > {{datadir}}/wayland-sessions/meridian.desktop
-    {{paths}} data/org.meridian.Settings.desktop.in > {{datadir}}/applications/org.meridian.Settings.desktop
+    {{translated}} data/meridian.desktop.in | {{paths}} > {{datadir}}/wayland-sessions/meridian.desktop
+    {{translated}} data/org.meridian.Settings.desktop.in | {{paths}} > {{datadir}}/applications/org.meridian.Settings.desktop
     # Glass' colours, for apps that draw glass here as the shell does.
     install -Dm644 data/glass.css {{datadir}}/meridian/glass.css
     # Spiral's desktop menu offers these two beside its own entries.
     mkdir -p {{datadir}}/spiral/desktop-menu
-    for entry in meridian-background meridian-displays; do {{paths}} data/desktop-menu/$entry.desktop.in > {{datadir}}/spiral/desktop-menu/$entry.desktop; done
+    for entry in meridian-background meridian-displays; do {{translated}} data/desktop-menu/$entry.desktop.in | {{paths}} > {{datadir}}/spiral/desktop-menu/$entry.desktop; done
     # The top bar's sound and the volume keys go through the daemon over D-Bus,
     # which starts it when first asked.
     {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
     {{paths}} data/org.freedesktop.impl.portal.desktop.meridian.service.in > {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     # Nothing D-Bus activates the shell, the locker or the agent; the session starts them.
-    for entry in meridian-shell meridian-lock meridian-polkit-agent; do {{paths}} data/$entry.desktop.in > {{sysconfdir}}/xdg/autostart/$entry.desktop; done
+    for entry in meridian-shell meridian-lock meridian-polkit-agent; do {{translated}} data/$entry.desktop.in | {{paths}} > {{sysconfdir}}/xdg/autostart/$entry.desktop; done
+    for lang in $(cat po/LINGUAS); do install -d {{datadir}}/locale/$lang/LC_MESSAGES; msgfmt -o {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo po/$lang.po; done
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
@@ -142,5 +165,6 @@ uninstall:
     rm -f {{userunitdir}}/meridian-session.target
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
+    for lang in $(cat po/LINGUAS); do rm -f {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo; done
     glib-compile-schemas {{datadir}}/glib-2.0/schemas || true
     update-desktop-database -q {{datadir}}/applications || true

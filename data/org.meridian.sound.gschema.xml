@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<schemalist>
+<schemalist gettext-domain="meridian">
   <schema id="org.meridian.sound" path="/org/meridian/sound/">
     <key name="volume-step" type="i">
       <range min="1" max="25"/>

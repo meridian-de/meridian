@@ -1,0 +1,907 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-10-03 01:27+0300\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: data/desktop-menu/meridian-background.desktop.in:3
+msgid "Change Background…"
+msgstr ""
+
+#: data/desktop-menu/meridian-displays.desktop.in:3
+msgid "Display Settings…"
+msgstr ""
+
+#: data/meridian-lock.desktop.in:3
+msgid "Meridian Screen Lock"
+msgstr ""
+
+#: data/meridian-polkit-agent.desktop.in:3
+msgid "Meridian Authentication Agent"
+msgstr ""
+
+#: data/meridian-shell.desktop.in:3
+msgid "Meridian Shell"
+msgstr ""
+
+#: data/meridian.desktop.in:3
+msgid "Meridian"
+msgstr ""
+
+#: data/meridian.desktop.in:4
+msgid "The Meridian desktop"
+msgstr ""
+
+#: data/org.meridian.Settings.desktop.in:3
+msgid "Settings"
+msgstr ""
+
+#: data/org.meridian.Settings.desktop.in:4
+msgid "Change the look of the desktop and when the screen locks"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:7
+msgid "How fast animations play"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:8
+msgid ""
+"A multiple of their usual speed, for the windows' animations and those of "
+"the dock, the top bar and its menus."
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:16
+msgid "How windows minimize"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:17
+msgid ""
+"\"scale\" shrinks a window into its dock icon; \"magic-lamp\" bends it down "
+"into the icon, when the dock is below the window."
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:21
+msgid "Whether the shell is made of glass"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:22
+msgid ""
+"What is behind the dock, the top bar's islands and the shell's cards shows "
+"through them blurred; otherwise they are solid."
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:27
+msgid "How clear glass is"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:28
+msgid ""
+"From 0, frosted, to 1, as clear as keeps text over glass readable: what is "
+"behind is blurred less, and dark glass darkens it less."
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:32
+msgid "The dark style on a schedule"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:33
+msgid ""
+"Turns the dark style on each day at dark-style-from and back to the light "
+"one at dark-style-until; either can still be chosen by hand in between."
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:38
+msgid "When the scheduled dark style starts"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:39
+#: data/org.meridian.notifications.gschema.xml:13
+msgid "In minutes after midnight, local time."
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:44
+msgid "When the scheduled dark style ends"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:45
+msgid ""
+"In minutes after midnight, local time; before dark-style-from, it ends the "
+"next day."
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:49
+msgid "Whether the shell is always dark"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:50
+msgid ""
+"The dock, the top bar, its menus and the Control Center stay dark in the "
+"light style too."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:6
+msgid "Resize windows with Super and the right button"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:7
+msgid ""
+"Otherwise Super and the middle button resize a window. Super and the left "
+"button always move it."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:11
+msgid "Tile windows dropped at the screen's edges"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:12
+msgid ""
+"A window dragged against the left or right edge of a display covers that "
+"half of it, against a corner that quarter, and against the top all of it."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:16
+msgid "Cascade new windows"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:17
+msgid ""
+"A new window opens a step down and across from the last one opened, rather "
+"than in the middle of the display."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:21
+msgid "Open windows in the terminal's place"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:22
+msgid ""
+"A window opened by a program run from a terminal takes the terminal's tile "
+"or place, the terminal hidden until the window closes and gives the place "
+"back."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:26
+msgid "Keep screen time"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:27
+msgid ""
+"How long the screen is on and unlocked each day, and each app in front, is "
+"kept on this computer for four weeks. Turned off, what was kept is forgotten."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:32
+msgid "Room between tiled windows"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:33
+msgid "In pixels, between windows tiled side by side; 0 has them touch."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:38
+msgid "Room around tiled windows"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:39
+msgid ""
+"In pixels, between tiled windows and the edges of the screen, the top bar "
+"and the dock; 0 has them touch."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:43
+msgid "Show snap layouts on the maximize button"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:44
+msgid ""
+"The pointer resting on a window's maximize button shows the ways the window "
+"can lie on the display, in halves, thirds and quarters; the part clicked "
+"lays it there."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:48
+msgid "Open the overview from the top left corner"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:49
+msgid ""
+"Pushing the pointer on into the top left corner of a display opens the "
+"overview, and closes it; not while a window is fullscreen there."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:53
+msgid "Hide the top bar in the overview"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:54
+msgid "The top bar fades out while the overview is open."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:58
+msgid "Hide the dock in the overview"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:59
+msgid "The dock fades out while the overview is open."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:63
+#: data/org.meridian.keybindings.gschema.xml:98
+msgid "Show how fast frames come"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:64
+msgid ""
+"The frames a second, how long drawing takes and how long input waits for the "
+"screen, in a corner of every display."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:68
+msgid "Prioritize CPU for the focused app"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:69
+msgid ""
+"While every CPU is busy, the focused app gets most of their time and apps in "
+"the background wait longer. Needs the cpu controller handed to the user's "
+"systemd, as it is by default."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:73
+msgid "Prioritize VRAM for the focused app"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:74
+msgid ""
+"When video memory runs out, the focused app keeps most of it and apps in the "
+"background are moved to system memory first. Needs Linux 6.15 or later and "
+"the meridian-dmem system service."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:78
+msgid "Show icons on the desktop"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:79
+msgid ""
+"The files of the desktop folder, Home, the trash and drives, as icons on the "
+"wallpaper, by spiral-desktop when it is installed."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:83
+msgid "Show the desktop's icons in the overview"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:84
+msgid ""
+"The icons on the desktop stay on the wallpaper of the workspaces' cards "
+"while the overview is open, rather than fading out."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:88
+msgid "Rules for windows as they open"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:89
+msgid ""
+"Each rule matches windows by app-id (s, whole, any case), title (s, anywhere "
+"in it) and tag (s, whole, what the app calls the window), empty for any, and "
+"sets what it has of: workspace (u, from one), width and height (i, both), x "
+"and y (i, both, from the top left of the display's free area), maximized, "
+"above and sticky (b), hidden-from-captures (b, black in screenshots, "
+"recordings and screen sharing), titlebar and shadow (b, Meridian's titlebar, "
+"or its shadow and corners, on the window or not, whatever the app asks for "
+"or the window looks like), and opacity (d, below one). Later rules win over "
+"earlier ones."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:93
+msgid "Where screenshots are saved"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:94
+msgid "A folder's path; empty for Screenshots in the Pictures folder."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:98
+msgid "Whether screenshots show the pointer"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:99
+msgid "Set from the screenshot tool, for the shots after too."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:103
+msgid "The emoji picked last"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:104
+msgid "The emoji picker's, the last one picked first."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:6
+msgid "How each set of displays was kept"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:7
+msgid ""
+"One layout per set of displays that were plugged in together, applied "
+"whenever that set is plugged in again. Each display is its connector, make, "
+"model and serial number, whether it is on, its width, height and refresh "
+"rate in mHz, its position, its wl_output transform, its scale, whether it is "
+"the primary display, whether its refresh rate is variable, and whether it "
+"shows high dynamic range."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:12
+msgid "How bright white is on a display in HDR"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:13
+msgid ""
+"In cd/m², for everything that is not made for high dynamic range: most "
+"windows and the desktop itself."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:17
+msgid "Night light"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:18
+msgid ""
+"The displays are shown warmer, with less blue, all the time or from one hour "
+"to another."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:23
+msgid "How warm night light is"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:24
+msgid "In kelvin: 6500 is the displays as they are, lower is warmer."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:28
+msgid "Night light only at night"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:29
+msgid ""
+"From night-light-from to night-light-to, fading in and out over half an "
+"hour; otherwise all the time."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:34
+msgid "The hour night light starts"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:40
+msgid "The hour night light ends"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:49
+msgid "When displays use a variable refresh rate"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:50
+msgid ""
+"For the displays that have it turned on: \"fullscreen\" only while a "
+"fullscreen window is on the display, so the desktop itself refreshes at a "
+"steady rate; \"always\" all the time."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:54
+msgid "Whether displays plugged in by cable have their brightness set"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:55
+msgid ""
+"Over DDC/CI, for displays that take it. Off, their buses are never opened."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:59
+msgid "Whether every display has the same brightness"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:60
+msgid ""
+"When the brightness of one display is set, every other display is set to the "
+"same level."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:65
+msgid "The lowest brightness a display is set to"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:66
+msgid "From 0 to 1; sliders and keys stop there."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:70
+msgid "Displays whose brightness is left alone"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:71
+msgid "By connector, such as DP-1."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:6
+msgid "Apps pinned to the dock"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:7
+msgid "Desktop file ids, in the order the dock shows them."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:16
+msgid "When the dock is shown"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:17
+msgid ""
+"\"always\" keeps it shown and windows clear of it; \"autohide\" hides it "
+"until the pointer reaches the bottom edge; \"dodge\" does so only while the "
+"window in use or a tiled window covers it."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:22
+msgid "Size of the dock's icons, in pixels"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:26
+msgid ""
+"Whether the dock shows only the apps with windows on the workspace shown"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:27
+msgid ""
+"Pinned apps stay; the pictures of windows minimized on other workspaces go "
+"too."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:31
+msgid ""
+"Whether an app that cannot open another window leaves the dock while all its "
+"windows are minimized"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:32
+msgid ""
+"The pictures of its windows stand for it, pinned or not. An app that can "
+"open another window stays, for that."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:36
+msgid "Whether Show Apps is among the dock's applets"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:40
+msgid "How Show Apps looks in the dock"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:41
+msgid "The name of an icon from the icon theme, or the URI of an image."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:45
+msgid "The order of the icons in Show Apps"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:46
+msgid ""
+"Desktop file ids, and the folders as \"folder:\" and their id, in the order "
+"they were dragged into. What is not listed comes after the rest; empty, the "
+"folders come first and then the apps, each by name."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:50
+msgid "The apps started last from Search or Show Apps"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:51
+msgid "Desktop file ids, the last one first."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:55
+msgid "How often each app was started from Search or Show Apps"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:56
+msgid ""
+"Desktop file ids and the number of times each was started, which order the "
+"apps a search finds alike."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:60
+msgid "Whether Search works out sums typed into it"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:61
+msgid "The result comes first, and Enter copies it."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:65
+msgid "Whether Search finds open windows by their titles"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:66
+msgid "A window found is brought forward when chosen."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:70
+msgid "Whether Search finds the pages of Settings"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:74
+msgid "Whether the Downloads folder is among the dock's applets"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:78
+msgid "Folders among the dock's applets"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:79
+msgid ""
+"URIs, in the order the dock shows them, each opening to what is newest in it."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:83
+msgid "Whether drives plugged in are among the dock's applets"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:87
+msgid "Whether the Trash is at the end of the dock"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:91
+msgid "Whether minimized windows keep drawing in the dock"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:92
+msgid ""
+"Otherwise the dock shows each as it was minimized. Windows drawing while "
+"minimized use more power."
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:96
+msgid "Whether icons grow under the pointer"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:101
+msgid "How much an icon under the pointer grows"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:102
+msgid ""
+"As a multiple of its size at rest; icons are never drawn larger than 128 "
+"pixels."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:6
+msgid "Open a terminal"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:7
+msgid ""
+"Runs $TERMINAL, or when it is not set the first installed of xdg-terminal-"
+"exec, ptyxis, kgx, foot, alacritty, kitty, konsole and xterm."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:11
+msgid "Open the home folder"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:12
+msgid "In the application that opens folders."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:16
+msgid "Lock the screen"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:20
+msgid "Show the overview"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:21
+msgid "Pressing Super alone shows it too."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:25
+msgid "Show the desktop"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:26
+msgid ""
+"Moves the windows aside, and brings them back. Opening or focusing a window "
+"brings them back too."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:30
+msgid "Tile the window on the left half"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:31
+msgid "A window tiled on the right half is put back as it was."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:35
+msgid "Tile the window on the right half"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:36
+msgid "A window tiled on the left half is put back as it was."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:40
+msgid "Make the window fullscreen, or put it back"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:44
+msgid "Call the scratchpad up, or send it away"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:45
+msgid ""
+"A workspace of its own shown over the one on the display with the pointer, "
+"its windows floating; the rest of the desktop is out of reach under its "
+"glass until it is sent away. It does not come up while it holds no window."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:49
+msgid "Send the window into the scratchpad, or back out of it"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:53
+msgid "Show the apps"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:54
+msgid "Opens the apps over all of the display, and closes them."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:58
+msgid "Search"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:59
+msgid ""
+"Opens Search, which finds apps, sums, open windows, the pages of Settings "
+"and what the session can be asked to do, and closes it."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:63
+msgid "Take a screenshot"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:64
+msgid "Opens the screenshot tool on the display the pointer is on."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:68
+msgid "Take a screenshot of the screen"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:69
+msgid ""
+"Saves and copies the display the pointer is on, without the screenshot tool."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:73
+msgid "Take a screenshot of a window"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:74
+msgid "Saves and copies the window in use, without the screenshot tool."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:78
+msgid "Show the clipboard history"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:79
+msgid ""
+"Lists the text copied since the session started, to put any of it back on "
+"the clipboard."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:83
+msgid "Pick an emoji"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:84
+msgid "The emoji picked is typed into the window in use."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:88
+msgid "Pick a colour on the screen"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:89
+msgid "The colour clicked next goes on the clipboard as #rrggbb."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:93
+msgid "Take the shortcuts back"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:94
+msgid ""
+"A window that has every key to itself, such as a remote desktop, gives the "
+"shortcuts back until it is focused again."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:99
+msgid ""
+"Shows or hides the frames a second, how long drawing takes and how long "
+"input waits for the screen, in a corner of every display."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:103
+msgid "Turn the volume up"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:107
+msgid "Turn the volume down"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:111
+msgid "Mute or unmute the sound"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:115
+msgid "Mute or unmute the microphone"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:119
+msgid "Make the display brighter"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:123
+msgid "Make the display dimmer"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:127
+msgid "Play or pause the media playing"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:131
+msgid "Go on to the next track"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:135
+msgid "Go back to the previous track"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:139
+msgid "Shortcuts that run a command"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:140
+msgid ""
+"Each is a name, a command run by /bin/sh, and a shortcut such as '<Super>b'; "
+"an empty shortcut turns it off."
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:144
+msgid "Shortcuts apps have in any app"
+msgstr ""
+
+#: data/org.meridian.keybindings.gschema.xml:145
+msgid ""
+"Each is an app's ID, the app's name for the shortcut, what it does, and a "
+"shortcut such as '<Control><Alt>m'; an empty shortcut leaves it unbound. An "
+"app is asked about once, the first time it asks for a shortcut through the "
+"portal."
+msgstr ""
+
+#: data/org.meridian.notifications.gschema.xml:6
+msgid "Do Not Disturb on a schedule"
+msgstr ""
+
+#: data/org.meridian.notifications.gschema.xml:7
+msgid ""
+"Turns Do Not Disturb on each day at do-not-disturb-from and off at do-not-"
+"disturb-until; it can still be turned on or off by hand in between."
+msgstr ""
+
+#: data/org.meridian.notifications.gschema.xml:12
+msgid "When scheduled Do Not Disturb starts"
+msgstr ""
+
+#: data/org.meridian.notifications.gschema.xml:18
+msgid "When scheduled Do Not Disturb ends"
+msgstr ""
+
+#: data/org.meridian.notifications.gschema.xml:19
+msgid ""
+"In minutes after midnight, local time; before do-not-disturb-from, it ends "
+"the next day."
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:12
+msgid "How the top bar looks"
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:13
+msgid ""
+"\"solid\" is a black bar whatever the style; \"scheme\" follows the light or "
+"dark style; \"floating\" leaves the bar clear, with its items on islands of "
+"their own; \"floating-bar\" rounds the whole bar and floats it clear of the "
+"edges."
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:17
+msgid "Show the workspaces"
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:18
+msgid ""
+"A dot for each workspace at the start of the bar, the one shown drawn long; "
+"clicking one switches to it."
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:22
+msgid "Show the focused window's icon"
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:31
+msgid "What names the focused window"
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:32
+msgid ""
+"Its title, the name of its app, or nothing. Clicking it opens the app's menu."
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:36
+msgid "Tray icons kept behind the chevron"
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:37
+msgid ""
+"The ids the apps give their icons. Icons an app says are passive go there "
+"too."
+msgstr ""
+
+#: data/org.meridian.sound.gschema.xml:7
+msgid "How far a volume key turns the volume"
+msgstr ""
+
+#: data/org.meridian.sound.gschema.xml:8
+msgid ""
+"In percent, for each press of a volume key, and again for each repeat while "
+"it is held."
+msgstr ""
+
+#: data/org.meridian.sound.gschema.xml:12
+msgid "Whether the volume goes past 100%"
+msgstr ""
+
+#: data/org.meridian.sound.gschema.xml:13
+msgid "Settings then turns the volume up to 150%, which can distort the sound."
+msgstr ""
+
+#: data/org.meridian.workspaces.gschema.xml:6
+msgid "Workspaces come and go with windows"
+msgstr ""
+
+#: data/org.meridian.workspaces.gschema.xml:7
+msgid ""
+"There is always one empty workspace after the others, and an empty one goes "
+"away once it is left. When false, there are as many as "
+"org.gnome.desktop.wm.preferences num-workspaces says."
+msgstr ""

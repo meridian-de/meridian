@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<schemalist>
+<schemalist gettext-domain="meridian">
   <schema id="org.meridian.workspaces" path="/org/meridian/workspaces/">
     <key name="dynamic" type="b">
       <default>true</default>

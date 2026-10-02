@@ -25,6 +25,7 @@ libpam-sys = "0.2"
 meridian-displays = { path = "crates/meridian-displays" }
 meridian-dmem = { path = "crates/meridian-dmem" }
 meridian-glass = { path = "crates/meridian-glass" }
+meridian-i18n = { path = "crates/meridian-i18n" }
 meridian-media = { path = "crates/meridian-media" }
 meridian-motion = { path = "crates/meridian-motion" }
 meridian-testing = { path = "crates/meridian-testing" }

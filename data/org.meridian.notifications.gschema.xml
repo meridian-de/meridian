@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<schemalist>
+<schemalist gettext-domain="meridian">
   <schema id="org.meridian.notifications" path="/org/meridian/notifications/">
     <key name="do-not-disturb-scheduled" type="b">
       <default>false</default>

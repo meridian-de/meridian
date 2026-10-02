@@ -1,0 +1,16 @@
+[package]
+name = "meridian-i18n"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The translations of the Meridian session's programs, and messages with named placeholders"
+repository.workspace = true
+publish = false
+
+[dependencies]
+gettext-rs = { version = "0.8", features = ["gettext-system"] }
+tracing.workspace = true
+
+[lints]
+workspace = true
