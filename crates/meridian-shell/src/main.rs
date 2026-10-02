@@ -138,6 +138,11 @@ fn main() -> glib::ExitCode {
             );
             return;
         }
+        // Its roundtrip on GTK's connection comes before the shell's Wayland
+        // reads that connection on a thread of its own: that thread can take
+        // the roundtrip's answer between two of its checks, and leave it
+        // waiting for good.
+        let glass = Glass::shared();
         let Some(wayland) = gdk::Display::default().as_ref().and_then(Wayland::new) else {
             glib::g_warning!(LOG_DOMAIN, "the shell needs a Wayland display");
             return;
@@ -149,7 +154,6 @@ fn main() -> glib::ExitCode {
         question::load_style();
         motion::add_timed_style(include_str!("pointer.css"));
         symbol::load_style();
-        let glass = Glass::shared();
         let shell = Rc::new(Shell {
             screenshots: Screenshots::new(&wayland, &glass, application),
             glass,
