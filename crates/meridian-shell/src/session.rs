@@ -47,11 +47,39 @@ pub fn call_logind(method: &'static str) {
     });
 }
 
+/// Why meridian gave no answer to go on.
+#[derive(Debug, thiserror::Error)]
+pub enum AskError {
+    #[error("MERIDIAN_SOCKET is not set")]
+    NoSocket,
+    #[error("the question was lost")]
+    Lost,
+    #[error("meridian did not answer: {0}")]
+    Unanswered(#[source] std::io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("meridian answered {answer:?}: {source}")]
+    Unreadable {
+        answer: String,
+        #[source]
+        source: serde_json::Error,
+    },
+    /// An answer without what was asked for.
+    #[error("meridian answered {0}")]
+    Unexpected(String),
+    /// What meridian said it could not do.
+    #[error("{0}")]
+    Refused(String),
+    #[error("no displays")]
+    NoDisplays,
+    #[error("a display without a name")]
+    Nameless,
+}
+
 /// Asks meridian something on its control socket, its words apart by the
 /// unit separator, and waits for the answer: a line of JSON.
-pub async fn ask_meridian(words: &[&str]) -> Result<String, String> {
-    let socket = std::env::var_os("MERIDIAN_SOCKET")
-        .ok_or_else(|| "MERIDIAN_SOCKET is not set".to_owned())?;
+pub async fn ask_meridian(words: &[&str]) -> Result<String, AskError> {
+    let socket = std::env::var_os("MERIDIAN_SOCKET").ok_or(AskError::NoSocket)?;
     let line = format!("{}\n", words.join("\x1f"));
     gio::spawn_blocking(move || {
         let mut stream = UnixStream::connect(&socket)?;
@@ -61,8 +89,8 @@ pub async fn ask_meridian(words: &[&str]) -> Result<String, String> {
         Ok::<_, std::io::Error>(answer)
     })
     .await
-    .map_err(|_| "the question was lost".to_owned())?
-    .map_err(|error| format!("meridian did not answer: {error}"))
+    .map_err(|_| AskError::Lost)?
+    .map_err(AskError::Unanswered)
 }
 
 /// Hears what meridian tells those who subscribe, a JSON value a line,
@@ -173,16 +201,15 @@ async fn lock_session() -> Result<(), glib::Error> {
 }
 
 /// The display the pointer is on, as meridian says.
-pub async fn pointer_output() -> Result<String, String> {
+pub async fn pointer_output() -> Result<String, AskError> {
     pointer_place().await.map(|(output, _)| output)
 }
 
 /// The display the pointer is on, as meridian says, and where on it the
 /// pointer is from its top left, when it says.
-pub async fn pointer_place() -> Result<(String, Option<(i32, i32)>), String> {
+pub async fn pointer_place() -> Result<(String, Option<(i32, i32)>), AskError> {
     let answer = ask_meridian(&["outputs"]).await?;
-    let outputs: serde_json::Value =
-        serde_json::from_str(&answer).map_err(|error| error.to_string())?;
+    let outputs: serde_json::Value = serde_json::from_str(&answer)?;
     let output = outputs["outputs"]
         .as_array()
         .and_then(|outputs| {
@@ -191,10 +218,8 @@ pub async fn pointer_place() -> Result<(String, Option<(i32, i32)>), String> {
                 .find(|output| output["pointer"] == true)
                 .or_else(|| outputs.first())
         })
-        .ok_or_else(|| "no displays".to_owned())?;
-    let name = output["name"]
-        .as_str()
-        .ok_or_else(|| "a display without a name".to_owned())?;
+        .ok_or(AskError::NoDisplays)?;
+    let name = output["name"].as_str().ok_or(AskError::Nameless)?;
     let at = output["pointer_at"].as_array().and_then(|at| {
         let coordinate = |index: usize| at.get(index)?.as_i64()?.try_into().ok();
         Some((coordinate(0)?, coordinate(1)?))

@@ -5,7 +5,11 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use adw::prelude::*;
 
-use crate::{Shell, session, wayland::Wayland};
+use crate::{
+    Shell,
+    session::{self, AskError},
+    wayland::Wayland,
+};
 
 const ACTION: &str = "pick-color";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -35,16 +39,15 @@ pub fn install(shell: &Rc<Shell>, application: &adw::Application) {
     application.add_action(&action);
 }
 
-fn color_of(answer: &str) -> Result<Option<String>, String> {
-    let answer: serde_json::Value =
-        serde_json::from_str(answer).map_err(|error| error.to_string())?;
+fn color_of(answer: &str) -> Result<Option<String>, AskError> {
+    let answer: serde_json::Value = serde_json::from_str(answer)?;
     if answer["ok"] != true {
         return Ok(None);
     }
     answer["color"]
         .as_str()
         .map(|color| Some(color.to_owned()))
-        .ok_or_else(|| format!("meridian answered {answer}"))
+        .ok_or_else(|| AskError::Unexpected(answer.to_string()))
 }
 
 async fn copy(wayland: &Wayland, color: &str) {

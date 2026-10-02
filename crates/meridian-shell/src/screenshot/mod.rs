@@ -21,7 +21,7 @@ use crate::{
     motion::{self, settings_if_installed},
     painted::Painted,
     session,
-    wayland::Wayland,
+    wayland::{PictureError, Wayland},
 };
 use meridian_glass::{Corners, Glass, Tier};
 
@@ -420,10 +420,38 @@ impl Frozen {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+enum ShotError {
+    #[error(transparent)]
+    Ask(#[from] session::AskError),
+    #[error(transparent)]
+    Picture(#[from] PictureError),
+    #[error("no display {0}")]
+    NoDisplay(String),
+    #[error("the display has no output")]
+    NoOutput,
+    #[error("the compositor gives no pictures of displays")]
+    NoPictures,
+    #[error("{}: {source}", .path.display())]
+    Load {
+        path: PathBuf,
+        #[source]
+        source: glib::Error,
+    },
+    #[error("{0} was not saved")]
+    Lost(String),
+    #[error("{shown} was not saved: {source}")]
+    Unsaved {
+        shown: String,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
 async fn freeze(
     wayland: &Wayland,
     connector: Option<String>,
-) -> Result<(gdk::Monitor, Frozen), String> {
+) -> Result<(gdk::Monitor, Frozen), ShotError> {
     let connector = match connector {
         Some(connector) => connector,
         None => session::pointer_output().await?,
@@ -433,14 +461,14 @@ async fn freeze(
         .iter()
         .flat_map(|monitors| monitors.iter::<gdk::Monitor>().flatten())
         .find(|monitor| monitor.connector().as_deref() == Some(connector.as_str()))
-        .ok_or_else(|| format!("no display {connector}"))?;
+        .ok_or(ShotError::NoDisplay(connector))?;
     let output = monitor
         .downcast_ref::<gdk_wayland::WaylandMonitor>()
         .and_then(gdk_wayland::WaylandMonitor::wl_output)
-        .ok_or("the display has no output")?;
+        .ok_or(ShotError::NoOutput)?;
     let [bare, pointed] = [false, true].map(|pointer| wayland.picture_output(&output, pointer));
     let (Some(bare), Some(pointed)) = (bare, pointed) else {
-        return Err("the compositor gives no pictures of displays".to_owned());
+        return Err(ShotError::NoPictures);
     };
     let frozen = Frozen {
         bare: bare.await?,
@@ -449,7 +477,7 @@ async fn freeze(
     Ok((monitor, frozen))
 }
 
-async fn picture_window((x, y): (i32, i32)) -> Result<gdk::Texture, String> {
+async fn picture_window((x, y): (i32, i32)) -> Result<gdk::Texture, ShotError> {
     let path = glib::user_runtime_dir().join(format!("window-shot-{}.png", std::process::id()));
     let answer = session::ask_meridian(&[
         "screenshot",
@@ -459,21 +487,23 @@ async fn picture_window((x, y): (i32, i32)) -> Result<gdk::Texture, String> {
         &path.to_string_lossy(),
     ])
     .await?;
-    let told: serde_json::Value = serde_json::from_str(&answer)
-        .map_err(|error| format!("meridian answered {answer:?}: {error}"))?;
+    let told: serde_json::Value = match serde_json::from_str(&answer) {
+        Ok(told) => told,
+        Err(source) => return Err(session::AskError::Unreadable { answer, source }.into()),
+    };
     if told["ok"] != true {
-        return Err(told["error"]
-            .as_str()
-            .unwrap_or("no picture of the window")
-            .to_owned());
+        let refused = told["error"].as_str().unwrap_or("no picture of the window");
+        return Err(session::AskError::Refused(refused.to_owned()).into());
     }
-    let shot =
-        gdk::Texture::from_filename(&path).map_err(|error| format!("{}: {error}", path.display()));
+    let shot = gdk::Texture::from_filename(&path).map_err(|source| ShotError::Load {
+        path: path.clone(),
+        source,
+    });
     let _ = std::fs::remove_file(&path);
     shot
 }
 
-async fn save(shot: &gdk::Texture, path: &Path) -> Result<glib::Bytes, String> {
+async fn save(shot: &gdk::Texture, path: &Path) -> Result<glib::Bytes, ShotError> {
     let mut downloader = gdk::TextureDownloader::new(shot);
     downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
     let (bytes, stride) = downloader.download_bytes();
@@ -498,8 +528,8 @@ async fn save(shot: &gdk::Texture, path: &Path) -> Result<glib::Bytes, String> {
         std::fs::rename(&part, &path).map(|()| png)
     })
     .await
-    .map_err(|_| format!("{shown} was not saved"))?
-    .map_err(|error| format!("{shown} was not saved: {error}"))
+    .map_err(|_| ShotError::Lost(shown.clone()))?
+    .map_err(|source| ShotError::Unsaved { shown, source })
 }
 
 struct Tool {

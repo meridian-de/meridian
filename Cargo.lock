@@ -1523,6 +1523,7 @@ dependencies = [
  "meridian-testing",
  "rustix 1.1.5",
  "serde_json",
+ "thiserror",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",

@@ -418,7 +418,7 @@ impl Wayland {
         &self,
         output: &WlOutput,
         pointer: bool,
-    ) -> Option<impl Future<Output = Result<gdk::Texture, String>> + use<>> {
+    ) -> Option<impl Future<Output = Result<gdk::Texture, PictureError>> + use<>> {
         let (manager, shm) = (self.screencopy.as_ref()?, self.shm.as_ref()?);
         let shot = Arc::new(Shot {
             shm: shm.clone(),
@@ -1055,12 +1055,29 @@ struct Shot {
     progress: Mutex<ShotProgress>,
 }
 
+/// Why the compositor's picture of a display did not come.
+#[derive(Debug, thiserror::Error)]
+pub enum PictureError {
+    #[error("a picture in {0:?}, which is not drawn here")]
+    Format(wl_shm::Format),
+    #[error("no memory for the picture: {0}")]
+    Memory(#[source] std::io::Error),
+    #[error("the compositor did not picture the display")]
+    Refused,
+    #[error("the compositor offered no memory picture")]
+    NoLayout,
+    #[error("a picture came without memory for it")]
+    NoMemory,
+    #[error("the picture could not be read: {0}")]
+    Unread(#[source] std::io::Error),
+}
+
 #[derive(Default)]
 struct ShotProgress {
     offered: Option<Layout>,
     memory: Option<(File, WlBuffer)>,
     upside_down: bool,
-    taken: Option<Result<OutputPicture, String>>,
+    taken: Option<Result<OutputPicture, PictureError>>,
     waker: Option<Waker>,
 }
 
@@ -1079,7 +1096,7 @@ struct OutputPicture {
 }
 
 impl OutputPicture {
-    fn texture(self) -> Result<gdk::Texture, String> {
+    fn texture(self) -> Result<gdk::Texture, PictureError> {
         let Layout {
             format,
             width,
@@ -1091,7 +1108,7 @@ impl OutputPicture {
             wl_shm::Format::Xrgb8888 => gdk::MemoryFormat::B8g8r8x8,
             wl_shm::Format::Abgr8888 => gdk::MemoryFormat::R8g8b8a8Premultiplied,
             wl_shm::Format::Xbgr8888 => gdk::MemoryFormat::R8g8b8x8,
-            other => return Err(format!("a picture in {other:?}, which is not drawn here")),
+            other => return Err(PictureError::Format(other)),
         };
         let mut pixels = self.pixels;
         if self.upside_down {
@@ -1118,13 +1135,13 @@ impl Shot {
         frame: &ZwlrScreencopyFrameV1,
         layout: Layout,
         handle: &QueueHandle<State>,
-    ) -> Result<(File, WlBuffer), String> {
+    ) -> Result<(File, WlBuffer), PictureError> {
         let size = layout.stride * layout.height;
         let file = rustix::fs::memfd_create("meridian-screenshot", rustix::fs::MemfdFlags::CLOEXEC)
             .map(File::from)
-            .map_err(|error| format!("no memory for the picture: {error}"))?;
+            .map_err(|error| PictureError::Memory(error.into()))?;
         file.set_len(u64::from(size.unsigned_abs()))
-            .map_err(|error| format!("no memory for the picture: {error}"))?;
+            .map_err(PictureError::Memory)?;
         let pool = self.shm.create_pool(file.as_fd(), size, handle, ());
         let buffer = pool.create_buffer(
             0,
@@ -1188,9 +1205,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, Arc<Shot>> for State {
                 None
             }
             zwlr_screencopy_frame_v1::Event::Ready { .. } => Some(read_picture(&mut progress)),
-            zwlr_screencopy_frame_v1::Event::Failed => {
-                Some(Err("the compositor did not picture the display".to_owned()))
-            }
+            zwlr_screencopy_frame_v1::Event::Failed => Some(Err(PictureError::Refused)),
             _ => None,
         };
         if let Some(finished) = finished {
@@ -1211,12 +1226,12 @@ fn ask_copy(
     progress: &mut ShotProgress,
     frame: &ZwlrScreencopyFrameV1,
     handle: &QueueHandle<State>,
-) -> Option<Result<OutputPicture, String>> {
+) -> Option<Result<OutputPicture, PictureError>> {
     if progress.memory.is_some() {
         return None;
     }
     let Some(layout) = progress.offered else {
-        return Some(Err("the compositor offered no memory picture".to_owned()));
+        return Some(Err(PictureError::NoLayout));
     };
     match shot.copy_into_memory(frame, layout, handle) {
         Ok(memory) => {
@@ -1227,13 +1242,13 @@ fn ask_copy(
     }
 }
 
-fn read_picture(progress: &mut ShotProgress) -> Result<OutputPicture, String> {
+fn read_picture(progress: &mut ShotProgress) -> Result<OutputPicture, PictureError> {
     let (Some(layout), Some((file, _))) = (progress.offered, progress.memory.as_ref()) else {
-        return Err("a picture came without memory for it".to_owned());
+        return Err(PictureError::NoMemory);
     };
     let mut pixels = vec![0; (layout.stride * layout.height).unsigned_abs() as usize];
     file.read_exact_at(&mut pixels, 0)
-        .map_err(|error| format!("the picture could not be read: {error}"))?;
+        .map_err(PictureError::Unread)?;
     Ok(OutputPicture {
         pixels,
         layout,
