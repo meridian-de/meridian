@@ -14,7 +14,7 @@ use meridian::{
     settings::Wallpaper,
 };
 use smithay::utils::{Physical, Size};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
 const COMMANDS: &str = "\
 Commands, for the compositor of this session, answering as text or, with
@@ -130,7 +130,9 @@ fn main() -> ExitCode {
 fn log() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            EnvFilter::builder()
+                .with_default_directive(LevelFilter::WARN.into())
+                .from_env_lossy(),
         )
         .with_writer(std::io::stderr)
         .with_ansi(std::io::stderr().is_terminal())

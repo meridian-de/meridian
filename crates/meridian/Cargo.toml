@@ -30,8 +30,8 @@ serde.workspace = true
 serde_json.workspace = true
 smithay-drm-extras.workspace = true
 thiserror.workspace = true
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable"] }
 wayland-scanner.workspace = true
