@@ -72,6 +72,12 @@ impl Shots {
         self.session.compositor().settle();
     }
 
+    fn choose(&self, index: usize) {
+        let (x, y) = self.mode_button(index);
+        self.session.compositor().click(x, y);
+        self.session.compositor().settle();
+    }
+
     fn mode_button(&self, index: usize) -> (i32, i32) {
         let image = self.screenshot();
         let width = i32::try_from(image.width).expect("a width");
@@ -196,8 +202,7 @@ fn a_dragged_selection_is_saved() {
 fn a_window_is_saved_by_clicking_it() {
     let shots = Shots::start();
     shots.open();
-    let (x, y) = shots.mode_button(1);
-    shots.session.compositor().click(x, y);
+    shots.choose(1);
     let (x, y) = shots.middle();
     shots.session.compositor().click(x, y);
     assert_alone_with_its_shadow(&shots);
@@ -225,8 +230,7 @@ fn assert_alone_with_its_shadow(shots: &Shots) {
 fn the_screen_is_saved_whole() {
     let shots = Shots::start();
     shots.open();
-    let (x, y) = shots.mode_button(2);
-    shots.session.compositor().click(x, y);
+    shots.choose(2);
     let (x, y) = shots.middle();
     shots.session.compositor().click(x, y);
     let screen = shots.session.compositor().outputs()[0].clone();
@@ -271,8 +275,7 @@ fn the_pointer_is_in_the_shots_once_asked_for() {
     assert_eq!(around(&pixels, width), 0, "a pointer never asked for");
     fs::remove_file(saved).expect("the first shot gone");
     shots.open();
-    let (button_x, button_y) = shots.mode_button(3);
-    compositor.click(button_x, button_y);
+    shots.choose(3);
     wait_until("the pointer kept shown", || {
         let mut command = shots.session.command("gsettings");
         command.args(["get", "org.meridian.behaviour", "screenshot-pointer"]);
@@ -292,8 +295,7 @@ fn the_pointer_is_in_the_shots_once_asked_for() {
 fn a_shot_saved_is_on_the_clipboard_too() {
     let shots = Shots::start();
     shots.open();
-    let (x, y) = shots.mode_button(2);
-    shots.session.compositor().click(x, y);
+    shots.choose(2);
     let (x, y) = shots.middle();
     shots.session.compositor().click(x, y);
     let saved = fs::read(shots.saved()).expect("the shot saved");
@@ -378,8 +380,7 @@ fn a_window_chosen_is_outlined_round_as_it_is() {
     let corner = (window.x + 1, window.y + 1);
     let before = shots.screenshot().pixel(corner.0, corner.1);
     shots.open();
-    let (x, y) = shots.mode_button(1);
-    shots.session.compositor().click(x, y);
+    shots.choose(1);
     let (x, y) = shots.middle();
     shots.session.compositor().move_pointer(x, y);
     shots.session.compositor().settle();
