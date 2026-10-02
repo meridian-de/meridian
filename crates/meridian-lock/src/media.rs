@@ -7,6 +7,7 @@ use std::{
 };
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 use meridian_media::{Players, Playing};
 
 const COVER_SIZE: i32 = 48;
@@ -99,9 +100,17 @@ impl Media {
             card.append(&button);
             button
         };
-        let previous = button("media-skip-backward-symbolic", "Previous", "Previous");
-        let play_pause = button("media-playback-start-symbolic", "Play", "PlayPause");
-        let next = button("media-skip-forward-symbolic", "Next", "Next");
+        let previous = button(
+            "media-skip-backward-symbolic",
+            &gettext("Previous"),
+            "Previous",
+        );
+        let play_pause = button(
+            "media-playback-start-symbolic",
+            &gettext("Play"),
+            "PlayPause",
+        );
+        let next = button("media-skip-forward-symbolic", &gettext("Next"), "Next");
         let widget = card.clone().upcast();
         let card = Card {
             card,
@@ -191,8 +200,11 @@ impl Card {
         } else {
             "media-playback-start-symbolic"
         });
-        self.play_pause
-            .set_tooltip_text(Some(if playing.playing { "Pause" } else { "Play" }));
+        self.play_pause.set_tooltip_text(Some(&if playing.playing {
+            gettext("Pause")
+        } else {
+            gettext("Play")
+        }));
         self.previous.set_sensitive(playing.can_go_previous);
         self.play_pause.set_sensitive(playing.can_play_pause);
         self.next.set_sensitive(playing.can_go_next);

@@ -9,6 +9,7 @@ use std::{
 
 use adw::prelude::*;
 use gio::{DBusCallFlags, DBusSignalFlags, SignalSubscription};
+use meridian_i18n::ngettext_f;
 
 const SERVER: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
@@ -148,11 +149,12 @@ fn fill(card: &gtk::Box, apps: &[App]) {
         );
         row.append(
             &gtk::Label::builder()
-                .label(if *count == 1 {
-                    "1 notification".to_owned()
-                } else {
-                    format!("{count} notifications")
-                })
+                .label(ngettext_f(
+                    "{count} notification",
+                    "{count} notifications",
+                    *count,
+                    &[("count", &count.to_string())],
+                ))
                 .css_classes(["dim-label"])
                 .build(),
         );

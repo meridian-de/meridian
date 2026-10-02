@@ -21,6 +21,7 @@ use crate::locker::Locker;
 
 fn main() -> glib::ExitCode {
     log();
+    meridian_i18n::init();
     if std::env::args()
         .skip(1)
         .any(|argument| argument == "--greeter")

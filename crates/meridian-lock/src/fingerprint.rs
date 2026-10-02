@@ -9,6 +9,7 @@ use std::{
 
 use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, SignalSubscription, prelude::*};
 use glib::{Variant, VariantTy, variant::ObjectPath};
+use meridian_i18n::gettext;
 
 const SERVICE: &str = "net.reactivated.Fprint";
 const MANAGER_PATH: &str = "/net/reactivated/Fprint/Manager";
@@ -143,7 +144,7 @@ impl Reader {
             "verify-match" => (self.handlers.matched)(),
             "verify-no-match" => {
                 self.misses.set(self.misses.get() + 1);
-                (self.handlers.told)("Fingerprint not recognized");
+                (self.handlers.told)(&gettext("Fingerprint not recognized"));
                 if self.misses.get() < TRIES {
                     self.again();
                 } else {
@@ -152,11 +153,11 @@ impl Reader {
             }
             // The reader is gone, or failed.
             _ if done => self.give_up(),
-            retry => (self.handlers.told)(match retry {
-                "verify-swipe-too-short" => "Swipe was too short, try again",
-                "verify-finger-not-centered" => "Center your finger on the reader",
-                "verify-remove-and-retry" => "Lift your finger and try again",
-                _ => "Try your finger again",
+            retry => (self.handlers.told)(&match retry {
+                "verify-swipe-too-short" => gettext("Swipe was too short, try again"),
+                "verify-finger-not-centered" => gettext("Center your finger on the reader"),
+                "verify-remove-and-retry" => gettext("Lift your finger and try again"),
+                _ => gettext("Try your finger again"),
             }),
         }
     }

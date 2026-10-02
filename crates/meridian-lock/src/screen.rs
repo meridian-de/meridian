@@ -12,6 +12,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk4_session_lock::Instance;
+use meridian_i18n::gettext;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -281,9 +282,9 @@ impl LockScreen {
             fingerprint::Handlers {
                 ready: Box::new(move |scan| {
                     if let Some(screen) = ready.upgrade() {
-                        screen.show_hint(match scan {
-                            Scan::Press => "Or touch the fingerprint reader",
-                            Scan::Swipe => "Or swipe a finger on the reader",
+                        screen.show_hint(&match scan {
+                            Scan::Press => gettext("Or touch the fingerprint reader"),
+                            Scan::Swipe => gettext("Or swipe a finger on the reader"),
                         });
                     }
                 }),
@@ -454,7 +455,7 @@ impl LockScreen {
                 .await
                 .unwrap_or_else(|_| pam::Verdict {
                     accepted: false,
-                    message: Some("the password could not be checked".to_owned()),
+                    message: Some(gettext("the password could not be checked")),
                 });
             let Some(screen) = weak.upgrade() else {
                 return;
@@ -467,7 +468,8 @@ impl LockScreen {
                 return;
             }
             screen.set_checking(false);
-            screen.show_status(verdict.message.as_deref().unwrap_or("Wrong password"));
+            let wrong = verdict.message.unwrap_or_else(|| gettext("Wrong password"));
+            screen.show_status(&wrong);
             for monitor in screen.monitors.borrow().iter() {
                 look::refuse(&monitor.entry, true);
             }

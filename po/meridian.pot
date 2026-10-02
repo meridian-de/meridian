@@ -16,10 +16,107 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
+#: crates/meridian-lock/src/fingerprint.rs:147
+msgid "Fingerprint not recognized"
+msgstr ""
+
+#: crates/meridian-lock/src/fingerprint.rs:157
+msgid "Swipe was too short, try again"
+msgstr ""
+
+#: crates/meridian-lock/src/fingerprint.rs:158
+msgid "Center your finger on the reader"
+msgstr ""
+
+#: crates/meridian-lock/src/fingerprint.rs:159
+msgid "Lift your finger and try again"
+msgstr ""
+
+#: crates/meridian-lock/src/fingerprint.rs:160
+msgid "Try your finger again"
+msgstr ""
+
+#: crates/meridian-lock/src/greeter.rs:405
+msgid "No one can log in"
+msgstr ""
+
+#: crates/meridian-lock/src/greeter.rs:797
+msgid "Desktop"
+msgstr ""
+
+#: crates/meridian-lock/src/greeter.rs:802
+msgid "Power Off, Restart or Suspend"
+msgstr ""
+
+#: crates/meridian-lock/src/greeter.rs:847
+msgid "Suspend"
+msgstr ""
+
+#: crates/meridian-lock/src/greeter.rs:848
+msgid "Restart"
+msgstr ""
+
+#: crates/meridian-lock/src/greeter.rs:849
+msgid "Power Off"
+msgstr ""
+
+#: crates/meridian-lock/src/logind.rs:124
+msgid "Lock the screen before the system sleeps"
+msgstr ""
+
+#: crates/meridian-lock/src/look.rs:52
 #: crates/meridian-polkit-agent/src/authentication.rs:164
 #: crates/meridian-polkit-agent/src/authentication.rs:503
 msgid "Password"
+msgstr ""
+
+#: crates/meridian-lock/src/media.rs:107
+msgid "Previous"
+msgstr ""
+
+#: crates/meridian-lock/src/media.rs:112 crates/meridian-lock/src/media.rs:208
+msgid "Play"
+msgstr ""
+
+#: crates/meridian-lock/src/media.rs:115
+msgid "Next"
+msgstr ""
+
+#: crates/meridian-lock/src/media.rs:206
+msgid "Pause"
+msgstr ""
+
+#: crates/meridian-lock/src/notifications.rs:155
+#, rust-format
+msgid "{count} notification"
+msgid_plural "{count} notifications"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-lock/src/pam.rs:41
+msgid "the user name is not one PAM can take"
+msgstr ""
+
+#: crates/meridian-lock/src/pam.rs:48
+msgid "the password is not one PAM can take"
+msgstr ""
+
+#: crates/meridian-lock/src/screen.rs:302
+msgid "Or touch the fingerprint reader"
+msgstr ""
+
+#: crates/meridian-lock/src/screen.rs:303
+msgid "Or swipe a finger on the reader"
+msgstr ""
+
+#: crates/meridian-lock/src/screen.rs:475
+msgid "the password could not be checked"
+msgstr ""
+
+#: crates/meridian-lock/src/screen.rs:488
+msgid "Wrong password"
 msgstr ""
 
 #: crates/meridian-polkit-agent/src/authentication.rs:181

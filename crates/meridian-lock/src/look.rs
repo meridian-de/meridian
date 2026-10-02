@@ -3,6 +3,7 @@
 //! on under it.
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 
 const STYLE: &str = include_str!("look.css");
 
@@ -48,7 +49,7 @@ pub fn time_and_date(interface: Option<&gio::Settings>) -> Option<(String, Strin
 pub fn password_entry(buffer: &gtk::PasswordEntryBuffer) -> gtk::PasswordEntry {
     let entry = gtk::PasswordEntry::new();
     entry.set_show_peek_icon(true);
-    entry.set_property("placeholder-text", "Password");
+    entry.set_property("placeholder-text", gettext("Password"));
     entry.add_css_class("lock-entry");
     entry.set_halign(gtk::Align::Center);
     if let Some(text) = entry.delegate().and_downcast::<gtk::Text>() {

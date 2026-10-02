@@ -5,6 +5,7 @@ use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
 
 use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, SignalSubscription, prelude::*};
 use glib::{VariantTy, variant::Handle};
+use meridian_i18n::gettext;
 
 const SERVICE: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
@@ -118,7 +119,7 @@ impl Logind {
                     &(
                         "sleep",
                         "Meridian",
-                        "Lock the screen before the system sleeps",
+                        &gettext("Lock the screen before the system sleeps"),
                         "delay",
                     )
                         .to_variant(),

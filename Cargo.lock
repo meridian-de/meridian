@@ -1484,6 +1484,7 @@ dependencies = [
  "libc",
  "libpam-sys",
  "meridian-dm",
+ "meridian-i18n",
  "meridian-media",
  "meridian-testing",
  "rustix 1.1.5",

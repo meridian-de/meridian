@@ -12,6 +12,7 @@ use libpam_sys::{
     PAM_PROMPT_ECHO_ON, PAM_REFRESH_CRED, PAM_SUCCESS, PAM_TEXT_INFO, pam_authenticate, pam_conv,
     pam_end, pam_handle, pam_message, pam_response, pam_setcred, pam_start, pam_strerror,
 };
+use meridian_i18n::gettext;
 use zeroize::Zeroizing;
 
 /// Whether PAM took the password, and what it said when it said anything.
@@ -36,14 +37,14 @@ pub fn authenticate(service: &str, user: &str, password: &Zeroizing<String>) -> 
         message: Some(message.to_owned()),
     };
     let (Ok(service), Ok(user)) = (CString::new(service), CString::new(user)) else {
-        return refused("the user name is not one PAM can take");
+        return refused(&gettext("the user name is not one PAM can take"));
     };
     // Room for the nul up front: growing would leave a copy behind.
     let mut bytes = Zeroizing::new(Vec::with_capacity(password.len() + 1));
     bytes.extend_from_slice(password.as_bytes());
     bytes.push(0);
     let Ok(password) = CStr::from_bytes_with_nul(&bytes) else {
-        return refused("the password is not one PAM can take");
+        return refused(&gettext("the password is not one PAM can take"));
     };
     let mut attempt = Attempt {
         user: &user,

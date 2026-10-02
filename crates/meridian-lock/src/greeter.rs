@@ -14,6 +14,7 @@ use adw::prelude::*;
 use gio::DBusSignalFlags;
 use gtk4_session_lock::Instance;
 use meridian_dm::protocol::{self, Reply, Request, Session, User};
+use meridian_i18n::gettext;
 
 use crate::look::{self, Feedback, column, label};
 
@@ -384,7 +385,7 @@ impl Greeter {
             .get(self.user.get())
             .map(|user| user.name.clone())
         else {
-            self.show_status("No one can log in");
+            self.show_status(&gettext("No one can log in"));
             return;
         };
         self.asked.set(false);
@@ -764,12 +765,12 @@ impl Corner {
             .build();
         let desktop = gtk::ToggleButton::builder()
             .icon_name("preferences-desktop-display-symbolic")
-            .tooltip_text("Desktop")
+            .tooltip_text(gettext("Desktop"))
             .css_classes(["circular", "flat"])
             .build();
         let power = gtk::ToggleButton::builder()
             .icon_name("system-shutdown-symbolic")
-            .tooltip_text("Power Off, Restart or Suspend")
+            .tooltip_text(gettext("Power Off, Restart or Suspend"))
             .css_classes(["circular", "flat"])
             .build();
         let buttons = gtk::Box::builder()
@@ -814,9 +815,9 @@ impl Corner {
 fn power_menu() -> gtk::Box {
     let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
     for (label, method) in [
-        ("Suspend", "Suspend"),
-        ("Restart", "Reboot"),
-        ("Power Off", "PowerOff"),
+        (gettext("Suspend"), "Suspend"),
+        (gettext("Restart"), "Reboot"),
+        (gettext("Power Off"), "PowerOff"),
     ] {
         let button = gtk::Button::builder()
             .label(label)
