@@ -462,7 +462,11 @@ impl Image {
     /// # Panics
     /// When the point is outside the picture.
     pub fn pixel(&self, x: i32, y: i32) -> [u8; 3] {
-        let (x, y) = (u32::try_from(x).unwrap(), u32::try_from(y).unwrap());
+        let inside = "the point is inside the picture";
+        let (x, y) = (
+            u32::try_from(x).expect(inside),
+            u32::try_from(y).expect(inside),
+        );
         assert!(
             x < self.width && y < self.height,
             "({x}, {y}) is outside {self:?}"

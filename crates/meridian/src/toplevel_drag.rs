@@ -42,7 +42,11 @@ impl State {
 
     fn carried(&self) -> Option<(WindowId, Point<i32, Logical>)> {
         let dragging = self.carried.as_ref()?.data::<Dragging>()?;
-        let (toplevel, offset) = dragging.attached.lock().unwrap().clone()?;
+        let (toplevel, offset) = dragging
+            .attached
+            .lock()
+            .expect("the window dragged")
+            .clone()?;
         let window = self
             .shell
             .windows
@@ -147,7 +151,7 @@ impl Dispatch2<XdgToplevelDragV1, State> for Dragging {
                 x_offset,
                 y_offset,
             } => {
-                let mut attached = self.attached.lock().unwrap();
+                let mut attached = self.attached.lock().expect("the window dragged");
                 let held =
                     attached.as_ref().is_some_and(|(held, _)| {
                         held.is_alive()

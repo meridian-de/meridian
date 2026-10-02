@@ -87,7 +87,7 @@ struct VirtualPointer {
 
 impl VirtualPointer {
     fn scrolled(&self, time: u32, change: impl FnOnce(AxisFrame) -> AxisFrame) {
-        let mut axes = self.axes.lock().unwrap();
+        let mut axes = self.axes.lock().expect("the scroll frame");
         let frame = axes
             .take()
             .unwrap_or_else(|| AxisFrame::new(InputTime::from_millis(time)));
@@ -181,7 +181,7 @@ impl Dispatch2<ZwlrVirtualPointerV1, State> for VirtualPointer {
                 }
             }
             Request::Frame => {
-                if let Some(frame) = self.axes.lock().unwrap().take() {
+                if let Some(frame) = self.axes.lock().expect("the scroll frame").take() {
                     state.pointer_scrolled(frame);
                 }
             }

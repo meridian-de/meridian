@@ -489,7 +489,7 @@ impl Window {
             states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
-                .and_then(|data| read(&data.lock().unwrap()))
+                .and_then(|data| read(&data.lock().expect("the toplevel's state")))
         })
     }
 

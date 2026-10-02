@@ -428,7 +428,7 @@ impl Dispatch2<ZwlrOutputConfigurationV1, State> for ConfigurationData {
         data_init: &mut DataInit<'_, State>,
     ) {
         use zwlr_output_configuration_v1::{Error, Request};
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock().expect("the configuration asked for");
         if pending.used && !matches!(request, Request::Destroy) {
             resource.post_error(Error::AlreadyUsed, "the configuration was already used");
             return;
@@ -474,9 +474,9 @@ impl Dispatch2<ZwlrOutputConfigurationV1, State> for ConfigurationData {
                     .iter()
                     .map(|(output, asked)| {
                         let setting = match asked {
-                            Asked::Enabled(change) => {
-                                Setting::Enabled(change.lock().unwrap().clone())
-                            }
+                            Asked::Enabled(change) => Setting::Enabled(
+                                change.lock().expect("the change to the head").clone(),
+                            ),
                             Asked::Disabled => Setting::Disabled,
                         };
                         (output.clone(), setting)
@@ -510,7 +510,7 @@ impl Dispatch2<ZwlrOutputConfigurationHeadV1, State> for ConfigurationHeadData {
         _data_init: &mut DataInit<'_, State>,
     ) {
         use zwlr_output_configuration_head_v1::Request;
-        let mut change = self.0.lock().unwrap();
+        let mut change = self.0.lock().expect("the change to the head");
         match request {
             Request::SetMode { mode } => {
                 change.mode = mode.data::<ModeData>().map(|ModeData(mode)| *mode);

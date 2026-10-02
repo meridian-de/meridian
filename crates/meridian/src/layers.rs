@@ -337,7 +337,11 @@ impl State {
             states
                 .data_map
                 .get::<LayerSurfaceData>()
-                .is_some_and(|data| data.lock().unwrap().initial_configure_sent)
+                .is_some_and(|data| {
+                    data.lock()
+                        .expect("the layer surface's state")
+                        .initial_configure_sent
+                })
         });
         layer_map_for_output(&output).arrange();
         if !initial_configure_sent {

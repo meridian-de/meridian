@@ -412,7 +412,7 @@ impl State {
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         let in_active = keyboard.keycode_for_keysym(keysym);
         let found = keyboard.with_xkb_state(self, |context| {
-            let xkb = context.xkb().lock().unwrap();
+            let xkb = context.xkb().lock().expect("the keymap");
             let active = xkb.active_layout();
             let unshifted_in = |layout| {
                 KEYCODES.map(Keycode::new).find(|&code| {

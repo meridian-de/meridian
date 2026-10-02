@@ -1455,7 +1455,7 @@ impl Painter<'_> {
                     states
                         .data_map
                         .get::<CursorImageSurfaceData>()
-                        .map(|data| data.lock().unwrap().hotspot)
+                        .map(|data| data.lock().expect("the cursor's hotspot").hotspot)
                 })
                 .unwrap_or_default();
                 let origin = self

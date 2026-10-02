@@ -407,7 +407,7 @@ impl State {
     fn keyboard_layouts_request(&mut self, switch: Option<LayoutSwitch>) -> Response {
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         let response = keyboard.with_xkb_state(self, |mut context| {
-            let count = context.xkb().lock().unwrap().layouts().count();
+            let count = context.xkb().lock().expect("the keymap").layouts().count();
             match switch {
                 None => {}
                 Some(LayoutSwitch::Next) => context.cycle_next_layout(),
@@ -419,7 +419,7 @@ impl State {
                     return Response::error(format!("no keyboard layout {number}"));
                 }
             }
-            let xkb = context.xkb().lock().unwrap();
+            let xkb = context.xkb().lock().expect("the keymap");
             Response::KeyboardLayouts {
                 names: xkb
                     .layouts()
@@ -435,7 +435,7 @@ impl State {
     pub(crate) fn tell_keyboard_layout(&mut self) {
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         let now = keyboard.with_xkb_state(self, |context| {
-            let xkb = context.xkb().lock().unwrap();
+            let xkb = context.xkb().lock().expect("the keymap");
             let layouts: Vec<String> = xkb
                 .layouts()
                 .map(|layout| xkb.layout_name(layout).to_owned())
