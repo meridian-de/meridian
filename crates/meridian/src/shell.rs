@@ -53,6 +53,14 @@ fn room_for(window: &Window, output: &Output) -> Rectangle<i32, Logical> {
     }
 }
 
+fn fitted_in(window: &Window, area: Option<Rectangle<i32, Logical>>) -> Size<i32, Logical> {
+    let drawn = window.frame().size;
+    area.filter(|_| window.filling.is_none() && window.tile.is_none())
+        .map_or(drawn, |area| {
+            Size::from((drawn.w.min(area.size.w), drawn.h.min(area.size.h)))
+        })
+}
+
 /// Where an output sits in the layout, and how much of it: its mode, turned
 /// and scaled.
 pub fn output_area(output: &Output) -> Rectangle<i32, Logical> {
@@ -224,7 +232,14 @@ impl State {
                 .map(Window::frame)
                 .map(|place| Size::from((place.size.w, place.size.h - titlebar)))
                 .or_else(|| self.opening_size(id));
-            toplevel.with_pending_state(|state| state.size = size);
+            // What a client picking its own size keeps within.
+            let bounds = self
+                .output_at(self.shell.pointer)
+                .map(|output| usable_area(&output).size - Size::from((0, titlebar)));
+            toplevel.with_pending_state(|state| {
+                state.size = size;
+                state.bounds = bounds;
+            });
             if let Some(window) = self.shell.window(id) {
                 window.tell_tiled();
             }
@@ -323,6 +338,14 @@ impl State {
         }
     }
 
+    fn ask_size(&self, id: WindowId, size: Size<i32, Logical>) {
+        if let Some(window) = self.shell.window(id) {
+            let toplevel = window.toplevel().clone();
+            toplevel.with_pending_state(|state| state.size = Some(size));
+            toplevel.send_pending_configure();
+        }
+    }
+
     fn map(&mut self, id: WindowId) {
         let pointer = self.shell.pointer;
         let area = self
@@ -351,6 +374,7 @@ impl State {
         };
         window.mapped = true;
         let opening = !window.placed;
+        let mut too_large = None;
         if !window.placed {
             window.placed = true;
             // A dialog goes with its parent, anything else where the user is.
@@ -359,8 +383,10 @@ impl State {
                 window.above = above;
                 window.sticky = sticky;
             }
-            let size = window.frame().size;
             let filling = window.filling.is_some();
+            let size = fitted_in(window, area);
+            too_large = (size != window.frame().size)
+                .then(|| Size::from((size.w, size.h - window.titlebar_height())));
             window.location = match (over_parent, area) {
                 // Over the output it was filled on before it opened.
                 _ if filling => window.location,
@@ -375,6 +401,9 @@ impl State {
                         middle: window.location + Point::from((size.w / 2, size.h / 2)),
                     },
                 );
+        }
+        if let Some(size) = too_large {
+            self.ask_size(id, size);
         }
         if opening && parent.is_none() {
             self.maximize_as_last(id);

@@ -517,3 +517,14 @@ fn a_dialog_with_a_parent_keeps_its_top_left_as_it_resizes_itself() {
     let now = resized_by_itself(&session, child.id);
     assert_eq!((now.x, now.y), (child.x, child.y));
 }
+
+#[test]
+fn a_window_opening_larger_than_the_screen_fits_in_it_in_the_middle() {
+    let session = Session::start();
+    let (width, height) = session.size;
+    let (_client, window) = session.open_window(Solid::new("large", 0xFF0000).size(2000, 1500));
+    session.settle();
+    let window = session.window(window.id);
+    assert_eq!((window.width, window.height), (width, height), "{window:?}");
+    assert_eq!(middle(&window), (width / 2, height / 2));
+}
