@@ -555,7 +555,15 @@ impl Notifier {
                             )
                         })
                         .collect();
-                    let _ = sent.send(main_loop.clone());
+                    // Handed out once it runs: a quit before then is lost.
+                    let mut sent = Some((sent, main_loop.clone()));
+                    glib::idle_source_new(None, glib::Priority::DEFAULT, move || {
+                        if let Some((sent, main_loop)) = sent.take() {
+                            let _ = sent.send(main_loop);
+                        }
+                        glib::ControlFlow::Break
+                    })
+                    .attach(Some(&context));
                     main_loop.run();
                 })
                 .expect("the notifier's context made the default");

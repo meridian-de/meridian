@@ -259,7 +259,16 @@ impl ServiceBuilder {
                             gio::Cancellable::NONE,
                         )
                         .expect("the service takes its name");
-                    let _ = started.send((main_loop.clone(), connection.clone(), properties));
+                    // Handed out once it runs: a quit before then is lost.
+                    let mut started =
+                        Some((started, (main_loop.clone(), connection.clone(), properties)));
+                    glib::idle_source_new(None, glib::Priority::DEFAULT, move || {
+                        if let Some((started, service)) = started.take() {
+                            let _ = started.send(service);
+                        }
+                        glib::ControlFlow::Break
+                    })
+                    .attach(Some(&context));
                     main_loop.run();
                 })
                 .expect("the service's context made the default");
