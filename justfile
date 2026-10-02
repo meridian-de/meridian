@@ -71,6 +71,10 @@ check:
 test:
     cargo test --workspace --locked
 
+# Advisories, licenses and sources of the dependencies.
+deny:
+    cargo deny check
+
 # Install the release build. Does not build: run `just build` first.
 install:
     @for program in {{programs}} {{helpers}}; do test -x {{release}}/$program || { echo "error: {{release}}/$program missing; run 'just build' first" >&2; exit 1; }; done
