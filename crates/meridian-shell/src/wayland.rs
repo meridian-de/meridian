@@ -36,6 +36,7 @@ use wayland_client::{
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
+        wl_callback::{self, WlCallback},
         wl_output::WlOutput,
         wl_registry::WlRegistry,
         wl_seat::WlSeat,
@@ -437,6 +438,26 @@ impl Wayland {
             progress.waker = Some(context.waker().clone());
             Poll::Pending
         }))
+    }
+
+    /// Done once what the compositor sent before now is dispatched, for
+    /// what comes from it another way, such as an action over the bus.
+    pub fn caught_up(&self) -> impl Future<Output = ()> + use<> {
+        let caught_up = Arc::new(Mutex::new(CaughtUp::default()));
+        self.connection
+            .display()
+            .sync(&self.state.borrow().handle, Arc::clone(&caught_up));
+        self.flush();
+        futures_util::future::poll_fn(move |context| {
+            let mut caught_up = caught_up
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if caught_up.done {
+                return Poll::Ready(());
+            }
+            caught_up.waker = Some(context.waker().clone());
+            Poll::Pending
+        })
     }
 
     /// Sends what was asked of the compositor.
@@ -997,6 +1018,33 @@ impl Dispatch<ExtWorkspaceHandleV1, ()> for State {
                 workspace.urgent = flags.contains(ext_workspace_handle_v1::State::Urgent);
             }
             _ => {}
+        }
+    }
+}
+
+#[derive(Default)]
+struct CaughtUp {
+    done: bool,
+    waker: Option<Waker>,
+}
+
+impl Dispatch<WlCallback, Arc<Mutex<CaughtUp>>> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        caught_up: &Arc<Mutex<CaughtUp>>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            let mut caught_up = caught_up
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            caught_up.done = true;
+            if let Some(waker) = caught_up.waker.take() {
+                waker.wake();
+            }
         }
     }
 }

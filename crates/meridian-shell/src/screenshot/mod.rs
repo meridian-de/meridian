@@ -138,15 +138,27 @@ impl Screenshots {
             return;
         }
         if window {
-            let focused = self
-                .wayland
-                .windows()
-                .into_iter()
-                .find(|window| window.activated && !window.minimized)
-                .and_then(|window| window.frame);
-            if let Some(frame) = focused {
-                self.keep_window((frame.x + frame.width / 2, frame.y + frame.height / 2));
-            }
+            // The window in use as the compositor told it before the action,
+            // which comes over the bus, and where it is: what was told by
+            // then may have had the shell ask that only now.
+            let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
+            glib::spawn_future_local(async move {
+                wayland.caught_up().await;
+                wayland.caught_up().await;
+                let Some(screenshots) = weak.upgrade() else {
+                    return;
+                };
+                let focused = screenshots
+                    .wayland
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.activated && !window.minimized)
+                    .and_then(|window| window.frame);
+                if let Some(frame) = focused {
+                    screenshots
+                        .keep_window((frame.x + frame.width / 2, frame.y + frame.height / 2));
+                }
+            });
             return;
         }
         let pointer = self.shows_pointer();
