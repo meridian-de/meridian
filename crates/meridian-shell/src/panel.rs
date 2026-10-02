@@ -26,7 +26,7 @@ use crate::{
 };
 use meridian_glass::{Corners, Tier};
 
-const STYLE: &str = include_str!("panel.css");
+const STYLE: &str = include_str!("panel/panel.css");
 const FLOATING_PADDING: i32 = 4;
 const FLOATING: [&str; 2] = ["floating", "floating-bar"];
 

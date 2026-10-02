@@ -25,7 +25,7 @@ use crate::{
 };
 use meridian_glass::{Corners, Glass, Tier};
 
-const STYLE: &str = include_str!("screenshot.css");
+const STYLE: &str = include_str!("screenshot/screenshot.css");
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const ACTION: &str = "screenshot";

@@ -34,7 +34,7 @@ use crate::{
 };
 use meridian_glass::{Corners, Tier};
 
-const STYLE: &str = include_str!("app_grid.css");
+const STYLE: &str = include_str!("app_grid/app_grid.css");
 const OVERLAY: &str = "apps";
 const ICON_SIZE: i32 = 96;
 const PREVIEW_SIZE: i32 = 24;

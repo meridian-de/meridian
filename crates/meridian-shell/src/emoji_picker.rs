@@ -27,7 +27,7 @@ use emoji::Group;
 use meridian_glass::{Corners, Tier};
 
 const ACTION: &str = "emoji-picker";
-const STYLE: &str = include_str!("emoji_picker.css");
+const STYLE: &str = include_str!("emoji_picker/emoji_picker.css");
 const COLUMNS: u8 = 9;
 const LINE: i32 = 40;
 const LINES: i32 = 8;

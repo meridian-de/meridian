@@ -120,14 +120,14 @@ impl Assets {
 
 fn spliced(source: &str) -> String {
     const PIECES: [(&str, &str); 8] = [
-        ("//_SAMPLED_", include_str!("shaders/sampled.glsl")),
-        ("//_SHAPE_", include_str!("shaders/shape.glsl")),
-        ("//_DEBUG_", include_str!("shaders/debug.glsl")),
-        ("//_COVERAGE_", include_str!("shaders/coverage.glsl")),
-        ("//_GAUSS_", include_str!("shaders/gauss.glsl")),
-        ("//_LIGHT_", include_str!("shaders/light.glsl")),
-        ("//_DITHER_", include_str!("shaders/dither.glsl")),
-        ("//_COLOR_", include_str!("shaders/color.glsl")),
+        ("//_SAMPLED_", include_str!("render/shaders/sampled.glsl")),
+        ("//_SHAPE_", include_str!("render/shaders/shape.glsl")),
+        ("//_DEBUG_", include_str!("render/shaders/debug.glsl")),
+        ("//_COVERAGE_", include_str!("render/shaders/coverage.glsl")),
+        ("//_GAUSS_", include_str!("render/shaders/gauss.glsl")),
+        ("//_LIGHT_", include_str!("render/shaders/light.glsl")),
+        ("//_DITHER_", include_str!("render/shaders/dither.glsl")),
+        ("//_COLOR_", include_str!("render/shaders/color.glsl")),
     ];
     PIECES
         .iter()

@@ -47,7 +47,7 @@ use crate::{
 };
 use meridian_glass::{Corners, Tier};
 
-const STYLE: &str = include_str!("control_center.css");
+const STYLE: &str = include_str!("control_center/control_center.css");
 const KEY_ACTIONS: &[&str] = &[
     "volume-up",
     "volume-down",

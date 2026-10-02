@@ -61,17 +61,17 @@ impl GlassShaders {
             UniformName::new("spread", UniformType::_1f),
         ];
         let down = |first: &str| {
-            spliced(include_str!("../shaders/blur_down.frag")).replace("//_FIRST_", first)
+            spliced(include_str!("shaders/blur_down.frag")).replace("//_FIRST_", first)
         };
         Ok(Self {
             first: renderer.compile_custom_texture_shader(down("#define FIRST"), &texel)?,
             down: renderer.compile_custom_texture_shader(down(""), &texel)?,
             up: renderer.compile_custom_texture_shader(
-                spliced(include_str!("../shaders/blur_up.frag")),
+                spliced(include_str!("shaders/blur_up.frag")),
                 &texel,
             )?,
             pane: renderer.compile_custom_texture_shader(
-                spliced(include_str!("../shaders/glass.frag")),
+                spliced(include_str!("shaders/glass.frag")),
                 &[
                     UniformName::new("blur_size", UniformType::_2f),
                     UniformName::new("shape_origin", UniformType::_2f),

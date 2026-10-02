@@ -60,7 +60,7 @@ const GLYPH_SIZE: f64 = 0.8;
 /// before the rest is cut off.
 const MENU_CHARS: i32 = 36;
 
-const STYLE: &str = include_str!("dock.css");
+const STYLE: &str = include_str!("dock/dock.css");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Visibility {
