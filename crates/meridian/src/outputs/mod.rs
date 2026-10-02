@@ -271,6 +271,7 @@ impl State {
                 && self.backend.use_variable_refresh_rate(&output, on)
             {
                 self.heads[index].refresh_following = on;
+                info!(name = output.name(), following = on, "refresh rate");
             }
         }
     }
