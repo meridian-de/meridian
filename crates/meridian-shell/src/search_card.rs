@@ -270,8 +270,14 @@ impl SearchCard {
                 .is_some_and(|card| {
                     card.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
                 });
-            if !inside {
-                search.close();
+            if inside {
+                return;
+            }
+            match search.way.get() {
+                // Before its reach is down to the card, which takes a frame,
+                // a click beside it comes here instead of to the overview.
+                Way::Overview => search.key("Escape"),
+                _ => search.close(),
             }
         });
         self.window.add_controller(outside);
