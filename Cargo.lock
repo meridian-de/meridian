@@ -1548,6 +1548,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "libc",
+ "meridian-i18n",
  "meridian-testing",
  "pipewire",
  "png",

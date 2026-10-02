@@ -45,6 +45,7 @@ fn main() -> glib::ExitCode {
     // SAFETY: nothing else runs yet that could read the environment.
     unsafe { std::env::set_var("ADW_DISABLE_PORTAL", "1") };
     log();
+    meridian_i18n::init();
     gtk::disable_portals();
 
     // Settings can be answered without a display, and a session that has

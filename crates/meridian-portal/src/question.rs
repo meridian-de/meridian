@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
 use futures_channel::oneshot;
+use meridian_i18n::gettext;
 
 /// One of the lists an app can attach to a question. One with no options
 /// is a plain on/off choice.
@@ -103,8 +104,8 @@ impl Question {
             .homogeneous(true)
             .margin_top(12)
             .build();
-        let deny = gtk::Button::with_label(or(&text.deny_label, "Deny"));
-        let grant = gtk::Button::with_label(or(&text.grant_label, "Allow"));
+        let deny = gtk::Button::with_label(&or(&text.deny_label, || gettext("Deny")));
+        let grant = gtk::Button::with_label(&or(&text.grant_label, || gettext("Allow")));
         grant.add_css_class("suggested-action");
         buttons.append(&deny);
         buttons.append(&grant);
@@ -190,8 +191,12 @@ impl Drop for Question {
     }
 }
 
-fn or<'a>(text: &'a str, fallback: &'a str) -> &'a str {
-    if text.is_empty() { fallback } else { text }
+fn or(text: &str, fallback: impl FnOnce() -> String) -> String {
+    if text.is_empty() {
+        fallback()
+    } else {
+        text.to_owned()
+    }
 }
 
 fn label(text: &str, style: &str) -> gtk::Label {

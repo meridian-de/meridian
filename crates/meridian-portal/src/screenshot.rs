@@ -8,6 +8,7 @@ use futures_util::future;
 use gio::DBusConnection;
 use glib::{Variant, VariantDict, variant::ObjectPath};
 use gtk::{gdk, prelude::*};
+use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
     capture::{CaptureError, capture},
@@ -161,16 +162,19 @@ impl Camera {
         // has answered this question before; otherwise it is ours to ask.
         if !options::flag(options, "permission_store_checked", false) {
             let who = if app_id.is_empty() {
-                "An application"
+                gettext("An application")
             } else {
-                app_id
+                app_id.to_owned()
             };
             let text = Text {
-                title: "Screenshot".to_owned(),
-                subtitle: "Take a screenshot?".to_owned(),
-                body: format!("{who} is asking for a picture of the screen."),
-                deny_label: "Cancel".to_owned(),
-                grant_label: "Take Screenshot".to_owned(),
+                title: gettext("Screenshot"),
+                subtitle: gettext("Take a screenshot?"),
+                body: gettext_f(
+                    "{app} is asking for a picture of the screen.",
+                    &[("app", &who)],
+                ),
+                deny_label: gettext("Cancel"),
+                grant_label: gettext("Take Screenshot"),
                 icon: "camera-photo-symbolic".to_owned(),
                 modal: options::flag(options, "modal", true),
             };
@@ -292,7 +296,7 @@ struct Picker {
 impl Picker {
     fn new(texture: &gdk::Texture) -> Self {
         let window = gtk::Window::builder()
-            .title("Pick a Colour")
+            .title(gettext("Pick a Colour"))
             .decorated(false)
             .build();
         let picture = gtk::Picture::for_paintable(texture);

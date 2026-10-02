@@ -15,6 +15,7 @@ use futures_channel::oneshot;
 use futures_util::StreamExt;
 use gio::{DBusConnection, DBusMethodInvocation};
 use glib::{Variant, VariantDict, variant::ObjectPath};
+use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
     clipboard, global_shortcuts,
@@ -509,16 +510,23 @@ async fn ask(app_id: &str, parent_window: &str) -> bool {
                 .map(|accelerator| global_shortcuts::label(accelerator))
         })
         .filter(|back| !back.is_empty());
-    let giving_back = back.map_or_else(String::new, |back| format!(" {back} gives them back."));
     let who = global_shortcuts::app_name(app_id);
+    let mut body = gettext_f(
+        "{app} wants to take the keyboard and mouse when the pointer reaches the edge of the screen, to control another device with them.",
+        &[("app", &who)],
+    );
+    if let Some(back) = back {
+        // Translators: the shortcut is written as it is pressed, like Super+Escape.
+        let giving_back = gettext_f("{shortcut} gives them back.", &[("shortcut", &back)]);
+        body.push(' ');
+        body.push_str(&giving_back);
+    }
     let text = Text {
-        title: "Input Capture".to_owned(),
-        subtitle: "Allow taking the keyboard and mouse?".to_owned(),
-        body: format!(
-            "{who} wants to take the keyboard and mouse when the pointer reaches the edge of the screen, to control another device with them.{giving_back}"
-        ),
-        deny_label: "Don't Allow".to_owned(),
-        grant_label: "Allow".to_owned(),
+        title: gettext("Input Capture"),
+        subtitle: gettext("Allow taking the keyboard and mouse?"),
+        body,
+        deny_label: gettext("Don't Allow"),
+        grant_label: gettext("Allow"),
         icon: "input-keyboard-symbolic".to_owned(),
         modal: true,
     };

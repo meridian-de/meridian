@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-03 01:27+0300\n"
+"POT-Creation-Date: 2026-10-03 01:28+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -120,6 +120,9 @@ msgid "Wrong password"
 msgstr ""
 
 #: crates/meridian-polkit-agent/src/authentication.rs:181
+#: crates/meridian-portal/src/screencast.rs:482
+#: crates/meridian-portal/src/screencast.rs:498
+#: crates/meridian-portal/src/screenshot.rs:177
 msgid "Cancel"
 msgstr ""
 
@@ -143,6 +146,192 @@ msgstr ""
 
 #: crates/meridian-polkit-agent/src/authentication.rs:511
 msgid "Authentication Required"
+msgstr ""
+
+#: crates/meridian-portal/src/global_shortcuts.rs:522
+msgid "No shortcut"
+msgstr ""
+
+#: crates/meridian-portal/src/global_shortcuts.rs:534
+msgid "Shortcuts"
+msgstr ""
+
+#: crates/meridian-portal/src/global_shortcuts.rs:535
+msgid "Allow shortcuts in every app?"
+msgstr ""
+
+#: crates/meridian-portal/src/global_shortcuts.rs:537
+#, rust-format
+msgid ""
+"{app} wants these shortcuts to work whatever app is in use. They can be "
+"changed in Settings."
+msgstr ""
+
+#: crates/meridian-portal/src/global_shortcuts.rs:540
+#: crates/meridian-portal/src/input_capture.rs:540
+msgid "Don't Allow"
+msgstr ""
+
+#: crates/meridian-portal/src/global_shortcuts.rs:541
+#: crates/meridian-portal/src/input_capture.rs:541
+#: crates/meridian-portal/src/question.rs:108
+#: crates/meridian-portal/src/screencast.rs:483
+msgid "Allow"
+msgstr ""
+
+#: crates/meridian-portal/src/global_shortcuts.rs:552
+#: crates/meridian-portal/src/screencast.rs:450
+#: crates/meridian-portal/src/screenshot.rs:166
+msgid "An application"
+msgstr ""
+
+#: crates/meridian-portal/src/input_capture.rs:527
+#, rust-format
+msgid ""
+"{app} wants to take the keyboard and mouse when the pointer reaches the edge "
+"of the screen, to control another device with them."
+msgstr ""
+
+#. Translators: the shortcut is written as it is pressed, like Super+Escape.
+#: crates/meridian-portal/src/input_capture.rs:532
+#, rust-format
+msgid "{shortcut} gives them back."
+msgstr ""
+
+#: crates/meridian-portal/src/input_capture.rs:537
+msgid "Input Capture"
+msgstr ""
+
+#: crates/meridian-portal/src/input_capture.rs:538
+msgid "Allow taking the keyboard and mouse?"
+msgstr ""
+
+#: crates/meridian-portal/src/question.rs:107
+msgid "Deny"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:206
+msgid "nothing"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:207
+msgid "your keyboard"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:208
+msgid "your pointer"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:209
+msgid "your touchscreen"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:210
+msgid "your keyboard and pointer"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:211
+msgid "your keyboard and touchscreen"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:212
+msgid "your pointer and touchscreen"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:213
+msgid "your keyboard, pointer and touchscreen"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:458
+#, rust-format
+msgid "{app} wants to control {devices}."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:460
+#, rust-format
+msgid "{app} wants to control {devices}, and to see a window."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:464
+#, rust-format
+msgid "{app} wants to control {devices}, and to see the screen."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:468
+#, rust-format
+msgid "{app} wants to control {devices}, and to see the screen or a window."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:475
+msgid "It will also be able to read and change the clipboard."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:479
+msgid "Remote Desktop"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:480
+msgid "Allow remote control?"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:490
+#, rust-format
+msgid "{app} wants to record a window."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:491
+#, rust-format
+msgid "{app} wants to record the screen."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:492
+#, rust-format
+msgid "{app} wants to record the screen or a window."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:495
+msgid "Screen Sharing"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:496
+msgid "Share your screen?"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:499
+msgid "Share"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:831
+msgid "Remember this selection"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:833
+msgid "Share it again next time without asking"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:835
+msgid "Share it again without asking until the app quits"
+msgstr ""
+
+#: crates/meridian-portal/src/screenshot.rs:171
+msgid "Screenshot"
+msgstr ""
+
+#: crates/meridian-portal/src/screenshot.rs:172
+msgid "Take a screenshot?"
+msgstr ""
+
+#: crates/meridian-portal/src/screenshot.rs:174
+#, rust-format
+msgid "{app} is asking for a picture of the screen."
+msgstr ""
+
+#: crates/meridian-portal/src/screenshot.rs:178
+msgid "Take Screenshot"
+msgstr ""
+
+#: crates/meridian-portal/src/screenshot.rs:307
+msgid "Pick a Colour"
 msgstr ""
 
 #: data/desktop-menu/meridian-background.desktop.in:3

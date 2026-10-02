@@ -6,6 +6,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use adw::prelude::*;
 use gio::DBusConnection;
 use glib::{Variant, VariantDict, variant::ObjectPath};
+use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
     clipboard::SharedClipboard,
@@ -188,19 +189,20 @@ struct Grant {
 }
 
 fn device_names(devices: u32) -> String {
-    let names: Vec<&str> = [
-        (DEVICE_KEYBOARD, "keyboard"),
-        (DEVICE_POINTER, "pointer"),
-        (DEVICE_TOUCHSCREEN, "touchscreen"),
-    ]
-    .into_iter()
-    .filter(|(device, _)| devices & device != 0)
-    .map(|(_, name)| name)
-    .collect();
-    match names.as_slice() {
-        [] => "nothing".to_owned(),
-        [only] => format!("your {only}"),
-        [first @ .., last] => format!("your {} and {last}", first.join(", ")),
+    let has = |device: u32| devices & device != 0;
+    match (
+        has(DEVICE_KEYBOARD),
+        has(DEVICE_POINTER),
+        has(DEVICE_TOUCHSCREEN),
+    ) {
+        (false, false, false) => gettext("nothing"),
+        (true, false, false) => gettext("your keyboard"),
+        (false, true, false) => gettext("your pointer"),
+        (false, false, true) => gettext("your touchscreen"),
+        (true, true, false) => gettext("your keyboard and pointer"),
+        (true, false, true) => gettext("your keyboard and touchscreen"),
+        (false, true, true) => gettext("your pointer and touchscreen"),
+        (true, true, true) => gettext("your keyboard, pointer and touchscreen"),
     }
 }
 
@@ -435,46 +437,56 @@ impl Recorder {
             (selection.types, selection.multiple, selection.persist_mode)
         };
         let who = if start.app_id.is_empty() {
-            "An application"
+            gettext("An application")
         } else {
-            &start.app_id
+            start.app_id.clone()
         };
         let text = if session.remote {
-            let seeing = match (offered.is_empty(), types) {
-                (true, _) => ".",
-                (false, SOURCE_WINDOW) => ", and to see a window.",
-                (false, SOURCE_MONITOR) => ", and to see the screen.",
-                (false, _) => ", and to see the screen or a window.",
-            };
-            let clipboard = if grant.clipboard {
-                " It will also be able to read and change the clipboard."
-            } else {
-                ""
-            };
-            Text {
-                title: "Remote Desktop".to_owned(),
-                subtitle: "Allow remote control?".to_owned(),
-                body: format!(
-                    "{who} wants to control {}{seeing}{clipboard}",
-                    device_names(grant.devices)
+            let devices = device_names(grant.devices);
+            let args = [("app", who.as_str()), ("devices", devices.as_str())];
+            let mut body = match (offered.is_empty(), types) {
+                (true, _) => gettext_f("{app} wants to control {devices}.", &args),
+                (false, SOURCE_WINDOW) => gettext_f(
+                    "{app} wants to control {devices}, and to see a window.",
+                    &args,
                 ),
-                deny_label: "Cancel".to_owned(),
-                grant_label: "Allow".to_owned(),
+                (false, SOURCE_MONITOR) => gettext_f(
+                    "{app} wants to control {devices}, and to see the screen.",
+                    &args,
+                ),
+                (false, _) => gettext_f(
+                    "{app} wants to control {devices}, and to see the screen or a window.",
+                    &args,
+                ),
+            };
+            if grant.clipboard {
+                body.push(' ');
+                body.push_str(&gettext(
+                    "It will also be able to read and change the clipboard.",
+                ));
+            }
+            Text {
+                title: gettext("Remote Desktop"),
+                subtitle: gettext("Allow remote control?"),
+                body,
+                deny_label: gettext("Cancel"),
+                grant_label: gettext("Allow"),
                 icon: "preferences-desktop-remote-desktop-symbolic".to_owned(),
                 modal: true,
             }
         } else {
-            let what = match types {
-                SOURCE_WINDOW => "wants to record a window.",
-                SOURCE_MONITOR => "wants to record the screen.",
-                _ => "wants to record the screen or a window.",
+            let args = [("app", who.as_str())];
+            let body = match types {
+                SOURCE_WINDOW => gettext_f("{app} wants to record a window.", &args),
+                SOURCE_MONITOR => gettext_f("{app} wants to record the screen.", &args),
+                _ => gettext_f("{app} wants to record the screen or a window.", &args),
             };
             Text {
-                title: "Screen Sharing".to_owned(),
-                subtitle: "Share your screen?".to_owned(),
-                body: format!("{who} {what}"),
-                deny_label: "Cancel".to_owned(),
-                grant_label: "Share".to_owned(),
+                title: gettext("Screen Sharing"),
+                subtitle: gettext("Share your screen?"),
+                body,
+                deny_label: gettext("Cancel"),
+                grant_label: gettext("Share"),
                 icon: "video-display-symbolic".to_owned(),
                 modal: true,
             }
@@ -711,9 +723,9 @@ impl Picker {
                 } else {
                     let group = adw::PreferencesGroup::builder()
                         .title(if target.kind == SOURCE_MONITOR {
-                            "Screens"
+                            gettext("Screens")
                         } else {
-                            "Windows"
+                            gettext("Windows")
                         })
                         .build();
                     list.append(&group);
@@ -804,11 +816,11 @@ impl Picker {
 pub fn remember_row(persist: u32) -> Option<adw::SwitchRow> {
     (persist != PERSIST_NONE).then(|| {
         adw::SwitchRow::builder()
-            .title("Remember this selection")
+            .title(gettext("Remember this selection"))
             .subtitle(if persist == PERSIST_UNTIL_REVOKED {
-                "Share it again next time without asking"
+                gettext("Share it again next time without asking")
             } else {
-                "Share it again without asking until the app quits"
+                gettext("Share it again without asking until the app quits")
             })
             .build()
     })

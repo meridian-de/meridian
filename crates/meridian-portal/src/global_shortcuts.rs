@@ -15,6 +15,7 @@ use futures_channel::mpsc;
 use futures_util::StreamExt;
 use gio::{DBusConnection, DBusMethodInvocation};
 use glib::{Variant, VariantDict, variant::ObjectPath};
+use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
     portal::{self, OBJECT_PATH, Registration, Response},
@@ -500,7 +501,7 @@ async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -
         let shortcut = if accelerator.is_empty() {
             gtk::Widget::from(
                 gtk::Label::builder()
-                    .label("No shortcut")
+                    .label(gettext("No shortcut"))
                     .css_classes(["dim-label"])
                     .build(),
             )
@@ -512,14 +513,14 @@ async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -
         list.append(&row);
     }
     let text = Text {
-        title: "Shortcuts".to_owned(),
-        subtitle: "Allow shortcuts in every app?".to_owned(),
-        body: format!(
-            "{} wants these shortcuts to work whatever app is in use. They can be changed in Settings.",
-            app_name(app_id)
+        title: gettext("Shortcuts"),
+        subtitle: gettext("Allow shortcuts in every app?"),
+        body: gettext_f(
+            "{app} wants these shortcuts to work whatever app is in use. They can be changed in Settings.",
+            &[("app", &app_name(app_id))],
         ),
-        deny_label: "Don't Allow".to_owned(),
-        grant_label: "Allow".to_owned(),
+        deny_label: gettext("Don't Allow"),
+        grant_label: gettext("Allow"),
         icon: "preferences-desktop-keyboard-shortcuts-symbolic".to_owned(),
         modal: true,
     };
@@ -530,7 +531,7 @@ async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -
 /// The name an app goes by, from its desktop entry.
 pub fn app_name(app_id: &str) -> String {
     if app_id.is_empty() {
-        return "An application".to_owned();
+        return gettext("An application");
     }
     gio_unix::DesktopAppInfo::new(&format!("{app_id}.desktop"))
         .map_or_else(|| app_id.to_owned(), |app| app.display_name().to_string())
