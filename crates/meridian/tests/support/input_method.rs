@@ -43,6 +43,7 @@ struct Composer {
     unavailable: bool,
     cursor: Option<(i32, i32, i32, i32)>,
     keys: Vec<u32>,
+    grabbed: bool,
 }
 
 impl InputMethod {
@@ -158,10 +159,12 @@ impl InputMethod {
         );
     }
 
-    /// Takes every key pressed, for as long as a text field is in use.
+    /// Takes every key pressed, for as long as a text field is in use; the
+    /// keymap the compositor sends once the grab is in place says it is.
     pub fn grab_keyboard(&mut self) {
         self.method.grab_keyboard(&self.queue.handle(), ());
         self.queue.flush().expect("the grab sent");
+        self.wait(|composer| composer.grabbed, "the keyboard grabbed");
     }
 
     /// Waits for a key to be pressed while the keyboard is grabbed.
@@ -234,13 +237,14 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for Composer {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let zwp_input_method_keyboard_grab_v2::Event::Key {
-            key,
-            state: WEnum::Value(KeyState::Pressed),
-            ..
-        } = event
-        {
-            composer.keys.push(key);
+        match event {
+            zwp_input_method_keyboard_grab_v2::Event::Keymap { .. } => composer.grabbed = true,
+            zwp_input_method_keyboard_grab_v2::Event::Key {
+                key,
+                state: WEnum::Value(KeyState::Pressed),
+                ..
+            } => composer.keys.push(key),
+            _ => {}
         }
     }
 }
