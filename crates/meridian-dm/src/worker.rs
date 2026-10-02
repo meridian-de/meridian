@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::{
-    greeter::{Conversation, Login},
-    pam::Pam,
+    greeter::{Conversation, Login, LoginError},
+    pam::{Pam, PamError},
     protocol::{self, LOGIN_VT_VARIABLE, Reply},
     sessions::Desktop,
     users,
@@ -30,6 +30,36 @@ use crate::{
 /// Where a session's programs are looked for, before its login shell's
 /// profile says otherwise.
 const PATH: &str = "/usr/local/bin:/usr/bin";
+
+#[derive(Debug, thiserror::Error)]
+enum WorkError {
+    #[error(transparent)]
+    Pam(#[from] PamError),
+    #[error("{user} was refused: {source}")]
+    Refused {
+        user: String,
+        #[source]
+        source: PamError,
+    },
+    #[error("no session was asked for")]
+    NoSession,
+    #[error("no user {0}")]
+    NoUser(String),
+    #[error("the session was never let go")]
+    NotLetGo,
+    #[error("cannot start {command}: {source}")]
+    Start {
+        command: String,
+        #[source]
+        source: io::Error,
+    },
+    #[error("lost {command}: {source}")]
+    Lost {
+        command: String,
+        #[source]
+        source: io::Error,
+    },
+}
 
 /// What mdm tells a worker.
 #[derive(Debug, Serialize, Deserialize)]
@@ -89,14 +119,14 @@ pub fn run(arguments: &[String]) -> ExitCode {
             eprintln!("mdm: the session of {user} ended: {status}");
             ExitCode::FAILURE
         }
-        Err(text) => {
-            eprintln!("mdm: {text}");
+        Err(error) => {
+            eprintln!("mdm: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn work(seat: &Seat, user: &str) -> Result<ExitStatus, String> {
+fn work(seat: &Seat, user: &str) -> Result<ExitStatus, WorkError> {
     let mut pam = Pam::start(&seat.service, user, Box::new(Parent))?;
     if let Some(vt) = seat.vt {
         pam.set_tty(&format!("tty{vt}"))?;
@@ -105,9 +135,14 @@ fn work(seat: &Seat, user: &str) -> Result<ExitStatus, String> {
     pam.set_env("XDG_SEAT", "seat0")?;
     pam.set_env("XDG_SESSION_TYPE", "wayland")?;
     pam.set_env("XDG_SESSION_CLASS", &seat.class)?;
-    if let Err(text) = pam.authenticate() {
-        report(&Reply::Refused { text: text.clone() });
-        return Err(format!("{user} was refused: {text}"));
+    if let Err(source) = pam.authenticate() {
+        report(&Reply::Refused {
+            text: source.to_string(),
+        });
+        return Err(WorkError::Refused {
+            user: user.to_owned(),
+            source,
+        });
     }
     report(&Reply::Authenticated);
     let Some(Order::Start {
@@ -115,7 +150,7 @@ fn work(seat: &Seat, user: &str) -> Result<ExitStatus, String> {
         environment,
     }) = order()
     else {
-        return Err("no session was asked for".to_owned());
+        return Err(WorkError::NoSession);
     };
     let user = pam.user().unwrap_or_else(|| user.to_owned());
     let account = match prepare(&mut pam, &user, &environment) {
@@ -123,26 +158,36 @@ fn work(seat: &Seat, user: &str) -> Result<ExitStatus, String> {
             report(&Reply::Started);
             account
         }
-        Err(text) => {
-            report(&Reply::Failed { text: text.clone() });
-            return Err(text);
+        Err(error) => {
+            report(&Reply::Failed {
+                text: error.to_string(),
+            });
+            return Err(error);
         }
     };
     // The session opens only once mdm lets it go, the login screen told it
     // started.
     let Some(Order::Go) = order() else {
-        return Err("the session was never let go".to_owned());
+        return Err(WorkError::NotLetGo);
     };
     pam.open_session()?;
-    let mut session = spawn(&account, &command, pam.environment(), seat.vt)
-        .map_err(|error| format!("cannot start {command}: {error}"))?;
+    let mut session = spawn(&account, &command, pam.environment(), seat.vt).map_err(|source| {
+        WorkError::Start {
+            command: command.clone(),
+            source,
+        }
+    })?;
     session
         .wait()
-        .map_err(|error| format!("lost {command}: {error}"))
+        .map_err(|source| WorkError::Lost { command, source })
 }
 
-fn prepare(pam: &mut Pam, user: &str, environment: &[(String, String)]) -> Result<Account, String> {
-    let account = Account::named(user).ok_or_else(|| format!("no user {user}"))?;
+fn prepare(
+    pam: &mut Pam,
+    user: &str,
+    environment: &[(String, String)],
+) -> Result<Account, WorkError> {
+    let account = Account::named(user).ok_or_else(|| WorkError::NoUser(user.to_owned()))?;
     for (name, value) in [
         ("HOME", account.home.as_str()),
         ("USER", user),
@@ -325,15 +370,15 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(program: &Path, seat: &Seat, user: &str) -> Result<Self, String> {
+    fn spawn(program: &Path, seat: &Seat, user: &str) -> Result<Self, LoginError> {
         let mut child = Command::new(program)
             .args(seat.arguments(user))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .map_err(|error| format!("cannot start a worker: {error}"))?;
+            .map_err(LoginError::Worker)?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-            return Err("a worker came without its pipes".to_owned());
+            return Err(LoginError::Pipes);
         };
         Ok(Self {
             child,
@@ -342,17 +387,17 @@ impl Worker {
         })
     }
 
-    fn order(&mut self, order: &Order) -> Result<(), String> {
+    fn order(&mut self, order: &Order) -> Result<(), LoginError> {
         protocol::send(&mut self.input, order)
             .and_then(|()| self.input.flush())
-            .map_err(|error| format!("the login ended: {error}"))
+            .map_err(LoginError::Lost)
     }
 
-    fn hear(&mut self) -> Result<Reply, String> {
+    fn hear(&mut self) -> Result<Reply, LoginError> {
         match protocol::receive(&mut self.output) {
             Ok(Some(reply)) => Ok(reply),
-            Ok(None) => Err("the login ended".to_owned()),
-            Err(error) => Err(format!("the login ended: {error}")),
+            Ok(None) => Err(LoginError::Ended),
+            Err(error) => Err(LoginError::Lost(error)),
         }
     }
 }
@@ -400,8 +445,8 @@ impl WorkerLogin {
         &mut self,
         command: &str,
         environment: Vec<(String, String)>,
-    ) -> Result<Session, String> {
-        let mut worker = self.worker.take().ok_or("no one is logged in")?;
+    ) -> Result<Session, LoginError> {
+        let mut worker = self.worker.take().ok_or(LoginError::NoOneLoggedIn)?;
         worker.order(&Order::Start {
             command: command.to_owned(),
             environment,
@@ -411,8 +456,8 @@ impl WorkerLogin {
                 worker,
                 vt: self.seat.vt,
             }),
-            Reply::Failed { text } => Err(text),
-            other => Err(format!("the login said {other:?}")),
+            Reply::Failed { text } => Err(LoginError::Refused(text)),
+            other => Err(LoginError::Unexpected(other)),
         }
     }
 }
@@ -424,7 +469,7 @@ impl Login for WorkerLogin {
         &mut self,
         user: &str,
         conversation: &mut dyn Conversation,
-    ) -> Result<(), String> {
+    ) -> Result<(), LoginError> {
         let mut worker = Worker::spawn(&self.program, &self.seat, user)?;
         loop {
             match worker.hear()? {
@@ -443,13 +488,15 @@ impl Login for WorkerLogin {
                     self.worker = Some(worker);
                     return Ok(());
                 }
-                Reply::Refused { text } | Reply::Failed { text } => return Err(text),
-                other => return Err(format!("the login said {other:?}")),
+                Reply::Refused { text } | Reply::Failed { text } => {
+                    return Err(LoginError::Refused(text));
+                }
+                other => return Err(LoginError::Unexpected(other)),
             }
         }
     }
 
-    fn start(&mut self, desktop: &Desktop) -> Result<Session, String> {
+    fn start(&mut self, desktop: &Desktop) -> Result<Session, LoginError> {
         let mut environment = vec![
             ("XDG_SESSION_DESKTOP".to_owned(), desktop.id.clone()),
             ("DESKTOP_SESSION".to_owned(), desktop.id.clone()),
@@ -481,7 +528,7 @@ impl Session {
     ///
     /// # Errors
     /// When the worker has gone.
-    pub fn go(&mut self) -> Result<(), String> {
+    pub fn go(&mut self) -> Result<(), LoginError> {
         self.worker.order(&Order::Go)
     }
 

@@ -21,7 +21,7 @@ use std::{
 };
 
 use meridian_dm::{
-    greeter::{self, Conversation, Login, Offer},
+    greeter::{self, Conversation, Login, LoginError, Offer},
     protocol::{self, Reply, SOCKET_VARIABLE},
     sessions::{self, Desktop},
     users, vt,
@@ -42,6 +42,46 @@ const LASTING: Duration = Duration::from_secs(10);
 /// started, as its style says, before the session is shown.
 const FADING: Duration = Duration::from_millis(450);
 
+#[derive(Debug, thiserror::Error)]
+enum ManageError {
+    #[error("cannot find mdm: {0}")]
+    Program(#[source] io::Error),
+    #[error("there is no user {GREETER}")]
+    NoGreeter,
+    #[error("cannot make {RUNTIME}: {0}")]
+    Runtime(#[source] io::Error),
+    #[error("cannot listen on {}: {source}", .path.display())]
+    Listen {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("cannot hand {} over: {source}", .path.display())]
+    HandOver {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("cannot hear the login screen: {0}")]
+    Unheard(#[source] io::Error),
+    #[error("the login screen's user was refused: {0}")]
+    GreeterRefused(#[source] LoginError),
+    #[error("the login screen's session did not open: {0}")]
+    GreeterNotOpened(#[source] LoginError),
+    #[error(transparent)]
+    GreeterNotStarted(LoginError),
+    #[error("{0}")]
+    GaveUp(&'static str),
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ShowError {
+    #[error("the session did not start: {0}")]
+    NotStarted(#[source] LoginError),
+    #[error("the session of {user} ended at once: {status}")]
+    Ended { user: String, status: String },
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
     if arguments
@@ -52,33 +92,38 @@ fn main() -> ExitCode {
     }
     match manage() {
         Ok(()) => ExitCode::SUCCESS,
-        Err(text) => {
-            eprintln!("mdm: {text}");
+        Err(error) => {
+            eprintln!("mdm: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn manage() -> Result<(), String> {
-    let program = env::current_exe().map_err(|error| format!("cannot find mdm: {error}"))?;
+fn manage() -> Result<(), ManageError> {
+    let program = env::current_exe().map_err(ManageError::Program)?;
     let passwd = fs::read_to_string("/etc/passwd").unwrap_or_default();
     let greeter = users::accounts(&passwd)
         .into_iter()
         .find(|account| account.name == GREETER)
-        .ok_or_else(|| format!("there is no user {GREETER}"))?;
+        .ok_or(ManageError::NoGreeter)?;
     let runtime = Path::new(RUNTIME);
-    fs::create_dir_all(runtime).map_err(|error| format!("cannot make {RUNTIME}: {error}"))?;
+    fs::create_dir_all(runtime).map_err(ManageError::Runtime)?;
     let socket = runtime.join("greeter");
     let command = greeter_command(&program);
     let running = Running::default();
     let mut missed = 0;
     loop {
         let _ = fs::remove_file(&socket);
-        let listener = UnixListener::bind(&socket)
-            .map_err(|error| format!("cannot listen on {}: {error}", socket.display()))?;
+        let listener = UnixListener::bind(&socket).map_err(|source| ManageError::Listen {
+            path: socket.clone(),
+            source,
+        })?;
         std::os::unix::fs::chown(&socket, Some(greeter.uid), Some(greeter.gid))
             .and_then(|()| fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)))
-            .map_err(|error| format!("cannot hand {} over: {error}", socket.display()))?;
+            .map_err(|source| ManageError::HandOver {
+                path: socket.clone(),
+                source,
+            })?;
         // Under a session, one coming up again waits to be gone to rather
         // than taking the session's place.
         while !lock(&running).is_empty() && !vt::active().is_ok_and(|vt| vt == GREETER_VT) {
@@ -91,8 +136,7 @@ fn manage() -> Result<(), String> {
         }
         let began = Instant::now();
         let mut login_screen = start_login_screen(&program, &command, &socket)?;
-        let Some(stream) = reached(&listener, &mut login_screen)
-            .map_err(|error| format!("cannot hear the login screen: {error}"))?
+        let Some(stream) = reached(&listener, &mut login_screen).map_err(ManageError::Unheard)?
         else {
             miss(&mut missed, &running, "the login screen does not come up")?;
             continue;
@@ -118,10 +162,11 @@ fn manage() -> Result<(), String> {
             match started {
                 Ok(Some(Opened::Started(session, user))) => {
                     logged_in = true;
-                    if let Err(text) = show(session, user, &running) {
-                        eprintln!("mdm: {text}");
+                    if let Err(error) = show(session, user, &running) {
+                        eprintln!("mdm: {error}");
                         // The login screen, told the session started, asks
                         // for a login again.
+                        let text = error.to_string();
                         let _ = protocol::send(&mut &stream, &Reply::Failed { text });
                     }
                 }
@@ -145,11 +190,11 @@ fn manage() -> Result<(), String> {
     }
 }
 
-fn miss(missed: &mut u32, running: &Running, why: &str) -> Result<(), String> {
+fn miss(missed: &mut u32, running: &Running, why: &'static str) -> Result<(), ManageError> {
     *missed += 1;
     if *missed >= TRIES {
         if lock(running).is_empty() {
-            return Err(why.to_owned());
+            return Err(ManageError::GaveUp(why));
         }
         eprintln!("mdm: {why}, so it waits for the sessions to end");
         while !lock(running).is_empty() {
@@ -184,31 +229,29 @@ impl Login for Returning {
         &mut self,
         user: &str,
         conversation: &mut dyn Conversation,
-    ) -> Result<(), String> {
+    ) -> Result<(), LoginError> {
         self.login.authenticate(user, conversation)?;
         self.user = Some(user.to_owned());
         Ok(())
     }
 
-    fn start(&mut self, desktop: &Desktop) -> Result<Opened, String> {
-        let user = self.user.clone().ok_or("no one is logged in")?;
+    fn start(&mut self, desktop: &Desktop) -> Result<Opened, LoginError> {
+        let user = self.user.clone().ok_or(LoginError::NoOneLoggedIn)?;
         let theirs = lock(&self.running)
             .iter()
             .find(|(running, _)| *running == user)
             .map(|&(_, vt)| vt);
         if let Some(vt) = theirs {
-            vt::activate(vt).map_err(|error| format!("cannot go back to the session: {error}"))?;
+            vt::activate(vt).map_err(LoginError::Back)?;
             return Ok(Opened::Back);
         }
         Ok(Opened::Started(self.login.start(desktop)?, user))
     }
 }
 
-fn show(mut session: Session, user: String, running: &Running) -> Result<(), String> {
+fn show(mut session: Session, user: String, running: &Running) -> Result<(), ShowError> {
     let faded = Instant::now() + FADING;
-    session
-        .go()
-        .map_err(|text| format!("the session did not start: {text}"))?;
+    session.go().map_err(ShowError::NotStarted)?;
     let vt = session.vt().unwrap_or(SESSION_VT);
     if let Err(error) = vt::hand_over(vt, faded, || session.ended()) {
         eprintln!("mdm: cannot show the session: {error}");
@@ -218,7 +261,7 @@ fn show(mut session: Session, user: String, running: &Running) -> Result<(), Str
         let status = session
             .wait()
             .map_or_else(|error| error.to_string(), |status| status.to_string());
-        return Err(format!("the session of {user} ended at once: {status}"));
+        return Err(ShowError::Ended { user, status });
     }
     lock(running).push((user, vt));
     let running = Arc::clone(running);
@@ -251,7 +294,11 @@ fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-fn start_login_screen(program: &Path, command: &str, socket: &Path) -> Result<Session, String> {
+fn start_login_screen(
+    program: &Path,
+    command: &str,
+    socket: &Path,
+) -> Result<Session, ManageError> {
     let mut login = WorkerLogin::new(
         program,
         Seat {
@@ -262,14 +309,14 @@ fn start_login_screen(program: &Path, command: &str, socket: &Path) -> Result<Se
     );
     login
         .authenticate(GREETER, &mut Unattended)
-        .map_err(|text| format!("the login screen's user was refused: {text}"))?;
+        .map_err(ManageError::GreeterRefused)?;
     let mut session = login
         .open(
             command,
             vec![(SOCKET_VARIABLE.to_owned(), socket.display().to_string())],
         )
-        .map_err(|text| format!("the login screen's session did not open: {text}"))?;
-    session.go()?;
+        .map_err(ManageError::GreeterNotOpened)?;
+    session.go().map_err(ManageError::GreeterNotStarted)?;
     Ok(session)
 }
 

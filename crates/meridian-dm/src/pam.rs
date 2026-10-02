@@ -18,6 +18,22 @@ use libpam_sys::{
 
 use crate::greeter::Conversation;
 
+/// Why PAM did not do what it was asked.
+#[derive(Debug, thiserror::Error)]
+pub enum PamError {
+    #[error("no service {0:?}")]
+    Service(String),
+    #[error("no user {0:?}")]
+    User(String),
+    #[error("no terminal {0:?}")]
+    Terminal(String),
+    #[error("no environment variable {0}")]
+    Variable(String),
+    /// PAM's own description of what failed.
+    #[error("{0}")]
+    Failed(String),
+}
+
 pub struct Pam {
     handle: *mut pam_handle,
     _conversation: Box<Box<dyn Conversation>>,
@@ -35,9 +51,9 @@ impl Pam {
         service: &str,
         user: &str,
         conversation: Box<dyn Conversation>,
-    ) -> Result<Self, String> {
-        let service = CString::new(service).map_err(|_| format!("no service {service:?}"))?;
-        let user = CString::new(user).map_err(|_| format!("no user {user:?}"))?;
+    ) -> Result<Self, PamError> {
+        let service = CString::new(service).map_err(|_| PamError::Service(service.to_owned()))?;
+        let user = CString::new(user).map_err(|_| PamError::User(user.to_owned()))?;
         let mut conversation = Box::new(conversation);
         let mut asking = pam_conv {
             conv: converse,
@@ -69,8 +85,8 @@ impl Pam {
     ///
     /// # Errors
     /// When PAM does not take it.
-    pub fn set_tty(&mut self, tty: &str) -> Result<(), String> {
-        let tty = CString::new(tty).map_err(|_| format!("no terminal {tty:?}"))?;
+    pub fn set_tty(&mut self, tty: &str) -> Result<(), PamError> {
+        let tty = CString::new(tty).map_err(|_| PamError::Terminal(tty.to_owned()))?;
         // SAFETY: PAM copies the item.
         let result = unsafe { pam_set_item(self.handle, PAM_TTY, tty.as_ptr().cast()) };
         self.check(result)
@@ -80,9 +96,9 @@ impl Pam {
     ///
     /// # Errors
     /// When PAM does not take it.
-    pub fn set_env(&mut self, name: &str, value: &str) -> Result<(), String> {
+    pub fn set_env(&mut self, name: &str, value: &str) -> Result<(), PamError> {
         let pair = CString::new(format!("{name}={value}"))
-            .map_err(|_| format!("no environment variable {name}"))?;
+            .map_err(|_| PamError::Variable(name.to_owned()))?;
         // SAFETY: PAM copies the pair.
         let result = unsafe { pam_putenv(self.handle, pair.as_ptr()) };
         self.check(result)
@@ -94,7 +110,7 @@ impl Pam {
     ///
     /// # Errors
     /// Why they may not.
-    pub fn authenticate(&mut self) -> Result<(), String> {
+    pub fn authenticate(&mut self) -> Result<(), PamError> {
         // SAFETY: the handle is PAM's, started in `start`.
         let result = unsafe { pam_authenticate(self.handle, 0) };
         self.check(result)?;
@@ -126,7 +142,7 @@ impl Pam {
     ///
     /// # Errors
     /// When either fails.
-    pub fn open_session(&mut self) -> Result<(), String> {
+    pub fn open_session(&mut self) -> Result<(), PamError> {
         // SAFETY: the handle is PAM's, started in `start`.
         let result = unsafe { pam_setcred(self.handle, PAM_ESTABLISH_CRED) };
         self.check(result)?;
@@ -166,21 +182,21 @@ impl Pam {
         pairs
     }
 
-    fn check(&mut self, result: c_int) -> Result<(), String> {
+    fn check(&mut self, result: c_int) -> Result<(), PamError> {
         self.last = result;
         if result == PAM_SUCCESS {
             return Ok(());
         }
         // SAFETY: PAM describes any code it returned, in a string it keeps.
         let description = unsafe { pam_strerror(self.handle, result) };
-        Err(if description.is_null() {
+        Err(PamError::Failed(if description.is_null() {
             format!("PAM failed with {result}")
         } else {
             // SAFETY: not null, and a string PAM keeps.
             unsafe { CStr::from_ptr(description) }
                 .to_string_lossy()
                 .into_owned()
-        })
+        }))
     }
 }
 

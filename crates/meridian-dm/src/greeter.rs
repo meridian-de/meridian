@@ -23,6 +23,28 @@ use crate::{
 /// asked of it anyway.
 const SETTLING: Duration = Duration::from_secs(1);
 
+/// Why a login did not let someone in, or did not start their session.
+#[derive(Debug, thiserror::Error)]
+pub enum LoginError {
+    /// The login's own word for it, as PAM gave it.
+    #[error("{0}")]
+    Refused(String),
+    #[error("no one is logged in")]
+    NoOneLoggedIn,
+    #[error("cannot start a worker: {0}")]
+    Worker(#[source] io::Error),
+    #[error("a worker came without its pipes")]
+    Pipes,
+    #[error("the login ended")]
+    Ended,
+    #[error("the login ended: {0}")]
+    Lost(#[source] io::Error),
+    #[error("the login said {0:?}")]
+    Unexpected(Reply),
+    #[error("cannot go back to the session: {0}")]
+    Back(#[source] io::Error),
+}
+
 /// Asks the person logging in, through the login screen.
 pub trait Conversation {
     /// Asks `text`, the answer hidden as it is typed when `secret`; none
@@ -46,13 +68,13 @@ pub trait Login: Send + 'static {
         &mut self,
         user: &str,
         conversation: &mut dyn Conversation,
-    ) -> Result<(), String>;
+    ) -> Result<(), LoginError>;
 
     /// Starts the session of the user authenticated, as `desktop`.
     ///
     /// # Errors
     /// Why it did not start.
-    fn start(&mut self, desktop: &Desktop) -> Result<Self::Session, String>;
+    fn start(&mut self, desktop: &Desktop) -> Result<Self::Session, LoginError>;
 }
 
 /// What a login screen is shown.
@@ -133,7 +155,7 @@ pub fn serve<L: Login>(
                         reply(&Reply::Started)?;
                         return Ok(Some(started));
                     }
-                    Err(text) => reply(&failed(&text))?,
+                    Err(error) => reply(&failed(&error.to_string()))?,
                 }
             }
         }
@@ -188,7 +210,9 @@ fn authenticate<L: Login>(mut login: L, user: String, writer: Writer) -> Authent
         let verdict = login.authenticate(&user, &mut asking);
         let reply = match &verdict {
             Ok(()) => Reply::Authenticated,
-            Err(text) => Reply::Refused { text: text.clone() },
+            Err(error) => Reply::Refused {
+                text: error.to_string(),
+            },
         };
         // Given up on, it goes without a word.
         if finished.send((login, verdict.is_ok())).is_ok() {
@@ -234,17 +258,19 @@ mod tests {
             &mut self,
             user: &str,
             conversation: &mut dyn Conversation,
-        ) -> Result<(), String> {
+        ) -> Result<(), LoginError> {
             conversation.tell("hello", false);
-            let answer = conversation.ask("Password:", true).ok_or("given up")?;
+            let answer = conversation
+                .ask("Password:", true)
+                .ok_or_else(|| LoginError::Refused("given up".to_owned()))?;
             if user == "ada" && *answer == "secret" {
                 Ok(())
             } else {
-                Err("Wrong password".to_owned())
+                Err(LoginError::Refused("Wrong password".to_owned()))
             }
         }
 
-        fn start(&mut self, desktop: &Desktop) -> Result<String, String> {
+        fn start(&mut self, desktop: &Desktop) -> Result<String, LoginError> {
             Ok(desktop.exec.clone())
         }
     }

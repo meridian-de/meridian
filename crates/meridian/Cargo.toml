@@ -29,7 +29,7 @@ rustix = { workspace = true, features = ["event", "fs", "net", "process", "stdio
 serde.workspace = true
 serde_json.workspace = true
 smithay-drm-extras.workspace = true
-thiserror = "2.0"
+thiserror.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 wayland-client.workspace = true
