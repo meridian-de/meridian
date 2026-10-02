@@ -15,11 +15,11 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use nix::unistd::{Uid, User};
 
 use meridian_glass::{Corners, Glass, Tier};
+use meridian_i18n::{gettext, gettext_f};
 use meridian_motion::Spring;
 
 use crate::helper::{Helper, Said};
 
-const TITLE: &str = "Authentication Required";
 const CARD_RADIUS: i32 = 28;
 const LIST_RADIUS: i32 = 12;
 const CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
@@ -149,13 +149,13 @@ impl Authentication {
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .build();
-        content.append(&label(TITLE, "title-2"));
+        content.append(&label(&title(), "title-2"));
         content.append(&label(&self.message, "body"));
 
         let rows = adw::PreferencesGroup::builder().margin_top(12).build();
         let users = self.add_users(&content, &rows);
         let password = adw::PasswordEntryRow::builder()
-            .title("Password")
+            .title(gettext("Password"))
             .activates_default(true)
             .sensitive(false)
             .build();
@@ -172,9 +172,9 @@ impl Authentication {
             .homogeneous(true)
             .margin_top(12)
             .build();
-        let cancel = gtk::Button::with_label("Cancel");
+        let cancel = gtk::Button::with_label(&gettext("Cancel"));
         let authenticate = gtk::Button::builder()
-            .label("Authenticate")
+            .label(gettext("Authenticate"))
             .css_classes(["suggested-action"])
             .sensitive(false)
             .build();
@@ -263,7 +263,7 @@ impl Authentication {
         let names: Vec<String> = self.users.iter().copied().map(display_name).collect();
         let current = nix::unistd::getuid().as_raw();
         let row = adw::ComboRow::builder()
-            .title("Authenticate As")
+            .title(gettext("Authenticate As"))
             .model(&gtk::StringList::new(
                 &names.iter().map(String::as_str).collect::<Vec<_>>(),
             ))
@@ -351,7 +351,7 @@ impl Authentication {
                     .as_ref()
                     .is_some_and(|window| window.status.is_visible());
                 if !shown {
-                    self.show_status("Sorry, that didn’t work. Please try again.", true);
+                    self.show_status(&gettext("Sorry, that didn’t work. Please try again."), true);
                 }
                 if let Some(window) = &*self.window.borrow() {
                     window.card.add_css_class("refused");
@@ -410,7 +410,7 @@ impl Window {
 
 fn over_everything(dim: &adw::Bin, authenticate: &gtk::Button) -> gtk::Window {
     let window = gtk::Window::builder()
-        .title(TITLE)
+        .title(title())
         .css_classes(["authentication"])
         .child(dim)
         .default_widget(authenticate)
@@ -465,7 +465,8 @@ fn label(text: &str, style: &str) -> gtk::Label {
 
 fn display_name(uid: u32) -> String {
     let Ok(Some(user)) = User::from_uid(Uid::from_raw(uid)) else {
-        return format!("uid {uid}");
+        // Translators: an account that has no name, by its number.
+        return gettext_f("uid {uid}", &[("uid", &uid.to_string())]);
     };
     let gecos = user.gecos.to_string_lossy();
     let full = gecos.split(',').next().unwrap_or_default();
@@ -478,7 +479,15 @@ fn display_name(uid: u32) -> String {
 
 fn row_title(prompt: &str) -> String {
     let title = prompt.trim_end_matches([' ', ':']);
-    if title.is_empty() { "Password" } else { title }.to_owned()
+    if title.is_empty() {
+        gettext("Password")
+    } else {
+        title.to_owned()
+    }
+}
+
+fn title() -> String {
+    gettext("Authentication Required")
 }
 
 #[cfg(test)]

@@ -17,6 +17,37 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: crates/meridian-polkit-agent/src/authentication.rs:164
+#: crates/meridian-polkit-agent/src/authentication.rs:503
+msgid "Password"
+msgstr ""
+
+#: crates/meridian-polkit-agent/src/authentication.rs:181
+msgid "Cancel"
+msgstr ""
+
+#: crates/meridian-polkit-agent/src/authentication.rs:183
+msgid "Authenticate"
+msgstr ""
+
+#: crates/meridian-polkit-agent/src/authentication.rs:274
+msgid "Authenticate As"
+msgstr ""
+
+#: crates/meridian-polkit-agent/src/authentication.rs:363
+msgid "Sorry, that didn’t work. Please try again."
+msgstr ""
+
+#. Translators: an account that has no name, by its number.
+#: crates/meridian-polkit-agent/src/authentication.rs:488
+#, rust-format
+msgid "uid {uid}"
+msgstr ""
+
+#: crates/meridian-polkit-agent/src/authentication.rs:511
+msgid "Authentication Required"
+msgstr ""
+
 #: data/desktop-menu/meridian-background.desktop.in:3
 msgid "Change Background…"
 msgstr ""

@@ -12,6 +12,7 @@ use crate::agent::Agent;
 
 fn main() -> glib::ExitCode {
     log();
+    meridian_i18n::init();
     if gtk::init().is_err() {
         tracing::warn!("no display to ask for a password on");
         return glib::ExitCode::FAILURE;

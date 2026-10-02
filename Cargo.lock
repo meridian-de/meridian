@@ -1521,6 +1521,7 @@ dependencies = [
  "gtk4-layer-shell",
  "libadwaita",
  "meridian-glass",
+ "meridian-i18n",
  "meridian-motion",
  "meridian-testing",
  "nix",
