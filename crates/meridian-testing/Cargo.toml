@@ -1,21 +1,22 @@
 [package]
 name = "meridian-testing"
-description = "A Meridian session of a test's own, for testing the programs that run in one"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+description = "A Meridian session of a test's own, for testing the programs that run in one"
+repository.workspace = true
 publish = false
 
 [dependencies]
-gio = "0.22.10"
-glib = "0.22.10"
-rustix = { version = "1.1.5", features = ["fs", "process"] }
-tempfile = "3.27.0"
+gio.workspace = true
+glib.workspace = true
 meridian = { path = "../meridian" }
-meridian-dmem = { path = "../meridian-dmem" }
-wayland-client = "0.31.15"
-wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
+meridian-dmem.workspace = true
+rustix = { workspace = true, features = ["fs", "process"] }
+tempfile.workspace = true
+wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 
 [lints]
 workspace = true

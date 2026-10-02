@@ -1,19 +1,21 @@
 [package]
 name = "meridian-glass"
-description = "Parts of a GTK window as panes of Meridian's glass"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+description = "Parts of a GTK window as panes of Meridian's glass"
+repository.workspace = true
+publish = false
 
 [dependencies]
-adw = { package = "libadwaita", version = "0.9.2", features = ["v1_6"] }
-gdk-wayland = { package = "gdk4-wayland", version = "0.11.5", features = ["wayland_crate"] }
-gio = "0.22.10"
-glib = "0.22.10"
-gtk = { package = "gtk4", version = "0.11.5", features = ["v4_12"] }
-wayland-client = "0.31.15"
-wayland-scanner = "0.31.11"
+adw = { workspace = true, features = ["v1_6"] }
+gdk-wayland = { workspace = true, features = ["wayland_crate"] }
+gio.workspace = true
+glib.workspace = true
+gtk = { workspace = true, features = ["v4_12"] }
+wayland-client.workspace = true
+wayland-scanner.workspace = true
 
 [lints]
 workspace = true

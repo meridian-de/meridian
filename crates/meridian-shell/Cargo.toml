@@ -1,34 +1,36 @@
 [package]
 name = "meridian-shell"
-description = "The dock and the top bar of the Meridian session"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+description = "The dock and the top bar of the Meridian session"
+repository.workspace = true
+publish = false
 
 [dependencies]
-adw = { package = "libadwaita", version = "0.9.2", features = ["v1_9"] }
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
-gdk-wayland = { package = "gdk4-wayland", version = "0.11.5", features = ["wayland_crate"] }
-gio = "0.22.10"
-gio-unix = "0.22.8"
-glib = { version = "0.22.10", features = ["v2_72"] }
-glib-unix = "0.22.8"
-gtk = { package = "gtk4", version = "0.11.5", features = ["v4_22"] }
-gtk4-layer-shell = "0.8.1"
-meridian-glass = { path = "../meridian-glass" }
-meridian-motion = { path = "../meridian-motion" }
-meridian-media = { path = "../meridian-media" }
-rustix = { version = "1.1.5", features = ["event", "fs"] }
-serde_json = "1.0.151"
-wayland-client = "0.31.15"
-wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
-wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
-wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
-wayland-scanner = "0.31.11"
+adw = { workspace = true, features = ["v1_9"] }
+futures-util = { workspace = true, features = ["std"] }
+gdk-wayland = { workspace = true, features = ["wayland_crate"] }
+gio.workspace = true
+gio-unix.workspace = true
+glib = { workspace = true, features = ["v2_72"] }
+glib-unix.workspace = true
+gtk = { workspace = true, features = ["v4_22"] }
+gtk4-layer-shell.workspace = true
+meridian-glass.workspace = true
+meridian-media.workspace = true
+meridian-motion.workspace = true
+rustix = { workspace = true, features = ["event", "fs"] }
+serde_json.workspace = true
+wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
+wayland-protocols-misc.workspace = true
+wayland-protocols-wlr.workspace = true
+wayland-scanner.workspace = true
 
 [dev-dependencies]
-meridian-testing = { path = "../meridian-testing" }
+meridian-testing.workspace = true
 
 [lints]
 workspace = true

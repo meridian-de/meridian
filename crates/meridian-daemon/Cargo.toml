@@ -1,22 +1,24 @@
 [package]
 name = "meridian-daemon"
-description = "Sound and brightness for Meridian's top bar and keys, over D-Bus"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+description = "Sound and brightness for Meridian's top bar and keys, over D-Bus"
+repository.workspace = true
+publish = false
 
 [dependencies]
-gio = "0.22.10"
-glib = "0.22.10"
-glib-unix = "0.22.8"
-pipewire = "0.10.1"
-rustix = "1.1.5"
-serde_json = "1.0.151"
+gio.workspace = true
+glib.workspace = true
+glib-unix.workspace = true
+pipewire.workspace = true
+rustix.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-meridian-testing = { path = "../meridian-testing" }
-tempfile = "3.27.0"
+meridian-testing.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

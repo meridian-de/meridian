@@ -1,32 +1,49 @@
 [workspace]
 resolver = "3"
-members = [
-    "crates/meridian",
-    "crates/meridian-daemon",
-    "crates/meridian-displays",
-    "crates/meridian-dmem",
-    "crates/meridian-glass",
-    "crates/meridian-dm",
-    "crates/meridian-lock",
-    "crates/meridian-media",
-    "crates/meridian-motion",
-    "crates/meridian-polkit-agent",
-    "crates/meridian-portal",
-    "crates/meridian-settings",
-    "crates/meridian-shell",
-    "crates/meridian-testing",
-]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/sachesi/meridian"
 
 [workspace.dependencies]
+adw = { package = "libadwaita", version = "0.9" }
+bitflags = "2.13"
+futures-util = { version = "0.3", default-features = false }
+gdk-wayland = { package = "gdk4-wayland", version = "0.11" }
+gio = "0.22"
+gio-unix = "0.22"
+glib = "0.22"
+glib-unix = "0.22"
+gtk = { package = "gtk4", version = "0.11" }
+gtk4-layer-shell = "0.8"
+libc = "0.2"
+libpam-sys = "0.2"
+meridian-displays = { path = "crates/meridian-displays" }
+meridian-dmem = { path = "crates/meridian-dmem" }
+meridian-glass = { path = "crates/meridian-glass" }
+meridian-media = { path = "crates/meridian-media" }
+meridian-motion = { path = "crates/meridian-motion" }
+meridian-testing = { path = "crates/meridian-testing" }
+pipewire = "0.10"
+png = "0.18"
+reis = "0.7"
+rustix = "1.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 # Master carries protocols and fixes the last release (0.7.0, 2025-06) does not.
 smithay = { git = "https://github.com/Smithay/smithay.git", rev = "79bbed5e1199090d787115614847a79c76607181", default-features = false }
 smithay-drm-extras = { git = "https://github.com/Smithay/smithay.git", rev = "79bbed5e1199090d787115614847a79c76607181" }
+tempfile = "3.27"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-scanner = "0.31"
+zeroize = "1.8"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -47,3 +64,4 @@ struct_field_names = "allow"
 
 [profile.release]
 lto = "thin"
+codegen-units = 1

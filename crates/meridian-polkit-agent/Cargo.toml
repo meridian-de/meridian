@@ -1,24 +1,26 @@
 [package]
 name = "meridian-polkit-agent"
-description = "Asks for a password when polkit wants one, for the Meridian session"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+description = "Asks for a password when polkit wants one, for the Meridian session"
+repository.workspace = true
+publish = false
 
 [dependencies]
-adw = { package = "libadwaita", version = "0.9.2", features = ["v1_6"] }
-gio = "0.22.10"
-glib = "0.22.10"
-glib-unix = "0.22.8"
-meridian-glass = { path = "../meridian-glass" }
-meridian-motion = { path = "../meridian-motion" }
-gtk = { package = "gtk4", version = "0.11.5", features = ["v4_22"] }
-gtk4-layer-shell = "0.8.1"
-nix = { version = "0.31.3", features = ["user"] }
+adw = { workspace = true, features = ["v1_6"] }
+gio.workspace = true
+glib.workspace = true
+glib-unix.workspace = true
+gtk = { workspace = true, features = ["v4_22"] }
+gtk4-layer-shell.workspace = true
+meridian-glass.workspace = true
+meridian-motion.workspace = true
+nix = { version = "0.31", features = ["user"] }
 
 [dev-dependencies]
-meridian-testing = { path = "../meridian-testing" }
+meridian-testing.workspace = true
 
 [lints]
 workspace = true

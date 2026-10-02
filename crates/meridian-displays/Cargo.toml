@@ -1,18 +1,20 @@
 [package]
 name = "meridian-displays"
-description = "How Meridian's displays are laid out and kept, and the command that sets them up"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+description = "How Meridian's displays are laid out and kept, and the command that sets them up"
+repository.workspace = true
+publish = false
 
 [dependencies]
-gio = "0.22.10"
-glib = "0.22.10"
-wayland-backend = "0.3.17"
-wayland-client = "0.31.15"
-wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
-wayland-scanner = "0.31.11"
+gio.workspace = true
+glib.workspace = true
+wayland-backend = "0.3"
+wayland-client.workspace = true
+wayland-protocols-wlr.workspace = true
+wayland-scanner.workspace = true
 
 [lints]
 workspace = true

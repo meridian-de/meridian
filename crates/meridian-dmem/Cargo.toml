@@ -1,10 +1,11 @@
 [package]
 name = "meridian-dmem"
-description = "VRAM prioritized for the focused app, over the dmem cgroup controller"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+description = "VRAM prioritized for the focused app, over the dmem cgroup controller"
+repository.workspace = true
 publish = false
 
 [[bin]]
@@ -12,10 +13,10 @@ name = "meridian-dmem"
 path = "src/main.rs"
 
 [dependencies]
-rustix = { version = "1.1.5", features = ["fs", "process"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
-tempfile = "3.27.0"
+tempfile.workspace = true
 
 [lints]
 workspace = true
