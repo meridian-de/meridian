@@ -10,7 +10,6 @@ use glib::{Variant, VariantDict, variant::ObjectPath};
 use gtk::{gdk, prelude::*};
 
 use crate::{
-    LOG_DOMAIN,
     capture::{CaptureError, capture},
     compose::{Composer, Piece},
     options,
@@ -189,12 +188,12 @@ impl Camera {
                     (Response::Success, results)
                 }
                 Err(error) => {
-                    glib::g_warning!(LOG_DOMAIN, "cannot save the screenshot: {error}");
+                    tracing::warn!("cannot save the screenshot: {error}");
                     (Response::Other, results)
                 }
             },
             Err(error) => {
-                glib::g_warning!(LOG_DOMAIN, "cannot take a screenshot: {error}");
+                tracing::warn!("cannot take a screenshot: {error}");
                 (Response::Other, results)
             }
         }
@@ -205,7 +204,7 @@ impl Camera {
         let texture = match self.take().await {
             Ok(texture) => texture,
             Err(error) => {
-                glib::g_warning!(LOG_DOMAIN, "cannot pick a colour: {error}");
+                tracing::warn!("cannot pick a colour: {error}");
                 return (Response::Other, results);
             }
         };

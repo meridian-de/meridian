@@ -160,7 +160,7 @@ pub fn open_settings_page(page: &str, display: &gdk::Display) {
     let command = gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop")
         .and_then(|settings| settings.commandline());
     let Some(command) = command else {
-        glib::g_warning!(crate::LOG_DOMAIN, "meridian-settings is not installed");
+        tracing::warn!("meridian-settings is not installed");
         return;
     };
     // Field codes aside, as nothing is handed to it but the page.
@@ -178,10 +178,7 @@ pub fn open_settings_page(page: &str, display: &gdk::Display) {
     )
     .and_then(|settings| settings.launch(&[], Some(&launch_context(display))));
     if let Err(error) = started {
-        glib::g_warning!(
-            crate::LOG_DOMAIN,
-            "could not open Settings at {page}: {error}"
-        );
+        tracing::warn!("could not open Settings at {page}: {error}");
     }
 }
 
@@ -231,7 +228,7 @@ async fn put_in_scope(id: String, pid: u32) {
         Err(error) => Err(error),
     };
     if let Err(error) = started {
-        glib::g_warning!(crate::LOG_DOMAIN, "{id} stays out of a scope: {error}");
+        tracing::warn!("{id} stays out of a scope: {error}");
     }
 }
 
@@ -299,15 +296,14 @@ pub fn pin_to_dock(settings: &gio::Settings, id: &str, pinned: bool) {
     }
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     if let Err(error) = settings.set_strv("favorite-apps", ids) {
-        glib::g_warning!(crate::LOG_DOMAIN, "cannot pin {id}: {error}");
+        tracing::warn!("cannot pin {id}: {error}");
     }
 }
 
 /// Starts `app` on `files`.
 pub fn open_with(app: &gio_unix::DesktopAppInfo, files: &[gio::File], display: &gdk::Display) {
     if let Err(error) = app.launch(files, Some(&launch_context(display))) {
-        glib::g_warning!(
-            crate::LOG_DOMAIN,
+        tracing::warn!(
             "could not open files with {}: {error}",
             app.id().unwrap_or_default()
         );
@@ -321,10 +317,6 @@ pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool, display: &gdk::D
     if new_window && offers_new_window(app) {
         app.launch_action("new-window", Some(&context));
     } else if let Err(error) = app.launch(&[], Some(&context)) {
-        glib::g_warning!(
-            crate::LOG_DOMAIN,
-            "could not start {}: {error}",
-            app.id().unwrap_or_default()
-        );
+        tracing::warn!("could not start {}: {error}", app.id().unwrap_or_default());
     }
 }

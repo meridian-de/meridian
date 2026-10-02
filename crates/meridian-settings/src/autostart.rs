@@ -11,10 +11,7 @@ use std::{
 
 use adw::prelude::*;
 
-use crate::{
-    LOG_DOMAIN,
-    rows::{builder, object},
-};
+use crate::rows::{builder, object};
 
 const GROUP: &str = "Desktop Entry";
 
@@ -188,7 +185,7 @@ impl Autostart {
             remove.connect_clicked(move |_| {
                 let path = user_directory().join(&name);
                 if let Err(error) = std::fs::remove_file(&path) {
-                    glib::g_warning!(LOG_DOMAIN, "cannot remove {}: {error}", path.display());
+                    tracing::warn!("cannot remove {}: {error}", path.display());
                 }
                 if let Some(autostart) = weak.upgrade() {
                     autostart.show();
@@ -322,7 +319,7 @@ fn set_hidden(name: &OsString, source: Option<&Path>, hidden: bool) {
             None => Err(glib::Error::new(glib::FileError::Noent, "no entry to copy")),
         });
     if let Err(error) = loaded {
-        glib::g_warning!(LOG_DOMAIN, "cannot read {}: {error}", path.display());
+        tracing::warn!("cannot read {}: {error}", path.display());
         return;
     }
     keyfile.set_boolean(GROUP, "Hidden", hidden);
@@ -342,7 +339,7 @@ fn start_at_login(app: &gio::AppInfo) {
         &source,
         glib::KeyFileFlags::KEEP_COMMENTS | glib::KeyFileFlags::KEEP_TRANSLATIONS,
     ) {
-        glib::g_warning!(LOG_DOMAIN, "cannot read {}: {error}", source.display());
+        tracing::warn!("cannot read {}: {error}", source.display());
         return;
     }
     let _ = keyfile.remove_key(GROUP, "Hidden");
@@ -360,6 +357,6 @@ fn save(keyfile: &glib::KeyFile, path: &Path) {
                 .map_err(|error| error.to_string())
         });
     if let Err(error) = saved {
-        glib::g_warning!(LOG_DOMAIN, "cannot write {}: {error}", path.display());
+        tracing::warn!("cannot write {}: {error}", path.display());
     }
 }

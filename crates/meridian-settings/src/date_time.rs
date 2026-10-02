@@ -3,10 +3,7 @@
 
 use adw::prelude::*;
 
-use crate::{
-    LOG_DOMAIN,
-    rows::{builder, follow, installed_settings, object},
-};
+use crate::rows::{builder, follow, installed_settings, object};
 
 const TIMEDATED: &str = "org.freedesktop.timedate1";
 const TIMEDATED_PATH: &str = "/org/freedesktop/timedate1";
@@ -80,7 +77,7 @@ fn call(proxy: &gio::DBusProxy, method: &'static str, parameters: &glib::Variant
             .call_future(method, Some(&parameters), gio::DBusCallFlags::NONE, -1)
             .await
         {
-            glib::g_warning!(LOG_DOMAIN, "timedated did not {method}: {error}");
+            tracing::warn!("timedated did not {method}: {error}");
         }
     });
 }
@@ -140,7 +137,7 @@ fn time_zone_dialog(parent: &adw::ActionRow, proxy: &gio::DBusProxy) {
                 .map(|(zones,)| zones)
                 .unwrap_or_default(),
             Err(error) => {
-                glib::g_warning!(LOG_DOMAIN, "timedated did not list the time zones: {error}");
+                tracing::warn!("timedated did not list the time zones: {error}");
                 return;
             }
         };
@@ -305,7 +302,7 @@ fn set_time_dialog(parent: &adw::ActionRow, proxy: &gio::DBusProxy) {
                 "SetTime",
                 &(chosen.to_unix() * 1_000_000, false, true).to_variant(),
             ),
-            Err(error) => glib::g_warning!(LOG_DOMAIN, "no such time: {error}"),
+            Err(error) => tracing::warn!("no such time: {error}"),
         }
         if let Some(dialog) = weak.upgrade() {
             dialog.close();

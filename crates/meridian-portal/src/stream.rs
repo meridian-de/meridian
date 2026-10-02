@@ -40,7 +40,6 @@ use wayland_protocols::{
 };
 
 use crate::{
-    LOG_DOMAIN,
     gpu::{self, Gpu},
     params::{self, Modifiers},
     pipewire::PipeWire,
@@ -201,23 +200,23 @@ impl Call {
                 if let Err(error) =
                     stream.connect(Direction::Output, None, flags, &mut pods(&params))
                 {
-                    glib::g_warning!(LOG_DOMAIN, "cannot publish a stream: {error}");
+                    tracing::warn!("cannot publish a stream: {error}");
                     with_inner(weak, Inner::end);
                 }
             }
             Self::UpdateParams(params) => {
                 if let Err(error) = stream.update_params(&mut pods(&params)) {
-                    glib::g_warning!(LOG_DOMAIN, "cannot describe the stream: {error}");
+                    tracing::warn!("cannot describe the stream: {error}");
                 }
             }
             Self::Activate => {
                 if let Err(error) = stream.set_active(true) {
-                    glib::g_warning!(LOG_DOMAIN, "cannot start the stream: {error}");
+                    tracing::warn!("cannot start the stream: {error}");
                 }
             }
             Self::Trigger => {
                 if let Err(error) = stream.trigger_process() {
-                    glib::g_warning!(LOG_DOMAIN, "cannot hand a frame over: {error}");
+                    tracing::warn!("cannot hand a frame over: {error}");
                     with_inner(weak, |inner| inner.cycling = false);
                 }
             }
@@ -515,7 +514,7 @@ fn with_inner(weak: &Weak<RefCell<Inner>>, then: impl FnOnce(&mut Inner)) {
         return;
     };
     let Ok(mut borrowed) = inner.try_borrow_mut() else {
-        glib::g_critical!(LOG_DOMAIN, "the stream heard from itself while busy");
+        tracing::error!("the stream heard from itself while busy");
         return;
     };
     then(&mut borrowed);
@@ -619,10 +618,7 @@ impl Inner {
             .unwrap_or((None, Vec::new()));
         let (width, height) = offered.size;
         if (shm_layout.is_none() && gpu_layout.is_none()) || width <= 0 || height <= 0 {
-            glib::g_warning!(
-                LOG_DOMAIN,
-                "the compositor offers no frame to put in a stream"
-            );
+            tracing::warn!("the compositor offers no frame to put in a stream");
             self.end();
             return;
         }
@@ -697,7 +693,7 @@ impl Inner {
         ) {
             Ok(stream) => stream,
             Err(error) => {
-                glib::g_warning!(LOG_DOMAIN, "cannot make a stream: {error}");
+                tracing::warn!("cannot make a stream: {error}");
                 self.end();
                 return;
             }
@@ -730,7 +726,7 @@ impl Inner {
         let listener = match listener {
             Ok(listener) => listener,
             Err(error) => {
-                glib::g_warning!(LOG_DOMAIN, "cannot follow a stream: {error}");
+                tracing::warn!("cannot follow a stream: {error}");
                 self.end();
                 return;
             }
@@ -788,7 +784,7 @@ impl Inner {
                 }
             }
             StreamState::Error(error) => {
-                glib::g_warning!(LOG_DOMAIN, "the stream failed: {error}");
+                tracing::warn!("the stream failed: {error}");
                 self.end();
             }
             StreamState::Unconnected if !matches!(old, StreamState::Unconnected) => self.end(),
@@ -806,8 +802,7 @@ impl Inner {
             Modifiers::Choose(modifiers) => {
                 let picked = self.pick_modifier(&modifiers);
                 if picked.is_none() {
-                    glib::g_warning!(
-                        LOG_DOMAIN,
+                    tracing::warn!(
                         "cannot allocate a {}x{} GPU buffer the app can take; using shared memory",
                         self.size.0,
                         self.size.1
@@ -924,7 +919,7 @@ impl Inner {
         match allocated {
             Ok(held) => self.buffers.add(buffer, held),
             Err(error) => {
-                glib::g_warning!(LOG_DOMAIN, "{error}");
+                tracing::warn!("{error}");
                 buffer.forget_planes();
                 self.end();
             }
@@ -1284,10 +1279,7 @@ impl Inner {
         let event = match watched {
             Ok(event) => event,
             Err(error) => {
-                glib::g_warning!(
-                    LOG_DOMAIN,
-                    "cannot wait for the app to be done with a buffer: {error}"
-                );
+                tracing::warn!("cannot wait for the app to be done with a buffer: {error}");
                 self.retry_later(BUSY_RETRY);
                 return true;
             }
@@ -1410,7 +1402,7 @@ impl Inner {
                 .gbm
                 .syncobj_timeline_signal(&[timeline.acquire], &[point])
             {
-                glib::g_warning!(LOG_DOMAIN, "cannot mark a frame written: {error}");
+                tracing::warn!("cannot mark a frame written: {error}");
             }
         }
         if held.metadata_only {

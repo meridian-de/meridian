@@ -160,10 +160,7 @@ impl Helper {
                 .write_all(part, gio::Cancellable::NONE)
                 .map(drop)
         }) {
-            glib::g_warning!(
-                crate::LOG_DOMAIN,
-                "could not answer polkit's helper: {error}"
-            );
+            tracing::warn!("could not answer polkit's helper: {error}");
         }
     }
 }
@@ -187,10 +184,7 @@ fn connect() -> Option<gio::SocketConnection> {
     let address = UnixSocketAddress::new(Path::new(SOCKET));
     SocketClientExt::connect(&gio::SocketClient::new(), &address, gio::Cancellable::NONE)
         .inspect_err(|error| {
-            glib::g_warning!(
-                crate::LOG_DOMAIN,
-                "cannot reach polkit's helper at {SOCKET}, running it instead: {error}"
-            );
+            tracing::warn!("cannot reach polkit's helper at {SOCKET}, running it instead: {error}");
         })
         .ok()
 }

@@ -20,7 +20,7 @@ use wayland_protocols::ext::data_control::v1::client::{
 };
 
 use crate::{
-    LOG_DOMAIN, options,
+    options,
     portal::{self, OBJECT_PATH, Registration},
     session::Sessions,
     wayland::{Sink, Wayland},
@@ -270,7 +270,7 @@ impl SharedClipboard {
         }
         let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
             .inspect_err(|error| {
-                glib::g_warning!(LOG_DOMAIN, "cannot make a pipe for the clipboard: {error}");
+                tracing::warn!("cannot make a pipe for the clipboard: {error}");
             })
             .ok()?;
         offer.receive(mime_type.to_owned(), write.as_fd());
@@ -434,10 +434,7 @@ impl Inner {
             self.connection
                 .emit_signal(None, OBJECT_PATH, NAME, signal, Some(parameters))
         {
-            glib::g_warning!(
-                LOG_DOMAIN,
-                "cannot say what became of the clipboard: {error}"
-            );
+            tracing::warn!("cannot say what became of the clipboard: {error}");
         }
     }
 }

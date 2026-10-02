@@ -50,8 +50,6 @@ use crate::{
 };
 use meridian_glass::Glass;
 
-const LOG_DOMAIN: &str = "meridian-shell";
-
 /// What the parts of the shell share.
 pub struct Shell {
     pub wayland: Rc<Wayland>,
@@ -123,6 +121,7 @@ struct Started {
 }
 
 fn main() -> glib::ExitCode {
+    log();
     let application = adw::Application::builder()
         .application_id("org.meridian.Shell")
         .build();
@@ -132,10 +131,7 @@ fn main() -> glib::ExitCode {
             return;
         }
         if !gtk4_layer_shell::is_supported() {
-            glib::g_warning!(
-                LOG_DOMAIN,
-                "the compositor does not support wlr-layer-shell"
-            );
+            tracing::warn!("the compositor does not support wlr-layer-shell");
             return;
         }
         // Its roundtrip on GTK's connection comes before the shell's Wayland
@@ -144,7 +140,7 @@ fn main() -> glib::ExitCode {
         // waiting for good.
         let glass = Glass::shared();
         let Some(wayland) = gdk::Display::default().as_ref().and_then(Wayland::new) else {
-            glib::g_warning!(LOG_DOMAIN, "the shell needs a Wayland display");
+            tracing::warn!("the shell needs a Wayland display");
             return;
         };
         std::mem::forget(application.hold());
@@ -177,4 +173,16 @@ fn main() -> glib::ExitCode {
         application.add_action(&bell);
     });
     application.run()
+}
+
+fn log() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
 }

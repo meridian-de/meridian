@@ -17,7 +17,6 @@ use gio::{DBusConnection, DBusMethodInvocation};
 use glib::{Variant, VariantDict, variant::ObjectPath};
 
 use crate::{
-    LOG_DOMAIN,
     portal::{self, OBJECT_PATH, Registration, Response},
     protocols::shortcuts::meridian_shortcut_v1::{self, MeridianShortcutV1},
     question::{self, Question, Text},
@@ -286,7 +285,7 @@ impl Shortcuts {
                 if let Err(error) =
                     connection.emit_signal(None, OBJECT_PATH, NAME, signal, Some(&parameters))
                 {
-                    glib::g_warning!(LOG_DOMAIN, "cannot say a shortcut was used: {error}");
+                    tracing::warn!("cannot say a shortcut was used: {error}");
                 }
             }
         });
@@ -378,7 +377,7 @@ impl Shortcuts {
                     )
                 }));
                 if let Err(error) = settings.set(KEY, kept) {
-                    glib::g_warning!(LOG_DOMAIN, "cannot keep the shortcuts allowed: {error}");
+                    tracing::warn!("cannot keep the shortcuts allowed: {error}");
                 }
             }
             chosen.extend(
@@ -443,7 +442,7 @@ impl Shortcuts {
                     "ShortcutsChanged",
                     Some(&parameters),
                 ) {
-                    glib::g_warning!(LOG_DOMAIN, "cannot say the shortcuts changed: {error}");
+                    tracing::warn!("cannot say the shortcuts changed: {error}");
                 }
             });
         }
@@ -588,6 +587,6 @@ fn open_settings() {
         &["meridian-settings".as_ref(), "shortcuts".as_ref()],
         gio::SubprocessFlags::NONE,
     ) {
-        glib::g_warning!(LOG_DOMAIN, "cannot open Settings at the shortcuts: {error}");
+        tracing::warn!("cannot open Settings at the shortcuts: {error}");
     }
 }

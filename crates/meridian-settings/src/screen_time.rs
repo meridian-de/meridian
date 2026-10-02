@@ -71,11 +71,7 @@ pub fn page() -> gtk::Widget {
             monitor.connect_changed(move |_, _, _, _| shown.show());
             let _ = week.monitor.set(monitor);
         }
-        Err(error) => glib::g_warning!(
-            crate::LOG_DOMAIN,
-            "cannot follow {}: {error}",
-            file.display()
-        ),
+        Err(error) => tracing::warn!("cannot follow {}: {error}", file.display()),
     }
     week.show();
     page

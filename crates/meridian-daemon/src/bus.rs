@@ -37,6 +37,6 @@ pub fn announce(connection: &DBusConnection, path: &str, interface: &str, change
         "PropertiesChanged",
         Some(&parameters),
     ) {
-        glib::g_warning!(crate::LOG_DOMAIN, "could not announce {interface}: {error}");
+        tracing::warn!("could not announce {interface}: {error}");
     }
 }

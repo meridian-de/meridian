@@ -106,7 +106,7 @@ impl Dock {
         let name = mount.name();
         let done = move |result: Result<(), glib::Error>| {
             if let Err(error) = result {
-                glib::g_warning!(crate::LOG_DOMAIN, "cannot take {name} out: {error}");
+                tracing::warn!("cannot take {name} out: {error}");
             }
         };
         if mount.can_eject() {

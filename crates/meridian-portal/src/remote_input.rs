@@ -26,7 +26,6 @@ use reis::{
 };
 
 use crate::{
-    LOG_DOMAIN,
     protocols::eis::{
         meridian_eis_session_v1::{self, MeridianEisSessionV1},
         meridian_eis_v1::Capability,
@@ -182,10 +181,7 @@ impl RemoteInput {
                 let fd = match event {
                     meridian_eis_session_v1::Event::Connection { fd } => Some(fd),
                     meridian_eis_session_v1::Event::Failed => {
-                        glib::g_warning!(
-                            LOG_DOMAIN,
-                            "the compositor gave no connection to emulate input with"
-                        );
+                        tracing::warn!("the compositor gave no connection to emulate input with");
                         None
                     }
                 };
@@ -260,10 +256,7 @@ impl Inner {
         let emulator = fd.and_then(|fd| match Emulator::new(fd, self.weak.clone()) {
             Ok(emulator) => Some(emulator),
             Err(error) => {
-                glib::g_warning!(
-                    LOG_DOMAIN,
-                    "cannot set up the connection to emulate input with: {error}"
-                );
+                tracing::warn!("cannot set up the connection to emulate input with: {error}");
                 None
             }
         });
@@ -297,7 +290,7 @@ impl Inner {
             let mut inner = inner.borrow_mut();
             inner.give_up = None;
             if inner.pending.pop_front().is_some() {
-                glib::g_debug!(LOG_DOMAIN, "no device came for an emulated input event");
+                tracing::debug!("no device came for an emulated input event");
                 inner.flush();
             }
         }));
@@ -316,10 +309,7 @@ impl Inner {
                 }
             }
             Err(error) => {
-                glib::g_warning!(
-                    LOG_DOMAIN,
-                    "the connection to emulate input with is over: {error}"
-                );
+                tracing::warn!("the connection to emulate input with is over: {error}");
                 self.sending = Sending::Failed;
                 self.pending.clear();
                 return;

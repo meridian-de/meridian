@@ -240,7 +240,7 @@ impl LockScreen {
                     screen.wallpaper.replace(Some((path, texture)));
                 }
                 Ok(Err(error)) => {
-                    glib::g_warning!(crate::LOG_DOMAIN, "no wallpaper on the lock: {error}");
+                    tracing::warn!("no wallpaper on the lock: {error}");
                 }
                 Err(_) => {}
             }

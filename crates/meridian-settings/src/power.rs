@@ -6,10 +6,7 @@ use std::collections::HashMap;
 
 use adw::prelude::*;
 
-use crate::{
-    LOG_DOMAIN,
-    rows::{bind_choices, builder, describe_seconds, follow, installed_settings, object},
-};
+use crate::rows::{bind_choices, builder, describe_seconds, follow, installed_settings, object};
 
 const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
 const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
@@ -131,7 +128,7 @@ fn set_mode(proxy: &gio::DBusProxy, mode: &'static str) {
             )
             .await;
         if let Err(error) = set {
-            glib::g_warning!(LOG_DOMAIN, "the power mode was not set to {mode}: {error}");
+            tracing::warn!("the power mode was not set to {mode}: {error}");
         }
     });
 }

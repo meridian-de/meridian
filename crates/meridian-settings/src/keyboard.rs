@@ -10,10 +10,7 @@ use std::{
 use adw::prelude::*;
 use serde::Deserialize;
 
-use crate::{
-    LOG_DOMAIN,
-    rows::{builder, installed_settings, object, write},
-};
+use crate::rows::{builder, installed_settings, object, write};
 
 type Source = (String, String);
 
@@ -314,11 +311,7 @@ fn known_layouts() -> HashMap<String, String> {
         .map_or_else(|| PathBuf::from("/usr/share/X11/xkb"), PathBuf::from);
     let rules = root.join("rules/evdev.xml");
     read_layouts(&rules).unwrap_or_else(|error| {
-        glib::g_warning!(
-            LOG_DOMAIN,
-            "cannot read the layouts in {}: {error}",
-            rules.display()
-        );
+        tracing::warn!("cannot read the layouts in {}: {error}", rules.display());
         HashMap::new()
     })
 }

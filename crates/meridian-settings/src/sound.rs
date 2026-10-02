@@ -10,10 +10,7 @@ use std::{
 
 use adw::prelude::*;
 
-use crate::{
-    LOG_DOMAIN,
-    rows::{builder, follow, installed_settings, object},
-};
+use crate::rows::{builder, follow, installed_settings, object};
 
 const DAEMON: &str = "org.meridian.Daemon";
 const AUDIO_PATH: &str = "/org/meridian/Audio";
@@ -349,7 +346,7 @@ impl Sound {
                 .call_future(method, Some(&parameters), gio::DBusCallFlags::NONE, -1)
                 .await
             {
-                glib::g_warning!(LOG_DOMAIN, "{method} failed: {error}");
+                tracing::warn!("{method} failed: {error}");
             }
         });
     }

@@ -98,7 +98,7 @@ impl Reports {
                     break;
                 };
                 if let Err(error) = session::ask_meridian(&["overview-search", word]).await {
-                    glib::g_warning!(crate::LOG_DOMAIN, "could not tell meridian {word}: {error}");
+                    tracing::warn!("could not tell meridian {word}: {error}");
                 }
             }
             reports.running.set(false);

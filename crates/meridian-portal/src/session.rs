@@ -12,7 +12,6 @@ use gio::DBusConnection;
 use glib::prelude::*;
 
 use crate::{
-    LOG_DOMAIN,
     clipboard::SharedClipboard,
     portal::{self, Registration},
     remote_input::RemoteInput,
@@ -263,7 +262,7 @@ impl Sessions {
                 .connection
                 .emit_signal(None, path, NAME, "Closed", None)
         {
-            glib::g_warning!(LOG_DOMAIN, "cannot say {path} is closed: {error}");
+            tracing::warn!("cannot say {path} is closed: {error}");
         }
         drop(session);
     }

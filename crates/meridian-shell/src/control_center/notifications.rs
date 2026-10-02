@@ -283,10 +283,7 @@ impl Notifications {
             },
             |_, _| {},
             |_, name| {
-                glib::g_warning!(
-                    crate::LOG_DOMAIN,
-                    "another notification server has {name}; none are shown"
-                );
+                tracing::warn!("another notification server has {name}; none are shown");
             },
         );
         self.owner.replace(Some(owner));
@@ -366,7 +363,7 @@ impl Notifications {
                 self.connection.replace(Some(connection.clone()));
             }
             Err(error) => {
-                glib::g_warning!(crate::LOG_DOMAIN, "notifications cannot be served: {error}");
+                tracing::warn!("notifications cannot be served: {error}");
             }
         }
     }
@@ -393,7 +390,7 @@ impl Notifications {
         if let Some(connection) = self.connection.borrow().as_ref()
             && let Err(error) = connection.emit_signal(None, PATH, interface, signal, parameters)
         {
-            glib::g_warning!(crate::LOG_DOMAIN, "{signal} was not sent: {error}");
+            tracing::warn!("{signal} was not sent: {error}");
         }
     }
 
@@ -523,8 +520,7 @@ impl Notifications {
                     .map_err(|error| error.to_string())
             });
         if let Err(error) = written {
-            glib::g_warning!(
-                crate::LOG_DOMAIN,
+            tracing::warn!(
                 "the notifications were not kept in {}: {error}",
                 path.display()
             );

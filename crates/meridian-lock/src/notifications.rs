@@ -38,7 +38,7 @@ impl Waiting {
             let bus = match gio::bus_get_future(gio::BusType::Session).await {
                 Ok(bus) => bus,
                 Err(error) => {
-                    glib::g_debug!(crate::LOG_DOMAIN, "no notifications to count: {error}");
+                    tracing::debug!("no notifications to count: {error}");
                     return;
                 }
             };
@@ -96,7 +96,7 @@ impl Waiting {
             let apps = match told {
                 Ok(told) => told.get::<(Vec<App>,)>().map(|(apps,)| apps),
                 Err(error) => {
-                    glib::g_debug!(crate::LOG_DOMAIN, "no notifications counted: {error}");
+                    tracing::debug!("no notifications counted: {error}");
                     None
                 }
             };

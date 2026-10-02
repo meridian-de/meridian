@@ -17,8 +17,10 @@ gtk = { workspace = true, features = ["v4_22"] }
 gtk4-layer-shell.workspace = true
 meridian-glass.workspace = true
 meridian-motion.workspace = true
-thiserror.workspace = true
 nix = { version = "0.31", features = ["user"] }
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true

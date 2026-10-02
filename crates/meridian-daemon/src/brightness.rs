@@ -21,7 +21,7 @@ use gio::{BusType, DBusCallFlags, DBusConnection, RegistrationId, prelude::*};
 use glib::{ControlFlow, IOCondition, SourceId, Variant, VariantDict};
 
 use crate::{
-    LOG_DOMAIN, bus,
+    bus,
     ddc::{self, Found},
     external::External,
 };
@@ -402,7 +402,7 @@ impl Shared {
                     }
                 }
                 Err(error) => {
-                    glib::g_warning!(LOG_DOMAIN, "logind did not set the brightness: {error}");
+                    tracing::warn!("logind did not set the brightness: {error}");
                 }
             }
         });
@@ -484,7 +484,7 @@ impl Shared {
             .insert(connector.to_owned(), Instant::now())
             .is_some();
         if again {
-            glib::g_debug!(LOG_DOMAIN, "still no brightness for {connector}: {error}");
+            tracing::debug!("still no brightness for {connector}: {error}");
             return;
         }
         let hint = if error.kind() == io::ErrorKind::PermissionDenied {
@@ -492,10 +492,7 @@ impl Shared {
         } else {
             ""
         };
-        glib::g_warning!(
-            LOG_DOMAIN,
-            "no brightness for {connector} over DDC/CI: {error}{hint}"
-        );
+        tracing::warn!("no brightness for {connector} over DDC/CI: {error}{hint}");
     }
 
     /// Looks for displays plugged in by cable now and every little while,

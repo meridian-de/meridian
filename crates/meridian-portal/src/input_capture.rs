@@ -17,7 +17,7 @@ use gio::{DBusConnection, DBusMethodInvocation};
 use glib::{Variant, VariantDict, variant::ObjectPath};
 
 use crate::{
-    LOG_DOMAIN, clipboard, global_shortcuts,
+    clipboard, global_shortcuts,
     portal::{self, OBJECT_PATH, Registration, Response},
     protocols::input_capture::{
         meridian_input_capture_session_v1::{self, MeridianInputCaptureSessionV1},
@@ -354,7 +354,7 @@ impl Captures {
                 self.connection
                     .emit_signal(None, OBJECT_PATH, NAME, signal, Some(&parameters))
             {
-                glib::g_warning!(LOG_DOMAIN, "cannot say {signal}: {error}");
+                tracing::warn!("cannot say {signal}: {error}");
             }
         };
         match event {

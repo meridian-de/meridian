@@ -73,17 +73,14 @@ use wayland_protocols_wlr::{
 };
 
 use self::clipboard::Clipboard;
-use crate::{
-    LOG_DOMAIN,
-    protocols::{
-        window_boxes::{
-            meridian_window_box_v1::{self, MeridianWindowBoxV1},
-            meridian_window_boxes_v1::MeridianWindowBoxesV1,
-        },
-        window_icons::{
-            meridian_window_icon_v1::{self, MeridianWindowIconV1},
-            meridian_window_icons_v1::MeridianWindowIconsV1,
-        },
+use crate::protocols::{
+    window_boxes::{
+        meridian_window_box_v1::{self, MeridianWindowBoxV1},
+        meridian_window_boxes_v1::MeridianWindowBoxesV1,
+    },
+    window_icons::{
+        meridian_window_icon_v1::{self, MeridianWindowIconV1},
+        meridian_window_icons_v1::MeridianWindowIconsV1,
     },
 };
 
@@ -248,7 +245,7 @@ impl Wayland {
         let connection = Connection::from_backend(backend);
         let (globals, queue) = registry_queue_init::<State>(&connection)
             .inspect_err(|error| {
-                glib::g_warning!(LOG_DOMAIN, "cannot list the compositor's globals: {error}");
+                tracing::warn!("cannot list the compositor's globals: {error}");
             })
             .ok()?;
         let handle = queue.handle();
@@ -463,7 +460,7 @@ impl Wayland {
     /// Sends what was asked of the compositor.
     pub fn flush(&self) {
         if let Err(error) = self.connection.flush() {
-            glib::g_warning!(LOG_DOMAIN, "cannot reach the compositor: {error}");
+            tracing::warn!("cannot reach the compositor: {error}");
         }
     }
 
@@ -522,7 +519,7 @@ fn read_in_background(connection: Connection) {
             }
         });
     if let Err(error) = reading {
-        glib::g_critical!(LOG_DOMAIN, "cannot read from the compositor: {error}");
+        tracing::error!("cannot read from the compositor: {error}");
     }
 }
 
@@ -540,7 +537,7 @@ fn dispatch_as_events_come(wayland: &Rc<Wayland>) {
         wayland.announce();
         match polled {
             Poll::Ready(Err(error)) => {
-                glib::g_critical!(LOG_DOMAIN, "lost the compositor: {error}");
+                tracing::error!("lost the compositor: {error}");
                 Poll::Ready(())
             }
             _ => Poll::Pending,
@@ -575,7 +572,7 @@ fn live_texture(
         })
     }
     .inspect_err(|error| {
-        glib::g_warning!(LOG_DOMAIN, "cannot show a live picture: {error}");
+        tracing::warn!("cannot show a live picture: {error}");
     })
     .ok()
 }

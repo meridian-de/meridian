@@ -12,7 +12,6 @@ use adw::prelude::*;
 use gtk::gdk;
 
 use crate::{
-    LOG_DOMAIN,
     rows::{bind_choices, bind_time, builder, installed_settings, object, write},
     themes::{self, Theme},
     wallpapers::{self, Thumb, Wallpaper},
@@ -127,7 +126,7 @@ fn bind_style(
                 && swatch.is_active()
                 && let Err(error) = interface.set_enum("accent-color", accent)
             {
-                glib::g_warning!(LOG_DOMAIN, "cannot set the accent colour: {error}");
+                tracing::warn!("cannot set the accent colour: {error}");
             }
         });
     }
@@ -604,7 +603,7 @@ impl Background {
                 match decoded {
                     Ok(Ok(texture)) => background.show_thumbnail(&uri, &texture),
                     Ok(Err(error)) => {
-                        glib::g_warning!(LOG_DOMAIN, "cannot show the picture {uri}: {error}");
+                        tracing::warn!("cannot show the picture {uri}: {error}");
                     }
                     Err(_) => {}
                 }
@@ -686,7 +685,7 @@ impl Background {
                     background.list();
                 }
                 Ok(Err(error)) => {
-                    glib::g_warning!(LOG_DOMAIN, "cannot add the picture: {error}");
+                    tracing::warn!("cannot add the picture: {error}");
                 }
                 Err(_) => {}
             }
@@ -695,7 +694,7 @@ impl Background {
 
     fn remove(self: &Rc<Self>, uri: &str) {
         if let Err(error) = gio::File::for_uri(uri).delete(gio::Cancellable::NONE) {
-            glib::g_warning!(LOG_DOMAIN, "cannot remove the picture {uri}: {error}");
+            tracing::warn!("cannot remove the picture {uri}: {error}");
         }
         if self.set().0 == uri {
             self.set_picture("", "");

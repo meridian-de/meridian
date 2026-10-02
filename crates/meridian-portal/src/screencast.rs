@@ -8,7 +8,6 @@ use gio::DBusConnection;
 use glib::{Variant, VariantDict, variant::ObjectPath};
 
 use crate::{
-    LOG_DOMAIN,
     clipboard::SharedClipboard,
     options,
     pipewire::PipeWire,
@@ -343,17 +342,11 @@ impl Recorder {
             Vec::new()
         };
         if casting && offered.is_empty() {
-            glib::g_warning!(
-                LOG_DOMAIN,
-                "there is nothing of the kind asked for to record"
-            );
+            tracing::warn!("there is nothing of the kind asked for to record");
             return Err(Response::Other);
         }
         if session.remote && wayland.globals.eis.is_none() {
-            glib::g_warning!(
-                LOG_DOMAIN,
-                "the compositor offers no meridian_eis_v1 to emulate input with"
-            );
+            tracing::warn!("the compositor offers no meridian_eis_v1 to emulate input with");
             return Err(Response::Other);
         }
         let (persist, devices, clipboard, restored) = {
@@ -518,7 +511,7 @@ impl Recorder {
         {
             *pipewire = PipeWire::connect()
                 .inspect_err(|error| {
-                    glib::g_warning!(LOG_DOMAIN, "cannot connect to PipeWire: {error}");
+                    tracing::warn!("cannot connect to PipeWire: {error}");
                 })
                 .ok()
                 .map(Rc::new);
@@ -549,11 +542,7 @@ impl Recorder {
                 wayland.window_source(&target.key)
             };
             let Some(source) = source else {
-                glib::g_warning!(
-                    LOG_DOMAIN,
-                    "{} went away before it could be shared",
-                    target.key
-                );
+                tracing::warn!("{} went away before it could be shared", target.key);
                 return Err(Response::Other);
             };
             let stream = Stream::new(wayland, &pipewire, &source, cursor);

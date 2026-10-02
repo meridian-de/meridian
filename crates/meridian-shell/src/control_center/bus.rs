@@ -57,11 +57,7 @@ pub fn call(proxy: &gio::DBusProxy, method: &str, parameters: Option<glib::Varia
             .call_future(&method, parameters.as_ref(), gio::DBusCallFlags::NONE, -1)
             .await
         {
-            glib::g_warning!(
-                crate::LOG_DOMAIN,
-                "{} {method} failed: {error}",
-                proxy.interface_name()
-            );
+            tracing::warn!("{} {method} failed: {error}", proxy.interface_name());
         }
     });
 }
@@ -84,7 +80,7 @@ pub fn set_property(proxy: &gio::DBusProxy, name: &str, value: glib::Variant) {
             )
             .await;
         if let Err(error) = set {
-            glib::g_warning!(crate::LOG_DOMAIN, "{name} was not set: {error}");
+            tracing::warn!("{name} was not set: {error}");
         }
     });
 }

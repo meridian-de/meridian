@@ -317,7 +317,7 @@ impl Authentication {
                 self.helper.replace(Some(helper));
             }
             Err(error) => {
-                glib::g_warning!(crate::LOG_DOMAIN, "{error}");
+                tracing::warn!("{error}");
                 self.finish(Err(&Refusal::NO_HELPER));
             }
         }

@@ -10,10 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{
-    LOG_DOMAIN,
-    ddc::{self, Device, Found},
-};
+use crate::ddc::{self, Device, Found};
 
 /// Failures in a row after which a display rests.
 const FAILURES: u32 = 3;
@@ -124,8 +121,7 @@ impl External {
         if failures >= FAILURES {
             self.failures.set(0);
             self.resting_until.set(Some(Instant::now() + REST));
-            glib::g_warning!(
-                LOG_DOMAIN,
+            tracing::warn!(
                 "{} did not take its brightness {failures} times, left alone for {}s: {error}",
                 self.connector,
                 REST.as_secs()

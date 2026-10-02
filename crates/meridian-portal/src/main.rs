@@ -33,8 +33,6 @@ use std::{
 
 use crate::{portal::Portal, wayland::Wayland};
 
-const LOG_DOMAIN: &str = "xdg-desktop-portal-meridian";
-
 #[expect(
     unsafe_code,
     reason = "the environment is set before any thread starts"
@@ -46,6 +44,7 @@ fn main() -> glib::ExitCode {
     // D-Bus timeout before the frontend gives up and offers no portals.
     // SAFETY: nothing else runs yet that could read the environment.
     unsafe { std::env::set_var("ADW_DISABLE_PORTAL", "1") };
+    log();
     gtk::disable_portals();
 
     // Settings can be answered without a display, and a session that has
@@ -56,14 +55,11 @@ fn main() -> glib::ExitCode {
         // started with, and this one then finds the compositor by name.
         Wayland::connect()
             .inspect_err(|error| {
-                glib::g_warning!(LOG_DOMAIN, "cannot take pictures of the screen: {error}");
+                tracing::warn!("cannot take pictures of the screen: {error}");
             })
             .ok()
     } else {
-        glib::g_warning!(
-            LOG_DOMAIN,
-            "no display: the portal can read settings but cannot ask anything"
-        );
+        tracing::warn!("no display: the portal can read settings but cannot ask anything");
         None
     };
 
@@ -87,14 +83,14 @@ fn main() -> glib::ExitCode {
                 exported.replace(Some(portal));
             }
             Err(error) => {
-                glib::g_warning!(LOG_DOMAIN, "cannot put the portal on the bus: {error}");
+                tracing::warn!("cannot put the portal on the bus: {error}");
                 failure.set(true);
                 failing.quit();
             }
         },
         |_, _| {},
         move |_, name| {
-            glib::g_warning!(LOG_DOMAIN, "cannot take {name} on the session bus");
+            tracing::warn!("cannot take {name} on the session bus");
             loss.set(true);
             losing.quit();
         },
@@ -107,4 +103,16 @@ fn main() -> glib::ExitCode {
     } else {
         glib::ExitCode::SUCCESS
     }
+}
+
+fn log() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
 }

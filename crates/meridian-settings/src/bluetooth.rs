@@ -11,7 +11,6 @@ use std::{
 use adw::prelude::*;
 
 use crate::{
-    LOG_DOMAIN,
     bus::{self, Properties, get, object_path},
     rows::object,
 };
@@ -235,7 +234,7 @@ impl Bluetooth {
                         )
                         .await
                     {
-                        glib::g_warning!(LOG_DOMAIN, "BlueZ refused {method}: {error}");
+                        tracing::warn!("BlueZ refused {method}: {error}");
                         return;
                     }
                 }

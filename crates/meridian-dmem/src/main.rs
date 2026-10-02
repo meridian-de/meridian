@@ -10,16 +10,17 @@ use meridian_dmem::{Places, set_up_users};
 use rustix::fs::inotify;
 
 fn main() -> ExitCode {
+    log();
     let places = Places::system();
     let regions = places.regions();
     if regions.is_empty() {
-        eprintln!("meridian-dmem: dmem.capacity lists no VRAM; nothing to prioritize");
+        tracing::warn!("dmem.capacity lists no VRAM; nothing to prioritize");
         return ExitCode::SUCCESS;
     }
     let watcher = match inotify::init(inotify::CreateFlags::CLOEXEC) {
         Ok(watcher) => watcher,
         Err(error) => {
-            eprintln!("meridian-dmem: cannot follow the cgroups: {error}");
+            tracing::error!("cannot follow the cgroups: {error}");
             return ExitCode::FAILURE;
         }
     };
@@ -33,7 +34,7 @@ fn main() -> ExitCode {
         )
     };
     if let Err(error) = follow(&places.cgroups.join("user.slice")) {
-        eprintln!("meridian-dmem: cannot follow user.slice: {error}");
+        tracing::error!("cannot follow user.slice: {error}");
         return ExitCode::FAILURE;
     }
     let mut buffer = [MaybeUninit::uninit(); 4096];
@@ -47,13 +48,25 @@ fn main() -> ExitCode {
                 }
             }
             Err(error) => {
-                eprintln!("meridian-dmem: cannot turn the controller on for users: {error}");
+                tracing::warn!("cannot turn the controller on for users: {error}");
                 return ExitCode::FAILURE;
             }
         }
         if let Err(error) = events.next() {
-            eprintln!("meridian-dmem: lost track of the cgroups: {error}");
+            tracing::error!("lost track of the cgroups: {error}");
             return ExitCode::FAILURE;
         }
     }
+}
+
+fn log() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
 }

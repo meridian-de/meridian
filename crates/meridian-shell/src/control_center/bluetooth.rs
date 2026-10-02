@@ -62,7 +62,7 @@ impl Bluetooth {
             {
                 Ok(objects) => objects,
                 Err(error) => {
-                    glib::g_warning!(crate::LOG_DOMAIN, "cannot watch {SERVICE}: {error}");
+                    tracing::warn!("cannot watch {SERVICE}: {error}");
                     return;
                 }
             };

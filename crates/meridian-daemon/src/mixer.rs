@@ -34,8 +34,6 @@ use pipewire::{
 };
 use rustix::io::Errno;
 
-use crate::LOG_DOMAIN;
-
 const SINK: &str = "Audio/Sink";
 const SOURCE: &str = "Audio/Source";
 const DEFAULT_SINK: &str = "default.audio.sink";
@@ -124,7 +122,7 @@ impl Mixer {
             .add_listener_local()
             .error(move |id, _seq, res, message| {
                 if id == PW_ID_CORE && res == -Errno::PIPE.raw_os_error() {
-                    glib::g_warning!(LOG_DOMAIN, "PipeWire went away: {message}");
+                    tracing::warn!("PipeWire went away: {message}");
                     lost.post();
                 }
             })

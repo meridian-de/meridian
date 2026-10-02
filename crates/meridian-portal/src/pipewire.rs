@@ -13,8 +13,6 @@ use pipewire::{
     loop_::{LoopRc, Timeout},
 };
 
-use crate::LOG_DOMAIN;
-
 pub struct PipeWire {
     core: CoreRc,
     _listener: Listener,
@@ -45,7 +43,7 @@ impl PipeWire {
             .add_listener_local()
             .error(move |id, _, result, message| {
                 if id == pipewire::core::PW_ID_CORE && result == -libc::EPIPE {
-                    glib::g_warning!(LOG_DOMAIN, "lost the connection to PipeWire: {message}");
+                    tracing::warn!("lost the connection to PipeWire: {message}");
                     losing.set(true);
                 }
             })

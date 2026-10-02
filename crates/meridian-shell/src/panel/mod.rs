@@ -524,7 +524,7 @@ impl Panel {
         if let Some(settings) = gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop") {
             apps::launch(&settings, false, &WidgetExt::display(&self.window));
         } else {
-            glib::g_warning!(crate::LOG_DOMAIN, "meridian-settings is not installed");
+            tracing::warn!("meridian-settings is not installed");
         }
     }
 

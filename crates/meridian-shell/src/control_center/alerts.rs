@@ -160,7 +160,7 @@ fn play_file(file: &std::path::Path) {
         &[PLAYER.as_ref(), file.as_os_str()],
         gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
     ) {
-        glib::g_debug!(crate::LOG_DOMAIN, "no sound played: {error}");
+        tracing::debug!("no sound played: {error}");
     }
 }
 

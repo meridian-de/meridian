@@ -10,8 +10,6 @@ use std::{
 use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, SignalSubscription, prelude::*};
 use glib::{Variant, VariantTy, variant::ObjectPath};
 
-use crate::LOG_DOMAIN;
-
 const SERVICE: &str = "net.reactivated.Fprint";
 const MANAGER_PATH: &str = "/net/reactivated/Fprint/Manager";
 const MANAGER: &str = "net.reactivated.Fprint.Manager";
@@ -64,7 +62,7 @@ impl Reader {
         let (started, user) = (Rc::clone(&reader), user.to_owned());
         glib::spawn_future_local(async move {
             if let Err(error) = started.claim(&user).await {
-                glib::g_debug!(LOG_DOMAIN, "no fingerprint reader to unlock with: {error}");
+                tracing::debug!("no fingerprint reader to unlock with: {error}");
             }
         });
         reader
@@ -180,7 +178,7 @@ impl Reader {
                 return;
             }
             if let Err(error) = verify(&bus, &device).await {
-                glib::g_debug!(LOG_DOMAIN, "the fingerprint reader stopped: {error}");
+                tracing::debug!("the fingerprint reader stopped: {error}");
                 reader.give_up();
             }
         });

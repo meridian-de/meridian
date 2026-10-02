@@ -24,7 +24,6 @@ use self::protocol::{
     meridian_glass_v1::{Contrast, MeridianGlassV1},
 };
 
-const LOG_DOMAIN: &str = "meridian-glass";
 const STYLE: &str = include_str!("../../../data/glass.css");
 
 mod protocol {
@@ -168,7 +167,7 @@ impl Compositor {
         let connection = Connection::from_backend(backend);
         let (globals, queue) = registry_queue_init::<Registry>(&connection)
             .inspect_err(|error| {
-                glib::g_warning!(LOG_DOMAIN, "cannot list the compositor's globals: {error}");
+                tracing::warn!("cannot list the compositor's globals: {error}");
             })
             .ok()?;
         let manager = globals.bind(&queue.handle(), 1..=1, ()).ok()?;
@@ -187,7 +186,7 @@ impl Compositor {
     fn flush(&self) {
         let _ = self.queue.borrow_mut().dispatch_pending(&mut Registry);
         if let Err(error) = self.connection.flush() {
-            glib::g_warning!(LOG_DOMAIN, "cannot reach the compositor: {error}");
+            tracing::warn!("cannot reach the compositor: {error}");
         }
     }
 }
@@ -261,7 +260,7 @@ impl Glass {
     pub fn make(self: &Rc<Self>, widget: &impl IsA<gtk::Widget>, corners: Corners, tier: Tier) {
         let widget = widget.as_ref();
         let Some(window) = widget.native().map(Cast::upcast::<gtk::Widget>) else {
-            glib::g_warning!(LOG_DOMAIN, "glass for a widget in no window");
+            tracing::warn!("glass for a widget in no window");
             return;
         };
         let pane = self.pane_of(&window);

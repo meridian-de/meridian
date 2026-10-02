@@ -153,10 +153,7 @@ impl Tray {
             },
             |_, _| {},
             |_, name| {
-                glib::g_warning!(
-                    crate::LOG_DOMAIN,
-                    "another tray has {name}; no tray icons are shown"
-                );
+                tracing::warn!("another tray has {name}; no tray icons are shown");
             },
         );
         self.owner.replace(Some(owner));
@@ -202,7 +199,7 @@ impl Tray {
                 self.connection.replace(Some(connection.clone()));
             }
             Err(error) => {
-                glib::g_warning!(crate::LOG_DOMAIN, "the tray cannot be served: {error}");
+                tracing::warn!("the tray cannot be served: {error}");
             }
         }
     }
@@ -351,7 +348,7 @@ impl Tray {
                 Some(&(key,).to_variant()),
             )
         {
-            glib::g_warning!(crate::LOG_DOMAIN, "{signal} was not sent: {error}");
+            tracing::warn!("{signal} was not sent: {error}");
         }
     }
 
@@ -746,7 +743,7 @@ impl Tray {
         }
         let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
         if let Err(error) = settings.set_strv(HIDDEN, kept.as_slice()) {
-            glib::g_warning!(crate::LOG_DOMAIN, "cannot keep the tray icon: {error}");
+            tracing::warn!("cannot keep the tray icon: {error}");
         }
     }
 }

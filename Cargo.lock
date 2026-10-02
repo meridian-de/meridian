@@ -1360,6 +1360,8 @@ dependencies = [
  "rustix 1.1.5",
  "serde_json",
  "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1384,6 +1386,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror",
+ "tracing",
+ "tracing-subscriber",
  "zeroize",
 ]
 
@@ -1393,6 +1397,8 @@ version = "0.1.0"
 dependencies = [
  "rustix 1.1.5",
  "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1404,6 +1410,7 @@ dependencies = [
  "glib",
  "gtk4",
  "libadwaita",
+ "tracing",
  "wayland-client",
  "wayland-scanner",
 ]
@@ -1426,6 +1433,8 @@ dependencies = [
  "rustix 1.1.5",
  "serde_json",
  "thiserror",
+ "tracing",
+ "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
@@ -1438,6 +1447,7 @@ version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
+ "tracing",
 ]
 
 [[package]]
@@ -1459,6 +1469,8 @@ dependencies = [
  "meridian-testing",
  "nix",
  "thiserror",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1484,6 +1496,8 @@ dependencies = [
  "reis",
  "rustix 1.1.5",
  "thiserror",
+ "tracing",
+ "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
  "wayland-scanner",
@@ -1506,6 +1520,8 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1528,6 +1544,8 @@ dependencies = [
  "rustix 1.1.5",
  "serde_json",
  "thiserror",
+ "tracing",
+ "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",

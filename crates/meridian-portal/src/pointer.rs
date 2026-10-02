@@ -14,10 +14,7 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
     ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
 };
 
-use crate::{
-    LOG_DOMAIN,
-    wayland::{Sink, Wayland},
-};
+use crate::wayland::{Sink, Wayland};
 
 pub enum Heard {
     Cursor(ext_image_copy_capture_cursor_session_v1::Event),
@@ -170,7 +167,7 @@ impl Pointer {
             .find(|(format, _)| offered.contains(format))
             .filter(|_| width > 0 && height > 0)
         else {
-            glib::g_warning!(LOG_DOMAIN, "the compositor offers no cursor image to read");
+            tracing::warn!("the compositor offers no cursor image to read");
             return;
         };
         if self
@@ -195,10 +192,7 @@ impl Pointer {
         let file = match file {
             Ok(file) => file,
             Err(error) => {
-                glib::g_warning!(
-                    LOG_DOMAIN,
-                    "no memory for a {width}x{height} cursor: {error}"
-                );
+                tracing::warn!("no memory for a {width}x{height} cursor: {error}");
                 return;
             }
         };

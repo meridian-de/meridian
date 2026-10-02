@@ -105,7 +105,7 @@ impl Seat {
 /// maybe the terminal. Its orders come on stdin, its replies go to stdout.
 pub fn run(arguments: &[String]) -> ExitCode {
     let [service, user, class, rest @ ..] = arguments else {
-        eprintln!("mdm: a worker takes a service, a user, a class and maybe a terminal");
+        tracing::error!("a worker takes a service, a user, a class and maybe a terminal");
         return ExitCode::FAILURE;
     };
     let seat = Seat {
@@ -116,11 +116,11 @@ pub fn run(arguments: &[String]) -> ExitCode {
     match work(&seat, user) {
         Ok(status) if status.success() => ExitCode::SUCCESS,
         Ok(status) => {
-            eprintln!("mdm: the session of {user} ended: {status}");
+            tracing::warn!("the session of {user} ended: {status}");
             ExitCode::FAILURE
         }
         Err(error) => {
-            eprintln!("mdm: {error}");
+            tracing::error!("{error}");
             ExitCode::FAILURE
         }
     }

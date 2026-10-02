@@ -20,6 +20,8 @@ quick-xml = { version = "0.42", features = ["serialize"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [build-dependencies]
 glib-build-tools = "0.22"

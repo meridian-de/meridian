@@ -16,7 +16,6 @@ use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
 };
 
 use super::{State, Wayland};
-use crate::LOG_DOMAIN;
 
 const FIRST_KEY: u32 = 9;
 
@@ -29,7 +28,7 @@ impl Wayland {
         };
         let characters: Vec<char> = text.chars().collect();
         if let Err(error) = give_keymap(keyboard, &characters) {
-            glib::g_warning!(LOG_DOMAIN, "cannot type {text}: {error}");
+            tracing::warn!("cannot type {text}: {error}");
             return false;
         }
         let time = SystemTime::now()

@@ -30,9 +30,8 @@ mod window_rules;
 
 use adw::prelude::*;
 
-const LOG_DOMAIN: &str = "meridian-settings";
-
 fn main() -> glib::ExitCode {
+    log();
     gio::resources_register_include!("settings.gresource").expect("the resources are built in");
     let application = adw::Application::builder()
         .application_id("org.meridian.Settings")
@@ -49,12 +48,24 @@ fn main() -> glib::ExitCode {
             let page = page.to_string_lossy();
             WidgetExt::activate_action(&window, "win.show-page", Some(&page.to_variant()))
                 .unwrap_or_else(|error| {
-                    glib::g_warning!(LOG_DOMAIN, "no page {page}: {error}");
+                    tracing::warn!("no page {page}: {error}");
                 });
         }
         glib::ExitCode::SUCCESS
     });
     application.run()
+}
+
+fn log() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
 }
 
 fn present(application: &adw::Application) -> gtk::Window {

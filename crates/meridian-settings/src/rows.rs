@@ -8,15 +8,13 @@ use std::{
 use adw::prelude::*;
 use glib::Variant;
 
-use crate::LOG_DOMAIN;
-
 /// None when the schema is not installed, where making it would abort.
 pub fn installed_settings(schema: &str) -> Option<gio::Settings> {
     let installed = gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup(schema, true))
         .is_some();
     if !installed {
-        glib::g_warning!(LOG_DOMAIN, "settings schema {schema} is not installed");
+        tracing::warn!("settings schema {schema} is not installed");
         return None;
     }
     Some(gio::Settings::new(schema))
@@ -151,7 +149,7 @@ pub fn bind_time(
 
 pub fn write(settings: &gio::Settings, key: &str, value: &Variant) {
     if let Err(error) = settings.set_value(key, value) {
-        glib::g_warning!(LOG_DOMAIN, "cannot set {key}: {error}");
+        tracing::warn!("cannot set {key}: {error}");
     }
 }
 

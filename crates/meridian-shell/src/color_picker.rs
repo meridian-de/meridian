@@ -32,7 +32,7 @@ pub fn install(shell: &Rc<Shell>, application: &adw::Application) {
                 Ok(Some(color)) => copy(&wayland, &color).await,
                 // Given up on.
                 Ok(None) => {}
-                Err(error) => glib::g_warning!(crate::LOG_DOMAIN, "no colour picked: {error}"),
+                Err(error) => tracing::warn!("no colour picked: {error}"),
             }
         });
     });
@@ -58,10 +58,7 @@ async fn copy(wayland: &Wayland, color: &str) {
     let bus = match gio::bus_get_future(gio::BusType::Session).await {
         Ok(bus) => bus,
         Err(error) => {
-            glib::g_warning!(
-                crate::LOG_DOMAIN,
-                "no session bus to tell of a colour: {error}"
-            );
+            tracing::warn!("no session bus to tell of a colour: {error}");
             return;
         }
     };
@@ -90,7 +87,7 @@ async fn copy(wayland: &Wayland, color: &str) {
         )
         .await
     {
-        glib::g_warning!(crate::LOG_DOMAIN, "a colour was not told of: {error}");
+        tracing::warn!("a colour was not told of: {error}");
     }
 }
 

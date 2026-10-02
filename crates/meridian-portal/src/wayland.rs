@@ -60,21 +60,18 @@ use wayland_protocols::{
     },
 };
 
-use crate::{
-    LOG_DOMAIN,
-    protocols::{
-        eis::{
-            meridian_eis_session_v1::{self, MeridianEisSessionV1},
-            meridian_eis_v1::MeridianEisV1,
-        },
-        input_capture::{
-            meridian_input_capture_session_v1::{self, MeridianInputCaptureSessionV1},
-            meridian_input_capture_v1::{Capability as CaptureCapability, MeridianInputCaptureV1},
-        },
-        shortcuts::{
-            meridian_shortcut_v1::{self, MeridianShortcutV1},
-            meridian_shortcuts_v1::MeridianShortcutsV1,
-        },
+use crate::protocols::{
+    eis::{
+        meridian_eis_session_v1::{self, MeridianEisSessionV1},
+        meridian_eis_v1::MeridianEisV1,
+    },
+    input_capture::{
+        meridian_input_capture_session_v1::{self, MeridianInputCaptureSessionV1},
+        meridian_input_capture_v1::{Capability as CaptureCapability, MeridianInputCaptureV1},
+    },
+    shortcuts::{
+        meridian_shortcut_v1::{self, MeridianShortcutV1},
+        meridian_shortcuts_v1::MeridianShortcutsV1,
     },
 };
 
@@ -203,7 +200,7 @@ impl Wayland {
             move |_, _| match weak.upgrade().map(|wayland| wayland.dispatch()) {
                 Some(Ok(())) => glib::ControlFlow::Continue,
                 Some(Err(error)) => {
-                    glib::g_warning!(LOG_DOMAIN, "{error}");
+                    tracing::warn!("{error}");
                     glib::ControlFlow::Break
                 }
                 None => glib::ControlFlow::Break,

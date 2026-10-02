@@ -105,10 +105,7 @@ fn show_where_supported(cpu: adw::SwitchRow, vram: adw::SwitchRow) {
                 cpu.set_visible(answer.priority.cpu.supported);
                 vram.set_visible(answer.priority.vram.supported);
             }
-            Err(error) => glib::g_warning!(
-                crate::LOG_DOMAIN,
-                "whether apps can be prioritized is not known: {error}"
-            ),
+            Err(error) => tracing::warn!("whether apps can be prioritized is not known: {error}"),
         }
     });
 }

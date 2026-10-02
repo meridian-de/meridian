@@ -28,11 +28,7 @@ fn delete_inside(directory: &std::path::Path) {
             std::fs::remove_file(&path)
         };
         if let Err(error) = removed {
-            glib::g_warning!(
-                crate::LOG_DOMAIN,
-                "cannot delete {}: {error}",
-                path.display()
-            );
+            tracing::warn!("cannot delete {}: {error}", path.display());
         }
     }
 }
@@ -83,11 +79,7 @@ impl Dock {
                 for file in files.files() {
                     glib::spawn_future_local(async move {
                         if let Err(error) = file.trash_future(glib::Priority::DEFAULT).await {
-                            glib::g_warning!(
-                                crate::LOG_DOMAIN,
-                                "cannot put {} in the Trash: {error}",
-                                file.uri()
-                            );
+                            tracing::warn!("cannot put {} in the Trash: {error}", file.uri());
                         }
                     });
                 }

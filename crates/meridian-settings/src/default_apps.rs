@@ -7,10 +7,7 @@ use std::{io, path::PathBuf};
 
 use adw::prelude::*;
 
-use crate::{
-    LOG_DOMAIN,
-    rows::{builder, object},
-};
+use crate::rows::{builder, object};
 
 struct Kind {
     title: &'static str,
@@ -197,8 +194,7 @@ fn set_default(kind: &Kind, app: &gio::AppInfo) {
         });
     for content_type in types {
         if let Err(error) = app.set_as_default_for_type(content_type) {
-            glib::g_warning!(
-                LOG_DOMAIN,
+            tracing::warn!(
                 "cannot open {content_type} with {}: {error}",
                 app.display_name()
             );
@@ -233,6 +229,6 @@ fn put_terminal_first(app: &gio::AppInfo) {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&path, listed.join("\n") + "\n"));
     if let Err(error) = written as io::Result<()> {
-        glib::g_warning!(LOG_DOMAIN, "cannot write {}: {error}", path.display());
+        tracing::warn!("cannot write {}: {error}", path.display());
     }
 }

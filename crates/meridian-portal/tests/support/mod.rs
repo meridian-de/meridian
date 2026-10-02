@@ -47,8 +47,10 @@ impl Portal {
     ) -> Self {
         let mut command = session.command(env!("CARGO_BIN_EXE_xdg-desktop-portal-meridian"));
         // Said when a test fails.
-        if let Some(debug) = std::env::var_os("G_MESSAGES_DEBUG") {
-            command.env("G_MESSAGES_DEBUG", debug);
+        for variable in ["G_MESSAGES_DEBUG", "RUST_LOG"] {
+            if let Some(value) = std::env::var_os(variable) {
+                command.env(variable, value);
+            }
         }
         let portal = run(&session, command);
         let connection = session.session_bus().connect();

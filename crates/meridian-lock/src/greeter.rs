@@ -40,7 +40,7 @@ pub fn run() -> glib::ExitCode {
             Ok(greeter) => {
                 started.replace(Some(greeter));
             }
-            Err(error) => eprintln!("meridian-lock: {error}"),
+            Err(error) => tracing::error!("{error}"),
         }
     });
     let status = application.run_with_args::<&str>(&[]);
@@ -175,7 +175,7 @@ impl Greeter {
         let weak = Rc::downgrade(self);
         self.instance.connect_failed(move |_| {
             if let Some(greeter) = weak.upgrade() {
-                eprintln!("meridian-lock: the compositor refused the login screen");
+                tracing::error!("the compositor refused the login screen");
                 greeter.failed.set(true);
                 greeter.end();
             }
@@ -194,8 +194,8 @@ impl Greeter {
             let bus = match gio::bus_get_future(gio::BusType::System).await {
                 Ok(bus) => bus,
                 Err(error) => {
-                    eprintln!(
-                        "meridian-lock: no system bus to hear if the login screen is in front on: {error}"
+                    tracing::warn!(
+                        "no system bus to hear if the login screen is in front on: {error}"
                     );
                     return;
                 }
@@ -216,7 +216,7 @@ impl Greeter {
             {
                 Ok(reply) => reply.child_value(0).str().map(str::to_owned),
                 Err(error) => {
-                    eprintln!("meridian-lock: logind has no session for the login screen: {error}");
+                    tracing::warn!("logind has no session for the login screen: {error}");
                     return;
                 }
             };
@@ -295,7 +295,7 @@ impl Greeter {
                 };
                 let Ok(Some(line)) = line else {
                     if !greeter.started.get() {
-                        eprintln!("meridian-lock: {DM} is gone");
+                        tracing::error!("{DM} is gone");
                         greeter.failed.set(true);
                     }
                     greeter.instance.unlock();
@@ -303,7 +303,7 @@ impl Greeter {
                 };
                 match serde_json::from_str::<Reply>(&line) {
                     Ok(reply) => greeter.hear(reply),
-                    Err(error) => eprintln!("meridian-lock: {DM} said {line}: {error}"),
+                    Err(error) => tracing::warn!("{DM} said {line}: {error}"),
                 }
             }
         });
@@ -320,7 +320,7 @@ impl Greeter {
                     .map_err(|error| error.to_string())
             })
         {
-            eprintln!("meridian-lock: cannot reach {DM}: {error}");
+            tracing::error!("cannot reach {DM}: {error}");
         }
         zeroize::Zeroize::zeroize(&mut line);
     }
@@ -833,7 +833,7 @@ fn power(method: &'static str) {
         let bus = match gio::bus_get_future(gio::BusType::System).await {
             Ok(bus) => bus,
             Err(error) => {
-                eprintln!("meridian-lock: no system bus to {method} on: {error}");
+                tracing::warn!("no system bus to {method} on: {error}");
                 return;
             }
         };
@@ -850,7 +850,7 @@ fn power(method: &'static str) {
             )
             .await
         {
-            eprintln!("meridian-lock: logind refused to {method}: {error}");
+            tracing::warn!("logind refused to {method}: {error}");
         }
     });
 }

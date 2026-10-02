@@ -6,8 +6,6 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 use adw::prelude::*;
 use glib::variant::ObjectPath;
 
-use crate::LOG_DOMAIN;
-
 pub type Properties = HashMap<String, glib::Variant>;
 
 /// How long a burst of changes is let settle before the service is read.
@@ -87,7 +85,7 @@ pub fn call(
             )
             .await
         {
-            glib::g_warning!(LOG_DOMAIN, "{service} refused {method}: {error}");
+            tracing::warn!("{service} refused {method}: {error}");
         }
     });
 }

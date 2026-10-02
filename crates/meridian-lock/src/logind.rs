@@ -6,8 +6,6 @@ use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
 use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, SignalSubscription, prelude::*};
 use glib::{VariantTy, variant::Handle};
 
-use crate::LOG_DOMAIN;
-
 const SERVICE: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -33,10 +31,7 @@ impl Logind {
     pub fn start(handlers: Handlers) -> Option<Rc<Self>> {
         let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
             .inspect_err(|error| {
-                glib::g_warning!(
-                    LOG_DOMAIN,
-                    "no system bus to hear about sleep or lock requests on: {error}"
-                );
+                tracing::warn!("no system bus to hear about sleep or lock requests on: {error}");
             })
             .ok()?;
         // "auto" is the caller's own session, or the user's graphical one
@@ -54,7 +49,7 @@ impl Logind {
                 gio::Cancellable::NONE,
             )
             .inspect_err(|error| {
-                glib::g_warning!(LOG_DOMAIN, "no login session to lock on request: {error}");
+                tracing::warn!("no login session to lock on request: {error}");
             })
             .ok()
             .and_then(|reply| reply.child_value(0).str().map(str::to_owned));
@@ -145,10 +140,9 @@ impl Logind {
             Ok(fd) => {
                 self.sleep_delay.replace(Some(fd));
             }
-            Err(error) => glib::g_warning!(
-                LOG_DOMAIN,
-                "cannot hold sleep off until the screen is locked: {error}"
-            ),
+            Err(error) => {
+                tracing::warn!("cannot hold sleep off until the screen is locked: {error}");
+            }
         }
     }
 

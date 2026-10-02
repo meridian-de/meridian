@@ -167,7 +167,7 @@ impl Screenshots {
             let frozen = match freeze(&wayland, None).await {
                 Ok((_, frozen)) => frozen,
                 Err(error) => {
-                    glib::g_warning!(crate::LOG_DOMAIN, "no screenshot: {error}");
+                    tracing::warn!("no screenshot: {error}");
                     return;
                 }
             };
@@ -186,7 +186,7 @@ impl Screenshots {
                         screenshots.keep(&shot);
                     }
                 }
-                Err(error) => glib::g_warning!(crate::LOG_DOMAIN, "no screenshot: {error}"),
+                Err(error) => tracing::warn!("no screenshot: {error}"),
             }
         });
     }
@@ -205,7 +205,7 @@ impl Screenshots {
             .filter(|settings| motion::has_key(settings, POINTER))
             && let Err(error) = settings.set_boolean(POINTER, shown)
         {
-            glib::g_warning!(crate::LOG_DOMAIN, "{POINTER} was not kept: {error}");
+            tracing::warn!("{POINTER} was not kept: {error}");
         }
     }
 
@@ -228,7 +228,7 @@ impl Screenshots {
                     screenshots.tool.replace(Some(tool));
                 }
                 Err(error) => {
-                    glib::g_warning!(crate::LOG_DOMAIN, "no screenshot: {error}");
+                    tracing::warn!("no screenshot: {error}");
                 }
             }
         });
@@ -267,7 +267,7 @@ impl Screenshots {
             let png = match save(&shot, &path).await {
                 Ok(png) => png,
                 Err(error) => {
-                    glib::g_warning!(crate::LOG_DOMAIN, "{error}");
+                    tracing::warn!("{error}");
                     return;
                 }
             };
@@ -289,10 +289,7 @@ impl Screenshots {
         let bus = match gio::bus_get_future(gio::BusType::Session).await {
             Ok(bus) => bus,
             Err(error) => {
-                glib::g_warning!(
-                    crate::LOG_DOMAIN,
-                    "no session bus to tell of a screenshot: {error}"
-                );
+                tracing::warn!("no session bus to tell of a screenshot: {error}");
                 return;
             }
         };
@@ -333,7 +330,7 @@ impl Screenshots {
             }
             Ok(None) => {}
             Err(error) => {
-                glib::g_warning!(crate::LOG_DOMAIN, "a screenshot was not told of: {error}");
+                tracing::warn!("a screenshot was not told of: {error}");
             }
         }
     }
@@ -383,11 +380,7 @@ impl Screenshots {
             None => match gdk::Texture::from_filename(&path) {
                 Ok(shot) => shot,
                 Err(error) => {
-                    glib::g_warning!(
-                        crate::LOG_DOMAIN,
-                        "{} cannot be opened: {error}",
-                        path.display()
-                    );
+                    tracing::warn!("{} cannot be opened: {error}", path.display());
                     return;
                 }
             },
@@ -813,9 +806,10 @@ impl Tool {
         }
         let shot = self.cut(area, width);
         screenshots.close_tool();
-        match shot {
-            Some(shot) => screenshots.keep(&shot),
-            None => glib::g_warning!(crate::LOG_DOMAIN, "the screenshot could not be cut"),
+        if let Some(shot) = shot {
+            screenshots.keep(&shot);
+        } else {
+            tracing::warn!("the screenshot could not be cut");
         }
     }
 

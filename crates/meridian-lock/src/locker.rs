@@ -13,7 +13,6 @@ use std::{
 use gio::{ApplicationCommandLine, ApplicationHoldGuard, prelude::*};
 
 use crate::{
-    LOG_DOMAIN,
     idle::{Idle, Notice, Watch},
     logind::{self, Logind},
     screen::{self, LockScreen},
@@ -105,16 +104,12 @@ impl Locker {
         let weak = Rc::downgrade(self);
         let idle = Idle::connect(move |notice| with(&weak, |locker| locker.on_idle(notice)));
         if !idle.as_ref().is_some_and(|idle| idle.notifies()) {
-            glib::g_warning!(
-                LOG_DOMAIN,
+            tracing::warn!(
                 "the compositor offers no idle notifications, so the session never locks when idle"
             );
         }
         if !idle.as_ref().is_some_and(|idle| idle.powers()) {
-            glib::g_warning!(
-                LOG_DOMAIN,
-                "the compositor cannot turn displays off, so they stay on when idle"
-            );
+            tracing::warn!("the compositor cannot turn displays off, so they stay on when idle");
         }
         let (lock, unlock, sleeping) = (
             Rc::downgrade(self),
@@ -233,7 +228,7 @@ impl Locker {
             }
         }
         if failed {
-            glib::g_warning!(LOG_DOMAIN, "{REFUSED}");
+            tracing::warn!("{REFUSED}");
             self.exit_status.set(1);
         }
         for (invocation, _hold) in self.waiting.take() {

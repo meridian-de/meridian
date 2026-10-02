@@ -557,7 +557,7 @@ impl EmojiPicker {
             recent.truncate(RECENT);
             let recent: Vec<&str> = recent.iter().map(String::as_str).collect();
             if let Err(error) = settings.set_strv("emoji-recent", recent) {
-                glib::g_warning!(crate::LOG_DOMAIN, "cannot keep {text} as picked: {error}");
+                tracing::warn!("cannot keep {text} as picked: {error}");
             }
         }
         let (wayland, text) = (Rc::clone(&self.shell.wayland), text.to_owned());

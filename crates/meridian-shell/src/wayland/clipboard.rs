@@ -20,7 +20,6 @@ use wayland_protocols::ext::data_control::v1::client::{
 };
 
 use super::{State, Wayland};
-use crate::LOG_DOMAIN;
 
 const TEXT_TYPES: [&str; 4] = [
     "text/plain;charset=utf-8",
@@ -71,7 +70,7 @@ impl Wayland {
         let pipe = text_type.and_then(|text_type| {
             let (read, write) = std::io::pipe()
                 .inspect_err(|error| {
-                    glib::g_warning!(LOG_DOMAIN, "cannot read the clipboard: {error}");
+                    tracing::warn!("cannot read the clipboard: {error}");
                 })
                 .ok()?;
             offer.receive(text_type.to_owned(), write.as_fd());

@@ -7,10 +7,7 @@ use std::{collections::HashMap, rc::Rc};
 use gio::{DBusConnection, prelude::*};
 use glib::Variant;
 
-use crate::{
-    LOG_DOMAIN,
-    portal::{self, OBJECT_PATH, Registration},
-};
+use crate::portal::{self, OBJECT_PATH, Registration};
 
 const NAME: &str = "org.freedesktop.impl.portal.Settings";
 const INTERFACE: &str = r#"<node>
@@ -125,7 +122,7 @@ fn installed(schema: &str) -> Option<gio::Settings> {
         .and_then(|source| source.lookup(schema, true))
         .is_some();
     if !found {
-        glib::g_warning!(LOG_DOMAIN, "settings schema {schema} is not installed");
+        tracing::warn!("settings schema {schema} is not installed");
     }
     found.then(|| gio::Settings::new(schema))
 }

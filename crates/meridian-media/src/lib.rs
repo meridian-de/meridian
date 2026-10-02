@@ -8,7 +8,6 @@ use std::{
 
 use gio::prelude::*;
 
-const LOG_DOMAIN: &str = "meridian-media";
 const PREFIX: &str = "org.mpris.MediaPlayer2";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
@@ -284,11 +283,7 @@ fn call(proxy: &gio::DBusProxy, method: &str) {
             .call_future(&method, None, gio::DBusCallFlags::NONE, -1)
             .await
         {
-            glib::g_warning!(
-                LOG_DOMAIN,
-                "{} {method} failed: {error}",
-                proxy.interface_name()
-            );
+            tracing::warn!("{} {method} failed: {error}", proxy.interface_name());
         }
     });
 }

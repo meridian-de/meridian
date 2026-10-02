@@ -75,7 +75,7 @@ impl WindowMenu {
     fn show(self: &Rc<Self>, asked: &Asked) {
         self.close();
         let Some(monitor) = monitor(&asked.output) else {
-            glib::g_warning!(crate::LOG_DOMAIN, "no display {}", asked.output);
+            tracing::warn!("no display {}", asked.output);
             return;
         };
         let layer = gtk::Window::builder()

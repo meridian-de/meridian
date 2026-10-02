@@ -83,6 +83,7 @@ enum ShowError {
 }
 
 fn main() -> ExitCode {
+    log();
     let arguments: Vec<String> = env::args().skip(1).collect();
     if arguments
         .first()
@@ -93,10 +94,22 @@ fn main() -> ExitCode {
     match manage() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("mdm: {error}");
+            tracing::error!("{error}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn log() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
 }
 
 fn manage() -> Result<(), ManageError> {
@@ -132,7 +145,7 @@ fn manage() -> Result<(), ManageError> {
         // In front before the login screen's session opens, which is then
         // the active one, and gets the displays at once.
         if let Err(error) = vt::activate(GREETER_VT) {
-            eprintln!("mdm: cannot show the login screen: {error}");
+            tracing::warn!("cannot show the login screen: {error}");
         }
         let began = Instant::now();
         let mut login_screen = start_login_screen(&program, &command, &socket)?;
@@ -150,7 +163,7 @@ fn manage() -> Result<(), ManageError> {
                         service: "meridian-login".to_owned(),
                         class: "user".to_owned(),
                         vt: Some(vt::free().unwrap_or_else(|error| {
-                            eprintln!("mdm: no free terminal found, so tty{SESSION_VT}: {error}");
+                            tracing::warn!("no free terminal found, so tty{SESSION_VT}: {error}");
                             SESSION_VT
                         })),
                     },
@@ -163,7 +176,7 @@ fn manage() -> Result<(), ManageError> {
                 Ok(Some(Opened::Started(session, user))) => {
                     logged_in = true;
                     if let Err(error) = show(session, user, &running) {
-                        eprintln!("mdm: {error}");
+                        tracing::error!("{error}");
                         // The login screen, told the session started, asks
                         // for a login again.
                         let text = error.to_string();
@@ -173,7 +186,7 @@ fn manage() -> Result<(), ManageError> {
                 Ok(Some(Opened::Back)) => logged_in = true,
                 Ok(None) => break,
                 Err(error) => {
-                    eprintln!("mdm: lost the login screen: {error}");
+                    tracing::warn!("lost the login screen: {error}");
                     break;
                 }
             }
@@ -196,7 +209,7 @@ fn miss(missed: &mut u32, running: &Running, why: &'static str) -> Result<(), Ma
         if lock(running).is_empty() {
             return Err(ManageError::GaveUp(why));
         }
-        eprintln!("mdm: {why}, so it waits for the sessions to end");
+        tracing::warn!("{why}, so it waits for the sessions to end");
         while !lock(running).is_empty() {
             thread::sleep(Duration::from_secs(1));
         }
@@ -254,7 +267,7 @@ fn show(mut session: Session, user: String, running: &Running) -> Result<(), Sho
     session.go().map_err(ShowError::NotStarted)?;
     let vt = session.vt().unwrap_or(SESSION_VT);
     if let Err(error) = vt::hand_over(vt, faded, || session.ended()) {
-        eprintln!("mdm: cannot show the session: {error}");
+        tracing::warn!("cannot show the session: {error}");
     }
     if session.ended() {
         let _ = vt::activate(GREETER_VT);
@@ -271,7 +284,7 @@ fn show(mut session: Session, user: String, running: &Running) -> Result<(), Sho
         if vt::active().is_ok_and(|active| active == vt)
             && let Err(error) = vt::activate(GREETER_VT)
         {
-            eprintln!("mdm: cannot show the login screen: {error}");
+            tracing::warn!("cannot show the login screen: {error}");
         }
     });
     Ok(())
@@ -368,6 +381,6 @@ impl Conversation for Unattended {
     }
 
     fn tell(&mut self, text: &str, _: bool) {
-        eprintln!("mdm: {text}");
+        tracing::info!("{text}");
     }
 }

@@ -16,10 +16,7 @@ const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 /// A command on meridian's control socket, without waiting for the reply.
 pub fn tell_meridian(command: &str) {
     let Some(socket) = std::env::var_os("MERIDIAN_SOCKET") else {
-        glib::g_warning!(
-            crate::LOG_DOMAIN,
-            "MERIDIAN_SOCKET is not set, so meridian cannot be told to {command}"
-        );
+        tracing::warn!("MERIDIAN_SOCKET is not set, so meridian cannot be told to {command}");
         return;
     };
     let command = command.to_owned();
@@ -30,10 +27,7 @@ pub fn tell_meridian(command: &str) {
         })
         .await;
         if let Ok(Err(error)) = sent {
-            glib::g_warning!(
-                crate::LOG_DOMAIN,
-                "could not tell meridian to {command}: {error}"
-            );
+            tracing::warn!("could not tell meridian to {command}: {error}");
         }
     });
 }
@@ -42,7 +36,7 @@ pub fn tell_meridian(command: &str) {
 pub fn call_logind(method: &'static str) {
     glib::spawn_future_local(async move {
         if let Err(error) = logind(method).await {
-            glib::g_warning!(crate::LOG_DOMAIN, "{method} failed: {error}");
+            tracing::warn!("{method} failed: {error}");
         }
     });
 }
@@ -98,10 +92,7 @@ pub async fn ask_meridian(words: &[&str]) -> Result<String, AskError> {
 pub fn follow_meridian(heard: impl Fn(&serde_json::Value) + 'static) -> glib::JoinHandle<()> {
     glib::spawn_future_local(async move {
         let Some(socket) = std::env::var_os("MERIDIAN_SOCKET") else {
-            glib::g_warning!(
-                crate::LOG_DOMAIN,
-                "MERIDIAN_SOCKET is not set, so nothing meridian tells is heard"
-            );
+            tracing::warn!("MERIDIAN_SOCKET is not set, so nothing meridian tells is heard");
             return;
         };
         let subscribed = gio::spawn_blocking(move || {
@@ -116,7 +107,7 @@ pub fn follow_meridian(heard: impl Fn(&serde_json::Value) + 'static) -> glib::Jo
         let mut reader = match subscribed {
             Ok(Ok(reader)) => reader,
             Ok(Err(error)) => {
-                glib::g_warning!(crate::LOG_DOMAIN, "cannot hear meridian: {error}");
+                tracing::warn!("cannot hear meridian: {error}");
                 return;
             }
             Err(_) => return,
@@ -163,7 +154,7 @@ async fn logind(method: &str) -> Result<(), glib::Error> {
 pub fn lock() {
     glib::spawn_future_local(async {
         if let Err(error) = lock_session().await {
-            glib::g_warning!(crate::LOG_DOMAIN, "the session was not locked: {error}");
+            tracing::warn!("the session was not locked: {error}");
         }
     });
 }

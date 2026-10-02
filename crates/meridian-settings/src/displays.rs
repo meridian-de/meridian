@@ -17,7 +17,6 @@ use meridian_displays::{
 };
 
 use crate::{
-    LOG_DOMAIN,
     arrangement::Arrangement,
     rows::{bind_choices, builder, installed_settings, object},
 };
@@ -94,7 +93,7 @@ pub fn page() -> gtk::Widget {
     let outputs = match Outputs::connect() {
         Ok(outputs) => outputs,
         Err(error) => {
-            glib::g_warning!(LOG_DOMAIN, "cannot set up displays: {error}");
+            tracing::warn!("cannot set up displays: {error}");
             object::<gtk::Widget>(&builder, "unavailable").set_visible(true);
             return page.upcast();
         }
@@ -172,7 +171,7 @@ pub fn page() -> gtk::Widget {
                     glib::ControlFlow::Continue
                 }
                 Err(error) => {
-                    glib::g_warning!(LOG_DOMAIN, "cannot follow the displays: {error}");
+                    tracing::warn!("cannot follow the displays: {error}");
                     glib::ControlFlow::Break
                 }
             }
@@ -505,7 +504,7 @@ impl Displays {
             let answer = self.outputs.borrow_mut().can_vary_refresh(head);
             match answer {
                 Ok(can) => rows.can_vary_refresh.set(Some(can)),
-                Err(error) => glib::g_warning!(LOG_DOMAIN, "cannot ask about displays: {error}"),
+                Err(error) => tracing::warn!("cannot ask about displays: {error}"),
             }
         }
         rows.variable_refresh_rate
@@ -642,7 +641,7 @@ impl Displays {
         }
         let heads: Vec<&str> = heads.iter().map(String::as_str).collect();
         if let Err(error) = settings.set_strv(BRIGHTNESS_OFF, heads.as_slice()) {
-            glib::g_warning!(LOG_DOMAIN, "cannot keep {head}'s brightness off: {error}");
+            tracing::warn!("cannot keep {head}'s brightness off: {error}");
         }
     }
 
@@ -705,7 +704,7 @@ impl Displays {
                 }
             }
             Ok(false) => self.toast("The displays could not be set up that way"),
-            Err(error) => glib::g_warning!(LOG_DOMAIN, "cannot set up displays: {error}"),
+            Err(error) => tracing::warn!("cannot set up displays: {error}"),
         }
         self.show_heads();
     }

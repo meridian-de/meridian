@@ -19,9 +19,8 @@ use adw::prelude::*;
 
 use crate::locker::Locker;
 
-const LOG_DOMAIN: &str = "meridian-lock";
-
 fn main() -> glib::ExitCode {
+    log();
     if std::env::args()
         .skip(1)
         .any(|argument| argument == "--greeter")
@@ -44,10 +43,7 @@ fn main() -> glib::ExitCode {
     let started = Rc::clone(&locker);
     application.connect_startup(move |application| {
         if !gtk4_session_lock::is_supported() {
-            glib::g_warning!(
-                LOG_DOMAIN,
-                "the compositor does not support ext-session-lock-v1"
-            );
+            tracing::warn!("the compositor does not support ext-session-lock-v1");
         }
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         started.replace(Some(Locker::new(application)));
@@ -66,4 +62,16 @@ fn main() -> glib::ExitCode {
     } else {
         glib::ExitCode::FAILURE
     }
+}
+
+fn log() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
 }

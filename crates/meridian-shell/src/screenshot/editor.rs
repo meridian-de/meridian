@@ -598,7 +598,7 @@ impl Editor {
             let path = self.path.clone();
             glib::spawn_future_local(async move {
                 if let Err(error) = super::save(&painted, &path).await {
-                    glib::g_warning!(crate::LOG_DOMAIN, "{error}");
+                    tracing::warn!("{error}");
                 }
             });
         }

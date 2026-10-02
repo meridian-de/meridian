@@ -534,7 +534,7 @@ impl Network {
                 let active = match reply {
                     Ok(reply) => reply.get::<(ObjectPath,)>(),
                     Err(error) => {
-                        glib::g_warning!(crate::LOG_DOMAIN, "NetworkManager refused: {error}");
+                        tracing::warn!("NetworkManager refused: {error}");
                         return;
                     }
                 };
@@ -590,7 +590,7 @@ impl Network {
                 )
                 .await
             {
-                glib::g_warning!(crate::LOG_DOMAIN, "NetworkManager refused: {error}");
+                tracing::warn!("NetworkManager refused: {error}");
             }
         });
     }

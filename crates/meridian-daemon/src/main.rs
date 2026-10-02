@@ -15,10 +15,10 @@ use gio::{BusNameOwnerFlags, BusType};
 
 use crate::{audio::Audio, brightness::Brightness};
 
-const LOG_DOMAIN: &str = "meridian-daemon";
 const NAME: &str = "org.meridian.Daemon";
 
 fn main() -> glib::ExitCode {
+    log();
     pipewire::init();
     let main_loop = glib::MainLoop::new(None, false);
     let objects: Rc<RefCell<Vec<Box<dyn std::any::Any>>>> = Rc::default();
@@ -32,11 +32,11 @@ fn main() -> glib::ExitCode {
             let mut kept = kept.borrow_mut();
             match Brightness::new(&connection) {
                 Ok(brightness) => kept.push(Box::new(brightness)),
-                Err(error) => glib::g_warning!(LOG_DOMAIN, "no brightness: {error}"),
+                Err(error) => tracing::warn!("no brightness: {error}"),
             }
             match Audio::new(&connection) {
                 Ok(audio) => kept.push(Box::new(audio)),
-                Err(error) => glib::g_warning!(LOG_DOMAIN, "no sound: {error}"),
+                Err(error) => tracing::warn!("no sound: {error}"),
             }
         },
         |_, _| {},
@@ -47,4 +47,16 @@ fn main() -> glib::ExitCode {
     gio::bus_unown_name(owner);
     objects.borrow_mut().clear();
     glib::ExitCode::SUCCESS
+}
+
+fn log() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
 }

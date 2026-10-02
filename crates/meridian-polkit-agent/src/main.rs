@@ -10,11 +10,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use crate::agent::Agent;
 
-const LOG_DOMAIN: &str = "meridian-polkit-agent";
-
 fn main() -> glib::ExitCode {
+    log();
     if gtk::init().is_err() {
-        glib::g_warning!(LOG_DOMAIN, "no display to ask for a password on");
+        tracing::warn!("no display to ask for a password on");
         return glib::ExitCode::FAILURE;
     }
     adw::init().expect("libadwaita starts once GTK has");
@@ -55,7 +54,7 @@ fn main() -> glib::ExitCode {
                 registered.replace(Some(agent));
             }
             Err(error) => {
-                glib::g_warning!(LOG_DOMAIN, "{error}");
+                tracing::warn!("{error}");
                 failure.set(true);
                 registering.quit();
             }
@@ -68,4 +67,16 @@ fn main() -> glib::ExitCode {
     } else {
         glib::ExitCode::SUCCESS
     }
+}
+
+fn log() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
 }

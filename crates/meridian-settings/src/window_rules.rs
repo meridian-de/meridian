@@ -413,7 +413,7 @@ impl Form {
                 let mut windows = match open_windows().await {
                     Ok(windows) => windows,
                     Err(error) => {
-                        glib::g_warning!(crate::LOG_DOMAIN, "no windows to pick from: {error}");
+                        tracing::warn!("no windows to pick from: {error}");
                         Vec::new()
                     }
                 };

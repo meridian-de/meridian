@@ -200,10 +200,7 @@ impl Dock {
     pub fn install(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
         let settings = motion::settings_if_installed("org.meridian.dock");
         if settings.is_none() {
-            glib::g_warning!(
-                crate::LOG_DOMAIN,
-                "org.meridian.dock is not installed, so nothing can be pinned"
-            );
+            tracing::warn!("org.meridian.dock is not installed, so nothing can be pinned");
         }
         motion::add_timed_style(STYLE);
         let app_grid = AppGrid::new(shell, application, settings.as_ref());
@@ -360,8 +357,7 @@ impl Dock {
 
     fn build(self: &Rc<Self>) {
         if !self.shell.wayland.manages_windows() {
-            glib::g_warning!(
-                crate::LOG_DOMAIN,
+            tracing::warn!(
                 "the compositor does not let the dock manage windows, so it only starts apps"
             );
         }
@@ -488,7 +484,7 @@ impl Dock {
         if let Some(settings) = &self.settings {
             let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
             if let Err(error) = settings.set_strv("favorite-apps", ids) {
-                glib::g_warning!(crate::LOG_DOMAIN, "cannot pin: {error}");
+                tracing::warn!("cannot pin: {error}");
             }
         }
     }
@@ -1772,7 +1768,7 @@ fn sized_style(factor: f64) -> String {
 fn open_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
     let context = apps::launch_context(&widget.display());
     if let Err(error) = gio::AppInfo::launch_default_for_uri(uri, Some(&context)) {
-        glib::g_warning!(crate::LOG_DOMAIN, "nothing opens {uri}: {error}");
+        tracing::warn!("nothing opens {uri}: {error}");
     }
 }
 

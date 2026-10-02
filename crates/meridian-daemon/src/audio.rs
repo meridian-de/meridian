@@ -16,7 +16,7 @@ use glib::{ControlFlow, IOCondition, SourceId, Variant, VariantDict};
 use pipewire::{context::ContextRc, loop_::LoopRc, loop_::Timeout};
 
 use crate::{
-    LOG_DOMAIN, bus,
+    bus,
     mixer::{Mixer, Sound, Watched},
 };
 
@@ -311,7 +311,7 @@ fn connect(shared: &Rc<Shared>) {
             shared.mixer.replace(Some(mixer));
         }
         Err(error) => {
-            glib::g_debug!(LOG_DOMAIN, "no PipeWire yet: {error}");
+            tracing::debug!("no PipeWire yet: {error}");
             retry(Rc::downgrade(shared));
         }
     }
