@@ -154,7 +154,10 @@ impl Place {
 
 /// What an output shows, the cursor too when `cursor`, and where among it
 /// the wallpaper starts.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the layers of an output, bottom to top, in the order they stack"
+)]
 pub fn output_elements(
     renderer: &mut GlesRenderer,
     assets: &Assets,

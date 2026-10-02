@@ -1,6 +1,11 @@
 //! Global shortcuts: an app's shortcuts working whatever window has the
 //! keyboard, once the user allows them, and changed in Settings.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 mod support;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};

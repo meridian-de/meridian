@@ -1,6 +1,14 @@
 //! Meridian started in-process for a test, and what tests ask of it.
 
-#![allow(dead_code, unused_imports)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+#![allow(
+    dead_code,
+    unused_imports,
+    reason = "each test binary uses its own part of the support code"
+)]
 
 pub mod alpha;
 pub mod blur;

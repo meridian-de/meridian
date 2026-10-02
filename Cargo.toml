@@ -46,11 +46,20 @@ wayland-scanner = "0.31"
 zeroize = "1.8"
 
 [workspace.lints.rust]
+# Denied instead of forbidden so the modules talking to PAM, the kernel, and
+# PipeWire can say why they need it.
+unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
-module_name_repetitions = "allow"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+unwrap_used = "warn"
+# Applications: #[must_use] on every getter says nothing the type does not.
 must_use_candidate = "allow"
 # Pixel and layout arithmetic converts between integer and float all the time.
 cast_possible_truncation = "allow"
@@ -58,8 +67,9 @@ cast_precision_loss = "allow"
 cast_sign_loss = "allow"
 # Colors read best as 0xRRGGBB.
 unreadable_literal = "allow"
+# Flags mirror what settings, D-Bus properties and protocol events report, one by one.
 struct_excessive_bools = "allow"
-# Smithay names its protocol states that way.
+# Fields are named for what they hold, as Smithay names its protocol states.
 struct_field_names = "allow"
 
 [profile.release]

@@ -47,10 +47,10 @@ impl Setup {
         let turn = ONE_AT_A_TIME
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir().expect("a directory for the test");
         let root = directory.path();
         let home = root.join("home");
-        fs::create_dir(&home).unwrap();
+        fs::create_dir(&home).expect("the home directory");
         fs::write(
             root.join("passwd"),
             format!(
@@ -58,22 +58,23 @@ impl Setup {
                 home.display()
             ),
         )
-        .unwrap();
+        .expect("the passwd file");
         fs::write(
             root.join("group"),
             "root:x:0:\nada:x:1000:\nusers:x:100:ada\n",
         )
-        .unwrap();
+        .expect("the group file");
         let services = root.join("pam.d");
-        fs::create_dir(&services).unwrap();
+        fs::create_dir(&services).expect("the PAM services directory");
         let passdb = root.join("passdb");
-        fs::write(&passdb, format!("ada:{PASSWORD}:meridian-login\n")).unwrap();
+        fs::write(&passdb, format!("ada:{PASSWORD}:meridian-login\n"))
+            .expect("the password database");
         let module = format!("required {PAM_MATRIX} passdb={}", passdb.display());
         fs::write(
             services.join("meridian-login"),
             format!("auth {module}\naccount {module}\nsession {module}\n"),
         )
-        .unwrap();
+        .expect("the PAM service");
         let program = root.join("mdm");
         fs::write(
             &program,
@@ -88,8 +89,9 @@ impl Setup {
                 root.join("group").display(),
             ),
         )
-        .unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        .expect("the wrapper around mdm");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+            .expect("the wrapper made executable");
         Some(Self {
             directory,
             _turn: turn,

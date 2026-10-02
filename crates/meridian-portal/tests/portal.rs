@@ -1,5 +1,10 @@
 //! Settings, questions and screenshots.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 mod support;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};

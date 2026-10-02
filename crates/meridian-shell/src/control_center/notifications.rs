@@ -398,7 +398,6 @@ impl Notifications {
     }
 
     fn notify(self: &Rc<Self>, parameters: &glib::Variant) -> Option<u32> {
-        #[allow(clippy::type_complexity)]
         let (app, replaces, icon, summary, body, actions, hints, timeout): (
             String,
             u32,

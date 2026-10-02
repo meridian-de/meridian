@@ -1,6 +1,11 @@
 //! meridian-lock against PAM through `pam_wrapper`, whose `pam_matrix` knows
 //! one password for the user running the tests, and a stand-in for logind.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 use std::{
     fs,
     os::{fd::OwnedFd, unix::fs::PermissionsExt},

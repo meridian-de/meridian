@@ -114,6 +114,10 @@ impl Gpu {
     /// Draws with a GLES renderer on `display`, whose GPU has `node`, ahead
     /// of what apps have queued there, where the driver lets the display's
     /// owner.
+    #[expect(
+        unsafe_code,
+        reason = "EGL contexts are made through Smithay's unsafe constructors"
+    )]
     pub fn new(display: &EGLDisplay, node: DrmNode) -> anyhow::Result<Self> {
         let context = EGLContext::new_with_priority(display, ContextPriority::High)
             .context("creating an EGL context")?;
@@ -133,6 +137,10 @@ impl Gpu {
     }
 
     /// Draws with the first GPU that has a render node.
+    #[expect(
+        unsafe_code,
+        reason = "EGL displays are made through Smithay's unsafe constructors"
+    )]
     pub fn any() -> anyhow::Result<Self> {
         let (device, node) = EGLDevice::enumerate()
             .context("listing EGL devices")?
@@ -602,7 +610,10 @@ impl Gpu {
     /// Hands each picture of `output` waiting for a frame what `elements`
     /// show, or, left without the cursor while `elements` show it, what the
     /// output shows at `now` without it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what a frame of the output is drawn from"
+    )]
     pub fn hand_out(
         &mut self,
         captures: &mut Vec<Capture>,

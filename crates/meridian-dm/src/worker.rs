@@ -158,6 +158,10 @@ fn prepare(pam: &mut Pam, user: &str, environment: &[(String, String)]) -> Resul
     Ok(account)
 }
 
+#[expect(
+    unsafe_code,
+    reason = "the worker drops its privileges between fork and exec"
+)]
 fn spawn(
     account: &Account,
     command: &str,
@@ -225,6 +229,7 @@ struct Account {
 }
 
 impl Account {
+    #[expect(unsafe_code, reason = "the account comes from getpwnam_r")]
     fn named(name: &str) -> Option<Self> {
         let name = CString::new(name).ok()?;
         // SAFETY: a passwd of nulls and zeros is valid, and filled below.
@@ -263,6 +268,7 @@ impl Account {
     }
 }
 
+#[expect(unsafe_code, reason = "the groups come from getgrouplist")]
 fn groups(name: &CStr, gid: libc::gid_t) -> Vec<libc::gid_t> {
     let mut count: libc::c_int = 64;
     loop {

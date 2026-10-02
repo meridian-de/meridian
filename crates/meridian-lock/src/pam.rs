@@ -1,5 +1,7 @@
 //! Asking PAM whether a password is the user's.
 
+#![expect(unsafe_code, reason = "PAM is a C library")]
+
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     ptr,

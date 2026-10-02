@@ -642,6 +642,10 @@ fn chose(stream: &pipewire::stream::Stream, state: &mut State, param: &Pod) {
     let _ = stream.update_params(&mut pods(&params));
 }
 
+#[expect(
+    unsafe_code,
+    reason = "the explicit sync timeline is shared with PipeWire"
+)]
 fn process(stream: &pipewire::stream::Stream, state: &mut State) {
     let Some(mut buffer) = stream.dequeue_buffer() else {
         return;
@@ -761,6 +765,7 @@ fn picture(pixels: &[u8], stride: u32, (width, height): (u32, u32), bgr: bool) -
     }
 }
 
+#[expect(unsafe_code, reason = "PipeWire hands descriptors over as raw numbers")]
 fn borrow(fd: RawFd) -> BorrowedFd<'static> {
     // SAFETY: the buffer's descriptors stay open while the buffer is the
     // app's, which is longer than any use of them here.

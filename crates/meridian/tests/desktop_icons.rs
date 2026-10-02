@@ -1,6 +1,11 @@
 //! The desktop's icons: a program of their own that the setting starts and
 //! stops, and that comes back with a growing wait when it keeps ending.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 mod support;
 
 use std::{

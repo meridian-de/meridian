@@ -441,7 +441,10 @@ struct Params {
 struct Creator(Mutex<Params>);
 
 impl Dispatch2<WpImageDescriptionCreatorParamsV1, State> for Creator {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per request of the protocol's parameters object"
+    )]
     fn request(
         &self,
         _state: &mut State,

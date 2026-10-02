@@ -287,6 +287,10 @@ impl Buffer {
         })
     }
 
+    #[expect(
+        unsafe_code,
+        reason = "GDK takes the dmabuf's planes by file descriptor"
+    )]
     fn texture(self) -> Result<gdk::Texture, String> {
         self.proxy.destroy();
         let (width, height) = (self.width.unsigned_abs(), self.height.unsigned_abs());

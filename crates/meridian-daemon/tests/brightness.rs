@@ -1,6 +1,11 @@
 //! The daemon's brightness over a sysfs of the test's own: a backlight, a
 //! built-in display and one plugged in by cable, none of them real.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 use std::{
     fs,
     os::unix::fs::symlink,

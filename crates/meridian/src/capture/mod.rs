@@ -211,6 +211,10 @@ fn constraints(size: Size<i32, Physical>, gpu: &Gpu) -> BufferConstraints {
 
 /// Copies a picture into a client's shared memory buffer; false when the
 /// buffer is not one or too small for it.
+#[expect(
+    unsafe_code,
+    reason = "a client's shared memory is a raw pointer and a length"
+)]
 pub fn write_into(buffer: &WlBuffer, image: &Image) -> bool {
     let written = with_buffer_contents_mut(buffer, |pointer, length, data| {
         let (width, height) = (image.width as usize, image.height as usize);

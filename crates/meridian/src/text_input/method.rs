@@ -395,6 +395,7 @@ impl Dispatch2<ZwpInputMethodKeyboardGrabV2, State> for GrabData {
 }
 
 impl State {
+    #[expect(unsafe_code, reason = "the keymap is read from xkbcommon's own memory")]
     fn grab_keyboard_for_method(&mut self, grab: ZwpInputMethodKeyboardGrabV2) {
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;

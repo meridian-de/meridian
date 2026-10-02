@@ -1,7 +1,14 @@
 //! The portal started for a test, on a session bus of the test's own,
 //! and called the way xdg-desktop-portal calls it.
 
-#![allow(dead_code)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+#![allow(
+    dead_code,
+    reason = "each test binary uses its own part of the support code"
+)]
 
 pub mod consumer;
 pub mod emulator;

@@ -1,6 +1,9 @@
 //! Meridian's own protocols, generated from their definitions.
 
-#![allow(clippy::all, clippy::pedantic, non_upper_case_globals)]
+#![allow(
+    clippy::wildcard_imports,
+    reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
+)]
 
 pub mod eis {
     use wayland_client;

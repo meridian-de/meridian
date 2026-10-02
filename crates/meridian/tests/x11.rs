@@ -1,5 +1,10 @@
 //! X11 apps, run by xwayland-satellite once the first connects.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 use std::{fs, path::Path};
 
 mod support;

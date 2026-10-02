@@ -639,6 +639,10 @@ impl Inner {
         self.calls.push(Call::UpdateParams(params.to_vec()));
     }
 
+    #[expect(
+        unsafe_code,
+        reason = "PipeWire hands its buffers over as raw pointers"
+    )]
     fn connect(&mut self) {
         if !self.pipewire.connected() {
             self.end();

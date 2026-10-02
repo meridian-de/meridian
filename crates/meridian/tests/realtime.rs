@@ -1,3 +1,8 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 mod support;
 
 use std::{
@@ -104,6 +109,10 @@ fn the_loop_asks_for_realtime_priority_for_its_thread_with_its_time_limited() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the signal is sent as the kernel sends it, to the thread"
+)]
 fn the_loop_running_too_long_goes_back_to_normal_rather_than_ending() {
     let (_turn, _directory, _bus, heard, session) = start();
     let (thread, _) = heard.recv_timeout(WAIT).expect("an ask of rtkit");

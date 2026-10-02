@@ -535,7 +535,10 @@ impl ClientData for ClientState {
 }
 
 impl State {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "every protocol global is created here, one after another"
+    )]
     pub fn new(
         config: &Config,
         event_loop: &mut EventLoop<'static, State>,

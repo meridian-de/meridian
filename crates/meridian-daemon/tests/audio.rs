@@ -1,6 +1,11 @@
 //! The daemon's sound, against PipeWire and WirePlumber of the test's own,
 //! with null sinks standing in for speakers.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 use std::{
     fs,
     io::{BufRead, BufReader},

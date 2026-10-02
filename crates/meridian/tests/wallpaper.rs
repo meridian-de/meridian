@@ -1,3 +1,8 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 mod support;
 
 use std::path::{Path, PathBuf};

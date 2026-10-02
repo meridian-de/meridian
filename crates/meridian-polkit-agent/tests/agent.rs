@@ -3,6 +3,11 @@
 //! the real PAM stack through polkit's helper, which may count a wrong one
 //! against the account.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 use std::{
     sync::{Mutex, mpsc},
     thread,

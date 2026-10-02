@@ -1,5 +1,10 @@
 //! The session's settings, through a keyfile as `GSettings` keeps them.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 mod support;
 
 use std::{

@@ -2,6 +2,11 @@
 //! for, reached through PipeWire's C structures. Everything that
 //! dereferences them is here.
 
+#![expect(
+    unsafe_code,
+    reason = "PipeWire's buffers are C structures shared with the consumer"
+)]
+
 use std::{
     ffi::c_void,
     os::fd::RawFd,
@@ -330,6 +335,7 @@ impl TriggerDone {
     pub fn listen(stream: &Stream, callback: impl FnMut() + 'static) -> Self {
         // SAFETY: both are plain C structures, valid when zeroed.
         let mut hook: Pin<Box<spa_sys::spa_hook>> = Box::pin(unsafe { std::mem::zeroed() });
+        // SAFETY: as above.
         let mut events: pw_sys::pw_stream_events = unsafe { std::mem::zeroed() };
         events.version = pw_sys::PW_VERSION_STREAM_EVENTS;
         events.trigger_done = Some(trigger_done);

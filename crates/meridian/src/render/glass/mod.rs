@@ -206,7 +206,10 @@ fn thinned(frost: u32, clarity: f64) -> (u32, f32) {
 /// one, among the elements right under it, bottom first, so that glass over
 /// glass shows it blurred. The elements from `wallpaper` on are the
 /// wallpaper.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the renderer, the shaders and what lies under the glass"
+)]
 pub fn frost(
     renderer: &mut GlesRenderer,
     shaders: &GlassShaders,
@@ -250,7 +253,10 @@ pub fn frost(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the renderer, the shaders and what lies under the glass"
+)]
 fn glaze(
     renderer: &mut GlesRenderer,
     shaders: &GlassShaders,

@@ -383,7 +383,10 @@ impl Shadows {
     /// The pieces of a shadow around a frame, as a picture of it scaled by
     /// `scale` from its top left: the frame's own size is `frame.size /
     /// scale`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the frame, its look and where the shadow lands"
+    )]
     pub fn elements(
         &self,
         renderer: &mut GlesRenderer,

@@ -83,7 +83,10 @@ mod imp {
         pub setups: RefCell<Vec<Setup>>,
         pub primary: RefCell<Option<String>>,
         pub(super) dragging: Cell<Option<Drag>>,
-        #[allow(clippy::type_complexity)]
+        #[expect(
+            clippy::type_complexity,
+            reason = "a callback set once, read in one place"
+        )]
         pub moved: RefCell<Option<Box<dyn Fn(Vec<Setup>)>>>,
     }
 

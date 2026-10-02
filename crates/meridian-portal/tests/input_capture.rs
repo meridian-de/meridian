@@ -2,6 +2,11 @@
 //! once the pointer crosses a barrier at the edge of the screen, and giving
 //! them back.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 mod support;
 
 use std::{cell::RefCell, collections::HashMap, os::unix::net::UnixStream, rc::Rc};

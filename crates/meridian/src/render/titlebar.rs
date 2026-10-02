@@ -141,7 +141,10 @@ pub struct TitlebarShape {
 impl TitlebarShape {
     /// The id and commit are the window's, so that the bar is drawn again
     /// only when it changes.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the window, its commit and the look of its bar"
+    )]
     pub fn new(
         id: Id,
         commit: CommitCounter,

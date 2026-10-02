@@ -2,6 +2,11 @@
 //! driven with the pointer and keys as a person would, with a window in a
 //! titlebar of meridian's beside it.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 use meridian_testing::{
     Client, Service, ServiceBuilder, Session, SessionBuilder, Window, WindowId, wait_until,
 };

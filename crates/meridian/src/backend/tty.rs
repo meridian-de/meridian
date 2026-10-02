@@ -138,6 +138,10 @@ struct Screen {
 impl Tty {
     /// Takes the seat, draws with the GPU its displays hang off and reads
     /// its input devices, their events handled on `handle`.
+    #[expect(
+        unsafe_code,
+        reason = "EGL displays are made through Smithay's unsafe constructors"
+    )]
     pub fn new(
         handle: &LoopHandle<'static, State>,
         display: &DisplayHandle,
@@ -542,6 +546,7 @@ impl Tty {
         }
     }
 
+    #[expect(unsafe_code, reason = "the framebuffers are closed by ioctl")]
     fn leave_frames_shown(&mut self) {
         let device = self.outputs.device();
         for screen in &self.screens {

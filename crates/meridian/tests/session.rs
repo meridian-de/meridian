@@ -2,6 +2,11 @@
 //! bus of its own and two directories of configuration standing in for the
 //! user's and the system's.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 use std::{
     fs,
     io::{BufRead, BufReader, Write},

@@ -7,6 +7,11 @@
 //! soft limit it goes back to normal scheduling, well before the hard limit,
 //! where the kernel would kill it, and asks again a little later.
 
+#![expect(
+    unsafe_code,
+    reason = "the time limit is kept by a signal handler and raw system calls"
+)]
+
 use std::{
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
     thread,

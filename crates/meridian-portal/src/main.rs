@@ -35,6 +35,10 @@ use crate::{portal::Portal, wayland::Wayland};
 
 const LOG_DOMAIN: &str = "xdg-desktop-portal-meridian";
 
+#[expect(
+    unsafe_code,
+    reason = "the environment is set before any thread starts"
+)]
 fn main() -> glib::ExitCode {
     // libadwaita would otherwise read the desktop's appearance from the
     // settings portal on startup: from the frontend, which is waiting for

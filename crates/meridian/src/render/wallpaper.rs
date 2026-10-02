@@ -236,7 +236,10 @@ pub fn elements(
 ///
 /// # Errors
 /// When the GPU refuses to paint or blur it.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the renderer, the shaders and the picture with its fit"
+)]
 pub fn backing(
     renderer: &mut GlesRenderer,
     shaders: &WallpaperShaders,

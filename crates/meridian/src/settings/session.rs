@@ -146,7 +146,10 @@ const BEHAVIOUR_KEYS: [&str; 16] = [
 ];
 
 impl Store {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one schema after another, in the order they are read"
+    )]
     fn open(source: &SettingsSource) -> Self {
         let (schemas, backend) = match source {
             SettingsSource::Keyfile { file, schemas } => (
@@ -286,7 +289,10 @@ impl Store {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one key after another, in the order of the settings"
+    )]
     fn read(&self) -> Desktop {
         let mut desktop = Desktop::default();
         let look = &mut desktop.look;

@@ -307,7 +307,10 @@ where
 ///
 /// # Errors
 /// When the renderer cannot draw into the target.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the renderer, the shell and the target a workspace is drawn into"
+)]
 pub fn workspace<T>(
     renderer: &mut GlesRenderer,
     assets: &Assets,

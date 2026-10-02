@@ -737,7 +737,10 @@ struct Client {
     turns: Turns,
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the whole client, one event after another"
+)]
 fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
     let Ok(connection) = Connection::from_socket(stream) else {
         return;

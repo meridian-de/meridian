@@ -1,6 +1,8 @@
 //! A PAM transaction: who logs in checked, their credentials and their
 //! session, its questions going to a [`Conversation`].
 
+#![expect(unsafe_code, reason = "PAM is a C library")]
+
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     ptr,

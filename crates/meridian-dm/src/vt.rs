@@ -1,5 +1,7 @@
 //! The virtual terminals the login screen and the sessions are on.
 
+#![expect(unsafe_code, reason = "the virtual terminals are driven by ioctls")]
+
 use std::{
     fs::{File, OpenOptions},
     io,

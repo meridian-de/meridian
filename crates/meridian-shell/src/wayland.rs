@@ -548,6 +548,7 @@ fn dispatch_as_events_come(wayland: &Rc<Wayland>) {
     }));
 }
 
+#[expect(unsafe_code, reason = "GDK takes the dmabuf by file descriptor")]
 fn live_texture(
     buffer: Arc<PictureBuffer>,
     release: impl FnOnce() + Send + 'static,

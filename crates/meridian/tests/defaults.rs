@@ -1,6 +1,11 @@
 //! What opens folders in a Meridian session: the desktop-specific defaults
 //! shipped in data/, as `GLib` reads them, with the user's own choice above.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 use std::{fs, path::Path, process::Command};
 
 const SPIRAL: &str = "io.github.sachesi.spiral.desktop";

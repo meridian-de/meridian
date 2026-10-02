@@ -27,8 +27,12 @@ use self::protocol::{
 const LOG_DOMAIN: &str = "meridian-glass";
 const STYLE: &str = include_str!("../../../data/glass.css");
 
-#[allow(clippy::all, clippy::pedantic, non_upper_case_globals)]
 mod protocol {
+    #![allow(
+        clippy::wildcard_imports,
+        reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
+    )]
+
     use wayland_client::{self, protocol::*};
 
     pub mod __interfaces {

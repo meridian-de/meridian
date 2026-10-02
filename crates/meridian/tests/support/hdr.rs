@@ -13,8 +13,12 @@ use self::protocol::{
     meridian_hdr_manager_v1::MeridianHdrManagerV1,
 };
 
-#[allow(clippy::all, clippy::pedantic, non_upper_case_globals, dead_code)]
 mod protocol {
+    #![allow(
+        clippy::wildcard_imports,
+        reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
+    )]
+
     use wayland_client;
 
     pub mod __interfaces {

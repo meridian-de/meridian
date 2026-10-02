@@ -1,6 +1,11 @@
 //! `meridian brightness` against a headless compositor, with stand-ins
 //! for meridian-daemon and the shell on a bus of the test's own.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 use std::{
     fs,
     io::{BufRead, BufReader},

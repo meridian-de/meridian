@@ -117,6 +117,10 @@ fn buses_of(connector: &Path) -> Vec<String> {
 pub struct Device(File);
 
 impl Device {
+    #[expect(
+        unsafe_code,
+        reason = "choosing the display's address on the bus is an ioctl"
+    )]
     pub fn open(path: &Path) -> io::Result<Self> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
         // SAFETY: I2C_SLAVE takes the address as an integer argument, and

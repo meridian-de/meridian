@@ -3,8 +3,10 @@
 //! directories and settings no one else's, for the programs under test to
 //! run in as children.
 
-// Failing the test is what these do when something is not as it should be.
-#![allow(clippy::missing_panics_doc)]
+#![expect(
+    clippy::missing_panics_doc,
+    reason = "failing the test is what these do when something is not as it should be"
+)]
 
 mod bus;
 mod client;

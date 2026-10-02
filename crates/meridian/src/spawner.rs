@@ -237,6 +237,7 @@ impl Program {
     }
 }
 
+#[expect(unsafe_code, reason = "pre_exec runs between fork and exec")]
 fn give_open_files_back(command: &mut Command) {
     let Some(&limit) = OPEN_FILES.get() else {
         return;
@@ -250,6 +251,7 @@ fn give_open_files_back(command: &mut Command) {
     }
 }
 
+#[expect(unsafe_code, reason = "pre_exec runs between fork and exec")]
 fn hand_over(command: &mut Command, moved: &[OwnedFd]) {
     if moved.is_empty() {
         return;
@@ -309,6 +311,7 @@ pub fn serve() -> ExitCode {
     }
 }
 
+#[expect(unsafe_code, reason = "standard input is replaced under the process")]
 fn set_up() -> io::Result<OwnedFd> {
     let socket = rustix::io::fcntl_dupfd_cloexec(rustix::stdio::stdin(), 3)?;
     let nothing = std::fs::File::open("/dev/null")?;

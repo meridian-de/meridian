@@ -1,6 +1,11 @@
 //! meridian-lock as the login screen, against a stand-in for mdm that
 //! knows one password.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
 use std::{
     collections::HashMap,
     io::BufReader,
