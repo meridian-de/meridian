@@ -312,7 +312,7 @@ pub fn output_elements(
             painter.window_on_workspace(window, dimmed, output, offset, opacity);
         }
         if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
-            painter.snap_preview(snapping);
+            painter.snap_preview(snapping, glass);
         }
         closings_under(&mut painter, Some(window.id));
     }
@@ -612,17 +612,31 @@ impl Painter<'_> {
         )));
     }
 
-    fn snap_preview(&mut self, snapping: &Snapping) {
-        let area = snapping.preview(self.now);
+    fn snap_preview(&mut self, snapping: &Snapping, glass: bool) {
+        let preview = snapping.preview(self.now);
+        let area = Rectangle::new(preview.loc - self.place.origin.to_f64(), preview.size);
+        let radii = Radii::all(f64::from(CORNER_RADIUS));
+        let opacity = snapping.opacity(self.now) as f32;
+        if glass {
+            let tint = CardGlass::of(self.look.dark).tint;
+            self.glass_pane(
+                (&snapping.id, &snapping.rim_ids),
+                area,
+                radii,
+                tint,
+                opacity,
+            );
+            return;
+        }
         let [r, g, b, _] = self.look.accent;
         let alpha = SNAP_PREVIEW;
         self.elements.push(OutputElement::Shape(RoundedRect::new(
             snapping.id.clone(),
             &self.assets.shaders,
-            Rectangle::new(area.loc - self.place.origin.to_f64(), area.size),
+            area,
             [r * alpha, g * alpha, b * alpha, alpha],
-            Radii::all(f64::from(CORNER_RADIUS)),
-            snapping.opacity(self.now) as f32,
+            radii,
+            opacity,
         )));
     }
 

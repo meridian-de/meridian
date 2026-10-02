@@ -265,6 +265,8 @@ pub struct Snapping {
     gaps: TileGaps,
     /// The preview's, from frame to frame.
     pub id: Id,
+    /// Its rim's, on glass.
+    pub rim_ids: [Id; 3],
     from: Rectangle<f64, Logical>,
     from_opacity: f64,
     along: Animated,
@@ -290,6 +292,7 @@ impl Snapping {
             snap,
             gaps,
             id: Id::new(),
+            rim_ids: [Id::new(), Id::new(), Id::new()],
             from: frame.to_f64(),
             from_opacity: 0.0,
             along: Animated::at(0.0).toward(1.0, spring, now),

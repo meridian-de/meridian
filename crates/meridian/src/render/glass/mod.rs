@@ -100,8 +100,9 @@ struct Glazed {
     contrast: Contrast,
 }
 
-/// A panel Meridian draws on glass itself, as Alt+Tab's and the snap
-/// layouts' are: its tint's element, its glass and its size.
+/// A panel Meridian draws on glass itself, as Alt+Tab's, the snap layouts'
+/// and the preview of where a window held at an edge goes are: its tint's
+/// element, its glass and its size.
 pub struct Panel<'a> {
     pub id: &'a Id,
     pub glass: Glass,
@@ -146,7 +147,24 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
                 size: size.to_f64(),
             }
         });
-    switchers.chain(layouts).chain(scratchpad).collect()
+    let now = Instant::now();
+    let snapping = shell
+        .snapping
+        .as_ref()
+        .filter(|snapping| &snapping.output == output)
+        .map(|snapping| {
+            let size = snapping.preview(now).size;
+            Panel {
+                id: &snapping.id,
+                glass: card.under(size.to_i32_round(), crate::window::CORNER_RADIUS),
+                size,
+            }
+        });
+    switchers
+        .chain(layouts)
+        .chain(scratchpad)
+        .chain(snapping)
+        .collect()
 }
 
 /// The glass of a surface that is gone, on a picture of it: a menu that

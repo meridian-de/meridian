@@ -236,6 +236,41 @@ fn held_at_a_side_a_window_shows_where_it_goes() {
 }
 
 #[test]
+fn held_at_a_side_a_window_shows_where_it_goes_on_glass() {
+    let session = Session::start();
+    let (_behind_client, behind) =
+        session.open_window(Solid::new("behind", 0xFF0000).size(200, 400));
+    session.move_window(behind.id, 0, 100);
+    let (_client, _window, grip) = open(&session);
+    let redness = |x: i32| {
+        let [red, green, _] = session.screenshot().pixel(x, 400);
+        i32::from(red) - i32::from(green)
+    };
+    let mut steps = Vec::new();
+    for glass in [false, true] {
+        session.change_settings(|desktop| desktop.glass = glass);
+        point_at(&session, grip);
+        session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+        point_at(&session, (200, 300));
+        point_at(&session, (0, 300));
+        session.settle();
+        steps.push((redness(196), redness(204)));
+        point_at(&session, grip);
+        session.settle();
+        session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+        session.settle();
+    }
+    let [(sharp_in, sharp_out), (blurred_in, blurred_out)] = steps[..] else {
+        unreachable!()
+    };
+    assert!(sharp_in - sharp_out > 100, "the wash blurs: {steps:?}");
+    assert!(
+        blurred_in - blurred_out < (sharp_in - sharp_out) / 2,
+        "the edge shows sharp through the glass: {steps:?}"
+    );
+}
+
+#[test]
 fn without_edge_tiling_a_window_is_dropped_as_it_is() {
     let session = Session::start();
     session.change_settings(|desktop| desktop.behaviour.edge_tiling = false);
