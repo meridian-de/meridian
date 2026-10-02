@@ -116,6 +116,15 @@ impl Backend {
         }
     }
 
+    /// When a display holding what changed for a game's next frame shows it
+    /// anyway, if one does.
+    pub fn take_held(&mut self) -> Option<Instant> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.take_held(),
+        }
+    }
+
     /// Whether a display is about to show a frame, and draws the next one
     /// once it has.
     pub fn awaits_frame(&self) -> bool {

@@ -1043,6 +1043,9 @@ impl State {
         self.shell
             .performance
             .drawn(started, Instant::now(), !changed.is_empty());
+        if let Some(held) = self.backend.take_held() {
+            self.frame_at(held);
+        }
         if self.shell.workspaces.finish_slides(now) {
             self.tidy_workspaces();
         }

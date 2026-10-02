@@ -66,6 +66,7 @@ use crate::{
     render::{OutputElement, glass::Panes},
     settings::{AccelProfile, ClickMethod, Input, SendEvents},
     state::{FRAME, Shell, State, refresh_period},
+    window::WindowId,
 };
 
 type Allocator = GbmAllocator<DrmDeviceFd>;
@@ -81,6 +82,13 @@ const PLANE_STATE: &[&str] = &[
 
 const LEAVING: Duration = Duration::from_secs(1);
 
+/// How long a change other than a game's frame waits for the game's next
+/// one on a display whose refresh rate follows the game, before it is shown
+/// on its own: each frame queued sets when the display refreshes next, so
+/// the pointer moving or a panel changing between the game's frames would
+/// break their rhythm. Games above 30 frames a second never meet it.
+const GAME_HOLD: Duration = Duration::from_millis(33);
+
 const CLOSEFB: libc::c_ulong = 0xC008_64D0;
 
 pub struct Tty {
@@ -95,6 +103,7 @@ pub struct Tty {
     devices: Vec<libinput::Device>,
     console: Console,
     warmth: f64,
+    held: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -122,6 +131,8 @@ struct Screen {
     gamma: Option<Ramps>,
     captures: Vec<Capture>,
     panes: Panes,
+    game: Option<(WindowId, u64)>,
+    queued_at: Instant,
 }
 
 impl Tty {
@@ -225,6 +236,7 @@ impl Tty {
             devices: Vec::new(),
             console,
             warmth: f64::from(night_light::NEUTRAL),
+            held: None,
         })
     }
 
@@ -355,6 +367,12 @@ impl Tty {
         self.session.is_active() && self.screens.iter().any(|screen| screen.queued)
     }
 
+    /// When a display holding what changed for a game's next frame shows it
+    /// anyway, if one does.
+    pub fn take_held(&mut self) -> Option<Instant> {
+        self.held.take()
+    }
+
     /// The buffers a window covering an output is best handed over in, and
     /// those for every other surface.
     pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&DmabufFeedback, &DmabufFeedback)> {
@@ -444,7 +462,22 @@ impl Tty {
                 screen.forget_queued();
                 screen.drm.reset_buffers();
             }
-            if !screen.queued && screen.draw(&mut self.gpu.renderer, &elements, clear) {
+            let game = shell
+                .covering_in_front(&screen.output)
+                .map(|window| (window.id, window.commits));
+            let following = screen
+                .drm
+                .with_compositor(|compositor| compositor.vrr_enabled());
+            let held = following
+                && game.is_some()
+                && game == screen.game
+                && now < screen.queued_at + GAME_HOLD;
+            if held {
+                let due = screen.queued_at + GAME_HOLD;
+                self.held = Some(self.held.map_or(due, |held| held.min(due)));
+            } else if !screen.queued && screen.draw(&mut self.gpu.renderer, &elements, clear) {
+                screen.game = game;
+                screen.queued_at = now;
                 changed.push(screen.output.clone());
             }
             self.gpu.hand_out(
@@ -868,6 +901,8 @@ impl Tty {
             gamma: None,
             captures: Vec::new(),
             panes: Panes::default(),
+            game: None,
+            queued_at: Instant::now(),
         });
         Some(output)
     }
