@@ -3,15 +3,15 @@ using Adw 1;
 
 Adw.PreferencesPage page {
   Adw.PreferencesGroup workspaces_group {
-    title: "Workspaces";
+    title: _("Workspaces");
 
     Adw.SwitchRow dynamic {
-      title: "Dynamic Workspaces";
-      subtitle: "One empty workspace is always kept at the end, and empty ones go once left";
+      title: _("Dynamic Workspaces");
+      subtitle: _("One empty workspace is always kept at the end, and empty ones go once left");
     }
 
     Adw.SpinRow count {
-      title: "Number of Workspaces";
+      title: _("Number of Workspaces");
 
       adjustment: Adjustment {
         lower: 1;

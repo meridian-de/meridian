@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-03 01:28+0300\n"
+"POT-Creation-Date: 2026-10-03 01:35+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -43,6 +43,7 @@ msgid "No one can log in"
 msgstr ""
 
 #: crates/meridian-lock/src/greeter.rs:797
+#: crates/meridian-settings/ui/behaviour.blp:119
 msgid "Desktop"
 msgstr ""
 
@@ -123,6 +124,8 @@ msgstr ""
 #: crates/meridian-portal/src/screencast.rs:482
 #: crates/meridian-portal/src/screencast.rs:498
 #: crates/meridian-portal/src/screenshot.rs:177
+#: crates/meridian-settings/ui/custom-shortcut.blp:17
+#: crates/meridian-settings/ui/window-rule.blp:17
 msgid "Cancel"
 msgstr ""
 
@@ -334,6 +337,2227 @@ msgstr ""
 msgid "Pick a Colour"
 msgstr ""
 
+#: crates/meridian-settings/src/appearance.rs:283
+#, rust-format
+msgid "{size} Pixel"
+msgid_plural "{size} Pixels"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-settings/src/appearance.rs:444
+#: crates/meridian-settings/src/displays.rs:351
+#: crates/meridian-settings/ui/appearance.blp:472
+#: crates/meridian-settings/ui/appearance.blp:485
+msgid "None"
+msgstr ""
+
+#: crates/meridian-settings/src/appearance.rs:550
+msgid "Remove Picture"
+msgstr ""
+
+#: crates/meridian-settings/src/appearance.rs:676
+msgid "Pictures"
+msgstr ""
+
+#: crates/meridian-settings/src/appearance.rs:681
+msgid "Add a Picture"
+msgstr ""
+
+#: crates/meridian-settings/src/appearance.rs:769
+msgid "Add Picture…"
+msgstr ""
+
+#: crates/meridian-settings/src/autostart.rs:163
+#: crates/meridian-settings/ui/autostart.blp:7
+msgid "Apps started each time you log in"
+msgstr ""
+
+#: crates/meridian-settings/src/autostart.rs:165
+msgid "Nothing of yours starts at login"
+msgstr ""
+
+#: crates/meridian-settings/src/autostart.rs:187
+#: crates/meridian-settings/src/dock.rs:180
+#: crates/meridian-settings/src/keyboard.rs:142
+#: crates/meridian-settings/src/network.rs:268
+#: crates/meridian-settings/src/shortcuts.rs:527
+#: crates/meridian-settings/src/shortcuts.rs:575
+#: crates/meridian-settings/src/window_rules.rs:262
+msgid "Remove"
+msgstr ""
+
+#: crates/meridian-settings/src/autostart.rs:226
+msgid "Search apps"
+msgstr ""
+
+#: crates/meridian-settings/src/autostart.rs:292
+#: crates/meridian-settings/ui/autostart.blp:11
+msgid "Add an App"
+msgstr ""
+
+#: crates/meridian-settings/src/behaviour.rs:137
+#: crates/meridian-settings/src/dock.rs:205
+msgid "Choose a Folder"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:117
+msgid "Bluetooth is off"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:166
+#: crates/meridian-settings/src/network.rs:86
+#: crates/meridian-settings/src/network.rs:343
+msgid "Connected"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:168
+msgid "Not Connected"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:175
+msgid "Disconnecting…"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:177
+msgid "Connecting…"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:185
+#: crates/meridian-settings/src/network.rs:366
+msgid "Forget"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:221
+msgid "Pairing…"
+msgstr ""
+
+#: crates/meridian-settings/src/date_time.rs:155
+msgid "Search for a city or region"
+msgstr ""
+
+#: crates/meridian-settings/src/date_time.rs:210
+#: crates/meridian-settings/ui/date-time.blp:25
+msgid "Time Zone"
+msgstr ""
+
+#: crates/meridian-settings/src/date_time.rs:275
+msgid "Set"
+msgstr ""
+
+#: crates/meridian-settings/src/date_time.rs:295
+#: crates/meridian-settings/src/window.rs:140
+#: crates/meridian-settings/ui/date-time.blp:14
+msgid "Date & Time"
+msgstr ""
+
+#: crates/meridian-settings/src/default_apps.rs:24
+msgid "Web"
+msgstr ""
+
+#: crates/meridian-settings/src/default_apps.rs:29
+msgid "Mail"
+msgstr ""
+
+#: crates/meridian-settings/src/default_apps.rs:34
+msgid "Calendar"
+msgstr ""
+
+#: crates/meridian-settings/src/default_apps.rs:39
+msgid "Music"
+msgstr ""
+
+#: crates/meridian-settings/src/default_apps.rs:44
+msgid "Video"
+msgstr ""
+
+#: crates/meridian-settings/src/default_apps.rs:49
+msgid "Photos"
+msgstr ""
+
+#: crates/meridian-settings/src/default_apps.rs:54
+msgid "Files"
+msgstr ""
+
+#: crates/meridian-settings/src/default_apps.rs:59
+msgid "Text Editor"
+msgstr ""
+
+#: crates/meridian-settings/src/default_apps.rs:110
+msgid "Terminal"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:40
+msgid "Landscape"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:41
+msgid "Portrait Right"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:42
+msgid "Portrait Left"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:43
+msgid "Landscape (Flipped)"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:337
+#: crates/meridian-settings/ui/displays.blp:7
+msgid "Arrangement"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:385
+msgid "Turned On"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:387
+msgid "Resolution"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:388
+msgid "Refresh Rate"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:390
+msgid "Variable Refresh Rate"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:391
+msgid "Refreshes as fast as the picture changes"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:393
+msgid "Variable Refresh Rate For"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:395
+msgid "HDR"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:396
+msgid "Brighter highlights and deeper colors"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:399
+msgid "SDR Brightness"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:400
+msgid "White of what is not made for HDR, in cd/m²"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:403
+#: crates/meridian-settings/ui/appearance.blp:579
+msgid "Scale"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:404
+msgid "Orientation"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:406
+msgid "Brightness Control"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:407
+msgid "Sliders and keys set its brightness"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:417
+msgid "Everything"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:417
+msgid "Fullscreen Windows"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:604
+msgid "Flipped"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:700
+msgid "The displays have no resolution in common"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:711
+msgid "There are no settings to keep the primary display in"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:732
+msgid "The displays could not be set up that way"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:739
+msgid "Keep These Display Settings?"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:741
+msgid "Revert"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:742
+msgid "Keep Changes"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:749
+#, rust-format
+msgid "The previous settings come back in {seconds} second"
+msgid_plural "The previous settings come back in {seconds} seconds"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-settings/src/dock.rs:13
+msgid "The dock is always shown"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:14
+msgid "The dock hides while the window in use or a tiled window touches it"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:15
+msgid "The dock shows when the pointer reaches the bottom edge"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:47
+msgid "Distribution"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:49
+#, rust-format
+msgid "{distribution} Logo"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:253
+msgid "Images"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:256
+msgid "Choose an Image"
+msgstr ""
+
+#: crates/meridian-settings/src/keyboard.rs:120
+msgid "System Default"
+msgstr ""
+
+#: crates/meridian-settings/src/keyboard.rs:121
+msgid "The layout the session was started with"
+msgstr ""
+
+#: crates/meridian-settings/src/keyboard.rs:134
+msgid "Move Up"
+msgstr ""
+
+#: crates/meridian-settings/src/mouse.rs:75
+#: crates/meridian-settings/src/notifications.rs:151
+#: crates/meridian-settings/src/notifications.rs:159
+#: crates/meridian-settings/ui/dock.blp:14
+#: crates/meridian-settings/ui/mouse.blp:94
+msgid "Off"
+msgstr ""
+
+#: crates/meridian-settings/src/mouse.rs:77
+msgid "Device Default"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:67
+msgid "Wired"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:68
+msgid "USB Ethernet"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:70
+msgid "Mobile Broadband"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:87
+msgid "Connecting"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:88
+msgid "Disconnecting"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:89
+msgid "Cable Unplugged"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:90
+msgid "Unavailable"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:91
+msgid "Disconnected"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:227
+msgid "Wi-Fi is off"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:441
+msgid "Wi-Fi Password"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:443
+#, rust-format
+msgid "“{network}” needs a password to join."
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:538
+msgid "Bluetooth Tethering"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:596
+msgid "VPN Configurations"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:603
+msgid "Import a VPN"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:647
+msgid "The VPN Was Not Imported"
+msgstr ""
+
+#: crates/meridian-settings/src/network.rs:650
+msgid "_Close"
+msgstr ""
+
+#: crates/meridian-settings/src/notifications.rs:17
+#: crates/meridian-settings/src/window.rs:62
+msgid "Notifications"
+msgstr ""
+
+#: crates/meridian-settings/src/notifications.rs:18
+msgid "Banners"
+msgstr ""
+
+#: crates/meridian-settings/src/notifications.rs:19
+#: crates/meridian-settings/src/window.rs:56
+msgid "Sound"
+msgstr ""
+
+#: crates/meridian-settings/src/notifications.rs:20
+#: crates/meridian-settings/ui/notifications.blp:90
+msgid "On the Lock Screen"
+msgstr ""
+
+#: crates/meridian-settings/src/rows.rs:163
+#, rust-format
+msgid "{hours} hour"
+msgid_plural "{hours} hours"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-settings/src/rows.rs:171
+#, rust-format
+msgid "{minutes} minute"
+msgid_plural "{minutes} minutes"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-settings/src/rows.rs:178
+#, rust-format
+msgid "{seconds} second"
+msgid_plural "{seconds} seconds"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-settings/src/screen_time.rs:165
+msgid "Today"
+msgstr ""
+
+#: crates/meridian-settings/src/screen_time.rs:167
+msgid "Yesterday"
+msgstr ""
+
+#: crates/meridian-settings/src/screen_time.rs:178
+msgid "Nothing kept"
+msgstr ""
+
+#: crates/meridian-settings/src/screen_time.rs:180
+#, rust-format
+msgid "{time} in all"
+msgstr ""
+
+#: crates/meridian-settings/src/screen_time.rs:291
+msgid "Under a minute"
+msgstr ""
+
+#: crates/meridian-settings/src/screen_time.rs:292
+#, rust-format
+msgid "{minutes} min"
+msgstr ""
+
+#: crates/meridian-settings/src/screen_time.rs:293
+#, rust-format
+msgid "{hours} h"
+msgstr ""
+
+#: crates/meridian-settings/src/screen_time.rs:295
+#, rust-format
+msgid "{hours} h {minutes} min"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:42
+msgid "Close Window"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:45
+msgid "Switch Windows"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:50
+msgid "Switch Windows Backwards"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:55
+msgid "Switch Windows of an App"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:60
+msgid "Switch Windows of an App Backwards"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:63
+msgid "Minimize Window"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:64
+msgid "Maximize Window"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:65
+msgid "Restore Window"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:66
+msgid "Tile Window Left"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:67
+msgid "Tile Window Right"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:70
+msgid "Maximize or Restore Window"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:75
+msgid "Fullscreen or Restore Window"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:80
+msgid "Switch to Left Workspace"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:85
+msgid "Switch to Right Workspace"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:90
+msgid "Switch to Workspace 1"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:95
+msgid "Switch to Workspace 2"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:100
+msgid "Switch to Workspace 3"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:105
+msgid "Switch to Workspace 4"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:110
+msgid "Switch to Last Workspace"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:115
+msgid "Move Window to Left Workspace"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:120
+msgid "Move Window to Right Workspace"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:125
+msgid "Move Window to Workspace 1"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:130
+msgid "Move Window to Workspace 2"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:135
+msgid "Move Window to Workspace 3"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:140
+msgid "Move Window to Workspace 4"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:145
+msgid "Move Window to Last Workspace"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:150
+msgid "Show or Hide the Scratchpad"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:155
+msgid "Move Window to or From the Scratchpad"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:160
+msgid "Next Input Source"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:165
+msgid "Previous Input Source"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:168
+msgid "Open Terminal"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:169
+msgid "Open Home Folder"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:170
+msgid "Lock Screen"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:172
+msgid "Pressing Super alone shows it too"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:173
+msgid "Show the Overview"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:175
+msgid "Show the Desktop"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:178
+msgid "From a window that has every key to itself, such as a remote desktop"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:182
+msgid "Take Back Shortcuts"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:186
+msgid "Show the Apps"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:187
+#: crates/meridian-settings/src/window.rs:80
+#: crates/meridian-settings/ui/search.blp:6
+#: data/org.meridian.keybindings.gschema.xml:58
+msgid "Search"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:188
+msgid "Take a Screenshot"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:191
+msgid "Take a Screenshot of the Screen"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:196
+msgid "Take a Screenshot of a Window"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:201
+msgid "Show the Clipboard History"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:204
+msgid "Pick an Emoji"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:207
+msgid "Pick a Colour on the Screen"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:212
+msgid "Show Frame Rate and Delays"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:215
+msgid "Volume Up"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:216
+msgid "Volume Down"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:217
+#: crates/meridian-settings/src/sound.rs:307
+#: crates/meridian-settings/ui/sound.blp:34
+#: crates/meridian-settings/ui/sound.blp:78
+msgid "Mute"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:218
+msgid "Mute Microphone"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:219
+msgid "Play or Pause"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:220
+msgid "Next Track"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:221
+msgid "Previous Track"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:222
+msgid "Brightness Up"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:223
+msgid "Brightness Down"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:526
+msgid "Edit"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:647
+#, rust-format
+msgid ""
+"{shortcut} is used for {action}. Replace it there, or press another shortcut"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:833
+msgid "Edit Shortcut"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:834
+#: crates/meridian-settings/src/window_rules.rs:293
+msgid "Save"
+msgstr ""
+
+#: crates/meridian-settings/src/shortcuts.rs:952
+msgid "Disabled"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:38
+msgid "Appearance"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:44
+msgid "Network & Bluetooth"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:50
+msgid "Displays"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:68
+#: crates/meridian-settings/ui/top-bar.blp:6
+msgid "Panel"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:74
+#: crates/meridian-settings/ui/dock.blp:6
+msgid "Dock"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:86
+msgid "Keyboard"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:92
+msgid "Keyboard Shortcuts"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:98
+msgid "Mouse & Touchpad"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:104
+msgid "Multitasking"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:110
+msgid "Behaviour"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:116
+#: crates/meridian-settings/ui/window-rules.blp:6
+msgid "Window Rules"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:122
+msgid "Power"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:128
+msgid "Screen Time"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:134
+#: crates/meridian-settings/ui/default-apps.blp:6
+msgid "Default Apps"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:146
+msgid "Autostart"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:138
+msgid "Any App"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:148
+#, rust-format
+msgid "Titled “{title}”"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:151
+#, rust-format
+msgid "Tagged “{tag}”"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:155
+#, rust-format
+msgid "Workspace {number}"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:164
+#, rust-format
+msgid "At {x}, {y}"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:169
+#: crates/meridian-settings/ui/window-rule.blp:150
+msgid "Maximized"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:170
+#: crates/meridian-settings/ui/window-rule.blp:154
+msgid "Always on Top"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:171
+#: crates/meridian-settings/ui/window-rule.blp:158
+msgid "On Every Workspace"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:179
+#, rust-format
+msgid "{percent}% Opaque"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:184
+msgid "With a Titlebar"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:185
+msgid "Without a Titlebar"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:189
+msgid "With Shadow and Corners"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:190
+msgid "Without Shadow and Corners"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:194
+#: crates/meridian-settings/ui/window-rule.blp:204
+msgid "Hidden From Screen Captures"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:292
+msgid "Edit Rule"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:447
+msgid "No Windows"
+msgstr ""
+
+#: crates/meridian-settings/src/window_rules.rs:466
+#, rust-format
+msgid "{app}, tagged “{tag}”"
+msgstr ""
+
+#: crates/meridian-settings/ui/add-source.blp:5
+msgid "Add Input Source"
+msgstr ""
+
+#: crates/meridian-settings/ui/add-source.blp:19
+msgid "Search layouts"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:24
+#: crates/meridian-settings/ui/top-bar.blp:9
+msgid "Style"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:63
+msgid "Light"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:103
+msgid "Dark"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:112
+msgid "Dark Style on a Schedule"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:117
+#: crates/meridian-settings/ui/displays.blp:70
+#: crates/meridian-settings/ui/notifications.blp:17
+msgid "From"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:153
+#: crates/meridian-settings/ui/notifications.blp:53
+msgid "Until"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:190
+#: crates/meridian-settings/ui/appearance.blp:202
+msgid "Accent Color"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:211
+msgid "Blue"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:221
+msgid "Teal"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:232
+msgid "Green"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:243
+msgid "Yellow"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:254
+msgid "Orange"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:265
+msgid "Red"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:276
+msgid "Pink"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:287
+msgid "Purple"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:298
+msgid "Slate"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:318
+msgid "Background"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:326
+msgid "Both"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:327
+msgid "A picture chosen is shown day and night"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:332
+msgid "Day"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:333
+msgid "A picture chosen is shown in the light style"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:338
+msgid "Night"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:339
+msgid "A picture chosen is shown in the dark style"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:360
+msgid "Picture Position"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:364
+msgid "Zoom"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:365
+msgid "Centered"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:366
+msgid "Scaled"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:367
+msgid "Stretched"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:368
+msgid "Tiled"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:369
+msgid "Spanned"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:375
+msgid "Color"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:376
+msgid "Around a picture that does not fill the display, or without one"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:392
+msgid "Themes"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:395
+msgid "Icons"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:401
+msgid "Cursor"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:407
+msgid "Cursor Size"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:411
+msgid "Default"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:412
+#: crates/meridian-settings/ui/appearance.blp:474
+msgid "Medium"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:413
+msgid "Large"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:414
+msgid "Larger"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:415
+msgid "Largest"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:421
+msgid "GTK 3 Apps"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:422
+msgid "Newer apps keep their own look"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:429
+msgid "Fonts"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:432
+msgid "Interface"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:444
+msgid "Documents"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:456
+msgid "Monospace"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:468
+msgid "Hinting"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:473
+msgid "Slight"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:475
+msgid "Full"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:481
+msgid "Antialiasing"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:486
+msgid "Grayscale"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:487
+msgid "Subpixel"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:493
+msgid "Scaling Factor"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:506
+#: crates/meridian-settings/ui/behaviour.blp:6
+#: crates/meridian-settings/ui/shortcuts.blp:6
+msgid "Windows"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:509
+msgid "Titlebar Buttons"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:513
+msgid "Close Only"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:514
+msgid "Minimize and Close"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:515
+msgid "Minimize, Maximize and Close"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:521
+msgid "Button Placement"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:525
+#: crates/meridian-settings/ui/mouse.blp:15
+msgid "Right"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:526
+#: crates/meridian-settings/ui/mouse.blp:14
+msgid "Left"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:532
+msgid "Titlebar Font"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:546
+msgid "Animations"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:547
+msgid "Windows open, close and change size with short animations"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:551
+msgid "Animation Speed"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:552
+msgid "From half as fast to twice as fast"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:575
+msgid "Minimize Effect"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:580
+msgid "Magic Lamp"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:587
+msgid "Shell"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:590
+msgid "Glass"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:591
+msgid ""
+"What is behind the dock, the menus and the top bar's islands shows through "
+"them"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:595
+msgid "Clarity"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:596
+msgid "From frosted to as clear as keeps text readable"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:614
+msgid "Always Dark"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:615
+msgid "The dock, the top bar and its menus stay dark in the light style too"
+msgstr ""
+
+#: crates/meridian-settings/ui/autostart.blp:6
+msgid "Added by You"
+msgstr ""
+
+#: crates/meridian-settings/ui/autostart.blp:15
+#: crates/meridian-settings/ui/custom-shortcut.blp:22
+#: crates/meridian-settings/ui/window-rule.blp:22
+msgid "Add"
+msgstr ""
+
+#: crates/meridian-settings/ui/autostart.blp:33
+msgid "From Installed Apps"
+msgstr ""
+
+#: crates/meridian-settings/ui/autostart.blp:34
+msgid "What apps and the system start at login, turned off here for you alone"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:9
+msgid "Cascade New Windows"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:10
+msgid ""
+"Each opens a step down and across from the last, rather than in the middle"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:14
+msgid "Resize with Right Button"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:15
+msgid ""
+"Super and the right button resize a window; otherwise the middle button does"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:19
+msgid "Tile at Screen Edges"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:20
+msgid ""
+"A window dropped at a side covers half the screen, at a corner a quarter, at "
+"the top all of it"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:24
+msgid "Room Between Tiled Windows"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:25
+msgid "In pixels; none has them touch, square"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:36
+msgid "Room Around Tiled Windows"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:37
+msgid "In pixels, to the edges of the screen, the top bar and the dock"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:48
+msgid "Snap Layouts"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:49
+msgid "Resting on a maximize button offers halves, thirds and quarters"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:53
+msgid "Open in the Terminal's Place"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:54
+msgid ""
+"A window opened from a terminal hides it and takes its place until it closes"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:59
+msgid "Overview"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:62
+msgid "Hot Corner"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:63
+msgid "Pushing the pointer into the top left corner opens the overview"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:67
+msgid "Hide the Top Bar"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:68
+#: crates/meridian-settings/ui/behaviour.blp:73
+msgid "While the overview is open"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:72
+msgid "Hide the Dock"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:78
+msgid "Screenshots"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:81
+msgid "Save Folder"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:87
+msgid "Save to the Pictures Folder"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:98
+#: crates/meridian-settings/ui/power.blp:10
+msgid "Performance"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:101
+msgid "Frame Rate and Delays"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:102
+msgid ""
+"Frames a second, drawing time and input delay in a corner of every display"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:106
+msgid "Prioritize CPU for the Focused App"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:107
+msgid "When the CPU is fully busy, background apps wait longer"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:112
+msgid "Prioritize VRAM for the Focused App"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:113
+msgid "When VRAM runs out, background apps are moved to system memory first"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:123
+msgid "Icons on the Desktop"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:124
+msgid "The files of the Desktop folder, and the trash, on the wallpaper"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:128
+msgid "Icons in the Overview"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:129
+msgid "The desktop's icons stay on the workspaces while the overview is open"
+msgstr ""
+
+#: crates/meridian-settings/ui/custom-shortcut.blp:5
+#: crates/meridian-settings/ui/shortcuts.blp:31
+msgid "Add Shortcut"
+msgstr ""
+
+#: crates/meridian-settings/ui/custom-shortcut.blp:34
+msgid "Name"
+msgstr ""
+
+#: crates/meridian-settings/ui/custom-shortcut.blp:38
+msgid "Command"
+msgstr ""
+
+#: crates/meridian-settings/ui/date-time.blp:9
+msgid "Set Automatically"
+msgstr ""
+
+#: crates/meridian-settings/ui/date-time.blp:10
+msgid "From time servers on the network"
+msgstr ""
+
+#: crates/meridian-settings/ui/date-time.blp:36
+msgid "How the clock shows the time is on the Panel page."
+msgstr ""
+
+#: crates/meridian-settings/ui/default-apps.blp:7
+msgid "The apps links, files and media open in"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:8
+msgid "Drag the displays to match where they stand"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:16
+msgid "Mirror"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:17
+msgid "Every display shows the same"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:21
+msgid "Primary Display"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:22
+msgid "Where panels and notifications open"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:29
+msgid "Brightness"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:33
+msgid "Displays Plugged In by Cable"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:34
+msgid "Set their brightness too, for those that take it"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:38
+msgid "Same Brightness Everywhere"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:39
+msgid "Setting one display sets every other"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:43
+msgid "Lowest Brightness"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:44
+msgid "In percent; sliders and keys stop there"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:56
+#: crates/meridian-settings/ui/displays.blp:60
+msgid "Night Light"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:61
+msgid "Warmer colours, with less blue, easier on the eyes at night"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:65
+msgid "Only at Night"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:66
+msgid "Between the hours below, fading in and out; otherwise all the time"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:71
+msgid "The hour it starts"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:82
+msgid "To"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:83
+msgid "The hour it ends"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:94
+msgid "Warmth"
+msgstr ""
+
+#: crates/meridian-settings/ui/displays.blp:119
+msgid "This session does not let applications set up displays."
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:7
+msgid "Apps are pinned and unpinned from their icon's menu in the dock"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:10
+msgid "Auto-Hide"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:15
+msgid "Smart"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:16
+#: crates/meridian-settings/ui/window-rule.blp:180
+#: crates/meridian-settings/ui/window-rule.blp:193
+msgid "Always"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:22
+msgid "Icon Size"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:40
+msgid "Magnification"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:41
+msgid "Icons grow as the pointer passes over them"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:45
+msgid "Magnification Size"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:63
+msgid "Only Apps on the Workspace Shown"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:64
+msgid "Pinned apps stay"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:68
+msgid "Hide Minimized Apps"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:69
+msgid ""
+"Apps that cannot open another window go while all their windows are minimized"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:73
+msgid "Live Previews"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:74
+msgid "Minimized windows keep drawing in the dock, which uses more power"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:79
+msgid "Applets"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:80
+msgid ""
+"Show Apps leads the dock, the others follow the apps and minimized windows"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:83
+msgid "Show Apps"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:84
+msgid "Every app, in pages of icons over the display"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:88
+msgid "Show Apps Icon"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:97
+msgid "Grid"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:103
+msgid "Squares"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:109
+msgid "Menu"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:116
+msgid "Choose Image…"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:129
+msgid "Downloads"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:133
+msgid "Drives Plugged In"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:137
+msgid "Trash"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:142
+msgid "Folders"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:143
+msgid "Folders dropped on the dock are listed here too"
+msgstr ""
+
+#: crates/meridian-settings/ui/dock.blp:153
+msgid "Add Folder…"
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:6
+msgid "Input Sources"
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:8
+msgid ""
+"The first one is where every session starts. Super+Space moves to the next, "
+"Shift+Super+Space back."
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:19
+msgid "Add Input Source…"
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:26
+#: crates/meridian-settings/ui/shortcuts.blp:14
+msgid "Typing"
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:29
+msgid "Repeat Keys"
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:30
+msgid "A held key types again and again"
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:34
+msgid "Delay"
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:52
+msgid "Speed"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:6
+msgid "Mouse"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:9
+msgid "Primary Button"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:10
+msgid "The button that clicks, on the mouse and the touchpad"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:21
+#: crates/meridian-settings/ui/mouse.blp:61
+msgid "Pointer Speed"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:39
+msgid "Mouse Acceleration"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:40
+msgid "The pointer goes further the faster the mouse moves"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:44
+#: crates/meridian-settings/ui/mouse.blp:83
+msgid "Natural Scrolling"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:45
+msgid "The content moves the way the wheel turns"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:50
+#: crates/meridian-settings/ui/mouse.blp:53
+msgid "Touchpad"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:57
+msgid "Disable While Typing"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:79
+msgid "Tap to Click"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:84
+msgid "The content moves the way the fingers do"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:88
+msgid "Scrolling"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:92
+#: crates/meridian-settings/ui/mouse.blp:104
+msgid "Two Fingers"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:93
+msgid "Along the Edge"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:100
+msgid "Secondary Click"
+msgstr ""
+
+#: crates/meridian-settings/ui/mouse.blp:105
+msgid "Bottom Right Corner"
+msgstr ""
+
+#: crates/meridian-settings/ui/multitasking.blp:6
+#: crates/meridian-settings/ui/shortcuts.blp:10
+msgid "Workspaces"
+msgstr ""
+
+#: crates/meridian-settings/ui/multitasking.blp:9
+msgid "Dynamic Workspaces"
+msgstr ""
+
+#: crates/meridian-settings/ui/multitasking.blp:10
+msgid ""
+"One empty workspace is always kept at the end, and empty ones go once left"
+msgstr ""
+
+#: crates/meridian-settings/ui/multitasking.blp:14
+msgid "Number of Workspaces"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:18
+msgid "Wi-Fi"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:35
+msgid "Known Networks"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:36
+msgid "Joined again whenever they are in reach"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:49
+msgid "VPN"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:53
+msgid "Import…"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:55
+msgid "A WireGuard or OpenVPN configuration"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:73
+msgid "Bluetooth"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:90
+msgid "Nearby Devices"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:91
+msgid "Looked for while this page is open"
+msgstr ""
+
+#: crates/meridian-settings/ui/notifications.blp:7
+msgid "Do Not Disturb"
+msgstr ""
+
+#: crates/meridian-settings/ui/notifications.blp:8
+msgid "Only critical notifications show as banners, and none make a sound"
+msgstr ""
+
+#: crates/meridian-settings/ui/notifications.blp:12
+msgid "Do Not Disturb on a Schedule"
+msgstr ""
+
+#: crates/meridian-settings/ui/notifications.blp:95
+#: crates/meridian-settings/ui/shortcuts.blp:41
+#: crates/meridian-settings/ui/sound.blp:89
+msgid "Apps"
+msgstr ""
+
+#: crates/meridian-settings/ui/notifications.blp:96
+msgid "Each app that has sent a notification"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:6
+msgid "Power Mode"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:11
+msgid "Fastest, using the most power"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:21
+msgid "Balanced"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:22
+msgid "Fast when needed, saving power otherwise"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:33
+msgid "Power Saver"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:34
+msgid "Slower and cooler, for the battery to last"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:46
+msgid "Battery"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:50
+msgid "Show Battery Percentage"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:51
+msgid "Beside the battery in the top bar"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:56
+msgid "Screen"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:59
+msgid "Blank Screen Delay"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:60
+msgid "How long without input before the screen turns off"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:64
+#: crates/meridian-settings/ui/power.blp:95
+msgid "1 minute"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:65
+#: crates/meridian-settings/ui/power.blp:96
+msgid "2 minutes"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:66
+#: crates/meridian-settings/ui/power.blp:97
+msgid "3 minutes"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:67
+msgid "4 minutes"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:68
+#: crates/meridian-settings/ui/power.blp:98
+msgid "5 minutes"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:69
+msgid "8 minutes"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:70
+msgid "10 minutes"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:71
+msgid "12 minutes"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:72
+msgid "15 minutes"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:73
+#: crates/meridian-settings/ui/window-rule.blp:181
+#: crates/meridian-settings/ui/window-rule.blp:194
+msgid "Never"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:80
+msgid "Screen Lock"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:83
+msgid "Automatic Screen Lock"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:84
+msgid "Lock after the screen turns off, and before the computer sleeps"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:88
+msgid "Lock Delay"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:89
+msgid "How long after the screen turns off it locks"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:93
+msgid "Screen Turns Off"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:94
+msgid "30 seconds"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:99
+msgid "30 minutes"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:100
+msgid "1 hour"
+msgstr ""
+
+#: crates/meridian-settings/ui/screen-time.blp:7
+msgid "Keep Screen Time"
+msgstr ""
+
+#: crates/meridian-settings/ui/screen-time.blp:9
+msgid ""
+"How long the screen is on each day and each app is in front, kept on this "
+"computer for four weeks, and forgotten when turned off"
+msgstr ""
+
+#: crates/meridian-settings/ui/screen-time.blp:15
+msgid "Last Seven Days"
+msgstr ""
+
+#: crates/meridian-settings/ui/search.blp:7
+msgid "What it finds besides the apps"
+msgstr ""
+
+#: crates/meridian-settings/ui/search.blp:10
+msgid "Sums"
+msgstr ""
+
+#: crates/meridian-settings/ui/search.blp:11
+msgid "Worked out as they are typed; Enter copies the result"
+msgstr ""
+
+#: crates/meridian-settings/ui/search.blp:15
+msgid "Open Windows"
+msgstr ""
+
+#: crates/meridian-settings/ui/search.blp:16
+msgid "Found by their titles, and brought forward"
+msgstr ""
+
+#: crates/meridian-settings/ui/search.blp:20
+#: crates/meridian-settings/ui/window.blp:5
+#: crates/meridian-settings/ui/window.blp:22
+#: data/org.meridian.Settings.desktop.in:3
+msgid "Settings"
+msgstr ""
+
+#: crates/meridian-settings/ui/search.blp:21
+msgid "Its pages, opened where they are found"
+msgstr ""
+
+#: crates/meridian-settings/ui/set-shortcut.blp:13
+msgid "Press the new shortcut, Esc to cancel, or Backspace to turn it off"
+msgstr ""
+
+#: crates/meridian-settings/ui/set-shortcut.blp:24
+msgid "Reset"
+msgstr ""
+
+#: crates/meridian-settings/ui/set-shortcut.blp:33
+msgid "Replace"
+msgstr ""
+
+#: crates/meridian-settings/ui/shortcuts.blp:18
+msgid "System"
+msgstr ""
+
+#: crates/meridian-settings/ui/shortcuts.blp:22
+msgid "Sound, Media and Brightness"
+msgstr ""
+
+#: crates/meridian-settings/ui/shortcuts.blp:26
+msgid "Custom Shortcuts"
+msgstr ""
+
+#: crates/meridian-settings/ui/shortcuts.blp:27
+msgid "Run a command of your own"
+msgstr ""
+
+#: crates/meridian-settings/ui/shortcuts.blp:42
+msgid "Shortcuts apps were allowed to have in every app"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:6
+msgid "Output"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:10
+msgid "Output Device"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:16
+#: crates/meridian-settings/ui/sound.blp:60
+msgid "Volume"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:44
+msgid "Louder Than 100%"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:45
+msgid "The volume goes up to 150%, which can distort the sound"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:50
+msgid "Input"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:54
+msgid "Input Device"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:90
+msgid "Each app playing sound, at its own volume"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:103
+msgid "Alerts"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:106
+msgid "Alert Sounds"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:107
+msgid "For events such as a screenshot taken or a notification"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:111
+msgid "App Bells"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:112
+msgid "Heard when an app rings, a terminal for one"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:117
+msgid "Volume Keys"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:120
+msgid "Volume Step"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:121
+msgid "Percent for each press of a volume key"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:13
+msgid "Black"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:14
+msgid "Follow Light or Dark Style"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:15
+msgid "Floating Islands"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:16
+msgid "Floating Bar"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:22
+msgid "Show Workspaces"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:23
+msgid "A dot for each workspace, which switches to it"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:27
+msgid "Show the Focused Window's Icon"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:31
+msgid "Name the Focused Window By"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:35
+msgid "Its Title"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:36
+msgid "Its App"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:37
+msgid "Nothing"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:44
+msgid "Clock"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:47
+msgid "Time Format"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:51
+msgid "24-Hour"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:52
+msgid "AM/PM"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:58
+msgid "Show the Date"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:62
+msgid "Show the Weekday"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:66
+msgid "Show Seconds"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:5
+#: crates/meridian-settings/ui/window-rules.blp:11
+msgid "Add Rule"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:33
+msgid "Windows matching all three; leave one empty to match any"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:36
+msgid "App ID"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:41
+msgid "Take the App ID of an Open Window"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:68
+msgid "Title Contains"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:72
+msgid "Tag"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:77
+msgid "Opens"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:80
+msgid "On Workspace"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:81
+msgid "0 for the one shown"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:91
+msgid "Size"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:96
+msgid "Width"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:107
+msgid "Height"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:119
+msgid "Position"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:120
+msgid "From the top left of the display"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:125
+msgid "Across"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:135
+msgid "Down"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:147
+msgid "Kept"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:162
+msgid "Opacity"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:163
+msgid "Percent"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:174
+msgid "Titlebar"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:175
+msgid "Always or never, the desktop draws the window's frame"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:179
+msgid "As the App Asks"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:187
+msgid "Shadow and Corners"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:188
+msgid "Always or never, the desktop rounds and shades it"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:192
+msgid "As the Window Looks"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:201
+msgid "Privacy"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:205
+msgid "Black in screenshots, recordings and screen sharing"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rules.blp:7
+msgid ""
+"Where and how the windows of an app open; a later rule wins over an earlier "
+"one"
+msgstr ""
+
 #: data/desktop-menu/meridian-background.desktop.in:3
 msgid "Change Background…"
 msgstr ""
@@ -362,12 +2586,12 @@ msgstr ""
 msgid "The Meridian desktop"
 msgstr ""
 
-#: data/org.meridian.Settings.desktop.in:3
-msgid "Settings"
-msgstr ""
-
 #: data/org.meridian.Settings.desktop.in:4
 msgid "Change the look of the desktop and when the screen locks"
+msgstr ""
+
+#: data/org.meridian.Settings.desktop.in:8
+msgid "Preferences;Display;Network;Bluetooth;Sound;Wallpaper;Keyboard;Shortcuts;Mouse;Touchpad;Power;"
 msgstr ""
 
 #: data/org.meridian.appearance.gschema.xml:7
@@ -988,10 +3212,6 @@ msgstr ""
 
 #: data/org.meridian.keybindings.gschema.xml:54
 msgid "Opens the apps over all of the display, and closes them."
-msgstr ""
-
-#: data/org.meridian.keybindings.gschema.xml:58
-msgid "Search"
 msgstr ""
 
 #: data/org.meridian.keybindings.gschema.xml:59

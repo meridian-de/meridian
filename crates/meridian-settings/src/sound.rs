@@ -9,6 +9,7 @@ use std::{
 };
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 
 use crate::rows::{builder, follow, installed_settings, object};
 
@@ -294,7 +295,7 @@ impl Sound {
             .build();
         let mute = gtk::ToggleButton::builder()
             .icon_name("audio-volume-muted-symbolic")
-            .tooltip_text("Mute")
+            .tooltip_text(gettext("Mute"))
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();

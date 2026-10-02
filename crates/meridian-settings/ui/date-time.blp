@@ -6,12 +6,12 @@ Adw.PreferencesPage page {
     visible: false;
 
     Adw.SwitchRow automatic {
-      title: "Set Automatically";
-      subtitle: "From time servers on the network";
+      title: _("Set Automatically");
+      subtitle: _("From time servers on the network");
     }
 
     Adw.ActionRow now_row {
-      title: "Date & Time";
+      title: _("Date & Time");
       use-markup: false;
       activatable: true;
 
@@ -22,7 +22,7 @@ Adw.PreferencesPage page {
     }
 
     Adw.ActionRow zone_row {
-      title: "Time Zone";
+      title: _("Time Zone");
       activatable: true;
 
       [suffix]
@@ -33,6 +33,6 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup {
-    description: "How the clock shows the time is on the Panel page.";
+    description: _("How the clock shows the time is on the Panel page.");
   }
 }

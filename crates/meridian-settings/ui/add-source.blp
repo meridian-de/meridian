@@ -2,7 +2,7 @@ using Gtk 4.0;
 using Adw 1;
 
 Adw.Dialog dialog {
-  title: "Add Input Source";
+  title: _("Add Input Source");
   content-width: 420;
   content-height: 560;
 
@@ -16,7 +16,7 @@ Adw.Dialog dialog {
       show-close-button: false;
 
       child: SearchEntry search {
-        placeholder-text: "Search layouts";
+        placeholder-text: _("Search layouts");
         hexpand: true;
       };
     }

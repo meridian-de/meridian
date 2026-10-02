@@ -2,6 +2,7 @@
 //! hand, and the time zone, chosen from those it lists.
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 
 use crate::rows::{builder, follow, installed_settings, object};
 
@@ -144,7 +145,7 @@ fn time_zone_dialog(parent: &adw::ActionRow, proxy: &gio::DBusProxy) {
         let names: Vec<&str> = zones.iter().map(String::as_str).collect();
         let list = gtk::StringList::new(&names);
         let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search for a city or region")
+            .placeholder_text(gettext("Search for a city or region"))
             .search_delay(0)
             .build();
         let filter = gtk::StringFilter::builder()
@@ -199,7 +200,7 @@ fn time_zone_dialog(parent: &adw::ActionRow, proxy: &gio::DBusProxy) {
         view_toolbar.add_top_bar(&adw::HeaderBar::new());
         view_toolbar.set_content(Some(&content));
         let dialog = adw::Dialog::builder()
-            .title("Time Zone")
+            .title(gettext("Time Zone"))
             .content_width(420)
             .content_height(ZONES_HEIGHT)
             .child(&view_toolbar)
@@ -262,7 +263,7 @@ fn set_time_dialog(parent: &adw::ActionRow, proxy: &gio::DBusProxy) {
     time.append(&gtk::Label::new(Some(":")));
     time.append(&minute);
     let set = gtk::Button::builder()
-        .label("Set")
+        .label(gettext("Set"))
         .css_classes(["suggested-action", "pill"])
         .halign(gtk::Align::Center)
         .build();
@@ -282,7 +283,7 @@ fn set_time_dialog(parent: &adw::ActionRow, proxy: &gio::DBusProxy) {
     toolbar.add_top_bar(&adw::HeaderBar::new());
     toolbar.set_content(Some(&content));
     let dialog = adw::Dialog::builder()
-        .title("Date & Time")
+        .title(gettext("Date & Time"))
         .child(&toolbar)
         .build();
     let (proxy, weak) = (proxy.clone(), dialog.downgrade());

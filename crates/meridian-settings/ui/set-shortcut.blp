@@ -10,7 +10,7 @@ Adw.Dialog dialog {
 
     content: Adw.StatusPage status {
       icon-name: "preferences-desktop-keyboard-shortcuts-symbolic";
-      description: "Press the new shortcut, Esc to cancel, or Backspace to turn it off";
+      description: _("Press the new shortcut, Esc to cancel, or Backspace to turn it off");
 
       styles [
         "compact",
@@ -21,7 +21,7 @@ Adw.Dialog dialog {
         spacing: 12;
 
         Button reset {
-          label: "Reset";
+          label: _("Reset");
           focusable: false;
 
           styles [
@@ -30,7 +30,7 @@ Adw.Dialog dialog {
         }
 
         Button replace {
-          label: "Replace";
+          label: _("Replace");
           focusable: false;
           visible: false;
 

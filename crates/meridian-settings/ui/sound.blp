@@ -3,17 +3,17 @@ using Adw 1;
 
 Adw.PreferencesPage page {
   Adw.PreferencesGroup output_group {
-    title: "Output";
+    title: _("Output");
     visible: false;
 
     Adw.ComboRow output_device {
-      title: "Output Device";
+      title: _("Output Device");
 
       model: StringList {};
     }
 
     Adw.ActionRow {
-      title: "Volume";
+      title: _("Volume");
 
       [suffix]
       Scale output_volume {
@@ -31,7 +31,7 @@ Adw.PreferencesPage page {
       [suffix]
       ToggleButton output_mute {
         icon-name: "audio-volume-muted-symbolic";
-        tooltip-text: "Mute";
+        tooltip-text: _("Mute");
         valign: center;
 
         styles [
@@ -41,23 +41,23 @@ Adw.PreferencesPage page {
     }
 
     Adw.SwitchRow louder {
-      title: "Louder Than 100%";
-      subtitle: "The volume goes up to 150%, which can distort the sound";
+      title: _("Louder Than 100%");
+      subtitle: _("The volume goes up to 150%, which can distort the sound");
     }
   }
 
   Adw.PreferencesGroup input_group {
-    title: "Input";
+    title: _("Input");
     visible: false;
 
     Adw.ComboRow input_device {
-      title: "Input Device";
+      title: _("Input Device");
 
       model: StringList {};
     }
 
     Adw.ActionRow {
-      title: "Volume";
+      title: _("Volume");
 
       [suffix]
       Scale input_volume {
@@ -75,7 +75,7 @@ Adw.PreferencesPage page {
       [suffix]
       ToggleButton input_mute {
         icon-name: "microphone-disabled-symbolic";
-        tooltip-text: "Mute";
+        tooltip-text: _("Mute");
         valign: center;
 
         styles [
@@ -86,8 +86,8 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup apps_group {
-    title: "Apps";
-    description: "Each app playing sound, at its own volume";
+    title: _("Apps");
+    description: _("Each app playing sound, at its own volume");
     visible: false;
 
     ListBox apps {
@@ -100,25 +100,25 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup alerts_group {
-    title: "Alerts";
+    title: _("Alerts");
 
     Adw.SwitchRow event_sounds {
-      title: "Alert Sounds";
-      subtitle: "For events such as a screenshot taken or a notification";
+      title: _("Alert Sounds");
+      subtitle: _("For events such as a screenshot taken or a notification");
     }
 
     Adw.SwitchRow bell {
-      title: "App Bells";
-      subtitle: "Heard when an app rings, a terminal for one";
+      title: _("App Bells");
+      subtitle: _("Heard when an app rings, a terminal for one");
     }
   }
 
   Adw.PreferencesGroup keys_group {
-    title: "Volume Keys";
+    title: _("Volume Keys");
 
     Adw.SpinRow volume_step {
-      title: "Volume Step";
-      subtitle: "Percent for each press of a volume key";
+      title: _("Volume Step");
+      subtitle: _("Percent for each press of a volume key");
 
       adjustment: Adjustment {
         lower: 1;

@@ -15,7 +15,7 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup wifi_group {
-    title: "Wi-Fi";
+    title: _("Wi-Fi");
     visible: false;
 
     header-suffix: Switch wifi_switch {
@@ -32,8 +32,8 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup known_group {
-    title: "Known Networks";
-    description: "Joined again whenever they are in reach";
+    title: _("Known Networks");
+    description: _("Joined again whenever they are in reach");
     visible: false;
 
     ListBox known {
@@ -46,13 +46,13 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup vpn_group {
-    title: "VPN";
+    title: _("VPN");
     visible: false;
 
     header-suffix: Button vpn_import {
-      label: "Import…";
+      label: _("Import…");
       valign: center;
-      tooltip-text: "A WireGuard or OpenVPN configuration";
+      tooltip-text: _("A WireGuard or OpenVPN configuration");
       visible: false;
 
       styles [
@@ -70,7 +70,7 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup bluetooth_group {
-    title: "Bluetooth";
+    title: _("Bluetooth");
     visible: false;
 
     header-suffix: Switch bluetooth_switch {
@@ -87,8 +87,8 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup nearby_group {
-    title: "Nearby Devices";
-    description: "Looked for while this page is open";
+    title: _("Nearby Devices");
+    description: _("Looked for while this page is open");
     visible: false;
 
     ListBox nearby {

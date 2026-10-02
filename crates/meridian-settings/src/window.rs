@@ -2,6 +2,7 @@
 //! sidebar and the page take turns.
 
 use adw::prelude::*;
+use meridian_i18n::{gettext, gettext_noop};
 
 use crate::{
     appearance, autostart, behaviour, date_time, default_apps, displays, dock, keyboard, mouse,
@@ -33,95 +34,115 @@ const fn page(
 const PAGES: [Page; 19] = [
     page(
         "appearance",
-        "Appearance",
+        gettext_noop("Appearance"),
         "preferences-desktop-appearance-symbolic",
         appearance::page,
     ),
     page(
         "network",
-        "Network & Bluetooth",
+        gettext_noop("Network & Bluetooth"),
         "network-wireless-symbolic",
         network::page,
     ),
     page(
         "displays",
-        "Displays",
+        gettext_noop("Displays"),
         "video-display-symbolic",
         displays::page,
     ),
-    page("sound", "Sound", "audio-speakers-symbolic", sound::page),
+    page(
+        "sound",
+        gettext_noop("Sound"),
+        "audio-speakers-symbolic",
+        sound::page,
+    ),
     page(
         "notifications",
-        "Notifications",
+        gettext_noop("Notifications"),
         "preferences-system-notifications-symbolic",
         notifications::page,
     ),
-    page("panel", "Panel", "go-top-symbolic", topbar::page),
-    page("dock", "Dock", "user-bookmarks-symbolic", dock::page),
-    page("search", "Search", "system-search-symbolic", search::page),
+    page(
+        "panel",
+        gettext_noop("Panel"),
+        "go-top-symbolic",
+        topbar::page,
+    ),
+    page(
+        "dock",
+        gettext_noop("Dock"),
+        "user-bookmarks-symbolic",
+        dock::page,
+    ),
+    page(
+        "search",
+        gettext_noop("Search"),
+        "system-search-symbolic",
+        search::page,
+    ),
     page(
         "keyboard",
-        "Keyboard",
+        gettext_noop("Keyboard"),
         "input-keyboard-symbolic",
         keyboard::page,
     ),
     page(
         "shortcuts",
-        "Keyboard Shortcuts",
+        gettext_noop("Keyboard Shortcuts"),
         "preferences-desktop-keyboard-shortcuts-symbolic",
         shortcuts::page,
     ),
     page(
         "mouse",
-        "Mouse & Touchpad",
+        gettext_noop("Mouse & Touchpad"),
         "input-mouse-symbolic",
         mouse::page,
     ),
     page(
         "multitasking",
-        "Multitasking",
+        gettext_noop("Multitasking"),
         "preferences-desktop-multitasking-symbolic",
         multitasking::page,
     ),
     page(
         "behaviour",
-        "Behaviour",
+        gettext_noop("Behaviour"),
         "preferences-system-symbolic",
         behaviour::page,
     ),
     page(
         "window-rules",
-        "Window Rules",
+        gettext_noop("Window Rules"),
         "focus-windows-symbolic",
         window_rules::page,
     ),
     page(
         "power",
-        "Power",
+        gettext_noop("Power"),
         "power-profile-balanced-symbolic",
         power::page,
     ),
     page(
         "screen-time",
-        "Screen Time",
+        gettext_noop("Screen Time"),
         "screen-time-symbolic",
         screen_time::page,
     ),
     page(
         "default-apps",
-        "Default Apps",
+        gettext_noop("Default Apps"),
         "application-x-addon-symbolic",
         default_apps::page,
     ),
     page(
         "date-time",
-        "Date & Time",
+        gettext_noop("Date & Time"),
         "preferences-system-time-symbolic",
         date_time::page,
     ),
     page(
         "autostart",
-        "Autostart",
+        gettext_noop("Autostart"),
         "system-run-symbolic",
         autostart::page,
     ),
@@ -136,7 +157,12 @@ pub fn new(application: &adw::Application) -> adw::ApplicationWindow {
     window.set_application(Some(application));
 
     for page in PAGES {
-        pages.add_titled_with_icon(&(page.build)(), Some(page.name), page.title, page.icon);
+        pages.add_titled_with_icon(
+            &(page.build)(),
+            Some(page.name),
+            &gettext(page.title),
+            page.icon,
+        );
     }
     let show_title = move |pages: &adw::ViewStack| {
         if let Some(child) = pages.visible_child() {

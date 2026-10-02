@@ -7,6 +7,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use adw::prelude::*;
+use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
     bluetooth,
@@ -56,12 +57,12 @@ impl Link {
         self.state == ACTIVATED
     }
 
-    fn title(&self) -> &str {
+    fn title(&self) -> String {
         match &self.kind {
-            LinkKind::Ethernet => "Wired",
-            LinkKind::UsbEthernet => "USB Ethernet",
-            LinkKind::Bluetooth(name) => name,
-            LinkKind::Mobile => "Mobile Broadband",
+            LinkKind::Ethernet => gettext("Wired"),
+            LinkKind::UsbEthernet => gettext("USB Ethernet"),
+            LinkKind::Bluetooth(name) => name.clone(),
+            LinkKind::Mobile => gettext("Mobile Broadband"),
         }
     }
 
@@ -73,15 +74,15 @@ impl Link {
         }
     }
 
-    fn status(&self) -> &str {
+    fn status(&self) -> String {
         match (self.state, &self.connection) {
-            (ACTIVATED, Some(connection)) => connection,
-            (ACTIVATED, None) => "Connected",
-            (PREPARING..ACTIVATED, _) => "Connecting",
-            (DEACTIVATING, _) => "Disconnecting",
-            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => "Cable Unplugged",
-            (..=UNAVAILABLE, _) => "Unavailable",
-            _ => "Disconnected",
+            (ACTIVATED, Some(connection)) => connection.clone(),
+            (ACTIVATED, None) => gettext("Connected"),
+            (PREPARING..ACTIVATED, _) => gettext("Connecting"),
+            (DEACTIVATING, _) => gettext("Disconnecting"),
+            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => gettext("Cable Unplugged"),
+            (..=UNAVAILABLE, _) => gettext("Unavailable"),
+            _ => gettext("Disconnected"),
         }
     }
 }
@@ -211,11 +212,9 @@ impl Network {
         self.showing.set(true);
         self.wifi_group.set_visible(snapshot.wifi_device.is_some());
         self.wifi_switch.set_active(snapshot.wifi_on);
-        self.wifi_group.set_description(if snapshot.wifi_on {
-            None
-        } else {
-            Some("Wi-Fi is off")
-        });
+        let off = gettext("Wi-Fi is off");
+        self.wifi_group
+            .set_description((!snapshot.wifi_on).then_some(off.as_str()));
         self.showing.set(false);
         self.networks.remove_all();
         if snapshot.wifi_on {
@@ -254,7 +253,7 @@ impl Network {
         row.add_prefix(&gtk::Image::from_icon_name("network-vpn-symbolic"));
         let remove = gtk::Button::builder()
             .icon_name("user-trash-symbolic")
-            .tooltip_text("Remove")
+            .tooltip_text(gettext("Remove"))
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
@@ -305,8 +304,8 @@ impl Network {
             .sensitive(link.on() || link.state > UNAVAILABLE)
             .build();
         let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(link.title()))
-            .subtitle(glib::markup_escape_text(link.status()))
+            .title(glib::markup_escape_text(&link.title()))
+            .subtitle(glib::markup_escape_text(&link.status()))
             .activatable_widget(&switch)
             .build();
         row.add_prefix(&gtk::Image::from_icon_name(link.icon()));
@@ -329,7 +328,7 @@ impl Network {
             .build();
         row.add_prefix(&gtk::Image::from_icon_name(signal_icon(point.strength)));
         if active {
-            row.set_subtitle("Connected");
+            row.set_subtitle(&gettext("Connected"));
             row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
         }
         if point.secured {
@@ -352,7 +351,7 @@ impl Network {
             .build();
         let forget = gtk::Button::builder()
             .icon_name("user-trash-symbolic")
-            .tooltip_text("Forget")
+            .tooltip_text(gettext("Forget"))
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
@@ -423,8 +422,11 @@ impl Network {
 
     fn ask_password(self: &Rc<Self>, row: &adw::ActionRow, point: &AccessPoint) {
         let dialog = adw::AlertDialog::new(
-            Some("Wi-Fi Password"),
-            Some(&format!("“{}” needs a password to join.", point.ssid)),
+            Some(&gettext("Wi-Fi Password")),
+            Some(&gettext_f(
+                "“{network}” needs a password to join.",
+                &[("network", &point.ssid)],
+            )),
         );
         let entry = gtk::PasswordEntry::builder()
             .show_peek_icon(true)
@@ -517,7 +519,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
                 LinkKind::Bluetooth(
                     get::<String>(&bluetooth, "Name")
                         .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| "Bluetooth Tethering".to_owned()),
+                        .unwrap_or_else(|| gettext("Bluetooth Tethering")),
                 )
             }
             MODEM => LinkKind::Mobile,
@@ -573,14 +575,14 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
 
 fn import_vpn(button: &gtk::Button) {
     let filter = gtk::FileFilter::new();
-    filter.set_name(Some("VPN Configurations"));
+    filter.set_name(Some(&gettext("VPN Configurations")));
     for pattern in ["*.conf", "*.ovpn"] {
         filter.add_pattern(pattern);
     }
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
     let dialog = gtk::FileDialog::builder()
-        .title("Import a VPN")
+        .title(gettext("Import a VPN"))
         .filters(&filters)
         .build();
     let window = button.root().and_downcast::<gtk::Window>();
@@ -623,8 +625,11 @@ fn import_vpn(button: &gtk::Button) {
             Err(error) => Some(error.to_string()),
         };
         if let Some(told) = told {
-            let alert = adw::AlertDialog::new(Some("The VPN Was Not Imported"), Some(told.trim()));
-            alert.add_response("close", "_Close");
+            let alert = adw::AlertDialog::new(
+                Some(&gettext("The VPN Was Not Imported")),
+                Some(told.trim()),
+            );
+            alert.add_response("close", &gettext("_Close"));
             alert.choose_future(Some(&button)).await;
         }
     });

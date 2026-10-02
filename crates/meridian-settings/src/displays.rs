@@ -15,6 +15,7 @@ use meridian_displays::{
     client::Outputs,
     layouts,
 };
+use meridian_i18n::{gettext, gettext_noop, ngettext_f};
 
 use crate::{
     arrangement::Arrangement,
@@ -34,10 +35,10 @@ const VIRTUAL_SIZES: [(i32, i32); 8] = [
     (1024, 768),
 ];
 const ORIENTATIONS: [(u32, &str); 4] = [
-    (0, "Landscape"),
-    (1, "Portrait Right"),
-    (3, "Portrait Left"),
-    (2, "Landscape (Flipped)"),
+    (0, gettext_noop("Landscape")),
+    (1, gettext_noop("Portrait Right")),
+    (3, gettext_noop("Portrait Left")),
+    (2, gettext_noop("Landscape (Flipped)")),
 ];
 const VARIABLE_REFRESH_RATE: &str = "variable-refresh-rate";
 const SDR_BRIGHTNESS: &str = "sdr-brightness";
@@ -316,8 +317,11 @@ impl Displays {
         // Displays that overlap have nowhere to be dragged to.
         self.arrangement_group.set_visible(enabled > 1 && !same);
         self.layout_group.set_visible(enabled > 1);
-        self.layout_group
-            .set_title(if same { "Arrangement" } else { "" });
+        self.layout_group.set_title(&if same {
+            gettext("Arrangement")
+        } else {
+            String::new()
+        });
         self.arrangement.show(setups, primary.clone());
 
         let choices: Vec<Option<String>> = std::iter::once(None)
@@ -328,7 +332,7 @@ impl Displays {
                     .map(|head| Some(head.name.clone())),
             )
             .collect();
-        let labels: Vec<String> = std::iter::once("None".to_owned())
+        let labels: Vec<String> = std::iter::once(gettext("None"))
             .chain(
                 heads
                     .iter()
@@ -361,28 +365,30 @@ impl Displays {
         let rows = Rc::new(Rows {
             head: RefCell::new(head.name.clone()),
             group: adw::PreferencesGroup::new(),
-            enabled: adw::SwitchRow::builder().title("Turned On").build(),
-            resolution: combo_row("Resolution"),
-            refresh: combo_row("Refresh Rate"),
-            variable_refresh_rate: adw::SwitchRow::builder()
-                .title("Variable Refresh Rate")
-                .subtitle("Refreshes as fast as the picture changes")
+            enabled: adw::SwitchRow::builder()
+                .title(gettext("Turned On"))
                 .build(),
-            variable_refresh_rate_for: combo_row("Variable Refresh Rate For"),
+            resolution: combo_row(&gettext("Resolution")),
+            refresh: combo_row(&gettext("Refresh Rate")),
+            variable_refresh_rate: adw::SwitchRow::builder()
+                .title(gettext("Variable Refresh Rate"))
+                .subtitle(gettext("Refreshes as fast as the picture changes"))
+                .build(),
+            variable_refresh_rate_for: combo_row(&gettext("Variable Refresh Rate For")),
             hdr: adw::SwitchRow::builder()
-                .title("HDR")
-                .subtitle("Brighter highlights and deeper colors")
+                .title(gettext("HDR"))
+                .subtitle(gettext("Brighter highlights and deeper colors"))
                 .build(),
             sdr_brightness: adw::SpinRow::builder()
-                .title("SDR Brightness")
-                .subtitle("White of what is not made for HDR, in cd/m²")
+                .title(gettext("SDR Brightness"))
+                .subtitle(gettext("White of what is not made for HDR, in cd/m²"))
                 .adjustment(&gtk::Adjustment::new(80.0, 80.0, 480.0, 10.0, 10.0, 0.0))
                 .build(),
-            scale: combo_row("Scale"),
-            orientation: combo_row("Orientation"),
+            scale: combo_row(&gettext("Scale")),
+            orientation: combo_row(&gettext("Orientation")),
             brightness: adw::SwitchRow::builder()
-                .title("Brightness Control")
-                .subtitle("Sliders and keys set its brightness")
+                .title(gettext("Brightness Control"))
+                .subtitle(gettext("Sliders and keys set its brightness"))
                 .build(),
             can_vary_refresh: Cell::default(),
             sizes: RefCell::default(),
@@ -392,7 +398,7 @@ impl Displays {
         });
         set_items(
             &rows.variable_refresh_rate_for,
-            &["Fullscreen Windows".to_owned(), "Everything".to_owned()],
+            &[gettext("Fullscreen Windows"), gettext("Everything")],
             Some(0),
         );
         if let Some(settings) = &self.settings {
@@ -574,12 +580,12 @@ impl Displays {
 
         let (mut transforms, mut labels): (Vec<u32>, Vec<String>) = ORIENTATIONS
             .iter()
-            .map(|(transform, label)| (*transform, (*label).to_owned()))
+            .map(|(transform, label)| (*transform, gettext(*label)))
             .unzip();
         // Mirrored, which is only ever set elsewhere.
         if head.transform >= 4 {
             transforms.push(head.transform);
-            labels.push("Flipped".to_owned());
+            labels.push(gettext("Flipped"));
         }
         let selected = transforms
             .iter()
@@ -675,7 +681,7 @@ impl Displays {
         if !same {
             arrangement::join(&mut setups);
         } else if !arrangement::mirror(&mut setups) {
-            self.toast("The displays have no resolution in common");
+            self.toast(&gettext("The displays have no resolution in common"));
             self.show_heads();
             return;
         }
@@ -685,7 +691,9 @@ impl Displays {
     fn choose_primary(&self, head: Option<&str>) {
         let outputs = self.outputs.borrow();
         if !outputs.keep(head) {
-            self.toast("There are no settings to keep the primary display in");
+            self.toast(&gettext(
+                "There are no settings to keep the primary display in",
+            ));
         }
         self.arrangement
             .show(outputs.setups(), head.map(ToOwned::to_owned));
@@ -703,22 +711,27 @@ impl Displays {
                     self.ask_to_keep(previous);
                 }
             }
-            Ok(false) => self.toast("The displays could not be set up that way"),
+            Ok(false) => self.toast(&gettext("The displays could not be set up that way")),
             Err(error) => tracing::warn!("cannot set up displays: {error}"),
         }
         self.show_heads();
     }
 
     fn ask_to_keep(self: &Rc<Self>, previous: Vec<Setup>) {
-        let dialog = adw::AlertDialog::new(Some("Keep These Display Settings?"), None);
-        dialog.add_responses(&[("revert", "Revert"), ("keep", "Keep Changes")]);
+        let dialog = adw::AlertDialog::new(Some(&gettext("Keep These Display Settings?")), None);
+        dialog.add_responses(&[
+            ("revert", &gettext("Revert")),
+            ("keep", &gettext("Keep Changes")),
+        ]);
         dialog.set_response_appearance("keep", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("keep"));
         dialog.set_close_response("revert");
         let show_countdown = |dialog: &adw::AlertDialog, seconds: u32| {
-            dialog.set_body(&format!(
-                "The previous settings come back in {seconds} second{}",
-                if seconds == 1 { "" } else { "s" }
+            dialog.set_body(&ngettext_f(
+                "The previous settings come back in {seconds} second",
+                "The previous settings come back in {seconds} seconds",
+                seconds,
+                &[("seconds", &seconds.to_string())],
             ));
         };
         show_countdown(&dialog, SECONDS_TO_KEEP);

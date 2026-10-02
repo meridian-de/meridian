@@ -7,6 +7,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::gdk;
+use meridian_i18n::{gettext, gettext_f, gettext_noop};
 
 use crate::rows::{builder, installed_settings, object, row_button, write};
 
@@ -36,154 +37,188 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
 }
 
 const ACTIONS: [Action; 54] = [
-    action("close", "Close Window", "windows"),
-    action("switch-applications", "Switch Windows", "windows"),
+    action("close", gettext_noop("Close Window"), "windows"),
+    action(
+        "switch-applications",
+        gettext_noop("Switch Windows"),
+        "windows",
+    ),
     action(
         "switch-applications-backward",
-        "Switch Windows Backwards",
+        gettext_noop("Switch Windows Backwards"),
         "windows",
     ),
-    action("switch-group", "Switch Windows of an App", "windows"),
+    action(
+        "switch-group",
+        gettext_noop("Switch Windows of an App"),
+        "windows",
+    ),
     action(
         "switch-group-backward",
-        "Switch Windows of an App Backwards",
+        gettext_noop("Switch Windows of an App Backwards"),
         "windows",
     ),
-    action("minimize", "Minimize Window", "windows"),
-    action("maximize", "Maximize Window", "windows"),
-    action("unmaximize", "Restore Window", "windows"),
-    meridian("tile-left", "Tile Window Left", "windows"),
-    meridian("tile-right", "Tile Window Right", "windows"),
-    action("toggle-maximized", "Maximize or Restore Window", "windows"),
+    action("minimize", gettext_noop("Minimize Window"), "windows"),
+    action("maximize", gettext_noop("Maximize Window"), "windows"),
+    action("unmaximize", gettext_noop("Restore Window"), "windows"),
+    meridian("tile-left", gettext_noop("Tile Window Left"), "windows"),
+    meridian("tile-right", gettext_noop("Tile Window Right"), "windows"),
+    action(
+        "toggle-maximized",
+        gettext_noop("Maximize or Restore Window"),
+        "windows",
+    ),
     meridian(
         "toggle-fullscreen",
-        "Fullscreen or Restore Window",
+        gettext_noop("Fullscreen or Restore Window"),
         "windows",
     ),
     action(
         "switch-to-workspace-left",
-        "Switch to Left Workspace",
+        gettext_noop("Switch to Left Workspace"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-right",
-        "Switch to Right Workspace",
+        gettext_noop("Switch to Right Workspace"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-1",
-        "Switch to Workspace 1",
+        gettext_noop("Switch to Workspace 1"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-2",
-        "Switch to Workspace 2",
+        gettext_noop("Switch to Workspace 2"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-3",
-        "Switch to Workspace 3",
+        gettext_noop("Switch to Workspace 3"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-4",
-        "Switch to Workspace 4",
+        gettext_noop("Switch to Workspace 4"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-last",
-        "Switch to Last Workspace",
+        gettext_noop("Switch to Last Workspace"),
         "workspaces",
     ),
     action(
         "move-to-workspace-left",
-        "Move Window to Left Workspace",
+        gettext_noop("Move Window to Left Workspace"),
         "workspaces",
     ),
     action(
         "move-to-workspace-right",
-        "Move Window to Right Workspace",
+        gettext_noop("Move Window to Right Workspace"),
         "workspaces",
     ),
     action(
         "move-to-workspace-1",
-        "Move Window to Workspace 1",
+        gettext_noop("Move Window to Workspace 1"),
         "workspaces",
     ),
     action(
         "move-to-workspace-2",
-        "Move Window to Workspace 2",
+        gettext_noop("Move Window to Workspace 2"),
         "workspaces",
     ),
     action(
         "move-to-workspace-3",
-        "Move Window to Workspace 3",
+        gettext_noop("Move Window to Workspace 3"),
         "workspaces",
     ),
     action(
         "move-to-workspace-4",
-        "Move Window to Workspace 4",
+        gettext_noop("Move Window to Workspace 4"),
         "workspaces",
     ),
     action(
         "move-to-workspace-last",
-        "Move Window to Last Workspace",
+        gettext_noop("Move Window to Last Workspace"),
         "workspaces",
     ),
-    meridian("scratchpad", "Show or Hide the Scratchpad", "workspaces"),
+    meridian(
+        "scratchpad",
+        gettext_noop("Show or Hide the Scratchpad"),
+        "workspaces",
+    ),
     meridian(
         "move-to-scratchpad",
-        "Move Window to or From the Scratchpad",
+        gettext_noop("Move Window to or From the Scratchpad"),
         "workspaces",
     ),
-    action("switch-input-source", "Next Input Source", "typing"),
     action(
-        "switch-input-source-backward",
-        "Previous Input Source",
+        "switch-input-source",
+        gettext_noop("Next Input Source"),
         "typing",
     ),
-    meridian("terminal", "Open Terminal", "system"),
-    meridian("home-folder", "Open Home Folder", "system"),
-    meridian("lock-screen", "Lock Screen", "system"),
+    action(
+        "switch-input-source-backward",
+        gettext_noop("Previous Input Source"),
+        "typing",
+    ),
+    meridian("terminal", gettext_noop("Open Terminal"), "system"),
+    meridian("home-folder", gettext_noop("Open Home Folder"), "system"),
+    meridian("lock-screen", gettext_noop("Lock Screen"), "system"),
     Action {
-        subtitle: Some("Pressing Super alone shows it too"),
-        ..meridian("overview", "Show the Overview", "system")
+        subtitle: Some(gettext_noop("Pressing Super alone shows it too")),
+        ..meridian("overview", gettext_noop("Show the Overview"), "system")
     },
-    meridian("show-desktop", "Show the Desktop", "system"),
+    meridian("show-desktop", gettext_noop("Show the Desktop"), "system"),
     Action {
-        subtitle: Some("From a window that has every key to itself, such as a remote desktop"),
-        ..meridian("restore-shortcuts", "Take Back Shortcuts", "system")
+        subtitle: Some(gettext_noop(
+            "From a window that has every key to itself, such as a remote desktop",
+        )),
+        ..meridian(
+            "restore-shortcuts",
+            gettext_noop("Take Back Shortcuts"),
+            "system",
+        )
     },
-    meridian("show-apps", "Show the Apps", "system"),
-    meridian("search", "Search", "system"),
-    meridian("screenshot", "Take a Screenshot", "system"),
+    meridian("show-apps", gettext_noop("Show the Apps"), "system"),
+    meridian("search", gettext_noop("Search"), "system"),
+    meridian("screenshot", gettext_noop("Take a Screenshot"), "system"),
     meridian(
         "screenshot-screen",
-        "Take a Screenshot of the Screen",
+        gettext_noop("Take a Screenshot of the Screen"),
         "system",
     ),
     meridian(
         "screenshot-window",
-        "Take a Screenshot of a Window",
+        gettext_noop("Take a Screenshot of a Window"),
         "system",
     ),
-    meridian("clipboard-history", "Show the Clipboard History", "system"),
-    meridian("emoji-picker", "Pick an Emoji", "system"),
-    meridian("pick-color", "Pick a Colour on the Screen", "system"),
+    meridian(
+        "clipboard-history",
+        gettext_noop("Show the Clipboard History"),
+        "system",
+    ),
+    meridian("emoji-picker", gettext_noop("Pick an Emoji"), "system"),
+    meridian(
+        "pick-color",
+        gettext_noop("Pick a Colour on the Screen"),
+        "system",
+    ),
     meridian(
         "performance-overlay",
-        "Show Frame Rate and Delays",
+        gettext_noop("Show Frame Rate and Delays"),
         "system",
     ),
-    meridian("volume-up", "Volume Up", "media"),
-    meridian("volume-down", "Volume Down", "media"),
-    meridian("volume-mute", "Mute", "media"),
-    meridian("mic-mute", "Mute Microphone", "media"),
-    meridian("play-pause", "Play or Pause", "media"),
-    meridian("next-track", "Next Track", "media"),
-    meridian("previous-track", "Previous Track", "media"),
-    meridian("brightness-up", "Brightness Up", "media"),
-    meridian("brightness-down", "Brightness Down", "media"),
+    meridian("volume-up", gettext_noop("Volume Up"), "media"),
+    meridian("volume-down", gettext_noop("Volume Down"), "media"),
+    meridian("volume-mute", gettext_noop("Mute"), "media"),
+    meridian("mic-mute", gettext_noop("Mute Microphone"), "media"),
+    meridian("play-pause", gettext_noop("Play or Pause"), "media"),
+    meridian("next-track", gettext_noop("Next Track"), "media"),
+    meridian("previous-track", gettext_noop("Previous Track"), "media"),
+    meridian("brightness-up", gettext_noop("Brightness Up"), "media"),
+    meridian("brightness-down", gettext_noop("Brightness Down"), "media"),
 ];
 
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
@@ -271,11 +306,11 @@ pub fn page() -> gtk::Widget {
             continue;
         }
         let row = adw::ActionRow::builder()
-            .title(action.title)
+            .title(gettext(action.title))
             .activatable(true)
             .build();
         if let Some(subtitle) = action.subtitle {
-            row.set_subtitle(subtitle);
+            row.set_subtitle(&gettext(subtitle));
         }
         let label = shortcut_label("");
         row.add_suffix(&label);
@@ -413,7 +448,7 @@ impl Shortcuts {
 
     fn title_of(&self, holder: Holder) -> String {
         match holder {
-            Holder::Action(index) => ACTIONS[index].title.to_owned(),
+            Holder::Action(index) => gettext(ACTIONS[index].title),
             Holder::Custom(index) => self
                 .custom_shortcuts()
                 .get(index)
@@ -476,8 +511,8 @@ impl Shortcuts {
             row.add_suffix(&shortcut_label(&shown(
                 &self.accelerators_of(Holder::Custom(index)),
             )));
-            let edit = row_button("document-edit-symbolic", "Edit");
-            let remove = row_button("user-trash-symbolic", "Remove");
+            let edit = row_button("document-edit-symbolic", &gettext("Edit"));
+            let remove = row_button("user-trash-symbolic", &gettext("Remove"));
             row.add_suffix(&edit);
             row.add_suffix(&remove);
             let weak = Rc::downgrade(self);
@@ -523,7 +558,7 @@ impl Shortcuts {
             row.add_suffix(&shortcut_label(&shown(
                 &self.accelerators_of(Holder::App(index)),
             )));
-            let remove = row_button("user-trash-symbolic", "Remove");
+            let remove = row_button("user-trash-symbolic", &gettext("Remove"));
             row.add_suffix(&remove);
             let weak = Rc::downgrade(self);
             row.connect_activated(move |_| {
@@ -590,10 +625,12 @@ impl Shortcuts {
         };
         recording
             .status
-            .set_description(Some(&glib::markup_escape_text(&format!(
-                "{} is used for {}. Replace it there, or press another shortcut",
-                label_of(accelerator),
-                self.title_of(holder)
+            .set_description(Some(&glib::markup_escape_text(&gettext_f(
+                "{shortcut} is used for {action}. Replace it there, or press another shortcut",
+                &[
+                    ("shortcut", &label_of(accelerator)),
+                    ("action", &self.title_of(holder)),
+                ],
             ))));
         recording.replace.set_visible(true);
         recording.taken.replace(Some(Taken {
@@ -774,8 +811,8 @@ impl Shortcuts {
         let shortcuts = self.custom_shortcuts();
         let editing = index.and_then(|index| shortcuts.get(index).map(|_| index));
         if let Some(shortcut) = editing.and_then(|index| shortcuts.get(index)) {
-            dialog.set_title("Edit Shortcut");
-            save.set_label("Save");
+            dialog.set_title(&gettext("Edit Shortcut"));
+            save.set_label(&gettext("Save"));
             name.set_text(&shortcut.name);
             command.set_text(&shortcut.command);
         }
@@ -883,7 +920,7 @@ fn parse(accelerator: &str) -> Option<(gdk::Key, gdk::ModifierType)> {
 
 fn shortcut_label(accelerators: &str) -> adw::ShortcutLabel {
     let label = adw::ShortcutLabel::new(accelerators);
-    label.set_disabled_text("Disabled");
+    label.set_disabled_text(&gettext("Disabled"));
     label.set_valign(gtk::Align::Center);
     label
 }

@@ -10,6 +10,7 @@ use std::{
 };
 
 use adw::prelude::*;
+use meridian_i18n::{gettext, gettext_f};
 
 use crate::rows::{builder, installed_settings, object};
 
@@ -154,9 +155,9 @@ impl Week {
         )
         .ok();
         let title = if day == day_name(today, 0) {
-            "Today".to_owned()
+            gettext("Today")
         } else if day == day_name(today, 1) {
-            "Yesterday".to_owned()
+            gettext("Yesterday")
         } else {
             date.and_then(|date| date.format("%A, %-d %B").ok())
                 .map_or_else(|| day.to_owned(), Into::into)
@@ -167,9 +168,9 @@ impl Week {
             .copied()
             .unwrap_or(0);
         self.day_group.set_description(Some(&if total == 0 {
-            "Nothing kept".to_owned()
+            gettext("Nothing kept")
         } else {
-            format!("{} in all", describe(total))
+            gettext_f("{time} in all", &[("time", &describe(total))])
         }));
         self.apps.remove_all();
         let mut apps: Vec<(&String, u64)> = times
@@ -276,9 +277,15 @@ fn weekday(today: &glib::DateTime, back: i32) -> String {
 fn describe(seconds: u64) -> String {
     let minutes = seconds / 60;
     match (minutes / 60, minutes % 60) {
-        (0, 0) => "Under a minute".to_owned(),
-        (0, minutes) => format!("{minutes} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, minutes) => format!("{hours} h {minutes} min"),
+        (0, 0) => gettext("Under a minute"),
+        (0, minutes) => gettext_f("{minutes} min", &[("minutes", &minutes.to_string())]),
+        (hours, 0) => gettext_f("{hours} h", &[("hours", &hours.to_string())]),
+        (hours, minutes) => gettext_f(
+            "{hours} h {minutes} min",
+            &[
+                ("hours", &hours.to_string()),
+                ("minutes", &minutes.to_string()),
+            ],
+        ),
     }
 }

@@ -4,8 +4,8 @@ using Adw 1;
 Adw.ToastOverlay page {
   child: Adw.PreferencesPage heads {
     Adw.PreferencesGroup arrangement {
-      title: "Arrangement";
-      description: "Drag the displays to match where they stand";
+      title: _("Arrangement");
+      description: _("Drag the displays to match where they stand");
       visible: false;
     }
 
@@ -13,35 +13,35 @@ Adw.ToastOverlay page {
       visible: false;
 
       Adw.SwitchRow mirror {
-        title: "Mirror";
-        subtitle: "Every display shows the same";
+        title: _("Mirror");
+        subtitle: _("Every display shows the same");
       }
 
       Adw.ComboRow primary {
-        title: "Primary Display";
-        subtitle: "Where panels and notifications open";
+        title: _("Primary Display");
+        subtitle: _("Where panels and notifications open");
 
         model: StringList {};
       }
     }
 
     Adw.PreferencesGroup brightness {
-      title: "Brightness";
+      title: _("Brightness");
       visible: false;
 
       Adw.SwitchRow external_brightness {
-        title: "Displays Plugged In by Cable";
-        subtitle: "Set their brightness too, for those that take it";
+        title: _("Displays Plugged In by Cable");
+        subtitle: _("Set their brightness too, for those that take it");
       }
 
       Adw.SwitchRow same_brightness {
-        title: "Same Brightness Everywhere";
-        subtitle: "Setting one display sets every other";
+        title: _("Same Brightness Everywhere");
+        subtitle: _("Setting one display sets every other");
       }
 
       Adw.SpinRow lowest_brightness {
-        title: "Lowest Brightness";
-        subtitle: "In percent; sliders and keys stop there";
+        title: _("Lowest Brightness");
+        subtitle: _("In percent; sliders and keys stop there");
 
         adjustment: Adjustment {
           lower: 0;
@@ -53,22 +53,22 @@ Adw.ToastOverlay page {
     }
 
     Adw.PreferencesGroup night_light {
-      title: "Night Light";
+      title: _("Night Light");
       visible: false;
 
       Adw.SwitchRow night_light_on {
-        title: "Night Light";
-        subtitle: "Warmer colours, with less blue, easier on the eyes at night";
+        title: _("Night Light");
+        subtitle: _("Warmer colours, with less blue, easier on the eyes at night");
       }
 
       Adw.SwitchRow night_light_scheduled {
-        title: "Only at Night";
-        subtitle: "Between the hours below, fading in and out; otherwise all the time";
+        title: _("Only at Night");
+        subtitle: _("Between the hours below, fading in and out; otherwise all the time");
       }
 
       Adw.SpinRow night_light_from {
-        title: "From";
-        subtitle: "The hour it starts";
+        title: _("From");
+        subtitle: _("The hour it starts");
 
         adjustment: Adjustment {
           lower: 0;
@@ -79,8 +79,8 @@ Adw.ToastOverlay page {
       }
 
       Adw.SpinRow night_light_to {
-        title: "To";
-        subtitle: "The hour it ends";
+        title: _("To");
+        subtitle: _("The hour it ends");
 
         adjustment: Adjustment {
           lower: 0;
@@ -91,7 +91,7 @@ Adw.ToastOverlay page {
       }
 
       Adw.ActionRow night_light_warmth_row {
-        title: "Warmth";
+        title: _("Warmth");
 
         Scale night_light_warmth {
           hexpand: true;
@@ -116,7 +116,7 @@ Adw.ToastOverlay page {
 
     Adw.PreferencesGroup unavailable {
       visible: false;
-      description: "This session does not let applications set up displays.";
+      description: _("This session does not let applications set up displays.");
     }
   };
 }

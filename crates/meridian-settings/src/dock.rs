@@ -4,13 +4,14 @@
 use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
+use meridian_i18n::{gettext, gettext_f, gettext_noop};
 
 use crate::rows::{bind_choices, builder, installed_settings, object, write};
 
 const HIDING_MEANINGS: [&str; 3] = [
-    "The dock is always shown",
-    "The dock hides while the window in use or a tiled window touches it",
-    "The dock shows when the pointer reaches the bottom edge",
+    gettext_noop("The dock is always shown"),
+    gettext_noop("The dock hides while the window in use or a tiled window touches it"),
+    gettext_noop("The dock shows when the pointer reaches the bottom edge"),
 ];
 
 struct Dock {
@@ -41,9 +42,10 @@ pub fn page() -> gtk::Widget {
         let toggle = adw::Toggle::new();
         toggle.set_name(Some(&logo));
         toggle.set_icon_name(Some(&logo));
-        toggle.set_tooltip(&format!(
-            "{} Logo",
-            name.as_deref().unwrap_or("Distribution")
+        let distribution = name.map_or_else(|| gettext("Distribution"), Into::into);
+        toggle.set_tooltip(&gettext_f(
+            "{distribution} Logo",
+            &[("distribution", &distribution)],
         ));
         launcher_icon.add(toggle);
     }
@@ -98,8 +100,9 @@ fn bind_rows(builder: &gtk::Builder, settings: &gio::Settings) {
         let meaning = HIDING_MEANINGS
             .get(row.selected() as usize)
             .copied()
+            .map(gettext)
             .unwrap_or_default();
-        row.set_subtitle(meaning);
+        row.set_subtitle(&meaning);
     });
     bind_choices(
         &visibility,
@@ -171,7 +174,7 @@ impl Dock {
                 .build();
             let remove = gtk::Button::builder()
                 .icon_name("list-remove-symbolic")
-                .tooltip_text("Remove")
+                .tooltip_text(gettext("Remove"))
                 .valign(gtk::Align::Center)
                 .css_classes(["flat"])
                 .build();
@@ -195,7 +198,9 @@ impl Dock {
     }
 
     fn choose_folder(self: &Rc<Self>) {
-        let dialog = gtk::FileDialog::builder().title("Choose a Folder").build();
+        let dialog = gtk::FileDialog::builder()
+            .title(gettext("Choose a Folder"))
+            .build();
         let weak = Rc::downgrade(self);
         dialog.select_folder(
             self.window().as_ref(),
@@ -241,10 +246,10 @@ impl Dock {
 
     fn choose_launcher_image(self: &Rc<Self>) {
         let images = gtk::FileFilter::new();
-        images.set_name(Some("Images"));
+        images.set_name(Some(&gettext("Images")));
         images.add_mime_type("image/*");
         let dialog = gtk::FileDialog::builder()
-            .title("Choose an Image")
+            .title(gettext("Choose an Image"))
             .default_filter(&images)
             .build();
         let weak = Rc::downgrade(self);

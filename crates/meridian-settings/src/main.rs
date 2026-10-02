@@ -32,6 +32,7 @@ use adw::prelude::*;
 
 fn main() -> glib::ExitCode {
     log();
+    meridian_i18n::init();
     gio::resources_register_include!("settings.gresource").expect("the resources are built in");
     let application = adw::Application::builder()
         .application_id("org.meridian.Settings")

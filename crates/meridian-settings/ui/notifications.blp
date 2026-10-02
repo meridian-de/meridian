@@ -4,17 +4,17 @@ using Adw 1;
 Adw.PreferencesPage page {
   Adw.PreferencesGroup {
     Adw.SwitchRow do_not_disturb {
-      title: "Do Not Disturb";
-      subtitle: "Only critical notifications show as banners, and none make a sound";
+      title: _("Do Not Disturb");
+      subtitle: _("Only critical notifications show as banners, and none make a sound");
     }
 
     Adw.ExpanderRow schedule {
-      title: "Do Not Disturb on a Schedule";
+      title: _("Do Not Disturb on a Schedule");
       show-enable-switch: true;
       enable-expansion: false;
 
       Adw.ActionRow {
-        title: "From";
+        title: _("From");
 
         [suffix]
         Box {
@@ -50,7 +50,7 @@ Adw.PreferencesPage page {
       }
 
       Adw.ActionRow {
-        title: "Until";
+        title: _("Until");
 
         [suffix]
         Box {
@@ -87,12 +87,12 @@ Adw.PreferencesPage page {
     }
 
     Adw.SwitchRow lock_screen {
-      title: "On the Lock Screen";
+      title: _("On the Lock Screen");
     }
   }
 
   Adw.PreferencesGroup apps {
-    title: "Apps";
-    description: "Each app that has sent a notification";
+    title: _("Apps");
+    description: _("Each app that has sent a notification");
   }
 }

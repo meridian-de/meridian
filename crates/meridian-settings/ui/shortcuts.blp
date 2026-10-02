@@ -3,32 +3,32 @@ using Adw 1;
 
 Adw.PreferencesPage page {
   Adw.PreferencesGroup windows {
-    title: "Windows";
+    title: _("Windows");
   }
 
   Adw.PreferencesGroup workspaces {
-    title: "Workspaces";
+    title: _("Workspaces");
   }
 
   Adw.PreferencesGroup typing {
-    title: "Typing";
+    title: _("Typing");
   }
 
   Adw.PreferencesGroup system {
-    title: "System";
+    title: _("System");
   }
 
   Adw.PreferencesGroup media {
-    title: "Sound, Media and Brightness";
+    title: _("Sound, Media and Brightness");
   }
 
   Adw.PreferencesGroup custom {
-    title: "Custom Shortcuts";
-    description: "Run a command of your own";
+    title: _("Custom Shortcuts");
+    description: _("Run a command of your own");
 
     header-suffix: Button add_custom {
       icon-name: "list-add-symbolic";
-      tooltip-text: "Add Shortcut";
+      tooltip-text: _("Add Shortcut");
       valign: center;
 
       styles [
@@ -38,8 +38,8 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup apps {
-    title: "Apps";
-    description: "Shortcuts apps were allowed to have in every app";
+    title: _("Apps");
+    description: _("Shortcuts apps were allowed to have in every app");
     visible: false;
   }
 }

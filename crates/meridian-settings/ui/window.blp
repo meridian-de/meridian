@@ -2,7 +2,7 @@ using Gtk 4.0;
 using Adw 1;
 
 Adw.ApplicationWindow window {
-  title: "Settings";
+  title: _("Settings");
   default-width: 960;
   default-height: 680;
   width-request: 360;
@@ -19,7 +19,7 @@ Adw.ApplicationWindow window {
 
   content: Adw.NavigationSplitView split_view {
     sidebar: Adw.NavigationPage {
-      title: "Settings";
+      title: _("Settings");
 
       child: Adw.ToolbarView {
         [top]

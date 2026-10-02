@@ -16,6 +16,7 @@ glib = { workspace = true, features = ["v2_72"] }
 glib-unix.workspace = true
 gtk = { workspace = true, features = ["v4_22"] }
 meridian-displays.workspace = true
+meridian-i18n.workspace = true
 quick-xml = { version = "0.42", features = ["serialize"] }
 serde.workspace = true
 serde_json.workspace = true

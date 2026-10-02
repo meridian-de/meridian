@@ -7,6 +7,7 @@ use std::{
 
 use adw::prelude::*;
 use glib::Variant;
+use meridian_i18n::ngettext_f;
 
 /// None when the schema is not installed, where making it would abort.
 pub fn installed_settings(schema: &str) -> Option<gio::Settings> {
@@ -156,14 +157,30 @@ pub fn write(settings: &gio::Settings, key: &str, value: &Variant) {
 /// "5 minutes", "1 hour", "45 seconds".
 pub fn describe_seconds(seconds: &Variant) -> String {
     let value = seconds.get::<u32>().unwrap_or_default();
-    let (amount, unit) = if value.is_multiple_of(3600) {
-        (value / 3600, "hour")
+    if value.is_multiple_of(3600) {
+        let hours = value / 3600;
+        ngettext_f(
+            "{hours} hour",
+            "{hours} hours",
+            hours,
+            &[("hours", &hours.to_string())],
+        )
     } else if value.is_multiple_of(60) {
-        (value / 60, "minute")
+        let minutes = value / 60;
+        ngettext_f(
+            "{minutes} minute",
+            "{minutes} minutes",
+            minutes,
+            &[("minutes", &minutes.to_string())],
+        )
     } else {
-        (value, "second")
-    };
-    format!("{amount} {unit}{}", if amount == 1 { "" } else { "s" })
+        ngettext_f(
+            "{seconds} second",
+            "{seconds} seconds",
+            value,
+            &[("seconds", &value.to_string())],
+        )
+    }
 }
 
 /// Builds the interface `name` from the resources.

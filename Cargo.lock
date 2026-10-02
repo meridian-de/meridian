@@ -1574,6 +1574,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "meridian-displays",
+ "meridian-i18n",
  "meridian-testing",
  "quick-xml 0.42.0",
  "serde",

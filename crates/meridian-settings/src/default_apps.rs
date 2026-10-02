@@ -6,6 +6,7 @@
 use std::{io, path::PathBuf};
 
 use adw::prelude::*;
+use meridian_i18n::{gettext, gettext_noop};
 
 use crate::rows::{builder, object};
 
@@ -17,42 +18,42 @@ struct Kind {
 
 const KINDS: [Kind; 8] = [
     Kind {
-        title: "Web",
+        title: gettext_noop("Web"),
         content_type: "x-scheme-handler/http",
         also: &["x-scheme-handler/https", "text/html"],
     },
     Kind {
-        title: "Mail",
+        title: gettext_noop("Mail"),
         content_type: "x-scheme-handler/mailto",
         also: &[],
     },
     Kind {
-        title: "Calendar",
+        title: gettext_noop("Calendar"),
         content_type: "text/calendar",
         also: &[],
     },
     Kind {
-        title: "Music",
+        title: gettext_noop("Music"),
         content_type: "audio/x-vorbis+ogg",
         also: &["audio/"],
     },
     Kind {
-        title: "Video",
+        title: gettext_noop("Video"),
         content_type: "video/x-ogm+ogg",
         also: &["video/"],
     },
     Kind {
-        title: "Photos",
+        title: gettext_noop("Photos"),
         content_type: "image/jpeg",
         also: &["image/"],
     },
     Kind {
-        title: "Files",
+        title: gettext_noop("Files"),
         content_type: "inode/directory",
         also: &[],
     },
     Kind {
-        title: "Text Editor",
+        title: gettext_noop("Text Editor"),
         content_type: "text/plain",
         also: &[],
     },
@@ -76,7 +77,7 @@ pub fn page() -> gtk::Widget {
 fn add_kind(group: &adw::PreferencesGroup, kind: &'static Kind) {
     let current = gio::AppInfo::default_for_type(kind.content_type, false);
     let apps = gio::AppInfo::all_for_type(kind.content_type);
-    if let Some(row) = chooser(kind.title, apps, current.as_ref(), |app| {
+    if let Some(row) = chooser(&gettext(kind.title), apps, current.as_ref(), |app| {
         set_default(kind, app);
     }) {
         group.add(&row);
@@ -102,7 +103,12 @@ fn add_terminal(group: &adw::PreferencesGroup) {
         .iter()
         .find_map(|id| terminals.iter().find(|app| app.id().as_deref() == Some(id)))
         .cloned();
-    if let Some(row) = chooser("Terminal", terminals, current.as_ref(), put_terminal_first) {
+    if let Some(row) = chooser(
+        &gettext("Terminal"),
+        terminals,
+        current.as_ref(),
+        put_terminal_first,
+    ) {
         group.add(&row);
     }
 }

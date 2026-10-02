@@ -3,8 +3,10 @@ using Adw 1;
 
 Adw.PreferencesPage page {
   Adw.PreferencesGroup {
-    title: "Input Sources";
-    description: "The first one is where every session starts. Super+Space moves to the next, Shift+Super+Space back.";
+    title: _("Input Sources");
+    description: _(
+      "The first one is where every session starts. Super+Space moves to the next, Shift+Super+Space back."
+    );
 
     ListBox sources {
       selection-mode: none;
@@ -14,22 +16,22 @@ Adw.PreferencesPage page {
       ]
 
       Adw.ButtonRow add_source {
-        title: "Add Input Source…";
+        title: _("Add Input Source…");
         start-icon-name: "list-add-symbolic";
       }
     }
   }
 
   Adw.PreferencesGroup typing_group {
-    title: "Typing";
+    title: _("Typing");
 
     Adw.ExpanderRow repeat_keys {
-      title: "Repeat Keys";
-      subtitle: "A held key types again and again";
+      title: _("Repeat Keys");
+      subtitle: _("A held key types again and again");
       show-enable-switch: true;
 
       Adw.ActionRow {
-        title: "Delay";
+        title: _("Delay");
 
         [suffix]
         Scale repeat_delay {
@@ -47,7 +49,7 @@ Adw.PreferencesPage page {
       }
 
       Adw.ActionRow {
-        title: "Speed";
+        title: _("Speed");
 
         [suffix]
         Scale repeat_speed {

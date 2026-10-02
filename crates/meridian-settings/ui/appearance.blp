@@ -21,7 +21,7 @@ ScrolledWindow page {
           spacing: 12;
 
           Adw.PreferencesGroup style_group {
-            title: "Style";
+            title: _("Style");
 
             Box {
               homogeneous: true;
@@ -60,7 +60,7 @@ ScrolledWindow page {
                   }
 
                   Label {
-                    label: "Light";
+                    label: _("Light");
                   }
                 };
               }
@@ -100,7 +100,7 @@ ScrolledWindow page {
                   }
 
                   Label {
-                    label: "Dark";
+                    label: _("Dark");
                   }
                 };
               }
@@ -109,12 +109,12 @@ ScrolledWindow page {
 
           Adw.PreferencesGroup {
             Adw.ExpanderRow dark_schedule {
-              title: "Dark Style on a Schedule";
+              title: _("Dark Style on a Schedule");
               show-enable-switch: true;
               enable-expansion: false;
 
               Adw.ActionRow {
-                title: "From";
+                title: _("From");
 
                 [suffix]
                 Box {
@@ -150,7 +150,7 @@ ScrolledWindow page {
               }
 
               Adw.ActionRow {
-                title: "Until";
+                title: _("Until");
 
                 [suffix]
                 Box {
@@ -187,7 +187,7 @@ ScrolledWindow page {
             }
 
             Adw.PreferencesRow accent_row {
-              title: "Accent Color";
+              title: _("Accent Color");
               activatable: false;
 
               child: Box {
@@ -199,7 +199,7 @@ ScrolledWindow page {
                 margin-end: 12;
 
                 Label {
-                  label: "Accent Color";
+                  label: _("Accent Color");
                   xalign: 0;
                 }
 
@@ -208,7 +208,7 @@ ScrolledWindow page {
                   line-spacing: 6;
 
                   ToggleButton blue {
-                    tooltip-text: "Blue";
+                    tooltip-text: _("Blue");
                     icon-name: "object-select-symbolic";
 
                     styles [
@@ -218,7 +218,7 @@ ScrolledWindow page {
                   }
 
                   ToggleButton teal {
-                    tooltip-text: "Teal";
+                    tooltip-text: _("Teal");
                     icon-name: "object-select-symbolic";
                     group: blue;
 
@@ -229,7 +229,7 @@ ScrolledWindow page {
                   }
 
                   ToggleButton green {
-                    tooltip-text: "Green";
+                    tooltip-text: _("Green");
                     icon-name: "object-select-symbolic";
                     group: blue;
 
@@ -240,7 +240,7 @@ ScrolledWindow page {
                   }
 
                   ToggleButton yellow {
-                    tooltip-text: "Yellow";
+                    tooltip-text: _("Yellow");
                     icon-name: "object-select-symbolic";
                     group: blue;
 
@@ -251,7 +251,7 @@ ScrolledWindow page {
                   }
 
                   ToggleButton orange {
-                    tooltip-text: "Orange";
+                    tooltip-text: _("Orange");
                     icon-name: "object-select-symbolic";
                     group: blue;
 
@@ -262,7 +262,7 @@ ScrolledWindow page {
                   }
 
                   ToggleButton red {
-                    tooltip-text: "Red";
+                    tooltip-text: _("Red");
                     icon-name: "object-select-symbolic";
                     group: blue;
 
@@ -273,7 +273,7 @@ ScrolledWindow page {
                   }
 
                   ToggleButton pink {
-                    tooltip-text: "Pink";
+                    tooltip-text: _("Pink");
                     icon-name: "object-select-symbolic";
                     group: blue;
 
@@ -284,7 +284,7 @@ ScrolledWindow page {
                   }
 
                   ToggleButton purple {
-                    tooltip-text: "Purple";
+                    tooltip-text: _("Purple");
                     icon-name: "object-select-symbolic";
                     group: blue;
 
@@ -295,7 +295,7 @@ ScrolledWindow page {
                   }
 
                   ToggleButton slate {
-                    tooltip-text: "Slate";
+                    tooltip-text: _("Slate");
                     icon-name: "object-select-symbolic";
                     group: blue;
 
@@ -315,7 +315,7 @@ ScrolledWindow page {
           spacing: 12;
 
           Adw.PreferencesGroup background_group {
-            title: "Background";
+            title: _("Background");
 
             header-suffix: Adw.ToggleGroup wallpaper_time {
               valign: center;
@@ -323,20 +323,20 @@ ScrolledWindow page {
 
               Adw.Toggle {
                 name: "both";
-                label: "Both";
-                tooltip: "A picture chosen is shown day and night";
+                label: _("Both");
+                tooltip: _("A picture chosen is shown day and night");
               }
 
               Adw.Toggle {
                 name: "day";
-                label: "Day";
-                tooltip: "A picture chosen is shown in the light style";
+                label: _("Day");
+                tooltip: _("A picture chosen is shown in the light style");
               }
 
               Adw.Toggle {
                 name: "night";
-                label: "Night";
-                tooltip: "A picture chosen is shown in the dark style";
+                label: _("Night");
+                tooltip: _("A picture chosen is shown in the dark style");
               }
             };
 
@@ -357,23 +357,23 @@ ScrolledWindow page {
 
           Adw.PreferencesGroup {
             Adw.ComboRow picture_position {
-              title: "Picture Position";
+              title: _("Picture Position");
 
               model: StringList {
                 strings [
-                  "Zoom",
-                  "Centered",
-                  "Scaled",
-                  "Stretched",
-                  "Tiled",
-                  "Spanned",
+                  _("Zoom"),
+                  _("Centered"),
+                  _("Scaled"),
+                  _("Stretched"),
+                  _("Tiled"),
+                  _("Spanned"),
                 ]
               };
             }
 
             Adw.ActionRow {
-              title: "Color";
-              subtitle: "Around a picture that does not fill the display, or without one";
+              title: _("Color");
+              subtitle: _("Around a picture that does not fill the display, or without one");
               activatable-widget: background_color;
 
               [suffix]
@@ -389,47 +389,47 @@ ScrolledWindow page {
         }
 
         Adw.PreferencesGroup themes_group {
-          title: "Themes";
+          title: _("Themes");
 
           Adw.ComboRow icon_theme {
-            title: "Icons";
+            title: _("Icons");
 
             model: StringList {};
           }
 
           Adw.ComboRow cursor_theme {
-            title: "Cursor";
+            title: _("Cursor");
 
             model: StringList {};
           }
 
           Adw.ComboRow cursor_size {
-            title: "Cursor Size";
+            title: _("Cursor Size");
 
             model: StringList {
               strings [
-                "Default",
-                "Medium",
-                "Large",
-                "Larger",
-                "Largest",
+                _("Default"),
+                _("Medium"),
+                _("Large"),
+                _("Larger"),
+                _("Largest"),
               ]
             };
           }
 
           Adw.ComboRow gtk_theme {
-            title: "GTK 3 Apps";
-            subtitle: "Newer apps keep their own look";
+            title: _("GTK 3 Apps");
+            subtitle: _("Newer apps keep their own look");
 
             model: StringList {};
           }
         }
 
         Adw.PreferencesGroup fonts_group {
-          title: "Fonts";
+          title: _("Fonts");
 
           Adw.ActionRow {
-            title: "Interface";
+            title: _("Interface");
             activatable-widget: interface_font;
 
             [suffix]
@@ -441,7 +441,7 @@ ScrolledWindow page {
           }
 
           Adw.ActionRow {
-            title: "Documents";
+            title: _("Documents");
             activatable-widget: document_font;
 
             [suffix]
@@ -453,7 +453,7 @@ ScrolledWindow page {
           }
 
           Adw.ActionRow {
-            title: "Monospace";
+            title: _("Monospace");
             activatable-widget: monospace_font;
 
             [suffix]
@@ -465,32 +465,32 @@ ScrolledWindow page {
           }
 
           Adw.ComboRow font_hinting {
-            title: "Hinting";
+            title: _("Hinting");
 
             model: StringList {
               strings [
-                "None",
-                "Slight",
-                "Medium",
-                "Full",
+                _("None"),
+                _("Slight"),
+                _("Medium"),
+                _("Full"),
               ]
             };
           }
 
           Adw.ComboRow font_antialiasing {
-            title: "Antialiasing";
+            title: _("Antialiasing");
 
             model: StringList {
               strings [
-                "None",
-                "Grayscale",
-                "Subpixel",
+                _("None"),
+                _("Grayscale"),
+                _("Subpixel"),
               ]
             };
           }
 
           Adw.SpinRow text_scaling {
-            title: "Scaling Factor";
+            title: _("Scaling Factor");
             digits: 2;
 
             adjustment: Adjustment {
@@ -503,33 +503,33 @@ ScrolledWindow page {
         }
 
         Adw.PreferencesGroup windows_group {
-          title: "Windows";
+          title: _("Windows");
 
           Adw.ComboRow button_set {
-            title: "Titlebar Buttons";
+            title: _("Titlebar Buttons");
 
             model: StringList {
               strings [
-                "Close Only",
-                "Minimize and Close",
-                "Minimize, Maximize and Close",
+                _("Close Only"),
+                _("Minimize and Close"),
+                _("Minimize, Maximize and Close"),
               ]
             };
           }
 
           Adw.ComboRow button_side {
-            title: "Button Placement";
+            title: _("Button Placement");
 
             model: StringList {
               strings [
-                "Right",
-                "Left",
+                _("Right"),
+                _("Left"),
               ]
             };
           }
 
           Adw.ActionRow {
-            title: "Titlebar Font";
+            title: _("Titlebar Font");
             activatable-widget: title_font;
 
             [suffix]
@@ -543,13 +543,13 @@ ScrolledWindow page {
 
         Adw.PreferencesGroup motion_group {
           Adw.SwitchRow animations {
-            title: "Animations";
-            subtitle: "Windows open, close and change size with short animations";
+            title: _("Animations");
+            subtitle: _("Windows open, close and change size with short animations");
           }
 
           Adw.ActionRow animation_speed_row {
-            title: "Animation Speed";
-            subtitle: "From half as fast to twice as fast";
+            title: _("Animation Speed");
+            subtitle: _("From half as fast to twice as fast");
 
             [suffix]
             Scale animation_speed {
@@ -572,28 +572,28 @@ ScrolledWindow page {
           }
 
           Adw.ComboRow minimize_effect {
-            title: "Minimize Effect";
+            title: _("Minimize Effect");
 
             model: StringList {
               strings [
-                "Scale",
-                "Magic Lamp",
+                _("Scale"),
+                _("Magic Lamp"),
               ]
             };
           }
         }
 
         Adw.PreferencesGroup shell_group {
-          title: "Shell";
+          title: _("Shell");
 
           Adw.SwitchRow glass {
-            title: "Glass";
-            subtitle: "What is behind the dock, the menus and the top bar's islands shows through them";
+            title: _("Glass");
+            subtitle: _("What is behind the dock, the menus and the top bar's islands shows through them");
           }
 
           Adw.ActionRow glass_clarity_row {
-            title: "Clarity";
-            subtitle: "From frosted to as clear as keeps text readable";
+            title: _("Clarity");
+            subtitle: _("From frosted to as clear as keeps text readable");
 
             [suffix]
             Scale glass_clarity {
@@ -611,8 +611,8 @@ ScrolledWindow page {
           }
 
           Adw.SwitchRow shell_dark {
-            title: "Always Dark";
-            subtitle: "The dock, the top bar and its menus stay dark in the light style too";
+            title: _("Always Dark");
+            subtitle: _("The dock, the top bar and its menus stay dark in the light style too");
           }
         }
       };

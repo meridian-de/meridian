@@ -2,7 +2,7 @@ using Gtk 4.0;
 using Adw 1;
 
 Adw.Dialog dialog {
-  title: "Add Shortcut";
+  title: _("Add Shortcut");
   focus-widget: name;
   content-width: 420;
 
@@ -14,12 +14,12 @@ Adw.Dialog dialog {
 
       [start]
       Button cancel {
-        label: "Cancel";
+        label: _("Cancel");
       }
 
       [end]
       Button save {
-        label: "Add";
+        label: _("Add");
         sensitive: false;
 
         styles [
@@ -31,11 +31,11 @@ Adw.Dialog dialog {
     content: Adw.PreferencesPage {
       Adw.PreferencesGroup {
         Adw.EntryRow name {
-          title: "Name";
+          title: _("Name");
         }
 
         Adw.EntryRow command {
-          title: "Command";
+          title: _("Command");
         }
       }
     };

@@ -9,6 +9,7 @@ use std::{
 };
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 
 use crate::{
     bus::{self, Properties, get, object_path},
@@ -113,11 +114,9 @@ impl Bluetooth {
         self.showing.set(true);
         self.group.set_visible(snapshot.adapter.is_some());
         self.switch.set_active(snapshot.powered);
-        self.group.set_description(if snapshot.powered {
-            None
-        } else {
-            Some("Bluetooth is off")
-        });
+        let off = gettext("Bluetooth is off");
+        self.group
+            .set_description((!snapshot.powered).then_some(off.as_str()));
         self.showing.set(false);
         self.devices.remove_all();
         self.nearby.remove_all();
@@ -161,19 +160,19 @@ impl Bluetooth {
 
     fn paired_row(self: &Rc<Self>, device: &Device) -> adw::ActionRow {
         let row = Self::device_row(device);
-        row.set_subtitle(if device.connected {
-            "Connected"
+        row.set_subtitle(&if device.connected {
+            gettext("Connected")
         } else {
-            "Not Connected"
+            gettext("Not Connected")
         });
         row.set_activatable(true);
         let (weak, path, connected) = (Rc::downgrade(self), device.path.clone(), device.connected);
         row.connect_activated(move |row| {
             if let Some(connection) = weak.upgrade().and_then(|b| b.connection.borrow().clone()) {
-                row.set_subtitle(if connected {
-                    "Disconnecting…"
+                row.set_subtitle(&if connected {
+                    gettext("Disconnecting…")
                 } else {
-                    "Connecting…"
+                    gettext("Connecting…")
                 });
                 let method = if connected { "Disconnect" } else { "Connect" };
                 bus::call(&connection, SERVICE, &path, DEVICE, method, None);
@@ -181,7 +180,7 @@ impl Bluetooth {
         });
         let forget = gtk::Button::builder()
             .icon_name("user-trash-symbolic")
-            .tooltip_text("Forget")
+            .tooltip_text(gettext("Forget"))
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
@@ -217,7 +216,7 @@ impl Bluetooth {
             else {
                 return;
             };
-            row.set_subtitle("Pairing…");
+            row.set_subtitle(&gettext("Pairing…"));
             let path = path.clone();
             glib::spawn_future_local(async move {
                 for method in ["Pair", "Connect"] {

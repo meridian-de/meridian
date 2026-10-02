@@ -4,6 +4,7 @@
 //! reads, and where the shell saves screenshots.
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 use serde::Deserialize;
 
 use crate::rows::{builder, installed_settings, object, write};
@@ -127,7 +128,9 @@ fn follow_screenshot_folder(builder: &gtk::Builder, behaviour: &gio::Settings) {
     reset.connect_clicked(move |_| write(&settings, SCREENSHOT_FOLDER, &"".to_variant()));
     let settings = behaviour.clone();
     row.connect_activated(move |row| {
-        let dialog = gtk::FileDialog::builder().title("Choose a Folder").build();
+        let dialog = gtk::FileDialog::builder()
+            .title(gettext("Choose a Folder"))
+            .build();
         let settings = settings.clone();
         dialog.select_folder(
             row.root().and_downcast_ref::<gtk::Window>(),

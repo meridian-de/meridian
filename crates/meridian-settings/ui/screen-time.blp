@@ -4,13 +4,15 @@ using Adw 1;
 Adw.PreferencesPage page {
   Adw.PreferencesGroup keep_group {
     Adw.SwitchRow keep {
-      title: "Keep Screen Time";
-      subtitle: "How long the screen is on each day and each app is in front, kept on this computer for four weeks, and forgotten when turned off";
+      title: _("Keep Screen Time");
+      subtitle: _(
+        "How long the screen is on each day and each app is in front, kept on this computer for four weeks, and forgotten when turned off"
+      );
     }
   }
 
   Adw.PreferencesGroup week_group {
-    title: "Last Seven Days";
+    title: _("Last Seven Days");
 
     Box week {
       homogeneous: true;

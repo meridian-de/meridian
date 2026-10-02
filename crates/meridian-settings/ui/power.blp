@@ -3,12 +3,12 @@ using Adw 1;
 
 Adw.PreferencesPage page {
   Adw.PreferencesGroup mode_group {
-    title: "Power Mode";
+    title: _("Power Mode");
     visible: false;
 
     Adw.ActionRow performance_row {
-      title: "Performance";
-      subtitle: "Fastest, using the most power";
+      title: _("Performance");
+      subtitle: _("Fastest, using the most power");
       activatable-widget: performance;
 
       [prefix]
@@ -18,8 +18,8 @@ Adw.PreferencesPage page {
     }
 
     Adw.ActionRow balanced_row {
-      title: "Balanced";
-      subtitle: "Fast when needed, saving power otherwise";
+      title: _("Balanced");
+      subtitle: _("Fast when needed, saving power otherwise");
       activatable-widget: balanced;
 
       [prefix]
@@ -30,8 +30,8 @@ Adw.PreferencesPage page {
     }
 
     Adw.ActionRow power_saver_row {
-      title: "Power Saver";
-      subtitle: "Slower and cooler, for the battery to last";
+      title: _("Power Saver");
+      subtitle: _("Slower and cooler, for the battery to last");
       activatable-widget: power_saver;
 
       [prefix]
@@ -43,61 +43,61 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup battery_group {
-    title: "Battery";
+    title: _("Battery");
     visible: false;
 
     Adw.SwitchRow battery_percentage {
-      title: "Show Battery Percentage";
-      subtitle: "Beside the battery in the top bar";
+      title: _("Show Battery Percentage");
+      subtitle: _("Beside the battery in the top bar");
     }
   }
 
   Adw.PreferencesGroup blank_group {
-    title: "Screen";
+    title: _("Screen");
 
     Adw.ComboRow blank_delay {
-      title: "Blank Screen Delay";
-      subtitle: "How long without input before the screen turns off";
+      title: _("Blank Screen Delay");
+      subtitle: _("How long without input before the screen turns off");
 
       model: StringList {
         strings [
-          "1 minute",
-          "2 minutes",
-          "3 minutes",
-          "4 minutes",
-          "5 minutes",
-          "8 minutes",
-          "10 minutes",
-          "12 minutes",
-          "15 minutes",
-          "Never",
+          _("1 minute"),
+          _("2 minutes"),
+          _("3 minutes"),
+          _("4 minutes"),
+          _("5 minutes"),
+          _("8 minutes"),
+          _("10 minutes"),
+          _("12 minutes"),
+          _("15 minutes"),
+          _("Never"),
         ]
       };
     }
   }
 
   Adw.PreferencesGroup lock_group {
-    title: "Screen Lock";
+    title: _("Screen Lock");
 
     Adw.SwitchRow lock_enabled {
-      title: "Automatic Screen Lock";
-      subtitle: "Lock after the screen turns off, and before the computer sleeps";
+      title: _("Automatic Screen Lock");
+      subtitle: _("Lock after the screen turns off, and before the computer sleeps");
     }
 
     Adw.ComboRow lock_delay {
-      title: "Lock Delay";
-      subtitle: "How long after the screen turns off it locks";
+      title: _("Lock Delay");
+      subtitle: _("How long after the screen turns off it locks");
 
       model: StringList {
         strings [
-          "Screen Turns Off",
-          "30 seconds",
-          "1 minute",
-          "2 minutes",
-          "3 minutes",
-          "5 minutes",
-          "30 minutes",
-          "1 hour",
+          _("Screen Turns Off"),
+          _("30 seconds"),
+          _("1 minute"),
+          _("2 minutes"),
+          _("3 minutes"),
+          _("5 minutes"),
+          _("30 minutes"),
+          _("1 hour"),
         ]
       };
     }

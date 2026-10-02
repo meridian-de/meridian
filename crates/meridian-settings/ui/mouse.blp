@@ -3,22 +3,22 @@ using Adw 1;
 
 Adw.PreferencesPage page {
   Adw.PreferencesGroup mouse_group {
-    title: "Mouse";
+    title: _("Mouse");
 
     Adw.ComboRow primary_button {
-      title: "Primary Button";
-      subtitle: "The button that clicks, on the mouse and the touchpad";
+      title: _("Primary Button");
+      subtitle: _("The button that clicks, on the mouse and the touchpad");
 
       model: StringList {
         strings [
-          "Left",
-          "Right",
+          _("Left"),
+          _("Right"),
         ]
       };
     }
 
     Adw.ActionRow {
-      title: "Pointer Speed";
+      title: _("Pointer Speed");
 
       [suffix]
       Scale mouse_speed {
@@ -36,29 +36,29 @@ Adw.PreferencesPage page {
     }
 
     Adw.SwitchRow mouse_acceleration {
-      title: "Mouse Acceleration";
-      subtitle: "The pointer goes further the faster the mouse moves";
+      title: _("Mouse Acceleration");
+      subtitle: _("The pointer goes further the faster the mouse moves");
     }
 
     Adw.SwitchRow mouse_natural {
-      title: "Natural Scrolling";
-      subtitle: "The content moves the way the wheel turns";
+      title: _("Natural Scrolling");
+      subtitle: _("The content moves the way the wheel turns");
     }
   }
 
   Adw.PreferencesGroup touchpad_group {
-    title: "Touchpad";
+    title: _("Touchpad");
 
     Adw.SwitchRow touchpad_enabled {
-      title: "Touchpad";
+      title: _("Touchpad");
     }
 
     Adw.SwitchRow disable_while_typing {
-      title: "Disable While Typing";
+      title: _("Disable While Typing");
     }
 
     Adw.ActionRow {
-      title: "Pointer Speed";
+      title: _("Pointer Speed");
 
       [suffix]
       Scale touchpad_speed {
@@ -76,33 +76,33 @@ Adw.PreferencesPage page {
     }
 
     Adw.SwitchRow tap_to_click {
-      title: "Tap to Click";
+      title: _("Tap to Click");
     }
 
     Adw.SwitchRow touchpad_natural {
-      title: "Natural Scrolling";
-      subtitle: "The content moves the way the fingers do";
+      title: _("Natural Scrolling");
+      subtitle: _("The content moves the way the fingers do");
     }
 
     Adw.ComboRow scrolling {
-      title: "Scrolling";
+      title: _("Scrolling");
 
       model: StringList {
         strings [
-          "Two Fingers",
-          "Along the Edge",
-          "Off",
+          _("Two Fingers"),
+          _("Along the Edge"),
+          _("Off"),
         ]
       };
     }
 
     Adw.ComboRow secondary_click {
-      title: "Secondary Click";
+      title: _("Secondary Click");
 
       model: StringList {
         strings [
-          "Two Fingers",
-          "Bottom Right Corner",
+          _("Two Fingers"),
+          _("Bottom Right Corner"),
         ]
       };
     }

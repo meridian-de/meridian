@@ -3,23 +3,23 @@ using Adw 1;
 
 Adw.PreferencesPage page {
   Adw.PreferencesGroup dock_group {
-    title: "Dock";
-    description: "Apps are pinned and unpinned from their icon's menu in the dock";
+    title: _("Dock");
+    description: _("Apps are pinned and unpinned from their icon's menu in the dock");
 
     Adw.ComboRow visibility {
-      title: "Auto-Hide";
+      title: _("Auto-Hide");
 
       model: StringList {
         strings [
-          "Off",
-          "Smart",
-          "Always",
+          _("Off"),
+          _("Smart"),
+          _("Always"),
         ]
       };
     }
 
     Adw.ActionRow {
-      title: "Icon Size";
+      title: _("Icon Size");
 
       [suffix]
       Scale icon_size {
@@ -37,12 +37,12 @@ Adw.PreferencesPage page {
     }
 
     Adw.SwitchRow magnification {
-      title: "Magnification";
-      subtitle: "Icons grow as the pointer passes over them";
+      title: _("Magnification");
+      subtitle: _("Icons grow as the pointer passes over them");
     }
 
     Adw.ActionRow magnification_size {
-      title: "Magnification Size";
+      title: _("Magnification Size");
 
       [suffix]
       Scale magnification_scale {
@@ -60,32 +60,32 @@ Adw.PreferencesPage page {
     }
 
     Adw.SwitchRow current_workspace_only {
-      title: "Only Apps on the Workspace Shown";
-      subtitle: "Pinned apps stay";
+      title: _("Only Apps on the Workspace Shown");
+      subtitle: _("Pinned apps stay");
     }
 
     Adw.SwitchRow hide_minimized_apps {
-      title: "Hide Minimized Apps";
-      subtitle: "Apps that cannot open another window go while all their windows are minimized";
+      title: _("Hide Minimized Apps");
+      subtitle: _("Apps that cannot open another window go while all their windows are minimized");
     }
 
     Adw.SwitchRow live_previews {
-      title: "Live Previews";
-      subtitle: "Minimized windows keep drawing in the dock, which uses more power";
+      title: _("Live Previews");
+      subtitle: _("Minimized windows keep drawing in the dock, which uses more power");
     }
   }
 
   Adw.PreferencesGroup applets_group {
-    title: "Applets";
-    description: "Show Apps leads the dock, the others follow the apps and minimized windows";
+    title: _("Applets");
+    description: _("Show Apps leads the dock, the others follow the apps and minimized windows");
 
     Adw.SwitchRow show_launcher {
-      title: "Show Apps";
-      subtitle: "Every app, in pages of icons over the display";
+      title: _("Show Apps");
+      subtitle: _("Every app, in pages of icons over the display");
     }
 
     Adw.ActionRow launcher_icon_row {
-      title: "Show Apps Icon";
+      title: _("Show Apps Icon");
 
       [suffix]
       Adw.ToggleGroup launcher_icon {
@@ -94,26 +94,26 @@ Adw.PreferencesPage page {
         Adw.Toggle {
           name: "view-app-grid-symbolic";
           icon-name: "view-app-grid-symbolic";
-          tooltip: "Grid";
+          tooltip: _("Grid");
         }
 
         Adw.Toggle {
           name: "view-grid-symbolic";
           icon-name: "view-grid-symbolic";
-          tooltip: "Squares";
+          tooltip: _("Squares");
         }
 
         Adw.Toggle {
           name: "open-menu-symbolic";
           icon-name: "open-menu-symbolic";
-          tooltip: "Menu";
+          tooltip: _("Menu");
         }
       }
 
       [suffix]
       Button launcher_image {
         valign: center;
-        tooltip-text: "Choose Image…";
+        tooltip-text: _("Choose Image…");
 
         styles [
           "flat",
@@ -126,21 +126,21 @@ Adw.PreferencesPage page {
     }
 
     Adw.SwitchRow show_downloads {
-      title: "Downloads";
+      title: _("Downloads");
     }
 
     Adw.SwitchRow show_devices {
-      title: "Drives Plugged In";
+      title: _("Drives Plugged In");
     }
 
     Adw.SwitchRow show_trash {
-      title: "Trash";
+      title: _("Trash");
     }
   }
 
   Adw.PreferencesGroup folders_group {
-    title: "Folders";
-    description: "Folders dropped on the dock are listed here too";
+    title: _("Folders");
+    description: _("Folders dropped on the dock are listed here too");
 
     ListBox folders {
       selection-mode: none;
@@ -150,7 +150,7 @@ Adw.PreferencesPage page {
       ]
 
       Adw.ButtonRow add_folder {
-        title: "Add Folder…";
+        title: _("Add Folder…");
         start-icon-name: "list-add-symbolic";
       }
     }

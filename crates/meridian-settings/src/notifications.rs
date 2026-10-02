@@ -5,6 +5,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
+use meridian_i18n::{gettext, gettext_noop};
 
 use crate::rows::{bind_time, builder, installed_settings, object};
 
@@ -12,10 +13,10 @@ const APP_SCHEMA: &str = "org.gnome.desktop.notifications.application";
 const APP_PATH: &str = "/org/gnome/desktop/notifications/application";
 const CHILDREN: &str = "application-children";
 const APP_SWITCHES: [(&str, &str); 4] = [
-    ("enable", "Notifications"),
-    ("show-banners", "Banners"),
-    ("enable-sound-alerts", "Sound"),
-    ("show-in-lock-screen", "On the Lock Screen"),
+    ("enable", gettext_noop("Notifications")),
+    ("show-banners", gettext_noop("Banners")),
+    ("enable-sound-alerts", gettext_noop("Sound")),
+    ("show-in-lock-screen", gettext_noop("On the Lock Screen")),
 ];
 
 pub fn page() -> gtk::Widget {
@@ -133,20 +134,24 @@ fn app_row(settings: &gio::Settings, child: &str) -> adw::ExpanderRow {
     icon.set_pixel_size(32);
     row.add_prefix(&icon);
     for (key, title) in APP_SWITCHES {
-        let switch = adw::SwitchRow::builder().title(title).build();
+        let switch = adw::SwitchRow::builder().title(gettext(title)).build();
         settings.bind(key, &switch, "active").build();
         row.add_row(&switch);
     }
     // Off, while the app's notifications are kept out.
     let enabled = settings.boolean("enable");
-    row.set_subtitle(if enabled { "" } else { "Off" });
+    row.set_subtitle(&if enabled {
+        String::new()
+    } else {
+        gettext("Off")
+    });
     let shown = row.downgrade();
     settings.connect_changed(Some("enable"), move |settings, _| {
         if let Some(row) = shown.upgrade() {
-            row.set_subtitle(if settings.boolean("enable") {
-                ""
+            row.set_subtitle(&if settings.boolean("enable") {
+                String::new()
             } else {
-                "Off"
+                gettext("Off")
             });
         }
     });

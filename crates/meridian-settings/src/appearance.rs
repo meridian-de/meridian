@@ -10,6 +10,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::gdk;
+use meridian_i18n::{gettext, ngettext_f};
 
 use crate::{
     rows::{bind_choices, bind_time, builder, installed_settings, object, write},
@@ -266,7 +267,15 @@ fn bind_themes(builder: &gtk::Builder, interface: &gio::Settings) {
         interface,
         "cursor-size",
         CURSOR_SIZES.map(|size| size.to_variant()).into(),
-        Some(|size| format!("{} Pixels", size.get::<i32>().unwrap_or_default())),
+        Some(|size| {
+            let size = size.get::<i32>().unwrap_or_default();
+            ngettext_f(
+                "{size} Pixel",
+                "{size} Pixels",
+                size.unsigned_abs(),
+                &[("size", &size.to_string())],
+            )
+        }),
     );
 }
 
@@ -413,7 +422,7 @@ impl Background {
             .map(ToVariant::to_variant)
             .into(),
             // The one value left out, which hides the picture.
-            Some(|_| "None".to_owned()),
+            Some(|_| gettext("None")),
         );
         // The compositor reads the color as #rrggbb and nothing else.
         background
@@ -514,7 +523,7 @@ impl Background {
         if wallpaper.added {
             let remove = gtk::Button::builder()
                 .icon_name("user-trash-symbolic")
-                .tooltip_text("Remove Picture")
+                .tooltip_text(gettext("Remove Picture"))
                 .halign(gtk::Align::End)
                 .valign(gtk::Align::Start)
                 .margin_top(6)
@@ -636,12 +645,12 @@ impl Background {
 
     fn choose(self: &Rc<Self>, parent: &gtk::Widget) {
         let pictures = gtk::FileFilter::new();
-        pictures.set_name(Some("Pictures"));
+        pictures.set_name(Some(&gettext("Pictures")));
         pictures.add_mime_type("image/*");
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&pictures);
         let dialog = gtk::FileDialog::builder()
-            .title("Add a Picture")
+            .title(gettext("Add a Picture"))
             .filters(&filters)
             .default_filter(&pictures)
             .build();
@@ -727,7 +736,7 @@ fn add_tile() -> gtk::FlowBoxChild {
         .valign(gtk::Align::Center)
         .build();
     label.append(&gtk::Image::from_icon_name("list-add-symbolic"));
-    label.append(&gtk::Label::new(Some("Add Picture…")));
+    label.append(&gtk::Label::new(Some(&gettext("Add Picture…"))));
     let space = Thumb::default();
     space.add_css_class("add");
     let overlay = gtk::Overlay::builder().child(&space).build();

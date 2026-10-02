@@ -6,6 +6,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
 use glib::{Variant, VariantDict};
+use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use serde::Deserialize;
 
 use crate::rows::{builder, installed_settings, object, row_button, write};
@@ -124,55 +125,64 @@ impl Rule {
         dict.end()
     }
 
-    fn title(&self) -> &str {
+    fn title(&self) -> String {
         if self.app_id.is_empty() {
-            "Any App"
+            gettext("Any App")
         } else {
-            &self.app_id
+            self.app_id.clone()
         }
     }
 
     fn describe(&self) -> String {
         let mut parts = Vec::new();
         if !self.title.is_empty() {
-            parts.push(format!("Titled “{}”", self.title));
+            parts.push(gettext_f("Titled “{title}”", &[("title", &self.title)]));
         }
         if !self.tag.is_empty() {
-            parts.push(format!("Tagged “{}”", self.tag));
+            parts.push(gettext_f("Tagged “{tag}”", &[("tag", &self.tag)]));
         }
         if self.workspace > 0 {
-            parts.push(format!("Workspace {}", self.workspace));
+            parts.push(gettext_f(
+                "Workspace {number}",
+                &[("number", &self.workspace.to_string())],
+            ));
         }
         if let Some((width, height)) = self.size {
             parts.push(format!("{width}×{height}"));
         }
         if let Some((x, y)) = self.position {
-            parts.push(format!("At {x}, {y}"));
+            parts.push(gettext_f(
+                "At {x}, {y}",
+                &[("x", &x.to_string()), ("y", &y.to_string())],
+            ));
         }
         for (on, what) in [
-            (self.maximized, "Maximized"),
-            (self.above, "Always on Top"),
-            (self.sticky, "On Every Workspace"),
+            (self.maximized, gettext_noop("Maximized")),
+            (self.above, gettext_noop("Always on Top")),
+            (self.sticky, gettext_noop("On Every Workspace")),
         ] {
             if on {
-                parts.push(what.to_owned());
+                parts.push(gettext(what));
             }
         }
         if self.opacity < 100 {
-            parts.push(format!("{}% Opaque", self.opacity));
+            parts.push(gettext_f(
+                "{percent}% Opaque",
+                &[("percent", &self.opacity.to_string())],
+            ));
         }
         match self.titlebar {
-            Some(true) => parts.push("With a Titlebar".to_owned()),
-            Some(false) => parts.push("Without a Titlebar".to_owned()),
+            Some(true) => parts.push(gettext("With a Titlebar")),
+            Some(false) => parts.push(gettext("Without a Titlebar")),
             None => {}
         }
         match self.shadow {
-            Some(true) => parts.push("With Shadow and Corners".to_owned()),
-            Some(false) => parts.push("Without Shadow and Corners".to_owned()),
+            Some(true) => parts.push(gettext("With Shadow and Corners")),
+            Some(false) => parts.push(gettext("Without Shadow and Corners")),
             None => {}
         }
         if self.hidden_from_captures {
-            parts.push("Hidden From Screen Captures".to_owned());
+            parts.push(gettext("Hidden From Screen Captures"));
         }
         parts.join(" · ")
     }
@@ -240,7 +250,7 @@ impl Rules {
                 .subtitle(rule.describe())
                 .activatable(true)
                 .build();
-            let remove = row_button("user-trash-symbolic", "Remove");
+            let remove = row_button("user-trash-symbolic", &gettext("Remove"));
             row.add_suffix(&remove);
             let weak = Rc::downgrade(self);
             row.connect_activated(move |_| {
@@ -269,8 +279,8 @@ impl Rules {
         let rules = self.rules();
         let editing = index.filter(|&index| index < rules.len());
         if let Some(rule) = editing.and_then(|index| rules.get(index)) {
-            form.dialog.set_title("Edit Rule");
-            form.save.set_label("Save");
+            form.dialog.set_title(&gettext("Edit Rule"));
+            form.save.set_label(&gettext("Save"));
             form.fill(rule);
         }
         let owner = form.dialog.downgrade();
@@ -421,7 +431,7 @@ impl Form {
                 if windows.is_empty() {
                     list.append(
                         &gtk::Label::builder()
-                            .label("No Windows")
+                            .label(gettext("No Windows"))
                             .margin_top(12)
                             .margin_bottom(12)
                             .css_classes(["dim-label"])
@@ -439,7 +449,10 @@ impl Form {
                         .subtitle(if window.tag.is_empty() {
                             window.app_id.clone()
                         } else {
-                            format!("{}, tagged “{}”", window.app_id, window.tag)
+                            gettext_f(
+                                "{app}, tagged “{tag}”",
+                                &[("app", &window.app_id), ("tag", &window.tag)],
+                            )
                         })
                         .activatable(true)
                         .build();

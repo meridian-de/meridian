@@ -10,6 +10,7 @@ use std::{
 };
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 
 use crate::rows::{builder, object};
 
@@ -152,10 +153,10 @@ impl Autostart {
             }
         }
         self.added.set_visible(added > 0);
-        self.added_group.set_description(Some(if added > 0 {
-            "Apps started each time you log in"
+        self.added_group.set_description(Some(&if added > 0 {
+            gettext("Apps started each time you log in")
         } else {
-            "Nothing of yours starts at login"
+            gettext("Nothing of yours starts at login")
         }));
         self.system_group.set_visible(system > 0);
     }
@@ -177,7 +178,7 @@ impl Autostart {
         if !entry.system {
             let remove = gtk::Button::builder()
                 .icon_name("user-trash-symbolic")
-                .tooltip_text("Remove")
+                .tooltip_text(gettext("Remove"))
                 .valign(gtk::Align::Center)
                 .css_classes(["flat"])
                 .build();
@@ -215,7 +216,7 @@ impl Autostart {
         let store = gio::ListStore::new::<gio::AppInfo>();
         store.extend_from_slice(&apps);
         let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search apps")
+            .placeholder_text(gettext("Search apps"))
             .search_delay(0)
             .build();
         let filter = gtk::StringFilter::builder()
@@ -281,7 +282,7 @@ impl Autostart {
         toolbar.add_top_bar(&adw::HeaderBar::new());
         toolbar.set_content(Some(&content));
         let dialog = adw::Dialog::builder()
-            .title("Add an App")
+            .title(gettext("Add an App"))
             .content_width(420)
             .content_height(480)
             .child(&toolbar)

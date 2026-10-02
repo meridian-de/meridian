@@ -3,6 +3,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 
 use crate::rows::{bind_choices, bind_switch, builder, installed_settings, object, write};
 
@@ -70,9 +71,9 @@ pub fn page() -> gtk::Widget {
                 vec!["fingers".to_variant(), "areas".to_variant()],
                 Some(|method| {
                     if method.str() == Some("none") {
-                        "Off".to_owned()
+                        gettext("Off")
                     } else {
-                        "Device Default".to_owned()
+                        gettext("Device Default")
                     }
                 }),
             );

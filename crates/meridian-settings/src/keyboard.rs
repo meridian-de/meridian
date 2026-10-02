@@ -8,6 +8,7 @@ use std::{
 };
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 use serde::Deserialize;
 
 use crate::rows::{builder, installed_settings, object, write};
@@ -112,8 +113,8 @@ impl Keyboard {
         let sources = self.sources();
         if sources.is_empty() {
             let row = adw::ActionRow::builder()
-                .title("System Default")
-                .subtitle("The layout the session was started with")
+                .title(gettext("System Default"))
+                .subtitle(gettext("The layout the session was started with"))
                 .build();
             self.list.insert(&row, 0);
             return;
@@ -124,17 +125,21 @@ impl Keyboard {
                 .title(self.describe(source))
                 .build();
             if index > 0 {
-                row.add_suffix(
-                    &self.source_button("go-up-symbolic", "Move Up", move |sources| {
+                row.add_suffix(&self.source_button(
+                    "go-up-symbolic",
+                    &gettext("Move Up"),
+                    move |sources| {
                         sources.swap(index - 1, index);
-                    }),
-                );
+                    },
+                ));
             }
-            row.add_suffix(
-                &self.source_button("list-remove-symbolic", "Remove", move |sources| {
+            row.add_suffix(&self.source_button(
+                "list-remove-symbolic",
+                &gettext("Remove"),
+                move |sources| {
                     sources.remove(index);
-                }),
-            );
+                },
+            ));
             self.list
                 .insert(&row, i32::try_from(index).unwrap_or(i32::MAX));
         }
