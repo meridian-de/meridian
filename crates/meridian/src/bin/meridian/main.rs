@@ -183,6 +183,8 @@ fn compositor() -> ExitCode {
         x11: !cli.greeter,
         // A headless run, as tests make, keeps nothing of the user's, and
         // the login screen has no user to keep anything for.
+        window_sizes: (!cli.headless && !cli.greeter)
+            .then(|| glib::user_state_dir().join("meridian").join("window-sizes")),
         screen_time: (!cli.headless && !cli.greeter)
             .then(|| glib::user_state_dir().join("meridian").join("screen-time")),
         ..Config::default()

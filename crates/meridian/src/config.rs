@@ -33,6 +33,9 @@ pub struct Config {
     /// Hold an X11 display for X11 apps, run by xwayland-satellite once one
     /// connects.
     pub x11: bool,
+    /// The file each app's last window size is kept in for the next start;
+    /// with none, it lasts while Meridian runs.
+    pub window_sizes: Option<PathBuf>,
     /// The file screen time is kept in, while the user keeps it; with none,
     /// it lasts while Meridian runs.
     pub screen_time: Option<PathBuf>,
@@ -75,6 +78,7 @@ impl Default for Config {
             desktop_icons_program: None,
             fade_in: false,
             x11: false,
+            window_sizes: None,
             screen_time: None,
         }
     }

@@ -122,6 +122,7 @@ use crate::{
     touch::Finger,
     wallpaper::{self, Picture},
     window::{Window, WindowId},
+    window_sizes::WindowSizes,
     workspaces::{WorkspaceList, Workspaces},
     x11::X11Display,
 };
@@ -302,6 +303,7 @@ pub struct Shell {
     pub curtain: Option<Curtain>,
     pub performance: Performance,
     pub screen_time: ScreenTime,
+    pub window_sizes: WindowSizes,
     pub warmth: Warmth,
     /// Where a game that locked the pointer wants it once it lets go, in
     /// the layout.
@@ -638,6 +640,7 @@ impl State {
             early_frame: false,
             shell: Shell {
                 screen_time: ScreenTime::load(config.screen_time.clone()),
+                window_sizes: WindowSizes::load(config.window_sizes.clone()),
                 ..Shell::new(config.desktop.clone())
             },
             pressed_button: None,

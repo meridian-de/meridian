@@ -168,6 +168,7 @@ impl State {
         else {
             return;
         };
+        self.remember_window_size(id);
         self.play_closing(id);
         let Some(index) = self.shell.windows.iter().position(|window| window.id == id) else {
             return;
@@ -376,6 +377,7 @@ impl State {
                 );
         }
         if opening && parent.is_none() {
+            self.maximize_as_last(id);
             self.apply_window_rule(id);
             self.follow_display(id);
             self.keep_picture_in_picture(id);

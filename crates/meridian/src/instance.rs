@@ -85,6 +85,7 @@ impl Instance {
                         let x11 = state.x11.as_ref().map(X11Display::name);
                         let _ = started.send(Ok((sender, x11)));
                         let ran = state.run(&mut event_loop);
+                        state.remember_window_sizes();
                         state.stop_desktop_icons();
                         ran
                     }

@@ -27,7 +27,10 @@ impl State {
     }
 
     pub(crate) fn opening_size(&self, id: WindowId) -> Option<Size<i32, Logical>> {
-        self.rule_of(id).and_then(|rule| rule.size).map(Size::from)
+        self.rule_of(id)
+            .and_then(|rule| rule.size)
+            .map(Size::from)
+            .or_else(|| self.last_size(id))
     }
 
     /// Frames a window as its client asked, unless a rule says whether it

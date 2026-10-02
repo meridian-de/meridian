@@ -72,6 +72,7 @@ mod wallpaper;
 mod window;
 mod window_menu;
 mod window_rules;
+mod window_sizes;
 mod workspaces;
 mod x11;
 
@@ -131,6 +132,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     }
     state.stop_desktop_icons();
     state.keep_screen_time();
+    state.remember_window_sizes();
     if let Some(session) = state.session.take() {
         session.end();
     }
