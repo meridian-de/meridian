@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-03 01:35+0300\n"
+"POT-Creation-Date: 2026-10-03 01:42+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -52,14 +52,18 @@ msgid "Power Off, Restart or Suspend"
 msgstr ""
 
 #: crates/meridian-lock/src/greeter.rs:847
+#: crates/meridian-shell/src/control_center.rs:488
+#: crates/meridian-shell/src/search.rs:160
 msgid "Suspend"
 msgstr ""
 
 #: crates/meridian-lock/src/greeter.rs:848
+#: crates/meridian-shell/src/search.rs:166
 msgid "Restart"
 msgstr ""
 
 #: crates/meridian-lock/src/greeter.rs:849
+#: crates/meridian-shell/src/search.rs:172
 msgid "Power Off"
 msgstr ""
 
@@ -74,18 +78,23 @@ msgid "Password"
 msgstr ""
 
 #: crates/meridian-lock/src/media.rs:107
+#: crates/meridian-shell/src/control_center/media.rs:67
 msgid "Previous"
 msgstr ""
 
 #: crates/meridian-lock/src/media.rs:112 crates/meridian-lock/src/media.rs:208
+#: crates/meridian-shell/src/control_center/media.rs:68
+#: crates/meridian-shell/src/control_center/media.rs:161
 msgid "Play"
 msgstr ""
 
 #: crates/meridian-lock/src/media.rs:115
+#: crates/meridian-shell/src/control_center/media.rs:69
 msgid "Next"
 msgstr ""
 
 #: crates/meridian-lock/src/media.rs:206
+#: crates/meridian-shell/src/control_center/media.rs:159
 msgid "Pause"
 msgstr ""
 
@@ -317,6 +326,8 @@ msgid "Share it again without asking until the app quits"
 msgstr ""
 
 #: crates/meridian-portal/src/screenshot.rs:171
+#: crates/meridian-shell/src/screenshot.rs:627
+#: crates/meridian-shell/src/screenshot/editor.rs:113
 msgid "Screenshot"
 msgstr ""
 
@@ -330,6 +341,7 @@ msgid "{app} is asking for a picture of the screen."
 msgstr ""
 
 #: crates/meridian-portal/src/screenshot.rs:178
+#: crates/meridian-shell/src/screenshot.rs:1017
 msgid "Take Screenshot"
 msgstr ""
 
@@ -383,6 +395,7 @@ msgstr ""
 #: crates/meridian-settings/src/shortcuts.rs:527
 #: crates/meridian-settings/src/shortcuts.rs:575
 #: crates/meridian-settings/src/window_rules.rs:262
+#: crates/meridian-shell/src/dock/items.rs:356
 msgid "Remove"
 msgstr ""
 
@@ -407,10 +420,12 @@ msgstr ""
 #: crates/meridian-settings/src/bluetooth.rs:166
 #: crates/meridian-settings/src/network.rs:86
 #: crates/meridian-settings/src/network.rs:343
+#: crates/meridian-shell/src/control_center/network.rs:123
 msgid "Connected"
 msgstr ""
 
 #: crates/meridian-settings/src/bluetooth.rs:168
+#: crates/meridian-shell/src/control_center/network.rs:381
 msgid "Not Connected"
 msgstr ""
 
@@ -447,6 +462,7 @@ msgstr ""
 #: crates/meridian-settings/src/date_time.rs:295
 #: crates/meridian-settings/src/window.rs:140
 #: crates/meridian-settings/ui/date-time.blp:14
+#: crates/meridian-shell/src/search.rs:130
 msgid "Date & Time"
 msgstr ""
 
@@ -653,6 +669,8 @@ msgstr ""
 #: crates/meridian-settings/src/notifications.rs:159
 #: crates/meridian-settings/ui/dock.blp:14
 #: crates/meridian-settings/ui/mouse.blp:94
+#: crates/meridian-shell/src/control_center/bluetooth.rs:128
+#: crates/meridian-shell/src/control_center/network.rs:379
 msgid "Off"
 msgstr ""
 
@@ -661,34 +679,43 @@ msgid "Device Default"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:67
+#: crates/meridian-shell/src/control_center/network.rs:104
+#: crates/meridian-shell/src/control_center/network.rs:406
 msgid "Wired"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:68
+#: crates/meridian-shell/src/control_center/network.rs:105
 msgid "USB Ethernet"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:70
+#: crates/meridian-shell/src/control_center/network.rs:107
 msgid "Mobile Broadband"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:87
+#: crates/meridian-shell/src/control_center/network.rs:124
 msgid "Connecting"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:88
+#: crates/meridian-shell/src/control_center/network.rs:125
 msgid "Disconnecting"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:89
+#: crates/meridian-shell/src/control_center/network.rs:126
 msgid "Cable Unplugged"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:90
+#: crates/meridian-shell/src/control_center/network.rs:127
 msgid "Unavailable"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:91
+#: crates/meridian-shell/src/control_center/network.rs:128
 msgid "Disconnected"
 msgstr ""
 
@@ -697,15 +724,18 @@ msgid "Wi-Fi is off"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:441
+#: crates/meridian-shell/src/control_center/network.rs:710
 msgid "Wi-Fi Password"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:443
+#: crates/meridian-shell/src/control_center/network.rs:712
 #, rust-format
 msgid "“{network}” needs a password to join."
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:538
+#: crates/meridian-shell/src/control_center/network.rs:873
 msgid "Bluetooth Tethering"
 msgstr ""
 
@@ -727,6 +757,9 @@ msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:17
 #: crates/meridian-settings/src/window.rs:62
+#: crates/meridian-shell/src/control_center/notifications.rs:225
+#: crates/meridian-shell/src/control_center/notifications.rs:1135
+#: crates/meridian-shell/src/search.rs:52
 msgid "Notifications"
 msgstr ""
 
@@ -736,6 +769,8 @@ msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:19
 #: crates/meridian-settings/src/window.rs:56
+#: crates/meridian-shell/src/control_center.rs:229
+#: crates/meridian-shell/src/search.rs:46
 msgid "Sound"
 msgstr ""
 
@@ -787,11 +822,13 @@ msgid "Under a minute"
 msgstr ""
 
 #: crates/meridian-settings/src/screen_time.rs:292
+#: crates/meridian-shell/src/control_center/notifications.rs:1284
 #, rust-format
 msgid "{minutes} min"
 msgstr ""
 
 #: crates/meridian-settings/src/screen_time.rs:293
+#: crates/meridian-shell/src/control_center/notifications.rs:1285
 #, rust-format
 msgid "{hours} h"
 msgstr ""
@@ -930,6 +967,8 @@ msgid "Open Home Folder"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:170
+#: crates/meridian-shell/src/control_center.rs:468
+#: crates/meridian-shell/src/search.rs:154
 msgid "Lock Screen"
 msgstr ""
 
@@ -960,11 +999,17 @@ msgstr ""
 #: crates/meridian-settings/src/shortcuts.rs:187
 #: crates/meridian-settings/src/window.rs:80
 #: crates/meridian-settings/ui/search.blp:6
+#: crates/meridian-shell/src/app_grid.rs:173
+#: crates/meridian-shell/src/panel.rs:607
+#: crates/meridian-shell/src/search.rs:70
+#: crates/meridian-shell/src/search_card.rs:169
+#: crates/meridian-shell/src/search_card.rs:184
 #: data/org.meridian.keybindings.gschema.xml:58
 msgid "Search"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:188
+#: crates/meridian-shell/src/control_center.rs:450
 msgid "Take a Screenshot"
 msgstr ""
 
@@ -1004,6 +1049,8 @@ msgstr ""
 #: crates/meridian-settings/src/sound.rs:307
 #: crates/meridian-settings/ui/sound.blp:34
 #: crates/meridian-settings/ui/sound.blp:78
+#: crates/meridian-shell/src/control_center.rs:287
+#: crates/meridian-shell/src/control_center.rs:1070
 msgid "Mute"
 msgstr ""
 
@@ -1047,6 +1094,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:834
 #: crates/meridian-settings/src/window_rules.rs:293
+#: crates/meridian-shell/src/screenshot/editor.rs:365
 msgid "Save"
 msgstr ""
 
@@ -1055,66 +1103,82 @@ msgid "Disabled"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:38
+#: crates/meridian-shell/src/search.rs:28
 msgid "Appearance"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:44
+#: crates/meridian-shell/src/search.rs:34
 msgid "Network & Bluetooth"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:50
+#: crates/meridian-shell/src/search.rs:40
 msgid "Displays"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:68
 #: crates/meridian-settings/ui/top-bar.blp:6
+#: crates/meridian-shell/src/panel.rs:87 crates/meridian-shell/src/search.rs:58
 msgid "Panel"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:74
-#: crates/meridian-settings/ui/dock.blp:6
+#: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:301
+#: crates/meridian-shell/src/search.rs:64
 msgid "Dock"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:86
+#: crates/meridian-shell/src/search.rs:76
 msgid "Keyboard"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:92
+#: crates/meridian-shell/src/search.rs:82
 msgid "Keyboard Shortcuts"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:98
+#: crates/meridian-shell/src/search.rs:88
 msgid "Mouse & Touchpad"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:104
+#: crates/meridian-shell/src/search.rs:94
 msgid "Multitasking"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:110
+#: crates/meridian-shell/src/search.rs:100
 msgid "Behaviour"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:116
 #: crates/meridian-settings/ui/window-rules.blp:6
+#: crates/meridian-shell/src/search.rs:106
 msgid "Window Rules"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:122
+#: crates/meridian-shell/src/control_center.rs:290
+#: crates/meridian-shell/src/search.rs:112
 msgid "Power"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:128
+#: crates/meridian-shell/src/search.rs:118
 msgid "Screen Time"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:134
 #: crates/meridian-settings/ui/default-apps.blp:6
+#: crates/meridian-shell/src/search.rs:124
 msgid "Default Apps"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:146
+#: crates/meridian-shell/src/search.rs:136
 msgid "Autostart"
 msgstr ""
 
@@ -1149,11 +1213,13 @@ msgstr ""
 
 #: crates/meridian-settings/src/window_rules.rs:170
 #: crates/meridian-settings/ui/window-rule.blp:154
+#: crates/meridian-shell/src/window_menu.rs:181
 msgid "Always on Top"
 msgstr ""
 
 #: crates/meridian-settings/src/window_rules.rs:171
 #: crates/meridian-settings/ui/window-rule.blp:158
+#: crates/meridian-shell/src/window_menu.rs:183
 msgid "On Every Workspace"
 msgstr ""
 
@@ -1238,6 +1304,7 @@ msgid "Accent Color"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:211
+#: crates/meridian-shell/src/screenshot/editor.rs:27
 msgid "Blue"
 msgstr ""
 
@@ -1246,10 +1313,12 @@ msgid "Teal"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:232
+#: crates/meridian-shell/src/screenshot/editor.rs:26
 msgid "Green"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:243
+#: crates/meridian-shell/src/screenshot/editor.rs:25
 msgid "Yellow"
 msgstr ""
 
@@ -1258,6 +1327,7 @@ msgid "Orange"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:265
+#: crates/meridian-shell/src/screenshot/editor.rs:24
 msgid "Red"
 msgstr ""
 
@@ -1638,6 +1708,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/behaviour.blp:98
 #: crates/meridian-settings/ui/power.blp:10
+#: crates/meridian-shell/src/control_center.rs:88
 msgid "Performance"
 msgstr ""
 
@@ -1732,6 +1803,8 @@ msgid "Where panels and notifications open"
 msgstr ""
 
 #: crates/meridian-settings/ui/displays.blp:29
+#: crates/meridian-shell/src/control_center.rs:278
+#: crates/meridian-shell/src/control_center.rs:647
 msgid "Brightness"
 msgstr ""
 
@@ -1761,6 +1834,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/displays.blp:56
 #: crates/meridian-settings/ui/displays.blp:60
+#: crates/meridian-shell/src/control_center.rs:368
 msgid "Night Light"
 msgstr ""
 
@@ -1865,6 +1939,7 @@ msgid ""
 msgstr ""
 
 #: crates/meridian-settings/ui/dock.blp:83
+#: crates/meridian-shell/src/dock.rs:406
 msgid "Show Apps"
 msgstr ""
 
@@ -1901,6 +1976,7 @@ msgid "Drives Plugged In"
 msgstr ""
 
 #: crates/meridian-settings/ui/dock.blp:137
+#: crates/meridian-shell/src/dock.rs:409
 msgid "Trash"
 msgstr ""
 
@@ -2042,6 +2118,10 @@ msgid "Number of Workspaces"
 msgstr ""
 
 #: crates/meridian-settings/ui/network.blp:18
+#: crates/meridian-shell/src/control_center/network.rs:211
+#: crates/meridian-shell/src/control_center/network.rs:369
+#: crates/meridian-shell/src/control_center/network.rs:467
+#: crates/meridian-shell/src/control_center/network.rs:472
 msgid "Wi-Fi"
 msgstr ""
 
@@ -2054,6 +2134,7 @@ msgid "Joined again whenever they are in reach"
 msgstr ""
 
 #: crates/meridian-settings/ui/network.blp:49
+#: crates/meridian-shell/src/control_center/network.rs:507
 msgid "VPN"
 msgstr ""
 
@@ -2066,6 +2147,7 @@ msgid "A WireGuard or OpenVPN configuration"
 msgstr ""
 
 #: crates/meridian-settings/ui/network.blp:73
+#: crates/meridian-shell/src/control_center/bluetooth.rs:40
 msgid "Bluetooth"
 msgstr ""
 
@@ -2078,6 +2160,7 @@ msgid "Looked for while this page is open"
 msgstr ""
 
 #: crates/meridian-settings/ui/notifications.blp:7
+#: crates/meridian-shell/src/control_center.rs:543
 msgid "Do Not Disturb"
 msgstr ""
 
@@ -2092,6 +2175,7 @@ msgstr ""
 #: crates/meridian-settings/ui/notifications.blp:95
 #: crates/meridian-settings/ui/shortcuts.blp:41
 #: crates/meridian-settings/ui/sound.blp:89
+#: crates/meridian-shell/src/app_grid.rs:1052
 msgid "Apps"
 msgstr ""
 
@@ -2100,6 +2184,7 @@ msgid "Each app that has sent a notification"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:6
+#: crates/meridian-shell/src/control_center.rs:269
 msgid "Power Mode"
 msgstr ""
 
@@ -2108,6 +2193,7 @@ msgid "Fastest, using the most power"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:21
+#: crates/meridian-shell/src/control_center.rs:83
 msgid "Balanced"
 msgstr ""
 
@@ -2116,6 +2202,7 @@ msgid "Fast when needed, saving power otherwise"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:33
+#: crates/meridian-shell/src/control_center.rs:78
 msgid "Power Saver"
 msgstr ""
 
@@ -2136,6 +2223,7 @@ msgid "Beside the battery in the top bar"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:56
+#: crates/meridian-shell/src/screenshot.rs:995
 msgid "Screen"
 msgstr ""
 
@@ -2266,6 +2354,9 @@ msgstr ""
 #: crates/meridian-settings/ui/search.blp:20
 #: crates/meridian-settings/ui/window.blp:5
 #: crates/meridian-settings/ui/window.blp:22
+#: crates/meridian-shell/src/apps.rs:180
+#: crates/meridian-shell/src/control_center.rs:463
+#: crates/meridian-shell/src/search_card.rs:686
 #: data/org.meridian.Settings.desktop.in:3
 msgid "Settings"
 msgstr ""
@@ -2287,6 +2378,7 @@ msgid "Replace"
 msgstr ""
 
 #: crates/meridian-settings/ui/shortcuts.blp:18
+#: crates/meridian-shell/src/app_grid/folders.rs:27
 msgid "System"
 msgstr ""
 
@@ -2316,6 +2408,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/sound.blp:16
 #: crates/meridian-settings/ui/sound.blp:60
+#: crates/meridian-shell/src/control_center.rs:288
 msgid "Volume"
 msgstr ""
 
@@ -2372,6 +2465,7 @@ msgid "Percent for each press of a volume key"
 msgstr ""
 
 #: crates/meridian-settings/ui/top-bar.blp:13
+#: crates/meridian-shell/src/screenshot/editor.rs:28
 msgid "Black"
 msgstr ""
 
@@ -2556,6 +2650,482 @@ msgstr ""
 msgid ""
 "Where and how the windows of an app open; a later rule wins over an earlier "
 "one"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/folders.rs:16
+msgid "Untitled Folder"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/folders.rs:20
+msgid "Internet"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/folders.rs:21
+msgid "Media"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/folders.rs:22
+msgid "Development"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/folders.rs:23
+msgid "Games"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/folders.rs:24
+msgid "Graphics"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/folders.rs:25
+msgid "Office"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/folders.rs:26
+msgid "Education"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/folders.rs:28
+msgid "Utilities"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/menus.rs:162
+#: crates/meridian-shell/src/dock.rs:1459
+#: crates/meridian-shell/src/dock.rs:1464
+#: crates/meridian-shell/src/dock.rs:1476
+#: crates/meridian-shell/src/search_card.rs:847
+msgid "Open"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/menus.rs:169
+msgid "Remove from Folder"
+msgstr ""
+
+#: crates/meridian-shell/src/app_grid/menus.rs:180
+msgid "Sort by Name"
+msgstr ""
+
+#: crates/meridian-shell/src/apps.rs:275 crates/meridian-shell/src/panel.rs:415
+msgid "New Window"
+msgstr ""
+
+#: crates/meridian-shell/src/apps.rs:285
+msgid "Unpin from Dock"
+msgstr ""
+
+#: crates/meridian-shell/src/apps.rs:286
+msgid "Pin to Dock"
+msgstr ""
+
+#: crates/meridian-shell/src/clipboard_history.rs:52
+msgid "Clipboard History"
+msgstr ""
+
+#: crates/meridian-shell/src/clipboard_history.rs:57
+msgid "Clipboard"
+msgstr ""
+
+#: crates/meridian-shell/src/clipboard_history.rs:63
+#: crates/meridian-shell/src/control_center/notifications.rs:1142
+msgid "Clear All"
+msgstr ""
+
+#: crates/meridian-shell/src/clipboard_history.rs:81
+msgid "Nothing copied yet"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:228
+msgid "Display"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:237
+msgid "Control Center"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:261
+msgid "Dark Style"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:264
+msgid "Keep the Screen On"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:289
+#: crates/meridian-shell/src/control_center.rs:291
+msgid "Sound Output"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:477
+msgid "Power Off or Log Out"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:489
+msgid "Restart…"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:490
+msgid "Power Off…"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:491
+msgid "Log Out…"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:1068
+msgid "Unmute"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:1135
+#, rust-format
+msgid "Power Mode: {mode}"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/bluetooth.rs:130
+msgid "On"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/bluetooth.rs:132
+#, rust-format
+msgid "{count} Connected"
+msgid_plural "{count} Connected"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-shell/src/control_center/media.rs:136
+msgid "Not Playing"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/network.rs:233
+msgid "Network"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/network.rs:406
+msgid "Mobile"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/network.rs:715
+msgid "_Join"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/notifications.rs:718
+msgid "Dismiss"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/notifications.rs:1210
+msgid "Show Less"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/notifications.rs:1213
+#, rust-format
+msgid "{count} More from {app}"
+msgid_plural "{count} More from {app}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-shell/src/control_center/notifications.rs:1283
+msgid "now"
+msgstr ""
+
+#. Translators: a day of the year, as strftime writes it.
+#: crates/meridian-shell/src/control_center/notifications.rs:1288
+msgid "%b %-d"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/osd.rs:42
+msgid "OSD"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/parts.rs:32
+msgid "Back"
+msgstr ""
+
+#: crates/meridian-shell/src/dock.rs:1460
+msgid "Empty Trash…"
+msgstr ""
+
+#: crates/meridian-shell/src/dock.rs:1469
+msgid "Remove from Dock"
+msgstr ""
+
+#: crates/meridian-shell/src/dock.rs:1479
+msgid "Eject"
+msgstr ""
+
+#: crates/meridian-shell/src/dock.rs:1483
+msgid "Unmount"
+msgstr ""
+
+#: crates/meridian-shell/src/dock.rs:1496
+msgid "Restore"
+msgstr ""
+
+#: crates/meridian-shell/src/dock.rs:1501
+#: crates/meridian-shell/src/screenshot.rs:1022
+#: crates/meridian-shell/src/window_menu.rs:208
+msgid "Close"
+msgstr ""
+
+#: crates/meridian-shell/src/dock.rs:1527
+msgid "Quit All Windows"
+msgstr ""
+
+#: crates/meridian-shell/src/dock.rs:1529
+msgid "Quit"
+msgstr ""
+
+#: crates/meridian-shell/src/dock/stack.rs:229
+msgid "Nothing here"
+msgstr ""
+
+#: crates/meridian-shell/src/dock/stack.rs:256
+msgid "Open Folder"
+msgstr ""
+
+#: crates/meridian-shell/src/dock/trash.rs:116
+msgid "Empty the Trash?"
+msgstr ""
+
+#: crates/meridian-shell/src/dock/trash.rs:117
+msgid "Everything in it is deleted for good."
+msgstr ""
+
+#: crates/meridian-shell/src/dock/trash.rs:118
+msgid "_Empty Trash"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker.rs:87
+msgid "Emoji"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker.rs:89
+msgid "Search Emoji"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker.rs:392
+#: crates/meridian-shell/src/emoji_picker.rs:394
+msgid "Recent"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker.rs:422
+msgid "No emoji to show"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker.rs:424
+msgid "No emoji found"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker/emoji.rs:16
+msgid "Smileys & Emotion"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker/emoji.rs:17
+msgid "People & Body"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker/emoji.rs:19
+msgid "Animals & Nature"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker/emoji.rs:20
+msgid "Food & Drink"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker/emoji.rs:21
+msgid "Travel & Places"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker/emoji.rs:22
+msgid "Activities"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker/emoji.rs:23
+msgid "Objects"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker/emoji.rs:24
+msgid "Symbols"
+msgstr ""
+
+#: crates/meridian-shell/src/emoji_picker/emoji.rs:25
+msgid "Flags"
+msgstr ""
+
+#: crates/meridian-shell/src/panel.rs:418
+#, rust-format
+msgid "Quit {app}"
+msgstr ""
+
+#: crates/meridian-shell/src/panel.rs:540
+msgid "Restart?"
+msgstr ""
+
+#: crates/meridian-shell/src/panel.rs:540
+msgid "_Restart"
+msgstr ""
+
+#: crates/meridian-shell/src/panel.rs:542
+msgid "Shut Down?"
+msgstr ""
+
+#: crates/meridian-shell/src/panel.rs:542
+msgid "_Shut Down"
+msgstr ""
+
+#: crates/meridian-shell/src/panel.rs:544
+msgid "Log Out?"
+msgstr ""
+
+#: crates/meridian-shell/src/panel.rs:544
+msgid "_Log Out"
+msgstr ""
+
+#: crates/meridian-shell/src/panel.rs:587
+msgid "Open windows close, and whatever is unsaved in them is lost."
+msgstr ""
+
+#. Translators: the date, as strftime writes it.
+#: crates/meridian-shell/src/panel.rs:646
+msgid "%B %-d %Y"
+msgstr ""
+
+#: crates/meridian-shell/src/panel/layout.rs:44
+msgid "Keyboard Layout"
+msgstr ""
+
+#: crates/meridian-shell/src/panel/privacy.rs:27
+msgid "Camera in use"
+msgstr ""
+
+#: crates/meridian-shell/src/panel/privacy.rs:29
+msgid "Screen shared"
+msgstr ""
+
+#: crates/meridian-shell/src/panel/privacy.rs:95
+#, rust-format
+msgid "Microphone in use by {apps}"
+msgstr ""
+
+#: crates/meridian-shell/src/panel/tray.rs:127
+msgid "More Icons"
+msgstr ""
+
+#: crates/meridian-shell/src/panel/tray.rs:709
+msgid "Show"
+msgstr ""
+
+#: crates/meridian-shell/src/panel/tray.rs:711
+msgid "Hide"
+msgstr ""
+
+#. Translators: a file name, with the date and time as strftime writes them.
+#: crates/meridian-shell/src/screenshot.rs:285
+msgid "Screenshot From %Y-%m-%d %H-%M-%S.png"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot.rs:286
+msgid "Screenshot.png"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot.rs:332
+msgid "Screenshot Taken"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot.rs:334
+#, rust-format
+msgid "Copied, and saved in {folder}. Click to paint on it."
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot.rs:337
+msgid "Paint on It"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot.rs:668
+msgid "Screenshot Bar"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot.rs:993
+msgid "Selection"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot.rs:994
+#: crates/meridian-shell/src/search_card.rs:733
+msgid "Window"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot.rs:1012
+msgid "Show Pointer"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot/editor.rs:312
+msgid "Pen"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot/editor.rs:313
+msgid "Highlighter"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot/editor.rs:314
+msgid "Arrow"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot/editor.rs:315
+msgid "Box"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot/editor.rs:316
+#: crates/meridian-shell/src/screenshot/editor.rs:534
+msgid "Text"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot/editor.rs:361
+msgid "Undo"
+msgstr ""
+
+#: crates/meridian-shell/src/screenshot/editor.rs:370
+msgid "Copy"
+msgstr ""
+
+#: crates/meridian-shell/src/search.rs:178
+msgid "Log Out"
+msgstr ""
+
+#: crates/meridian-shell/src/search_card.rs:650
+msgid "Enter copies it"
+msgstr ""
+
+#: crates/meridian-shell/src/search_card.rs:669
+msgid "Application"
+msgstr ""
+
+#: crates/meridian-shell/src/search_card.rs:698
+msgid "Action"
+msgstr ""
+
+#: crates/meridian-shell/src/search_card.rs:809
+msgid "Nothing found"
+msgstr ""
+
+#: crates/meridian-shell/src/window_menu.rs:89
+msgid "Window Menu"
+msgstr ""
+
+#: crates/meridian-shell/src/window_menu.rs:171
+msgid "Minimize"
+msgstr ""
+
+#: crates/meridian-shell/src/window_menu.rs:173
+msgid "Unmaximize"
+msgstr ""
+
+#: crates/meridian-shell/src/window_menu.rs:175
+msgid "Maximize"
+msgstr ""
+
+#: crates/meridian-shell/src/window_menu.rs:192
+msgid "Move to Workspace Left"
+msgstr ""
+
+#: crates/meridian-shell/src/window_menu.rs:198
+msgid "Move to Workspace Right"
 msgstr ""
 
 #: data/desktop-menu/meridian-background.desktop.in:3

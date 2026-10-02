@@ -5,6 +5,7 @@ use std::{path::PathBuf, rc::Rc};
 
 use adw::prelude::*;
 use gtk::{gdk, graphene};
+use meridian_i18n::gettext;
 
 use super::{Dock, items::Item};
 use crate::{
@@ -107,9 +108,9 @@ impl Dock {
 
 pub(super) fn empty_trash(shell: &Rc<Shell>) {
     let question = Question {
-        heading: "Empty the Trash?".to_owned(),
-        body: "Everything in it is deleted for good.".to_owned(),
-        answer: "_Empty Trash".to_owned(),
+        heading: gettext("Empty the Trash?"),
+        body: gettext("Everything in it is deleted for good."),
+        answer: gettext("_Empty Trash"),
         kind: Answer::Destructive,
         answer_by_default: false,
         extra: None,

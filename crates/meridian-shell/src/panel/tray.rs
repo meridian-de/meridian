@@ -17,6 +17,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::gdk;
+use meridian_i18n::gettext;
 
 use crate::{
     Shell,
@@ -107,7 +108,7 @@ impl Tray {
         let popover = gtk::Popover::builder().child(&behind).build();
         let chevron = gtk::MenuButton::builder()
             .icon_name("pan-down-symbolic")
-            .tooltip_text("More Icons")
+            .tooltip_text(gettext("More Icons"))
             .popover(&popover)
             .visible(false)
             .build();
@@ -674,7 +675,11 @@ impl Tray {
             own
         });
         own.append(
-            Some(if behind { "Show" } else { "Hide" }),
+            Some(&if behind {
+                gettext("Show")
+            } else {
+                gettext("Hide")
+            }),
             Some("tray.chevron"),
         );
     }

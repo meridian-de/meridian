@@ -5,6 +5,7 @@
 use std::{cmp::Reverse, collections::HashMap};
 
 use gio::prelude::*;
+use meridian_i18n::{gettext, gettext_noop};
 
 use crate::motion;
 
@@ -22,115 +23,115 @@ pub(crate) struct SettingsPage {
 pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
     SettingsPage {
         name: "appearance",
-        title: "Appearance",
+        title: gettext_noop("Appearance"),
         icon: "preferences-desktop-appearance-symbolic",
         keywords: "dark light style accent colour color wallpaper background theme icons cursor fonts text glass animations",
     },
     SettingsPage {
         name: "network",
-        title: "Network & Bluetooth",
+        title: gettext_noop("Network & Bluetooth"),
         icon: "network-wireless-symbolic",
         keywords: "wifi wi-fi wireless ethernet wired internet connection password vpn wireguard openvpn bluetooth devices pair headphones",
     },
     SettingsPage {
         name: "displays",
-        title: "Displays",
+        title: gettext_noop("Displays"),
         icon: "video-display-symbolic",
         keywords: "monitors screens resolution scale refresh rate brightness arrangement night light warm",
     },
     SettingsPage {
         name: "sound",
-        title: "Sound",
+        title: gettext_noop("Sound"),
         icon: "audio-speakers-symbolic",
         keywords: "volume audio speakers headphones microphone output input apps alerts bell louder",
     },
     SettingsPage {
         name: "notifications",
-        title: "Notifications",
+        title: gettext_noop("Notifications"),
         icon: "preferences-system-notifications-symbolic",
         keywords: "do not disturb banners alerts sounds apps lock screen",
     },
     SettingsPage {
         name: "panel",
-        title: "Panel",
+        title: gettext_noop("Panel"),
         icon: "go-top-symbolic",
         keywords: "top bar clock date tray",
     },
     SettingsPage {
         name: "dock",
-        title: "Dock",
+        title: gettext_noop("Dock"),
         icon: "user-bookmarks-symbolic",
         keywords: "icons auto-hide magnification show apps grid downloads trash folders",
     },
     SettingsPage {
         name: "search",
-        title: "Search",
+        title: gettext_noop("Search"),
         icon: "system-search-symbolic",
         keywords: "find sums calculator windows settings pages",
     },
     SettingsPage {
         name: "keyboard",
-        title: "Keyboard",
+        title: gettext_noop("Keyboard"),
         icon: "input-keyboard-symbolic",
         keywords: "layouts input sources language repeat compose",
     },
     SettingsPage {
         name: "shortcuts",
-        title: "Keyboard Shortcuts",
+        title: gettext_noop("Keyboard Shortcuts"),
         icon: "preferences-desktop-keyboard-shortcuts-symbolic",
         keywords: "keys bindings hotkeys",
     },
     SettingsPage {
         name: "mouse",
-        title: "Mouse & Touchpad",
+        title: gettext_noop("Mouse & Touchpad"),
         icon: "input-mouse-symbolic",
         keywords: "pointer speed scrolling tap click",
     },
     SettingsPage {
         name: "multitasking",
-        title: "Multitasking",
+        title: gettext_noop("Multitasking"),
         icon: "preferences-desktop-multitasking-symbolic",
         keywords: "workspaces switcher alt tab",
     },
     SettingsPage {
         name: "behaviour",
-        title: "Behaviour",
+        title: gettext_noop("Behaviour"),
         icon: "preferences-system-symbolic",
         keywords: "windows tiling snap layouts overview hot corner screenshots frame rate",
     },
     SettingsPage {
         name: "window-rules",
-        title: "Window Rules",
+        title: gettext_noop("Window Rules"),
         icon: "focus-windows-symbolic",
         keywords: "apps windows workspace size position opacity always on top",
     },
     SettingsPage {
         name: "power",
-        title: "Power",
+        title: gettext_noop("Power"),
         icon: "power-profile-balanced-symbolic",
         keywords: "energy mode performance balanced saver battery percentage screen lock blank idle password",
     },
     SettingsPage {
         name: "screen-time",
-        title: "Screen Time",
+        title: gettext_noop("Screen Time"),
         icon: "preferences-system-time-symbolic",
         keywords: "usage apps hours week",
     },
     SettingsPage {
         name: "default-apps",
-        title: "Default Apps",
+        title: gettext_noop("Default Apps"),
         icon: "application-x-addon-symbolic",
         keywords: "browser web mail calendar music video photos files editor terminal open with",
     },
     SettingsPage {
         name: "date-time",
-        title: "Date & Time",
+        title: gettext_noop("Date & Time"),
         icon: "preferences-system-time-symbolic",
         keywords: "clock time zone timezone network ntp calendar day",
     },
     SettingsPage {
         name: "autostart",
-        title: "Autostart",
+        title: gettext_noop("Autostart"),
         icon: "system-run-symbolic",
         keywords: "startup login start apps programs",
     },
@@ -146,31 +147,31 @@ pub(crate) struct SessionAction {
 pub(crate) const SESSION_ACTIONS: &[SessionAction] = &[
     SessionAction {
         name: "lock",
-        title: "Lock Screen",
+        title: gettext_noop("Lock Screen"),
         icon: "system-lock-screen-symbolic",
         keywords: &[],
     },
     SessionAction {
         name: "suspend",
-        title: "Suspend",
+        title: gettext_noop("Suspend"),
         icon: "weather-clear-night-symbolic",
         keywords: &["sleep", "standby"],
     },
     SessionAction {
         name: "restart",
-        title: "Restart",
+        title: gettext_noop("Restart"),
         icon: "system-reboot-symbolic",
         keywords: &["reboot"],
     },
     SessionAction {
         name: "power-off",
-        title: "Power Off",
+        title: gettext_noop("Power Off"),
         icon: "system-shutdown-symbolic",
         keywords: &["shut down", "shutdown", "turn off"],
     },
     SessionAction {
         name: "log-out",
-        title: "Log Out",
+        title: gettext_noop("Log Out"),
         icon: "system-log-out-symbolic",
         keywords: &["logout", "sign out", "exit"],
     },
@@ -178,7 +179,8 @@ pub(crate) const SESSION_ACTIONS: &[SessionAction] = &[
 
 impl SessionAction {
     pub(crate) fn matches(&self, text: &str) -> bool {
-        std::iter::once(self.title)
+        let title = gettext(self.title);
+        std::iter::once(title.as_str())
             .chain(self.keywords.iter().copied())
             .flat_map(|name| std::iter::once(name).chain(name.split(' ')))
             .any(|part| part.to_lowercase().starts_with(text))
@@ -247,7 +249,7 @@ impl Searchable {
 
 impl SettingsPage {
     pub(crate) fn matches(&self, text: &str) -> bool {
-        self.title.to_lowercase().contains(text)
+        gettext(self.title).to_lowercase().contains(text)
             || if text.contains(' ') {
                 self.keywords.contains(text)
             } else {

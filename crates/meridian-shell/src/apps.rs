@@ -9,6 +9,7 @@ use std::{
 };
 
 use gtk::prelude::*;
+use meridian_i18n::gettext;
 
 type Listener = (u64, Rc<dyn Fn()>);
 
@@ -173,7 +174,7 @@ pub fn open_settings_page(page: &str, display: &gdk::Display) {
         .collect();
     let started = gio::AppInfo::create_from_commandline(
         command.join(" "),
-        Some("Settings"),
+        Some(&gettext("Settings")),
         gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION,
     )
     .and_then(|settings| settings.launch(&[], Some(&launch_context(display))));
@@ -264,7 +265,7 @@ pub fn app_menu(
     };
     let mut doing = Vec::new();
     if opens_more_windows(app) {
-        doing.push(item("New Window", "new-window", key.to_variant()));
+        doing.push(item(&gettext("New Window"), "new-window", key.to_variant()));
     }
     for action in app.list_actions() {
         if action != "new-window" {
@@ -274,8 +275,8 @@ pub fn app_menu(
     }
     let mut keeping = Vec::new();
     match pinned {
-        Some(true) => keeping.push(item("Unpin from Dock", "unpin", key.to_variant())),
-        Some(false) => keeping.push(item("Pin to Dock", "pin", key.to_variant())),
+        Some(true) => keeping.push(item(&gettext("Unpin from Dock"), "unpin", key.to_variant())),
+        Some(false) => keeping.push(item(&gettext("Pin to Dock"), "pin", key.to_variant())),
         None => {}
     }
     keeping.extend_from_slice(last);

@@ -1598,6 +1598,7 @@ dependencies = [
  "gtk4-layer-shell",
  "libadwaita",
  "meridian-glass",
+ "meridian-i18n",
  "meridian-media",
  "meridian-motion",
  "meridian-testing",

@@ -122,6 +122,7 @@ struct Started {
 
 fn main() -> glib::ExitCode {
     log();
+    meridian_i18n::init();
     let application = adw::Application::builder()
         .application_id("org.meridian.Shell")
         .build();

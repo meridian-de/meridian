@@ -17,6 +17,7 @@ use std::{
 
 use adw::prelude::*;
 use glib::variant::ObjectPath;
+use meridian_i18n::{gettext, gettext_f};
 
 use super::{ControlCenter, parts::Tile};
 use crate::{
@@ -88,12 +89,12 @@ impl Link {
         coming_up(self.state)
     }
 
-    fn title(&self) -> &str {
+    fn title(&self) -> String {
         match &self.kind {
-            LinkKind::Ethernet => "Wired",
-            LinkKind::UsbEthernet => "USB Ethernet",
-            LinkKind::Bluetooth(name) => name,
-            LinkKind::Mobile => "Mobile Broadband",
+            LinkKind::Ethernet => gettext("Wired"),
+            LinkKind::UsbEthernet => gettext("USB Ethernet"),
+            LinkKind::Bluetooth(name) => name.clone(),
+            LinkKind::Mobile => gettext("Mobile Broadband"),
         }
     }
 
@@ -105,15 +106,15 @@ impl Link {
         }
     }
 
-    fn status(&self) -> &str {
+    fn status(&self) -> String {
         match (self.state, &self.connection) {
-            (ACTIVATED, Some(connection)) => connection,
-            (ACTIVATED, None) => "Connected",
-            _ if self.coming_up() => "Connecting",
-            (DEACTIVATING, _) => "Disconnecting",
-            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => "Cable Unplugged",
-            (..=UNAVAILABLE, _) => "Unavailable",
-            _ => "Disconnected",
+            (ACTIVATED, Some(connection)) => connection.clone(),
+            (ACTIVATED, None) => gettext("Connected"),
+            _ if self.coming_up() => gettext("Connecting"),
+            (DEACTIVATING, _) => gettext("Disconnecting"),
+            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => gettext("Cable Unplugged"),
+            (..=UNAVAILABLE, _) => gettext("Unavailable"),
+            _ => gettext("Disconnected"),
         }
     }
 }
@@ -183,7 +184,7 @@ impl Network {
     pub fn new(center: &Rc<ControlCenter>) -> Rc<Self> {
         let network = Rc::new(Self {
             center: Rc::downgrade(center),
-            tile: center.add_tile("network-wireless-symbolic", "Wi-Fi"),
+            tile: center.add_tile("network-wireless-symbolic", &gettext("Wi-Fi")),
             indicator: center.add_indicator(),
             vpn_indicator: center.add_indicator(),
             connection: RefCell::default(),
@@ -205,7 +206,7 @@ impl Network {
                 }
             }
         });
-        network.tile.page.title.set_text("Network");
+        network.tile.page.title.set_text(&gettext("Network"));
         // Opening the list looks for networks again.
         let weak = Rc::downgrade(&network);
         network.tile.opener.connect_clicked(move |_| {
@@ -340,7 +341,7 @@ impl Network {
             .set_visible(wifi || !snapshot.links.is_empty());
         self.tile
             .title
-            .set_text(link_shown.map_or("Wi-Fi", Link::title));
+            .set_text(&link_shown.map_or_else(|| gettext("Wi-Fi"), Link::title));
         self.tile
             .set_active(link_shown.map_or(snapshot.wifi_on, Link::on));
         let active = snapshot
@@ -350,14 +351,14 @@ impl Network {
         let subtitle = if let Some(link) = link_shown {
             link.status()
         } else if !snapshot.wifi_on {
-            "Off"
+            gettext("Off")
         } else {
-            active.map_or("Not Connected", |point| point.ssid.as_str())
+            active.map_or_else(|| gettext("Not Connected"), |point| point.ssid.clone())
         };
         if snapshot.tunnel_up {
             self.tile.subtitle.set_text(&format!("{subtitle} · VPN"));
         } else {
-            self.tile.subtitle.set_text(subtitle);
+            self.tile.subtitle.set_text(&subtitle);
         }
         symbol::replace(
             &self.tile.icon,
@@ -377,8 +378,8 @@ impl Network {
         self.tile.page.clear_choices();
         let (wired, mobile): (Vec<&Link>, Vec<&Link>) =
             snapshot.links.iter().partition(|link| link.wired());
-        for (heading, links) in [("Wired", wired), ("Mobile", mobile)] {
-            self.show_links(heading, &links);
+        for (heading, links) in [(gettext("Wired"), wired), (gettext("Mobile"), mobile)] {
+            self.show_links(&heading, &links);
         }
         self.show_vpns(&snapshot.vpns, snapshot.tunnel_up);
         if wifi {
@@ -422,7 +423,7 @@ impl Network {
             } else {
                 link.title()
             };
-            let choice = page.add_choice(Some(link.icon()), label, link.on());
+            let choice = page.add_choice(Some(link.icon()), &label, link.on());
             let (weak, link) = (Rc::downgrade(self), link.clone());
             choice.connect_clicked(move |_| {
                 if let Some(network) = weak.upgrade() {
@@ -434,12 +435,12 @@ impl Network {
 
     fn show_wifi(self: &Rc<Self>, snapshot: &Snapshot, switched: bool) {
         let page = &self.tile.page;
-        let heading = page.add_heading("Wi-Fi");
+        let heading = page.add_heading(&gettext("Wi-Fi"));
         if switched {
             let switch = gtk::Switch::builder()
                 .active(snapshot.wifi_on)
                 .valign(gtk::Align::Center)
-                .tooltip_text("Wi-Fi")
+                .tooltip_text(gettext("Wi-Fi"))
                 .build();
             let weak = Rc::downgrade(self);
             switch.connect_active_notify(move |switch| {
@@ -472,7 +473,7 @@ impl Network {
 
     fn show_vpns(self: &Rc<Self>, vpns: &[Vpn], tunnel_up: bool) {
         if !vpns.is_empty() {
-            self.tile.page.add_heading("VPN");
+            self.tile.page.add_heading(&gettext("VPN"));
         }
         for vpn in vpns {
             let choice = self.tile.page.add_choice(
@@ -671,9 +672,12 @@ impl Network {
             .activates_default(true)
             .build();
         let question = Question {
-            heading: "Wi-Fi Password".to_owned(),
-            body: format!("“{}” needs a password to join.", point.ssid),
-            answer: "_Join".to_owned(),
+            heading: gettext("Wi-Fi Password"),
+            body: gettext_f(
+                "“{network}” needs a password to join.",
+                &[("network", &point.ssid)],
+            ),
+            answer: gettext("_Join"),
             kind: Answer::Suggested,
             answer_by_default: true,
             extra: Some(entry.clone().upcast()),
@@ -828,7 +832,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
                 LinkKind::Bluetooth(
                     get::<String>(&bluetooth, "Name")
                         .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| "Bluetooth Tethering".to_owned()),
+                        .unwrap_or_else(|| gettext("Bluetooth Tethering")),
                 )
             }
             MODEM => LinkKind::Mobile,
@@ -1003,7 +1007,7 @@ mod tests {
         let shown = link_shown(&snapshot).expect("a link for the tile");
         assert_eq!(
             (shown.title(), shown.status()),
-            ("USB Ethernet", "phone connection")
+            ("USB Ethernet".to_owned(), "phone connection".to_owned())
         );
     }
 
@@ -1041,7 +1045,10 @@ mod tests {
             primary: "bluetooth".to_owned(),
             ..snapshot
         };
-        assert_eq!(link_shown(&snapshot).map(Link::title), Some("Phone"));
+        assert_eq!(
+            link_shown(&snapshot).map(Link::title).as_deref(),
+            Some("Phone")
+        );
     }
 
     #[test]

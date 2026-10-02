@@ -6,6 +6,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
+use meridian_i18n::{gettext, ngettext_f};
 
 use super::{ControlCenter, bus, parts::Tile};
 use crate::symbol;
@@ -36,7 +37,7 @@ fn interface(object: &gio::DBusObject, name: &str) -> Option<gio::DBusProxy> {
 impl Bluetooth {
     pub fn new(center: &Rc<ControlCenter>) -> Rc<Self> {
         let bluetooth = Rc::new(Self {
-            tile: center.add_tile("bluetooth-active-symbolic", "Bluetooth"),
+            tile: center.add_tile("bluetooth-active-symbolic", &gettext("Bluetooth")),
             indicator: center.add_indicator(),
             objects: RefCell::default(),
             adapter: RefCell::default(),
@@ -124,10 +125,15 @@ impl Bluetooth {
         self.tile.set_active(powered);
         let connected: Vec<&Device> = devices.iter().filter(|device| device.connected).collect();
         let subtitle = match (powered, connected.as_slice()) {
-            (false, _) => "Off".to_owned(),
+            (false, _) => gettext("Off"),
             (true, [one]) => one.name.clone(),
-            (true, []) => "On".to_owned(),
-            (true, many) => format!("{} Connected", many.len()),
+            (true, []) => gettext("On"),
+            (true, many) => ngettext_f(
+                "{count} Connected",
+                "{count} Connected",
+                u32::try_from(many.len()).unwrap_or(u32::MAX),
+                &[("count", &many.len().to_string())],
+            ),
         };
         self.tile.subtitle.set_text(&subtitle);
         symbol::replace(

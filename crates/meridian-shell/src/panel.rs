@@ -25,6 +25,7 @@ use crate::{
     wayland::{Change, ListenerId, Window},
 };
 use meridian_glass::{Corners, Tier};
+use meridian_i18n::{gettext, gettext_f};
 
 const STYLE: &str = include_str!("panel/panel.css");
 const FLOATING_PADDING: i32 = 4;
@@ -73,7 +74,7 @@ impl Panel {
         motion::add_timed_style(STYLE);
         let window = gtk::Window::builder()
             .application(application)
-            .title("Panel")
+            .title(gettext("Panel"))
             .css_classes(["panel"])
             .build();
         window.init_layer_shell();
@@ -393,9 +394,12 @@ impl Panel {
         self.app_icon.set_visible(self.flag("window-icon", true));
         let menu = gio::Menu::new();
         if app.is_some() {
-            menu.append(Some("New Window"), Some("app.new-window"));
+            menu.append(Some(&gettext("New Window")), Some("app.new-window"));
         }
-        menu.append(Some(&format!("Quit {name}")), Some("app.quit-app"));
+        menu.append(
+            Some(&gettext_f("Quit {app}", &[("app", &name)])),
+            Some("app.quit-app"),
+        );
         self.app.set_menu_model(Some(&menu));
         if let Some(popover) = self.app.popover() {
             menu::dress(&self.shell, &popover, Opens::Downward);
@@ -513,9 +517,11 @@ impl Panel {
             ("power-off", true) => session::call_logind("PowerOff"),
             // Ending meridian ends the session it is.
             ("log-out", true) => session::tell_meridian("quit"),
-            ("restart", false) => self.confirm(name, "Restart?", "_Restart"),
-            ("power-off", false) => self.confirm(name, "Shut Down?", "_Shut Down"),
-            ("log-out", false) => self.confirm(name, "Log Out?", "_Log Out"),
+            ("restart", false) => self.confirm(name, &gettext("Restart?"), &gettext("_Restart")),
+            ("power-off", false) => {
+                self.confirm(name, &gettext("Shut Down?"), &gettext("_Shut Down"));
+            }
+            ("log-out", false) => self.confirm(name, &gettext("Log Out?"), &gettext("_Log Out")),
             _ => {}
         }
     }
@@ -558,7 +564,7 @@ impl Panel {
     fn confirm(self: &Rc<Self>, action: &str, heading: &str, confirm_label: &str) {
         let question = Question {
             heading: heading.to_owned(),
-            body: "Open windows close, and whatever is unsaved in them is lost.".to_owned(),
+            body: gettext("Open windows close, and whatever is unsaved in them is lost."),
             answer: confirm_label.to_owned(),
             kind: Answer::Destructive,
             answer_by_default: true,
@@ -576,7 +582,7 @@ impl Panel {
 fn start_island(workspaces: &impl IsA<gtk::Widget>, app: &gtk::MenuButton) -> gtk::Box {
     let search = gtk::Button::builder()
         .icon_name("system-search-symbolic")
-        .tooltip_text("Search")
+        .tooltip_text(gettext("Search"))
         .action_name(format!("app.{}", search_card::ACTION))
         .css_classes(["panel-search"])
         .build();
@@ -612,7 +618,8 @@ fn calendar_popover() -> gtk::Popover {
         if let Ok(text) = today.format("%A") {
             weekday.set_text(&text);
         }
-        if let Ok(text) = today.format("%B %-d %Y") {
+        // Translators: the date, as strftime writes it.
+        if let Ok(text) = today.format(&gettext("%B %-d %Y")) {
             date.set_text(&text);
         }
     });

@@ -24,6 +24,7 @@ use crate::{
     wayland::{PictureError, Wayland},
 };
 use meridian_glass::{Corners, Glass, Tier};
+use meridian_i18n::{gettext, gettext_f};
 
 const STYLE: &str = include_str!("screenshot/screenshot.css");
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -259,8 +260,9 @@ impl Screenshots {
     fn keep(self: &Rc<Self>, shot: &gdk::Texture) {
         let folder = self.folder();
         let name = glib::DateTime::now_local()
-            .and_then(|now| now.format("Screenshot From %Y-%m-%d %H-%M-%S.png"))
-            .map_or_else(|_| "Screenshot.png".to_owned(), |name| name.to_string());
+            // Translators: a file name, with the date and time as strftime writes them.
+            .and_then(|now| now.format(&gettext("Screenshot From %Y-%m-%d %H-%M-%S.png")))
+            .map_or_else(|_| gettext("Screenshot.png"), |name| name.to_string());
         let path = folder.join(name);
         let (weak, shot) = (Rc::downgrade(self), shot.clone());
         glib::spawn_future_local(async move {
@@ -304,9 +306,12 @@ impl Screenshots {
             "Screenshot",
             0_u32,
             "camera-photo-symbolic",
-            "Screenshot Taken",
-            format!("Copied, and saved in {folder}. Click to paint on it."),
-            ["default", "Paint on It"].as_slice(),
+            gettext("Screenshot Taken"),
+            gettext_f(
+                "Copied, and saved in {folder}. Click to paint on it.",
+                &[("folder", &folder)],
+            ),
+            ["default", &gettext("Paint on It")].as_slice(),
             hints,
             -1_i32,
         )
@@ -576,7 +581,7 @@ impl Tool {
     fn new(screenshots: &Rc<Screenshots>, monitor: &gdk::Monitor, frozen: Frozen) -> Rc<Self> {
         let window = gtk::Window::builder()
             .application(&screenshots.application)
-            .title("Screenshot")
+            .title(gettext("Screenshot"))
             .css_classes(["screenshot-tool"])
             .build();
         window.init_layer_shell();
@@ -617,7 +622,7 @@ impl Tool {
         bar.set_margin_bottom(BAR_SHADOW);
         let bar_window = gtk::Window::builder()
             .application(&screenshots.application)
-            .title("Screenshot Bar")
+            .title(gettext("Screenshot Bar"))
             .css_classes(["screenshot-tool"])
             .child(&bar)
             .build();
@@ -931,9 +936,9 @@ fn tool_bar() -> (
     let mut modes = Vec::new();
     let mut first: Option<gtk::ToggleButton> = None;
     for (mode, label) in [
-        (Mode::Selection, "Selection"),
-        (Mode::Window, "Window"),
-        (Mode::Screen, "Screen"),
+        (Mode::Selection, gettext("Selection")),
+        (Mode::Window, gettext("Window")),
+        (Mode::Screen, gettext("Screen")),
     ] {
         let button = gtk::ToggleButton::builder()
             .label(label)
@@ -950,17 +955,17 @@ fn tool_bar() -> (
     }
     let pointer = gtk::ToggleButton::builder()
         .icon_name("input-mouse-symbolic")
-        .tooltip_text("Show Pointer")
+        .tooltip_text(gettext("Show Pointer"))
         .css_classes(["screenshot-pointer"])
         .build();
     let capture = gtk::Button::builder()
         .icon_name("camera-photo-symbolic")
-        .tooltip_text("Take Screenshot")
+        .tooltip_text(gettext("Take Screenshot"))
         .css_classes(["screenshot-capture"])
         .build();
     let close = gtk::Button::builder()
         .icon_name("window-close-symbolic")
-        .tooltip_text("Close")
+        .tooltip_text(gettext("Close"))
         .css_classes(["screenshot-close"])
         .build();
     bar.append(&pointer);

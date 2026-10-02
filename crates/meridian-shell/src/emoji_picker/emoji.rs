@@ -3,20 +3,22 @@
 //! tones of skin and the parts emoji are made of, and without what no font
 //! draws.
 
+use meridian_i18n::gettext_noop;
+
 const LIST: &str = "/org/gtk/libgtk/emoji/en.data";
 const LIST_TYPE: &str = "a(aussasasu)";
 const PARTS: &str = "Component";
 const GROUPS: [&str; 10] = [
-    "Smileys & Emotion",
-    "People & Body",
+    gettext_noop("Smileys & Emotion"),
+    gettext_noop("People & Body"),
     PARTS,
-    "Animals & Nature",
-    "Food & Drink",
-    "Travel & Places",
-    "Activities",
-    "Objects",
-    "Symbols",
-    "Flags",
+    gettext_noop("Animals & Nature"),
+    gettext_noop("Food & Drink"),
+    gettext_noop("Travel & Places"),
+    gettext_noop("Activities"),
+    gettext_noop("Objects"),
+    gettext_noop("Symbols"),
+    gettext_noop("Flags"),
 ];
 const SKIN_TONES: std::ops::RangeInclusive<u32> = 0x1F3FB..=0x1F3FF;
 const TONE_PLACE: u32 = 0;

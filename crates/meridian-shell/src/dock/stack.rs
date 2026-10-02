@@ -6,6 +6,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use adw::prelude::*;
 use gtk::gdk;
+use meridian_i18n::gettext;
 
 use super::{
     Dock, STACK_KEY,
@@ -217,7 +218,7 @@ impl Dock {
         if read.newest.is_empty() {
             column.append(
                 &gtk::Label::builder()
-                    .label("Nothing here")
+                    .label(gettext("Nothing here"))
                     .css_classes(["dim-label"])
                     .margin_top(12)
                     .margin_bottom(12)
@@ -244,7 +245,7 @@ impl Dock {
         }
         drop(read);
         let open = gtk::Button::builder()
-            .label("Open Folder")
+            .label(gettext("Open Folder"))
             .css_classes(["flat", "dock-stack-open"])
             .build();
         let uri = folder.file.uri();

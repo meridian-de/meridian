@@ -30,6 +30,7 @@ use crate::{
     slide::{Pose, Slide},
 };
 use meridian_glass::{Corners, Glass, Tier};
+use meridian_i18n::{gettext, gettext_f, ngettext_f};
 
 const PATH: &str = "/org/freedesktop/Notifications";
 const INTERFACE: &str = "org.freedesktop.Notifications";
@@ -196,7 +197,7 @@ impl Notifications {
 
         let window = gtk::Window::builder()
             .application(application)
-            .title("Notifications")
+            .title(gettext("Notifications"))
             .css_classes(["banners"])
             .build();
         window.init_layer_shell();
@@ -682,7 +683,7 @@ impl Notifications {
             .icon_name("window-close-symbolic")
             .css_classes(["dismiss"])
             .valign(gtk::Align::Start)
-            .tooltip_text("Dismiss")
+            .tooltip_text(gettext("Dismiss"))
             .build();
         menu::glass_tooltips(&self.glass, dismiss.upcast_ref());
         let (weak, id) = (Rc::downgrade(self), notification.id);
@@ -1080,14 +1081,14 @@ fn fill_section(section: &gtk::Revealer) -> (gtk::Box, gtk::Button) {
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     heading.append(
         &gtk::Label::builder()
-            .label("Notifications")
+            .label(gettext("Notifications"))
             .css_classes(["notifications-heading"])
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
     let clear = gtk::Button::builder()
-        .label("Clear All")
+        .label(gettext("Clear All"))
         .css_classes(["clear-all"])
         .build();
     heading.append(&clear);
@@ -1151,9 +1152,14 @@ fn by_app(notifications: &[Notification]) -> Vec<(String, Vec<Notification>)> {
 
 fn more_label(app: &str, more: usize, expanded: bool) -> String {
     if expanded {
-        "Show Less".to_owned()
+        gettext("Show Less")
     } else {
-        format!("{more} More from {app}")
+        ngettext_f(
+            "{count} More from {app}",
+            "{count} More from {app}",
+            u32::try_from(more).unwrap_or(u32::MAX),
+            &[("count", &more.to_string()), ("app", app)],
+        )
     }
 }
 
@@ -1215,11 +1221,12 @@ fn texture_of(image: &glib::Variant) -> Option<gdk::Texture> {
 fn ago(time: i64) -> String {
     let minutes = (glib::real_time() - time) / 60_000_000;
     match minutes {
-        ..1 => "now".to_owned(),
-        1..60 => format!("{minutes} min"),
-        60..1440 => format!("{} h", minutes / 60),
+        ..1 => gettext("now"),
+        1..60 => gettext_f("{minutes} min", &[("minutes", &minutes.to_string())]),
+        60..1440 => gettext_f("{hours} h", &[("hours", &(minutes / 60).to_string())]),
         _ => glib::DateTime::from_unix_local(time / 1_000_000)
-            .and_then(|then| then.format("%b %-d"))
+            // Translators: a day of the year, as strftime writes it.
+            .and_then(|then| then.format(&gettext("%b %-d")))
             .map(String::from)
             .unwrap_or_default(),
     }

@@ -7,6 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 use adw::prelude::*;
 use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use meridian_i18n::gettext;
 
 use crate::{
     Shell,
@@ -80,7 +81,7 @@ impl WindowMenu {
         };
         let layer = gtk::Window::builder()
             .application(&self.application)
-            .title("Window Menu")
+            .title(gettext("Window Menu"))
             .css_classes(["window-menu"])
             .build();
         layer.init_layer_shell();
@@ -162,27 +163,36 @@ fn monitor(connector: &str) -> Option<gdk::Monitor> {
 fn model(asked: &Asked) -> gio::Menu {
     let menu = gio::Menu::new();
     let size = gio::Menu::new();
-    size.append(Some("Minimize"), Some("window-menu.minimize"));
+    size.append(Some(&gettext("Minimize")), Some("window-menu.minimize"));
     let maximize = if asked.maximized {
-        "Unmaximize"
+        gettext("Unmaximize")
     } else {
-        "Maximize"
+        gettext("Maximize")
     };
-    size.append(Some(maximize), Some("window-menu.maximize"));
+    size.append(Some(&maximize), Some("window-menu.maximize"));
     menu.append_section(None, &size);
 
     let kept = gio::Menu::new();
-    kept.append(Some("Always on Top"), Some("window-menu.above"));
-    kept.append(Some("On Every Workspace"), Some("window-menu.sticky"));
+    kept.append(Some(&gettext("Always on Top")), Some("window-menu.above"));
+    kept.append(
+        Some(&gettext("On Every Workspace")),
+        Some("window-menu.sticky"),
+    );
     menu.append_section(None, &kept);
 
     if !asked.sticky {
         let moves = gio::Menu::new();
         if asked.workspace > 1 {
-            moves.append(Some("Move to Workspace Left"), Some("window-menu.left"));
+            moves.append(
+                Some(&gettext("Move to Workspace Left")),
+                Some("window-menu.left"),
+            );
         }
         if asked.workspace < asked.workspaces {
-            moves.append(Some("Move to Workspace Right"), Some("window-menu.right"));
+            moves.append(
+                Some(&gettext("Move to Workspace Right")),
+                Some("window-menu.right"),
+            );
         }
         if moves.n_items() > 0 {
             menu.append_section(None, &moves);
@@ -190,7 +200,7 @@ fn model(asked: &Asked) -> gio::Menu {
     }
 
     let close = gio::Menu::new();
-    close.append(Some("Close"), Some("window-menu.close"));
+    close.append(Some(&gettext("Close")), Some("window-menu.close"));
     menu.append_section(None, &close);
     menu
 }

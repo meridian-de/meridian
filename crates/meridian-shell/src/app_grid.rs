@@ -33,6 +33,7 @@ use crate::{
     slide::{Pose, Slide},
 };
 use meridian_glass::{Corners, Tier};
+use meridian_i18n::gettext;
 
 const STYLE: &str = include_str!("app_grid/app_grid.css");
 const OVERLAY: &str = "apps";
@@ -136,7 +137,7 @@ impl AppGrid {
             .css_classes(["app-grid-backdrop"])
             .build();
         let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search")
+            .placeholder_text(gettext("Search"))
             .search_delay(0)
             .halign(gtk::Align::Center)
             .css_classes(["app-grid-search"])
@@ -992,7 +993,7 @@ impl AppGrid {
 fn window_over_all(application: &adw::Application, namespace: &str) -> gtk::Window {
     let window = gtk::Window::builder()
         .application(application)
-        .title("Apps")
+        .title(gettext("Apps"))
         .css_classes(["app-grid"])
         .build();
     window.init_layer_shell();

@@ -5,25 +5,26 @@
 use std::path::PathBuf;
 
 use adw::prelude::*;
+use meridian_i18n::{gettext, gettext_noop};
 
 use crate::search::Searchable;
 
 const FOLDERS: &str = "org.gnome.desktop.app-folders";
 const FOLDER: &str = "org.gnome.desktop.app-folders.folder";
 const CHILDREN: &str = "folder-children";
-const UNTITLED: &str = "Untitled Folder";
+const UNTITLED: &str = gettext_noop("Untitled Folder");
 /// What a folder made of two apps is called after: the first of these
 /// both are in, by the main categories of the desktop entry specification.
 const NAMES: &[(&str, &[&str])] = &[
-    ("Internet", &["Network"]),
-    ("Media", &["AudioVideo", "Audio", "Video"]),
-    ("Development", &["Development"]),
-    ("Games", &["Game"]),
-    ("Graphics", &["Graphics"]),
-    ("Office", &["Office"]),
-    ("Education", &["Education", "Science"]),
-    ("System", &["System", "Settings"]),
-    ("Utilities", &["Utility"]),
+    (gettext_noop("Internet"), &["Network"]),
+    (gettext_noop("Media"), &["AudioVideo", "Audio", "Video"]),
+    (gettext_noop("Development"), &["Development"]),
+    (gettext_noop("Games"), &["Game"]),
+    (gettext_noop("Graphics"), &["Graphics"]),
+    (gettext_noop("Office"), &["Office"]),
+    (gettext_noop("Education"), &["Education", "Science"]),
+    (gettext_noop("System"), &["System", "Settings"]),
+    (gettext_noop("Utilities"), &["Utility"]),
 ];
 
 pub struct Folder {
@@ -109,7 +110,7 @@ pub fn shared_name(first: &Searchable, second: &Searchable) -> Option<&'static s
 pub fn make(settings: &gio::Settings, first: &str, second: &str, name: Option<&str>) -> String {
     let id = glib::uuid_string_random().to_string();
     let folder = folder_settings(&id);
-    let _ = folder.set_string("name", name.unwrap_or(UNTITLED));
+    let _ = folder.set_string("name", &name.map_or_else(|| gettext(UNTITLED), gettext));
     let _ = folder.set_boolean("translate", false);
     let _ = folder.set_strv("apps", [first, second]);
     let mut children: Vec<String> = settings

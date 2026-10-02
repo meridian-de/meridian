@@ -6,6 +6,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 use meridian_media::Players;
 
 use crate::symbol;
@@ -62,9 +63,9 @@ impl Media {
             controls.append(&button);
             button
         };
-        let previous = button("media-skip-backward-symbolic", "Previous");
-        let play_pause = button("media-playback-start-symbolic", "Play");
-        let next = button("media-skip-forward-symbolic", "Next");
+        let previous = button("media-skip-backward-symbolic", &gettext("Previous"));
+        let play_pause = button("media-playback-start-symbolic", &gettext("Play"));
+        let next = button("media-skip-forward-symbolic", &gettext("Next"));
         tile.append(&controls);
 
         let media = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
@@ -129,9 +130,9 @@ impl Media {
     fn show(&self) {
         let playing = self.players.shown();
         self.title.set_text(
-            playing
+            &playing
                 .as_ref()
-                .map_or("Not Playing", |playing| playing.title.as_str()),
+                .map_or_else(|| gettext("Not Playing"), |playing| playing.title.clone()),
         );
         self.artist.set_text(
             playing
@@ -153,8 +154,11 @@ impl Media {
                 "media-playback-start-symbolic"
             },
         );
-        self.play_pause
-            .set_tooltip_text(Some(if playing.playing { "Pause" } else { "Play" }));
+        self.play_pause.set_tooltip_text(Some(&if playing.playing {
+            gettext("Pause")
+        } else {
+            gettext("Play")
+        }));
         self.previous.set_sensitive(playing.can_go_previous);
         self.play_pause.set_sensitive(playing.can_play_pause);
         self.next.set_sensitive(playing.can_go_next);

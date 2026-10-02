@@ -9,6 +9,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gdk, graphene, gsk, pango};
+use meridian_i18n::{gettext, gettext_noop};
 
 use crate::painted::Painted;
 
@@ -19,11 +20,11 @@ const ARROW_HEAD: f32 = 4.5;
 const ICON_SIZE: i32 = 16;
 const TEXT_SIZE: f64 = 22.0;
 const COLORS: [(&str, &str); 5] = [
-    ("Red", "#e62d42"),
-    ("Yellow", "#f5c211"),
-    ("Green", "#3a944a"),
-    ("Blue", "#3584e4"),
-    ("Black", "#1c1c20"),
+    (gettext_noop("Red"), "#e62d42"),
+    (gettext_noop("Yellow"), "#f5c211"),
+    (gettext_noop("Green"), "#3a944a"),
+    (gettext_noop("Blue"), "#3584e4"),
+    (gettext_noop("Black"), "#1c1c20"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +107,7 @@ pub fn open(application: &adw::Application, shot: &gdk::Texture, path: PathBuf) 
     let (width, height) = window_size(shot);
     let window = adw::ApplicationWindow::builder()
         .application(application)
-        .title("Screenshot")
+        .title(gettext("Screenshot"))
         .default_width(width)
         .default_height(height)
         .content(&view)
@@ -300,11 +301,11 @@ fn header_bar() -> Bar {
     let tool_box = gtk::Box::builder().css_classes(["linked"]).build();
     let mut tools = Vec::new();
     for (tool, name) in [
-        (Tool::Pen, "Pen"),
-        (Tool::Highlighter, "Highlighter"),
-        (Tool::Arrow, "Arrow"),
-        (Tool::Box, "Box"),
-        (Tool::Text, "Text"),
+        (Tool::Pen, gettext("Pen")),
+        (Tool::Highlighter, gettext("Highlighter")),
+        (Tool::Arrow, gettext("Arrow")),
+        (Tool::Box, gettext("Box")),
+        (Tool::Text, gettext("Text")),
     ] {
         let button = gtk::ToggleButton::builder()
             .child(&tool_icon(tool))
@@ -335,7 +336,7 @@ fn header_bar() -> Bar {
             .build();
         let button = gtk::ToggleButton::builder()
             .child(&swatch)
-            .tooltip_text(name)
+            .tooltip_text(gettext(name))
             .css_classes(["flat", "circular"])
             .active(colors.is_empty())
             .build();
@@ -349,16 +350,16 @@ fn header_bar() -> Bar {
 
     let undo = gtk::Button::builder()
         .icon_name("edit-undo-symbolic")
-        .tooltip_text("Undo")
+        .tooltip_text(gettext("Undo"))
         .build();
     header.pack_start(&undo);
     let save = gtk::Button::builder()
-        .label("Save")
+        .label(gettext("Save"))
         .css_classes(["suggested-action"])
         .build();
     let copy = gtk::Button::builder()
         .icon_name("edit-copy-symbolic")
-        .tooltip_text("Copy")
+        .tooltip_text(gettext("Copy"))
         .build();
     header.pack_end(&save);
     header.pack_end(&copy);
@@ -520,7 +521,7 @@ impl Editor {
 
     fn ask_text(self: &Rc<Self>, at: (f32, f32)) {
         let entry = gtk::Entry::builder()
-            .placeholder_text("Text")
+            .placeholder_text(gettext("Text"))
             .width_chars(18)
             .build();
         let popover = gtk::Popover::builder().child(&entry).build();

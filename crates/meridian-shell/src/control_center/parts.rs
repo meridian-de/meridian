@@ -5,6 +5,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 
 use crate::symbol;
 
@@ -28,7 +29,7 @@ pub struct Page {
 
 impl Page {
     pub fn new(title: &str, switched: bool) -> Self {
-        let back = circle_button("go-previous-symbolic", "Back");
+        let back = circle_button("go-previous-symbolic", &gettext("Back"));
         let title = gtk::Label::builder()
             .label(title)
             .css_classes(["page-title"])

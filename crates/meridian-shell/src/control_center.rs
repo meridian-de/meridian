@@ -46,6 +46,7 @@ use crate::{
     uncovering::Uncovering,
 };
 use meridian_glass::{Corners, Tier};
+use meridian_i18n::{gettext, gettext_f, gettext_noop};
 
 const STYLE: &str = include_str!("control_center/control_center.css");
 const KEY_ACTIONS: &[&str] = &[
@@ -67,13 +68,17 @@ const PAGE_FOLDED: f64 = 0.9;
 const PROFILES: &[(&str, &str, &str)] = &[
     (
         "power-saver",
-        "Power Saver",
+        gettext_noop("Power Saver"),
         "power-profile-power-saver-symbolic",
     ),
-    ("balanced", "Balanced", "power-profile-balanced-symbolic"),
+    (
+        "balanced",
+        gettext_noop("Balanced"),
+        "power-profile-balanced-symbolic",
+    ),
     (
         "performance",
-        "Performance",
+        gettext_noop("Performance"),
         "power-profile-performance-symbolic",
     ),
 ];
@@ -192,8 +197,8 @@ impl ControlCenter {
     /// run what its buttons say.
     pub fn new(shell: &Rc<Shell>, application: &adw::Application, bar: &gtk::Window) -> Rc<Self> {
         motion::add_timed_style(STYLE);
-        let (display, brightness_row) = slider_card("Display");
-        let (sound, sound_row) = slider_card("Sound");
+        let (display, brightness_row) = slider_card(&gettext("Display"));
+        let (sound, sound_row) = slider_card(&gettext("Sound"));
         let (card, uncovering, pages, unfold) = card_parts();
         let center = Rc::new(Self {
             shell: Rc::clone(shell),
@@ -201,7 +206,7 @@ impl ControlCenter {
             bar: bar.clone(),
             button: gtk::MenuButton::builder()
                 .has_frame(false)
-                .tooltip_text("Control Center")
+                .tooltip_text(gettext("Control Center"))
                 .build(),
             popover: gtk::Popover::builder()
                 .css_classes(["shell-menu"])
@@ -225,15 +230,15 @@ impl ControlCenter {
             volume_indicator: symbol::new(None),
             tiles: gtk::Box::new(gtk::Orientation::Vertical, 12),
             small_tiles: gtk::Box::new(gtk::Orientation::Horizontal, 12),
-            dark_style: small_tile("weather-clear-night-symbolic", "Dark Style"),
+            dark_style: small_tile("weather-clear-night-symbolic", &gettext("Dark Style")),
             keep_awake: small_tile(
                 "preferences-desktop-screensaver-symbolic",
-                "Keep the Screen On",
+                &gettext("Keep the Screen On"),
             ),
             power_mode: gtk::Button::builder()
                 .icon_name("power-profile-balanced-symbolic")
                 .css_classes(["small-tile", "sinks"])
-                .tooltip_text("Power Mode")
+                .tooltip_text(gettext("Power Mode"))
                 .halign(gtk::Align::Center)
                 .visible(false)
                 .build(),
@@ -242,7 +247,7 @@ impl ControlCenter {
                 .hexpand(true)
                 .build(),
             display,
-            brightness: slider("Brightness"),
+            brightness: slider(&gettext("Brightness")),
             brightness_row: brightness_row.clone(),
             each_display: gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
@@ -251,11 +256,11 @@ impl ControlCenter {
                 .build(),
             display_sliders: RefCell::default(),
             sound,
-            mute: slider_button("audio-volume-high-symbolic", "Mute"),
-            volume: slider("Volume"),
-            outputs_button: slider_button("audio-speakers-symbolic", "Sound Output"),
-            power_page: Page::new("Power", false),
-            outputs: Page::new("Sound Output", false),
+            mute: slider_button("audio-volume-high-symbolic", &gettext("Mute")),
+            volume: slider(&gettext("Volume")),
+            outputs_button: slider_button("audio-speakers-symbolic", &gettext("Sound Output")),
+            power_page: Page::new(&gettext("Power"), false),
+            outputs: Page::new(&gettext("Sound Output"), false),
             notification_section: gtk::Revealer::new(),
             media_tile: gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
@@ -330,7 +335,7 @@ impl ControlCenter {
         self.build_brightness(brightness_row);
         let display = gtk::Overlay::builder().child(&self.display).build();
         if let Some(settings) = &self.display_settings {
-            let night_light = corner_toggle("night-light-symbolic", "Night Light");
+            let night_light = corner_toggle("night-light-symbolic", &gettext("Night Light"));
             settings.bind("night-light", &night_light, "active").build();
             display.add_overlay(&night_light);
         }
@@ -405,7 +410,7 @@ impl ControlCenter {
 
     fn build_top(self: &Rc<Self>) -> gtk::Box {
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let screenshot = circle_button("camera-photo-symbolic", "Take a Screenshot");
+        let screenshot = circle_button("camera-photo-symbolic", &gettext("Take a Screenshot"));
         let weak = Rc::downgrade(self);
         screenshot.connect_clicked(move |_| {
             if let Some(center) = weak.upgrade() {
@@ -416,15 +421,23 @@ impl ControlCenter {
         top.append(&self.battery_pill);
         top.append(&gtk::Box::builder().hexpand(true).build());
         for (icon, tooltip, action) in [
-            ("emblem-system-symbolic", "Settings", "app.settings"),
-            ("system-lock-screen-symbolic", "Lock Screen", "app.lock"),
+            (
+                "emblem-system-symbolic",
+                gettext("Settings"),
+                "app.settings",
+            ),
+            (
+                "system-lock-screen-symbolic",
+                gettext("Lock Screen"),
+                "app.lock",
+            ),
         ] {
-            let button = circle_button(icon, tooltip);
+            let button = circle_button(icon, &tooltip);
             button.set_action_name(Some(action));
             self.close_on_click(&button);
             top.append(&button);
         }
-        let power = circle_button("system-shutdown-symbolic", "Power Off or Log Out");
+        let power = circle_button("system-shutdown-symbolic", &gettext("Power Off or Log Out"));
         let weak = Rc::downgrade(self);
         power.connect_clicked(move |power| {
             if let Some(center) = weak.upgrade() {
@@ -435,12 +448,12 @@ impl ControlCenter {
 
         self.add_page(&self.power_page);
         for (label, action) in [
-            ("Suspend", "app.suspend"),
-            ("Restart…", "app.restart"),
-            ("Power Off…", "app.power-off"),
-            ("Log Out…", "app.log-out"),
+            (gettext("Suspend"), "app.suspend"),
+            (gettext("Restart…"), "app.restart"),
+            (gettext("Power Off…"), "app.power-off"),
+            (gettext("Log Out…"), "app.log-out"),
         ] {
-            let choice = self.power_page.add_choice(None, label, false);
+            let choice = self.power_page.add_choice(None, &label, false);
             choice.set_action_name(Some(action));
             self.close_on_click(&choice);
         }
@@ -489,7 +502,7 @@ impl ControlCenter {
                 .valign(gtk::Align::Center)
                 .build(),
         );
-        let (labels, title, _) = titled("Do Not Disturb");
+        let (labels, title, _) = titled(&gettext("Do Not Disturb"));
         // Two lines rather than cut short, beside three small tiles.
         title.set_ellipsize(gtk::pango::EllipsizeMode::None);
         title.set_wrap(true);
@@ -588,7 +601,7 @@ impl ControlCenter {
             }
             let mut sliders = Vec::new();
             for (name, _, _) in displays {
-                let scale = slider("Brightness");
+                let scale = slider(&gettext("Brightness"));
                 let weak = Rc::downgrade(self);
                 let display = name.clone();
                 scale.connect_value_changed(move |scale| {
@@ -1000,8 +1013,11 @@ impl ControlCenter {
             let icon = volume_icon(volume, silent);
             symbol::replace(&self.volume_indicator, icon);
             symbol::replace_on(&self.mute, icon);
-            self.mute
-                .set_tooltip_text(Some(if silent { "Unmute" } else { "Mute" }));
+            self.mute.set_tooltip_text(Some(&if silent {
+                gettext("Unmute")
+            } else {
+                gettext("Mute")
+            }));
             self.following.set(true);
             self.volume.set_value(if silent { 0.0 } else { volume });
             self.following.set(false);
@@ -1063,8 +1079,10 @@ impl ControlCenter {
         let (_, active) = self.power_modes();
         if let Some((_, label, icon)) = PROFILES.iter().find(|(name, _, _)| *name == active) {
             symbol::replace_on(&self.power_mode, icon);
-            self.power_mode
-                .set_tooltip_text(Some(&format!("Power Mode: {label}")));
+            self.power_mode.set_tooltip_text(Some(&gettext_f(
+                "Power Mode: {mode}",
+                &[("mode", &gettext(*label))],
+            )));
         }
         // Lit while it is not the balanced mode, as other desktops do.
         set_class(&self.power_mode, "on", active != "balanced");

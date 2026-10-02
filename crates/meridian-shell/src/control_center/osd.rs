@@ -12,6 +12,7 @@ use crate::{
     symbol,
 };
 use meridian_glass::{Corners, Glass, Tier};
+use meridian_i18n::gettext;
 
 const STYLE: &str = include_str!("osd.css");
 /// Shown for this long after the last change, then faded out over the
@@ -35,7 +36,7 @@ impl Osd {
         motion::add_timed_style(STYLE);
         let window = gtk::Window::builder()
             .application(application)
-            .title("OSD")
+            .title(gettext("OSD"))
             .css_classes(["osd"])
             .build();
         window.init_layer_shell();

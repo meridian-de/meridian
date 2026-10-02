@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::gdk;
+use meridian_i18n::gettext;
 
 use super::{AppGrid, Tile};
 use crate::{
@@ -151,14 +152,14 @@ impl AppGrid {
             );
             item
         };
-        let open = item("Open", "open");
+        let open = item(&gettext("Open"), "open");
         let Tile::App(app) = tile else {
             let menu = gio::Menu::new();
             menu.append_item(&open);
             return menu;
         };
         let leaving: &[gio::MenuItem] = if in_folder {
-            &[item("Remove from Folder", "take-out")]
+            &[item(&gettext("Remove from Folder"), "take-out")]
         } else {
             &[]
         };
@@ -168,7 +169,7 @@ impl AppGrid {
 
     pub(super) fn offer_sorting(self: &Rc<Self>, x: f64, y: f64) {
         let menu = gio::Menu::new();
-        menu.append(Some("Sort by Name"), Some("grid.sort"));
+        menu.append(Some(&gettext("Sort by Name")), Some("grid.sort"));
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.set_parent(&self.root);
         popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));

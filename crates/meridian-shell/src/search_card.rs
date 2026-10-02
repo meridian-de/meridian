@@ -27,6 +27,7 @@ use crate::{
     session,
 };
 use meridian_glass::{Corners, Tier};
+use meridian_i18n::{gettext, gettext_noop};
 
 const STYLE: &str = include_str!("search_card.css");
 /// The app action meridian runs on its shortcut, and the bar on a click;
@@ -141,7 +142,7 @@ impl SearchCard {
         motion::add_timed_style(STYLE);
         let window = gtk::Window::builder()
             .application(application)
-            .title("Search")
+            .title(gettext("Search"))
             .css_classes(["search"])
             .build();
         window.init_layer_shell();
@@ -156,7 +157,7 @@ impl SearchCard {
         window.set_keyboard_mode(KeyboardMode::None);
 
         let entry = gtk::Text::builder()
-            .placeholder_text("Search")
+            .placeholder_text(gettext("Search"))
             .hexpand(true)
             .build();
         let field = gtk::Box::builder()
@@ -598,7 +599,7 @@ impl SearchCard {
                 let result = calculator::written(value);
                 hits.push(Hit {
                     title: format!("= {result}"),
-                    kind: "Enter copies it",
+                    kind: gettext_noop("Enter copies it"),
                     icon: symbol("accessories-calculator-symbolic"),
                     opens: Opens::Sum(result),
                 });
@@ -617,7 +618,7 @@ impl SearchCard {
                     .filter_map(|id| apps.iter().find(|(kept, _, _)| kept == id))
                     .map(|(_, app, _)| Hit {
                         title: gio::prelude::AppInfoExt::name(app).to_string(),
-                        kind: "Application",
+                        kind: gettext_noop("Application"),
                         icon: gio::prelude::AppInfoExt::icon(app)
                             .unwrap_or_else(|| symbol("application-x-executable")),
                         opens: Opens::App(app.clone()),
@@ -633,8 +634,8 @@ impl SearchCard {
                         .filter(|page| page.matches(&text))
                         .take(MAX_PAGES)
                         .map(|page| Hit {
-                            title: page.title.to_owned(),
-                            kind: "Settings",
+                            title: gettext(page.title),
+                            kind: gettext_noop("Settings"),
                             icon: symbol(page.icon),
                             opens: Opens::Page(page.name),
                         }),
@@ -645,8 +646,8 @@ impl SearchCard {
                     .iter()
                     .filter(|action| action.matches(&text))
                     .map(|action| Hit {
-                        title: action.title.to_owned(),
-                        kind: "Action",
+                        title: gettext(action.title),
+                        kind: gettext_noop("Action"),
                         icon: symbol(action.icon),
                         opens: Opens::Action(action.name),
                     }),
@@ -679,7 +680,7 @@ impl SearchCard {
                     } else {
                         window.title
                     },
-                    kind: "Window",
+                    kind: gettext_noop("Window"),
                     opens: Opens::Window(window.id),
                 }
             })
@@ -752,7 +753,7 @@ impl SearchCard {
         if hits.is_empty() {
             self.rows.append(
                 &gtk::Label::builder()
-                    .label("Nothing found")
+                    .label(gettext("Nothing found"))
                     .css_classes(["search-none"])
                     .build(),
             );
@@ -788,7 +789,7 @@ impl SearchCard {
                     .iter()
                     .any(|pinned| *pinned == id)
             });
-            let open = gio::MenuItem::new(Some("Open"), None);
+            let open = gio::MenuItem::new(Some(&gettext("Open")), None);
             open.set_action_and_target_value(Some("search.open"), Some(&id.to_variant()));
             let model = apps::app_menu(&app, &id, "search", &[open], pinned, &[]);
             let popover = gtk::PopoverMenu::from_model(Some(&model));
@@ -970,7 +971,7 @@ fn row(hit: &Hit) -> gtk::Widget {
     row.append(&named);
     row.append(
         &gtk::Label::builder()
-            .label(hit.kind)
+            .label(gettext(hit.kind))
             .css_classes(["search-kind"])
             .build(),
     );

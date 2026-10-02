@@ -41,6 +41,7 @@ use crate::{
     wayland::{Change, ListenerId, Rect, Window},
 };
 use meridian_glass::{Corners, Tier};
+use meridian_i18n::gettext;
 
 const WINDOW_KEY: &str = "window:";
 const MINIMIZED_KEY: &str = "minimized:";
@@ -259,7 +260,7 @@ impl Dock {
     ) -> Rc<Self> {
         let window = gtk::Window::builder()
             .application(application)
-            .title("Dock")
+            .title(gettext("Dock"))
             .css_classes(["dock"])
             .build();
         window.init_layer_shell();
@@ -364,10 +365,10 @@ impl Dock {
         workspaces::step_on_scroll(&self.shell.wayland, &self.window);
         let show_apps = self.make_item(LAUNCHER_KEY.to_owned(), Kind::Launcher);
         show_apps.image.add_css_class("dock-show-apps");
-        show_apps.set_name("Show Apps");
+        show_apps.set_name(&gettext("Show Apps"));
         self.show_apps.replace(Some(show_apps));
         let trash = self.make_item(TRASH_KEY.to_owned(), Kind::Trash);
-        trash.set_name("Trash");
+        trash.set_name(&gettext("Trash"));
         self.trash.replace(Some(Rc::clone(&trash)));
         self.watch_trash(&trash);
         self.shell
@@ -1393,28 +1394,34 @@ impl Dock {
         match item.kind {
             Kind::Launcher => return,
             Kind::Trash => {
-                menu.append(Some("Open"), Some("dock.open-trash"));
-                menu.append(Some("Empty Trash…"), Some("dock.empty-trash"));
+                menu.append(Some(&gettext("Open")), Some("dock.open-trash"));
+                menu.append(Some(&gettext("Empty Trash…")), Some("dock.empty-trash"));
             }
             Kind::Stack => {
                 menu.append_item(&menu_item(
-                    "Open",
+                    &gettext("Open"),
                     "dock.open-stack",
                     &item.key.to_variant(),
                 ));
                 menu.append_item(&menu_item(
-                    "Remove from Dock",
+                    &gettext("Remove from Dock"),
                     "dock.remove-stack",
                     &item.key.to_variant(),
                 ));
             }
             Kind::Device => {
                 let key = item.key.to_variant();
-                menu.append_item(&menu_item("Open", "dock.open-device", &key));
+                menu.append_item(&menu_item(&gettext("Open"), "dock.open-device", &key));
                 match devices::ejects(&item.key) {
-                    Some(true) => menu.append_item(&menu_item("Eject", "dock.eject-device", &key)),
+                    Some(true) => {
+                        menu.append_item(&menu_item(&gettext("Eject"), "dock.eject-device", &key));
+                    }
                     Some(false) => {
-                        menu.append_item(&menu_item("Unmount", "dock.eject-device", &key));
+                        menu.append_item(&menu_item(
+                            &gettext("Unmount"),
+                            "dock.eject-device",
+                            &key,
+                        ));
                     }
                     None => {}
                 }
@@ -1423,9 +1430,13 @@ impl Dock {
                 let Some(window) = windows.first() else {
                     return;
                 };
-                menu.append_item(&menu_item("Restore", "dock.focus", &window.id.to_variant()));
                 menu.append_item(&menu_item(
-                    "Close",
+                    &gettext("Restore"),
+                    "dock.focus",
+                    &window.id.to_variant(),
+                ));
+                menu.append_item(&menu_item(
+                    &gettext("Close"),
                     "dock.close-window",
                     &window.id.to_variant(),
                 ));
@@ -1450,12 +1461,12 @@ impl Dock {
             })
             .collect();
         let quit = if windows.len() > 1 {
-            "Quit All Windows"
+            gettext("Quit All Windows")
         } else {
-            "Quit"
+            gettext("Quit")
         };
         let quitting: Vec<gio::MenuItem> = (!windows.is_empty())
-            .then(|| menu_item(quit, "dock.quit", &item.key.to_variant()))
+            .then(|| menu_item(&quit, "dock.quit", &item.key.to_variant()))
             .into_iter()
             .collect();
         let Some(app) = item.app.borrow().clone() else {

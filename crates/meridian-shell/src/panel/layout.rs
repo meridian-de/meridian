@@ -5,6 +5,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 
 use crate::{
     Shell,
@@ -38,7 +39,7 @@ impl KeyboardLayout {
             .child(&label)
             .popover(&popover)
             .visible(false)
-            .tooltip_text("Keyboard Layout")
+            .tooltip_text(gettext("Keyboard Layout"))
             .css_classes(["panel-keyboard-layout"])
             .build();
         menu::dress(shell, popover.upcast_ref(), Opens::Downward);

@@ -19,6 +19,7 @@ use crate::{
     wayland::Window,
 };
 use meridian_glass::{Corners, Tier};
+use meridian_i18n::gettext;
 
 const NAME_RADIUS: i32 = 12;
 
@@ -349,7 +350,7 @@ impl Dock {
                 .margin_top(above - REMOVE_ROOM)
                 .opacity(0.0)
                 .build();
-            pill.append(&gtk::Label::new(Some("Remove")));
+            pill.append(&gtk::Label::new(Some(&gettext("Remove"))));
             carried.add_overlay(&pill);
             pill
         });

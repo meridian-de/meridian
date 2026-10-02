@@ -21,6 +21,7 @@ use crate::{
     wayland::Change,
 };
 use meridian_glass::{Corners, Tier};
+use meridian_i18n::gettext;
 
 const ACTION: &str = "clipboard-history";
 const STYLE: &str = include_str!("clipboard_history.css");
@@ -43,16 +44,20 @@ pub struct ClipboardHistory {
 impl ClipboardHistory {
     pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
         motion::add_timed_style(STYLE);
-        let window = picker::layer(application, "Clipboard History", "clipboard-history");
+        let window = picker::layer(
+            application,
+            &gettext("Clipboard History"),
+            "clipboard-history",
+        );
 
         let title = gtk::Label::builder()
-            .label("Clipboard")
+            .label(gettext("Clipboard"))
             .xalign(0.0)
             .hexpand(true)
             .css_classes(["clipboard-history-title"])
             .build();
         let clear = gtk::Button::builder()
-            .label("Clear All")
+            .label(gettext("Clear All"))
             .focusable(false)
             .css_classes(["clipboard-history-clear"])
             .build();
@@ -70,7 +75,7 @@ impl ClipboardHistory {
             .child(&list)
             .build();
         let empty = gtk::Label::builder()
-            .label("Nothing copied yet")
+            .label(gettext("Nothing copied yet"))
             .css_classes(["clipboard-history-empty"])
             .build();
         let card = gtk::Box::builder()

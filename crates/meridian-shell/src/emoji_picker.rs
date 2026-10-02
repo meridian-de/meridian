@@ -25,6 +25,7 @@ use crate::{
 };
 use emoji::Group;
 use meridian_glass::{Corners, Tier};
+use meridian_i18n::gettext;
 
 const ACTION: &str = "emoji-picker";
 const STYLE: &str = include_str!("emoji_picker/emoji_picker.css");
@@ -70,9 +71,9 @@ pub struct EmojiPicker {
 impl EmojiPicker {
     pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
         motion::add_timed_style(STYLE);
-        let window = picker::layer(application, "Emoji", "emoji-picker");
+        let window = picker::layer(application, &gettext("Emoji"), "emoji-picker");
         let field = gtk::Text::builder()
-            .placeholder_text("Search Emoji")
+            .placeholder_text(gettext("Search Emoji"))
             .hexpand(true)
             .build();
         let search = gtk::Box::builder()
@@ -367,14 +368,15 @@ impl EmojiPicker {
                 titles.push((
                     lines.len() as u32,
                     "emoji-recent-symbolic",
-                    "Recent".to_owned(),
+                    gettext("Recent"),
                 ));
-                lines.push(Line::Title("Recent".to_owned()));
+                lines.push(Line::Title(gettext("Recent")));
                 add(&mut lines, recent);
             }
             for group in groups {
-                titles.push((lines.len() as u32, group.icon, group.name.clone()));
-                lines.push(Line::Title(group.name.clone()));
+                let name = gettext(&group.name);
+                titles.push((lines.len() as u32, group.icon, name.clone()));
+                lines.push(Line::Title(name));
                 add(
                     &mut lines,
                     group.emoji.iter().map(|emoji| emoji.text.clone()).collect(),
@@ -395,10 +397,10 @@ impl EmojiPicker {
         self.titles.replace(titles);
         self.search.set_visible(!groups.is_empty());
         self.bar.set_visible(!groups.is_empty());
-        self.none.set_label(if groups.is_empty() {
-            "No emoji to show"
+        self.none.set_label(&if groups.is_empty() {
+            gettext("No emoji to show")
         } else {
-            "No emoji found"
+            gettext("No emoji found")
         });
         self.none.set_visible(lines.is_empty());
         self.scrolled.set_visible(!lines.is_empty());

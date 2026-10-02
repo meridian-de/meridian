@@ -5,6 +5,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
+use meridian_i18n::{gettext, gettext_f};
 
 use crate::control_center::bus;
 
@@ -23,9 +24,9 @@ impl Privacy {
         let icon = |name: &str| gtk::Image::builder().icon_name(name).visible(false).build();
         let microphone = icon("audio-input-microphone-symbolic");
         let camera = icon("camera-web-symbolic");
-        camera.set_tooltip_text(Some("Camera in use"));
+        camera.set_tooltip_text(Some(&gettext("Camera in use")));
         let screen = icon("video-display-symbolic");
-        screen.set_tooltip_text(Some("Screen shared"));
+        screen.set_tooltip_text(Some(&gettext("Screen shared")));
         let icons = gtk::Box::builder()
             .spacing(6)
             .valign(gtk::Align::Center)
@@ -90,9 +91,9 @@ impl Privacy {
         let proxy = self.proxy.borrow();
         let recording: Vec<String> = bus::cached(proxy.as_ref(), "Recording").unwrap_or_default();
         self.microphone.set_visible(!recording.is_empty());
-        self.microphone.set_tooltip_text(Some(&format!(
-            "Microphone in use by {}",
-            recording.join(", ")
+        self.microphone.set_tooltip_text(Some(&gettext_f(
+            "Microphone in use by {apps}",
+            &[("apps", &recording.join(", "))],
         )));
         self.camera
             .set_visible(bus::flag(proxy.as_ref(), "Filming"));
