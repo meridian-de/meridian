@@ -39,6 +39,29 @@ const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 const ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
+/// Why a picture was not copied out of the compositor.
+#[derive(Debug, thiserror::Error)]
+pub enum CaptureError {
+    #[error("the compositor did not copy the picture: {0:?}")]
+    Failed(WEnum<ext_image_copy_capture_frame_v1::FailureReason>),
+    #[error("the compositor is gone")]
+    Gone,
+    #[error("the source is gone")]
+    SourceGone,
+    #[error("the compositor gave the picture no size")]
+    NoSize,
+    #[error("the compositor offers no shared memory format this can read")]
+    NoFormat,
+    #[error("no memory for the picture: {0}")]
+    Memory(#[source] std::io::Error),
+    #[error("cannot read the picture: {0}")]
+    Unread(#[source] std::io::Error),
+    #[error("there is no display")]
+    NoDisplay,
+    #[error("GTK cannot draw the picture: {0}")]
+    Texture(#[source] glib::Error),
+}
+
 pub struct Picture {
     pub texture: gdk::Texture,
     /// How the compositor turned the source to draw it into the buffer,
@@ -51,7 +74,7 @@ pub async fn capture(
     wayland: &Wayland,
     source: &ExtImageCaptureSourceV1,
     cursor: bool,
-) -> Result<Picture, String> {
+) -> Result<Picture, CaptureError> {
     let (sink, mut heard) = Sink::channel();
     let options = if cursor {
         Options::PaintCursors
@@ -73,7 +96,7 @@ async fn copy(
     wayland: &Wayland,
     session: &ExtImageCopyCaptureSessionV1,
     heard: &mut mpsc::UnboundedReceiver<ext_image_copy_capture_session_v1::Event>,
-) -> Result<Picture, String> {
+) -> Result<Picture, CaptureError> {
     let constraints = Constraints::heard(heard).await?;
     let buffer = match Buffer::gpu(wayland, &constraints) {
         Some(buffer) => buffer,
@@ -94,12 +117,10 @@ async fn copy(
             }) => transform = turned,
             Some(ext_image_copy_capture_frame_v1::Event::Ready) => break Ok(()),
             Some(ext_image_copy_capture_frame_v1::Event::Failed { reason }) => {
-                break Err(format!(
-                    "the compositor did not copy the picture: {reason:?}"
-                ));
+                break Err(CaptureError::Failed(reason));
             }
             Some(_) => {}
-            None => break Err("the compositor is gone".to_owned()),
+            None => break Err(CaptureError::Gone),
         }
     };
     frame.destroy();
@@ -121,7 +142,7 @@ struct Constraints {
 impl Constraints {
     async fn heard(
         heard: &mut mpsc::UnboundedReceiver<ext_image_copy_capture_session_v1::Event>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, CaptureError> {
         use ext_image_copy_capture_session_v1::Event;
         let mut constraints = Self::default();
         loop {
@@ -144,17 +165,17 @@ impl Constraints {
                 }
                 Some(Event::Done) => return Ok(constraints),
                 Some(Event::Stopped) | None => {
-                    return Err("the source is gone".to_owned());
+                    return Err(CaptureError::SourceGone);
                 }
                 Some(_) => {}
             }
         }
     }
 
-    fn size(&self) -> Result<(i32, i32), String> {
+    fn size(&self) -> Result<(i32, i32), CaptureError> {
         self.size
             .filter(|&(width, height)| width > 0 && height > 0)
-            .ok_or_else(|| "the compositor gave the picture no size".to_owned())
+            .ok_or(CaptureError::NoSize)
     }
 }
 
@@ -248,7 +269,7 @@ impl Buffer {
         })
     }
 
-    fn shared(wayland: &Wayland, constraints: &Constraints) -> Result<Self, String> {
+    fn shared(wayland: &Wayland, constraints: &Constraints) -> Result<Self, CaptureError> {
         let (width, height) = constraints.size()?;
         let (format, memory_format) = [
             (wl_shm::Format::Xrgb8888, gdk::MemoryFormat::B8g8r8x8),
@@ -259,15 +280,15 @@ impl Buffer {
         ]
         .into_iter()
         .find(|(format, _)| constraints.shm.contains(format))
-        .ok_or("the compositor offers no shared memory format this can read")?;
+        .ok_or(CaptureError::NoFormat)?;
         let stride = width * 4;
         let size = stride * height;
         let fd =
             rustix::fs::memfd_create("meridian-portal-capture", rustix::fs::MemfdFlags::CLOEXEC)
-                .map_err(|error| format!("no memory for the picture: {error}"))?;
+                .map_err(|error| CaptureError::Memory(error.into()))?;
         let file = File::from(fd);
         file.set_len(u64::from(size.unsigned_abs()))
-            .map_err(|error| format!("no memory for the picture: {error}"))?;
+            .map_err(CaptureError::Memory)?;
         let handle = wayland.handle();
         let pool = wayland
             .globals
@@ -291,7 +312,7 @@ impl Buffer {
         unsafe_code,
         reason = "GDK takes the dmabuf's planes by file descriptor"
     )]
-    fn texture(self) -> Result<gdk::Texture, String> {
+    fn texture(self) -> Result<gdk::Texture, CaptureError> {
         self.proxy.destroy();
         let (width, height) = (self.width.unsigned_abs(), self.height.unsigned_abs());
         match self.pixels {
@@ -302,7 +323,7 @@ impl Buffer {
             } => {
                 let mut pixels = vec![0; (stride * self.height).unsigned_abs() as usize];
                 file.read_exact_at(&mut pixels, 0)
-                    .map_err(|error| format!("cannot read the picture: {error}"))?;
+                    .map_err(CaptureError::Unread)?;
                 Ok(gdk::MemoryTexture::new(
                     self.width,
                     self.height,
@@ -317,7 +338,7 @@ impl Buffer {
                 modifier,
                 planes,
             } => {
-                let display = gdk::Display::default().ok_or("there is no display")?;
+                let display = gdk::Display::default().ok_or(CaptureError::NoDisplay)?;
                 let mut builder = gdk::DmabufTextureBuilder::new()
                     .set_display(&display)
                     .set_width(width)
@@ -336,7 +357,7 @@ impl Buffer {
                 // SAFETY: GDK calls this once it no longer reads the
                 // descriptors, which are closed only then.
                 unsafe { builder.build_with_release_func(move || drop(planes)) }
-                    .map_err(|error| format!("GTK cannot draw the picture: {error}"))
+                    .map_err(CaptureError::Texture)
             }
         }
     }

@@ -54,6 +54,44 @@ const FAILED_RETRY: Duration = Duration::from_secs(1);
 const BUSY_RETRY: Duration = Duration::from_millis(8);
 const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
+#[derive(Debug, thiserror::Error)]
+enum AllocateError {
+    #[error("the app wants memory of a kind not offered")]
+    KindNotOffered,
+    #[error("no shared memory format")]
+    NoShmFormat,
+    #[error("no memory for a {width}x{height} frame: {source}")]
+    Memory {
+        width: i32,
+        height: i32,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error(transparent)]
+    Descriptor(std::io::Error),
+    #[error("no GPU to allocate on")]
+    NoGpu,
+    #[error("{0:#x} is no format the GPU knows")]
+    Fourcc(u32),
+    #[error("cannot allocate a {width}x{height} GPU buffer: {source}")]
+    Gpu {
+        width: i32,
+        height: i32,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("a GPU buffer has {0} planes where the stream has room for {1}")]
+    Planes(usize, usize),
+    #[error("cannot share plane {0} of a GPU buffer")]
+    Plane(usize),
+    #[error("a GPU buffer has no room for its timelines")]
+    NoRoomForTimeline,
+    #[error("cannot make a timeline for a GPU buffer: {0}")]
+    Timeline(#[source] std::io::Error),
+    #[error("cannot share a timeline: {0}")]
+    ShareTimeline(#[source] std::io::Error),
+}
+
 /// Every format taken is four bytes a pixel in one plane. The alpha byte is
 /// never meaningful in a copy of the screen, so formats with one are passed
 /// on as the same layout without it.
@@ -881,7 +919,7 @@ impl Inner {
             Memory::Shared if types & (1 << spa_sys::SPA_DATA_MemFd) != 0 => {
                 self.allocate_shared(&mut buffer)
             }
-            _ => Err("the app wants memory of a kind not offered".to_owned()),
+            _ => Err(AllocateError::KindNotOffered),
         };
         match allocated {
             Ok(held) => self.buffers.add(buffer, held),
@@ -898,16 +936,21 @@ impl Inner {
         self.next_buffer
     }
 
-    fn allocate_shared(&mut self, buffer: &mut RawBuffer) -> Result<Buffer, String> {
-        let layout = self.shm_layout.ok_or("no shared memory format")?;
+    fn allocate_shared(&mut self, buffer: &mut RawBuffer) -> Result<Buffer, AllocateError> {
+        let layout = self.shm_layout.ok_or(AllocateError::NoShmFormat)?;
         let (width, height) = self.size;
         let stride = width * 4;
         let size = stride * height;
+        let no_memory = |source| AllocateError::Memory {
+            width,
+            height,
+            source,
+        };
         let fd = rustix::fs::memfd_create("meridian-screencast", rustix::fs::MemfdFlags::CLOEXEC)
-            .map_err(|error| format!("no memory for a {width}x{height} frame: {error}"))?;
-        File::from(fd.try_clone().map_err(|error| error.to_string())?)
+            .map_err(|error| no_memory(error.into()))?;
+        File::from(fd.try_clone().map_err(AllocateError::Descriptor)?)
             .set_len(u64::from(size.unsigned_abs()))
-            .map_err(|error| format!("no memory for a {width}x{height} frame: {error}"))?;
+            .map_err(no_memory)?;
         let handle = self.wayland.handle();
         let pool = self
             .wayland
@@ -941,16 +984,21 @@ impl Inner {
         })
     }
 
-    fn allocate_gpu(&mut self, buffer: &mut RawBuffer, modifier: u64) -> Result<Buffer, String> {
+    fn allocate_gpu(
+        &mut self,
+        buffer: &mut RawBuffer,
+        modifier: u64,
+    ) -> Result<Buffer, AllocateError> {
         let (Some(gpu), Some(layout), Some(dmabuf)) = (
             self.gpu.clone(),
             self.gpu_layout,
             self.wayland.globals.dmabuf.clone(),
         ) else {
-            return Err("no GPU to allocate on".to_owned());
+            return Err(AllocateError::NoGpu);
         };
         let (width, height) = self.size;
-        let fourcc = gbm::Format::try_from(layout.fourcc).map_err(|error| error.to_string())?;
+        let fourcc = gbm::Format::try_from(layout.fourcc)
+            .map_err(|_| AllocateError::Fourcc(layout.fourcc))?;
         let flags = gbm::BufferObjectFlags::RENDERING;
         let (w, h) = (width.unsigned_abs(), height.unsigned_abs());
         let object = if modifier == MOD_INVALID {
@@ -964,13 +1012,14 @@ impl Inner {
                 flags,
             )
         }
-        .map_err(|error| format!("cannot allocate a {width}x{height} GPU buffer: {error}"))?;
+        .map_err(|source| AllocateError::Gpu {
+            width,
+            height,
+            source,
+        })?;
         let planes = object.plane_count() as usize;
         if planes == 0 || planes > buffer.planes() {
-            return Err(format!(
-                "a GPU buffer has {planes} planes where the stream has room for {}",
-                buffer.planes()
-            ));
+            return Err(AllocateError::Planes(planes, buffer.planes()));
         }
         let handle = self.wayland.handle();
         let params = dmabuf.create_params(&handle, ());
@@ -980,7 +1029,7 @@ impl Inner {
             let index = i32::try_from(plane).unwrap_or(0);
             let fd = object
                 .fd_for_plane(index)
-                .map_err(|_| format!("cannot share plane {plane} of a GPU buffer"))?;
+                .map_err(|_| AllocateError::Plane(plane))?;
             let (offset, stride) = (object.offset(index), object.stride_for_plane(index));
             params.add(
                 fd.as_fd(),
@@ -1046,17 +1095,16 @@ impl Inner {
         buffer: &mut RawBuffer,
         planes: usize,
         descriptors: &mut Vec<OwnedFd>,
-    ) -> Result<Timeline, String> {
+    ) -> Result<Timeline, AllocateError> {
         if buffer.planes() < planes + 2 {
-            return Err("a GPU buffer has no room for its timelines".to_owned());
+            return Err(AllocateError::NoRoomForTimeline);
         }
-        let timeline = Self::timeline(gpu)
-            .map_err(|error| format!("cannot make a timeline for a GPU buffer: {error}"))?;
+        let timeline = Self::timeline(gpu).map_err(AllocateError::Timeline)?;
         for (index, handle) in [(planes, timeline.acquire), (planes + 1, timeline.release)] {
             let fd = gpu
                 .gbm
                 .syncobj_to_fd(handle, false)
-                .map_err(|error| format!("cannot share a timeline: {error}"))?;
+                .map_err(AllocateError::ShareTimeline)?;
             buffer.set_plane(
                 index,
                 &Plane {

@@ -11,7 +11,7 @@ use gtk::{gdk, prelude::*};
 
 use crate::{
     LOG_DOMAIN,
-    capture::capture,
+    capture::{CaptureError, capture},
     compose::{Composer, Piece},
     options,
     portal::{self, OBJECT_PATH, Registration, Response},
@@ -217,7 +217,7 @@ impl Camera {
         (Response::Success, results)
     }
 
-    async fn take(&self) -> Result<gdk::Texture, String> {
+    async fn take(&self) -> Result<gdk::Texture, ScreenshotError> {
         let outputs = self.wayland.outputs();
         let pieces = outputs.iter().map(|output| async {
             let source = self.wayland.globals.output_sources.create_source(
@@ -234,11 +234,29 @@ impl Camera {
         });
         let pieces = glib::future_with_timeout(PATIENCE, future::try_join_all(pieces))
             .await
-            .map_err(|_| "the compositor took too long to copy the screen".to_owned())??;
+            .map_err(|_| ScreenshotError::TooLong)??;
         self.composer
             .compose(&pieces)
-            .ok_or_else(|| "there are no outputs to take a picture of".to_owned())
+            .ok_or(ScreenshotError::NoOutputs)
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ScreenshotError {
+    #[error(transparent)]
+    Capture(#[from] CaptureError),
+    #[error("the compositor took too long to copy the screen")]
+    TooLong,
+    #[error("there are no outputs to take a picture of")]
+    NoOutputs,
+    #[error("cannot create {}: {source}", .path.display())]
+    Folder {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error(transparent)]
+    Stamp(#[from] glib::BoolError),
 }
 
 async fn settle() {
@@ -250,13 +268,13 @@ async fn settle() {
 
 fn save(
     texture: &gdk::Texture,
-) -> Result<impl Future<Output = Result<String, glib::Error>> + use<>, String> {
+) -> Result<impl Future<Output = Result<String, glib::Error>> + use<>, ScreenshotError> {
     let directory = glib::user_cache_dir().join("meridian");
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
-    let stamp = glib::DateTime::now_local()
-        .and_then(|now| now.format("%Y%m%d-%H%M%S-%f"))
-        .map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&directory).map_err(|source| ScreenshotError::Folder {
+        path: directory.clone(),
+        source,
+    })?;
+    let stamp = glib::DateTime::now_local().and_then(|now| now.format("%Y%m%d-%H%M%S-%f"))?;
     let file = gio::File::for_path(directory.join(format!("screenshot-{stamp}.png")));
     let png = texture.save_to_png_bytes();
     Ok(async move {

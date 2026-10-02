@@ -35,6 +35,20 @@ use crate::{
     wayland::{Sink, Wayland},
 };
 
+#[derive(Debug, thiserror::Error)]
+enum DispatchError {
+    #[error(transparent)]
+    Read(std::io::Error),
+    #[error("the compositor sent what could not be read")]
+    Unreadable,
+    #[error(transparent)]
+    Handshake(#[from] reis::handshake::HandshakeError),
+    #[error(transparent)]
+    Event(#[from] reis::event::EventError),
+    #[error("disconnected")]
+    Disconnected,
+}
+
 /// How long a Notify call waits for a device it needs. Devices come one by
 /// one, with nothing to say the last has, so a call is only given up on
 /// once none has come for a while.
@@ -354,28 +368,23 @@ impl Emulator {
         })
     }
 
-    fn dispatch(&mut self) -> Result<bool, String> {
+    fn dispatch(&mut self) -> Result<bool, DispatchError> {
         match self.context.read() {
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(DispatchError::Read(error)),
         }
         while let Some(result) = self.context.pending_event() {
             let PendingRequestResult::Request(event) = result else {
-                return Err("the compositor sent what could not be read".to_owned());
+                return Err(DispatchError::Unreadable);
             };
             if let Some(handshaker) = &mut self.handshaker {
-                if let Some(done) = handshaker
-                    .handle_event(event)
-                    .map_err(|error| error.to_string())?
-                {
+                if let Some(done) = handshaker.handle_event(event)? {
                     self.converter = Some(EiEventConverter::new(&self.context, done));
                     self.handshaker = None;
                 }
             } else if let Some(converter) = &mut self.converter {
-                converter
-                    .handle_event(event)
-                    .map_err(|error| error.to_string())?;
+                converter.handle_event(event)?;
             }
         }
         let mut resumed = false;
@@ -398,7 +407,7 @@ impl Emulator {
                 }
                 EiEvent::DevicePaused(paused) => self.forget(&paused.device),
                 EiEvent::DeviceRemoved(removed) => self.forget(&removed.device),
-                EiEvent::Disconnected(_) => return Err("disconnected".to_owned()),
+                EiEvent::Disconnected(_) => return Err(DispatchError::Disconnected),
                 _ => {}
             }
         }

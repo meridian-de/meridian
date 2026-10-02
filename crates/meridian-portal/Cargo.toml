@@ -28,6 +28,7 @@ gtk = { workspace = true, features = ["v4_22"] }
 libc.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }
 reis.workspace = true
+thiserror.workspace = true
 rustix = { workspace = true, features = ["event", "fs"] }
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
