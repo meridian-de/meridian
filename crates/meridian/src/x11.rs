@@ -264,7 +264,17 @@ impl X11Display {
     }
 }
 
-fn follow(name: &str, told: &channel::Sender<Heard>) -> Result<(), Box<dyn std::error::Error>> {
+#[derive(Debug, thiserror::Error)]
+enum FollowError {
+    #[error(transparent)]
+    Connect(#[from] x11rb::errors::ConnectError),
+    #[error(transparent)]
+    Connection(#[from] x11rb::errors::ConnectionError),
+    #[error(transparent)]
+    Reply(#[from] x11rb::errors::ReplyError),
+}
+
+fn follow(name: &str, told: &channel::Sender<Heard>) -> Result<(), FollowError> {
     use x11rb::{
         connection::Connection,
         protocol::{
@@ -274,7 +284,7 @@ fn follow(name: &str, told: &channel::Sender<Heard>) -> Result<(), Box<dyn std::
     };
     let (connection, screen) = x11rb::connect(Some(name))?;
     let root = connection.setup().roots[screen].root;
-    let atom = |name: &[u8]| -> Result<u32, Box<dyn std::error::Error>> {
+    let atom = |name: &[u8]| -> Result<u32, FollowError> {
         Ok(connection.intern_atom(false, name)?.reply()?.atom)
     };
     let atoms = Atoms {

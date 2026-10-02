@@ -116,8 +116,8 @@ fn run_line(state: &mut State, line: &str, writer: UnixStream) {
     }
     let line = match text::parse(&words) {
         Ok(line) => line,
-        Err(message) => {
-            send(writer, &text::encode(&Response::Error(message)));
+        Err(error) => {
+            send(writer, &text::encode(&Response::Error(error.to_string())));
             return;
         }
     };

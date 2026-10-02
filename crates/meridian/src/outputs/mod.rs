@@ -55,6 +55,29 @@ pub struct Change {
     pub variable_refresh_rate: Option<bool>,
 }
 
+/// Why the displays were not set up as asked.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigureError {
+    #[error("{0} is gone")]
+    Gone(String),
+    #[error("{name} cannot show {width}x{height}")]
+    Size {
+        name: String,
+        width: i32,
+        height: i32,
+    },
+    #[error("{name} cannot be scaled by {scale}")]
+    Scale { name: String, scale: f64 },
+    #[error("{0} has no variable refresh rate")]
+    NoVariableRefreshRate(String),
+    #[error("{name} cannot show that mode: {source:#}")]
+    Mode {
+        name: String,
+        #[source]
+        source: anyhow::Error,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Setting {
     Enabled(Change),
@@ -173,11 +196,11 @@ impl State {
         &mut self,
         settings: Vec<(Output, Setting)>,
         test_only: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), ConfigureError> {
         for (output, setting) in &settings {
             let name = output.name();
             if !self.heads.iter().any(|head| head.output == *output) {
-                return Err(format!("{name} is gone"));
+                return Err(ConfigureError::Gone(name));
             }
             let Setting::Enabled(change) = setting else {
                 continue;
@@ -185,20 +208,21 @@ impl State {
             if let Some(mode) = change.mode
                 && (mode.size.w <= 0 || mode.size.h <= 0 || mode.refresh < 0)
             {
-                return Err(format!(
-                    "{name} cannot show {}x{}",
-                    mode.size.w, mode.size.h
-                ));
+                return Err(ConfigureError::Size {
+                    name,
+                    width: mode.size.w,
+                    height: mode.size.h,
+                });
             }
             if let Some(scale) = change.scale
                 && !(scale.is_finite() && (0.25..=10.0).contains(&scale))
             {
-                return Err(format!("{name} cannot be scaled by {scale}"));
+                return Err(ConfigureError::Scale { name, scale });
             }
             if change.variable_refresh_rate == Some(true)
                 && !self.backend.has_variable_refresh_rate(output)
             {
-                return Err(format!("{name} has no variable refresh rate"));
+                return Err(ConfigureError::NoVariableRefreshRate(name));
             }
         }
         if test_only {
@@ -225,10 +249,10 @@ impl State {
                         && output.current_mode() != Some(mode)
                         && let Err(error) = self.backend.set_mode(&output, mode)
                     {
-                        return Err(format!(
-                            "{} cannot show that mode: {error:#}",
-                            output.name()
-                        ));
+                        return Err(ConfigureError::Mode {
+                            name: output.name(),
+                            source: error,
+                        });
                     }
                     output.change_current_state(
                         change.mode,

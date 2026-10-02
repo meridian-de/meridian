@@ -34,6 +34,23 @@ impl Line {
     }
 }
 
+/// A request that does not read as one, saying what it lacks.
+#[derive(Debug, PartialEq, thiserror::Error)]
+#[error("{0}")]
+pub struct ParseError(String);
+
+impl From<&str> for ParseError {
+    fn from(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+}
+
+impl From<String> for ParseError {
+    fn from(text: String) -> Self {
+        Self(text)
+    }
+}
+
 pub fn split(line: &str) -> Vec<&str> {
     let separator = if line.contains('\x1f') { '\x1f' } else { ' ' };
     line.split(separator)
@@ -41,15 +58,15 @@ pub fn split(line: &str) -> Vec<&str> {
         .collect()
 }
 
-pub fn parse(words: &[&str]) -> Result<Line, String> {
+pub fn parse(words: &[&str]) -> Result<Line, ParseError> {
     let (&command, arguments) = words.split_first().ok_or("empty request")?;
     let single = |request| Ok(Line::of(request));
-    let window = || -> Result<WindowId, String> {
+    let window = || -> Result<WindowId, ParseError> {
         arguments
             .first()
             .and_then(|id| id.parse().ok())
             .map(WindowId)
-            .ok_or_else(|| format!("{command} needs a window id"))
+            .ok_or_else(|| format!("{command} needs a window id").into())
     };
     match command {
         "windows" => single(Request::Windows),
@@ -58,7 +75,7 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
         "plug" => single(Request::Plug),
         "unplug" => match arguments {
             [name] => single(Request::Unplug((*name).to_owned())),
-            _ => Err("unplug needs an output name".to_owned()),
+            _ => Err("unplug needs an output name".into()),
         },
         "focus" => single(Request::Focus(window()?)),
         "close" => single(Request::Close(window()?)),
@@ -100,19 +117,19 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
         "screenshot" => screenshot(arguments),
         "pointer" => pointer(arguments),
         "key" => key(arguments),
-        "type" if arguments.is_empty() => Err("type needs text".to_owned()),
+        "type" if arguments.is_empty() => Err("type needs text".into()),
         "type" => single(Request::Type(arguments.join(" "))),
         "wait" => wait(arguments),
         "overview" => match arguments {
             [] => single(Request::Overview(None)),
             [word] => single(Request::Overview(Some(switch(word)?))),
-            _ => Err("overview takes on, off or toggle".to_owned()),
+            _ => Err("overview takes on, off or toggle".into()),
         },
         "overview-search" => match arguments {
             ["filled"] => single(Request::OverviewSearch(SearchSignal::Filled)),
             ["emptied"] => single(Request::OverviewSearch(SearchSignal::Emptied)),
             ["ended"] => single(Request::OverviewSearch(SearchSignal::Ended)),
-            _ => Err("overview-search takes filled, emptied or ended".to_owned()),
+            _ => Err("overview-search takes filled, emptied or ended".into()),
         },
         "workspaces" => workspaces(arguments),
         "layers" => single(Request::Layers),
@@ -121,9 +138,9 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
         "dock-reach" => match arguments {
             [pixels] => match pixels.parse::<i32>() {
                 Ok(pixels) if pixels >= 0 => single(Request::DockReach(pixels)),
-                _ => Err(format!("dock-reach takes a number of pixels, not {pixels}")),
+                _ => Err(format!("dock-reach takes a number of pixels, not {pixels}").into()),
             },
-            _ => Err("dock-reach takes a number of pixels".to_owned()),
+            _ => Err("dock-reach takes a number of pixels".into()),
         },
         "keyboard-layouts" => keyboard_layouts(arguments),
         "move-to-workspace" => {
@@ -137,22 +154,22 @@ pub fn parse(words: &[&str]) -> Result<Line, String> {
                 workspace,
             })
         }
-        other => Err(format!("unknown request {other}")),
+        other => Err(format!("unknown request {other}").into()),
     }
 }
 
-fn workspaces(arguments: &[&str]) -> Result<Line, String> {
+fn workspaces(arguments: &[&str]) -> Result<Line, ParseError> {
     match arguments {
         [] => Ok(Line::of(Request::Workspaces(None))),
         [number] => number
             .parse()
             .map(|number| Line::of(Request::Workspaces(Some(number))))
-            .map_err(|_| format!("no workspace {number}")),
-        _ => Err("workspaces takes one workspace number at most".to_owned()),
+            .map_err(|_| format!("no workspace {number}").into()),
+        _ => Err("workspaces takes one workspace number at most".into()),
     }
 }
 
-fn keyboard_layouts(arguments: &[&str]) -> Result<Line, String> {
+fn keyboard_layouts(arguments: &[&str]) -> Result<Line, ParseError> {
     let switch = match arguments {
         [] => None,
         ["next"] => Some(LayoutSwitch::Next),
@@ -162,35 +179,35 @@ fn keyboard_layouts(arguments: &[&str]) -> Result<Line, String> {
                 .parse()
                 .map_err(|_| format!("no keyboard layout {number}"))?,
         )),
-        _ => return Err("keyboard-layouts takes next, prev or a number".to_owned()),
+        _ => return Err("keyboard-layouts takes next, prev or a number".into()),
     };
     Ok(Line::of(Request::KeyboardLayouts(switch)))
 }
 
-fn switch(word: &str) -> Result<Switch, String> {
+fn switch(word: &str) -> Result<Switch, ParseError> {
     match word {
         "on" | "true" => Ok(Switch::On),
         "off" | "false" => Ok(Switch::Off),
         "toggle" => Ok(Switch::Toggle),
-        _ => Err("expected on, off or toggle".to_owned()),
+        _ => Err("expected on, off or toggle".into()),
     }
 }
 
-fn timeout(word: Option<&&str>) -> Result<Duration, String> {
+fn timeout(word: Option<&&str>) -> Result<Duration, ParseError> {
     word.map_or(Ok(DEFAULT_TIMEOUT), |word| {
         word.parse()
             .map(Duration::from_millis)
-            .map_err(|_| "expected a timeout in milliseconds".to_owned())
+            .map_err(|_| "expected a timeout in milliseconds".into())
     })
 }
 
-fn key(arguments: &[&str]) -> Result<Line, String> {
+fn key(arguments: &[&str]) -> Result<Line, ParseError> {
     let (keysym, rest) = arguments.split_first().ok_or("key needs a keysym name")?;
     let action = match rest.first() {
         None | Some(&"tap") => KeyAction::Tap,
         Some(&"press") => KeyAction::Press,
         Some(&"release") => KeyAction::Release,
-        Some(_) => return Err("expected press, release or tap".to_owned()),
+        Some(_) => return Err("expected press, release or tap".into()),
     };
     Ok(Line::of(Request::Key {
         keysym: (*keysym).to_owned(),
@@ -198,22 +215,22 @@ fn key(arguments: &[&str]) -> Result<Line, String> {
     }))
 }
 
-fn wait(arguments: &[&str]) -> Result<Line, String> {
+fn wait(arguments: &[&str]) -> Result<Line, ParseError> {
     match arguments {
         ["window", pattern, rest @ ..] => Ok(Line::of(Request::WaitWindow {
             pattern: (*pattern).to_owned(),
             timeout: timeout(rest.first())?,
         })),
-        ["window"] => Err("wait window needs a name to match".to_owned()),
+        ["window"] => Err("wait window needs a name to match".into()),
         ["idle", rest @ ..] => Ok(Line::of(Request::WaitIdle {
             timeout: timeout(rest.first())?,
         })),
-        [other, ..] => Err(format!("unknown wait request {other}")),
-        [] => Err("wait needs window or idle".to_owned()),
+        [other, ..] => Err(format!("unknown wait request {other}").into()),
+        [] => Err("wait needs window or idle".into()),
     }
 }
 
-fn screenshot(arguments: &[&str]) -> Result<Line, String> {
+fn screenshot(arguments: &[&str]) -> Result<Line, ParseError> {
     let (shot, rest) = match arguments {
         ["--output", name, rest @ ..] => (Shot::Output((*name).to_owned()), rest),
         ["--window-at", x, y, rest @ ..] => {
@@ -235,43 +252,43 @@ fn screenshot(arguments: &[&str]) -> Result<Line, String> {
     })
 }
 
-fn pointer(arguments: &[&str]) -> Result<Line, String> {
+fn pointer(arguments: &[&str]) -> Result<Line, ParseError> {
     let number = |word: &str| word.parse::<f64>().ok();
     let requests = match arguments {
         ["move", x, y] => {
             let (Some(x), Some(y)) = (number(x), number(y)) else {
-                return Err("pointer move needs x and y".to_owned());
+                return Err("pointer move needs x and y".into());
             };
             vec![PointerAction::MoveTo { x, y }]
         }
         ["move-by", dx, dy] => {
             let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
-                return Err("pointer move-by needs dx and dy".to_owned());
+                return Err("pointer move-by needs dx and dy".into());
             };
             vec![PointerAction::MoveBy { dx, dy }]
         }
         ["scroll", dx, dy] => {
             let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
-                return Err("pointer scroll needs dx and dy".to_owned());
+                return Err("pointer scroll needs dx and dy".into());
             };
             vec![PointerAction::Scroll { dx, dy }]
         }
         ["swipe", fingers, dx, dy] => {
             let (Ok(fingers), Some(dx), Some(dy)) = (fingers.parse(), number(dx), number(dy))
             else {
-                return Err("pointer swipe needs fingers, dx and dy".to_owned());
+                return Err("pointer swipe needs fingers, dx and dy".into());
             };
             vec![PointerAction::Swipe { fingers, dx, dy }]
         }
         ["swipe-begin", fingers] => {
             let Ok(fingers) = fingers.parse() else {
-                return Err("pointer swipe-begin needs fingers".to_owned());
+                return Err("pointer swipe-begin needs fingers".into());
             };
             vec![PointerAction::SwipeBegin { fingers }]
         }
         ["swipe-by", dx, dy] => {
             let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
-                return Err("pointer swipe-by needs dx and dy".to_owned());
+                return Err("pointer swipe-by needs dx and dy".into());
             };
             vec![PointerAction::SwipeBy { dx, dy }]
         }
@@ -279,7 +296,7 @@ fn pointer(arguments: &[&str]) -> Result<Line, String> {
         ["swipe-cancel"] => vec![PointerAction::SwipeEnd { cancelled: true }],
         ["scroll-fingers", dx, dy] => {
             let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
-                return Err("pointer scroll-fingers needs dx and dy".to_owned());
+                return Err("pointer scroll-fingers needs dx and dy".into());
             };
             vec![PointerAction::ScrollFingers { dx, dy }]
         }
@@ -288,7 +305,7 @@ fn pointer(arguments: &[&str]) -> Result<Line, String> {
             let (Ok(fingers), Some(scale), Some(rotation)) =
                 (fingers.parse(), number(scale), number(rotation))
             else {
-                return Err("pointer pinch needs fingers, scale and rotation".to_owned());
+                return Err("pointer pinch needs fingers, scale and rotation".into());
             };
             vec![PointerAction::Pinch {
                 fingers,
@@ -311,13 +328,13 @@ fn pointer(arguments: &[&str]) -> Result<Line, String> {
                 "press" => vec![PointerAction::Press(button)],
                 "release" => vec![PointerAction::Release(button)],
                 "click" => vec![PointerAction::Press(button), PointerAction::Release(button)],
-                _ => return Err("expected press, release or click".to_owned()),
+                _ => return Err("expected press, release or click".into()),
             }
         }
-        ["button"] => return Err("pointer button needs a button name".to_owned()),
-        [other, ..] => return Err(format!("unknown pointer request {other}")),
+        ["button"] => return Err("pointer button needs a button name".into()),
+        [other, ..] => return Err(format!("unknown pointer request {other}").into()),
         [] => {
-            return Err("pointer needs move, move-by, button, scroll, swipe or pinch".to_owned());
+            return Err("pointer needs move, move-by, button, scroll, swipe or pinch".into());
         }
     };
     Ok(Line {
@@ -431,19 +448,25 @@ mod tests {
     #[test]
     fn mistakes_are_named() {
         assert_eq!(
-            parse(&split("focus")).unwrap_err(),
+            parse(&split("focus")).unwrap_err().to_string(),
             "focus needs a window id"
         );
         assert_eq!(
-            parse(&split("move 1 2")).unwrap_err(),
+            parse(&split("move 1 2")).unwrap_err().to_string(),
             "move needs two numbers"
         );
-        assert_eq!(parse(&split("fly")).unwrap_err(), "unknown request fly");
         assert_eq!(
-            parse(&split("key a hold")).unwrap_err(),
+            parse(&split("fly")).unwrap_err().to_string(),
+            "unknown request fly"
+        );
+        assert_eq!(
+            parse(&split("key a hold")).unwrap_err().to_string(),
             "expected press, release or tap"
         );
-        assert_eq!(parse(&split("type")).unwrap_err(), "type needs text");
+        assert_eq!(
+            parse(&split("type")).unwrap_err().to_string(),
+            "type needs text"
+        );
     }
 
     #[test]
@@ -476,7 +499,9 @@ mod tests {
             }]
         );
         assert_eq!(
-            parse(&split("move-to-workspace 4")).unwrap_err(),
+            parse(&split("move-to-workspace 4"))
+                .unwrap_err()
+                .to_string(),
             "move-to-workspace needs a workspace number"
         );
     }
@@ -496,7 +521,9 @@ mod tests {
             [Request::KeyboardLayouts(Some(LayoutSwitch::Previous))]
         );
         assert_eq!(
-            parse(&split("keyboard-layouts sideways")).unwrap_err(),
+            parse(&split("keyboard-layouts sideways"))
+                .unwrap_err()
+                .to_string(),
             "no keyboard layout sideways"
         );
     }
@@ -563,7 +590,9 @@ mod tests {
             [Request::Pointer(PointerAction::ScrollLifted)]
         );
         assert_eq!(
-            parse(&split("pointer swipe three 1 1")).unwrap_err(),
+            parse(&split("pointer swipe three 1 1"))
+                .unwrap_err()
+                .to_string(),
             "pointer swipe needs fingers, dx and dy"
         );
     }
