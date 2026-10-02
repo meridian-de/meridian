@@ -814,7 +814,7 @@ fn a_window_dropped_elsewhere_goes_back() {
 }
 
 #[test]
-fn a_window_dropped_on_a_workspace_shrinks_into_its_picture() {
+fn a_window_dropped_on_a_workspace_shows_in_its_picture() {
     let overview = Overview::configured(|config| {
         config.desktop.animations.enabled = true;
         config.desktop.animations.speed = 0.25;
@@ -824,12 +824,6 @@ fn a_window_dropped_on_a_workspace_shrinks_into_its_picture() {
     let from = overview.place(red).center();
     let (x, y) = in_strip(1, (480, 320));
     overview.session.drag(from, (x, y));
-    // With a third workspace, between the second and the third.
-    let shot = overview.session.screenshot();
-    assert!(
-        close_to(shot.pixel(x, y), rgb(WINDOWS[0].1)),
-        "red gone at once"
-    );
     overview.session.settle();
     let shot = overview.session.screenshot();
     assert!(!close_to(shot.pixel(x, y), rgb(WINDOWS[0].1)));
@@ -2379,7 +2373,7 @@ fn a_modal_dialog_stays_over_its_parent() {
 }
 
 #[test]
-fn a_window_dropped_on_the_picture_of_a_card_at_the_side_moves_into_its_place_in_that_card() {
+fn a_window_dropped_on_the_picture_of_a_card_at_the_side_grows_in_its_place_in_that_card() {
     let overview = with_blue_next_door(|config| {
         config.desktop.animations = Animations {
             enabled: true,
@@ -2404,9 +2398,14 @@ fn a_window_dropped_on_the_picture_of_a_card_at_the_side_moves_into_its_place_in
         seen.extend(red_top());
     }
     let rest = *seen.last().expect("red in the card at the side");
+    // Out of the middle of its place, not down from the strip above.
     assert!(
-        seen.iter().any(|&top| top.abs_diff(rest) > 4),
+        seen.iter().any(|&top| top > rest + 4),
         "red came in at rest: {seen:?}"
+    );
+    assert!(
+        seen.iter().all(|&top| top + 2 >= rest),
+        "red came from above: {seen:?}"
     );
     assert_eq!(workspaces(&overview.session), (3, 1));
 }

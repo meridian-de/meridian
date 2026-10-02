@@ -904,6 +904,7 @@ impl State {
         let Some(press) = overview.pressed else {
             return;
         };
+        let on_strip = overview.workspace_at(point).is_some();
         let workspace = overview
             .workspace_at(point)
             .or_else(|| overview.peek_at(point, now));
@@ -925,7 +926,10 @@ impl State {
         match (press.window, press.dragged, workspace) {
             (Some(id), Some(_), _) => {
                 let from = press.from.map(|(from, _)| from);
-                self.drop_on_workspace(id, from, workspace, carried, in_view);
+                // Let go on a picture in the strip, it goes from the hand and
+                // grows in its place in the card peeking in, if one does.
+                let grows = on_strip && in_view;
+                self.drop_on_workspace(id, from, workspace, carried, in_view, grows);
             }
             (_, _, Some(workspace)) => self.overview_workspace(workspace),
             _ => {
@@ -962,6 +966,7 @@ impl State {
         workspace: Option<WorkspaceId>,
         carried: Option<Pose>,
         in_view: bool,
+        grows: bool,
     ) {
         let Some(on) = self.shell.window(id).map(|window| window.workspace) else {
             return;
@@ -971,9 +976,9 @@ impl State {
             return;
         };
         let selected = overview.selected;
+        overview.flights.retain(|flight| flight.id != id);
         // Laid out again, it goes to its place from where it was let go.
-        if let Some(carried) = carried {
-            overview.flights.retain(|flight| flight.id != id);
+        if let Some(carried) = carried.filter(|_| !grows) {
             overview.flights.push(Flight {
                 id,
                 motion: Motion::new(
@@ -1005,9 +1010,32 @@ impl State {
         }
         let selected = selected.filter(|&selected| selected != id);
         self.spread_again(selected.or_else(|| self.focused()));
-        if let Some(carried) = carried.filter(|_| !in_view) {
+        if grows {
+            self.grow_into_place(id);
+        } else if let Some(carried) = carried.filter(|_| !in_view) {
             self.fly_into_picture(id, target, carried);
         }
+    }
+
+    fn grow_into_place(&mut self, id: WindowId) {
+        let now = Instant::now();
+        let speed = self.spread_speed();
+        let reduced = self.shell.desktop.animations.reduced;
+        let Some(place) = self
+            .shell
+            .overview
+            .as_mut()
+            .and_then(|overview| overview.places.iter_mut().find(|place| place.id == id))
+        else {
+            return;
+        };
+        let to = placed_pose(place.frame.to_f64());
+        let middle = to.frame.loc + to.frame.size.downscale(2.0).to_point();
+        let from = Pose {
+            frame: Rectangle::new(middle, (1.0, 1.0).into()),
+            ..to
+        };
+        place.motion = Motion::new(Kind::Spread, from, Some(to), now, speed).calmed(reduced);
     }
 
     fn fly_into_picture(&mut self, id: WindowId, workspace: WorkspaceId, from: Pose) {
