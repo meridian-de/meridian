@@ -2411,6 +2411,43 @@ fn a_modal_dialog_stays_over_its_parent() {
 }
 
 #[test]
+fn the_pointer_over_a_parent_picks_its_modal_dialog() {
+    let overview = Overview::start(false);
+    let _client = overview.session.open(
+        Solid::new("parent", 0xFFFF00)
+            .size(400, 300)
+            .with_modal_child(),
+    );
+    overview.session.wait_count(5);
+    overview.session.settle();
+    let windows = overview.session.windows();
+    let parent = windows
+        .iter()
+        .find(|window| window.app_id == "parent" && window.parent == 0)
+        .expect("the parent");
+    let dialog = windows
+        .iter()
+        .find(|window| window.parent == parent.id.0)
+        .expect("the dialog");
+    overview.open();
+    let (over, under) = (overview.place(dialog.id), overview.place(parent.id));
+    // The parent's top left, beside its dialog.
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(under.x + 6),
+            y: f64::from(under.y + 6),
+        }));
+    overview.session.settle();
+    assert_eq!(overview.shown(None).selected, Some(dialog.id));
+    let shown = overview
+        .session
+        .screenshot()
+        .pixel(over.x + over.width / 2, over.y + over.height / 2);
+    assert!(close_to(shown, [0xF0, 0xF0, 0xF0]), "{shown:?}");
+}
+
+#[test]
 fn a_window_dropped_on_the_picture_of_a_card_at_the_side_grows_in_its_place_in_that_card() {
     let overview = with_blue_next_door(|config| {
         config.desktop.animations = Animations {

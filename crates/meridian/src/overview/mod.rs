@@ -1432,6 +1432,19 @@ impl State {
     }
 
     fn select(&mut self, id: Option<WindowId>) {
+        // A window waiting on its modal dialog is picked as the dialog, which
+        // stays over it.
+        let id = id.map(|mut id| {
+            while let Some(dialog) = self
+                .shell
+                .windows
+                .iter()
+                .find(|window| self.attached_to(window.id) == Some(id))
+            {
+                id = dialog.id;
+            }
+            id
+        });
         let now = Instant::now();
         let speed = self.spread_speed();
         let look = self.shell.desktop.look.clone();
