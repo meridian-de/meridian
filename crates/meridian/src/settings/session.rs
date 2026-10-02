@@ -70,7 +70,15 @@ impl Watcher {
                             let _ = changed.send(store.read());
                         }
                     });
-                    let _ = started.send((main_loop.clone(), read));
+                    // Handed out once it runs: a quit before then is lost.
+                    let mut started = Some((started, (main_loop.clone(), read)));
+                    glib::idle_source_new(None, glib::Priority::DEFAULT, move || {
+                        if let Some((started, watcher)) = started.take() {
+                            let _ = started.send(watcher);
+                        }
+                        glib::ControlFlow::Break
+                    })
+                    .attach(Some(&context));
                     main_loop.run();
                 });
                 if pushed.is_err() {
