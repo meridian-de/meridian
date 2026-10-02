@@ -51,7 +51,7 @@ use crate::{
     blackout::Prompt,
     color::{Conversion, management::SurfaceColor},
     cursor::Cursor,
-    curtain::{Curtain, Dip},
+    curtain::Curtain,
     glass::CardGlass,
     layers::{BELOW, stacked},
     lock::Locked,
@@ -187,7 +187,6 @@ pub fn output_elements(
     if cursor {
         painter.cursor(&shell.cursor, shell.pointer);
     }
-    painter.dip(output, shell.dip.as_ref());
     painter.performance(output, shell.performance.panel.as_ref());
     painter.theme_fade(output, shell.theme_fade.as_ref());
     if painter.lock(output, shell.locked.as_ref()) {
@@ -832,24 +831,6 @@ impl Painter<'_> {
                 curtain.id.clone(),
                 Rectangle::from_size(size),
                 // Drawn again as it moves.
-                (alpha * 1000.0) as usize,
-                [0.0, 0.0, 0.0, alpha],
-                Kind::Unspecified,
-            )));
-    }
-
-    fn dip(&mut self, output: &Output, dip: Option<&Dip>) {
-        let Some(dip) = dip.filter(|dip| dip.output == *output) else {
-            return;
-        };
-        let alpha = dip.alpha(self.now);
-        let size = output_area(output)
-            .size
-            .to_physical_precise_round(self.place.scale);
-        self.elements
-            .push(OutputElement::Solid(SolidColorRenderElement::new(
-                dip.id.clone(),
-                Rectangle::from_size(size),
                 (alpha * 1000.0) as usize,
                 [0.0, 0.0, 0.0, alpha],
                 Kind::Unspecified,

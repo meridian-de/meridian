@@ -126,7 +126,7 @@ pub enum Kind {
     Close,
     Minimize,
     Restore,
-    /// Maximizing, tiling and back.
+    /// Maximizing, going fullscreen, tiling and back.
     Reshape,
     /// Into the overview and out of it.
     Spread,

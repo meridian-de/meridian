@@ -955,7 +955,7 @@ impl State {
             return;
         };
         // Toolkits ask for what a window is already with each change of
-        // state, maximizing too: answered as it is, without a dip.
+        // state, maximizing too: answered as it is, without moving it.
         let staying = window.fullscreen() == fullscreen
             && (!fullscreen || on.is_none_or(|on| window.filling.as_ref() == Some(on)));
         if staying {
@@ -966,13 +966,7 @@ impl State {
         let frame = window.frame();
         let mapped = window.mapped;
         let output = on.cloned().or_else(|| self.output_at(center(frame)));
-        let middle = output
-            .as_ref()
-            .map_or(center(frame), |output| center(output_area(output)));
-        let dipped = window.drawn() && self.dip(id, fullscreen, middle);
-        if !dipped {
-            self.reshape(id);
-        }
+        self.reshape(id);
         let Some(window) = self.shell.window(id) else {
             return;
         };
@@ -996,11 +990,6 @@ impl State {
                 self.fill(id, &output);
             }
             _ => self.leave_fill(id),
-        }
-        // In the dark, it takes its new shape where it is.
-        if dipped && let Some(window) = self.shell.window_mut(id) {
-            window.set_out(None);
-            window.reshaped = None;
         }
     }
 
