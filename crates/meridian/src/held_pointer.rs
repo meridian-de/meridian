@@ -127,8 +127,11 @@ impl State {
 }
 
 impl PointerConstraintsHandler for State {
+    /// Xwayland asks for a game whether or not the pointer came over it
+    /// since the window opened under it: told it has first, as a held
+    /// pointer stays put and how it moves goes to the surface it is over.
     fn new_constraint(&mut self, _surface: &WlSurface, _pointer: &PointerHandle<Self>) {
-        self.take_hold();
+        self.repoint(InputTime::now());
     }
 
     fn cursor_position_hint(

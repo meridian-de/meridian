@@ -175,6 +175,9 @@ pub struct Solid {
     pub old_text_field: bool,
     /// Asks to hold the pointer once it comes over its window.
     pub holding: Option<Holding>,
+    /// Asks as soon as its window is drawn instead, whether or not the
+    /// pointer came, as Xwayland does for a game.
+    pub holding_at_once: bool,
     /// Asks to move the pointer to this point of its surface once it comes
     /// over it, over pointer-warp.
     pub warp: Option<(f64, f64)>,
@@ -327,6 +330,7 @@ impl Solid {
             text_field: false,
             old_text_field: false,
             holding: None,
+            holding_at_once: false,
             warp: None,
             layered: None,
             tearing: false,
@@ -582,6 +586,11 @@ impl Solid {
     pub fn holding_pointer(mut self, holding: Holding) -> Self {
         self.holding = Some(holding);
         self.hearing_relative_motion()
+    }
+
+    pub fn holding_pointer_at_once(mut self, holding: Holding) -> Self {
+        self.holding_at_once = true;
+        self.holding_pointer(holding)
     }
 
     pub fn warping_pointer_to(mut self, x: f64, y: f64) -> Self {
@@ -1450,6 +1459,14 @@ impl Client {
         let first = !window.drawn;
         let popup = matches!(window.role, Role::Popup { .. });
         window.drawn = true;
+        if first
+            && !popup
+            && self.options.holding_at_once
+            && let Some(pointer) = self.pointer.clone()
+        {
+            let surface = window.surface.clone();
+            self.hold(&pointer, &surface, handle);
+        }
         match (first, popup) {
             (true, true) => self.hear(Heard::PopupShown),
             (true, false) => self.hear(Heard::Drawn),

@@ -159,3 +159,27 @@ fn a_window_cannot_move_the_pointer_off_itself() {
         *heard == Heard::Pointer(Pointing::Motion(160.0, 100.0))
     });
 }
+
+#[test]
+fn a_window_holding_the_pointer_before_it_came_hears_how_it_moves() {
+    let session = Session::start();
+    let (width, height) = session.size;
+    let (x, y) = (f64::from(width / 2), f64::from(height / 2));
+    pointer(&session, PointerAction::MoveTo { x, y });
+    session.settle();
+    // Opens under the pointer, which stays where it is.
+    let (client, _) = session.open_window(
+        Solid::new("game", 0xFF0000)
+            .size(300, HEIGHT)
+            .holding_pointer_at_once(Holding::Locked),
+    );
+    session.settle();
+    let mark = client.heard().mark();
+    pointer(&session, PointerAction::MoveBy { dx: 40.0, dy: 0.0 });
+    pointer(&session, PointerAction::MoveBy { dx: 40.0, dy: 0.0 });
+    client.heard().wait_since(
+        mark,
+        "the motion",
+        |heard| matches!(heard, Heard::Relative { dx, .. } if (dx - 40.0).abs() < 1e-6),
+    );
+}
