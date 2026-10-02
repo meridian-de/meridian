@@ -1,0 +1,38 @@
+# Meridian
+
+Meridian is a Wayland desktop session: the compositor, and the programs that run in it.
+The compositor draws and arranges the windows, with workspaces, an overview, tiling and
+glass on the GPU. Around it are a top bar and dock, a lock screen, a login screen that
+starts the session, a settings app, an xdg-desktop-portal backend for screenshots,
+screen sharing and remote input, a polkit agent, and small daemons for sound,
+brightness and how much video memory the focused app keeps. X11 apps run through
+xwayland-satellite.
+
+## Building and installing
+
+    just build
+    sudo just install                          # prefix /usr
+    sudo systemctl enable --force meridian-dm  # the login screen, in place of the one there was
+
+`just build` needs Rust 1.92 or newer, `just`, `blueprint-compiler`, gettext, clang and
+the development packages for GTK 4.22, libadwaita 1.9, gtk4-layer-shell, libinput,
+libseat, libdrm, GBM, libdisplay-info, PipeWire, PAM, systemd's libudev, Wayland and
+xkbcommon. `just install` only copies what the build left in `target/release`, so the
+two can run as different users. `just uninstall` removes what `install` put in place,
+with the same prefix. The autostart entries, PAM files and udev rule go under `/etc`
+whatever the prefix.
+
+Started from a text console, `meridian` runs on the displays directly; inside another
+session it opens in a window, which is what `just run` does with a debug build.
+
+## Translations
+
+Translations live in `po/`, one catalogue for every program of the session. `just po`
+brings each one up to date with the sources; a new language is a line in `po/LINGUAS`
+and its `<lang>.po` file.
+
+## License
+
+Meridian is free software under the GNU General Public License, version 3 or later. See
+[LICENSE](LICENSE). The protocol definitions in `protocols/` are under the MIT licence
+written in each, so any client or compositor can implement them.

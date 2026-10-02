@@ -1,0 +1,69 @@
+# Contributing
+
+Bugs and ideas go to the [issue tracker](https://github.com/sachesi/meridian/issues);
+security problems do not, see [SECURITY.md](SECURITY.md).
+
+Before a change goes in:
+
+- `just check` and `just test` pass. CI runs `just check` and `cargo deny check` on
+  Fedora for every push and pull request; the tests need a GPU, so they run on the
+  machine the change was made on.
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
+  `fix:`, `feat:`, `perf:`, `docs:` and so on, scoped by the program they touch
+  (`feat(dock): …`), with a subject that says what changed for someone using the
+  session.
+- Every string the user sees goes through gettext, with named placeholders
+  (`gettext_f("Quit {app}", …)`) so a translation can reorder them. `just pot`
+  regenerates `po/meridian.pot`.
+
+## Where things are
+
+    crates/meridian/              the compositor, its backends (a console's displays, a
+                                  window of another session, headless memory) and the
+                                  `meridian` command that talks to a running one
+    crates/meridian-shell/        the top bar, dock, control center, app grid, search and
+                                  pickers, as layer-shell surfaces
+    crates/meridian-settings/     the settings app; its interface is in ui/*.blp
+    crates/meridian-lock/         the lock screen, and the login screen mdm shows
+    crates/meridian-dm/           mdm, the display manager: logs a user in and starts the session
+    crates/meridian-portal/       xdg-desktop-portal-meridian
+    crates/meridian-polkit-agent/ the password dialog polkit asks for
+    crates/meridian-daemon/       sound and brightness over D-Bus, for the bar and the keys
+    crates/meridian-dmem/         keeps the focused app's video memory in place
+    crates/meridian-displays/     the display layout, shared by the compositor and settings
+    crates/meridian-glass/        glass panes for GTK windows
+    crates/meridian-media/        what MPRIS players play
+    crates/meridian-motion/       the springs animations run on
+    crates/meridian-i18n/         the gettext catalogue and gettext_f/ngettext_f
+    crates/meridian-testing/      a private session for tests: compositor, buses, settings
+    protocols/                    Meridian's own Wayland protocols
+    data/                         desktop entries, schemas, services, PAM files, udev rule
+    po/                           the translation template and catalogues
+
+## Running
+
+    just run                 # the compositor's debug build, in a window of this session
+    just check               # fmt, clippy -D warnings, Blueprint, schemas, desktop entry, catalogues
+    just test                # every crate's tests
+    just deny                # advisories, licences and sources of the dependencies
+
+## Before changing the tricky parts
+
+The tests run a headless compositor on the GPU's render node, with private session and
+system buses and settings, and start the programs under test in it. They need a GPU
+and its render node, and stop every client they start; a test that leaves one running
+keeps its video memory until it is killed.
+
+Unsafe code is denied across the workspace. The modules and functions that need it
+(PAM in mdm and the lock screen, the VT and DDC/CI ioctls, GPU and PipeWire buffers,
+real-time scheduling) say so with `#[expect(unsafe_code, reason = …)]`, and every
+unsafe block carries a `// SAFETY:` comment.
+
+Wayland globals that reach beyond a client's own windows (capture, session lock, input
+methods, output power, gamma, data control) are created with `security::unsandboxed`,
+so sandboxed clients never see them. A new global of that kind that skips the filter is
+a sandbox escape.
+
+The session keeps its settings in the desktop's shared GSettings schemas
+(`org.gnome.desktop.*`) next to its own `org.meridian.*` ones. A key or schema renamed
+loses what users have set, so they are kept even when a name reads oddly.
