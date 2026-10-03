@@ -112,8 +112,9 @@ pub struct Drawn {
 
 impl Gpu {
     /// Draws with a GLES renderer on `display`, whose GPU has `node`, ahead
-    /// of what apps have queued there, where the driver lets the display's
-    /// owner.
+    /// of what apps have queued there where the driver lets the display's
+    /// owner: at once while the session is in front, else as it comes to the
+    /// front.
     #[expect(
         unsafe_code,
         reason = "EGL contexts are made through Smithay's unsafe constructors"

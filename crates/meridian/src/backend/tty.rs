@@ -33,9 +33,12 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties},
     reexports::{
         calloop::{EventLoop, LoopHandle},
-        drm::control::{
-            AtomicCommitFlags, Device as _, ModeTypeFlags, PropertyValueSet, RawResourceHandle,
-            atomic::AtomicModeReq, connector, crtc, property,
+        drm::{
+            Device as _,
+            control::{
+                AtomicCommitFlags, Device as _, ModeTypeFlags, PropertyValueSet, RawResourceHandle,
+                atomic::AtomicModeReq, connector, crtc, property,
+            },
         },
         input::{
             self as libinput, AccelProfile as LibinputAccel, ClickMethod as LibinputClick,
@@ -90,6 +93,10 @@ const LEAVING: Duration = Duration::from_secs(1);
 const GAME_HOLD: Duration = Duration::from_millis(33);
 
 const CLOSEFB: libc::c_ulong = 0xC008_64D0;
+
+const AMDGPU_SCHED: libc::c_ulong = 0x4010_6455;
+const PROCESS_PRIORITY_OVERRIDE: u32 = 1;
+const PRIORITY_HIGH: u32 = 512;
 
 pub struct Tty {
     pub gpu: Gpu,
@@ -733,6 +740,7 @@ impl State {
             }
             SessionEvent::ActivateSession => {
                 info!("the session is back");
+                draw_first(tty.outputs.device());
                 if tty.libinput.resume().is_err() {
                     warn!("the input devices did not come back");
                 }
@@ -970,6 +978,34 @@ fn warm(device: &DrmDevice, crtc: crtc::Handle, kelvin: f64) {
     let [red, green, blue] = night_light::ramps(kelvin, size);
     if let Err(error) = device.set_gamma(crtc, &red, &green, &blue) {
         warn!("{crtc:?} kept its colours: {error}");
+    }
+}
+
+#[expect(unsafe_code, reason = "the priority is raised by ioctl")]
+fn draw_first(device: &DrmDevice) {
+    if !device
+        .get_driver()
+        .is_ok_and(|driver| driver.name() == "amdgpu")
+    {
+        return;
+    }
+    let fd = device.as_fd().as_raw_fd();
+    let mut sched = [
+        PROCESS_PRIORITY_OVERRIDE,
+        fd.unsigned_abs(),
+        PRIORITY_HIGH,
+        0,
+    ];
+    // SAFETY: AMDGPU_SCHED reads a `struct drm_amdgpu_sched_in`, four 32-bit
+    // fields, from `sched`, on a descriptor open for the device.
+    let raised = unsafe { libc::ioctl(fd, AMDGPU_SCHED, &raw mut sched) };
+    if raised < 0 {
+        warn!(
+            "drawing waits behind apps on the GPU: {}",
+            std::io::Error::last_os_error()
+        );
+    } else {
+        info!("drawing goes ahead of apps on the GPU");
     }
 }
 
