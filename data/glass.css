@@ -51,6 +51,15 @@
 .glass.glass-dialog.light {
     --glass-background: alpha(#fbfbfd, 0.7);
 }
+/* A dialog's lists and its default button, set into its glass. */
+.glass.glass-dialog .boxed-list {
+    background-color: alpha(currentColor, 0.08);
+    color: inherit;
+    box-shadow: none;
+}
+.glass.glass-dialog button.suggested-action:not(:disabled) {
+    background-color: alpha(var(--accent-bg-color), 0.75);
+}
 /* All of the screen, with no edge to catch the light. */
 .glass.glass-backdrop {
     --glass-background: alpha(#101014, 0.25);
