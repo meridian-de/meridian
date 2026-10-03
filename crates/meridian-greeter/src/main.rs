@@ -587,7 +587,7 @@ impl Greeter {
             for (index, other) in users.iter().enumerate() {
                 let shown = other.real_name.as_deref().unwrap_or(&other.name);
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-                let avatar = adw::Avatar::new(32, Some(shown), true);
+                let avatar = adw::Avatar::new(48, Some(shown), true);
                 avatar.set_custom_image(picture(other).as_ref());
                 row.append(&avatar);
                 row.append(&gtk::Label::new(Some(shown)));

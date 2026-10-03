@@ -62,7 +62,7 @@ impl Face {
         top.append(&date);
 
         let prompt = column("lock-prompt");
-        let avatar = adw::Avatar::new(72, None, true);
+        let avatar = adw::Avatar::new(108, None, true);
         prompt.append(&avatar);
         let name = label("", "title-3");
         let person = gtk::Button::builder()
