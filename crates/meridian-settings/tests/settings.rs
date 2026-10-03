@@ -1557,6 +1557,7 @@ mod sound {
   <method name="SetInputVolume"><arg type="d" direction="in"/></method>
   <method name="SetStreamVolume"><arg type="u" direction="in"/><arg type="d" direction="in"/></method>
   <method name="SetStreamMuted"><arg type="u" direction="in"/><arg type="b" direction="in"/></method>
+  <method name="Play"><arg type="s" direction="in"/></method>
   <property name="Available" type="b" access="read"/>
   <property name="Volume" type="d" access="read"/>
   <property name="Muted" type="b" access="read"/>
@@ -1606,6 +1607,16 @@ mod sound {
         let mut started = None;
         let settings = Settings::prepared(Session::builder().size(1600, 1100), |session| {
             started = Some(daemon(session));
+            let theme = session.directory().join("data/sounds/zz-sounds");
+            std::fs::create_dir_all(&theme).unwrap();
+            std::fs::write(
+                theme.join("index.theme"),
+                "[Sound Theme]
+Name=Zz Sounds
+Directories=stereo
+",
+            )
+            .unwrap();
         })
         .tall(1100);
         settings.open(Page::Sound);
@@ -1620,6 +1631,8 @@ mod sound {
     const INPUT_DEVICE: i32 = 364;
     const PLAYER_VOLUME: (i32, i32) = (600, 553);
     const PLAYER_MUTE: (i32, i32) = (848, 553);
+    const SOUND_THEME: i32 = 726;
+    const ALERT_VOLUME: (i32, i32) = (610, 781);
 
     #[track_caller]
     fn called(daemon: &Service, method: &str) -> Variant {
@@ -1627,6 +1640,32 @@ mod sound {
             !daemon.calls_to(method).is_empty()
         });
         daemon.calls_to(method).pop().unwrap().parameters
+    }
+
+    #[test]
+    fn a_sound_theme_picked_is_heard() {
+        let (settings, daemon) = open();
+        settings.pick(SOUND_THEME, &["End"]);
+        settings.wait_value("org.gnome.desktop.sound", "theme-name", "'zz-sounds'");
+        assert_eq!(
+            called(&daemon, "Play"),
+            ("message-new-instant",).to_variant()
+        );
+    }
+
+    #[test]
+    fn the_alert_volume_turned_down_is_heard() {
+        let (settings, daemon) = open();
+        settings.click(ALERT_VOLUME.0, ALERT_VOLUME.1);
+        assert_eq!(
+            called(&daemon, "Play"),
+            ("message-new-instant",).to_variant()
+        );
+        let volume: f64 = settings
+            .get("org.meridian.sound", "alert-volume")
+            .parse()
+            .unwrap();
+        assert!(volume < 0.2, "turned to {volume}");
     }
 
     #[test]
@@ -1681,7 +1720,7 @@ mod sound {
 #[test]
 fn the_volume_step() {
     // Under the alerts, with no sound to show.
-    const MORE_VOLUME_STEP: (i32, i32) = (846, 310);
+    const MORE_VOLUME_STEP: (i32, i32) = (846, 420);
     let settings = Settings::standard();
     settings.open(Page::Sound);
     settings.click(MORE_VOLUME_STEP.0, MORE_VOLUME_STEP.1);

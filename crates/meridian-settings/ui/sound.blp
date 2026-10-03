@@ -107,6 +107,29 @@ Adw.PreferencesPage page {
       subtitle: _("For events such as a screenshot taken or a notification");
     }
 
+    Adw.ComboRow sound_theme {
+      title: _("Sound Theme");
+
+      model: StringList {};
+    }
+
+    Adw.ActionRow alert_volume_row {
+      title: _("Alert Volume");
+
+      [suffix]
+      Scale alert_volume {
+        width-request: 280;
+        valign: center;
+        draw-value: false;
+
+        adjustment: Adjustment {
+          upper: 1;
+          step-increment: 0.05;
+          page-increment: 0.1;
+        };
+      }
+    }
+
     Adw.SwitchRow bell {
       title: _("App Bells");
       subtitle: _("Heard when an app rings, a terminal for one");

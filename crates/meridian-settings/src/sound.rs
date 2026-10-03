@@ -1,6 +1,7 @@
 //! Sound: the outputs and inputs, the default ones' volumes and the apps
 //! playing, each at its own volume, from meridian-daemon; whether alerts and
-//! apps' bells are heard; and how far the volume keys turn the volume.
+//! apps' bells are heard, the theme alerts come from and how loud they are;
+//! and how far the volume keys turn the volume.
 
 use std::{
     cell::{Cell, RefCell},
@@ -11,7 +12,10 @@ use std::{
 use adw::prelude::*;
 use meridian_i18n::gettext;
 
-use crate::rows::{builder, follow, installed_settings, object};
+use crate::{
+    rows::{bind_choices, builder, follow, installed_settings, object},
+    themes::{self, Theme},
+};
 
 const DAEMON: &str = "org.meridian.Daemon";
 const AUDIO_PATH: &str = "/org/meridian/Audio";
@@ -20,6 +24,11 @@ const LOUDER: f64 = 1.5;
 /// A volume the user moved is not moved back by what the daemon said
 /// before for this long.
 const HELD: Duration = Duration::from_millis(500);
+/// How long after the alert volume or the theme last changed an alert is
+/// played to hear them by: once the change is stored, for the daemon to
+/// play it as changed.
+const PREVIEW_AFTER: Duration = Duration::from_millis(300);
+const PREVIEW_SOUND: &str = "message-new-instant";
 
 type Playing = (u32, String, String, f64, bool);
 
@@ -82,6 +91,7 @@ struct Sound {
     app_rows: RefCell<Vec<App>>,
     top: Cell<f64>,
     showing: Cell<bool>,
+    preview: RefCell<Option<glib::SourceId>>,
 }
 
 pub fn page() -> gtk::Widget {
@@ -104,6 +114,7 @@ pub fn page() -> gtk::Widget {
         app_rows: RefCell::default(),
         top: Cell::new(1.0),
         showing: Cell::new(false),
+        preview: RefCell::default(),
     });
     for endpoint in [&sound.output, &sound.input] {
         sound.connect(endpoint);
@@ -129,7 +140,7 @@ pub fn page() -> gtk::Widget {
         object::<gtk::Widget>(&builder, "keys_group").set_visible(false);
         louder.set_visible(false);
     }
-    bind_alerts(&builder);
+    sound.bind_alerts(&builder);
     let weak = Rc::downgrade(&sound);
     glib::spawn_future_local(async move {
         let Ok(proxy) = gio::DBusProxy::for_bus_future(
@@ -164,26 +175,85 @@ pub fn page() -> gtk::Widget {
     page
 }
 
-fn bind_alerts(builder: &gtk::Builder) {
-    let rows = [
-        ("org.gnome.desktop.sound", "event-sounds", "event_sounds"),
-        ("org.gnome.desktop.wm.preferences", "audible-bell", "bell"),
-    ];
-    let mut any = false;
-    for (schema, key, id) in rows {
-        let row: adw::SwitchRow = object(builder, id);
-        match installed_settings(schema) {
-            Some(settings) => {
-                settings.bind(key, &row, "active").build();
-                any = true;
+impl Sound {
+    fn bind_alerts(self: &Rc<Self>, builder: &gtk::Builder) {
+        let rows = [
+            ("org.gnome.desktop.sound", "event-sounds", "event_sounds"),
+            ("org.gnome.desktop.wm.preferences", "audible-bell", "bell"),
+        ];
+        let mut any = false;
+        for (schema, key, id) in rows {
+            let row: adw::SwitchRow = object(builder, id);
+            match installed_settings(schema) {
+                Some(settings) => {
+                    settings.bind(key, &row, "active").build();
+                    any = true;
+                }
+                None => row.set_visible(false),
             }
-            None => row.set_visible(false),
+        }
+        object::<gtk::Widget>(builder, "alerts_group").set_visible(any);
+        let theme: adw::ComboRow = object(builder, "sound_theme");
+        let volume_row: adw::ActionRow = object(builder, "alert_volume_row");
+        match installed_settings("org.gnome.desktop.sound") {
+            Some(settings) => {
+                let found = themes::sound_themes(&themes::folders("sounds"));
+                let labels = theme
+                    .model()
+                    .and_downcast::<gtk::StringList>()
+                    .expect("a combo row of strings");
+                for Theme { name, .. } in &found {
+                    labels.append(name);
+                }
+                let values = found.iter().map(|Theme { id, .. }| id.to_variant());
+                bind_choices(&theme, &settings, "theme-name", values.collect(), None);
+                for row in [theme.upcast_ref::<gtk::Widget>(), volume_row.upcast_ref()] {
+                    settings
+                        .bind("event-sounds", row, "sensitive")
+                        .get_only()
+                        .build();
+                }
+                let weak = Rc::downgrade(self);
+                settings.connect_changed(Some("theme-name"), move |_, _| {
+                    if let Some(sound) = weak.upgrade() {
+                        sound.preview();
+                    }
+                });
+            }
+            None => theme.set_visible(false),
+        }
+        match installed_settings("org.meridian.sound") {
+            Some(settings) => {
+                let volume: gtk::Scale = object(builder, "alert_volume");
+                settings
+                    .bind("alert-volume", &volume.adjustment(), "value")
+                    .build();
+                // Moved by the user, not by the setting shown.
+                let weak = Rc::downgrade(self);
+                volume.connect_change_value(move |_, _, _| {
+                    if let Some(sound) = weak.upgrade() {
+                        sound.preview();
+                    }
+                    glib::Propagation::Proceed
+                });
+            }
+            None => volume_row.set_visible(false),
         }
     }
-    object::<gtk::Widget>(builder, "alerts_group").set_visible(any);
-}
 
-impl Sound {
+    fn preview(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let waiting = glib::timeout_add_local_once(PREVIEW_AFTER, move || {
+            if let Some(sound) = weak.upgrade() {
+                sound.preview.replace(None);
+                sound.call("Play", (PREVIEW_SOUND,).to_variant());
+            }
+        });
+        if let Some(earlier) = self.preview.replace(Some(waiting)) {
+            earlier.remove();
+        }
+    }
+
     fn connect(self: &Rc<Self>, endpoint: &Endpoint) {
         let kind = endpoint.kind;
         let weak = Rc::downgrade(self);

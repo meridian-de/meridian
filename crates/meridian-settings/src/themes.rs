@@ -25,7 +25,8 @@ pub fn gtk_themes(bases: &[PathBuf]) -> Vec<Theme> {
         name: BUILT_IN.to_owned(),
     }];
     themes.extend(found(bases, |folder| {
-        (folder.join("gtk-3.0").is_dir() && !folder.ends_with(BUILT_IN)).then(|| named(folder))
+        (folder.join("gtk-3.0").is_dir() && !folder.ends_with(BUILT_IN))
+            .then(|| named(folder, ICON_SECTION))
     }));
     sorted(themes)
 }
@@ -36,24 +37,34 @@ pub fn icon_themes(bases: &[PathBuf]) -> Vec<Theme> {
     sorted(found(bases, |folder| {
         let index = index(folder)?;
         let listed = index
-            .string(SECTION, "Directories")
+            .string(ICON_SECTION, "Directories")
             .is_ok_and(|folders| !folders.is_empty());
         let hidden =
-            index.boolean(SECTION, "Hidden").unwrap_or(false) && !folder.ends_with(BUILT_IN);
+            index.boolean(ICON_SECTION, "Hidden").unwrap_or(false) && !folder.ends_with(BUILT_IN);
         let fallback = FALLBACKS.iter().any(|name| folder.ends_with(name));
-        (listed && !hidden && !fallback).then(|| named(folder))
+        (listed && !hidden && !fallback).then(|| named(folder, ICON_SECTION))
     }))
 }
 
 /// Cursor themes: those with a cursors folder.
 pub fn cursor_themes(bases: &[PathBuf]) -> Vec<Theme> {
     sorted(found(bases, |folder| {
-        (folder.join("cursors").is_dir() && !folder.ends_with(ALIAS)).then(|| named(folder))
+        (folder.join("cursors").is_dir() && !folder.ends_with(ALIAS))
+            .then(|| named(folder, ICON_SECTION))
     }))
 }
 
-/// Where themes of a `kind` ("themes" or "icons") are looked for, the
-/// user's own first.
+/// Sound themes: those whose index says it is one, and does not hide it.
+pub fn sound_themes(bases: &[PathBuf]) -> Vec<Theme> {
+    sorted(found(bases, |folder| {
+        let index = index(folder)?;
+        let hidden = index.boolean(SOUND_SECTION, "Hidden").unwrap_or(false);
+        (index.has_group(SOUND_SECTION) && !hidden).then(|| named(folder, SOUND_SECTION))
+    }))
+}
+
+/// Where themes of a `kind` ("themes", "icons" or "sounds") are looked
+/// for, the user's own first.
 pub fn folders(kind: &str) -> Vec<PathBuf> {
     let mut folders = vec![
         glib::user_data_dir().join(kind),
@@ -63,7 +74,8 @@ pub fn folders(kind: &str) -> Vec<PathBuf> {
     folders
 }
 
-const SECTION: &str = "Icon Theme";
+const ICON_SECTION: &str = "Icon Theme";
+const SOUND_SECTION: &str = "Sound Theme";
 
 fn index(folder: &Path) -> Option<glib::KeyFile> {
     let index = glib::KeyFile::new();
@@ -73,13 +85,13 @@ fn index(folder: &Path) -> Option<glib::KeyFile> {
     Some(index)
 }
 
-fn named(folder: &Path) -> Theme {
+fn named(folder: &Path, section: &str) -> Theme {
     let id = folder
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let name = index(folder)
-        .and_then(|index| index.locale_string(SECTION, "Name", None).ok())
+        .and_then(|index| index.locale_string(section, "Name", None).ok())
         .map(|name| name.to_string())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| id.clone());
@@ -204,6 +216,24 @@ mod tests {
             ids(&cursor_themes(std::slice::from_ref(&system.0))),
             ["arrows"]
         );
+    }
+
+    #[test]
+    fn sound_themes_are_those_whose_index_says_so() {
+        let system = Scratch::new("sounds");
+        system.file(
+            "meridian/index.theme",
+            "[Sound Theme]\nName=Meridian\nInherits=freedesktop\n",
+        );
+        system.file(
+            "secret/index.theme",
+            "[Sound Theme]\nName=Secret\nHidden=true\n",
+        );
+        system.file("icons/index.theme", "[Icon Theme]\nName=Icons\n");
+        system.folder("bare/stereo");
+        let themes = sound_themes(std::slice::from_ref(&system.0));
+        assert_eq!(ids(&themes), ["meridian"]);
+        assert_eq!(themes[0].name, "Meridian");
     }
 
     #[test]
