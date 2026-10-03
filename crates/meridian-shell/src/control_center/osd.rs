@@ -1,6 +1,7 @@
 //! The pill over the dock that shows what a key just set: the volume, the
-//! brightness or the microphone. It fades out a moment after the last key,
-//! and clicks go through it.
+//! brightness or the microphone; or the song a player went on to, with its
+//! cover. It fades out a moment after the last change, and clicks go
+//! through it.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -13,18 +14,29 @@ use crate::{
 };
 use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::gettext;
+use meridian_media::Playing;
 
 const STYLE: &str = include_str!("osd.css");
 /// Shown for this long after the last change, then faded out over the
 /// other.
 const SHOWN_MSEC: u32 = 1500;
+const SONG_SHOWN_MSEC: u32 = 3000;
+const COVER_SIZE: i32 = 40;
+const NO_COVER: &str = "audio-x-generic-symbolic";
+const NO_COVER_SIZE: i32 = 20;
 const DOCK_ROOM: i32 = 32;
 const DOCK_ICON_SIZE: i32 = 48;
 
 pub struct Osd {
     window: gtk::Window,
+    setting: gtk::Box,
     icon: gtk::Stack,
     level: gtk::LevelBar,
+    song: gtk::Box,
+    cover: gtk::Image,
+    title: gtk::Label,
+    artist: gtk::Label,
+    cover_load: RefCell<Option<glib::JoinHandle<()>>>,
     filled: Sprung,
     fade: Fade,
     timeout: RefCell<Option<glib::SourceId>>,
@@ -62,13 +74,35 @@ impl Osd {
         ] {
             level.remove_offset_value(Some(offset));
         }
+        let setting = gtk::Box::builder().spacing(12).build();
+        setting.append(&icon);
+        setting.append(&level);
+        let cover = gtk::Image::builder()
+            .css_classes(["osd-cover"])
+            .overflow(gtk::Overflow::Hidden)
+            .valign(gtk::Align::Center)
+            .build();
+        let title = song_label("osd-title");
+        let artist = song_label("osd-artist");
+        let names = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .valign(gtk::Align::Center)
+            .build();
+        names.append(&title);
+        names.append(&artist);
+        let song = gtk::Box::builder().spacing(12).visible(false).build();
+        song.append(&cover);
+        song.append(&names);
+        // As large as what it shows now, in a window that may still be as
+        // large as what it showed before.
         let pill = gtk::Box::builder()
-            .spacing(12)
             .css_classes(["osd-pill"])
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::End)
             .opacity(0.0)
             .build();
-        pill.append(&icon);
-        pill.append(&level);
+        pill.append(&setting);
+        pill.append(&song);
         window.set_child(Some(&pill));
         glass.make(&pill, Corners::Pill, Tier::Bar);
         // Clicks go to whatever is under it.
@@ -98,8 +132,14 @@ impl Osd {
         Rc::new(Self {
             fade: Fade::new(&pill),
             window,
+            setting,
             icon,
             level,
+            song,
+            cover,
+            title,
+            artist,
+            cover_load: RefCell::default(),
             filled,
             timeout: RefCell::default(),
             _dock: dock,
@@ -109,6 +149,8 @@ impl Osd {
     /// Shows `icon`, with `level` from 0 to 1 filling a bar when there is
     /// one.
     pub fn show(self: &Rc<Self>, icon: &str, level: Option<f64>) {
+        self.song.set_visible(false);
+        self.setting.set_visible(true);
         symbol::replace(&self.icon, icon);
         self.level.set_visible(level.is_some());
         self.filled.to(
@@ -116,10 +158,43 @@ impl Osd {
             motion::travelling(Spring::QUICK),
             || (),
         );
+        self.present(SHOWN_MSEC);
+    }
+
+    /// Shows the song `playing` plays, its cover once it is read.
+    pub fn show_song(self: &Rc<Self>, playing: &Playing) {
+        self.setting.set_visible(false);
+        self.song.set_visible(true);
+        self.title.set_text(&playing.title);
+        self.artist.set_text(&playing.artist);
+        self.artist.set_visible(!playing.artist.is_empty());
+        if let Some(loading) = self.cover_load.take() {
+            loading.abort();
+        }
+        self.cover.set_icon_name(Some(NO_COVER));
+        self.cover.set_pixel_size(NO_COVER_SIZE);
+        if !playing.art_url.is_empty() {
+            let cover = self.cover.clone();
+            let file = gio::File::for_uri(&playing.art_url);
+            self.cover_load
+                .replace(Some(glib::spawn_future_local(async move {
+                    let Ok((bytes, _)) = file.load_bytes_future().await else {
+                        return;
+                    };
+                    if let Ok(texture) = gtk::gdk::Texture::from_bytes(&bytes) {
+                        cover.set_paintable(Some(&texture));
+                        cover.set_pixel_size(COVER_SIZE);
+                    }
+                })));
+        }
+        self.present(SONG_SHOWN_MSEC);
+    }
+
+    fn present(self: &Rc<Self>, msec: u32) {
         self.window.present();
         self.fade.to(true, Spring::QUICK, || ());
         let osd = Rc::downgrade(self);
-        self.wait(SHOWN_MSEC, move || {
+        self.wait(msec, move || {
             if let Some(osd) = osd.upgrade() {
                 osd.fade_out();
             }
@@ -150,8 +225,20 @@ impl Osd {
     }
 }
 
+fn song_label(class: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .css_classes([class])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .max_width_chars(32)
+        .build()
+}
+
 impl Drop for Osd {
     fn drop(&mut self) {
+        if let Some(loading) = self.cover_load.take() {
+            loading.abort();
+        }
         if let Some(timeout) = self.timeout.take() {
             timeout.remove();
         }

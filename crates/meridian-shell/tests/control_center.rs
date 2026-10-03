@@ -159,6 +159,7 @@ const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
 const APPLICATION_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2">
   <method name="Raise"/>
   <property name="Identity" type="s" access="read"/>
+  <property name="DesktopEntry" type="s" access="read"/>
   <property name="CanRaise" type="b" access="read"/>
 </interface></node>"#;
 const PLAYER_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2.Player">
@@ -451,6 +452,7 @@ fn player(session: &Session, cover: &std::path::Path) -> Service {
             APPLICATION_XML,
             &[
                 ("Identity", "Tester".to_variant()),
+                ("DesktopEntry", "tester".to_variant()),
                 ("CanRaise", true.to_variant()),
             ],
             |_, _| Ok(None),
@@ -2584,4 +2586,100 @@ fn the_symbol_of_a_network_being_joined_pulses() {
         swing > most / 30 && times >= 2,
         "faint {times} times: {seen:?}"
     );
+}
+
+const SONG_OSD: (i32, i32) = (520, 522);
+
+impl Center {
+    fn next_song(&self) {
+        let metadata = HashMap::from([
+            ("xesam:title", "Another Song".to_variant()),
+            ("xesam:artist", vec!["Someone Else"].to_variant()),
+        ]);
+        self.player()
+            .properties_of(PLAYER_PATH, "org.mpris.MediaPlayer2.Player")
+            .set("Metadata", metadata.to_variant());
+    }
+
+    fn shows_no_song(&self) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_millis(1200);
+        while std::time::Instant::now() < deadline {
+            if self.shows(SONG_OSD, MENU_COLOR) {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        true
+    }
+}
+
+#[test]
+fn a_song_gone_on_to_shows_over_the_dock_and_goes() {
+    let center = Center::start();
+    assert!(center.shows_no_song(), "the first song seen shown");
+    center.next_song();
+    wait_until("the song to show", || center.shows(SONG_OSD, MENU_COLOR));
+    wait_until("the song to go", || !center.shows(SONG_OSD, MENU_COLOR));
+}
+
+#[test]
+fn with_the_card_open_a_song_shows_only_there() {
+    let center = Center::start();
+    let_services_be_read();
+    center.open_menu();
+    center.next_song();
+    assert!(center.shows_no_song(), "a song shown over the dock");
+}
+
+#[test]
+fn a_song_shows_nothing_while_its_player_is_in_front() {
+    let center = Center::start();
+    let _player = Window::open(center.session.compositor(), "tester");
+    center.session.compositor().wait_window("tester");
+    let_services_be_read();
+    center.next_song();
+    assert!(center.shows_no_song(), "a song shown over its player");
+}
+
+#[test]
+fn a_song_shows_nothing_over_a_window_filling_the_display() {
+    let center = Center::start();
+    let _film = Window::open(center.session.compositor(), "Film");
+    let film = center.session.compositor().wait_window("Film").id;
+    center.session.compositor().fullscreen(film, true);
+    let_services_be_read();
+    center.next_song();
+    assert!(center.shows_no_song(), "a song shown over a full screen");
+}
+
+fn pill_bounds(center: &Center) -> Option<(i32, i32, i32, i32)> {
+    let image = center.screenshot();
+    let mut bounds: Option<(i32, i32, i32, i32)> = None;
+    // Above the dock's plate, which is much the same color.
+    for y in 420..555 {
+        for x in 0..960 {
+            if close_to(image.pixel(x, y), MENU_COLOR, 4) {
+                let (left, top, right, bottom) = bounds.unwrap_or((x, y, x, y));
+                bounds = Some((left.min(x), top.min(y), right.max(x), bottom.max(y)));
+            }
+        }
+    }
+    bounds
+}
+
+#[test]
+fn a_level_shown_over_a_song_takes_its_own_size() {
+    let center = Center::start();
+    center.key("XF86AudioLowerVolume");
+    wait_until("the level to show", || center.shows(OSD, MENU_COLOR));
+    center.session.compositor().settle();
+    let level = pill_bounds(&center);
+    wait_until("the level to go", || !center.shows(OSD, MENU_COLOR));
+
+    center.next_song();
+    wait_until("the song to show", || center.shows(SONG_OSD, MENU_COLOR));
+    center.key("XF86AudioLowerVolume");
+    wait_until("the level as large as by itself", || {
+        pill_bounds(&center) == level
+    });
 }

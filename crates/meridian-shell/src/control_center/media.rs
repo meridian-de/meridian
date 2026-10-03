@@ -7,7 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
 use meridian_i18n::gettext;
-use meridian_media::Players;
+use meridian_media::{Players, Playing};
 
 use crate::symbol;
 
@@ -26,12 +26,19 @@ pub struct Media {
     players: Rc<Players>,
     cover_url: RefCell<String>,
     cover_load: RefCell<Option<glib::JoinHandle<()>>>,
+    song: RefCell<Option<(String, String, String)>>,
+    went_on: Box<dyn Fn(&Playing)>,
 }
 
 impl Media {
     /// Fills `tile`; `raised` runs once a click on it has brought the
-    /// player's window up.
-    pub fn new(tile: &gtk::Box, raised: impl Fn() + 'static) -> Rc<Self> {
+    /// player's window up, and `went_on` once the player shown plays
+    /// another song.
+    pub fn new(
+        tile: &gtk::Box,
+        raised: impl Fn() + 'static,
+        went_on: impl Fn(&Playing) + 'static,
+    ) -> Rc<Self> {
         let about = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(4)
@@ -84,6 +91,8 @@ impl Media {
                 }),
                 cover_url: RefCell::default(),
                 cover_load: RefCell::default(),
+                song: RefCell::default(),
+                went_on: Box::new(went_on),
             }
         });
         for (button, method) in [
@@ -129,6 +138,9 @@ impl Media {
 
     fn show(&self) {
         let playing = self.players.shown();
+        if let Some(playing) = &playing {
+            self.follow_song(playing);
+        }
         self.title.set_text(
             &playing
                 .as_ref()
@@ -162,6 +174,18 @@ impl Media {
         self.previous.set_sensitive(playing.can_go_previous);
         self.play_pause.set_sensitive(playing.can_play_pause);
         self.next.set_sensitive(playing.can_go_next);
+    }
+
+    fn follow_song(&self, playing: &Playing) {
+        let song = (
+            playing.player.clone(),
+            playing.title.clone(),
+            playing.artist.clone(),
+        );
+        let before = self.song.replace(Some(song.clone()));
+        if playing.playing && before.is_some_and(|before| before.0 == song.0 && before != song) {
+            (self.went_on)(playing);
+        }
     }
 
     fn show_cover(&self, url: String) {

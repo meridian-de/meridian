@@ -115,6 +115,7 @@ pub struct Window {
     pub app_id: String,
     pub activated: bool,
     pub minimized: bool,
+    pub fullscreen: bool,
     /// Higher for windows that had the focus more recently; 0 for one that
     /// has not had it since the shell started.
     pub last_active: u64,
@@ -616,6 +617,7 @@ impl State {
                 app_id: String::new(),
                 activated: false,
                 minimized: false,
+                fullscreen: false,
                 last_active: 0,
                 frame: None,
                 corners: 0,
@@ -745,6 +747,8 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
                 let was_activated = toplevel.window.activated;
                 toplevel.window.activated = has(zwlr_foreign_toplevel_handle_v1::State::Activated);
                 toplevel.window.minimized = has(zwlr_foreign_toplevel_handle_v1::State::Minimized);
+                toplevel.window.fullscreen =
+                    has(zwlr_foreign_toplevel_handle_v1::State::Fullscreen);
                 if toplevel.window.activated && !was_activated {
                     toplevel.window.last_active = activations + 1;
                     activated = true;

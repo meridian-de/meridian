@@ -25,3 +25,16 @@ window.osd {
 .osd-pill levelbar block.empty {
     background: none;
 }
+.osd-cover {
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 8px;
+    background-color: alpha(currentColor, 0.1);
+}
+.osd-title {
+    font-weight: bold;
+}
+.osd-artist {
+    font-size: smaller;
+    opacity: 0.7;
+}

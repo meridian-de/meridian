@@ -15,6 +15,10 @@ const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 /// What the player shown plays, and what it can be asked to do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Playing {
+    /// The player's name on the bus.
+    pub player: String,
+    /// The player's desktop entry without ".desktop", if it says.
+    pub desktop_entry: String,
     /// The track's, else the player's own name.
     pub title: String,
     pub artist: String,
@@ -88,6 +92,8 @@ impl Players {
         };
         let is_playing = player.playing();
         Some(Playing {
+            player: player.name.clone(),
+            desktop_entry: cached(&player.application, "DesktopEntry").unwrap_or_default(),
             title: text("xesam:title")
                 .or_else(|| cached(&player.application, "Identity"))
                 .unwrap_or_default(),

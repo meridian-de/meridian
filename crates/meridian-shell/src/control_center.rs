@@ -296,8 +296,16 @@ impl ControlCenter {
         self.follow_popover();
         self.follow_settings();
         self.add_key_actions();
-        self.media
-            .replace(Some(Media::new(&self.media_tile, self.closer())));
+        let weak = Rc::downgrade(self);
+        self.media.replace(Some(Media::new(
+            &self.media_tile,
+            self.closer(),
+            move |playing| {
+                if let Some(center) = weak.upgrade() {
+                    center.show_song(playing);
+                }
+            },
+        )));
         self.osd
             .replace(Some(Osd::new(&self.application, &self.shell.glass)));
         self.notifications.replace(Some(Notifications::new(
@@ -1194,6 +1202,26 @@ impl ControlCenter {
         self.application.add_action(&action);
     }
 
+    fn show_song(&self, playing: &meridian_media::Playing) {
+        if self.popover.is_visible() {
+            return;
+        }
+        let in_front = self
+            .shell
+            .wayland
+            .windows()
+            .into_iter()
+            .find(|window| window.activated && !window.minimized);
+        if in_front.is_some_and(|window| {
+            window.fullscreen || same_app(&window.app_id, &playing.desktop_entry)
+        }) {
+            return;
+        }
+        if let Some(osd) = self.osd.borrow().as_ref() {
+            osd.show_song(playing);
+        }
+    }
+
     fn show_osd(&self, icon: &str, level: Option<f64>) {
         if let Some(osd) = self.osd.borrow().as_ref() {
             osd.show(icon, level);
@@ -1335,6 +1363,17 @@ impl ControlCenter {
     }
 }
 
+fn same_app(app_id: &str, entry: &str) -> bool {
+    let name = |id: &str| {
+        id.trim_end_matches(".desktop")
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .to_lowercase()
+    };
+    !entry.is_empty() && name(app_id) == name(entry)
+}
+
 fn display_title(connector: &str) -> String {
     let monitors = gtk::gdk::Display::default().map(|display| display.monitors());
     monitors
@@ -1398,7 +1437,15 @@ fn card_parts() -> (gtk::Box, Uncovering, gtk::Stack, motion::Unfold) {
 mod tests {
     use std::cell::RefCell;
 
-    use super::{ControlCenter, KeyStep};
+    use super::{ControlCenter, KeyStep, same_app};
+
+    #[test]
+    fn a_window_and_a_desktop_entry_name_one_app_by_their_last_part() {
+        assert!(same_app("org.mozilla.firefox", "firefox"));
+        assert!(same_app("Spotify", "spotify.desktop"));
+        assert!(!same_app("firefox", ""));
+        assert!(!same_app("org.gnome.Music", "org.gnome.Totem"));
+    }
 
     #[test]
     fn a_held_key_steps_on_from_what_it_set() {
