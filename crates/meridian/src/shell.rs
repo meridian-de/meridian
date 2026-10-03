@@ -29,7 +29,7 @@ use crate::{
     render::snapshot::Reshaped,
     settings::{MinimizeEffect, TileGaps, WindowButton},
     state::{Closing, State},
-    tiling::Tile,
+    tiling::{Fit, Tile},
     titlebar::Titlebar,
     window::{Centred, Window, WindowId, center},
     workspaces::SCRATCHPAD,
@@ -55,10 +55,9 @@ fn room_for(window: &Window, output: &Output) -> Rectangle<i32, Logical> {
 
 fn fitted_in(window: &Window, area: Option<Rectangle<i32, Logical>>) -> Size<i32, Logical> {
     let drawn = window.frame().size;
-    area.filter(|_| window.filling.is_none() && window.tile.is_none())
-        .map_or(drawn, |area| {
-            Size::from((drawn.w.min(area.size.w), drawn.h.min(area.size.h)))
-        })
+    area.filter(|_| !window.fitted()).map_or(drawn, |area| {
+        Size::from((drawn.w.min(area.size.w), drawn.h.min(area.size.h)))
+    })
 }
 
 /// Where an output sits in the layout, and how much of it: its mode, turned
@@ -226,7 +225,9 @@ impl State {
             if let Some(window) = self.shell.window_mut(id) {
                 window.in_place_of = in_place_of;
             }
-            let titlebar = self.shell.window(id).map_or(0, Window::titlebar_height);
+            let (titlebar, fitted) = self.shell.window(id).map_or((0, false), |window| {
+                (window.titlebar_height(), window.fitted())
+            });
             let size = in_place_of
                 .and_then(|terminal| self.shell.window(terminal))
                 .map(Window::frame)
@@ -236,20 +237,25 @@ impl State {
             let bounds = self
                 .output_at(self.shell.pointer)
                 .map(|output| usable_area(&output).size - Size::from((0, titlebar)));
+            // Fitted to an output since before this, it was given the size
+            // of its place there.
             toplevel.with_pending_state(|state| {
-                state.size = size;
+                if !fitted {
+                    state.size = size;
+                }
                 state.bounds = bounds;
             });
             if let Some(window) = self.shell.window(id) {
-                window.tell_tiled();
+                window.tell_states();
             }
             toplevel.send_configure();
             return;
         }
         // Glass a window takes on after it opened gives it its own shape.
-        if self.shell.window(id).is_some_and(Window::tell_tiled) {
+        if self.shell.window(id).is_some_and(Window::tell_states) {
             toplevel.send_pending_configure();
         }
+        self.forget_floating(id);
         self.keep_resize_anchor(id);
         self.keep_centred(id);
         let has_buffer = with_renderer_surface_state(root, |surface| surface.buffer().is_some())
@@ -266,6 +272,16 @@ impl State {
         });
         if in_front {
             self.frame_early(false);
+        }
+    }
+
+    fn forget_floating(&mut self, id: WindowId) {
+        if let Some(window) = self.shell.window_mut(id).filter(|window| !window.fitted())
+            && window
+                .floating
+                .is_some_and(|floating| floating.size == window.frame().size)
+        {
+            window.floating = None;
         }
     }
 
@@ -305,10 +321,8 @@ impl State {
             }
             return;
         }
-        let placed_elsewhere = window.location != centred.at
-            || window.tile.is_some()
-            || window.fills()
-            || window.resize_anchor.is_some();
+        let placed_elsewhere =
+            window.location != centred.at || window.fitted() || window.resize_anchor.is_some();
         if placed_elsewhere || !window.mapped {
             if placed_elsewhere && let Some(window) = self.shell.window_mut(id) {
                 window.centred = None;
@@ -383,7 +397,7 @@ impl State {
                 window.above = above;
                 window.sticky = sticky;
             }
-            let filling = window.filling.is_some();
+            let filling = window.fitted();
             let size = fitted_in(window, area);
             too_large = (size != window.frame().size)
                 .then(|| Size::from((size.w, size.h - window.titlebar_height())));
@@ -404,6 +418,9 @@ impl State {
         }
         if let Some(size) = too_large {
             self.ask_size(id, size);
+        }
+        if opening {
+            self.float_as_opened(id);
         }
         if opening && parent.is_none() {
             self.maximize_as_last(id);
@@ -443,6 +460,28 @@ impl State {
             self.focus(Some(id));
         }
         self.tidy_workspaces();
+    }
+
+    fn float_as_opened(&mut self, id: WindowId) {
+        let Some(window) = self
+            .shell
+            .window(id)
+            .filter(|window| window.fitted() && window.floating.is_none())
+        else {
+            return;
+        };
+        let Some(area) = window.filling().map(usable_area) else {
+            return;
+        };
+        let titlebar = window.framed_titlebar_height();
+        let size: Size<i32, Logical> = self.opening_size(id).map_or_else(
+            || Size::from((area.size.w * 2 / 3, area.size.h * 2 / 3)),
+            |size| Size::from((size.w, size.h + titlebar)),
+        );
+        let size = Size::from((size.w.min(area.size.w), size.h.min(area.size.h)));
+        if let Some(window) = self.shell.window_mut(id) {
+            window.floating = Some(Rectangle::new(centered_on(size, area), size));
+        }
     }
 
     fn cascaded(&self, id: WindowId, area: Rectangle<i32, Logical>) -> Option<Point<i32, Logical>> {
@@ -669,23 +708,34 @@ impl State {
     }
 
     pub(crate) fn raise(&mut self, id: WindowId) {
-        let Some(index) = self.shell.windows.iter().position(|window| window.id == id) else {
+        let mut raised = Vec::new();
+        self.stack_family(id, &mut raised);
+        let windows = std::mem::take(&mut self.shell.windows);
+        let (mut family, rest): (Vec<_>, Vec<_>) = windows
+            .into_iter()
+            .partition(|window| raised.contains(&window.id));
+        family.sort_by_key(|window| raised.iter().position(|&id| id == window.id));
+        self.shell.windows = rest;
+        self.shell.windows.extend(family);
+        self.keep_above_on_top();
+    }
+
+    fn stack_family(&self, id: WindowId, stacked: &mut Vec<WindowId>) {
+        let Some(window) = self.shell.window(id).filter(|_| !stacked.contains(&id)) else {
             return;
         };
-        let window = self.shell.windows.remove(index);
-        let surface = window.wl_surface().clone();
-        self.shell.windows.push(window);
+        stacked.push(id);
+        let surface = window.wl_surface();
         let children: Vec<WindowId> = self
             .shell
             .windows
             .iter()
-            .filter(|child| child.parent().as_ref() == Some(&surface))
+            .filter(|child| child.parent().as_ref() == Some(surface))
             .map(|child| child.id)
             .collect();
         for child in children {
-            self.raise(child);
+            self.stack_family(child, stacked);
         }
-        self.keep_above_on_top();
     }
 
     pub fn close(&self, id: WindowId) {
@@ -705,6 +755,9 @@ impl State {
     /// what it allows.
     pub fn resize(&mut self, id: WindowId, size: Size<i32, Logical>) {
         let narrowest = Titlebar::minimum_width(&self.shell.desktop.look);
+        if let Some(window) = self.shell.window_mut(id).filter(|window| !window.fitted()) {
+            window.floating = None;
+        }
         if let Some(window) = self.shell.window(id) {
             let size = window.bounded_size(
                 (size.w, (size.h - window.titlebar_height()).max(1)).into(),
@@ -848,111 +901,60 @@ impl State {
         }
     }
 
+    /// Maximizes a window over the output it is on, or puts it back: in
+    /// the tile it was maximized from, else floating.
     pub fn set_maximized(&mut self, id: WindowId, maximized: bool) {
-        if self.maximizing_tiles(id) {
-            let Some(window) = self.shell.window(id) else {
-                return;
-            };
-            if maximized {
-                let from = window.tile.filter(|tile| *tile != Tile::FULL);
-                if let Some(output) = self.output_at(center(window.frame())) {
-                    self.tile(id, &output, Tile::FULL);
-                }
-                if let Some(window) = self.shell.window_mut(id) {
-                    window.maximized_from = from;
-                }
-                return;
-            }
-            if window.tile == Some(Tile::FULL) {
-                if !self.back_to_tile(id) {
-                    self.untile(id);
-                }
-                return;
-            }
-        }
-        if !maximized && self.back_to_tile(id) {
-            return;
-        }
-        self.reshape(id);
-        let Some(frame) = self.shell.window(id).map(Window::frame) else {
-            return;
-        };
-        let output = self.output_at(center(frame));
-        let Some(window) = self.shell.window_mut(id) else {
-            return;
-        };
-        if maximized && let Some(tile) = window.tile.take() {
-            window.maximized_from = Some(tile);
-        }
-        let fullscreen = window.fullscreen();
-        window.tell_maximized(maximized);
-        match output {
-            Some(output) if maximized => self.fill(id, &output),
-            _ if !fullscreen => self.leave_fill(id),
-            _ => self.configure(id),
-        }
-    }
-
-    fn back_to_tile(&mut self, id: WindowId) -> bool {
-        let back = self
-            .shell
-            .window_mut(id)
-            .and_then(|window| Some((window.maximized_from.take()?, window.filling.clone()?)));
-        let Some((tile, output)) = back else {
-            return false;
-        };
-        self.tile(id, &output, tile);
-        true
-    }
-
-    fn maximizing_tiles(&self, id: WindowId) -> bool {
-        let behaviour = &self.shell.desktop.behaviour;
-        behaviour.edge_tiling
-            && behaviour.tile_gaps != TileGaps::default()
-            && self
-                .shell
-                .window(id)
-                .is_some_and(|window| !window.fullscreen())
-    }
-
-    pub(crate) fn maximize_on(&mut self, id: WindowId, output: &Output) {
-        self.reshape(id);
         let Some(window) = self.shell.window(id) else {
             return;
         };
-        window
-            .toplevel()
-            .with_pending_state(|state| state.states.set(XdgState::Maximized));
-        self.fill(id, output);
+        let fit = match (&window.fit, maximized) {
+            (Fit::Maximized { .. }, true) | (Fit::Floating | Fit::Tiled { .. }, false) => {
+                window.fit.clone()
+            }
+            (Fit::Tiled { output, tile }, true) => Fit::Maximized {
+                output: output.clone(),
+                from: Some(*tile),
+            },
+            (Fit::Floating, true) => {
+                let Some(output) = self.home_output(window) else {
+                    return;
+                };
+                Fit::Maximized { output, from: None }
+            }
+            (Fit::Maximized { output, from }, false) => match from {
+                Some(tile) => Fit::Tiled {
+                    output: output.clone(),
+                    tile: *tile,
+                },
+                None => Fit::Floating,
+            },
+        };
+        let fullscreen = window.fullscreen_on.clone();
+        self.arrange(id, fit, fullscreen);
+    }
+
+    fn home_output(&self, window: &Window) -> Option<Output> {
+        if let Some(output) = window.filling() {
+            return Some(output.clone());
+        }
+        let point = if window.mapped {
+            center(window.frame())
+        } else {
+            self.shell.pointer
+        };
+        self.output_at(point)
     }
 
     pub(crate) fn tile(&mut self, id: WindowId, output: &Output, tile: Tile) {
-        self.reshape(id);
-        let gaps = self.shell.desktop.behaviour.tile_gaps;
-        let Some(window) = self.shell.window_mut(id) else {
-            return;
+        let fit = Fit::Tiled {
+            output: output.clone(),
+            tile,
         };
-        window.tile = Some(tile);
-        window.maximized_from = None;
-        // Kept apart, it is drawn as a window on its own, not squared
-        // against the others.
-        window.gapped = gaps != TileGaps::default();
-        window.tell_maximized(tile == Tile::FULL);
-        // Told so even with glass of its own: some clients take the size
-        // asked of them only while tiled.
-        window.tell_tiled();
-        self.fill(id, output);
+        self.arrange(id, fit, None);
     }
 
-    pub(crate) fn untile(&mut self, id: WindowId) {
-        if self
-            .shell
-            .window(id)
-            .is_some_and(|window| window.tile.is_some())
-        {
-            self.reshape(id);
-            self.leave_fill(id);
-        }
+    pub(crate) fn float(&mut self, id: WindowId) {
+        self.arrange(id, Fit::Floating, None);
     }
 
     pub(crate) fn keep_tiles(&mut self, ids: &[WindowId]) {
@@ -961,22 +963,23 @@ impl State {
             let Some(window) = self.shell.window_mut(id) else {
                 continue;
             };
-            let (Some(_), Some(output)) = (window.tile, window.filling.clone()) else {
-                continue;
-            };
-            window.tile = Some(Tile::at(window.asked_frame(), usable_area(&output), gaps));
+            let asked = window.asked_frame();
+            if let Fit::Tiled { output, tile } = &mut window.fit {
+                *tile = Tile::at(asked, usable_area(output), gaps);
+            }
         }
     }
 
     pub(crate) fn retile(&mut self) {
-        let tiled: Vec<(WindowId, Output, Tile)> = self
+        let fitted: Vec<WindowId> = self
             .shell
             .windows
             .iter()
-            .filter_map(|window| Some((window.id, window.filling.clone()?, window.tile?)))
+            .filter(|window| window.fitted())
+            .map(|window| window.id)
             .collect();
-        for (id, output, tile) in tiled {
-            self.tile(id, &output, tile);
+        for id in fitted {
+            self.refit(id);
         }
     }
 
@@ -993,113 +996,102 @@ impl State {
         let Some(window) = self.shell.window(id) else {
             return;
         };
-        // Toolkits ask for what a window is already with each change of
-        // state, maximizing too: answered as it is, without moving it.
-        let staying = window.fullscreen() == fullscreen
-            && (!fullscreen || on.is_none_or(|on| window.filling.as_ref() == Some(on)));
-        if staying {
-            window.toplevel().send_configure();
-            return;
-        }
-        // Taken before fullscreen hides the titlebar the frame counts.
-        let frame = window.frame();
-        let mapped = window.mapped;
-        let output = on.cloned().or_else(|| self.output_at(center(frame)));
-        self.reshape(id);
+        let output = if fullscreen {
+            let Some(output) = on.cloned().or_else(|| self.home_output(window)) else {
+                return;
+            };
+            Some(output)
+        } else {
+            None
+        };
+        let fit = window.fit.clone();
+        self.arrange(id, fit, output);
+    }
+
+    pub(crate) fn arrange(&mut self, id: WindowId, fit: Fit, fullscreen: Option<Output>) {
         let Some(window) = self.shell.window(id) else {
             return;
         };
-        window.toplevel().with_pending_state(|state| {
-            if fullscreen {
-                state.states.set(XdgState::Fullscreen);
-            } else {
-                state.states.unset(XdgState::Fullscreen);
+        let toplevel = window.toplevel().clone();
+        if window.fit == fit && window.fullscreen_on == fullscreen {
+            if toplevel.is_initial_configure_sent() {
+                toplevel.send_configure();
             }
+            return;
+        }
+        // Taken before fullscreen hides the titlebar the frame counts; by
+        // the size it was last given, which its client may not have taken
+        // yet, as it may not have taken the one before.
+        let floating = (window.mapped && !window.fitted()).then(|| {
+            let size = window
+                .floating
+                .map_or_else(|| window.target_frame().size, |floating| floating.size);
+            Rectangle::new(window.location, size)
         });
-        // Out of fullscreen, a window tiled at an edge goes back to its tile.
-        let fills = self
-            .shell
-            .window(id)
-            .is_some_and(|window| window.fills() || window.tile.is_some());
-        match output {
-            Some(output) if fills => {
-                if mapped && let Some(window) = self.shell.window_mut(id) {
-                    window.restore.get_or_insert(frame);
-                }
-                self.fill(id, &output);
-            }
-            _ => self.leave_fill(id),
-        }
-    }
-
-    pub(crate) fn fill(&mut self, id: WindowId, output: &Output) {
-        let gaps = self.shell.desktop.behaviour.tile_gaps;
+        self.reshape(id);
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
-        let area = match window.tile {
-            _ if window.fullscreen() => output_area(output),
-            Some(tile) if !window.maximized() => tile.area(usable_area(output), gaps),
-            _ => usable_area(output),
-        };
-        // Filled before it opened, it has no frame of its own to go back to.
-        if window.mapped {
-            window.restore.get_or_insert(window.frame());
+        if floating.is_some() {
+            window.floating = floating;
         }
-        window.filling = Some(output.clone());
-        window.location = area.loc;
+        window.fit = fit;
+        window.fullscreen_on = fullscreen;
+        self.lay(id);
+    }
+
+    fn lay(&mut self, id: WindowId) {
+        let behaviour = &self.shell.desktop.behaviour;
+        let gaps = behaviour.tile_gaps;
+        // Maximized windows touch the edges unless tiles keep room.
+        let maximized_gaps = if behaviour.edge_tiling {
+            gaps
+        } else {
+            TileGaps::default()
+        };
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
+        };
+        let gaps = if window.maximized() {
+            maximized_gaps
+        } else {
+            gaps
+        };
+        window.gapped = window.fit != Fit::Floating && gaps != TileGaps::default();
+        window.tell_states();
+        let area = match &window.fullscreen_on {
+            Some(output) => Some(output_area(output)),
+            None => window.fit.area(gaps),
+        };
+        let (location, size) = match (area, window.floating) {
+            (Some(area), _) => (area.loc, Some(area.size)),
+            (None, Some(floating)) => (floating.loc, Some(floating.size)),
+            // Put back before it opened: its client picks its size.
+            (None, None) => (window.location, None),
+        };
+        window.location = location;
         window.resize_anchor = None;
-        let size: Size<i32, Logical> = (area.size.w, area.size.h - window.titlebar_height()).into();
-        window
-            .toplevel()
-            .with_pending_state(|state| state.size = Some(size));
-        window.toplevel().send_pending_configure();
-    }
-
-    pub(crate) fn refit(&mut self, id: WindowId, output: &Output) {
-        if self.shell.window(id).is_some_and(Window::resizing) {
-            return;
-        }
-        let frame = self.shell.window(id).map(Window::frame);
-        self.fill(id, output);
-        if self.shell.window(id).map(Window::frame) != frame {
-            self.reshape(id);
+        let titlebar = window.titlebar_height();
+        let size = size.map(|size| Size::from((size.w, size.h - titlebar)));
+        let toplevel = window.toplevel().clone();
+        toplevel.with_pending_state(|state| state.size = size);
+        // Before its first configure, which carries all of this.
+        if toplevel.is_initial_configure_sent() {
+            toplevel.send_pending_configure();
         }
     }
 
-    pub(crate) fn leave_fill(&mut self, id: WindowId) {
-        let Some(window) = self.shell.window_mut(id) else {
+    pub(crate) fn refit(&mut self, id: WindowId) {
+        let Some(window) = self.shell.window(id).filter(|window| window.fitted()) else {
             return;
         };
-        let filled = window.filling.take().is_some();
-        window.gapped = false;
-        window.maximized_from = None;
-        if window.tile.take().is_some() {
-            window.tell_maximized(false);
-            window.tell_tiled();
+        if window.resizing() {
+            return;
         }
-        match window.restore.take() {
-            Some(restore) => {
-                window.location = restore.loc;
-                window.resize_anchor = None;
-                let size: Size<i32, Logical> =
-                    (restore.size.w, restore.size.h - window.titlebar_height()).into();
-                window
-                    .toplevel()
-                    .with_pending_state(|state| state.size = Some(size));
-            }
-            // Filled since before it opened: its client picks its size.
-            None if filled => window
-                .toplevel()
-                .with_pending_state(|state| state.size = None),
-            None => {}
-        }
-        window.toplevel().send_pending_configure();
-    }
-
-    fn configure(&self, id: WindowId) {
-        if let Some(window) = self.shell.window(id) {
-            window.toplevel().send_pending_configure();
+        let frame = window.frame();
+        self.lay(id);
+        if self.shell.window(id).map(Window::frame) != Some(frame) {
+            self.reshape(id);
         }
     }
 
@@ -1135,7 +1127,7 @@ impl State {
         match button {
             WindowButton::Close => self.close(id),
             WindowButton::Maximize => {
-                let maximized = self.shell.window(id).is_some_and(Window::looks_maximized);
+                let maximized = self.shell.window(id).is_some_and(Window::maximized);
                 self.set_maximized(id, !maximized);
             }
             WindowButton::Minimize => self.set_minimized(id, true),

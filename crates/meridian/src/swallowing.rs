@@ -66,16 +66,8 @@ impl State {
             .shell
             .window(terminal)
             .filter(|terminal| terminal.mapped && !terminal.swallowed && self.shell.shows(terminal))
-            .map(|terminal| {
-                (
-                    terminal.workspace,
-                    terminal.location,
-                    terminal.tile,
-                    terminal.maximized(),
-                    terminal.filling.clone(),
-                )
-            });
-        let Some((workspace, location, tile, maximized, filling)) = place else {
+            .map(|terminal| (terminal.workspace, terminal.location, terminal.fit.clone()));
+        let Some((workspace, location, fit)) = place else {
             if let Some(window) = self.shell.window_mut(id) {
                 window.in_place_of = None;
             }
@@ -90,11 +82,7 @@ impl State {
         window.workspace = workspace;
         window.location = location;
         window.centred = None;
-        match (tile, filling) {
-            (Some(tile), Some(output)) => self.tile(id, &output, tile),
-            (None, Some(output)) if maximized => self.maximize_on(id, &output),
-            _ => {}
-        }
+        self.arrange(id, fit, None);
     }
 
     pub(crate) fn give_terminal_back(&mut self, id: WindowId) -> Option<WindowId> {
@@ -123,6 +111,7 @@ impl State {
                 .unwrap_or(windows.len());
             windows.insert(to, back);
         }
+        self.keep_above_on_top();
         self.queue_frame();
         Some(terminal)
     }

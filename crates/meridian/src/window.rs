@@ -27,7 +27,7 @@ use crate::{
     glass::glass_of,
     grabs::Edges,
     render::{lamp::Lamp, shadow::SliceIds, snapshot::Reshaped},
-    tiling::{TILED, Tile},
+    tiling::{Fit, TILED, Tile},
     titlebar::{self, Titlebar},
     workspaces::WorkspaceId,
 };
@@ -102,15 +102,15 @@ pub struct Window {
     pub titlebar_off: bool,
     /// Placed on its first map, and left where the user put it afterwards.
     pub placed: bool,
-    /// Where the frame goes back to once it stops filling an output.
-    pub restore: Option<Rectangle<i32, Logical>>,
-    /// The output a maximized, fullscreen or tiled window fills.
-    pub filling: Option<Output>,
-    /// The part of that output it was dropped on.
-    pub tile: Option<Tile>,
-    /// Maximized over the screen from a tile: the tile it goes back to.
-    pub maximized_from: Option<Tile>,
-    /// Tiled with room around it, so it keeps its corners and shadow.
+    /// What of an output it lies over.
+    pub fit: Fit,
+    /// The output it is fullscreen on, over whatever it fits.
+    pub fullscreen_on: Option<Output>,
+    /// The frame it floats at, kept while it is fitted to an output, and
+    /// out of that until its client has taken the size again.
+    pub floating: Option<Rectangle<i32, Logical>>,
+    /// Tiled or maximized with room around it, so it keeps its corners and
+    /// shadow.
     pub gapped: bool,
     /// The output it lies bare over all of, as a game in a borderless window
     /// does: square, and in front of the panels as a fullscreen window is.
@@ -203,10 +203,9 @@ impl Window {
             shadow: None,
             titlebar_off: false,
             placed: false,
-            restore: None,
-            filling: None,
-            tile: None,
-            maximized_from: None,
+            fit: Fit::Floating,
+            fullscreen_on: None,
+            floating: None,
             gapped: false,
             covering: None,
             titlebar: Titlebar::default(),
@@ -316,8 +315,7 @@ impl Window {
 
     /// Where the client's window is asked to be while it fills a tile.
     pub fn asked_content(&self) -> Option<Rectangle<i32, Logical>> {
-        self.filling.as_ref()?;
-        self.tile?;
+        self.tile()?;
         let size = self.toplevel().with_pending_state(|state| state.size)?;
         Some(Rectangle::new(self.content_origin(), size))
     }
@@ -327,40 +325,38 @@ impl Window {
         self.has_state(XdgState::Resizing)
     }
 
-    /// Tells the client it is maximized, or not; whether that changed.
-    pub fn tell_maximized(&self, maximized: bool) -> bool {
-        self.toplevel().with_pending_state(|state| {
-            let was = state.states.contains(XdgState::Maximized);
-            if maximized {
-                state.states.set(XdgState::Maximized);
-            } else {
-                state.states.unset(XdgState::Maximized);
-            }
-            was != maximized
-        })
+    /// The part of an output it is tiled over.
+    pub fn tile(&self) -> Option<Tile> {
+        match self.fit {
+            Fit::Tiled { tile, .. } => Some(tile),
+            _ => None,
+        }
     }
 
-    /// Maximized over all of its output's room. A window tiled over it
-    /// with room around it is told it is maximized too, for its own button
-    /// to say it puts it back, but is not.
     pub fn maximized(&self) -> bool {
-        self.has_state(XdgState::Maximized) && self.tile.is_none()
+        matches!(self.fit, Fit::Maximized { .. })
     }
 
-    /// Maximized, or tiled over all of its output as maximizing does while
-    /// windows tile at the edges.
-    pub fn looks_maximized(&self) -> bool {
-        self.maximized() || self.tile == Some(Tile::FULL)
-    }
-
-    /// Fullscreen as last told to the client.
     pub fn fullscreen(&self) -> bool {
-        self.has_state(XdgState::Fullscreen)
+        self.fullscreen_on.is_some()
     }
 
     /// Filling an output, so its edges are not the user's to drag.
     pub fn fills(&self) -> bool {
         self.maximized() || self.fullscreen()
+    }
+
+    /// Fitted, and fullscreen, on another output, as it is on this one.
+    pub fn move_fit_to(&mut self, output: &Output) {
+        self.fit = self.fit.on(output);
+        if self.fullscreen_on.is_some() {
+            self.fullscreen_on = Some(output.clone());
+        }
+    }
+
+    /// The output it is fullscreen on, else the one it is fitted to.
+    pub fn filling(&self) -> Option<&Output> {
+        self.fullscreen_on.as_ref().or(self.fit.output())
     }
 
     /// Drawing nothing around its window, neither Meridian's frame nor a
@@ -372,14 +368,13 @@ impl Window {
     /// Over all of `output`, in front of its panels: fullscreen on it, or
     /// covering it.
     pub fn covers(&self, output: &Output) -> bool {
-        (self.fullscreen() && self.filling.as_ref() == Some(output))
-            || self.covering.as_ref() == Some(output)
+        self.fullscreen_on.as_ref() == Some(output) || self.covering.as_ref() == Some(output)
     }
 
     /// Filling an output or tiled on it: square against its edges, and
     /// dragged away, back to its own size.
     pub fn fitted(&self) -> bool {
-        self.fills() || self.tile.is_some()
+        self.fit != Fit::Floating || self.fullscreen()
     }
 
     /// Given Meridian's shadow and corners: every window framed or tiled,
@@ -389,7 +384,9 @@ impl Window {
     /// window with clear pixels and no frame, as launchers with ornate
     /// edges are.
     pub fn gets_shadow(&self) -> bool {
-        if self.decorated || self.tile.is_some() {
+        // Fitted ones even with glass of their own: some clients take the
+        // size asked of them only while tiled.
+        if self.decorated || self.fit != Fit::Floating {
             return true;
         }
         self.shadow.unwrap_or_else(|| {
@@ -406,28 +403,36 @@ impl Window {
         .unwrap_or(false)
     }
 
-    /// Tells the client it is tiled on every edge when it gets Meridian's
-    /// shadow and corners, for it to draw square, with no shadow or margin
-    /// of its own around it. True when that changed.
-    pub fn tell_tiled(&self) -> bool {
+    /// Tells the client whether it is maximized and fullscreen, and that it
+    /// is tiled on every edge when it gets Meridian's shadow and corners,
+    /// for it to draw square, with no shadow or margin of its own around
+    /// it. True when any of that changed.
+    pub fn tell_states(&self) -> bool {
         let tiled = self.gets_shadow();
+        let told = [
+            (XdgState::Maximized, self.maximized()),
+            (XdgState::Fullscreen, self.fullscreen()),
+        ]
+        .into_iter()
+        .chain(TILED.map(|edge| (edge, tiled)));
         self.toplevel().with_pending_state(|state| {
-            let was = TILED.iter().all(|&edge| state.states.contains(edge));
-            for edge in TILED {
-                if tiled {
-                    state.states.set(edge);
+            let mut changed = false;
+            for (told, on) in told {
+                changed |= state.states.contains(told) != on;
+                if on {
+                    state.states.set(told);
                 } else {
-                    state.states.unset(edge);
+                    state.states.unset(told);
                 }
             }
-            was != tiled
+            changed
         })
     }
 
-    /// Square, without a shadow: filling or covering an output, or tiled
-    /// against others and the output's edges.
+    /// Square, without a shadow: fullscreen or covering an output, or
+    /// fitted to one without room around it.
     pub fn square(&self) -> bool {
-        self.fills() || self.covering.is_some() || (self.tile.is_some() && !self.gapped)
+        self.fullscreen() || self.covering.is_some() || (self.fit != Fit::Floating && !self.gapped)
     }
 
     fn has_state(&self, state: XdgState) -> bool {
@@ -436,7 +441,16 @@ impl Window {
     }
 
     pub fn titlebar_height(&self) -> i32 {
-        if self.decorated && !self.titlebar_off && !self.fullscreen() {
+        if self.fullscreen() {
+            0
+        } else {
+            self.framed_titlebar_height()
+        }
+    }
+
+    /// The titlebar's height out of fullscreen.
+    pub fn framed_titlebar_height(&self) -> i32 {
+        if self.decorated && !self.titlebar_off {
             titlebar::HEIGHT
         } else {
             0

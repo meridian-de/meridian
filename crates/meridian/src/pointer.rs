@@ -26,7 +26,7 @@ use crate::{
     settings::WindowButton,
     shell::output_area,
     state::State,
-    tiling::{self, Snap, Snapping, along_edges},
+    tiling::{self, Fit, Snap, Snapping, along_edges},
     window::{Window, WindowId},
 };
 
@@ -520,7 +520,7 @@ impl State {
         let now = Instant::now();
         match self.last_titlebar_click.take() {
             Some((clicked, at)) if clicked == id && now.duration_since(at) <= DOUBLE_CLICK => {
-                let maximized = self.shell.window(id).is_some_and(Window::looks_maximized);
+                let maximized = self.shell.window(id).is_some_and(Window::maximized);
                 self.set_maximized(id, !maximized);
             }
             _ => {
@@ -622,7 +622,7 @@ impl State {
             } else {
                 // Resized on its own, a tile keeps its edges against the
                 // output's there.
-                edges = window.tile.map_or(edges, |tile| tile.inner(edges));
+                edges = window.tile().map_or(edges, |tile| tile.inner(edges));
                 if edges == Edges::default() {
                     return;
                 }
@@ -639,7 +639,11 @@ impl State {
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
-        edges.centred = neighbours.is_empty() && window.tile.is_none() && window.modal();
+        edges.centred = neighbours.is_empty() && window.tile().is_none() && window.modal();
+        // Resized by hand, it floats at the size it is given from then on.
+        if !window.fitted() {
+            window.floating = None;
+        }
         // Moved since it was put in the middle, it is no longer kept there.
         window
             .centred
@@ -662,13 +666,15 @@ impl State {
     }
 
     fn tiles_following(&self, id: WindowId, edges: Edges) -> Option<Vec<Following>> {
-        let is_tiled = |window: &&Window| window.tile.is_some();
-        let output = self.shell.window(id).filter(is_tiled)?.filling.clone();
+        let is_tiled = |window: &&Window| window.tile().is_some();
+        let output = self.shell.window(id).filter(is_tiled)?.filling().cloned();
         let tiles: Vec<(WindowId, Rectangle<i32, Logical>)> = self
             .shell
             .windows
             .iter()
-            .filter(|other| is_tiled(other) && other.filling == output && self.shell.shows(other))
+            .filter(|other| {
+                is_tiled(other) && other.filling() == output.as_ref() && self.shell.shows(other)
+            })
             .map(|other| (other.id, other.frame()))
             .collect();
         let gap = self.shell.desktop.behaviour.tile_gaps.inner;
@@ -719,7 +725,7 @@ impl State {
             } else {
                 0.5
             };
-            self.set_maximized(grab.window, false);
+            self.float(grab.window);
             let Some(size) = self
                 .shell
                 .window(grab.window)
@@ -805,18 +811,15 @@ impl State {
                         .iter()
                         .filter(|other| {
                             other.id != dragged
-                                && other.filling.as_ref() == Some(output)
+                                && other.filling() == Some(output)
                                 && self.shell.shows(other)
                         })
-                        .filter_map(|other| other.tile),
+                        .filter_map(Window::tile),
                 ),
             ),
             Snap::Maximize => Snap::Maximize,
         };
-        Some((
-            output.clone(),
-            snap.kept_apart(self.shell.desktop.behaviour.tile_gaps),
-        ))
+        Some((output.clone(), snap))
     }
 
     pub(crate) fn drop_window(&mut self, id: WindowId, origin: Point<i32, Logical>) {
@@ -831,12 +834,18 @@ impl State {
         else {
             return;
         };
-        if let Some(window) = self.shell.window_mut(id) {
-            window.restore = Some(Rectangle::new(origin, window.target_frame().size));
-        }
-        match snapping.snap {
-            Snap::Maximize => self.maximize_on(id, &snapping.output),
-            Snap::Tile(tile) => self.tile(id, &snapping.output, tile),
+        let output = snapping.output;
+        let fit = match snapping.snap {
+            Snap::Maximize => Fit::Maximized { output, from: None },
+            Snap::Tile(tile) => Fit::Tiled { output, tile },
+        };
+        self.arrange(id, fit, None);
+        if let Some(floating) = self
+            .shell
+            .window_mut(id)
+            .and_then(|window| window.floating.as_mut())
+        {
+            floating.loc = origin;
         }
     }
 }

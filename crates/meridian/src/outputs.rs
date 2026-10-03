@@ -302,8 +302,8 @@ impl State {
 
     fn home_of(&self, window: &Window) -> Option<Output> {
         window
-            .filling
-            .clone()
+            .filling()
+            .cloned()
             .or_else(|| self.output_at(center(window.frame())))
     }
 
@@ -375,8 +375,8 @@ impl State {
             if let Some(from) = from {
                 if let Some(window) = self.shell.window_mut(*id) {
                     window.location = carried(frame.loc, frame.size, from, area);
-                    if let Some(restore) = &mut window.restore {
-                        restore.loc = carried(restore.loc, restore.size, from, area);
+                    if let Some(floating) = &mut window.floating {
+                        floating.loc = carried(floating.loc, floating.size, from, area);
                     }
                 }
             } else if self.output_at(center(frame)).is_none()
@@ -385,16 +385,10 @@ impl State {
                 // Left where no display is: brought onto the first one.
                 window.location = area.loc;
             }
-            if self
-                .shell
-                .window(*id)
-                .is_some_and(|window| window.filling.is_some())
-            {
-                if let Some(window) = self.shell.window_mut(*id) {
-                    window.filling = Some(target.clone());
-                }
-                self.refit(*id, &target);
+            if let Some(window) = self.shell.window_mut(*id) {
+                window.move_fit_to(&target);
             }
+            self.refit(*id);
         }
         self.rehome_layers();
         for output in self.shell.outputs.clone() {

@@ -161,16 +161,16 @@ fn place(window: &WindowInfo) -> (i32, i32, i32, i32) {
 }
 
 #[test]
-fn super_up_and_down_tile_over_the_screen_and_restore() {
+fn super_up_and_down_maximize_and_restore() {
     let session = Session::start();
     let (_client, window) = open(&session, "first", 100);
     let (width, height) = support::SIZE;
     session.chord(&["Super_L", "Up"]);
     session.settle();
-    let tiled = session.window(window.id);
-    assert!(!tiled.maximized);
+    let maximized = session.window(window.id);
+    assert!(maximized.maximized);
     // With the room kept around tiles.
-    assert_eq!(place(&tiled), (8, 8, width - 16, height - 16));
+    assert_eq!(place(&maximized), (8, 8, width - 16, height - 16));
     session.chord(&["Super_L", "Down"]);
     session.settle();
     assert_eq!(place(&session.window(window.id)), place(&window));

@@ -275,11 +275,11 @@ impl State {
                 if focused.is_some_and(|id| {
                     self.shell
                         .window(id)
-                        .is_some_and(|window| window.tile.is_some())
+                        .is_some_and(|window| window.tile().is_some())
                 }) =>
             {
                 if let Some(id) = focused {
-                    self.untile(id);
+                    self.float(id);
                 }
             }
             Action::Tile(side) => {
@@ -293,7 +293,7 @@ impl State {
                     && self
                         .shell
                         .window(id)
-                        .is_some_and(|window| window.looks_maximized() != maximize)
+                        .is_some_and(|window| window.maximized() != maximize)
                 {
                     self.set_maximized(id, maximize);
                 }
@@ -306,7 +306,7 @@ impl State {
             }
             Action::ToggleMaximized => {
                 if let Some(id) = focused {
-                    let maximized = self.shell.window(id).is_some_and(Window::looks_maximized);
+                    let maximized = self.shell.window(id).is_some_and(Window::maximized);
                     self.set_maximized(id, !maximized);
                 }
             }
@@ -378,14 +378,10 @@ impl State {
         if self
             .shell
             .window(id)
-            .is_some_and(|window| window.tile == Some(other))
+            .is_some_and(|window| window.tile() == Some(other))
         {
-            self.untile(id);
+            self.float(id);
         } else if let Some(output) = self.focused_output(id) {
-            if self.shell.window(id).is_some_and(Window::fills) {
-                self.set_maximized(id, false);
-                self.set_fullscreen(id, false);
-            }
             self.tile(id, &output, tile);
         }
     }

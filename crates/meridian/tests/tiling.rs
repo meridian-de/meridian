@@ -104,7 +104,7 @@ fn dropped_at_the_top_a_window_covers_the_screen() {
     session.drag(grip, (WIDTH / 2, 0));
     session.settle();
     let dropped = session.window(window.id);
-    assert!(!dropped.maximized);
+    assert!(dropped.maximized);
     assert_eq!(frame(&dropped), tile((0, 6), (0, 6)));
 }
 
@@ -606,17 +606,17 @@ fn a_window_beside_two_tiled_over_each_other_resizes_with_both() {
 }
 
 #[test]
-fn maximized_while_windows_tile_at_the_edges_a_window_is_tiled_over_the_screen() {
+fn maximized_while_windows_tile_at_the_edges_a_window_keeps_their_room_around_it() {
     let session = Session::start();
     with_maximize_buttons(&session);
     let (_client, window, _) = open(&session);
     session.click(MAXIMIZE.0, MAXIMIZE.1);
     session.settle();
-    let tiled = session.window(window.id);
-    assert!(!tiled.maximized);
-    assert_eq!(frame(&tiled), tile((0, 6), (0, 6)));
+    let maximized = session.window(window.id);
+    assert!(maximized.maximized);
+    assert_eq!(frame(&maximized), tile((0, 6), (0, 6)));
     // Its maximize button puts it back.
-    let (x, y, width, _) = frame(&tiled);
+    let (x, y, width, _) = frame(&maximized);
     session.click(x + width - 52, y + 20);
     session.settle();
     assert_eq!(frame(&session.window(window.id)), frame(&window));
@@ -726,4 +726,70 @@ fn snap_layouts_are_on_glass_as_the_shell_is() {
         redness[1] > 80,
         "the red does not show through: {redness:?}"
     );
+}
+
+fn maximized_from_the_left(session: &Session) -> (Running, WindowInfo) {
+    let (client, window, grip) = open(session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 6), (0, 6)));
+    (client, window)
+}
+
+#[test]
+fn maximized_from_a_tile_and_dragged_away_a_window_takes_back_its_own_size() {
+    let session = Session::start();
+    let (_client, window) = maximized_from_the_left(&session);
+    session.drag((300, GAP + 20), (500, 300));
+    session.settle();
+    let dragged = session.window(window.id);
+    assert_eq!(
+        (dragged.width, dragged.height),
+        (window.width, window.height)
+    );
+}
+
+#[test]
+fn asked_to_maximize_again_a_window_still_goes_back_to_its_tile() {
+    let session = Session::start();
+    let (_client, window) = maximized_from_the_left(&session);
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 3), (0, 6)));
+}
+
+#[test]
+fn unmaximized_from_the_keyboard_a_window_goes_back_to_its_tile() {
+    let session = Session::start();
+    let (_client, window) = maximized_from_the_left(&session);
+    session.chord(&["Super_L", "Down"]);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 3), (0, 6)));
+}
+
+#[test]
+fn a_window_maximized_from_a_tile_goes_back_to_it_after_the_room_around_tiles_changed() {
+    let session = Session::start();
+    let (_client, window) = maximized_from_the_left(&session);
+    session.change_settings(|desktop| {
+        desktop.behaviour.tile_gaps = TileGaps {
+            inner: 16,
+            outer: 16,
+        }
+    });
+    session.settle();
+    session.change_settings(|desktop| {
+        desktop.behaviour.tile_gaps = TileGaps {
+            inner: GAP,
+            outer: GAP,
+        }
+    });
+    session.settle();
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), tile((0, 3), (0, 6)));
 }

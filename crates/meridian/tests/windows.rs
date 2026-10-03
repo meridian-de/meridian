@@ -528,3 +528,56 @@ fn a_window_opening_larger_than_the_screen_fits_in_it_in_the_middle() {
     assert_eq!((window.width, window.height), (width, height), "{window:?}");
     assert_eq!(middle(&window), (width / 2, height / 2));
 }
+
+#[test]
+fn maximized_again_before_its_client_shrank_a_window_still_comes_back_to_its_size() {
+    let session = Session::maximizing();
+    let (_client, window) =
+        session.open_window(Solid::new("red", 0xFF0000).size(300, 200).lagging(3));
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    session.maximize(window.id, Switch::Off);
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), frame(&window));
+}
+
+#[test]
+fn tiled_straight_from_maximized_a_window_comes_back_to_its_own_size() {
+    let session = Session::maximizing();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    session.maximize(window.id, Switch::On);
+    session.settle();
+    session.chord(&["Super_L", "Left"]);
+    session.settle();
+    session.chord(&["Super_L", "Down"]);
+    session.settle();
+    let back = session.window(window.id);
+    assert_eq!((back.width, back.height), (window.width, window.height));
+}
+
+fn two_thirds(session: &Session) -> (i32, i32, i32, i32) {
+    let (width, height) = session.size;
+    let (w, h) = (width * 2 / 3, height * 2 / 3);
+    ((width - w) / 2, (height - h) / 2, w, h)
+}
+
+#[test]
+fn a_window_maximized_since_before_it_opened_comes_back_smaller_and_in_the_middle() {
+    let session = Session::maximizing();
+    let (_client, window) = session.open_window(
+        Solid::new("restored", 0xFF0000)
+            .size(300, 200)
+            .maximized_at_start()
+            .keeping_size(),
+    );
+    session.settle();
+    assert!(session.window(window.id).maximized);
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    let back = session.window(window.id);
+    assert!(!back.maximized);
+    assert_eq!(frame(&back), two_thirds(&session));
+}

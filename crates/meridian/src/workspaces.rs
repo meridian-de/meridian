@@ -650,23 +650,16 @@ impl State {
 
     fn move_between_outputs(&mut self, id: WindowId, from: &Output, to: &Output) {
         let (from, area) = (output_area(from), output_area(to));
-        let filling = {
-            let Some(window) = self.shell.window_mut(id) else {
-                return;
-            };
-            let frame = window.frame();
-            window.location = carried(frame.loc, frame.size, from, area);
-            if let Some(restore) = &mut window.restore {
-                restore.loc = carried(restore.loc, restore.size, from, area);
-            }
-            if window.filling.is_some() {
-                window.filling = Some(to.clone());
-            }
-            window.filling.is_some()
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
         };
-        if filling {
-            self.refit(id, to);
+        let frame = window.frame();
+        window.location = carried(frame.loc, frame.size, from, area);
+        if let Some(floating) = &mut window.floating {
+            floating.loc = carried(floating.loc, floating.size, from, area);
         }
+        window.move_fit_to(to);
+        self.refit(id);
     }
 
     pub(crate) fn follow_display(&mut self, id: WindowId) {
@@ -674,8 +667,8 @@ impl State {
             return;
         };
         let Some(output) = window
-            .filling
-            .clone()
+            .filling()
+            .cloned()
             .or_else(|| self.output_at(center(window.frame())))
         else {
             return;

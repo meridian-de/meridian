@@ -210,6 +210,11 @@ pub struct Solid {
     /// Asks to be fullscreen on the output of this name before it first
     /// draws, as games do.
     pub fullscreen_on: Option<String>,
+    /// Asks to be maximized before it first draws, as apps opening the way
+    /// they were last left do.
+    pub maximized_at_start: bool,
+    /// Left to pick its own size, keeps the one it has, as browsers do.
+    pub keeps_size: bool,
     /// Asks, each time it draws, to be told when to draw next, and tells
     /// the test when it is.
     pub frames: bool,
@@ -345,6 +350,8 @@ impl Solid {
             presentation: false,
             scales: false,
             fullscreen_on: None,
+            maximized_at_start: false,
+            keeps_size: false,
             frames: false,
             playing: false,
             lag: 0,
@@ -380,6 +387,16 @@ impl Solid {
 
     pub fn fullscreen_on(mut self, output: &str) -> Self {
         self.fullscreen_on = Some(output.to_owned());
+        self
+    }
+
+    pub fn maximized_at_start(mut self) -> Self {
+        self.maximized_at_start = true;
+        self
+    }
+
+    pub fn keeping_size(mut self) -> Self {
+        self.keeps_size = true;
         self
     }
 
@@ -907,6 +924,9 @@ impl Client {
         {
             toplevel.set_fullscreen(Some(output));
         }
+        if self.options.maximized_at_start && !child {
+            toplevel.set_maximized();
+        }
         let modal = if child {
             self.options.child == Some(Child::Modal)
         } else {
@@ -1356,9 +1376,11 @@ impl Client {
 
     fn sizes(&mut self, index: usize) -> ((i32, i32), (i32, i32)) {
         let (own_size, lag) = (self.options.own_size, self.options.lag);
+        let keeps_size = self.options.keeps_size;
         let window = &mut self.windows[index];
         let asked = match window.configured {
             Some((width, height)) if width > 0 && height > 0 && !own_size => (width, height),
+            _ if keeps_size => window.drawn_size.unwrap_or(window.size),
             _ => window.size,
         };
         let size = match window.drawn_size {

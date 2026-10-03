@@ -114,16 +114,20 @@ impl State {
         let Some(app) = kept_app(window) else {
             return false;
         };
-        let size = match window.restore.filter(|_| window.filling.is_some()) {
-            Some(restore) => {
-                Size::from((restore.size.w, restore.size.h - window.titlebar_height()))
-            }
-            None => window.surface.geometry().size,
+        let maximized = window.maximized();
+        // Filled since it opened, it has no size of its own to keep.
+        let size = match (window.floating, window.fitted()) {
+            (Some(floating), _) => Size::from((
+                floating.size.w,
+                floating.size.h - window.framed_titlebar_height(),
+            )),
+            (None, false) => window.surface.geometry().size,
+            (None, true) => match self.shell.window_sizes.by_app.get(&app) {
+                Some(kept) => kept.size,
+                None => return false,
+            },
         };
-        let kept = Kept {
-            size,
-            maximized: window.looks_maximized(),
-        };
+        let kept = Kept { size, maximized };
         self.shell.window_sizes.by_app.insert(app, kept);
         true
     }
@@ -145,7 +149,7 @@ impl State {
         let Some(app) = self
             .shell
             .window(id)
-            .filter(|window| window.filling.is_none())
+            .filter(|window| !window.fitted())
             .and_then(kept_app)
         else {
             return;

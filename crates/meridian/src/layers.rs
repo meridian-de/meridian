@@ -157,9 +157,7 @@ impl Shell {
             .find(|window| {
                 self.shows(window)
                     && window.frame().overlaps(area)
-                    && (window.fullscreen()
-                        || window.covering.is_some()
-                        || window.looks_maximized())
+                    && (window.fullscreen() || window.covering.is_some() || window.maximized())
             })
             .filter(|window| window.fullscreen() || window.covering.is_some())
     }
@@ -425,11 +423,11 @@ impl State {
             .shell
             .windows
             .iter()
-            .filter(|window| window.filling.as_ref() == Some(output))
+            .filter(|window| window.filling() == Some(output))
             .map(|window| window.id)
             .collect();
         for id in filling {
-            self.refit(id, output);
+            self.refit(id);
         }
         self.update_keyboard_focus();
     }

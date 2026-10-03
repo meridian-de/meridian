@@ -773,7 +773,10 @@ impl State {
         if previous.window_rules != self.shell.desktop.window_rules {
             self.follow_window_rules(&previous.window_rules);
         }
-        if previous.behaviour.tile_gaps != self.shell.desktop.behaviour.tile_gaps {
+        let behaviour = &self.shell.desktop.behaviour;
+        if previous.behaviour.tile_gaps != behaviour.tile_gaps
+            || previous.behaviour.edge_tiling != behaviour.edge_tiling
+        {
             self.retile();
         }
         if previous.night_light != self.shell.desktop.night_light {

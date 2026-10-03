@@ -142,3 +142,23 @@ fn a_modal_dialog_opens_at_its_own_size_whatever_the_last_one_had() {
         centred(&session, (300, 240))
     );
 }
+
+#[test]
+fn an_app_whose_window_was_maximized_since_it_opened_keeps_no_maximized_size() {
+    let folder = tempfile::tempdir().unwrap();
+    let session = remembering(&folder.path().join("window-sizes"));
+    let (client, window) = session.open_window(kept().maximized_at_start().keeping_size());
+    session.settle();
+    close(&session, client, window.id);
+
+    let (_client, window) = session.open_window(kept());
+    session.settle();
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    let (width, height) = session.size;
+    let (w, h) = (width * 2 / 3, height * 2 / 3);
+    assert_eq!(
+        frame(&session.window(window.id)),
+        ((width - w) / 2, (height - h) / 2, w, h)
+    );
+}

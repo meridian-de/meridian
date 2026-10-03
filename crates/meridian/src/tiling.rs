@@ -1,7 +1,8 @@
-//! Windows dragged against an output's edges: dropped there, they cover
-//! half of what the output leaves windows, a quarter at its corners, or
-//! all of it at the top, with the room set kept around tiles. Snap layouts
-//! lay them in thirds too.
+//! What of an output a window lies over: tiled over part of it, maximized
+//! over all of it, or floating. Windows dragged against an output's edges
+//! cover half of what the output leaves windows, a quarter at its corners,
+//! or all of it at the top, with the room set kept around tiles. Snap
+//! layouts lay them in thirds too.
 
 use std::time::Instant;
 
@@ -228,6 +229,56 @@ impl Tile {
     }
 }
 
+/// What of an output a window lies over, whether or not it is fullscreen
+/// over that.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fit {
+    Floating,
+    Tiled {
+        output: Output,
+        tile: Tile,
+    },
+    /// Over all the room the output leaves windows, that kept around tiles
+    /// aside; the tile it was maximized from, which it goes back to.
+    Maximized {
+        output: Output,
+        from: Option<Tile>,
+    },
+}
+
+impl Fit {
+    pub fn output(&self) -> Option<&Output> {
+        match self {
+            Self::Floating => None,
+            Self::Tiled { output, .. } | Self::Maximized { output, .. } => Some(output),
+        }
+    }
+
+    /// The same, on another output.
+    pub fn on(&self, to: &Output) -> Self {
+        match self.clone() {
+            Self::Floating => Self::Floating,
+            Self::Tiled { tile, .. } => Self::Tiled {
+                output: to.clone(),
+                tile,
+            },
+            Self::Maximized { from, .. } => Self::Maximized {
+                output: to.clone(),
+                from,
+            },
+        }
+    }
+
+    /// Where a window so goes, `gaps` kept around it; none when floating.
+    pub fn area(&self, gaps: TileGaps) -> Option<Rectangle<i32, Logical>> {
+        match self {
+            Self::Floating => None,
+            Self::Tiled { output, tile } => Some(tile.area(usable_area(output), gaps)),
+            Self::Maximized { output, .. } => Some(Tile::FULL.area(usable_area(output), gaps)),
+        }
+    }
+}
+
 /// What a window dropped where the pointer is does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Snap {
@@ -236,20 +287,11 @@ pub enum Snap {
 }
 
 impl Snap {
-    /// Maximized windows touch the edges; while tiles keep room around
-    /// them, one dropped at the top is tiled over all the output instead.
-    pub fn kept_apart(self, gaps: TileGaps) -> Self {
-        match self {
-            Self::Maximize if gaps != TileGaps::default() => Self::Tile(Tile::FULL),
-            snap => snap,
-        }
-    }
-
     /// Where a window goes on `output`.
     pub fn area(self, output: &Output, gaps: TileGaps) -> Rectangle<i32, Logical> {
         let usable = usable_area(output);
         match self {
-            Self::Maximize => usable,
+            Self::Maximize => Tile::FULL.area(usable, gaps),
             Self::Tile(tile) => tile.area(usable, gaps),
         }
     }

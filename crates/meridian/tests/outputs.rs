@@ -655,14 +655,19 @@ fn a_window_goes_fullscreen_on_the_output_it_asks_for() {
         "fullscreen on the output asked for",
     );
 
-    // Fullscreen since before it opened, it takes a size of its own after.
+    // Fullscreen since before it opened, it floats after at two thirds of
+    // the output, in the middle of it.
     session.fullscreen(game.id, Switch::Off);
+    let (width, height) = (right.width * 2 / 3, right.height * 2 / 3);
+    let middle = (
+        right.x + (right.width - width) / 2,
+        right.y + (right.height - height) / 2,
+        width,
+        height,
+    );
     wait_until(
-        || {
-            let window = placed(&session, game.id);
-            (window.width, window.height) == (300, 240) && inside(&window, &right)
-        },
-        "its own size on the output",
+        || frame(&placed(&session, game.id)) == middle,
+        "two thirds of the output, in its middle",
     );
 }
 

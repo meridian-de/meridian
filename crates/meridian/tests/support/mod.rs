@@ -100,8 +100,9 @@ impl Session {
         Self::configured(|_| {})
     }
 
-    /// As [`Session::start`], with windows maximized for real rather than
-    /// tiled over the screen, as they are while windows tile at the edges.
+    /// As [`Session::start`], with windows maximized against the screen's
+    /// edges without outer tile gaps, unlike when
+    /// windows tile at the edges.
     pub fn maximizing() -> Self {
         Self::configured(|config| config.desktop.behaviour.edge_tiling = false)
     }
