@@ -25,6 +25,7 @@ mod search;
 mod search_card;
 mod session;
 mod slide;
+mod sounds;
 mod symbol;
 mod uncovering;
 mod wayland;
@@ -118,6 +119,7 @@ struct Started {
     _emoji_picker: Rc<EmojiPicker>,
     _search: Rc<SearchCard>,
     _dark_style_hours: Option<Rc<Schedule>>,
+    _sounds: Rc<sounds::Changes>,
 }
 
 fn main() -> glib::ExitCode {
@@ -167,6 +169,7 @@ fn main() -> glib::ExitCode {
             _emoji_picker: EmojiPicker::new(&shell, application),
             _search: SearchCard::install(&shell, application),
             _dark_style_hours: dark_style_hours(),
+            _sounds: sounds::Changes::follow(),
         }));
         color_picker::install(&shell, application);
         let bell = gio::SimpleAction::new("bell", None);

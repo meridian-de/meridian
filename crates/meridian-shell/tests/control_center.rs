@@ -29,6 +29,9 @@ const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
   <method name="SetMuted"><arg type="b" direction="in"/></method>
   <method name="SetDefaultOutput"><arg type="s" direction="in"/></method>
   <method name="SetInputMuted"><arg type="b" direction="in"/></method>
+  <method name="Play"><arg type="s" direction="in"/></method>
+  <method name="PlayIfQuiet"><arg type="s" direction="in"/></method>
+  <method name="PlayFile"><arg type="s" direction="in"/></method>
   <property name="Available" type="b" access="read"/>
   <property name="Volume" type="d" access="read"/>
   <property name="Muted" type="b" access="read"/>
@@ -58,6 +61,11 @@ const BATTERY_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Devic
   <property name="IsPresent" type="b" access="read"/>
   <property name="Percentage" type="d" access="read"/>
   <property name="IconName" type="s" access="read"/>
+  <property name="WarningLevel" type="u" access="read"/>
+</interface></node>"#;
+const UPOWER_PATH: &str = "/org/freedesktop/UPower";
+const UPOWER_XML: &str = r#"<node><interface name="org.freedesktop.UPower">
+  <property name="OnBattery" type="b" access="read"/>
 </interface></node>"#;
 
 const NM: &str = "/org/freedesktop/NetworkManager";
@@ -199,6 +207,7 @@ fn daemon(session: &Session) -> Service {
             ],
             |call, properties| {
                 let name = match call.method.as_str() {
+                    "Play" | "PlayIfQuiet" | "PlayFile" => return Ok(None),
                     "SetVolume" => "Volume",
                     "SetMuted" => "Muted",
                     "SetDefaultOutput" => "DefaultOutput",
@@ -650,7 +659,7 @@ struct Center {
     session: Session,
     daemon: Service,
     profiles: Service,
-    _battery: Service,
+    battery: Service,
     network: Option<Service>,
     bluez: Option<Service>,
     player: Option<Service>,
@@ -729,7 +738,13 @@ impl Center {
                     ("IsPresent", true.to_variant()),
                     ("Percentage", 83.0.to_variant()),
                     ("IconName", "battery-good-symbolic".to_variant()),
+                    ("WarningLevel", 1u32.to_variant()),
                 ],
+            )
+            .properties(
+                UPOWER_PATH,
+                UPOWER_XML,
+                &[("OnBattery", false.to_variant())],
             )
             .start(session.system_bus().address());
         let logind = Service::builder("org.freedesktop.login1")
@@ -738,7 +753,7 @@ impl Center {
         let center = Self {
             daemon: daemon(&session),
             profiles,
-            _battery: battery,
+            battery,
             network: wanted("org.freedesktop.NetworkManager")
                 .then(|| network_manager(&session, vpn)),
             bluez: wanted("org.bluez").then(|| bluez(&session)),
@@ -2121,29 +2136,39 @@ fn the_banners_step_aside_for_the_control_center() {
 }
 
 impl Center {
-    fn listen_for_sounds(&self) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let heard = self.session.directory().join("played");
-        let fake = self.session.directory().join("bin/pw-play");
-        std::fs::write(
-            &fake,
-            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", heard.display()),
-        )
-        .expect("a player");
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
-            .expect("the player runs");
-        heard
+    fn sounds_asked(&self) -> Vec<(String, String)> {
+        self.daemon
+            .calls()
+            .into_iter()
+            .filter(|call| call.method.starts_with("Play"))
+            .map(|call| {
+                let (name,) = call.parameters.get::<(String,)>().expect("a name");
+                (call.method, name)
+            })
+            .collect()
     }
+
+    #[track_caller]
+    fn wait_sound(&self, method: &str, name: &str) {
+        wait_until(&format!("{method} {name}"), || {
+            self.sounds_asked()
+                .iter()
+                .any(|(asked, played)| asked == method && played == name)
+        });
+    }
+}
+
+/// Gives the shell a moment to have read the services, so that what a
+/// test changes next is a change to it.
+fn let_services_be_read() {
+    thread::sleep(Duration::from_millis(500));
 }
 
 #[test]
 fn a_notification_plays_the_message_sound() {
     let center = Center::start();
-    let played = center.listen_for_sounds();
     let _notifier = Notifier::send(&center.session, false);
-    wait_until("the message sound", || {
-        std::fs::read_to_string(&played).is_ok_and(|played| played.contains("message-new-instant"))
-    });
+    center.wait_sound("Play", "message-new-instant");
 }
 
 #[test]
@@ -2153,11 +2178,10 @@ fn an_app_kept_quiet_shows_a_banner_without_a_sound() {
         "enable-sound-alerts",
         "false",
     )]);
-    let played = center.listen_for_sounds();
     let _notifier = Notifier::send(&center.session, false);
     wait_until("a banner", || center.banner_shown());
     thread::sleep(Duration::from_millis(500));
-    assert!(!played.exists(), "a sound played");
+    assert_eq!(center.sounds_asked(), []);
 }
 
 #[test]
@@ -2167,11 +2191,58 @@ fn an_app_turned_off_shows_nothing() {
         "enable",
         "false",
     )]);
-    let played = center.listen_for_sounds();
     let _notifier = Notifier::send(&center.session, false);
     thread::sleep(Duration::from_millis(800));
     assert!(!center.banner_shown(), "a banner shown");
-    assert!(!played.exists(), "a sound played");
+    assert_eq!(center.sounds_asked(), []);
+}
+
+#[test]
+fn a_volume_key_asks_for_its_sound_once_the_volume_is_set() {
+    let center = Center::start();
+    center.key("XF86AudioRaiseVolume");
+    center.wait_sound("PlayIfQuiet", "audio-volume-change");
+    let methods: Vec<String> = center
+        .daemon
+        .calls()
+        .into_iter()
+        .map(|call| call.method)
+        .filter(|method| method == "SetVolume" || method == "PlayIfQuiet")
+        .collect();
+    assert_eq!(methods, ["SetVolume", "PlayIfQuiet"]);
+}
+
+#[test]
+fn the_charger_is_heard_plugged_and_pulled() {
+    let center = Center::start();
+    let upower = center.battery.properties(UPOWER_PATH);
+    let_services_be_read();
+    upower.set("OnBattery", true.to_variant());
+    center.wait_sound("Play", "power-unplug");
+    upower.set("OnBattery", false.to_variant());
+    center.wait_sound("Play", "power-plug");
+}
+
+#[test]
+fn the_battery_is_heard_getting_low_then_critical() {
+    let center = Center::start();
+    let battery = center.battery.properties(BATTERY_PATH);
+    let_services_be_read();
+    battery.set("WarningLevel", 3u32.to_variant());
+    center.wait_sound("Play", "battery-low");
+    battery.set("WarningLevel", 4u32.to_variant());
+    center.wait_sound("Play", "battery-caution");
+}
+
+#[test]
+fn the_network_is_heard_lost_and_found() {
+    let center = Center::start();
+    let manager = center.network().properties(NM);
+    let_services_be_read();
+    manager.set("State", 20u32.to_variant());
+    center.wait_sound("Play", "network-connectivity-lost");
+    manager.set("State", 70u32.to_variant());
+    center.wait_sound("Play", "network-connectivity-established");
 }
 
 #[test]

@@ -20,7 +20,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use crate::{
     motion::{self, settings_if_installed},
     painted::Painted,
-    session,
+    session, sounds,
     wayland::{PictureError, Wayland},
 };
 use meridian_glass::{Corners, Glass, Tier};
@@ -258,6 +258,7 @@ impl Screenshots {
     }
 
     fn keep(self: &Rc<Self>, shot: &gdk::Texture) {
+        sounds::play("screen-capture");
         let folder = self.folder();
         let name = glib::DateTime::now_local()
             // Translators: a file name, with the date and time as strftime writes them.
@@ -296,7 +297,11 @@ impl Screenshots {
             }
         };
         self.hear(&bus);
-        let hints = HashMap::from([("image-path", gio::File::for_path(&path).uri().to_variant())]);
+        // The shutter was heard as it was taken.
+        let hints = HashMap::from([
+            ("image-path", gio::File::for_path(&path).uri().to_variant()),
+            ("suppress-sound", true.to_variant()),
+        ]);
         let folder = path
             .parent()
             .and_then(Path::file_name)

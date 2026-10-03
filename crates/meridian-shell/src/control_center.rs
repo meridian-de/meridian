@@ -1306,6 +1306,12 @@ impl ControlCenter {
             1.0,
         );
         bus::call(audio, "SetVolume", Some((level,).to_variant()));
+        // After the volume set, so that it is heard at the new volume.
+        bus::call(
+            audio,
+            "PlayIfQuiet",
+            Some(("audio-volume-change",).to_variant()),
+        );
         self.show_level(volume_icon(level, level <= 0.0), level);
     }
 

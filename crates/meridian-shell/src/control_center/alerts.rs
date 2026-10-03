@@ -1,21 +1,20 @@
 //! What an app's notifications may do, as its own notification settings
 //! say, org.gnome.desktop.notifications.application under the app's name
 //! in `application-children`; and the sounds of a notification and of an
-//! app's bell, from the sound theme, played by PipeWire's pw-play.
+//! app's bell.
 
 use std::path::PathBuf;
 
 use adw::prelude::*;
 
+use crate::sounds;
+
 const APP_SCHEMA: &str = "org.gnome.desktop.notifications.application";
 const APP_PATH: &str = "/org/gnome/desktop/notifications/application";
 const CHILDREN: &str = "application-children";
-const SOUND: &str = "org.gnome.desktop.sound";
 const WINDOWS: &str = "org.gnome.desktop.wm.preferences";
-const BELL_SOUNDS: [&str; 2] = ["bell-window-system", "bell"];
+const BELL_SOUND: &str = "bell-window-system";
 const MESSAGE_SOUND: &str = "message-new-instant";
-const FALLBACK_THEME: &str = "freedesktop";
-const PLAYER: &str = "pw-play";
 
 /// What an app's notifications may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,90 +98,34 @@ pub fn allowed(notifications: Option<&gio::Settings>, entry: &str, app: &str) ->
 }
 
 /// Plays the sound a notification asks for, or the one for a message, unless
-/// it asks for none or event sounds are off.
+/// it asks for none.
 pub fn play(hints: &glib::VariantDict) {
-    let flag = |name: &str| hints.lookup::<bool>(name).ok().flatten().unwrap_or(false);
     let text = |name: &str| hints.lookup::<String>(name).ok().flatten();
-    let sound = crate::motion::settings_if_installed(SOUND);
-    if flag("suppress-sound")
-        || sound
-            .as_ref()
-            .is_some_and(|sound| !sound.boolean("event-sounds"))
+    if hints
+        .lookup::<bool>("suppress-sound")
+        .ok()
+        .flatten()
+        .unwrap_or(false)
     {
         return;
     }
-    let file = text("sound-file")
-        .map(|file| {
-            gio::File::for_commandline_arg(&file)
+    match text("sound-file") {
+        Some(file) => sounds::play_file(
+            &gio::File::for_commandline_arg(&file)
                 .path()
-                .unwrap_or_else(|| PathBuf::from(file))
-        })
-        .or_else(|| {
-            let theme = sound
-                .as_ref()
-                .map(|sound| sound.string("theme-name").to_string())
-                .unwrap_or_default();
-            themed(
-                &theme,
-                &text("sound-name").unwrap_or_else(|| MESSAGE_SOUND.to_owned()),
-            )
-        });
-    if let Some(file) = file {
-        play_file(&file);
+                .unwrap_or_else(|| PathBuf::from(file)),
+        ),
+        None => sounds::play(&text("sound-name").unwrap_or_else(|| MESSAGE_SOUND.to_owned())),
     }
 }
 
-/// Plays the bell an app rang, unless the bell or event sounds are off.
+/// Plays the bell an app rang, unless the bell is off.
 pub fn ring_bell() {
-    let sound = crate::motion::settings_if_installed(SOUND);
-    let off = |settings: Option<&gio::Settings>, key: &str| {
-        settings.is_some_and(|settings| !settings.boolean(key))
-    };
-    if off(sound.as_ref(), "event-sounds")
-        || off(
-            crate::motion::settings_if_installed(WINDOWS).as_ref(),
-            "audible-bell",
-        )
+    if crate::motion::settings_if_installed(WINDOWS)
+        .is_none_or(|settings| settings.boolean("audible-bell"))
     {
-        return;
+        sounds::play(BELL_SOUND);
     }
-    let theme = sound
-        .as_ref()
-        .map(|sound| sound.string("theme-name").to_string())
-        .unwrap_or_default();
-    if let Some(file) = BELL_SOUNDS.iter().find_map(|name| themed(&theme, name)) {
-        play_file(&file);
-    }
-}
-
-fn play_file(file: &std::path::Path) {
-    if let Err(error) = gio::Subprocess::newv(
-        &[PLAYER.as_ref(), file.as_os_str()],
-        gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
-    ) {
-        tracing::debug!("no sound played: {error}");
-    }
-}
-
-fn themed(theme: &str, name: &str) -> Option<PathBuf> {
-    let folders: Vec<PathBuf> = std::iter::once(glib::user_data_dir())
-        .chain(glib::system_data_dirs())
-        .map(|folder| folder.join("sounds"))
-        .collect();
-    [theme, FALLBACK_THEME]
-        .into_iter()
-        .filter(|theme| !theme.is_empty())
-        .flat_map(|theme| {
-            folders.iter().flat_map(move |folder| {
-                ["oga", "ogg", "wav"].into_iter().map(move |extension| {
-                    folder
-                        .join(theme)
-                        .join("stereo")
-                        .join(format!("{name}.{extension}"))
-                })
-            })
-        })
-        .find(|file| file.is_file())
 }
 
 #[cfg(test)]

@@ -7,11 +7,16 @@ use std::{
 };
 
 use gtk::{gdk, prelude::*};
-use meridian_testing::{Client, Image, Session, SessionBuilder, Window, WindowId, wait_until};
+use meridian_testing::{
+    Client, Image, Service, Session, SessionBuilder, Window, WindowId, wait_until,
+};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const GREEN: u32 = 0x00ff00;
 const RED: u32 = 0xff0000;
+const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
+  <method name="Play"><arg type="s" direction="in"/></method>
+</interface></node>"#;
 
 struct Shots {
     session: Session,
@@ -245,6 +250,21 @@ fn control_print_saves_the_screen_without_the_tool() {
     let screen = shots.session.compositor().outputs()[0].clone();
     let (width, height, _) = picture(&shots.saved());
     assert_eq!((width, height), (screen.width, screen.height));
+}
+
+#[test]
+fn a_shot_taken_is_heard() {
+    let shots = Shots::start();
+    let daemon = Service::builder("org.meridian.Daemon")
+        .object("/org/meridian/Audio", AUDIO_XML, |_| Ok(None))
+        .start(shots.session.session_bus().address());
+    shots.session.compositor().chord(&["Control_L", "Print"]);
+    wait_until("the shutter", || {
+        daemon
+            .calls_to("Play")
+            .iter()
+            .any(|call| call.parameters.get() == Some(("screen-capture".to_owned(),)))
+    });
 }
 
 #[test]

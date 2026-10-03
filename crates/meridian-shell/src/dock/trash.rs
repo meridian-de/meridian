@@ -11,6 +11,7 @@ use super::{Dock, items::Item};
 use crate::{
     Shell,
     question::{Answer, Question},
+    sounds,
 };
 
 fn trash_directory(part: &str) -> PathBuf {
@@ -116,6 +117,7 @@ pub(super) fn empty_trash(shell: &Rc<Shell>) {
         extra: None,
     };
     question.ask(shell, || {
+        sounds::play("trash-empty");
         gio::spawn_blocking(|| {
             for part in ["files", "info"] {
                 delete_inside(&trash_directory(part));
