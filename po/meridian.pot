@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-03 19:35+0300\n"
+"POT-Creation-Date: 2026-10-03 19:52+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -136,9 +136,8 @@ msgid "Wrong password"
 msgstr ""
 
 #: crates/meridian-polkit-agent/src/authentication.rs:181
-#: crates/meridian-portal/src/screencast.rs:482
-#: crates/meridian-portal/src/screencast.rs:498
-#: crates/meridian-portal/src/screenshot.rs:177
+#: crates/meridian-portal/src/screencast.rs:502
+#: crates/meridian-portal/src/screenshot.rs:174
 #: crates/meridian-settings/ui/custom-shortcut.blp:17
 #: crates/meridian-settings/ui/window-rule.blp:17
 msgid "Cancel"
@@ -187,20 +186,16 @@ msgstr ""
 
 #: crates/meridian-portal/src/global_shortcuts.rs:540
 #: crates/meridian-portal/src/input_capture.rs:540
+#: crates/meridian-portal/src/question.rs:116
+#: crates/meridian-portal/src/screencast.rs:492
 msgid "Don't Allow"
 msgstr ""
 
 #: crates/meridian-portal/src/global_shortcuts.rs:541
 #: crates/meridian-portal/src/input_capture.rs:541
-#: crates/meridian-portal/src/question.rs:108
-#: crates/meridian-portal/src/screencast.rs:483
+#: crates/meridian-portal/src/question.rs:117
+#: crates/meridian-portal/src/screencast.rs:493
 msgid "Allow"
-msgstr ""
-
-#: crates/meridian-portal/src/global_shortcuts.rs:552
-#: crates/meridian-portal/src/screencast.rs:450
-#: crates/meridian-portal/src/screenshot.rs:166
-msgid "An application"
 msgstr ""
 
 #: crates/meridian-portal/src/input_capture.rs:527
@@ -224,122 +219,126 @@ msgstr ""
 msgid "Allow taking the keyboard and mouse?"
 msgstr ""
 
-#: crates/meridian-portal/src/question.rs:107
-msgid "Deny"
+#: crates/meridian-portal/src/question.rs:52
+msgid "An application"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:206
-msgid "nothing"
-msgstr ""
-
-#: crates/meridian-portal/src/screencast.rs:207
+#: crates/meridian-portal/src/screencast.rs:205
 msgid "your keyboard"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:208
+#: crates/meridian-portal/src/screencast.rs:206
 msgid "your pointer"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:209
+#: crates/meridian-portal/src/screencast.rs:207
 msgid "your touchscreen"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:210
+#: crates/meridian-portal/src/screencast.rs:208
 msgid "your keyboard and pointer"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:211
+#: crates/meridian-portal/src/screencast.rs:209
 msgid "your keyboard and touchscreen"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:212
+#: crates/meridian-portal/src/screencast.rs:210
 msgid "your pointer and touchscreen"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:213
+#: crates/meridian-portal/src/screencast.rs:211
 msgid "your keyboard, pointer and touchscreen"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:458
-#, rust-format
-msgid "{app} wants to control {devices}."
-msgstr ""
-
-#: crates/meridian-portal/src/screencast.rs:460
-#, rust-format
-msgid "{app} wants to control {devices}, and to see a window."
-msgstr ""
-
-#: crates/meridian-portal/src/screencast.rs:464
-#, rust-format
-msgid "{app} wants to control {devices}, and to see the screen."
-msgstr ""
-
-#: crates/meridian-portal/src/screencast.rs:468
-#, rust-format
-msgid "{app} wants to control {devices}, and to see the screen or a window."
-msgstr ""
-
-#: crates/meridian-portal/src/screencast.rs:475
-msgid "It will also be able to read and change the clipboard."
-msgstr ""
-
-#: crates/meridian-portal/src/screencast.rs:479
-msgid "Remote Desktop"
-msgstr ""
-
-#: crates/meridian-portal/src/screencast.rs:480
-msgid "Allow remote control?"
-msgstr ""
-
-#: crates/meridian-portal/src/screencast.rs:490
+#: crates/meridian-portal/src/screencast.rs:221
 #, rust-format
 msgid "{app} wants to record a window."
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:491
+#: crates/meridian-portal/src/screencast.rs:222
 #, rust-format
 msgid "{app} wants to record the screen."
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:492
+#: crates/meridian-portal/src/screencast.rs:223
 #, rust-format
 msgid "{app} wants to record the screen or a window."
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:495
-msgid "Screen Sharing"
+#: crates/meridian-portal/src/screencast.rs:465
+#, rust-format
+msgid "{app} wants to control {devices}."
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:496
-msgid "Share your screen?"
+#: crates/meridian-portal/src/screencast.rs:467
+#, rust-format
+msgid "{app} wants to control {devices}, and to see a window."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:471
+#, rust-format
+msgid "{app} wants to control {devices}, and to see the screen."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:475
+#, rust-format
+msgid "{app} wants to control {devices}, and to see the screen or a window."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:485
+msgid "It will also be able to read and change the clipboard."
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:489
+msgid "Remote Desktop"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:490
+msgid "Allow remote control?"
 msgstr ""
 
 #: crates/meridian-portal/src/screencast.rs:499
+msgid "Screen Sharing"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:500
+msgid "Share your screen?"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:503
 msgid "Share"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:738
+#: crates/meridian-portal/src/screencast.rs:742
 msgid "Screens"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:740
+#: crates/meridian-portal/src/screencast.rs:744
 #: crates/meridian-settings/ui/appearance.blp:506
 #: crates/meridian-settings/ui/behaviour.blp:6
 #: crates/meridian-settings/ui/shortcuts.blp:6
 msgid "Windows"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:831
-msgid "Remember this selection"
-msgstr ""
-
-#: crates/meridian-portal/src/screencast.rs:833
+#: crates/meridian-portal/src/screencast.rs:841
 msgid "Share it again next time without asking"
 msgstr ""
 
-#: crates/meridian-portal/src/screencast.rs:835
+#: crates/meridian-portal/src/screencast.rs:842
 msgid "Share it again without asking until the app quits"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:843
+msgid "Allow it again next time without asking"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:844
+msgid "Allow it again without asking until the app quits"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:847
+msgid "Remember this selection"
 msgstr ""
 
 #: crates/meridian-portal/src/screenshot.rs:171
@@ -352,18 +351,14 @@ msgstr ""
 msgid "Take a screenshot?"
 msgstr ""
 
-#: crates/meridian-portal/src/screenshot.rs:174
+#: crates/meridian-portal/src/screenshot.rs:173
 #, rust-format
-msgid "{app} is asking for a picture of the screen."
+msgid "{app} wants a picture of the screen."
 msgstr ""
 
-#: crates/meridian-portal/src/screenshot.rs:178
+#: crates/meridian-portal/src/screenshot.rs:175
 #: crates/meridian-shell/src/screenshot.rs:1017
 msgid "Take Screenshot"
-msgstr ""
-
-#: crates/meridian-portal/src/screenshot.rs:307
-msgid "Pick a Colour"
 msgstr ""
 
 #: crates/meridian-settings/src/appearance.rs:283
@@ -1197,6 +1192,11 @@ msgstr ""
 #: crates/meridian-settings/src/window.rs:146
 #: crates/meridian-shell/src/search.rs:136
 msgid "Autostart"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:152
+#: crates/meridian-settings/ui/window-rule.blp:201
+msgid "Privacy"
 msgstr ""
 
 #: crates/meridian-settings/src/window_rules.rs:138
@@ -2336,6 +2336,10 @@ msgstr ""
 msgid "Lock as the login screen or another terminal is switched to"
 msgstr ""
 
+#: crates/meridian-settings/ui/privacy.blp:6
+msgid "Remembered Sharing"
+msgstr ""
+
 #: crates/meridian-settings/ui/screen-time.blp:7
 msgid "Keep Screen Time"
 msgstr ""
@@ -2655,10 +2659,6 @@ msgstr ""
 
 #: crates/meridian-settings/ui/window-rule.blp:192
 msgid "As the Window Looks"
-msgstr ""
-
-#: crates/meridian-settings/ui/window-rule.blp:201
-msgid "Privacy"
 msgstr ""
 
 #: crates/meridian-settings/ui/window-rule.blp:205

@@ -6,8 +6,8 @@ use meridian_i18n::{gettext, gettext_noop};
 
 use crate::{
     appearance, autostart, behaviour, date_time, default_apps, displays, dock, keyboard, mouse,
-    multitasking, network, notifications, power, rows::builder, rows::object, screen_time, search,
-    shortcuts, sound, topbar, window_rules,
+    multitasking, network, notifications, power, privacy, rows::builder, rows::object, screen_time,
+    search, shortcuts, sound, topbar, window_rules,
 };
 
 struct Page {
@@ -31,7 +31,7 @@ const fn page(
     }
 }
 
-const PAGES: [Page; 19] = [
+const PAGES: [Page; 20] = [
     page(
         "appearance",
         gettext_noop("Appearance"),
@@ -145,6 +145,12 @@ const PAGES: [Page; 19] = [
         gettext_noop("Autostart"),
         "system-run-symbolic",
         autostart::page,
+    ),
+    page(
+        "privacy",
+        gettext_noop("Privacy"),
+        "preferences-system-privacy-symbolic",
+        privacy::page,
     ),
 ];
 

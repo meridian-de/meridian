@@ -37,6 +37,7 @@ enum Page {
     DefaultApps,
     DateTime,
     Autostart,
+    Privacy,
 }
 
 impl Page {
@@ -2898,5 +2899,88 @@ mod desktop_menu {
     #[test]
     fn display_settings_opens_displays() {
         opens("meridian-displays.desktop.in", Page::Displays.at());
+    }
+}
+
+mod privacy {
+    use std::sync::{Arc, Mutex};
+
+    use glib::prelude::*;
+
+    use super::*;
+
+    const STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
+    const STORE_PATH: &str = "/org/freedesktop/impl/portal/PermissionStore";
+    const STORE_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.PermissionStore">
+  <method name="List"><arg type="s" direction="in"/><arg type="as" direction="out"/></method>
+  <method name="Lookup">
+    <arg type="s" direction="in"/><arg type="s" direction="in"/>
+    <arg type="a{sas}" direction="out"/><arg type="v" direction="out"/>
+  </method>
+  <method name="Delete"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
+</interface></node>"#;
+    const FORGET: (i32, i32) = (845, 153);
+
+    fn store(session: &Session) -> Service {
+        let entries = Arc::new(Mutex::new(vec![(
+            "screencast".to_owned(),
+            "token".to_owned(),
+            "org.example.Recorder".to_owned(),
+        )]));
+        Service::builder(STORE)
+            .object(STORE_PATH, STORE_XML, move |call| {
+                let mut entries = entries.lock().unwrap();
+                Ok(match call.method.as_str() {
+                    "List" => {
+                        let (table,) = call.parameters.get::<(String,)>().unwrap();
+                        let ids: Vec<String> = entries
+                            .iter()
+                            .filter(|(kept, _, _)| *kept == table)
+                            .map(|(_, id, _)| id.clone())
+                            .collect();
+                        Some((ids,).to_variant())
+                    }
+                    "Lookup" => {
+                        let (table, id) = call.parameters.get::<(String, String)>().unwrap();
+                        let apps: std::collections::HashMap<String, Vec<String>> = entries
+                            .iter()
+                            .filter(|(kept, kept_id, _)| *kept == table && *kept_id == id)
+                            .map(|(_, _, app)| (app.clone(), vec!["yes".to_owned()]))
+                            .collect();
+                        Some((apps, 0u32.to_variant()).to_variant())
+                    }
+                    "Delete" => {
+                        let (table, id) = call.parameters.get::<(String, String)>().unwrap();
+                        entries.retain(|(kept, kept_id, _)| *kept != table || *kept_id != id);
+                        None
+                    }
+                    _ => None,
+                })
+            })
+            .start(session.session_bus().address())
+    }
+
+    #[test]
+    fn a_remembered_screen_share_is_forgotten() {
+        let mut store = None;
+        let settings = Settings::prepared(Session::builder().size(1600, 1000), |session| {
+            store = Some(super::privacy::store(session));
+        })
+        .tall(1000);
+        let store = store.unwrap();
+        settings.open(Page::Privacy);
+        wait_until("the share listed", || !store.calls_to("Lookup").is_empty());
+        settings.session.compositor().settle();
+        let before = settings.session.compositor().screenshot();
+        settings.click(FORGET.0, FORGET.1);
+        wait_until("the share forgotten", || {
+            store.calls_to("Delete").iter().any(|call| {
+                call.parameters.get::<(String, String)>()
+                    == Some(("screencast".to_owned(), "token".to_owned()))
+            })
+        });
+        wait_until("the row gone", || {
+            settings.session.compositor().screenshot() != before
+        });
     }
 }

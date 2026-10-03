@@ -16,6 +16,7 @@
     <file preprocess="xml-stripblanks">notifications.ui</file>
     <file preprocess="xml-stripblanks">multitasking.ui</file>
     <file preprocess="xml-stripblanks">power.ui</file>
+    <file preprocess="xml-stripblanks">privacy.ui</file>
     <file preprocess="xml-stripblanks">screen-time.ui</file>
     <file preprocess="xml-stripblanks">search.ui</file>
     <file preprocess="xml-stripblanks">set-shortcut.ui</file>

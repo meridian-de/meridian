@@ -17,6 +17,7 @@ mod multitasking;
 mod network;
 mod notifications;
 mod power;
+mod privacy;
 mod rows;
 mod screen_time;
 mod search;
