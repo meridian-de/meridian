@@ -4,7 +4,7 @@ use std::{fmt, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use smithay::{
-    backend::renderer::{buffer_has_alpha, element::Id, utils::RendererSurfaceStateUserData},
+    backend::renderer::element::Id,
     desktop::Window as SurfaceWindow,
     output::Output,
     reexports::{
@@ -386,29 +386,17 @@ impl Window {
     }
 
     /// Given Meridian's shadow and corners: every window framed or tiled,
-    /// and otherwise as a rule says, or every one but those drawing their
-    /// own shape: one with glass of its own, whose panes are as round as
-    /// the client has them and which draws its own shadow, and an X11
-    /// window with clear pixels and no frame, as launchers with ornate
-    /// edges are.
+    /// and otherwise as a rule says, or every one but those with glass of
+    /// their own, whose panes are as round as the client has them and which
+    /// draw their own shadow.
     pub fn gets_shadow(&self) -> bool {
         // Fitted ones even with glass of their own: some clients take the
         // size asked of them only while tiled.
         if self.decorated || self.fit != Fit::Floating {
             return true;
         }
-        self.shadow.unwrap_or_else(|| {
-            glass_of(self.wl_surface()).is_none()
-                && !(self.x11 && !self.wants_frame && self.has_alpha())
-        })
-    }
-
-    fn has_alpha(&self) -> bool {
-        with_states(self.wl_surface(), |states| {
-            let data = states.data_map.get::<RendererSurfaceStateUserData>()?;
-            buffer_has_alpha(data.lock().ok()?.buffer()?)
-        })
-        .unwrap_or(false)
+        self.shadow
+            .unwrap_or_else(|| glass_of(self.wl_surface()).is_none())
     }
 
     /// Tells the client whether it is maximized and fullscreen, and that it

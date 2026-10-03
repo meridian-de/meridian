@@ -254,24 +254,24 @@ fn close(color: [u8; 3], expected: [u8; 3]) -> bool {
 }
 
 #[test]
-fn a_frameless_x11_window_with_clear_pixels_is_left_bare() {
+fn a_frameless_x11_window_with_clear_pixels_gets_shadow_and_corners() {
     let session = Session::builder().x11().start();
     let compositor = session.compositor();
     X11Window {
-        title: "launcher",
+        title: "client",
         argb: true,
         frameless: true,
         ..X11Window::default()
     }
     .open(&session);
-    let window = compositor.wait_window("launcher");
+    let window = compositor.wait_window("client");
     compositor.settle();
     let shot = compositor.screenshot();
     let blue = [0x30, 0x60, 0xC0];
     let corner = shot.pixel(window.x, window.y);
-    assert!(close(corner, blue), "a corner rounded: {corner:?}");
+    assert!(!close(corner, blue), "a corner square: {corner:?}");
     let beside = shot.pixel(window.x + window.width + 4, window.y + window.height / 2);
-    assert!(close(beside, BACKGROUND), "a shadow: {beside:?}");
+    assert!(!close(beside, BACKGROUND), "no shadow: {beside:?}");
 }
 
 #[test]
@@ -292,13 +292,13 @@ fn a_frameless_x11_window_without_clear_pixels_keeps_its_shadow() {
 }
 
 #[test]
-fn a_rule_gives_a_window_left_bare_its_shadow_back() {
+fn a_rule_leaves_a_launcher_with_clear_edges_bare() {
     let session = Session::builder()
         .x11()
         .setting(
             "org/meridian/behaviour",
             "window-rules",
-            "[{'title': <'launcher'>, 'shadow': <true>}]",
+            "[{'title': <'launcher'>, 'shadow': <false>}]",
         )
         .start();
     let compositor = session.compositor();
@@ -312,8 +312,11 @@ fn a_rule_gives_a_window_left_bare_its_shadow_back() {
     let window = compositor.wait_window("launcher");
     compositor.settle();
     let shot = compositor.screenshot();
+    let blue = [0x30, 0x60, 0xC0];
+    let corner = shot.pixel(window.x, window.y);
+    assert!(close(corner, blue), "a corner rounded: {corner:?}");
     let beside = shot.pixel(window.x + window.width + 4, window.y + window.height / 2);
-    assert!(!close(beside, BACKGROUND), "no shadow: {beside:?}");
+    assert!(close(beside, BACKGROUND), "a shadow: {beside:?}");
 }
 
 #[test]
