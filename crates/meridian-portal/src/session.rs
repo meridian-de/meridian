@@ -3,7 +3,7 @@
 //! frontend chose.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
 };
@@ -15,6 +15,7 @@ use crate::{
     clipboard::SharedClipboard,
     portal::{self, Registration},
     remote_input::RemoteInput,
+    sharing,
     stream::Stream,
 };
 
@@ -188,6 +189,7 @@ pub fn export(
 pub struct Sessions {
     connection: DBusConnection,
     held: RefCell<HashMap<String, Rc<Session>>>,
+    controlled: Cell<bool>,
     weak: Weak<Sessions>,
 }
 
@@ -196,6 +198,7 @@ impl Sessions {
         Rc::new_cyclic(|weak| Self {
             connection: connection.clone(),
             held: RefCell::default(),
+            controlled: Cell::new(false),
             weak: weak.clone(),
         })
     }
@@ -265,6 +268,39 @@ impl Sessions {
             tracing::warn!("cannot say {path} is closed: {error}");
         }
         drop(session);
+        self.tell_control();
+    }
+
+    /// Ends every started session, as the user asked from the panel.
+    pub fn close_all(&self) {
+        let paths: Vec<String> = self
+            .held
+            .borrow()
+            .values()
+            .filter(|session| session.started.borrow().is_some())
+            .map(|session| session.path.clone())
+            .collect();
+        for path in paths {
+            self.close(&path, true);
+        }
+    }
+
+    /// Whether an app controls input through a started session.
+    pub fn controlled(&self) -> bool {
+        self.held.borrow().values().any(|session| {
+            session
+                .started
+                .borrow()
+                .as_ref()
+                .is_some_and(|started| started.input.is_some())
+        })
+    }
+
+    fn tell_control(&self) {
+        let controlled = self.controlled();
+        if self.controlled.replace(controlled) != controlled {
+            sharing::announce(&self.connection, controlled);
+        }
     }
 
     /// Keeps what the session was started with, and closes it once any of
@@ -285,5 +321,6 @@ impl Sessions {
             }));
         }
         session.started.replace(Some(started));
+        self.tell_control();
     }
 }

@@ -22,6 +22,7 @@ const POINTER: u32 = 2;
 const TOUCHSCREEN: u32 = 4;
 const SCREEN: (u32, u32) = (960, 640);
 const TEXT: &str = "text/plain;charset=utf-8";
+const SHARING: &str = "/org/meridian/Sharing";
 const KEY_A: u32 = 30;
 const KEY_B: u32 = 48;
 const KEY_LEFTSHIFT: u32 = 42;
@@ -213,6 +214,44 @@ impl Remote {
         Emulator::connect(fd)
     }
 
+    fn controlled(&self) -> bool {
+        self.portal
+            .connection
+            .call_sync(
+                Some(BACKEND),
+                SHARING,
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                Some(&("org.meridian.Sharing", "Controlled").to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("the property read")
+            .child_value(0)
+            .as_variant()
+            .and_then(|controlled| controlled.get())
+            .expect("a flag")
+    }
+
+    fn stop(&self) {
+        self.portal
+            .connection
+            .call_sync(
+                Some(BACKEND),
+                SHARING,
+                "org.meridian.Sharing",
+                "Stop",
+                None,
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("the sessions stopped");
+    }
+
     fn close(&self, sharing: &Sharing) {
         self.portal
             .call_at(&sharing.path, "Session", "Close", None)
@@ -380,6 +419,51 @@ mod notify {
             .notify(&sharing, "NotifyTouchUp", &[0u32.to_variant()])
             .expect_err("no touchscreen");
         assert!(refusal.to_string().contains("NotifyTouch"), "{refusal}");
+    }
+
+    #[test]
+    fn the_panel_is_told_of_control_and_can_stop_it() {
+        let remote = Remote::start();
+        let context = glib::MainContext::new();
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let telling = Rc::clone(&told);
+        let _subscription = context
+            .with_thread_default(|| {
+                remote.portal.connection.subscribe_to_signal(
+                    Some(BACKEND),
+                    Some("org.freedesktop.DBus.Properties"),
+                    Some("PropertiesChanged"),
+                    Some(SHARING),
+                    None,
+                    DBusSignalFlags::NONE,
+                    move |signal| {
+                        let changed =
+                            glib::VariantDict::new(Some(&signal.parameters.child_value(1)));
+                        if let Ok(Some(controlled)) = changed.lookup::<bool>("Controlled") {
+                            telling.borrow_mut().push(controlled);
+                        }
+                    },
+                )
+            })
+            .expect("the context taken");
+        assert!(!remote.controlled());
+        let (sharing, _) = remote.allowed(Asking {
+            devices: KEYBOARD,
+            ..Asking::default()
+        });
+        assert!(remote.controlled());
+        remote.stop();
+        assert!(!remote.controlled());
+        wait_until("both changes told", || {
+            while context.iteration(false) {}
+            *told.borrow() == [true, false]
+        });
+        let pressed = [KEY_A.cast_signed().to_variant(), 1u32.to_variant()];
+        assert!(
+            remote
+                .notify(&sharing, "NotifyKeyboardKeycode", &pressed)
+                .is_err()
+        );
     }
 
     #[test]

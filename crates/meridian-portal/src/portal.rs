@@ -16,6 +16,7 @@ use crate::{
     screenshot::Screenshot,
     session::Sessions,
     settings::Settings,
+    sharing::Sharing,
     wayland::Wayland,
 };
 
@@ -84,6 +85,7 @@ pub struct Portal {
     _clipboard: Clipboard,
     _global_shortcuts: GlobalShortcuts,
     _input_capture: InputCapture,
+    _sharing: Sharing,
 }
 
 impl Portal {
@@ -104,6 +106,7 @@ impl Portal {
             _clipboard: Clipboard::export(connection, &sessions)?,
             _global_shortcuts: GlobalShortcuts::export(connection, wayland)?,
             _input_capture: InputCapture::export(connection, wayland)?,
+            _sharing: Sharing::export(connection, &sessions)?,
         })
     }
 }

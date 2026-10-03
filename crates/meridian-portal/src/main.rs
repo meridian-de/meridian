@@ -22,6 +22,7 @@ mod screencast;
 mod screenshot;
 mod session;
 mod settings;
+mod sharing;
 mod spa;
 mod stream;
 mod wayland;
