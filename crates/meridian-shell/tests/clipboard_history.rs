@@ -165,3 +165,19 @@ fn it_opens_with_a_corner_at_the_pointer_away_from_the_edges() {
             && !close_to(shot.pixel(x + 60, y - 4), CARD, 8)
     });
 }
+
+#[test]
+fn an_entry_that_is_a_colour_has_a_dot_of_it_at_the_right() {
+    let history = History::start();
+    history.copy("plain");
+    history.copy("#00ff00");
+    history.copy("rgb(0, 0, 255)");
+    history.open();
+    let shot = history.session.compositor().screenshot();
+    // At the right end of each row, a row under the other.
+    let (x, y) = POINTER;
+    let dot = |row: i32| shot.pixel(x + 439, y + 76 + row * 41);
+    assert!(close_to(dot(0), [0, 0, 0xFF], 8), "{:?}", dot(0));
+    assert!(close_to(dot(1), [0, 0xFF, 0], 8), "{:?}", dot(1));
+    assert!(close_to(dot(2), CARD, 8), "{:?}", dot(2));
+}

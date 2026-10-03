@@ -18,3 +18,8 @@ button.clipboard-history-clear:hover {
     margin: 24px 0;
     opacity: 0.7;
 }
+.clipboard-history-color {
+    min-width: 16px;
+    min-height: 16px;
+    margin-left: 12px;
+}

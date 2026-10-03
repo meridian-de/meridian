@@ -2,7 +2,9 @@
 //! first, kept in memory only and without what password managers copy. It
 //! is shown in a card at the pointer, where Enter or a click puts an entry
 //! back on the clipboard, Delete forgets it, and Escape or a click anywhere
-//! else closes it.
+//! else closes it. An entry that is a color has a dot of it.
+
+mod color;
 
 use std::{
     cell::{Cell, RefCell},
@@ -17,7 +19,7 @@ use gtk4_layer_shell::LayerShell;
 use crate::{
     Shell,
     motion::{self, Unfold},
-    overlays, picker, session,
+    overlays, picker, session, swatch,
     wayland::Change,
 };
 use meridian_glass::{Corners, Tier};
@@ -235,8 +237,17 @@ impl ClipboardHistory {
                 .wrap_mode(gtk::pango::WrapMode::WordChar)
                 .lines(2)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
+                .hexpand(true)
                 .build();
-            self.list.append(&label);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            row.append(&label);
+            if let Some(shade) = color::parse(text) {
+                let dot = swatch::new(f32::MAX, move || shade);
+                dot.set_css_classes(&["clipboard-history-color"]);
+                dot.set_valign(gtk::Align::Center);
+                row.append(&dot);
+            }
+            self.list.append(&row);
         }
         let empty = self.entries.borrow().is_empty();
         self.list.set_visible(!empty);
