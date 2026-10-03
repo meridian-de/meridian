@@ -21,7 +21,6 @@ use meridian_motion::Spring;
 use crate::helper::{Helper, Said};
 
 const CARD_RADIUS: i32 = 28;
-const LIST_RADIUS: i32 = 12;
 const CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
 const FAILED: &str = "org.freedesktop.PolicyKit1.Error.Failed";
 
@@ -194,16 +193,7 @@ impl Authentication {
             glass.make(button, Corners::Pill, Tier::Inset);
         }
         // The rows' list, which the group keeps to itself.
-        let mut within = vec![rows.clone().upcast::<gtk::Widget>()];
-        while let Some(part) = within.pop() {
-            if part.has_css_class("boxed-list") {
-                glass.make(&part, Corners::Radius(LIST_RADIUS), Tier::Inset);
-            }
-            within.extend(std::iter::successors(
-                part.first_child(),
-                gtk::Widget::next_sibling,
-            ));
-        }
+        glass.make_lists(&rows);
 
         let weak = Rc::downgrade(self);
         authenticate.connect_clicked(move |_| {

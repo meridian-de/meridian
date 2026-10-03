@@ -11,7 +11,6 @@ use meridian_i18n::gettext;
 /// Of the window under glass, as the style rounds it: Meridian's corner
 /// radius, which rounds it without glass, so that only colors change.
 const RADIUS: i32 = 15;
-const LIST_RADIUS: i32 = 12;
 
 /// One of the lists an app can attach to a question. One with no options
 /// is a plain on/off choice.
@@ -208,16 +207,7 @@ fn glaze(window: &adw::Window, buttons: [&gtk::Button; 2]) {
     for button in buttons {
         glass.make(button, Corners::Pill, Tier::Inset);
     }
-    let mut within = vec![window.clone().upcast::<gtk::Widget>()];
-    while let Some(part) = within.pop() {
-        if part.has_css_class("boxed-list") {
-            glass.make(&part, Corners::Radius(LIST_RADIUS), Tier::Inset);
-        }
-        within.extend(std::iter::successors(
-            part.first_child(),
-            gtk::Widget::next_sibling,
-        ));
-    }
+    glass.make_lists(window);
 }
 
 fn or(text: &str, fallback: impl FnOnce() -> String) -> String {
