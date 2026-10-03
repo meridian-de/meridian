@@ -1,6 +1,6 @@
 //! Window rules, applied as a window opens: the size it is first asked to
-//! take, then, as it maps, its workspace, place, and how it is kept; and to
-//! the windows open when the rules change.
+//! take and whether maximized, then, as it maps, its workspace, place, and
+//! how it is kept; and to the windows open when the rules change.
 
 use smithay::{
     reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
@@ -93,7 +93,13 @@ impl State {
             window.workspace = workspace;
         }
         if let (Some((x, y)), Some(area)) = (rule.position, area) {
-            window.location = area.loc + Point::from((x, y));
+            let at = area.loc + Point::from((x, y));
+            // Filled, it goes there once put back.
+            match (window.fitted(), &mut window.floating) {
+                (false, _) => window.location = at,
+                (true, Some(floating)) => floating.loc = at,
+                (true, None) => {}
+            }
         }
         window.above |= rule.above;
         window.sticky |= rule.sticky;
@@ -103,9 +109,14 @@ impl State {
         if rule.above {
             self.keep_above_on_top();
         }
-        if rule.maximized {
-            self.set_maximized(id, true);
-        }
+    }
+
+    pub(crate) fn ruled_position(&self, id: WindowId) -> Option<Point<i32, Logical>> {
+        self.rule_of(id)?.position.map(Point::from)
+    }
+
+    pub(crate) fn ruled_maximized(&self, id: WindowId) -> bool {
+        self.rule_of(id).is_some_and(|rule| rule.maximized)
     }
 
     /// Brings the windows open in line with rules that changed, in what the

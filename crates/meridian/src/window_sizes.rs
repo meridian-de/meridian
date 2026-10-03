@@ -17,7 +17,9 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Kept {
-    size: Size<i32, Logical>,
+    /// Of what the client draws, the titlebar aside; none for a window
+    /// filling an output since it opened.
+    size: Option<Size<i32, Logical>>,
     maximized: bool,
 }
 
@@ -41,8 +43,10 @@ impl WindowSizes {
         let mut apps: Vec<_> = self.by_app.iter().collect();
         apps.sort_by_key(|(app, _)| *app);
         for (app, kept) in apps {
-            keyfile.set_integer(app, "width", kept.size.w);
-            keyfile.set_integer(app, "height", kept.size.h);
+            if let Some(size) = kept.size {
+                keyfile.set_integer(app, "width", size.w);
+                keyfile.set_integer(app, "height", size.h);
+            }
             keyfile.set_boolean(app, "maximized", kept.maximized);
         }
         if let Some(folder) = file.parent()
@@ -70,23 +74,23 @@ fn read(file: &Path) -> HashMap<String, Kept> {
         .iter()
         .filter_map(|app| {
             let int = |key: &str| keyfile.integer(app, key).ok();
+            let size = int("width")
+                .zip(int("height"))
+                .filter(|&(width, height)| width > 0 && height > 0)
+                .map(Size::from);
             let kept = Kept {
-                size: (int("width")?, int("height")?).into(),
+                size,
                 maximized: keyfile.boolean(app, "maximized").unwrap_or(false),
             };
-            (kept.size.w > 0 && kept.size.h > 0).then(|| (app.to_string(), kept))
+            (kept.size.is_some() || kept.maximized).then(|| (app.to_string(), kept))
         })
         .collect()
 }
 
 fn kept_app(window: &Window) -> Option<String> {
     let app = window.app_id();
-    (window.mapped
-        && window.parent().is_none()
-        && !window.modal()
-        && !window.picture_in_picture
-        && !app.is_empty())
-    .then_some(app)
+    (window.parent().is_none() && !window.modal() && !window.picture_in_picture && !app.is_empty())
+        .then_some(app)
 }
 
 impl State {
@@ -111,22 +115,27 @@ impl State {
         let Some(window) = self.shell.window(id) else {
             return false;
         };
-        let Some(app) = kept_app(window) else {
+        let Some(app) = kept_app(window).filter(|_| window.mapped) else {
             return false;
         };
         let maximized = window.maximized();
         // Filled since it opened, it has no size of its own to keep.
         let size = match (window.floating, window.fitted()) {
-            (Some(floating), _) => Size::from((
+            (Some(floating), _) => Some(Size::from((
                 floating.size.w,
                 floating.size.h - window.framed_titlebar_height(),
-            )),
-            (None, false) => window.surface.geometry().size,
-            (None, true) => match self.shell.window_sizes.by_app.get(&app) {
-                Some(kept) => kept.size,
-                None => return false,
-            },
+            ))),
+            (None, false) => Some(window.surface.geometry().size),
+            (None, true) => self
+                .shell
+                .window_sizes
+                .by_app
+                .get(&app)
+                .and_then(|kept| kept.size),
         };
+        if size.is_none() && !maximized {
+            return self.shell.window_sizes.by_app.remove(&app).is_some();
+        }
         let kept = Kept { size, maximized };
         self.shell.window_sizes.by_app.insert(app, kept);
         true
@@ -137,35 +146,37 @@ impl State {
         if window.parent().is_some() || window.modal() {
             return None;
         }
-        let kept = self.shell.window_sizes.by_app.get(&window.app_id())?;
+        let size = self.shell.window_sizes.by_app.get(&window.app_id())?.size?;
         let area = usable_area(&self.output_at(self.shell.pointer)?);
         Some(Size::from((
-            kept.size.w.min(area.size.w),
-            kept.size.h.min(area.size.h - window.titlebar_height()),
+            size.w.min(area.size.w),
+            size.h.min(area.size.h - window.titlebar_height()),
         )))
     }
 
-    pub(crate) fn maximize_as_last(&mut self, id: WindowId) {
-        let Some(app) = self
+    pub(crate) fn maximize_as_opening(&mut self, id: WindowId) {
+        let Some(window) = self
             .shell
             .window(id)
-            .filter(|window| !window.fitted())
-            .and_then(kept_app)
+            .filter(|window| !window.fitted() && window.parent().is_none() && !window.modal())
         else {
             return;
         };
-        let open = self
-            .shell
-            .windows
-            .iter()
-            .any(|other| other.id != id && other.mapped && other.app_id() == app);
-        let maximized = self
-            .shell
-            .window_sizes
-            .by_app
-            .get(&app)
-            .is_some_and(|kept| kept.maximized);
-        if maximized && !open {
+        let as_last = kept_app(window).is_some_and(|app| {
+            let open = self
+                .shell
+                .windows
+                .iter()
+                .any(|other| other.id != id && other.mapped && other.app_id() == app);
+            !open
+                && self
+                    .shell
+                    .window_sizes
+                    .by_app
+                    .get(&app)
+                    .is_some_and(|kept| kept.maximized)
+        });
+        if as_last || self.ruled_maximized(id) {
             self.set_maximized(id, true);
         }
     }

@@ -498,6 +498,25 @@ fn cascaded_a_window_stays_inside_as_it_grows() {
 }
 
 #[test]
+fn a_maximized_window_resized_takes_that_size_once_put_back() {
+    let session = Session::maximizing();
+    let (width, height) = session.size;
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    session.maximize(window.id, Switch::On);
+    session.request(Request::Resize {
+        window: window.id,
+        width: 400,
+        height: 340,
+    });
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), (0, 0, width, height));
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    let restored = session.window(window.id);
+    assert_eq!((restored.width, restored.height), (400, 340));
+}
+
+#[test]
 fn a_window_moved_by_hand_keeps_its_top_left_as_it_resizes_itself() {
     let session = Session::start();
     let (_client, opened) = session.open_window(
@@ -526,6 +545,28 @@ fn a_window_maximized_and_restored_keeps_its_top_left_as_it_resizes_itself() {
     let restored = session.window(opened.id);
     let now = resized_by_itself(&session, opened.id);
     assert_eq!((now.x, now.y), (restored.x, restored.y));
+}
+
+#[test]
+fn a_window_rounding_its_size_put_back_floats_as_it_then_resizes_itself() {
+    let session = Session::maximizing();
+    let (_client, opened) = session.open_window(
+        Solid::new("red", 0xFF0000)
+            .size(300, 200)
+            .maximized_at_start()
+            .in_cells_of(7)
+            .resizing_on_keys(&[(420, 280)]),
+    );
+    session.maximize(opened.id, Switch::Off);
+    session.settle();
+    let grown = resized_by_itself(&session, opened.id);
+    assert_eq!((grown.width, grown.height), (420, 320));
+    session.maximize(opened.id, Switch::On);
+    session.settle();
+    session.maximize(opened.id, Switch::Off);
+    session.settle();
+    let restored = session.window(opened.id);
+    assert_eq!((restored.width, restored.height), (420, 320));
 }
 
 #[test]

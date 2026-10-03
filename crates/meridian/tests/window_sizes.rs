@@ -162,3 +162,39 @@ fn an_app_whose_window_was_maximized_since_it_opened_keeps_no_maximized_size() {
         ((width - w) / 2, (height - h) / 2, w, h)
     );
 }
+
+#[test]
+fn a_window_of_an_app_last_maximized_is_maximized_when_it_first_shows() {
+    let folder = tempfile::tempdir().unwrap();
+    let session = remembering(&folder.path().join("window-sizes"));
+    let (client, id) = placed(&session, (60, 50), (420, 300));
+    session.maximize(id, Switch::On);
+    session.settle();
+    close(&session, client, id);
+
+    let _client = session.open(kept());
+    let shown = session.wait_window("kept");
+    let (width, height) = session.size;
+    assert_eq!(frame(&shown), (8, 8, width - 16, height - 16));
+}
+
+#[test]
+fn a_window_maximized_since_it_opened_leaves_its_app_no_size() {
+    let folder = tempfile::tempdir().unwrap();
+    let session = remembering(&folder.path().join("window-sizes"));
+    let (client, window) = session.open_window(kept().maximized_at_start());
+    session.settle();
+    close(&session, client, window.id);
+
+    // Maximized as the last one was, and the next beside it at its own size.
+    let (_first, _) = session.open_window(kept());
+    let _second = session.open(kept());
+    session.wait_count(2);
+    session.settle();
+    let second = session
+        .windows()
+        .into_iter()
+        .find(|window| !window.maximized)
+        .expect("the second window, floating");
+    assert_eq!(frame(&second), centred(&session, (300, 240)));
+}

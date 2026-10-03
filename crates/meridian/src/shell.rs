@@ -225,6 +225,11 @@ impl State {
             if let Some(window) = self.shell.window_mut(id) {
                 window.in_place_of = in_place_of;
             }
+            // Before its first buffer, so that it draws maximized from the
+            // start; one taking a terminal's place takes it as it lies.
+            if in_place_of.is_none() {
+                self.maximize_as_opening(id);
+            }
             let (titlebar, fitted) = self.shell.window(id).map_or((0, false), |window| {
                 (window.titlebar_height(), window.fitted())
             });
@@ -276,10 +281,10 @@ impl State {
     }
 
     fn forget_floating(&mut self, id: WindowId) {
-        if let Some(window) = self.shell.window_mut(id).filter(|window| !window.fitted())
-            && window
-                .floating
-                .is_some_and(|floating| floating.size == window.frame().size)
+        if let Some(window) = self
+            .shell
+            .window_mut(id)
+            .filter(|window| !window.fitted() && window.caught_up())
         {
             window.floating = None;
         }
@@ -428,7 +433,6 @@ impl State {
             self.float_as_opened(id);
         }
         if opening && parent.is_none() {
-            self.maximize_as_last(id);
             self.apply_window_rule(id);
             self.follow_display(id);
             self.keep_picture_in_picture(id);
@@ -479,11 +483,13 @@ impl State {
             return;
         };
         let titlebar = window.framed_titlebar_height();
-        let size: Size<i32, Logical> = self.opening_size(id).map_or_else(
-            || Size::from((area.size.w * 2 / 3, area.size.h * 2 / 3)),
-            |size| Size::from((size.w, size.h + titlebar)),
-        );
-        let size = Size::from((size.w.min(area.size.w), size.h.min(area.size.h)));
+        let Some(size) = self.opening_size(id) else {
+            return;
+        };
+        let size = Size::from((
+            size.w.min(area.size.w),
+            (size.h + titlebar).min(area.size.h),
+        ));
         if let Some(window) = self.shell.window_mut(id) {
             window.floating = Some(Rectangle::new(centered_on(size, area), size));
         }
@@ -759,9 +765,23 @@ impl State {
     }
 
     /// Asks the client for a frame of this size, titlebar included, held within
-    /// what it allows.
+    /// what it allows. A window filling an output takes it once put back.
     pub fn resize(&mut self, id: WindowId, size: Size<i32, Logical>) {
         let narrowest = Titlebar::minimum_width(&self.shell.desktop.look);
+        if let Some(window) = self.shell.window_mut(id).filter(|window| window.fills()) {
+            let titlebar = window.framed_titlebar_height();
+            let taken = window.bounded_size((size.w, (size.h - titlebar).max(1)).into(), narrowest);
+            let size = Size::from((taken.w, taken.h + titlebar));
+            let area = window.filling().map(usable_area);
+            match (&mut window.floating, area) {
+                (Some(floating), _) => floating.size = size,
+                (None, Some(area)) => {
+                    window.floating = Some(Rectangle::new(centered_on(size, area), size));
+                }
+                (None, None) => {}
+            }
+            return;
+        }
         if let Some(window) = self.shell.window_mut(id).filter(|window| !window.fitted()) {
             window.floating = None;
         }
@@ -1056,6 +1076,7 @@ impl State {
         } else {
             TileGaps::default()
         };
+        let made_up = self.made_up_floating(id);
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
@@ -1070,7 +1091,7 @@ impl State {
             Some(output) => Some(output_area(output)),
             None => window.fit.area(gaps),
         };
-        let (location, size) = match (area, window.floating) {
+        let (location, size) = match (area, window.floating.or(made_up)) {
             (Some(area), _) => (area.loc, Some(area.size)),
             (None, Some(floating)) => (floating.loc, Some(floating.size)),
             // Put back before it opened: its client picks its size.
@@ -1086,6 +1107,19 @@ impl State {
         if toplevel.is_initial_configure_sent() {
             toplevel.send_pending_configure();
         }
+    }
+
+    fn made_up_floating(&self, id: WindowId) -> Option<Rectangle<i32, Logical>> {
+        let window = self
+            .shell
+            .window(id)
+            .filter(|window| window.mapped && window.floating.is_none())?;
+        let area = usable_area(&self.output_at(center(window.frame()))?);
+        let size = Size::from((area.size.w * 2 / 3, area.size.h * 2 / 3));
+        let at = self
+            .ruled_position(id)
+            .map_or_else(|| centered_on(size, area), |position| area.loc + position);
+        Some(Rectangle::new(at, size))
     }
 
     pub(crate) fn refit(&mut self, id: WindowId) {

@@ -215,6 +215,9 @@ pub struct Solid {
     pub maximized_at_start: bool,
     /// Left to pick its own size, keeps the one it has, as browsers do.
     pub keeps_size: bool,
+    /// Takes sizes rounded down to whole multiples of this, as terminals
+    /// do to their cells.
+    pub cell: Option<i32>,
     /// Asks, each time it draws, to be told when to draw next, and tells
     /// the test when it is.
     pub frames: bool,
@@ -352,6 +355,7 @@ impl Solid {
             fullscreen_on: None,
             maximized_at_start: false,
             keeps_size: false,
+            cell: None,
             frames: false,
             playing: false,
             lag: 0,
@@ -397,6 +401,11 @@ impl Solid {
 
     pub fn keeping_size(mut self) -> Self {
         self.keeps_size = true;
+        self
+    }
+
+    pub fn in_cells_of(mut self, cell: i32) -> Self {
+        self.cell = Some(cell);
         self
     }
 
@@ -1376,13 +1385,14 @@ impl Client {
 
     fn sizes(&mut self, index: usize) -> ((i32, i32), (i32, i32)) {
         let (own_size, lag) = (self.options.own_size, self.options.lag);
-        let keeps_size = self.options.keeps_size;
+        let (keeps_size, cell) = (self.options.keeps_size, self.options.cell);
         let window = &mut self.windows[index];
         let asked = match window.configured {
             Some((width, height)) if width > 0 && height > 0 && !own_size => (width, height),
             _ if keeps_size => window.drawn_size.unwrap_or(window.size),
             _ => window.size,
         };
+        let asked = cell.map_or(asked, |cell| (asked.0 / cell * cell, asked.1 / cell * cell));
         let size = match window.drawn_size {
             Some(drawn) if drawn != asked && window.lagged < lag => {
                 window.lagged += 1;

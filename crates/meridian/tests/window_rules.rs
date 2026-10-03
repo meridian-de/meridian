@@ -4,7 +4,7 @@
 mod support;
 
 use meridian::{
-    control::{Request, Response, WindowInfo},
+    control::{Request, Response, Switch, WindowInfo},
     settings::WindowRule,
 };
 
@@ -84,6 +84,31 @@ fn a_rule_s_place_wins_over_cascading() {
     });
     let (_other, _) = session.open_window(Solid::new("other", 0x0000FF).size(200, 150));
     let (_ruled, window) = session.open_window(Solid::new("ruled", 0xFF0000).size(200, 150));
+    session.settle();
+    let window = session.window(window.id);
+    assert_eq!((window.x, window.y), (40, 30));
+}
+
+#[test]
+fn a_rule_s_place_is_where_a_window_maximized_as_it_opened_goes_back_to() {
+    let session = ruled(WindowRule {
+        app_id: "ruled".to_owned(),
+        position: Some((40, 30)),
+        ..WindowRule::default()
+    });
+    let (_client, window) = session.open_window(
+        Solid::new("ruled", 0xFF0000)
+            .size(200, 150)
+            .maximized_at_start(),
+    );
+    session.settle();
+    let (width, height) = session.size;
+    let window = session.window(window.id);
+    assert_eq!(
+        (window.x, window.y, window.width, window.height),
+        (8, 8, width - 16, height - 16)
+    );
+    session.maximize(window.id, Switch::Off);
     session.settle();
     let window = session.window(window.id);
     assert_eq!((window.x, window.y), (40, 30));
