@@ -27,6 +27,7 @@ use crate::{
         WorkspaceInfo, WorkspaceTarget,
     },
     gestures::Gesture,
+    keyboard::KeyOrigin,
     layers::usable_area,
     overview::Overview,
     picking::Pick,
@@ -144,7 +145,7 @@ impl State {
     }
 
     fn type_request(&mut self, text: &str) -> Response {
-        if self.inject_text(text) {
+        if self.inject_text(text, KeyOrigin::Local) {
             Response::Done
         } else {
             Response::error(format!("the keymap cannot produce {text}"))
@@ -211,7 +212,7 @@ impl State {
         let sym = xkb::keysym_from_name(keysym, xkb::KEYSYM_CASE_INSENSITIVE);
         if sym == Keysym::NoSymbol {
             Response::error(format!("unknown keysym {keysym}"))
-        } else if self.inject_keysym(sym, action) {
+        } else if self.inject_keysym(sym, action, KeyOrigin::Local) {
             Response::Done
         } else {
             Response::error(format!("the keymap has no key for {keysym}"))

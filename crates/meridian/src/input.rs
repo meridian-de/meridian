@@ -11,7 +11,9 @@ use smithay::{
     utils::{Logical, Point},
 };
 
-use crate::{eis::DETENT, gestures::Gesture, shell::output_area, state::State};
+use crate::{
+    eis::DETENT, gestures::Gesture, keyboard::KeyOrigin, shell::output_area, state::State,
+};
 
 impl State {
     pub(crate) fn process_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
@@ -36,7 +38,12 @@ impl State {
                 }
             }
             InputEvent::Keyboard { event } => {
-                self.key(event.key_code(), event.state(), event.time());
+                self.key(
+                    event.key_code(),
+                    event.state(),
+                    event.time(),
+                    KeyOrigin::Local,
+                );
             }
             InputEvent::PointerMotion { event } => {
                 self.pointer_moved_by(event.delta(), event.delta_unaccel(), event.time());

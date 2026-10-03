@@ -332,6 +332,21 @@ impl Emulator {
         })
     }
 
+    /// Presses `keys` in order and lets go of them the other way round,
+    /// all in one emulation.
+    pub fn chord(&mut self, keys: &[u32]) -> bool {
+        self.emulate(DeviceCapability::Keyboard, None, |device| {
+            if let Some(keyboard) = device.interface::<ei::Keyboard>() {
+                for &key in keys {
+                    keyboard.key(key, ei::keyboard::KeyState::Press);
+                }
+                for &key in keys.iter().rev() {
+                    keyboard.key(key, ei::keyboard::KeyState::Released);
+                }
+            }
+        })
+    }
+
     pub fn tap(&mut self, key: u32) -> bool {
         self.key(key, true) && self.key(key, false)
     }

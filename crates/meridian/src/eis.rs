@@ -30,6 +30,7 @@ use smithay::{
 
 use crate::{
     control::KeyAction,
+    keyboard::KeyOrigin,
     protocols::eis::{
         meridian_eis_session_v1::{self, MeridianEisSessionV1},
         meridian_eis_v1::{self, Capability, MeridianEisV1},
@@ -511,7 +512,7 @@ impl State {
                     } else {
                         KeyState::Released
                     };
-                    self.key(Keycode::new(key.key + 8), state, time);
+                    self.key(Keycode::new(key.key + 8), state, time, KeyOrigin::Remote);
                 }
             }
             EisRequest::TextKeysym(text) => {
@@ -526,12 +527,14 @@ impl State {
                 } else {
                     KeyAction::Release
                 };
-                if changed && !self.inject_keysym(Keysym::new(text.keysym), action) {
+                if changed
+                    && !self.inject_keysym(Keysym::new(text.keysym), action, KeyOrigin::Remote)
+                {
                     device.keysyms.remove(&text.keysym);
                 }
             }
             EisRequest::TextUtf8(text) => {
-                self.inject_text(&text.text);
+                self.inject_text(&text.text, KeyOrigin::Remote);
             }
             _ => {}
         }
@@ -588,10 +591,15 @@ impl State {
     fn eis_release(&mut self, device: &mut Device) {
         let time = InputTime::now();
         for key in std::mem::take(&mut device.keys) {
-            self.key(Keycode::new(key + 8), KeyState::Released, time);
+            self.key(
+                Keycode::new(key + 8),
+                KeyState::Released,
+                time,
+                KeyOrigin::Remote,
+            );
         }
         for keysym in std::mem::take(&mut device.keysyms) {
-            self.inject_keysym(Keysym::new(keysym), KeyAction::Release);
+            self.inject_keysym(Keysym::new(keysym), KeyAction::Release, KeyOrigin::Remote);
         }
         for button in std::mem::take(&mut device.buttons) {
             self.pointer_button(button, ButtonState::Released, time);

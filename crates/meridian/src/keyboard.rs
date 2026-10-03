@@ -50,6 +50,15 @@ enum Taken {
     GiveInputBack,
 }
 
+/// Where a key comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyOrigin {
+    /// A keyboard on the seat, the control socket or the host compositor.
+    Local,
+    /// Remote control over EIS. It never switches virtual terminals.
+    Remote,
+}
+
 /// Super pressed and let go with nothing else in between opens and closes
 /// the overview.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -63,7 +72,13 @@ pub enum SuperTap {
 }
 
 impl State {
-    pub(crate) fn key(&mut self, code: Keycode, state: KeyState, time: InputTime) {
+    pub(crate) fn key(
+        &mut self,
+        code: Keycode,
+        state: KeyState,
+        time: InputTime,
+        origin: KeyOrigin,
+    ) {
         self.seat_used();
         if let Some(repeat) = self.shell_actions.repeat.take() {
             self.loop_handle.remove(repeat);
@@ -88,7 +103,7 @@ impl State {
                     meridian.taken_keys.insert(code);
                     return FilterResult::Intercept(Taken::CloseMenus);
                 }
-                match meridian.take_key(code, pressed, modifiers, &keysym, time) {
+                match meridian.take_key(code, pressed, modifiers, &keysym, time, origin) {
                     Some(taken) => FilterResult::Intercept(taken),
                     None => FilterResult::Forward,
                 }
@@ -147,6 +162,7 @@ impl State {
         modifiers: &ModifiersState,
         keysym: &KeysymHandle<'_>,
         time: InputTime,
+        origin: KeyOrigin,
     ) -> Option<Taken> {
         if !pressed {
             let taken = self.taken_keys.remove(&code);
@@ -172,7 +188,7 @@ impl State {
             && !self.locked()
         {
             Some(Taken::Quit)
-        } else if let Some(vt) = modified.iter().find_map(|&sym| virtual_terminal(sym)) {
+        } else if let Some(vt) = virtual_terminal(&modified, origin) {
             Some(Taken::SwitchVt(vt))
         } else if self.input_capture.taken() {
             let restoring = self.shell.desktop.input.shortcuts.iter().any(|shortcut| {
@@ -414,7 +430,12 @@ impl State {
         }
     }
 
-    pub(crate) fn inject_keysym(&mut self, keysym: Keysym, action: KeyAction) -> bool {
+    pub(crate) fn inject_keysym(
+        &mut self,
+        keysym: Keysym,
+        action: KeyAction,
+        origin: KeyOrigin,
+    ) -> bool {
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         let in_active = keyboard.keycode_for_keysym(keysym);
         let found = keyboard.with_xkb_state(self, |context| {
@@ -456,23 +477,23 @@ impl State {
         let time = InputTime::now();
         if action != KeyAction::Release {
             if let Some(shift) = shift {
-                self.key(shift, KeyState::Pressed, time);
+                self.key(shift, KeyState::Pressed, time, origin);
             }
-            self.key(code, KeyState::Pressed, time);
+            self.key(code, KeyState::Pressed, time, origin);
         }
         if action != KeyAction::Press {
-            self.key(code, KeyState::Released, time);
+            self.key(code, KeyState::Released, time, origin);
             if let Some(shift) = shift {
-                self.key(shift, KeyState::Released, time);
+                self.key(shift, KeyState::Released, time, origin);
             }
         }
         true
     }
 
-    pub(crate) fn inject_text(&mut self, text: &str) -> bool {
+    pub(crate) fn inject_text(&mut self, text: &str, origin: KeyOrigin) -> bool {
         text.chars().fold(true, |complete, character| {
             let keysym = xkb::utf32_to_keysym(u32::from(character));
-            self.inject_keysym(keysym, KeyAction::Tap) && complete
+            self.inject_keysym(keysym, KeyAction::Tap, origin) && complete
         })
     }
 
@@ -498,12 +519,17 @@ pub(crate) fn xkb_config(layout: &KeyboardLayout) -> smithay::input::keyboard::X
     }
 }
 
-fn virtual_terminal(keysym: Keysym) -> Option<i32> {
+fn virtual_terminal(keysyms: &[Keysym], origin: KeyOrigin) -> Option<i32> {
+    if origin == KeyOrigin::Remote {
+        return None;
+    }
     let first = Keysym::XF86_Switch_VT_1.raw();
     let last = Keysym::XF86_Switch_VT_12.raw();
-    (first..=last)
-        .contains(&keysym.raw())
-        .then(|| (keysym.raw() - first + 1).cast_signed())
+    keysyms.iter().find_map(|keysym| {
+        (first..=last)
+            .contains(&keysym.raw())
+            .then(|| (keysym.raw() - first + 1).cast_signed())
+    })
 }
 
 fn is_modifier(keysym: Keysym) -> bool {

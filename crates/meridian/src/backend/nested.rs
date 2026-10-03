@@ -61,6 +61,7 @@ use super::{
     gpu::{Capture, Gpu},
 };
 use crate::{
+    keyboard::KeyOrigin,
     outputs::{Change, Setting},
     render::{OutputElement, glass::Panes},
     shell::output_area,
@@ -612,7 +613,9 @@ impl State {
                 time,
             } => self.pointer_button(button, state, time),
             Said::Scroll(frame) => self.pointer_scrolled(frame),
-            Said::Key { key, state, time } => self.key(Keycode::new(key + 8), state, time),
+            Said::Key { key, state, time } => {
+                self.key(Keycode::new(key + 8), state, time, KeyOrigin::Local);
+            }
             Said::TouchDown {
                 window,
                 finger,

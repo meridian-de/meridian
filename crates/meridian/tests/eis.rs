@@ -321,6 +321,18 @@ fn the_keyboard_comes_with_the_keymap_keys_go_through() {
 }
 
 #[test]
+fn ctrl_alt_function_keys_go_to_the_window_rather_than_switching_terminals() {
+    const KEY_LEFTCTRL: u32 = 29;
+    const KEY_LEFTALT: u32 = 56;
+    const KEY_F2: u32 = 60;
+    let probe = Probe::start();
+    let mut emulator = probe.emulator(Granted::Keyboard, &[]);
+    let mark = probe.client.heard().mark();
+    assert!(emulator.chord(&[KEY_LEFTCTRL, KEY_LEFTALT, KEY_F2]));
+    assert!(keys(&probe.heard_since(mark)).contains(&(KEY_F2, true)));
+}
+
+#[test]
 fn a_key_still_held_when_the_session_ends_is_let_go() {
     let probe = Probe::start();
     let mut emulator = probe.emulator(Granted::Keyboard, &[]);
