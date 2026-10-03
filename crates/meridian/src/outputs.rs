@@ -229,11 +229,17 @@ impl State {
             return Ok(());
         }
         // Where each window is, to follow its display wherever it goes.
-        let homes: Vec<(WindowId, Option<Output>)> = self
+        let homes: Vec<(WindowId, Option<Home>)> = self
             .shell
             .windows
             .iter()
-            .map(|window| (window.id, self.home_of(window)))
+            .map(|window| {
+                let home = self.home_of(window);
+                (
+                    window.id,
+                    home.map(|home| (home.clone(), output_area(&home))),
+                )
+            })
             .collect();
         for (output, setting) in settings {
             match setting {
@@ -351,7 +357,7 @@ impl State {
         }
     }
 
-    fn outputs_changed(&mut self, homes: &[(WindowId, Option<Output>)]) {
+    fn outputs_changed(&mut self, homes: &[(WindowId, Option<Home>)]) {
         for output in self.shell.outputs.clone() {
             layer_map_for_output(&output).arrange();
         }
@@ -362,16 +368,21 @@ impl State {
             return;
         };
         for (id, home) in homes {
-            let staying = home.as_ref().filter(|home| self.enabled(home)).cloned();
+            let staying = home
+                .as_ref()
+                .map(|(home, _)| home)
+                .filter(|home| self.enabled(home))
+                .cloned();
             let Some(window) = self.shell.window(*id) else {
                 continue;
             };
             let frame = window.frame();
-            let (target, from) = match staying {
-                Some(home) => (home, None),
-                None => (first.clone(), home.as_ref().map(output_area)),
-            };
+            let target = staying.unwrap_or_else(|| first.clone());
             let area = output_area(&target);
+            let from = home
+                .as_ref()
+                .map(|&(_, from)| from)
+                .filter(|&from| from != area);
             if let Some(from) = from {
                 if let Some(window) = self.shell.window_mut(*id) {
                     window.location = carried(frame.loc, frame.size, from, area);
@@ -396,6 +407,8 @@ impl State {
         }
     }
 }
+
+type Home = (Output, Rectangle<i32, Logical>);
 
 pub(crate) fn carried(
     loc: Point<i32, Logical>,

@@ -251,6 +251,28 @@ fn filling_windows_follow_their_output() {
 }
 
 #[test]
+fn windows_go_with_their_output_as_it_moves() {
+    let (session, _, right) = two_outputs();
+    let (_floating_client, floating) = open(&session, "floating", (WIDTH + 200, 150));
+    let (_big_client, big) = open(&session, "big", (WIDTH + 100, 100));
+    session.maximize(big, Switch::On);
+    configure(
+        &session,
+        &right,
+        &Ask {
+            position: Some((0, HEIGHT)),
+            ..Ask::default()
+        },
+    );
+    wait_area(&session, &right, (0, HEIGHT, WIDTH, HEIGHT));
+    let floating = placed(&session, floating);
+    assert_eq!((floating.x, floating.y), (200, HEIGHT + 150));
+    session.maximize(big, Switch::Off);
+    let big = placed(&session, big);
+    assert_eq!((big.x, big.y), (100, HEIGHT + 100));
+}
+
+#[test]
 fn windows_leave_an_output_that_is_turned_off() {
     let (session, left, right) = two_outputs();
     session.change_settings(|desktop| desktop.behaviour.edge_tiling = false);
