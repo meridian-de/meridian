@@ -309,7 +309,13 @@ impl Greeter {
                         tracing::error!("{DM} is gone");
                         greeter.failed.set(true);
                     }
-                    greeter.instance.unlock();
+                    // Unlocking a lock not yet taken does nothing, so
+                    // nothing would end the login screen then.
+                    if greeter.instance.is_locked() {
+                        greeter.instance.unlock();
+                    } else {
+                        greeter.end();
+                    }
                     return;
                 };
                 match serde_json::from_str::<Reply>(&line) {

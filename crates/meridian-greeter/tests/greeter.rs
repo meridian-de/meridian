@@ -303,6 +303,17 @@ fn the_login_screen_goes_and_fails_once_mdm_does() {
     wait_until("the login screen gone", || middle(&session) == desktop);
 }
 
+#[test]
+fn the_login_screen_ends_when_mdm_goes_before_it_is_up() {
+    let session = Session::builder().start();
+    session.compositor().settle();
+    let socket = session.directory().join("mdm");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let mut login = greeter(&session, &socket);
+    drop(listener.accept().unwrap());
+    assert_eq!(login.wait().code(), Some(1), "it said {:?}", login.heard());
+}
+
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const SESSION_PATH: &str = "/org/freedesktop/login1/session/c1";
