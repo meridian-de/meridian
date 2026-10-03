@@ -22,6 +22,10 @@ two can run as different users. `just uninstall` removes what `install` put in p
 with the same prefix. The autostart entries, PAM files and udev rule go under `/etc`
 whatever the prefix.
 
+The desktop's sounds come from the sound theme picked in Settings. A Meridian session
+defaults to the Meridian theme, which is packaged on its own; without it, the freedesktop
+theme plays.
+
 Started from a text console, `meridian` runs on the displays directly; inside another
 session it opens in a window, which is what `just run` does with a debug build.
 

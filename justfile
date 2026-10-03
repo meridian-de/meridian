@@ -107,7 +107,7 @@ install:
     {{release}}/meridian completions bash > {{datadir}}/bash-completion/completions/meridian
     {{release}}/meridian completions zsh > {{datadir}}/zsh/site-functions/_meridian
     {{release}}/meridian completions fish > {{datadir}}/fish/vendor_completions.d/meridian.fish
-    install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml
+    install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml data/90_meridian.gschema.override
     install -Dm644 data/meridian.portal {{datadir}}/xdg-desktop-portal/portals/meridian.portal
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     # Spiral opens folders in a Meridian session, below whatever the user chose.
@@ -136,8 +136,8 @@ install:
     # Spiral's desktop menu offers these two beside its own entries.
     mkdir -p {{datadir}}/spiral/desktop-menu
     for entry in meridian-background meridian-displays; do {{translated}} data/desktop-menu/$entry.desktop.in | {{paths}} > {{datadir}}/spiral/desktop-menu/$entry.desktop; done
-    # The top bar's sound and the volume keys go through the daemon over D-Bus,
-    # which starts it when first asked.
+    # The top bar's sound, the volume keys and the desktop's sounds go through
+    # the daemon over D-Bus, which starts it when first asked.
     {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
     {{paths}} data/org.freedesktop.impl.portal.desktop.meridian.service.in > {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     # Nothing D-Bus activates the shell, the locker or the agent; the session starts them.
@@ -160,7 +160,7 @@ uninstall:
     for program in {{programs}}; do rm -f {{bindir}}/$program; done
     for program in {{helpers}}; do rm -f {{libexecdir}}/$program; done
     rm -f {{datadir}}/bash-completion/completions/meridian {{datadir}}/zsh/site-functions/_meridian {{datadir}}/fish/vendor_completions.d/meridian.fish
-    rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml
+    rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml {{datadir}}/glib-2.0/schemas/90_meridian.gschema.override
     rm -f {{datadir}}/xdg-desktop-portal/portals/meridian.portal {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter
     rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
