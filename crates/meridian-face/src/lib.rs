@@ -11,6 +11,7 @@ pub mod look;
 
 use adw::prelude::*;
 use meridian_i18n::gettext;
+use meridian_motion::Spring;
 
 use crate::look::{Feedback, column, label};
 pub use crate::{battery::Battery, keyboard::Keyboard};
@@ -19,6 +20,7 @@ const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 const MENU_GAP: f32 = 8.0;
+const MENU_FADE: Spring = Spring::SWIFT;
 
 /// What the power button offers. The login screen offers it all, logind
 /// asking for a password where it must. The lock offers only Suspend, and
@@ -134,16 +136,18 @@ impl Face {
                         }
                     }
                     match index {
-                        0 => layout_menu.set_reveal_child(true),
+                        0 => show_menu(&layout_menu, true),
                         1 => pages.set_visible_child_name("desktops"),
                         _ => pages.set_visible_child_name("power"),
                     }
-                    corner_menu.set_reveal_child(index > 0);
+                    if index > 0 {
+                        show_menu(&corner_menu, true);
+                    }
                 } else {
                     if index == 0 {
-                        layout_menu.set_reveal_child(false);
+                        show_menu(&layout_menu, false);
                     } else if !toggles[1].is_active() && !toggles[2].is_active() {
-                        corner_menu.set_reveal_child(false);
+                        show_menu(&corner_menu, false);
                     }
                     if toggles.iter().all(|toggle| !toggle.is_active()) {
                         entry.grab_focus();
@@ -331,7 +335,6 @@ impl Corner {
             .css_classes(["circular", "flat"])
             .build();
         let pages = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::Crossfade)
             .vhomogeneous(false)
             .hhomogeneous(false)
             .css_classes(["lock-menu"])
@@ -339,7 +342,7 @@ impl Corner {
         pages.add_named(&desktops, Some("desktops"));
         pages.add_named(&power_menu(power, feedback, &power_button), Some("power"));
         let menu = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::SlideUp)
+            .transition_type(gtk::RevealerTransitionType::Crossfade)
             .child(&pages)
             .halign(gtk::Align::End)
             .build();
@@ -373,6 +376,12 @@ impl Corner {
             power: power_button,
         }
     }
+}
+
+fn show_menu(menu: &gtk::Revealer, shown: bool) {
+    let fade = if shown { 0.0 } else { MENU_FADE.response };
+    menu.set_transition_duration((fade * 1000.0) as u32);
+    menu.set_reveal_child(shown);
 }
 
 fn power_menu(power: Power, feedback: &Feedback, opened: &gtk::ToggleButton) -> gtk::Box {

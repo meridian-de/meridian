@@ -18,30 +18,30 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
-#: crates/meridian-face/src/lib.rs:328
+#: crates/meridian-face/src/lib.rs:334
 #: crates/meridian-settings/ui/behaviour.blp:119
 msgid "Desktop"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:335
+#: crates/meridian-face/src/lib.rs:341
 msgid "Power Off, Restart or Suspend"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:336 crates/meridian-face/src/lib.rs:388
+#: crates/meridian-face/src/lib.rs:342 crates/meridian-face/src/lib.rs:400
 #: crates/meridian-shell/src/control_center.rs:488
 #: crates/meridian-shell/src/search.rs:160
 msgid "Suspend"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:390 crates/meridian-shell/src/search.rs:166
+#: crates/meridian-face/src/lib.rs:402 crates/meridian-shell/src/search.rs:166
 msgid "Restart"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:391 crates/meridian-shell/src/search.rs:172
+#: crates/meridian-face/src/lib.rs:403 crates/meridian-shell/src/search.rs:172
 msgid "Power Off"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:440
+#: crates/meridian-face/src/lib.rs:452
 msgid "Not allowed while locked"
 msgstr ""
 

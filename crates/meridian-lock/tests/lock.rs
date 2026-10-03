@@ -1104,6 +1104,7 @@ fn the_battery_shows_in_the_corner_where_there_is_one() {
 }
 
 const POWER: (i32, i32) = (918, 599);
+const POWER_MENU: (i32, i32) = (850, 549);
 const POWER_ROWS: [(i32, i32); 3] = [(885, 549), (885, 513), (885, 477)];
 const POWER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
   <method name="Suspend"><arg type="b" direction="in"/></method>
@@ -1136,6 +1137,40 @@ fn the_lock_offers_only_suspend_and_never_lets_logind_ask() {
     assert!(logind.calls_to("PowerOff").is_empty());
     let asked = logind.calls_to("Suspend")[0].parameters.get::<(bool,)>();
     assert_eq!(asked, Some((false,)));
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
+
+#[test]
+fn a_menu_is_there_at_once_and_fades_out() {
+    let Some(locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    let compositor = locking.session.compositor();
+    compositor.settle();
+    let menu = || compositor.screenshot().pixel(POWER_MENU.0, POWER_MENU.1);
+    compositor.click(POWER.0, POWER.1);
+    let mut first = BACKDROP;
+    wait_until("the power menu", || {
+        first = menu();
+        first != BACKDROP
+    });
+    thread::sleep(Duration::from_millis(500));
+    let open = menu();
+    assert_eq!(first, open, "the menu came in over time");
+    compositor.click(POWER.0, POWER.1);
+    let mut seen = Vec::new();
+    wait_until("the power menu gone", || {
+        seen.push(menu());
+        seen.last() == Some(&BACKDROP)
+    });
+    assert!(
+        seen.iter()
+            .any(|&colour| colour != open && colour != BACKDROP),
+        "the menu went at once: {seen:?}"
+    );
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }

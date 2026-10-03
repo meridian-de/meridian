@@ -14,6 +14,7 @@ gio = { workspace = true, features = ["v2_80"] }
 glib.workspace = true
 gtk = { workspace = true, features = ["v4_22"] }
 meridian-i18n.workspace = true
+meridian-motion.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 

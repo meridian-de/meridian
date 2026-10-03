@@ -1492,6 +1492,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "meridian-i18n",
+ "meridian-motion",
  "serde_json",
  "tracing",
 ]
