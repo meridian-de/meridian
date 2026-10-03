@@ -133,8 +133,8 @@ fn meridian_runs_as_a_window_of_itself() {
     let _inner = Solid::new("inner", 0xFF0000)
         .size(200, 100)
         .run(nested.connect());
-    nested.ask(&["wait", "window", "inner"]);
-    nested.ask(&["wait", "idle"]);
+    nested.ask(&["test", "wait", "window", "inner"]);
+    nested.ask(&["test", "wait", "idle"]);
     host.settle();
     // The inner window sits in the middle of the nested output.
     let middle = (window.x + 250, window.y + TITLEBAR + 200);
@@ -169,12 +169,12 @@ fn a_click_on_the_window_reaches_the_window_inside() {
                 .size(200, 100)
                 .run(nested.connect()),
         );
-        let id = nested.ask(&["wait", "window", app_id])["window"]["id"].to_string();
-        nested.ask(&["move", &id, &x.to_string(), "0"]);
+        let id = nested.ask(&["test", "wait", "window", app_id])["window"]["id"].to_string();
+        nested.ask(&["window", "move", &id, &x.to_string(), "0"]);
     }
-    nested.ask(&["wait", "idle"]);
+    nested.ask(&["test", "wait", "idle"]);
     let focused = || {
-        nested.ask(&["windows"])["windows"]
+        nested.ask(&["window"])["windows"]
             .as_array()
             .unwrap()
             .iter()
@@ -198,7 +198,7 @@ fn the_output_follows_its_window_as_the_host_sizes_it() {
     host.maximize(window.id, meridian::control::Switch::On);
     let area = host.outputs()[0].usable;
     let size = || {
-        let output = &nested.ask(&["outputs"])["outputs"][0];
+        let output = &nested.ask(&["output"])["outputs"][0];
         (output["width"].as_i64(), output["height"].as_i64())
     };
     wait_until(
@@ -226,7 +226,7 @@ fn a_window_closed_takes_its_output_and_leaves_the_rest() {
     let window = host.wait_window("WL-2");
     host.request(meridian::control::Request::Close(window.id));
     let names = || -> Vec<String> {
-        nested.ask(&["outputs"])["outputs"]
+        nested.ask(&["output"])["outputs"]
             .as_array()
             .unwrap()
             .iter()
@@ -243,7 +243,7 @@ fn a_fullscreen_window_of_still_pictures_keeps_the_refresh_rate_steady() {
     let host = Session::start();
     let nested = Nested::start(&host, "500x400");
     host.wait_window("meridian");
-    let following = || nested.ask(&["outputs"])["outputs"][0]["adaptive_sync"] == true;
+    let following = || nested.ask(&["output"])["outputs"][0]["adaptive_sync"] == true;
     let mut clients = Vec::new();
     for (app_id, content, follows) in [("pictures", Type::Photo, false), ("game", Type::Game, true)]
     {
@@ -252,11 +252,11 @@ fn a_fullscreen_window_of_still_pictures_keeps_the_refresh_rate_steady() {
                 .content(content)
                 .run(nested.connect()),
         );
-        let id = nested.ask(&["wait", "window", app_id])["window"]["id"].to_string();
-        nested.ask(&["fullscreen", &id, "on"]);
+        let id = nested.ask(&["test", "wait", "window", app_id])["window"]["id"].to_string();
+        nested.ask(&["window", "fullscreen", &id, "on"]);
         wait_until(
             || {
-                nested.ask(&["windows"])["windows"]
+                nested.ask(&["window"])["windows"]
                     .as_array()
                     .unwrap()
                     .iter()
@@ -264,9 +264,9 @@ fn a_fullscreen_window_of_still_pictures_keeps_the_refresh_rate_steady() {
             },
             &format!("{app_id} fullscreen"),
         );
-        nested.ask(&["wait", "idle"]);
+        nested.ask(&["test", "wait", "idle"]);
         assert_eq!(following(), follows, "{app_id} fullscreen");
-        nested.ask(&["fullscreen", &id, "off"]);
+        nested.ask(&["window", "fullscreen", &id, "off"]);
         wait_until(|| !following(), &format!("{app_id} back in its frame"));
     }
 }

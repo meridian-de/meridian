@@ -9,6 +9,7 @@ use meridian::{
     WindowId,
     control::{
         KeyAction, Place, PointerAction, Request, Response, SearchSignal, Switch, WindowInfo,
+        WorkspaceTarget,
     },
     settings::{Animations, KeyRepeat, WindowRule, WorkspaceCount},
 };
@@ -673,7 +674,7 @@ fn a_window_on_another_workspace_plays_on_in_its_picture() {
     let video = overview.session.wait_window("video");
     overview.session.request(Request::MoveToWorkspace {
         window: video.id,
-        workspace: 2,
+        workspace: WorkspaceTarget::Number(2),
     });
     overview.session.request(Request::Workspaces(Some(1)));
     overview.key("Super_L");
@@ -1202,7 +1203,7 @@ fn with_blue_next_door(configure: impl FnOnce(&mut meridian::config::Config)) ->
     let blue = overview.window("blue").id;
     overview.session.request(Request::MoveToWorkspace {
         window: blue,
-        workspace: 2,
+        workspace: WorkspaceTarget::Number(2),
     });
     overview.session.request(Request::Workspaces(Some(1)));
     overview.session.settle();
@@ -1284,7 +1285,7 @@ fn a_window_clicked_as_the_row_slides_to_it_is_chosen() {
     for window in [green, blue] {
         overview.session.request(Request::MoveToWorkspace {
             window,
-            workspace: 2,
+            workspace: WorkspaceTarget::Number(2),
         });
     }
     overview.session.request(Request::Workspaces(Some(1)));

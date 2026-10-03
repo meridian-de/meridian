@@ -87,9 +87,21 @@ pub async fn ask_meridian(words: &[&str]) -> Result<String, AskError> {
     .map_err(AskError::Unanswered)
 }
 
-/// Hears what meridian tells those who subscribe, a JSON value a line,
-/// until it goes or the task is aborted.
-pub fn follow_meridian(heard: impl Fn(&serde_json::Value) + 'static) -> glib::JoinHandle<()> {
+/// Hears what meridian tells of the events of `kinds`, a JSON value a
+/// line, until it goes or the task is aborted.
+pub fn follow_meridian(
+    kinds: &[&str],
+    heard: impl Fn(&serde_json::Value) + 'static,
+) -> glib::JoinHandle<()> {
+    let line = format!(
+        "{}\n",
+        ["event"]
+            .iter()
+            .chain(kinds)
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\x1f")
+    );
     glib::spawn_future_local(async move {
         let Some(socket) = std::env::var_os("MERIDIAN_SOCKET") else {
             tracing::warn!("MERIDIAN_SOCKET is not set, so nothing meridian tells is heard");
@@ -97,7 +109,7 @@ pub fn follow_meridian(heard: impl Fn(&serde_json::Value) + 'static) -> glib::Jo
         };
         let subscribed = gio::spawn_blocking(move || {
             let mut stream = UnixStream::connect(&socket)?;
-            stream.write_all(b"subscribe\n")?;
+            stream.write_all(line.as_bytes())?;
             let mut reader = BufReader::new(stream);
             let mut answer = String::new();
             reader.read_line(&mut answer)?;
@@ -199,7 +211,7 @@ pub async fn pointer_output() -> Result<String, AskError> {
 /// The display the pointer is on, as meridian says, and where on it the
 /// pointer is from its top left, when it says.
 pub async fn pointer_place() -> Result<(String, Option<(i32, i32)>), AskError> {
-    let answer = ask_meridian(&["outputs"]).await?;
+    let answer = ask_meridian(&["output"]).await?;
     let outputs: serde_json::Value = serde_json::from_str(&answer)?;
     let output = outputs["outputs"]
         .as_array()

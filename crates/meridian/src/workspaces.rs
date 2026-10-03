@@ -35,6 +35,7 @@ pub struct Row {
     pub output: String,
     order: Vec<WorkspaceId>,
     active: WorkspaceId,
+    before: Option<WorkspaceId>,
     travel: Option<Travel>,
     leaving: Option<(WorkspaceId, Animated)>,
 }
@@ -74,6 +75,11 @@ impl Row {
 
     pub fn ids(&self) -> &[WorkspaceId] {
         &self.order
+    }
+
+    /// Where the workspace active before is, while it is still there.
+    pub fn before_index(&self) -> Option<usize> {
+        self.index_of(self.before?)
     }
 
     fn apart(&self, id: WorkspaceId, now: Instant) -> Option<(f64, bool)> {
@@ -158,6 +164,9 @@ impl Row {
             (going, position, velocity)
         });
         let left = std::mem::replace(&mut self.active, id);
+        if left != id {
+            self.before = Some(left);
+        }
         (self.travel, self.leaving) = (None, None);
         match was {
             Some((going, ..)) if going.reduced => {
@@ -260,6 +269,7 @@ impl Default for Workspaces {
                 output: String::new(),
                 order: vec![first],
                 active: first,
+                before: None,
                 travel: None,
                 leaving: None,
             }],
@@ -463,6 +473,7 @@ impl Workspaces {
             output: output.to_owned(),
             order: vec![id],
             active: id,
+            before: None,
             travel: None,
             leaving: None,
         });
@@ -555,9 +566,12 @@ impl State {
     /// Shows the workspace at `index` of the display the pointer is on,
     /// and gives the keyboard to the window used last there.
     pub fn switch_workspace(&mut self, index: usize) {
-        let Some(&id) = self.current_row().and_then(|row| row.ids().get(index)) else {
-            return;
-        };
+        if let Some(&id) = self.current_row().and_then(|row| row.ids().get(index)) {
+            self.switch_workspace_to(id);
+        }
+    }
+
+    pub(crate) fn switch_workspace_to(&mut self, id: WorkspaceId) {
         if self.overview_active() && !self.shell.workspaces.is_active(id) {
             self.overview_workspace(id);
         } else {
@@ -711,12 +725,26 @@ impl State {
             (true, None) => return,
             (false, _) => self.current_row(),
         };
-        let Some(index) = row.and_then(|row| target.index(row.active_index(), row.count())) else {
+        let Some(index) = row.and_then(|row| self.workspace_index(row, target)) else {
             return;
         };
         match (moving, focused) {
             (true, Some(id)) => self.move_to_workspace(id, index),
             _ => self.switch_workspace(index),
+        }
+    }
+
+    pub(crate) fn workspace_index(&self, row: &Row, target: WorkspaceTarget) -> Option<usize> {
+        match target {
+            WorkspaceTarget::Back => row.before_index(),
+            WorkspaceTarget::Empty => row.ids().iter().position(|&id| {
+                !self
+                    .shell
+                    .windows
+                    .iter()
+                    .any(|window| window.mapped && window.workspace == id)
+            }),
+            target => target.index(row.active_index(), row.count()),
         }
     }
 

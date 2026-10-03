@@ -8,7 +8,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use meridian::{
-    control::{Request, Switch},
+    control::{Request, Switch, WorkspaceTarget},
     settings::WorkspaceCount,
 };
 use support::{Heard, Session, Solid, pacing, solid::Running};
@@ -71,7 +71,7 @@ fn a_window_on_another_workspace_draws_about_once_a_second() {
     let shown = framed_in(&client, Duration::from_secs(1));
     session.request(Request::MoveToWorkspace {
         window,
-        workspace: 2,
+        workspace: WorkspaceTarget::Number(2),
     });
     session.request(Request::Workspaces(Some(1)));
     std::thread::sleep(Duration::from_millis(500));

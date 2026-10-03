@@ -3,7 +3,7 @@ mod support;
 use std::time::Duration;
 
 use meridian::{
-    control::{KeyAction, Request, Response, Switch, WindowInfo},
+    control::{KeyAction, Request, Response, Switch, WindowInfo, WorkspaceTarget},
     settings::Animations,
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -286,7 +286,7 @@ fn changing_workspace_ends_it_and_the_next_press_hides_the_windows_there() {
     // Green goes to the second workspace; red stays on the first.
     session.request(Request::MoveToWorkspace {
         window: desktop.green.id,
-        workspace: 2,
+        workspace: WorkspaceTarget::Number(2),
     });
     session.request(Request::Workspaces(Some(1)));
     session.settle();

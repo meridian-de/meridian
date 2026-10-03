@@ -11,7 +11,7 @@ pub use self::shortcuts::{
     Action, Modifiers, ShellAction, Shortcut, Side, WorkspaceTarget, default_shortcuts, lower,
     parse_accelerator,
 };
-/// How each set of displays was kept, which `meridian displays` and the
+/// How each set of displays was kept, which `meridian output` and the
 /// settings app keep too.
 pub use meridian_displays::layouts as displays;
 

@@ -65,7 +65,7 @@ fn subscribers_hear_of_windows_a_line_each() {
     );
     wait_for(&control);
     let mut events = UnixStream::connect(&control).unwrap();
-    events.write_all(b"subscribe\n").unwrap();
+    events.write_all(b"event\n").unwrap();
     let mut lines = BufReader::new(events).lines();
     let answer: serde_json::Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
     assert_eq!(answer["ok"], true);
@@ -124,12 +124,12 @@ fn the_startup_command_runs_inside_the_session_and_quit_ends_it() {
     );
     assert_eq!(Path::new(&lines[1]), control);
 
-    let outputs = ask(&control, &["outputs"]);
+    let outputs = ask(&control, &["output"]);
     assert_eq!(outputs["ok"], true);
     assert_eq!(outputs["outputs"][0]["width"], 640);
     assert_eq!(
-        ask(&control, &["focus"])["error"],
-        "focus needs a window id"
+        ask(&control, &["window", "focus"])["error"],
+        "no window is focused"
     );
 
     assert_eq!(ask(&control, &["quit"])["ok"], true);
@@ -140,7 +140,7 @@ fn the_startup_command_runs_inside_the_session_and_quit_ends_it() {
 
 fn msg(control: &Path, words: &[&str]) -> (Option<i32>, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_meridian"))
-        .args(["msg", "--json", "-s"])
+        .args(["msg", "--json", "--socket"])
         .arg(control)
         .args(words)
         .output()
@@ -151,15 +151,13 @@ fn msg(control: &Path, words: &[&str]) -> (Option<i32>, String) {
     )
 }
 
-#[test]
-fn msg_prints_the_answer_and_says_how_it_went() {
-    let directory = tempfile::tempdir().unwrap();
-    let control = directory.path().join("control.sock");
-    let _meridian = Running(
+fn headless(directory: &Path) -> (Running, std::path::PathBuf) {
+    let control = directory.join("control.sock");
+    let meridian = Running(
         Command::new(env!("CARGO_BIN_EXE_meridian"))
             .args(["--headless", "--output-size", "640x480", "--control"])
             .arg(&control)
-            .env("XDG_RUNTIME_DIR", directory.path())
+            .env("XDG_RUNTIME_DIR", directory)
             .env_remove("WAYLAND_DISPLAY")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -167,72 +165,25 @@ fn msg_prints_the_answer_and_says_how_it_went() {
             .expect("meridian runs"),
     );
     wait_for(&control);
+    (meridian, control)
+}
 
-    let (status, printed) = msg(&control, &["outputs"]);
-    assert_eq!(status, Some(0));
-    let answer: serde_json::Value = serde_json::from_str(printed.trim()).unwrap();
-    assert_eq!(answer["outputs"][0]["width"], 640);
-
-    // The shorter way, to the session's compositor, as text or JSON.
-    let ask = |words: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_meridian"))
-            .args(words)
-            .env("MERIDIAN_SOCKET", &control)
-            .output()
-            .expect("meridian runs");
-        assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stdout).unwrap()
-    };
-    let outputs = ask(&["outputs"]);
-    assert!(outputs.contains("640x480 at 0,0  scale 1"), "{outputs}");
-    assert!(ask(&["layers", "--json"]).contains(r#""layers":[]"#));
-    assert_eq!(ask(&["workspaces"]).trim(), "Workspace 1 of 1");
-
-    let (status, printed) = msg(&control, &["focus"]);
-    assert_eq!(status, Some(1));
-    assert!(printed.contains("focus needs a window id"), "{printed}");
-    let refused = Command::new(env!("CARGO_BIN_EXE_meridian"))
-        .args(["msg", "-s"])
-        .arg(&control)
-        .arg("focus")
+fn run(control: &Path, words: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(words)
+        .env("MERIDIAN_SOCKET", control)
         .output()
-        .expect("meridian runs");
-    assert_eq!(refused.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&refused.stderr).trim(),
-        "meridian: focus needs a window id"
-    );
+        .expect("meridian runs")
+}
 
-    let (status, _) = msg(&directory.path().join("nothing.sock"), &["outputs"]);
-    assert_eq!(status, Some(2));
+fn said(control: &Path, words: &[&str]) -> String {
+    let output = run(control, words);
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
 
-    let (status, printed) = msg(&control, &["--help"]);
-    assert_eq!(status, Some(0));
-    for request in [
-        "windows",
-        "move-to-workspace",
-        "screenshot",
-        "brightness",
-        "wait idle",
-    ] {
-        assert!(
-            printed.contains(request),
-            "{request} missing from:\n{printed}"
-        );
-    }
-
-    let mut subscribed = Running(
-        Command::new(env!("CARGO_BIN_EXE_meridian"))
-            .args(["msg", "-s"])
-            .arg(&control)
-            .args(["-j", "subscribe"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("meridian runs"),
-    );
-    let mut lines = BufReader::new(subscribed.0.stdout.take().unwrap()).lines();
-    assert_eq!(lines.next().unwrap().unwrap(), r#"{"ok":true}"#);
-    let socket = std::fs::read_dir(directory.path())
+fn watched(directory: &Path) -> support::solid::Running {
+    let socket = std::fs::read_dir(directory)
         .unwrap()
         .filter_map(Result::ok)
         .find(|entry| {
@@ -241,9 +192,101 @@ fn msg_prints_the_answer_and_says_how_it_went() {
         })
         .expect("a Wayland socket")
         .path();
-    let _client = Solid::new("watched", 0xFF0000).run(UnixStream::connect(socket).unwrap());
+    Solid::new("watched", 0xFF0000).run(UnixStream::connect(socket).unwrap())
+}
+
+#[test]
+fn msg_prints_the_answer_and_says_how_it_went() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+
+    let (status, printed) = msg(&control, &["output"]);
+    assert_eq!(status, Some(0));
+    let answer: serde_json::Value = serde_json::from_str(printed.trim()).unwrap();
+    assert_eq!(answer["outputs"][0]["width"], 640);
+
+    // The shorter way, to the session's compositor, as text or JSON.
+    let outputs = said(&control, &["output"]);
+    assert!(outputs.contains("640x480 at 0,0  scale 1"), "{outputs}");
+    assert!(said(&control, &["layer", "--json"]).contains(r#""layers":[]"#));
+    assert!(said(&control, &["-j", "layer"]).contains(r#""layers":[]"#));
+    let workspaces = said(&control, &["workspace"]);
+    assert!(workspaces.contains("workspace 1 of 1"), "{workspaces}");
+    assert_eq!(
+        said(&control, &["workspace", "go", "1"]).trim(),
+        "Workspace 1 of 1"
+    );
+    let batch = said(&control, &["msg", "--batch", "workspace go 1; overview"]);
+    assert_eq!(
+        batch.lines().collect::<Vec<_>>(),
+        ["Workspace 1 of 1", "The overview is closed"]
+    );
+
+    let (status, printed) = msg(&control, &["window", "focus"]);
+    assert_eq!(status, Some(1));
+    assert!(printed.contains("no window is focused"), "{printed}");
+    let refused = run(&control, &["window", "close", "app:nothing"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr).trim(),
+        "meridian: no window matches app:nothing"
+    );
+    let mistaken = run(&control, &["window", "fly"]);
+    assert_eq!(mistaken.status.code(), Some(2), "{mistaken:?}");
+
+    let (status, _) = msg(&directory.path().join("nothing.sock"), &["output"]);
+    assert_eq!(status, Some(2));
+
+    let told = said(&control, &["window", "--help"]);
+    for verb in ["focused", "maximize", "workspace", "app:REGEX"] {
+        assert!(told.contains(verb), "{verb} missing from:\n{told}");
+    }
+
+    let _client = watched(directory.path());
+    session_settles(&control);
+    assert_eq!(said(&control, &["window", "app:^watch"]).lines().count(), 1);
+    assert_eq!(said(&control, &["window", "close", "app:^watch"]), "");
+}
+
+fn session_settles(control: &Path) {
+    assert_eq!(
+        ask(control, &["test", "wait", "window", "watched"])["ok"],
+        true
+    );
+    assert_eq!(ask(control, &["test", "wait", "idle"])["ok"], true);
+}
+
+#[test]
+fn events_are_followed_from_the_command_line() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    let follow = |words: &[&str]| {
+        let mut following = Running(
+            Command::new(env!("CARGO_BIN_EXE_meridian"))
+                .args(words)
+                .env("MERIDIAN_SOCKET", &control)
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("meridian runs"),
+        );
+        let lines = BufReader::new(following.0.stdout.take().unwrap()).lines();
+        (following, lines)
+    };
+
+    let (_following, mut lines) = follow(&["event", "-j", "window"]);
+    assert_eq!(lines.next().unwrap().unwrap(), r#"{"ok":true}"#);
+    let _client = watched(directory.path());
     let heard = lines.next().unwrap().unwrap();
     assert!(heard.contains(r#""app_id":"watched""#), "{heard}");
+
+    let (_stated, mut lines) = follow(&["event", "--state", "-j", "window"]);
+    assert_eq!(lines.next().unwrap().unwrap(), r#"{"ok":true}"#);
+    let told = lines.next().unwrap().unwrap();
+    assert!(
+        told.contains(r#""change":"open""#) && told.contains(r#""app_id":"watched""#),
+        "{told}"
+    );
+    assert_eq!(run(&control, &["event", "weather"]).status.code(), Some(2));
 }
 
 #[test]
@@ -273,7 +316,7 @@ fn a_screenshot_being_written_holds_nothing_up() {
     });
     // Being written from here on.
     wait_for(&picture);
-    let outputs = ask(&control, &["outputs"]);
+    let outputs = ask(&control, &["output"]);
     let answered = Instant::now();
     assert_eq!(outputs["ok"], true);
     let (written, line) = shot.join().unwrap();
@@ -298,11 +341,12 @@ fn the_commands_are_told_and_the_version_given() {
         let told = run(asked);
         for command in [
             "--headless",
-            "msg [-s SOCKET]",
-            "keyboard-layouts",
-            "subscribe [EVENT...]",
-            "displays",
-            "brightness",
+            "window",
+            "workspace",
+            "output",
+            "keyboard-layout",
+            "event",
+            "msg",
         ] {
             assert!(told.contains(command), "{command} missing from:\n{told}");
         }

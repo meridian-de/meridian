@@ -3,7 +3,7 @@ mod support;
 use std::{thread, time::Duration};
 
 use meridian::{
-    control::{Image, Request, Switch},
+    control::{Image, Request, Switch, WorkspaceTarget},
     settings::Animations,
 };
 
@@ -175,7 +175,7 @@ fn a_window_closed_on_another_workspace_is_not_seen_closing_here() {
     let window = session.wait_window("away");
     session.request(Request::MoveToWorkspace {
         window: window.id,
-        workspace: 2,
+        workspace: WorkspaceTarget::Number(2),
     });
     session.request(Request::Workspaces(Some(1)));
     session.settle();

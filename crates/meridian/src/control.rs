@@ -9,11 +9,14 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use self::socket::ControlSocket;
+pub use crate::settings::WorkspaceTarget;
 use crate::window::WindowId;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    Windows,
+    /// Every window, or those a match picks.
+    Windows(Option<WindowMatch>),
+    Window(WindowId),
     Outputs,
     Focus(WindowId),
     Close(WindowId),
@@ -58,11 +61,19 @@ pub enum Request {
     /// Shows the workspace of this number, counted from 1, if one is given,
     /// and answers with how many there are and which is shown.
     Workspaces(Option<usize>),
-    /// Takes a window, with its dialogs, to the workspace of this number,
+    /// Every display's workspaces.
+    WorkspaceList,
+    /// Shows a workspace on a display, the one under the pointer unless
+    /// named, and answers as [`Request::Workspaces`] does.
+    GoToWorkspace {
+        output: Option<String>,
+        target: WorkspaceTarget,
+    },
+    /// Takes a window, with its dialogs, to a workspace of its display,
     /// which is shown.
     MoveToWorkspace {
         window: WindowId,
-        workspace: usize,
+        workspace: WorkspaceTarget,
     },
     /// Answers with the first mapped window, with a size, whose app id or
     /// title contains the pattern.
@@ -91,6 +102,17 @@ pub enum Request {
     /// rest, in logical pixels, headroom for magnified icons left out; 0
     /// when the dock is gone. The overview leaves room for it.
     DockReach(i32),
+}
+
+/// Which windows a request is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowMatch {
+    Focused,
+    Id(WindowId),
+    /// A regular expression the app ID has a match of.
+    App(String),
+    Title(String),
+    Pid(i32),
 }
 
 /// Which keyboard layout to switch to.
@@ -248,6 +270,7 @@ pub enum Response {
         count: usize,
         active: usize,
     },
+    WorkspaceList(Vec<WorkspaceInfo>),
     Layers(Vec<LayerInfo>),
     /// The layouts' names, and the number of the active one.
     KeyboardLayouts {
@@ -267,16 +290,62 @@ impl Response {
 
 /// Something that happened, told to whoever subscribed.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "event", rename_all = "lowercase")]
+#[serde(tag = "event", rename_all = "kebab-case")]
 pub enum Event {
     Window {
         change: WindowChange,
         window: Box<WindowInfo>,
     },
+    /// The workspaces of a display: how many, or which is shown.
+    Workspace {
+        workspace: WorkspaceInfo,
+    },
+    Output {
+        change: OutputChange,
+        output: Box<OutputInfo>,
+    },
     /// The keyboard's layouts, or the one in use, changed; the active one
     /// is counted from 1.
-    #[serde(rename = "keyboard-layout")]
-    KeyboardLayout { layouts: Vec<String>, active: usize },
+    KeyboardLayout {
+        layouts: Vec<String>,
+        active: usize,
+    },
+    Overview {
+        open: bool,
+    },
+    Lock {
+        locked: bool,
+    },
+    Layer {
+        change: LayerChange,
+        layer: LayerInfo,
+    },
+}
+
+impl Event {
+    /// Its kind, and its change where it has kinds of change.
+    pub fn kind(&self) -> (&'static str, Option<&'static str>) {
+        match self {
+            Self::Window { change, .. } => ("window", Some(change.name())),
+            Self::Workspace { .. } => ("workspace", None),
+            Self::Output { change, .. } => ("output", Some(change.name())),
+            Self::KeyboardLayout { .. } => ("keyboard-layout", None),
+            Self::Overview { .. } => ("overview", None),
+            Self::Lock { .. } => ("lock", None),
+            Self::Layer { change, .. } => ("layer", Some(change.name())),
+        }
+    }
+
+    /// Whether it is of one of `kinds`, each a kind or a kind and change
+    /// such as `window:focus`; all are with none named.
+    pub fn is_any(&self, kinds: &[String]) -> bool {
+        let (kind, change) = self.kind();
+        kinds.is_empty()
+            || kinds.iter().any(|wanted| match wanted.split_once(':') {
+                Some((wanted, wanted_change)) => wanted == kind && Some(wanted_change) == change,
+                None => wanted == kind,
+            })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -286,17 +355,107 @@ pub enum WindowChange {
     Close,
     Focus,
     Title,
+    /// Maximized, minimized, fullscreen, above, sticky or wanting attention.
+    State,
+    /// Taken to another workspace.
+    Workspace,
+    /// Moved or resized, told once it settles.
+    Frame,
 }
 
-pub(crate) struct Subscriber(Box<dyn FnMut(&Event) -> bool>);
+impl WindowChange {
+    pub const ALL: [Self; 7] = [
+        Self::Open,
+        Self::Close,
+        Self::Focus,
+        Self::Title,
+        Self::State,
+        Self::Workspace,
+        Self::Frame,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Close => "close",
+            Self::Focus => "focus",
+            Self::Title => "title",
+            Self::State => "state",
+            Self::Workspace => "workspace",
+            Self::Frame => "frame",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputChange {
+    Added,
+    Removed,
+    Changed,
+}
+
+impl OutputChange {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Removed => "removed",
+            Self::Changed => "changed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LayerChange {
+    Mapped,
+    Unmapped,
+}
+
+impl LayerChange {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mapped => "mapped",
+            Self::Unmapped => "unmapped",
+        }
+    }
+}
+
+/// The kinds of event, as subscribers name them.
+pub const EVENT_KINDS: [&str; 7] = [
+    "window",
+    "workspace",
+    "output",
+    "keyboard-layout",
+    "overview",
+    "lock",
+    "layer",
+];
+
+pub(crate) struct Subscriber {
+    kinds: Vec<String>,
+    tell: Box<dyn FnMut(&Event) -> bool>,
+}
 
 impl Subscriber {
-    pub fn new(tell: impl FnMut(&Event) -> bool + 'static) -> Self {
-        Self(Box::new(tell))
+    pub fn new(kinds: Vec<String>, tell: impl FnMut(&Event) -> bool + 'static) -> Self {
+        Self {
+            kinds,
+            tell: Box::new(tell),
+        }
     }
 
     pub fn tell(&mut self, event: &Event) -> bool {
-        (self.0)(event)
+        !event.is_any(&self.kinds) || (self.tell)(event)
+    }
+
+    /// Whether it hears any events of `kind`.
+    pub fn wants(&self, kind: &str) -> bool {
+        self.kinds.is_empty()
+            || self
+                .kinds
+                .iter()
+                .any(|wanted| wanted.split(':').next() == Some(kind))
     }
 }
 
@@ -425,6 +584,18 @@ pub struct Prioritized {
     pub unit: Option<String>,
     /// The app ID of the window focused in that unit.
     pub app: Option<String>,
+}
+
+/// The workspaces of one display.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceInfo {
+    pub output: String,
+    pub count: usize,
+    /// Counted from 1.
+    pub active: usize,
+    /// Whether the pointer is on its display, which workspace requests go
+    /// to unless told.
+    pub pointer: bool,
 }
 
 /// A layer surface, where it is in the layout.

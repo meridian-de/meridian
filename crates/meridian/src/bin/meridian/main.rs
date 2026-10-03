@@ -3,59 +3,42 @@
 
 mod brightness;
 mod msg;
+mod output;
 mod text;
 
 use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
 
-use clap::{CommandFactory, Parser};
+use clap::{ArgAction, Args, Parser, Subcommand};
 use meridian::{
     Config,
     config::{BackendKind, SettingsSource},
+    control::{EVENT_KINDS, WindowChange},
     settings::Wallpaper,
 };
 use smithay::utils::{Physical, Size};
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
-const COMMANDS: &str = "\
-Commands, for the compositor of this session, answering as text or, with
--j or --json, as JSON:
-  msg [-s SOCKET] [-j] ACTION [ARGUMENT...]
-                        ask for anything; meridian msg --help lists it all
-  windows               every window, as JSON
-  workspaces [NUMBER]   on the pointer's display: how many, which is shown,
-                        or go to one
-  outputs               every display
-  layers                every layer surface: panels, docks, wallpapers
-  color                 the colour of the pixel clicked next, as #rrggbb;
-                        Escape or another button gives up
-  priority              which app CPU time and VRAM are prioritized for,
-                        and its systemd unit
-  keyboard-layouts [next|prev|NUMBER]
-                        the layouts and the active one, or switch
-  subscribe [EVENT...]  go on printing what happens, a line each: window
-                        events, or only open, close, focus or title
-  displays ARGUMENT...  show the displays and set them up; meridian displays
-                        --help tells how
-  brightness [ARGUMENT...]
-                        the displays' brightness
-  help, -h, --help      this help
-  -v, -V, --version     the version";
-
-const REQUESTS: [&str; 8] = [
-    "windows",
-    "workspaces",
-    "outputs",
-    "layers",
-    "color",
-    "keyboard-layouts",
-    "subscribe",
-    "priority",
-];
-
 /// A Wayland compositor.
 #[derive(Debug, Parser)]
-#[command(version, after_help = COMMANDS)]
+#[command(
+    version,
+    disable_version_flag = true,
+    args_conflicts_with_subcommands = true,
+    after_help = "Commands ask the compositor of this session, answering as text or, with -j, \
+                  as JSON; each tells more with -h."
+)]
 struct Cli {
+    #[command(flatten)]
+    compositor: Compositor,
+    /// Print the version.
+    #[arg(short = 'V', long, short_alias = 'v', action = ArgAction::Version)]
+    version: Option<bool>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Args)]
+struct Compositor {
     /// Run a command once the compositor is up.
     #[arg(short, long, value_name = "COMMAND")]
     startup: Option<String>,
@@ -81,6 +64,348 @@ struct Cli {
     greeter: bool,
 }
 
+/// How a command reaches the compositor and answers.
+#[derive(Debug, Clone, Args)]
+pub struct Client {
+    /// Answer as JSON.
+    #[arg(short, long, global = true)]
+    pub json: bool,
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        help = "The control socket, rather than the one MERIDIAN_SOCKET or the Wayland display names"
+    )]
+    pub socket: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Every window, those a match picks, or something done to one.
+    Window(WindowCommand),
+    /// Every display's workspaces, or going to one.
+    Workspace(WorkspaceCommand),
+    /// The displays: listed, set up, and their brightness.
+    #[command(alias = "display")]
+    Output(output::OutputCommand),
+    /// Every layer surface: panels, docks, wallpapers.
+    Layer(Plain),
+    /// The keyboard layouts and the active one, or switching.
+    KeyboardLayout(KeyboardLayoutCommand),
+    /// Opens or leaves the overview, or says how it is.
+    Overview(OverviewCommand),
+    /// The screen, a display or a window, written to a PNG.
+    Screenshot(ScreenshotCommand),
+    /// The color of the pixel clicked next, as #rrggbb; Escape or another
+    /// button gives up.
+    Color(Plain),
+    /// Which app CPU time and VRAM are prioritized for, and its systemd unit.
+    Priority(Plain),
+    /// Goes on printing what happens, a line each.
+    Event(EventCommand),
+    /// Input as if from a device.
+    Input(InputCommand),
+    /// Ends the session.
+    Quit(QuitCommand),
+    /// Sends words to the compositor as they are, for scripts.
+    Msg(MsgCommand),
+    /// Waiting, and displays plugged in and out, for tests.
+    #[command(hide = true)]
+    Test(TestCommand),
+}
+
+#[derive(Debug, Args)]
+struct Plain {
+    #[command(flatten)]
+    client: Client,
+}
+
+const WINDOW: &str = "WINDOW";
+const TARGETED: &str = "WINDOW is its ID, app:REGEX, title:REGEX or pid:N; the focused one when \
+                        left out.";
+
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+struct WindowCommand {
+    #[command(flatten)]
+    client: Client,
+    /// Only the windows of an ID, app:REGEX, title:REGEX or pid:N.
+    #[arg(value_name = "MATCH", value_parser = window_match)]
+    matching: Option<String>,
+    #[command(subcommand)]
+    verb: Option<WindowVerb>,
+}
+
+#[derive(Debug, Subcommand)]
+enum WindowVerb {
+    /// The focused window.
+    Focused,
+    /// Gives it the keyboard, raising it.
+    Focus(Targeted),
+    /// Asks it to close.
+    Close(Targeted),
+    /// Maximizes it, or puts it back.
+    Maximize(Switched),
+    /// Minimizes it, or brings it back.
+    Minimize(Switched),
+    /// Makes it fill its display, or puts it back.
+    Fullscreen(Switched),
+    /// Keeps it over the windows that are not.
+    Above(Switched),
+    /// Shows it on every workspace.
+    Sticky(Switched),
+    /// Puts its top left corner at X, Y of the layout.
+    #[command(
+        allow_negative_numbers = true,
+        override_usage = "meridian window move [OPTIONS] [WINDOW] <X> <Y>",
+        after_help = TARGETED
+    )]
+    Move {
+        #[arg(num_args = 2..=3, required = true, hide = true)]
+        words: Vec<String>,
+    },
+    /// Makes its frame that large, titlebar included.
+    #[command(
+        override_usage = "meridian window resize [OPTIONS] [WINDOW] <WIDTH> <HEIGHT>",
+        after_help = TARGETED
+    )]
+    Resize {
+        #[arg(num_args = 2..=3, required = true, hide = true)]
+        words: Vec<String>,
+    },
+    /// Takes it, with its dialogs, to a workspace of its display: a number
+    /// from 1, next, prev, back, last or empty.
+    #[command(allow_missing_positional = true)]
+    Workspace {
+        /// Its ID, app:REGEX, title:REGEX or pid:N; the focused one when
+        /// left out.
+        #[arg(value_name = WINDOW)]
+        window: Option<String>,
+        workspace: String,
+    },
+}
+
+#[derive(Debug, Args)]
+struct Targeted {
+    /// Its ID, app:REGEX, title:REGEX or pid:N; the focused one when left
+    /// out.
+    #[arg(value_name = WINDOW, value_parser = window_match)]
+    window: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct Switched {
+    /// Its ID, app:REGEX, title:REGEX or pid:N; the focused one when left
+    /// out.
+    #[arg(value_name = WINDOW)]
+    window: Option<String>,
+    /// on, off, or toggle when left out.
+    #[arg(value_name = "on|off|toggle")]
+    state: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct WorkspaceCommand {
+    #[command(flatten)]
+    client: Client,
+    #[command(subcommand)]
+    verb: Option<WorkspaceVerb>,
+}
+
+#[derive(Debug, Subcommand)]
+enum WorkspaceVerb {
+    /// Shows a workspace on the display the pointer is on: a number from 1,
+    /// next, prev, back (the one shown before), last or empty.
+    Go {
+        workspace: String,
+        /// On this display instead.
+        #[arg(long, value_name = "NAME")]
+        output: Option<String>,
+    },
+}
+
+#[derive(Debug, Args)]
+struct KeyboardLayoutCommand {
+    #[command(flatten)]
+    client: Client,
+    /// next, prev, or a number from 1.
+    #[arg(value_name = "next|prev|NUMBER")]
+    switch: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct OverviewCommand {
+    #[command(flatten)]
+    client: Client,
+    #[arg(value_name = "on|off|toggle")]
+    state: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct ScreenshotCommand {
+    #[command(flatten)]
+    client: Client,
+    /// Only this display.
+    #[arg(long, value_name = "NAME", group = "what")]
+    output: Option<String>,
+    /// Only this window's frame.
+    #[arg(long, value_name = "ID", group = "what")]
+    window: Option<u32>,
+    /// The window at a point of the layout, alone, with its shadow.
+    #[arg(long, value_names = ["X", "Y"], num_args = 2, allow_negative_numbers = true, group = "what")]
+    window_at: Option<Vec<i32>>,
+    /// The PNG to write.
+    file: PathBuf,
+}
+
+const EVENTS: &str = "\
+EVENT is a kind, or a kind and one of its changes:
+  window          window:open, close, focus, title, state, workspace, frame
+  workspace       how many there are on a display, or which is shown
+  output          output:added, removed, changed
+  keyboard-layout
+  overview        opened or closed
+  lock            locked or unlocked
+  layer           layer:mapped, unmapped";
+
+#[derive(Debug, Args)]
+#[command(after_help = EVENTS)]
+struct EventCommand {
+    #[command(flatten)]
+    client: Client,
+    /// First everything there is, as events.
+    #[arg(long)]
+    state: bool,
+    /// Only these; all when none are named.
+    #[arg(value_name = "EVENT", value_parser = event_kind)]
+    kinds: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct InputCommand {
+    #[command(flatten)]
+    client: Client,
+    #[command(subcommand)]
+    device: InputDevice,
+}
+
+#[derive(Debug, Subcommand)]
+enum InputDevice {
+    /// The pointer: move X Y, move-by DX DY, scroll DX DY,
+    /// button left|right|middle|CODE [press|release|click], swipe FINGERS DX DY,
+    /// pinch FINGERS SCALE DEGREES, swipe-begin FINGERS, swipe-by DX DY,
+    /// swipe-end, swipe-cancel, scroll-fingers DX DY, scroll-lifted.
+    #[command(allow_negative_numbers = true)]
+    Pointer {
+        #[arg(required = true, value_name = "ACTION")]
+        words: Vec<String>,
+    },
+    /// A key, by its keysym name, tapped unless told.
+    Key {
+        keysym: String,
+        #[arg(value_name = "press|release|tap")]
+        action: Option<String>,
+    },
+    /// Each character as a key tapped.
+    Type {
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
+}
+
+#[derive(Debug, Args)]
+struct QuitCommand {
+    #[command(flatten)]
+    client: Client,
+    /// Without asking first.
+    #[arg(short, long)]
+    yes: bool,
+}
+
+#[derive(Debug, Args)]
+struct MsgCommand {
+    #[command(flatten)]
+    client: Client,
+    /// Several requests, split by semicolons, on one connection.
+    #[arg(long, value_name = "REQUESTS", conflicts_with = "words")]
+    batch: Option<String>,
+    /// A request, as the commands have it: window focus 3.
+    #[arg(
+        required_unless_present = "batch",
+        allow_hyphen_values = true,
+        trailing_var_arg = true
+    )]
+    words: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct TestCommand {
+    #[command(flatten)]
+    client: Client,
+    #[command(subcommand)]
+    verb: TestVerb,
+}
+
+#[derive(Debug, Subcommand)]
+enum TestVerb {
+    /// window TEXT [MILLISECONDS]: until a window whose app id or title has
+    /// TEXT is drawn; idle [MILLISECONDS]: until nothing is left to draw.
+    Wait {
+        #[arg(required = true, value_name = "window TEXT|idle")]
+        words: Vec<String>,
+    },
+    /// Adds a display.
+    Plug,
+    /// Takes a display away.
+    Unplug { name: String },
+}
+
+fn lift_client_options(arguments: &mut Vec<String>) {
+    let mut lifted = Vec::new();
+    loop {
+        match arguments.first().map(String::as_str) {
+            Some("-j" | "--json") => lifted.push(arguments.remove(0)),
+            Some("--socket") if arguments.len() > 1 => {
+                lifted.extend(arguments.drain(..2));
+            }
+            Some(option) if option.starts_with("--socket=") => lifted.push(arguments.remove(0)),
+            _ => break,
+        }
+    }
+    if !lifted.is_empty() && !arguments.is_empty() {
+        arguments.splice(1..1, lifted);
+    } else {
+        arguments.extend(lifted);
+    }
+}
+
+fn window_match(word: &str) -> Result<String, String> {
+    let named = word.parse::<u32>().is_ok()
+        || ["app:", "title:", "pid:"]
+            .iter()
+            .any(|kind| word.starts_with(kind));
+    if named {
+        Ok(word.to_owned())
+    } else {
+        Err("give an ID, app:REGEX, title:REGEX or pid:N".to_owned())
+    }
+}
+
+fn event_kind(word: &str) -> Result<String, String> {
+    let (kind, change) = word.split_once(':').unwrap_or((word, ""));
+    let known = match kind {
+        "window" => WindowChange::ALL.iter().any(|known| known.name() == change),
+        "output" => ["added", "removed", "changed"].contains(&change),
+        "layer" => ["mapped", "unmapped"].contains(&change),
+        _ => false,
+    };
+    if EVENT_KINDS.contains(&kind) && (change.is_empty() || known) {
+        Ok(word.to_owned())
+    } else {
+        Err(format!("there are {}", EVENT_KINDS.join(", ")))
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("expected a size like 1600x900, got '{0}'")]
 struct SizeError(String);
@@ -97,34 +422,49 @@ fn parse_size(text: &str) -> Result<Size<i32, Physical>, SizeError> {
 }
 
 fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match arguments.first().map(String::as_str) {
-        Some("msg") => return msg::run(&arguments[1..]),
-        Some(request) if REQUESTS.contains(&request) || request == "brightness" => {
-            // -j may come after the command, which takes no text of its own.
-            let (json, words): (Vec<String>, Vec<String>) = arguments
-                .into_iter()
-                .partition(|word| matches!(word.as_str(), "-j" | "--json"));
-            return msg::run(&[json, words].concat());
-        }
-        Some("displays") => {
-            return meridian_displays::command::run("meridian displays", &arguments[1..]);
-        }
-        Some("help") => {
-            let _ = Cli::command().print_help();
-            return ExitCode::SUCCESS;
-        }
-        Some("-v") => {
-            println!("meridian {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
-        }
-        Some("--spawner") => {
-            log();
-            return meridian::spawner::serve();
-        }
-        _ => {}
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().map(String::as_str) == Some("--spawner") {
+        log();
+        return meridian::spawner::serve();
     }
-    compositor()
+    lift_client_options(&mut arguments);
+    let cli = Cli::parse_from(std::iter::once("meridian".to_owned()).chain(arguments.clone()));
+    let Some(command) = cli.command else {
+        return compositor(cli.compositor);
+    };
+    // What is asked of the compositor goes as it was typed, which clap has
+    // checked; what is the command's own is left out.
+    let words = msg::words(&arguments);
+    match command {
+        Command::Output(command) => output::run(&command),
+        Command::Msg(command) => {
+            msg::raw(&command.client, command.batch.as_deref(), &command.words)
+        }
+        Command::Quit(command) => {
+            if !command.yes && !msg::confirm("End the session?") {
+                return ExitCode::from(1);
+            }
+            msg::ask(&command.client, &["quit".to_owned()])
+        }
+        Command::Screenshot(command) => {
+            // Written by the compositor, which has a directory of its own.
+            let file = std::path::absolute(&command.file).unwrap_or(command.file.clone());
+            let mut words = words;
+            words.pop();
+            words.push(file.to_string_lossy().into_owned());
+            msg::ask(&command.client, &words)
+        }
+        Command::Event(command) => msg::follow(&command.client, &words),
+        Command::Window(WindowCommand { client, .. })
+        | Command::Workspace(WorkspaceCommand { client, .. })
+        | Command::Layer(Plain { client })
+        | Command::KeyboardLayout(KeyboardLayoutCommand { client, .. })
+        | Command::Overview(OverviewCommand { client, .. })
+        | Command::Color(Plain { client })
+        | Command::Priority(Plain { client })
+        | Command::Input(InputCommand { client, .. })
+        | Command::Test(TestCommand { client, .. }) => msg::ask(&client, &words),
+    }
 }
 
 fn log() {
@@ -148,9 +488,8 @@ fn login_wallpaper() -> Wallpaper {
     }
 }
 
-fn compositor() -> ExitCode {
+fn compositor(cli: Compositor) -> ExitCode {
     log();
-    let cli = Cli::parse();
     // Inside another compositor, the outputs are its windows; otherwise the
     // seat's displays.
     let backend = if cli.headless {

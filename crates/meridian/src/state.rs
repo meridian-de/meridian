@@ -174,6 +174,7 @@ pub struct State {
     pub settings: Option<Watcher>,
     pub waits: Waits,
     pub subscribers: Vec<Subscriber>,
+    pub(crate) told: crate::events::Told,
     /// The keyboard's layouts and the one in use, as subscribers were last
     /// told.
     pub told_layout: Option<(Vec<String>, usize)>,
@@ -666,6 +667,7 @@ impl State {
             settings: None,
             waits: Waits::default(),
             subscribers: Vec::new(),
+            told: crate::events::Told::default(),
             told_layout: None,
             layer_focus: None,
             touches: HashMap::new(),
@@ -1100,6 +1102,7 @@ impl State {
         self.publish_dock();
         self.publish_toplevels();
         self.publish_workspaces();
+        self.tell_changes();
         self.eis_windows_changed();
         self.resolve_waits();
         if self.keeps_moving() {

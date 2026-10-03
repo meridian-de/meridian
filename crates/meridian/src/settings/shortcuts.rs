@@ -192,11 +192,15 @@ pub enum WorkspaceTarget {
     Last,
     /// Counted from 1.
     Number(usize),
+    /// The one shown before.
+    Back,
+    /// The first with no windows.
+    Empty,
 }
 
 impl WorkspaceTarget {
     /// The index it names, from the active one of `count`; none past the
-    /// last.
+    /// last, and none for those that need more of the row to tell.
     pub fn index(self, active: usize, count: usize) -> Option<usize> {
         let last = count.checked_sub(1)?;
         let index = match self {
@@ -204,6 +208,7 @@ impl WorkspaceTarget {
             Self::Right => (active + 1).min(last),
             Self::Last => last,
             Self::Number(number) => number.checked_sub(1)?,
+            Self::Back | Self::Empty => return None,
         };
         (index <= last).then_some(index)
     }

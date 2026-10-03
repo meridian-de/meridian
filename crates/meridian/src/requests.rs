@@ -19,7 +19,8 @@ use crate::{
     content_type::{self, content_of},
     control::{
         Event, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, Place, PointerAction, Rect, Reply,
-        Request, Response, Sandbox, Shot, Switch, WindowChange, WindowInfo,
+        Request, Response, Sandbox, Shot, Switch, WindowChange, WindowInfo, WindowMatch,
+        WorkspaceInfo, WorkspaceTarget,
     },
     gestures::Gesture,
     layers::usable_area,
@@ -38,7 +39,7 @@ impl State {
     pub(crate) fn handle_request(&mut self, request: Request, reply: Reply) {
         let window_missing = |id: WindowId| Response::error(format!("no window with id {id}"));
         let response = match request {
-            Request::Windows => Response::Windows(self.windows_info()),
+            Request::Windows(matching) => Response::Windows(self.windows_info(matching.as_ref())),
             Request::Outputs => Response::Outputs(self.outputs_info()),
             Request::Plug => self.plug(),
             Request::Unplug(name) => self.unplug(&name),
@@ -46,7 +47,8 @@ impl State {
                 self.stop();
                 Response::Done
             }
-            Request::Focus(id)
+            Request::Window(id)
+            | Request::Focus(id)
             | Request::Close(id)
             | Request::Maximize(id, _)
             | Request::Minimize(id, _)
@@ -60,6 +62,10 @@ impl State {
             {
                 window_missing(id)
             }
+            Request::Window(id) => self.shell.window(id).map_or_else(
+                || window_missing(id),
+                |window| Response::Window(self.window_info(window)),
+            ),
             Request::Focus(id) => {
                 self.focus(Some(id));
                 Response::Done
@@ -80,15 +86,7 @@ impl State {
             Request::Fullscreen(id, switch) => {
                 self.switch_state(id, switch, Window::fullscreen, Self::set_fullscreen)
             }
-            Request::Minimize(id, switch) => {
-                let current = self.shell.window(id).is_some_and(|window| window.minimized);
-                if switch.apply(current) {
-                    self.set_minimized(id, true);
-                } else {
-                    self.focus(Some(id));
-                }
-                Response::Done
-            }
+            Request::Minimize(id, switch) => self.minimize_request(id, switch),
             Request::Move { window, x, y } => {
                 self.move_as_asked(window, (x, y).into());
                 Response::Done
@@ -103,7 +101,13 @@ impl State {
             }
             Request::Overview(switch) => self.overview_request(switch),
             Request::OverviewSearch(signal) => self.overview_search_signal(signal),
-            Request::Workspaces(number) => self.workspaces_request(number),
+            Request::Workspaces(number) => {
+                self.go_to_workspace(None, number.map(WorkspaceTarget::Number))
+            }
+            Request::WorkspaceList => Response::WorkspaceList(self.workspace_list()),
+            Request::GoToWorkspace { output, target } => {
+                self.go_to_workspace(output.as_deref(), Some(target))
+            }
             Request::Layers => Response::Layers(self.layers_info()),
             Request::DockReach(reach) => self.dock_reach_request(reach),
             Request::KeyboardLayouts(switch) => self.keyboard_layouts_request(switch),
@@ -117,13 +121,7 @@ impl State {
             Request::Pen(action) => self.inject_pen(action),
             Request::Priority => self.priority_request(),
             Request::Key { keysym, action } => self.inject_key(&keysym, action),
-            Request::Type(text) => {
-                if self.inject_text(&text) {
-                    Response::Done
-                } else {
-                    Response::error(format!("the keymap cannot produce {text}"))
-                }
-            }
+            Request::Type(text) => self.type_request(&text),
             Request::Screenshot(shot) => return self.screenshot(shot, reply),
             Request::WaitWindow { pattern, timeout } => {
                 return self.wait_window(pattern, timeout, reply);
@@ -136,6 +134,24 @@ impl State {
             }
         };
         reply.send(response);
+    }
+
+    fn type_request(&mut self, text: &str) -> Response {
+        if self.inject_text(text) {
+            Response::Done
+        } else {
+            Response::error(format!("the keymap cannot produce {text}"))
+        }
+    }
+
+    fn minimize_request(&mut self, id: WindowId, switch: Switch) -> Response {
+        let current = self.shell.window(id).is_some_and(|window| window.minimized);
+        if switch.apply(current) {
+            self.set_minimized(id, true);
+        } else {
+            self.focus(Some(id));
+        }
+        Response::Done
     }
 
     fn wait_window(&mut self, pattern: String, timeout: Duration, reply: Reply) {
@@ -264,13 +280,10 @@ impl State {
         Response::Done
     }
 
-    fn window_info(&self, window: &Window) -> WindowInfo {
+    pub(crate) fn window_info(&self, window: &Window) -> WindowInfo {
         let frame = window.frame();
         let client = self.display.get_client(window.wl_surface().id()).ok();
-        let pid = client
-            .as_ref()
-            .and_then(|client| client.get_credentials(&self.display).ok())
-            .map_or(0, |credentials| credentials.pid);
+        let pid = self.pid_of(window);
         let sandbox = client.as_ref().and_then(sandbox_of).map(Sandbox::from);
         let parent = window
             .parent()
@@ -337,38 +350,105 @@ impl State {
         }
     }
 
-    fn move_to_workspace_request(&mut self, window: WindowId, number: usize) -> Response {
-        let Some(index) = workspace_index(self.row_of_window(window), number) else {
-            return Response::error(format!("no workspace {number}"));
+    fn move_to_workspace_request(&mut self, window: WindowId, target: WorkspaceTarget) -> Response {
+        let Some(index) = self
+            .row_of_window(window)
+            .and_then(|row| self.workspace_index(row, target))
+        else {
+            return Response::error(no_workspace(target));
         };
         self.move_to_workspace(window, index);
         Response::Done
     }
 
-    fn workspaces_request(&mut self, number: Option<usize>) -> Response {
-        if let Some(number) = number {
-            let Some(index) = workspace_index(self.current_row(), number) else {
-                return Response::error(format!("no workspace {number}"));
+    fn go_to_workspace(
+        &mut self,
+        output: Option<&str>,
+        target: Option<WorkspaceTarget>,
+    ) -> Response {
+        let row = match output {
+            Some(name) => match self.shell.workspaces.row(name) {
+                Some(row) => Some(row),
+                None => return Response::error(format!("no output named {name}")),
+            },
+            None => self.current_row(),
+        };
+        let name = row.map(|row| row.output.clone());
+        if let Some(target) = target {
+            let Some(id) = row.and_then(|row| {
+                self.workspace_index(row, target)
+                    .and_then(|index| row.ids().get(index).copied())
+            }) else {
+                return Response::error(no_workspace(target));
             };
-            self.switch_workspace(index);
+            self.switch_workspace_to(id);
         }
-        let row = self.current_row();
+        let row = name.and_then(|name| self.shell.workspaces.row(&name));
         Response::Workspaces {
             count: row.map_or(1, Row::count),
             active: row.map_or(0, Row::active_index) + 1,
         }
     }
 
-    fn windows_info(&self) -> Vec<WindowInfo> {
+    pub(crate) fn workspace_list(&self) -> Vec<WorkspaceInfo> {
+        let current = self.current_row().map(|row| row.output.clone());
+        self.shell
+            .workspaces
+            .rows()
+            .iter()
+            .map(|row| WorkspaceInfo {
+                output: row.output.clone(),
+                count: row.count(),
+                active: row.active_index() + 1,
+                pointer: current.as_ref() == Some(&row.output),
+            })
+            .collect()
+    }
+
+    pub(crate) fn windows_matching(&self, matching: &WindowMatch) -> Vec<WindowId> {
+        let in_focus_order = |keep: &dyn Fn(&Window) -> bool| -> Vec<WindowId> {
+            self.shell
+                .focus_order
+                .iter()
+                .filter_map(|&id| self.shell.window(id))
+                .filter(|window| keep(window))
+                .map(|window| window.id)
+                .collect()
+        };
+        let pattern = |pattern: &str| regex::Regex::new(pattern).ok();
+        match matching {
+            WindowMatch::Focused => self.focused().into_iter().collect(),
+            WindowMatch::Id(id) => vec![*id],
+            WindowMatch::App(app) => pattern(app).map_or_else(Vec::new, |app| {
+                in_focus_order(&|window| app.is_match(&window.app_id()))
+            }),
+            WindowMatch::Title(title) => pattern(title).map_or_else(Vec::new, |title| {
+                in_focus_order(&|window| title.is_match(&window.title()))
+            }),
+            WindowMatch::Pid(pid) => in_focus_order(&|window| self.pid_of(window) == *pid),
+        }
+    }
+
+    fn pid_of(&self, window: &Window) -> i32 {
+        self.display
+            .get_client(window.wl_surface().id())
+            .ok()
+            .and_then(|client| client.get_credentials(&self.display).ok())
+            .map_or(0, |credentials| credentials.pid)
+    }
+
+    pub(crate) fn windows_info(&self, matching: Option<&WindowMatch>) -> Vec<WindowInfo> {
+        let picked = matching.map(|matching| self.windows_matching(matching));
         self.shell
             .windows
             .iter()
             .filter(|window| window.mapped)
+            .filter(|window| picked.as_ref().is_none_or(|ids| ids.contains(&window.id)))
             .map(|window| self.window_info(window))
             .collect()
     }
 
-    fn layers_info(&self) -> Vec<LayerInfo> {
+    pub(crate) fn layers_info(&self) -> Vec<LayerInfo> {
         let mut layers = Vec::new();
         for output in &self.shell.outputs {
             let map = layer_map_for_output(output);
@@ -433,15 +513,7 @@ impl State {
     }
 
     pub(crate) fn tell_keyboard_layout(&mut self) {
-        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-        let now = keyboard.with_xkb_state(self, |context| {
-            let xkb = context.xkb().lock().expect("the keymap");
-            let layouts: Vec<String> = xkb
-                .layouts()
-                .map(|layout| xkb.layout_name(layout).to_owned())
-                .collect();
-            (layouts, xkb.active_layout().0 as usize + 1)
-        });
+        let now = self.keyboard_layouts_now();
         if self.told_layout.as_ref() == Some(&now) {
             return;
         }
@@ -452,7 +524,19 @@ impl State {
             .retain_mut(|subscriber| subscriber.tell(&event));
     }
 
-    fn outputs_info(&self) -> Vec<OutputInfo> {
+    pub(crate) fn keyboard_layouts_now(&mut self) -> (Vec<String>, usize) {
+        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+        keyboard.with_xkb_state(self, |context| {
+            let xkb = context.xkb().lock().expect("the keymap");
+            let layouts: Vec<String> = xkb
+                .layouts()
+                .map(|layout| xkb.layout_name(layout).to_owned())
+                .collect();
+            (layouts, xkb.active_layout().0 as usize + 1)
+        })
+    }
+
+    pub(crate) fn outputs_info(&self) -> Vec<OutputInfo> {
         let primary = self.primary_output();
         let pointer = self
             .seat
@@ -661,15 +745,19 @@ impl State {
     }
 }
 
-/// A window is only handed to a waiter once it has a size, so a screenshot
-/// taken right after the wait sees it drawn.
-/// The index in `row` of the workspace of a number counted from 1.
-fn workspace_index(row: Option<&Row>, number: usize) -> Option<usize> {
-    number
-        .checked_sub(1)
-        .filter(|&index| index < row.map_or(0, Row::count))
+fn no_workspace(target: WorkspaceTarget) -> String {
+    match target {
+        WorkspaceTarget::Number(number) => format!("no workspace {number}"),
+        WorkspaceTarget::Back => "no workspace was shown before".to_owned(),
+        WorkspaceTarget::Empty => "no workspace is empty".to_owned(),
+        WorkspaceTarget::Left | WorkspaceTarget::Right | WorkspaceTarget::Last => {
+            "no workspace there".to_owned()
+        }
+    }
 }
 
+/// A window is only handed to a waiter once it has a size, so a screenshot
+/// taken right after the wait sees it drawn.
 fn ready(window: &Window, pattern: &str) -> bool {
     window.mapped
         && window.frame().size.w > 0

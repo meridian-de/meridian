@@ -443,7 +443,7 @@ fn repeat_follows_the_settings() {
 #[test]
 fn subscribers_hear_the_layout_in_use_change() {
     let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "de")]);
-    let events = session.subscribe();
+    let events = session.subscribe(&["keyboard-layout"]);
     session.request(Request::KeyboardLayouts(Some(LayoutSwitch::Next)));
     let heard = events
         .recv_timeout(std::time::Duration::from_secs(5))

@@ -1,8 +1,8 @@
 //! org.meridian.Brightness: the brightness of every display, from 0 to 1,
-//! for the top bar, the brightness keys and meridianctl. A built-in
-//! display's backlight is read from sysfs and set through logind, which
-//! lets the session's user set it; displays plugged in by cable are set
-//! over DDC/CI, when `org.meridian.displays` allows. What changes, here or
+//! for the top bar, the brightness keys and `meridian output brightness`. A
+//! built-in display's backlight is read from sysfs and set through logind,
+//! which lets the session's user set it; displays plugged in by cable are
+//! set over DDC/CI, when `org.meridian.displays` allows. What changes, here or
 //! by the firmware's own keys, is announced by `PropertiesChanged`.
 
 use std::{

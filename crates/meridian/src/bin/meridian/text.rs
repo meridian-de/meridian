@@ -1,7 +1,7 @@
 //! Answers and events as people read them: one line for each window,
 //! display or layer, in columns.
 
-use meridian::control::{LayerInfo, OutputInfo, Prioritized, WindowInfo};
+use meridian::control::{LayerInfo, OutputInfo, Prioritized, WindowInfo, WorkspaceInfo};
 use serde_json::Value;
 
 /// What an answer to `request` says, none when it says only that it went;
@@ -47,6 +47,11 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
                 .join("\n"),
         );
     }
+    if let Some(workspaces) = field("workspaces") {
+        return Some(workspaces_text(
+            &serde_json::from_value::<Vec<WorkspaceInfo>>(workspaces).ok()?,
+        ));
+    }
     if let (Some(count), Some(active)) = (field("count"), field("active")) {
         return Some(format!("Workspace {active} of {count}"));
     }
@@ -88,23 +93,79 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
 
 /// An event as a line, or the JSON as it is when it is of no known shape.
 pub fn event(event: &Value) -> String {
-    let window = serde_json::from_value::<WindowInfo>(event["window"].clone());
-    match (event["event"].as_str(), event["change"].as_str(), window) {
-        (Some("window"), Some(change), Ok(window)) => {
-            let what = match change {
-                "open" => "opened",
-                "close" => "closed",
-                "focus" => "focused",
-                "title" => "retitled",
-                other => other,
-            };
-            format!(
-                "{what:<9} {}  {}  {}",
-                window.id, window.app_id, window.title
-            )
-        }
-        _ => event.to_string(),
-    }
+    let of = |field: &str| event[field].as_str().unwrap_or_default();
+    let shown = match of("event") {
+        "window" => serde_json::from_value::<WindowInfo>(event["window"].clone())
+            .ok()
+            .map(|window| {
+                let what = match of("change") {
+                    "open" => "opened",
+                    "close" => "closed",
+                    "focus" => "focused",
+                    "title" => "retitled",
+                    "state" => "restated",
+                    "workspace" => "sent",
+                    "frame" => "reframed",
+                    other => other,
+                };
+                format!(
+                    "window {what:<9} {}  {}  {}",
+                    window.id, window.app_id, window.title
+                )
+            }),
+        "workspace" => serde_json::from_value::<WorkspaceInfo>(event["workspace"].clone())
+            .ok()
+            .map(|row| {
+                format!(
+                    "workspace {}  workspace {} of {}",
+                    row.output, row.active, row.count
+                )
+            }),
+        "output" => serde_json::from_value::<OutputInfo>(event["output"].clone())
+            .ok()
+            .map(|output| {
+                format!(
+                    "output {:<7}  {}  {}  scale {}",
+                    of("change"),
+                    output.name,
+                    place(output.width, output.height, output.x, output.y),
+                    output.scale
+                )
+            }),
+        "keyboard-layout" => event["layouts"]
+            .get(event["active"].as_u64().unwrap_or(0).saturating_sub(1) as usize)
+            .and_then(Value::as_str)
+            .map(|layout| format!("keyboard-layout {layout}")),
+        "overview" => Some(
+            if event["open"] == true {
+                "overview opened"
+            } else {
+                "overview closed"
+            }
+            .to_owned(),
+        ),
+        "lock" => Some(
+            if event["locked"] == true {
+                "locked"
+            } else {
+                "unlocked"
+            }
+            .to_owned(),
+        ),
+        "layer" => serde_json::from_value::<LayerInfo>(event["layer"].clone())
+            .ok()
+            .map(|layer| {
+                format!(
+                    "layer {:<8}  {}  {}  {}",
+                    of("change"),
+                    layer.namespace,
+                    layer.layer,
+                    layer.output
+                )
+            }),
+        _ => None,
+    };
+    shown.unwrap_or_else(|| event.to_string())
 }
 
 fn windows_text(windows: &[WindowInfo]) -> String {
@@ -168,6 +229,21 @@ fn outputs_text(outputs: &[OutputInfo]) -> String {
                     place(output.width, output.height, output.x, output.y),
                     format!("scale {}", output.scale),
                     states.join(", "),
+                ]
+            })
+            .collect(),
+    )
+    .join("\n")
+}
+
+fn workspaces_text(rows: &[WorkspaceInfo]) -> String {
+    columns(
+        rows.iter()
+            .map(|row| {
+                vec![
+                    row.output.clone(),
+                    format!("workspace {} of {}", row.active, row.count),
+                    if row.pointer { "pointer here" } else { "" }.to_owned(),
                 ]
             })
             .collect(),
@@ -288,14 +364,24 @@ mod tests {
         assert_eq!(answer("focus", &serde_json::json!({ "ok": true })), None);
         assert_eq!(
             answer(
-                "workspaces",
+                "workspace",
                 &serde_json::json!({ "ok": true, "count": 3, "active": 2 })
             ),
             Some("Workspace 2 of 3".to_owned())
         );
         assert_eq!(
             answer(
-                "keyboard-layouts",
+                "workspace",
+                &serde_json::json!({ "ok": true, "workspaces": [
+                    { "output": "DP-1", "count": 3, "active": 2, "pointer": true },
+                    { "output": "HDMI-A-1", "count": 1, "active": 1, "pointer": false },
+                ] })
+            ),
+            Some("DP-1      workspace 2 of 3  pointer here\nHDMI-A-1  workspace 1 of 1".to_owned())
+        );
+        assert_eq!(
+            answer(
+                "keyboard-layout",
                 &serde_json::json!({ "ok": true, "layouts": ["English (US)", "German"], "active": 2 })
             ),
             Some("  1  English (US)\n* 2  German".to_owned())

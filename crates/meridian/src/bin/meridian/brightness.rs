@@ -1,12 +1,12 @@
-//! `meridian brightness`: the displays' brightness, set through
+//! `meridian output brightness`: the displays' brightness, set through
 //! meridian-daemon on the session bus, shown on the shell's OSD.
 //!
 //! ```text
-//! brightness                       every display and its brightness
-//! brightness set [DISPLAY] LEVEL
-//! brightness up [DISPLAY] [STEP]   5% unless told
-//! brightness down [DISPLAY] [STEP]
-//! brightness osd LEVEL             shows LEVEL, setting nothing
+//! output brightness                         every display and its brightness
+//! output [DISPLAY] brightness LEVEL
+//! output [DISPLAY] brightness up [STEP]     5% unless told
+//! output [DISPLAY] brightness down [STEP]
+//! output brightness osd LEVEL               shows LEVEL, setting nothing
 //! ```
 //!
 //! DISPLAY is `current`, the one under the pointer and the default, `all`
@@ -23,8 +23,8 @@ const PATH: &str = "/org/meridian/Brightness";
 const INTERFACE: &str = "org.meridian.Brightness";
 const STEP: f64 = 0.05;
 
-pub const USAGE: &str = "Usage: meridian brightness [set|up|down] [current|all|DISPLAY] \
-                         [LEVEL], or brightness osd LEVEL";
+pub const USAGE: &str = "Usage: meridian output [current|all|DISPLAY] brightness \
+                         [LEVEL | up [STEP] | down [STEP]], or output brightness osd LEVEL";
 
 /// Why it stopped: a mistake in how it was run, or something that did not
 /// work.
@@ -70,27 +70,21 @@ fn target(word: &str) -> Target {
     }
 }
 
-fn parse(arguments: &[String]) -> Result<Option<(Target, Change)>, Failure> {
+fn parse(display: Option<&str>, words: &[String]) -> Result<Option<(Target, Change)>, Failure> {
     let usage = || Failure::Usage(USAGE.to_owned());
-    let Some((verb, rest)) = arguments.split_first() else {
-        return Ok(None);
-    };
-    let (target, value) = match rest {
-        [] => (Target::Current, None),
-        [word] => match level(word) {
-            Some(value) => (Target::Current, Some(value)),
-            None => (target(word), None),
-        },
-        [display, word] => (target(display), Some(level(word).ok_or_else(usage)?)),
+    let step = |word: Option<&String>| word.map_or(Some(STEP), |word| level(word));
+    let change = match words {
+        [] => return Ok(None),
+        [verb, rest @ ..] if verb == "up" && rest.len() <= 1 => {
+            Change::By(step(rest.first()).ok_or_else(usage)?)
+        }
+        [verb, rest @ ..] if verb == "down" && rest.len() <= 1 => {
+            Change::By(-step(rest.first()).ok_or_else(usage)?)
+        }
+        [word] => Change::Set(level(word).ok_or_else(usage)?),
         _ => return Err(usage()),
     };
-    let change = match verb.as_str() {
-        "set" => Change::Set(value.ok_or_else(usage)?),
-        "up" => Change::By(value.unwrap_or(STEP)),
-        "down" => Change::By(-value.unwrap_or(STEP)),
-        _ => return Err(usage()),
-    };
-    Ok(Some((target, change)))
+    Ok(Some((display.map_or(Target::Current, target), change)))
 }
 
 fn session_bus() -> Result<DBusConnection, Failure> {
@@ -155,20 +149,25 @@ fn show(bus: &DBusConnection, level: f64) {
     );
 }
 
-/// Runs `arguments`, after `brightness`, and prints the displays as they
-/// then are; `current` is the display under the pointer, when known.
-pub fn run(arguments: &[String], current: Option<&str>) -> Result<String, Failure> {
+/// Runs `words`, after `brightness`, on the displays `display` names, and
+/// answers with the displays as they then are; `current` is the display
+/// under the pointer, when known.
+pub fn run(
+    display: Option<&str>,
+    words: &[String],
+    current: Option<&str>,
+) -> Result<serde_json::Value, Failure> {
     let bus = session_bus()?;
-    if arguments.first().map(String::as_str) == Some("osd") {
-        let value = match arguments {
+    if words.first().map(String::as_str) == Some("osd") {
+        let value = match words {
             [_, word] => level(word),
             _ => None,
         }
         .ok_or_else(|| Failure::Usage(USAGE.to_owned()))?;
         show(&bus, value.clamp(0.0, 1.0));
-        return Ok(json!({ "ok": true }).to_string());
+        return Ok(json!({ "ok": true }));
     }
-    let Some((target, change)) = parse(arguments)? else {
+    let Some((target, change)) = parse(display, words)? else {
         return Ok(listed(&displays(&bus)?));
     };
     let known = displays(&bus)?;
@@ -208,14 +207,14 @@ pub fn run(arguments: &[String], current: Option<&str>) -> Result<String, Failur
     Ok(listed(&displays(&bus)?))
 }
 
-fn listed(displays: &[(String, f64, bool)]) -> String {
+fn listed(displays: &[(String, f64, bool)]) -> serde_json::Value {
     let displays: Vec<_> = displays
         .iter()
         .map(|(name, level, external)| {
             json!({ "name": name, "brightness": level, "external": external })
         })
         .collect();
-    json!({ "ok": true, "displays": displays }).to_string()
+    json!({ "ok": true, "displays": displays })
 }
 
 #[cfg(test)]
@@ -240,24 +239,24 @@ mod tests {
     #[test]
     fn the_display_is_the_current_one_unless_named() {
         assert_eq!(
-            parse(&words("set 40")).ok().flatten(),
+            parse(None, &words("40")).ok().flatten(),
             Some((Target::Current, Change::Set(0.4)))
         );
         assert_eq!(
-            parse(&words("up DP-1 10")).ok().flatten(),
+            parse(Some("DP-1"), &words("up 10")).ok().flatten(),
             Some((Target::Named("DP-1".to_owned()), Change::By(0.1)))
         );
         assert_eq!(
-            parse(&words("down *")).ok().flatten(),
+            parse(Some("*"), &words("down")).ok().flatten(),
             Some((Target::All, Change::By(-0.05)))
         );
         assert_eq!(
-            parse(&words("up")).ok().flatten(),
+            parse(None, &words("up")).ok().flatten(),
             Some((Target::Current, Change::By(0.05)))
         );
-        assert!(parse(&words("")).is_ok_and(|asked| asked.is_none()));
-        assert!(parse(&words("set")).is_err());
-        assert!(parse(&words("brighter")).is_err());
-        assert!(parse(&words("set DP-1 lots")).is_err());
+        assert!(parse(None, &words("")).is_ok_and(|asked| asked.is_none()));
+        assert!(parse(None, &words("brighter")).is_err());
+        assert!(parse(None, &words("up lots")).is_err());
+        assert!(parse(Some("DP-1"), &words("40 50")).is_err());
     }
 }

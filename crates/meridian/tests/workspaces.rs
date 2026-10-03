@@ -7,7 +7,10 @@ mod support;
 
 use meridian::{
     config::BackendKind,
-    control::{Image, KeyAction, PointerAction, Request, Response, Shot, Switch, WindowInfo},
+    control::{
+        Image, KeyAction, PointerAction, Request, Response, Shot, Switch, WindowInfo,
+        WorkspaceTarget,
+    },
     settings::WorkspaceCount,
 };
 use smithay::utils::Size;
@@ -214,7 +217,7 @@ fn a_dialog_goes_with_its_parent() {
         .expect("the parent");
     session.request(Request::MoveToWorkspace {
         window: parent.id,
-        workspace: 2,
+        workspace: WorkspaceTarget::Number(2),
     });
     for window in session.windows() {
         let wanted = if window.app_id == "other" { 1 } else { 2 };
@@ -436,6 +439,77 @@ fn the_shortcuts_work_on_the_display_the_pointer_is_on() {
     assert_eq!(workspaces(&session, None), (2, 1));
 }
 
+fn go(session: &Session, output: Option<&str>, target: WorkspaceTarget) -> Response {
+    session
+        .ask(Request::GoToWorkspace {
+            output: output.map(str::to_owned),
+            target,
+        })
+        .recv()
+        .unwrap()
+}
+
+#[test]
+fn workspaces_are_gone_to_by_where_they_are_from_the_one_shown() {
+    let session = Session::start();
+    let (_first, _) = open(&session, "first", RED);
+    assert_eq!(
+        go(&session, None, WorkspaceTarget::Back),
+        Response::Error("no workspace was shown before".to_owned())
+    );
+    assert_eq!(
+        go(&session, None, WorkspaceTarget::Empty),
+        Response::Workspaces {
+            count: 2,
+            active: 2
+        }
+    );
+    assert_eq!(
+        go(&session, None, WorkspaceTarget::Back),
+        Response::Workspaces {
+            count: 2,
+            active: 1
+        }
+    );
+    assert_eq!(
+        go(&session, None, WorkspaceTarget::Left),
+        Response::Workspaces {
+            count: 2,
+            active: 1
+        },
+        "prev stops at the first"
+    );
+}
+
+#[test]
+fn a_workspace_is_gone_to_on_the_display_named() {
+    let session = two_displays();
+    let (_left, _) = open_at(&session, WIDTH / 2, "left", RED);
+    let (_right, _) = open_at(&session, WIDTH + WIDTH / 2, "right", GREEN);
+    point_at(&session, WIDTH / 2);
+    let right = session.outputs()[1].name.clone();
+    assert_eq!(
+        go(&session, Some(&right), WorkspaceTarget::Number(2)),
+        Response::Workspaces {
+            count: 2,
+            active: 2
+        }
+    );
+    assert_eq!(workspaces(&session, None), (2, 1), "the left one stayed");
+    match session.request(Request::WorkspaceList) {
+        Response::WorkspaceList(rows) => {
+            let shown: Vec<(usize, bool)> =
+                rows.iter().map(|row| (row.active, row.pointer)).collect();
+            assert_eq!(shown, [(1, true), (2, false)]);
+        }
+        other => panic!("workspace list: {other:?}"),
+    }
+    assert_eq!(
+        go(&session, Some("HDMI-9"), WorkspaceTarget::Number(1)),
+        Response::Error("no output named HDMI-9".to_owned())
+    );
+}
+
 #[test]
 fn an_unplugged_display_hands_its_workspaces_to_the_first() {
     let session = two_displays();
@@ -443,7 +517,7 @@ fn an_unplugged_display_hands_its_workspaces_to_the_first() {
     let (_second, second) = open(&session, "second", BLUE);
     session.request(Request::MoveToWorkspace {
         window: second.id,
-        workspace: 2,
+        workspace: WorkspaceTarget::Number(2),
     });
     assert_eq!(session.window(second.id).workspace, 2);
     let right = session.outputs()[1].name.clone();

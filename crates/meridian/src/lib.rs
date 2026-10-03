@@ -16,6 +16,7 @@ mod curtain;
 mod desktop_icons;
 mod dialogs;
 mod eis;
+mod events;
 mod gestures;
 mod glass;
 mod global_shortcuts;

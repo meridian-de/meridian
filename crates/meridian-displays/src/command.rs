@@ -1,28 +1,14 @@
-//! The displays command: shows the displays and sets them up, keeping what
-//! it sets for the next time the same displays are plugged in.
+//! Setting the displays up for `meridian output`, keeping what it sets for
+//! the next time the same displays are plugged in.
 
-use std::process::ExitCode;
+use std::fmt;
 
 use crate::{
     arrangement::{self, Head, Setup},
     client::{Error, Outputs},
 };
 
-const USAGE: &str = "\
-Usage: {0} show [--modes]
-       {0} set [--dry-run] DISPLAY [--on | --off] [--mode WIDTHxHEIGHT[@HZ]]
-              [--scale SCALE] [--transform TRANSFORM] [--position X,Y] [--vrr on|off]
-              [--hdr on|off] [DISPLAY ...]
-       {0} mirror [--dry-run]
-       {0} join [--dry-run]
-       {0} primary DISPLAY | none
-TRANSFORM is normal, 90, 180, 270, flipped, flipped-90, flipped-180 or flipped-270.
---vrr turns the variable refresh rate on or off, where the display has one, and --hdr high
-dynamic range, where the display can show it.
-Changes are kept for the next time the same displays are plugged in.
-";
-
-const TRANSFORMS: [&str; 8] = [
+pub const TRANSFORMS: [&str; 8] = [
     "normal",
     "90",
     "180",
@@ -33,7 +19,22 @@ const TRANSFORMS: [&str; 8] = [
     "flipped-270",
 ];
 
-enum Failure {
+/// The words a display is set up with, those that take a value first.
+pub const SETTINGS: [&str; 8] = [
+    "mode",
+    "scale",
+    "position",
+    "transform",
+    "vrr",
+    "hdr",
+    "on",
+    "off",
+];
+
+/// Why a command stops: a mistake in how it was run, or something that
+/// did not work.
+#[derive(Debug)]
+pub enum Failure {
     Usage(String),
     Failed(String),
 }
@@ -48,6 +49,14 @@ impl Failure {
     }
 }
 
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Usage(message) | Self::Failed(message) => f.write_str(message),
+        }
+    }
+}
+
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         match error {
@@ -55,23 +64,6 @@ impl From<Error> for Failure {
             Error::Unmanaged | Error::Lost => Self::failed(error.to_string()),
         }
     }
-}
-
-enum Command {
-    Show {
-        modes: bool,
-    },
-    Set {
-        requests: Vec<Request>,
-        dry_run: bool,
-    },
-    Mirror {
-        dry_run: bool,
-    },
-    Join {
-        dry_run: bool,
-    },
-    Primary(String),
 }
 
 #[derive(Default)]
@@ -86,92 +78,25 @@ struct Request {
     hdr: Option<bool>,
 }
 
-/// Runs the command with `arguments`, `program` being how it is called
-/// in its usage.
-pub fn run(program: &str, arguments: &[String]) -> ExitCode {
-    if matches!(
-        arguments.first().map(String::as_str),
-        Some("-h" | "--help" | "help")
-    ) {
-        print!("{}", USAGE.replace("{0}", program));
-        return ExitCode::SUCCESS;
-    }
-    let result = parse(arguments)
-        .and_then(|command| command.ok_or(Failure::usage("")))
-        .and_then(execute);
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(Failure::Usage(message)) if message.is_empty() => {
-            eprint!("{}", USAGE.replace("{0}", program));
-            ExitCode::from(2)
-        }
-        Err(Failure::Usage(message)) => {
-            eprintln!("{message}");
-            ExitCode::from(2)
-        }
-        Err(Failure::Failed(message)) => {
-            eprintln!("{message}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn parse(arguments: &[String]) -> Result<Option<Command>, Failure> {
-    let Some((command, rest)) = arguments.split_first() else {
-        return Ok(None);
-    };
-    let flags = |allowed: &str| -> Option<bool> {
-        match rest {
-            [] => Some(false),
-            [flag] if flag == allowed => Some(true),
-            _ => None,
-        }
-    };
-    Ok(match command.as_str() {
-        "show" => flags("--modes").map(|modes| Command::Show { modes }),
-        "mirror" => flags("--dry-run").map(|dry_run| Command::Mirror { dry_run }),
-        "join" => flags("--dry-run").map(|dry_run| Command::Join { dry_run }),
-        "primary" => match rest {
-            [name] => Some(Command::Primary(name.clone())),
-            _ => None,
-        },
-        "set" => {
-            let (requests, dry_run) = parse_requests(rest)?;
-            Some(Command::Set { requests, dry_run })
-        }
-        _ => None,
-    })
-}
-
-fn parse_requests(arguments: &[String]) -> Result<(Vec<Request>, bool), Failure> {
+fn parse_settings(words: &[String], names: &[String]) -> Result<Vec<Request>, Failure> {
     let mut requests: Vec<Request> = Vec::new();
-    let mut dry_run = false;
-    let mut arguments = arguments.iter();
-    while let Some(argument) = arguments.next() {
-        if argument == "--dry-run" {
-            dry_run = true;
-            continue;
-        }
-        if !argument.starts_with("--") {
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        if names.contains(word) {
             requests.push(Request {
-                name: argument.clone(),
+                name: word.clone(),
                 ..Request::default()
             });
             continue;
         }
         let Some(request) = requests.last_mut() else {
-            return Err(Failure::usage(format!(
-                "{argument} comes before any display"
-            )));
+            return Err(Failure::failed(format!("no display {word}")));
         };
-        let takes_value = matches!(
-            argument.as_str(),
-            "--mode" | "--scale" | "--transform" | "--position" | "--vrr" | "--hdr"
-        );
+        let takes_value = SETTINGS[..6].contains(&word.as_str());
         let value = if takes_value {
-            arguments
+            words
                 .next()
-                .ok_or_else(|| Failure::usage(format!("{argument} needs a value")))?
+                .ok_or_else(|| Failure::usage(format!("{word} needs a value")))?
                 .as_str()
         } else {
             ""
@@ -179,15 +104,13 @@ fn parse_requests(arguments: &[String]) -> Result<(Vec<Request>, bool), Failure>
         let switch = |value: &str| match value {
             "on" => Ok(true),
             "off" => Ok(false),
-            _ => Err(Failure::usage(format!(
-                "{argument} is on or off, not {value}"
-            ))),
+            _ => Err(Failure::usage(format!("{word} is on or off, not {value}"))),
         };
-        match argument.as_str() {
-            "--on" => request.enabled = Some(true),
-            "--off" => request.enabled = Some(false),
-            "--mode" => request.mode = Some(value.to_owned()),
-            "--scale" => {
+        match word.as_str() {
+            "on" => request.enabled = Some(true),
+            "off" => request.enabled = Some(false),
+            "mode" => request.mode = Some(value.to_owned()),
+            "scale" => {
                 let scale = value
                     .parse::<f64>()
                     .ok()
@@ -195,67 +118,120 @@ fn parse_requests(arguments: &[String]) -> Result<(Vec<Request>, bool), Failure>
                     .ok_or_else(|| Failure::usage(format!("not a scale: {value}")))?;
                 request.scale = Some(scale);
             }
-            "--transform" => {
+            "transform" => {
                 let index = TRANSFORMS
                     .iter()
                     .position(|name| *name == value)
                     .ok_or_else(|| Failure::usage(format!("not a transform: {value}")))?;
                 request.transform = Some(index as u32);
             }
-            "--position" => {
+            "position" => {
                 let position = value
                     .split_once(',')
                     .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
                     .ok_or_else(|| Failure::usage(format!("not a position: {value}")))?;
                 request.position = Some(position);
             }
-            "--vrr" => request.variable_refresh_rate = Some(switch(value)?),
-            "--hdr" => request.hdr = Some(switch(value)?),
-            _ => return Err(Failure::usage(format!("unknown option {argument}"))),
+            "vrr" => request.variable_refresh_rate = Some(switch(value)?),
+            "hdr" => request.hdr = Some(switch(value)?),
+            _ => {
+                return Err(Failure::usage(format!(
+                    "{word} is neither a display nor a setting"
+                )));
+            }
         }
     }
-    if requests.is_empty() {
-        return Err(Failure::usage("set needs a display"));
+    if let Some(bare) = requests.iter().find(|request| {
+        request.enabled.is_none()
+            && request.mode.is_none()
+            && request.scale.is_none()
+            && request.transform.is_none()
+            && request.position.is_none()
+            && request.variable_refresh_rate.is_none()
+            && request.hdr.is_none()
+    }) {
+        return Err(Failure::usage(format!("nothing to set on {}", bare.name)));
     }
-    Ok((requests, dry_run))
+    Ok(requests)
 }
 
-fn execute(command: Command) -> Result<(), Failure> {
+/// Prints every display, or only the one named, with their modes when
+/// asked.
+///
+/// # Errors
+/// When there is no compositor to ask, or no display of that name.
+pub fn show(only: Option<&str>, modes: bool) -> Result<(), Failure> {
     let mut outputs = Outputs::connect()?;
-    match command {
-        Command::Show { modes } => show(&mut outputs, modes),
-        Command::Primary(name) => choose_primary(&outputs, &name),
-        Command::Set { requests, dry_run } => {
-            let setups = set_up(&outputs, &requests)?;
-            change(&mut outputs, &setups, dry_run)
-        }
-        Command::Join { dry_run } => {
-            let mut setups = outputs.setups();
-            arrangement::join(&mut setups);
-            change(&mut outputs, &setups, dry_run)
-        }
-        Command::Mirror { dry_run } => {
-            let mut setups = outputs.setups();
-            if setups.iter().filter(|setup| setup.enabled).count() < 2 {
-                return Err(Failure::failed("mirroring needs two displays that are on"));
-            }
-            if !arrangement::mirror(&mut setups) {
-                return Err(Failure::failed(
-                    "the displays that are on have no resolution in common",
-                ));
-            }
-            change(&mut outputs, &setups, dry_run)
-        }
+    if let Some(name) = only
+        && !outputs.heads().iter().any(|head| head.name == name)
+    {
+        return Err(Failure::failed(format!("no display {name}")));
     }
+    print_heads(&mut outputs, only, modes)
+}
+
+/// Sets displays up as `words` say: a display's name, what it is set to,
+/// and so on for the next; kept unless told otherwise.
+///
+/// # Errors
+/// When the words do not read as a setup, or the displays cannot be set
+/// up that way.
+pub fn set(words: &[String], dry_run: bool, keep: bool) -> Result<(), Failure> {
+    let mut outputs = Outputs::connect()?;
+    let names: Vec<String> = outputs.heads().into_iter().map(|head| head.name).collect();
+    let requests = parse_settings(words, &names)?;
+    let setups = set_up(&outputs, &requests)?;
+    change(&mut outputs, &setups, dry_run, keep)
+}
+
+/// Every display showing the same, at a resolution they all have.
+///
+/// # Errors
+/// When fewer than two displays are on, or they share no resolution.
+pub fn mirror(dry_run: bool, keep: bool) -> Result<(), Failure> {
+    let mut outputs = Outputs::connect()?;
+    let mut setups = outputs.setups();
+    if setups.iter().filter(|setup| setup.enabled).count() < 2 {
+        return Err(Failure::failed("mirroring needs two displays that are on"));
+    }
+    if !arrangement::mirror(&mut setups) {
+        return Err(Failure::failed(
+            "the displays that are on have no resolution in common",
+        ));
+    }
+    change(&mut outputs, &setups, dry_run, keep)
+}
+
+/// The displays side by side.
+///
+/// # Errors
+/// When the displays cannot be set up that way.
+pub fn join(dry_run: bool, keep: bool) -> Result<(), Failure> {
+    let mut outputs = Outputs::connect()?;
+    let mut setups = outputs.setups();
+    arrangement::join(&mut setups);
+    change(&mut outputs, &setups, dry_run, keep)
+}
+
+/// Keeps `name` as the primary display, or none.
+///
+/// # Errors
+/// When there is no such display, it is off, or nothing keeps settings.
+pub fn primary(name: &str) -> Result<(), Failure> {
+    let outputs = Outputs::connect()?;
+    choose_primary(&outputs, name)
 }
 
 fn describe_refresh(refresh: i32) -> String {
     format!("{:.3} Hz", f64::from(refresh) / 1000.0)
 }
 
-fn show(outputs: &mut Outputs, modes: bool) -> Result<(), Failure> {
+fn print_heads(outputs: &mut Outputs, only: Option<&str>, modes: bool) -> Result<(), Failure> {
     let primary = outputs.primary();
     for head in outputs.heads() {
+        if only.is_some_and(|name| name != head.name) {
+            continue;
+        }
         println!("{} \"{}\"", head.name, head.description);
         if primary.as_deref() == Some(head.name.as_str()) {
             println!("  primary");
@@ -412,7 +388,12 @@ fn choose_primary(outputs: &Outputs, name: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn change(outputs: &mut Outputs, setups: &[Setup], dry_run: bool) -> Result<(), Failure> {
+fn change(
+    outputs: &mut Outputs,
+    setups: &[Setup],
+    dry_run: bool,
+    keep: bool,
+) -> Result<(), Failure> {
     for setup in setups.iter().filter(|setup| setup.enabled) {
         let head = &setup.head;
         if setup.variable_refresh_rate
@@ -442,7 +423,7 @@ fn change(outputs: &mut Outputs, setups: &[Setup], dry_run: bool) -> Result<(), 
     // The displays as they turned out, which the compositor describes right
     // after it answers.
     outputs.roundtrip()?;
-    if !outputs.keep(outputs.primary().as_deref()) {
+    if keep && !outputs.keep(outputs.primary().as_deref()) {
         eprintln!("the displays are set up, but there are no settings to keep them in");
     }
     Ok(())

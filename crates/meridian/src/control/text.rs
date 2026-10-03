@@ -1,6 +1,6 @@
 //! The control socket's wire format: one request a line, its words split by
 //! the unit separator (or spaces, when there is none), and one line of JSON
-//! back.
+//! back. The words are those of the `meridian` command.
 
 use std::{path::PathBuf, time::Duration};
 
@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     KeyAction, LayoutSwitch, PointerAction, Request, Response, SearchSignal, Shot, Switch,
+    WindowMatch, WorkspaceTarget,
 };
 use crate::window::WindowId;
 
@@ -58,34 +59,132 @@ pub fn split(line: &str) -> Vec<&str> {
         .collect()
 }
 
-pub fn parse(words: &[&str]) -> Result<Line, ParseError> {
-    let (&command, arguments) = words.split_first().ok_or("empty request")?;
+/// Reads a request; `windows` tells which windows a match picks, most
+/// recently focused first.
+pub fn parse(
+    words: &[&str],
+    windows: &dyn Fn(&WindowMatch) -> Vec<WindowId>,
+) -> Result<Line, ParseError> {
+    let (&noun, arguments) = words.split_first().ok_or("empty request")?;
     let single = |request| Ok(Line::of(request));
-    let window = || -> Result<WindowId, ParseError> {
-        arguments
-            .first()
-            .and_then(|id| id.parse().ok())
-            .map(WindowId)
-            .ok_or_else(|| format!("{command} needs a window id").into())
-    };
-    match command {
-        "windows" => single(Request::Windows),
-        "outputs" => single(Request::Outputs),
-        "quit" => single(Request::Quit),
-        "plug" => single(Request::Plug),
-        "unplug" => match arguments {
-            [name] => single(Request::Unplug((*name).to_owned())),
-            _ => Err("unplug needs an output name".into()),
+    match (noun, arguments) {
+        ("window", arguments) => window(arguments, windows),
+        ("workspace", arguments) => workspace(arguments),
+        ("output", []) => single(Request::Outputs),
+        ("layer", []) => single(Request::Layers),
+        ("priority", []) => single(Request::Priority),
+        ("color", []) => single(Request::PickColor),
+        ("quit", []) => single(Request::Quit),
+        ("keyboard-layout", arguments) => keyboard_layout(arguments),
+        ("screenshot", arguments) => screenshot(arguments),
+        ("input", ["pointer", rest @ ..]) => pointer(rest),
+        ("input", ["key", rest @ ..]) => key(rest),
+        ("input", ["type"]) => Err("input type needs text".into()),
+        ("input", ["type", text @ ..]) => single(Request::Type(text.join(" "))),
+        ("test", ["wait", rest @ ..]) => wait(rest),
+        ("test", ["plug"]) => single(Request::Plug),
+        ("test", ["unplug", name]) => single(Request::Unplug((*name).to_owned())),
+        ("test", ["unplug", ..]) => Err("test unplug needs an output name".into()),
+        ("overview", []) => single(Request::Overview(None)),
+        ("overview", [word]) => single(Request::Overview(Some(switch(word)?))),
+        ("overview", _) => Err("overview takes on, off or toggle".into()),
+        ("overview-search", ["filled"]) => single(Request::OverviewSearch(SearchSignal::Filled)),
+        ("overview-search", ["emptied"]) => single(Request::OverviewSearch(SearchSignal::Emptied)),
+        ("overview-search", ["ended"]) => single(Request::OverviewSearch(SearchSignal::Ended)),
+        ("overview-search", _) => Err("overview-search takes filled, emptied or ended".into()),
+        ("dock-reach", [pixels]) => match pixels.parse::<i32>() {
+            Ok(pixels) if pixels >= 0 => single(Request::DockReach(pixels)),
+            _ => Err(format!("dock-reach takes a number of pixels, not {pixels}").into()),
         },
-        "focus" => single(Request::Focus(window()?)),
-        "close" => single(Request::Close(window()?)),
-        "maximize" | "minimize" | "fullscreen" | "above" | "sticky" => {
-            let id = window()?;
-            let switch = match arguments.get(1) {
-                None => Switch::Toggle,
-                Some(word) => switch(word)?,
+        ("dock-reach", _) => Err("dock-reach takes a number of pixels".into()),
+        ("output" | "layer" | "priority" | "color" | "quit" | "input" | "test", [first, ..]) => {
+            Err(format!("{noun} does not take {first}").into())
+        }
+        (other, _) => Err(format!("unknown request {other}").into()),
+    }
+}
+
+fn window_match(word: &str) -> Option<Result<WindowMatch, ParseError>> {
+    let regex = |pattern: &str, matching: fn(String) -> WindowMatch| {
+        regex::Regex::new(pattern)
+            .map(|_| matching(pattern.to_owned()))
+            .map_err(|error| format!("{word} is no pattern: {error}").into())
+    };
+    if let Ok(id) = word.parse() {
+        return Some(Ok(WindowMatch::Id(WindowId(id))));
+    }
+    let (kind, value) = word.split_once(':')?;
+    Some(match kind {
+        "app" => regex(value, WindowMatch::App),
+        "title" => regex(value, WindowMatch::Title),
+        "pid" => value
+            .parse()
+            .map(WindowMatch::Pid)
+            .map_err(|_| format!("{value} is no pid").into()),
+        _ => return None,
+    })
+}
+
+const WINDOW_VERBS: [&str; 12] = [
+    "focused",
+    "focus",
+    "close",
+    "maximize",
+    "minimize",
+    "fullscreen",
+    "above",
+    "sticky",
+    "move",
+    "resize",
+    "workspace",
+    "pick",
+];
+
+fn window(
+    arguments: &[&str],
+    windows: &dyn Fn(&WindowMatch) -> Vec<WindowId>,
+) -> Result<Line, ParseError> {
+    // The window a word names, the focused one without it.
+    let one = |word: Option<&&str>| -> Result<WindowId, ParseError> {
+        let Some(word) = word else {
+            return windows(&WindowMatch::Focused)
+                .first()
+                .copied()
+                .ok_or_else(|| "no window is focused".into());
+        };
+        let matching = window_match(word).unwrap_or_else(|| {
+            Err(format!("{word} names no window: give an ID, app:, title: or pid:").into())
+        })?;
+        windows(&matching)
+            .first()
+            .copied()
+            .ok_or_else(|| format!("no window matches {word}").into())
+    };
+    let single = |request| Ok(Line::of(request));
+    let Some((&verb, rest)) = arguments.split_first() else {
+        return single(Request::Windows(None));
+    };
+    if !WINDOW_VERBS.contains(&verb) {
+        return match (window_match(verb), rest) {
+            (Some(matching), []) => single(Request::Windows(Some(matching?))),
+            _ => Err(format!("unknown window request {verb}").into()),
+        };
+    }
+    let numbers = |first: &str, second: &str| first.parse().ok().zip(second.parse().ok());
+    match (verb, rest) {
+        ("focused", []) => single(Request::Window(one(None)?)),
+        ("focus", [] | [_]) => single(Request::Focus(one(rest.first())?)),
+        ("close", [] | [_]) => single(Request::Close(one(rest.first())?)),
+        ("maximize" | "minimize" | "fullscreen" | "above" | "sticky", [] | [_] | [_, _]) => {
+            let (target, state) = match rest {
+                [word] if switch(word).is_ok() => (None, Some(word)),
+                [target] => (Some(target), None),
+                [target, state] => (Some(target), Some(state)),
+                _ => (None, None),
             };
-            single(match command {
+            let id = one(target)?;
+            let switch = state.map_or(Ok(Switch::Toggle), |word| switch(word))?;
+            single(match verb {
                 "maximize" => Request::Maximize(id, switch),
                 "minimize" => Request::Minimize(id, switch),
                 "above" => Request::Above(id, switch),
@@ -93,14 +192,11 @@ pub fn parse(words: &[&str]) -> Result<Line, ParseError> {
                 _ => Request::Fullscreen(id, switch),
             })
         }
-        "move" | "resize" => {
-            let id = window()?;
-            let pair = match arguments {
-                [_, first, second, ..] => first.parse().ok().zip(second.parse().ok()),
-                _ => None,
-            };
-            let (first, second) = pair.ok_or_else(|| format!("{command} needs two numbers"))?;
-            single(if command == "move" {
+        ("move" | "resize", [.., first, second]) if rest.len() <= 3 => {
+            let id = one(rest.first().filter(|_| rest.len() == 3))?;
+            let (first, second) =
+                numbers(first, second).ok_or_else(|| format!("window {verb} needs two numbers"))?;
+            single(if verb == "move" {
                 Request::Move {
                     window: id,
                     x: first,
@@ -114,72 +210,60 @@ pub fn parse(words: &[&str]) -> Result<Line, ParseError> {
                 }
             })
         }
-        "screenshot" => screenshot(arguments),
-        "pointer" => pointer(arguments),
-        "key" => key(arguments),
-        "type" if arguments.is_empty() => Err("type needs text".into()),
-        "type" => single(Request::Type(arguments.join(" "))),
-        "wait" => wait(arguments),
-        "overview" => match arguments {
-            [] => single(Request::Overview(None)),
-            [word] => single(Request::Overview(Some(switch(word)?))),
-            _ => Err("overview takes on, off or toggle".into()),
-        },
-        "overview-search" => match arguments {
-            ["filled"] => single(Request::OverviewSearch(SearchSignal::Filled)),
-            ["emptied"] => single(Request::OverviewSearch(SearchSignal::Emptied)),
-            ["ended"] => single(Request::OverviewSearch(SearchSignal::Ended)),
-            _ => Err("overview-search takes filled, emptied or ended".into()),
-        },
-        "workspaces" => workspaces(arguments),
-        "layers" => single(Request::Layers),
-        "priority" => single(Request::Priority),
-        "color" => single(Request::PickColor),
-        "dock-reach" => match arguments {
-            [pixels] => match pixels.parse::<i32>() {
-                Ok(pixels) if pixels >= 0 => single(Request::DockReach(pixels)),
-                _ => Err(format!("dock-reach takes a number of pixels, not {pixels}").into()),
-            },
-            _ => Err("dock-reach takes a number of pixels".into()),
-        },
-        "keyboard-layouts" => keyboard_layouts(arguments),
-        "move-to-workspace" => {
-            let id = window()?;
-            let workspace = arguments
-                .get(1)
-                .and_then(|number| number.parse().ok())
-                .ok_or("move-to-workspace needs a workspace number")?;
+        ("move" | "resize", _) => Err(format!("window {verb} needs two numbers").into()),
+        ("workspace", [.., target]) if rest.len() <= 2 => {
+            let id = one(rest.first().filter(|_| rest.len() == 2))?;
             single(Request::MoveToWorkspace {
                 window: id,
-                workspace,
+                workspace: workspace_target(target)?,
             })
         }
-        other => Err(format!("unknown request {other}").into()),
+        ("workspace", _) => Err("window workspace needs a workspace".into()),
+        (verb, _) => Err(format!("window {verb} takes fewer words").into()),
     }
 }
 
-fn workspaces(arguments: &[&str]) -> Result<Line, ParseError> {
-    match arguments {
-        [] => Ok(Line::of(Request::Workspaces(None))),
-        [number] => number
-            .parse()
-            .map(|number| Line::of(Request::Workspaces(Some(number))))
-            .map_err(|_| format!("no workspace {number}").into()),
-        _ => Err("workspaces takes one workspace number at most".into()),
-    }
+fn workspace_target(word: &str) -> Result<WorkspaceTarget, ParseError> {
+    Ok(match word {
+        "next" => WorkspaceTarget::Right,
+        "prev" => WorkspaceTarget::Left,
+        "back" => WorkspaceTarget::Back,
+        "last" => WorkspaceTarget::Last,
+        "empty" => WorkspaceTarget::Empty,
+        number => match number.parse() {
+            Ok(number) if number > 0 => WorkspaceTarget::Number(number),
+            _ => return Err(format!("no workspace {word}").into()),
+        },
+    })
 }
 
-fn keyboard_layouts(arguments: &[&str]) -> Result<Line, ParseError> {
+fn workspace(arguments: &[&str]) -> Result<Line, ParseError> {
+    let (target, output) = match arguments {
+        [] => return Ok(Line::of(Request::WorkspaceList)),
+        ["go", target] => (target, None),
+        ["go", target, "--output", name] | ["go", "--output", name, target] => {
+            (target, Some((*name).to_owned()))
+        }
+        ["go", ..] => return Err("workspace go needs a workspace".into()),
+        _ => return Err("workspace takes go and a workspace".into()),
+    };
+    Ok(Line::of(Request::GoToWorkspace {
+        output,
+        target: workspace_target(target)?,
+    }))
+}
+
+fn keyboard_layout(arguments: &[&str]) -> Result<Line, ParseError> {
     let switch = match arguments {
         [] => None,
         ["next"] => Some(LayoutSwitch::Next),
-        ["prev" | "previous"] => Some(LayoutSwitch::Previous),
+        ["prev"] => Some(LayoutSwitch::Previous),
         [number] => Some(LayoutSwitch::Number(
             number
                 .parse()
                 .map_err(|_| format!("no keyboard layout {number}"))?,
         )),
-        _ => return Err("keyboard-layouts takes next, prev or a number".into()),
+        _ => return Err("keyboard-layout takes next, prev or a number".into()),
     };
     Ok(Line::of(Request::KeyboardLayouts(switch)))
 }
@@ -202,7 +286,9 @@ fn timeout(word: Option<&&str>) -> Result<Duration, ParseError> {
 }
 
 fn key(arguments: &[&str]) -> Result<Line, ParseError> {
-    let (keysym, rest) = arguments.split_first().ok_or("key needs a keysym name")?;
+    let (keysym, rest) = arguments
+        .split_first()
+        .ok_or("input key needs a keysym name")?;
     let action = match rest.first() {
         None | Some(&"tap") => KeyAction::Tap,
         Some(&"press") => KeyAction::Press,
@@ -221,12 +307,12 @@ fn wait(arguments: &[&str]) -> Result<Line, ParseError> {
             pattern: (*pattern).to_owned(),
             timeout: timeout(rest.first())?,
         })),
-        ["window"] => Err("wait window needs a name to match".into()),
+        ["window"] => Err("test wait window needs a name to match".into()),
         ["idle", rest @ ..] => Ok(Line::of(Request::WaitIdle {
             timeout: timeout(rest.first())?,
         })),
-        [other, ..] => Err(format!("unknown wait request {other}").into()),
-        [] => Err("wait needs window or idle".into()),
+        [other, ..] => Err(format!("unknown test wait request {other}").into()),
+        [] => Err("test wait needs window or idle".into()),
     }
 }
 
@@ -257,38 +343,38 @@ fn pointer(arguments: &[&str]) -> Result<Line, ParseError> {
     let requests = match arguments {
         ["move", x, y] => {
             let (Some(x), Some(y)) = (number(x), number(y)) else {
-                return Err("pointer move needs x and y".into());
+                return Err("input pointer move needs x and y".into());
             };
             vec![PointerAction::MoveTo { x, y }]
         }
         ["move-by", dx, dy] => {
             let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
-                return Err("pointer move-by needs dx and dy".into());
+                return Err("input pointer move-by needs dx and dy".into());
             };
             vec![PointerAction::MoveBy { dx, dy }]
         }
         ["scroll", dx, dy] => {
             let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
-                return Err("pointer scroll needs dx and dy".into());
+                return Err("input pointer scroll needs dx and dy".into());
             };
             vec![PointerAction::Scroll { dx, dy }]
         }
         ["swipe", fingers, dx, dy] => {
             let (Ok(fingers), Some(dx), Some(dy)) = (fingers.parse(), number(dx), number(dy))
             else {
-                return Err("pointer swipe needs fingers, dx and dy".into());
+                return Err("input pointer swipe needs fingers, dx and dy".into());
             };
             vec![PointerAction::Swipe { fingers, dx, dy }]
         }
         ["swipe-begin", fingers] => {
             let Ok(fingers) = fingers.parse() else {
-                return Err("pointer swipe-begin needs fingers".into());
+                return Err("input pointer swipe-begin needs fingers".into());
             };
             vec![PointerAction::SwipeBegin { fingers }]
         }
         ["swipe-by", dx, dy] => {
             let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
-                return Err("pointer swipe-by needs dx and dy".into());
+                return Err("input pointer swipe-by needs dx and dy".into());
             };
             vec![PointerAction::SwipeBy { dx, dy }]
         }
@@ -296,7 +382,7 @@ fn pointer(arguments: &[&str]) -> Result<Line, ParseError> {
         ["swipe-cancel"] => vec![PointerAction::SwipeEnd { cancelled: true }],
         ["scroll-fingers", dx, dy] => {
             let (Some(dx), Some(dy)) = (number(dx), number(dy)) else {
-                return Err("pointer scroll-fingers needs dx and dy".into());
+                return Err("input pointer scroll-fingers needs dx and dy".into());
             };
             vec![PointerAction::ScrollFingers { dx, dy }]
         }
@@ -305,7 +391,7 @@ fn pointer(arguments: &[&str]) -> Result<Line, ParseError> {
             let (Ok(fingers), Some(scale), Some(rotation)) =
                 (fingers.parse(), number(scale), number(rotation))
             else {
-                return Err("pointer pinch needs fingers, scale and rotation".into());
+                return Err("input pointer pinch needs fingers, scale and rotation".into());
             };
             vec![PointerAction::Pinch {
                 fingers,
@@ -331,10 +417,10 @@ fn pointer(arguments: &[&str]) -> Result<Line, ParseError> {
                 _ => return Err("expected press, release or click".into()),
             }
         }
-        ["button"] => return Err("pointer button needs a button name".into()),
-        [other, ..] => return Err(format!("unknown pointer request {other}").into()),
+        ["button"] => return Err("input pointer button needs a button name".into()),
+        [other, ..] => return Err(format!("unknown input pointer request {other}").into()),
         [] => {
-            return Err("pointer needs move, move-by, button, scroll, swipe or pinch".into());
+            return Err("input pointer needs move, move-by, button, scroll, swipe or pinch".into());
         }
     };
     Ok(Line {
@@ -361,6 +447,7 @@ pub fn encode(response: &Response) -> Value {
         Response::Workspaces { count, active } => {
             json!({ "ok": true, "count": count, "active": active })
         }
+        Response::WorkspaceList(workspaces) => json!({ "ok": true, "workspaces": workspaces }),
         Response::Layers(layers) => json!({ "ok": true, "layers": layers }),
         Response::Priority { cpu, vram } => {
             json!({ "ok": true, "priority": { "cpu": cpu, "vram": vram } })
@@ -379,18 +466,35 @@ pub fn encode(response: &Response) -> Value {
 mod tests {
     use super::*;
 
+    fn windows(matching: &WindowMatch) -> Vec<WindowId> {
+        match matching {
+            WindowMatch::Focused => vec![WindowId(7)],
+            WindowMatch::Id(id) => vec![*id],
+            WindowMatch::App(app) if app == "foot" => vec![WindowId(9)],
+            _ => Vec::new(),
+        }
+    }
+
+    fn parse_line(line: &str) -> Result<Line, ParseError> {
+        parse(&split(line), &windows)
+    }
+
     fn requests(line: &str) -> Vec<Request> {
-        parse(&split(line)).unwrap().requests
+        parse_line(line).unwrap().requests
+    }
+
+    fn mistake(line: &str) -> String {
+        parse_line(line).unwrap_err().to_string()
     }
 
     #[test]
     fn words_split_on_the_unit_separator_when_there_is_one() {
         assert_eq!(
-            split("wait\x1fwindow\x1fa title\x1f500"),
-            ["wait", "window", "a title", "500"]
+            split("test\x1fwait\x1fwindow\x1fa title\x1f500"),
+            ["test", "wait", "window", "a title", "500"]
         );
-        assert_eq!(split("windows"), ["windows"]);
-        assert_eq!(split("focus  3"), ["focus", "3"]);
+        assert_eq!(split("window"), ["window"]);
+        assert_eq!(split("window  focus 3"), ["window", "focus", "3"]);
     }
 
     #[test]
@@ -405,7 +509,7 @@ mod tests {
     #[test]
     fn a_click_is_a_press_and_a_release() {
         assert_eq!(
-            requests("pointer button left"),
+            requests("input pointer button left"),
             [
                 Request::Pointer(PointerAction::Press(BTN_LEFT)),
                 Request::Pointer(PointerAction::Release(BTN_LEFT))
@@ -414,72 +518,118 @@ mod tests {
     }
 
     #[test]
+    fn a_window_is_the_focused_one_unless_named() {
+        assert_eq!(requests("window close"), [Request::Close(WindowId(7))]);
+        assert_eq!(requests("window close 4"), [Request::Close(WindowId(4))]);
+        assert_eq!(
+            requests("window focus app:foot"),
+            [Request::Focus(WindowId(9))]
+        );
+        assert_eq!(requests("window focused"), [Request::Window(WindowId(7))]);
+        assert_eq!(
+            requests("window move 10 -20"),
+            [Request::Move {
+                window: WindowId(7),
+                x: 10,
+                y: -20
+            }]
+        );
+        assert_eq!(
+            requests("window resize 4 300 200"),
+            [Request::Resize {
+                window: WindowId(4),
+                width: 300,
+                height: 200
+            }]
+        );
+        assert_eq!(
+            mistake("window close app:gedit"),
+            "no window matches app:gedit"
+        );
+        assert_eq!(
+            mistake("window close firefox"),
+            "firefox names no window: give an ID, app:, title: or pid:"
+        );
+    }
+
+    #[test]
+    fn windows_are_listed_all_or_by_match() {
+        assert_eq!(requests("window"), [Request::Windows(None)]);
+        assert_eq!(
+            requests("window title:^Inbox"),
+            [Request::Windows(Some(WindowMatch::Title(
+                "^Inbox".to_owned()
+            )))]
+        );
+        assert_eq!(
+            requests("window pid:41"),
+            [Request::Windows(Some(WindowMatch::Pid(41)))]
+        );
+        assert!(mistake("window app:(").starts_with("app:( is no pattern"));
+    }
+
+    #[test]
     fn a_state_without_a_switch_toggles() {
         assert_eq!(
-            requests("maximize 4"),
+            requests("window maximize 4"),
             [Request::Maximize(WindowId(4), Switch::Toggle)]
         );
         assert_eq!(
-            requests("fullscreen 4 off"),
-            [Request::Fullscreen(WindowId(4), Switch::Off)]
+            requests("window maximize"),
+            [Request::Maximize(WindowId(7), Switch::Toggle)]
         );
         assert_eq!(
-            requests("above 4 on"),
+            requests("window fullscreen off"),
+            [Request::Fullscreen(WindowId(7), Switch::Off)]
+        );
+        assert_eq!(
+            requests("window above 4 on"),
             [Request::Above(WindowId(4), Switch::On)]
         );
         assert_eq!(
-            requests("sticky 4"),
-            [Request::Sticky(WindowId(4), Switch::Toggle)]
+            requests("window sticky app:foot"),
+            [Request::Sticky(WindowId(9), Switch::Toggle)]
         );
     }
 
     #[test]
     fn a_screenshot_is_written_where_asked() {
-        let line = parse(&split("screenshot --window 2 /tmp/shot.png")).unwrap();
+        let line = parse_line("screenshot --window 2 /tmp/shot.png").unwrap();
         assert_eq!(
             line.requests,
             [Request::Screenshot(Shot::Window(WindowId(2)))]
         );
         assert_eq!(line.png, Some(PathBuf::from("/tmp/shot.png")));
-        let line = parse(&split("screenshot --window-at 40 -8 /tmp/shot.png")).unwrap();
+        let line = parse_line("screenshot --window-at 40 -8 /tmp/shot.png").unwrap();
         assert_eq!(line.requests, [Request::Screenshot(Shot::WindowAt(40, -8))]);
     }
 
     #[test]
     fn mistakes_are_named() {
+        assert_eq!(mistake("window move 1"), "window move needs two numbers");
+        assert_eq!(mistake("window move 1 a"), "window move needs two numbers");
+        assert_eq!(mistake("fly"), "unknown request fly");
+        assert_eq!(mistake("windows"), "unknown request windows");
+        assert_eq!(mistake("window fly"), "unknown window request fly");
+        assert_eq!(mistake("output DP-1"), "output does not take DP-1");
         assert_eq!(
-            parse(&split("focus")).unwrap_err().to_string(),
-            "focus needs a window id"
-        );
-        assert_eq!(
-            parse(&split("move 1 2")).unwrap_err().to_string(),
-            "move needs two numbers"
-        );
-        assert_eq!(
-            parse(&split("fly")).unwrap_err().to_string(),
-            "unknown request fly"
-        );
-        assert_eq!(
-            parse(&split("key a hold")).unwrap_err().to_string(),
+            mistake("input key a hold"),
             "expected press, release or tap"
         );
-        assert_eq!(
-            parse(&split("type")).unwrap_err().to_string(),
-            "type needs text"
-        );
+        assert_eq!(mistake("input type"), "input type needs text");
     }
 
     #[test]
     fn a_key_is_tapped_unless_said_otherwise() {
         assert_eq!(
-            parse(&split("key Control_L press")).unwrap().requests,
+            requests("input key Control_L press"),
             [Request::Key {
                 keysym: "Control_L".to_owned(),
                 action: KeyAction::Press
             }]
         );
         assert_eq!(
-            parse(&split("key F4")).unwrap().requests,
+            requests("input key F4"),
             [Request::Key {
                 keysym: "F4".to_owned(),
                 action: KeyAction::Tap
@@ -488,42 +638,59 @@ mod tests {
     }
 
     #[test]
-    fn workspaces_are_named_by_number() {
-        assert_eq!(requests("workspaces"), [Request::Workspaces(None)]);
-        assert_eq!(requests("workspaces 2"), [Request::Workspaces(Some(2))]);
+    fn workspaces_are_named_by_number_or_from_the_one_shown() {
+        assert_eq!(requests("workspace"), [Request::WorkspaceList]);
         assert_eq!(
-            requests("move-to-workspace 4 2"),
-            [Request::MoveToWorkspace {
-                window: WindowId(4),
-                workspace: 2
+            requests("workspace go 2"),
+            [Request::GoToWorkspace {
+                output: None,
+                target: WorkspaceTarget::Number(2)
             }]
         );
         assert_eq!(
-            parse(&split("move-to-workspace 4"))
-                .unwrap_err()
-                .to_string(),
-            "move-to-workspace needs a workspace number"
+            requests("workspace go back --output DP-1"),
+            [Request::GoToWorkspace {
+                output: Some("DP-1".to_owned()),
+                target: WorkspaceTarget::Back
+            }]
+        );
+        assert_eq!(
+            requests("window workspace 4 next"),
+            [Request::MoveToWorkspace {
+                window: WindowId(4),
+                workspace: WorkspaceTarget::Right
+            }]
+        );
+        assert_eq!(
+            requests("window workspace empty"),
+            [Request::MoveToWorkspace {
+                window: WindowId(7),
+                workspace: WorkspaceTarget::Empty
+            }]
+        );
+        assert_eq!(mistake("workspace go 0"), "no workspace 0");
+        assert_eq!(
+            mistake("window workspace"),
+            "window workspace needs a workspace"
         );
     }
 
     #[test]
     fn keyboard_layouts_go_by_number_or_in_turn() {
         assert_eq!(
-            requests("keyboard-layouts"),
+            requests("keyboard-layout"),
             [Request::KeyboardLayouts(None)]
         );
         assert_eq!(
-            requests("keyboard-layouts 2"),
+            requests("keyboard-layout 2"),
             [Request::KeyboardLayouts(Some(LayoutSwitch::Number(2)))]
         );
         assert_eq!(
-            requests("keyboard-layouts prev"),
+            requests("keyboard-layout prev"),
             [Request::KeyboardLayouts(Some(LayoutSwitch::Previous))]
         );
         assert_eq!(
-            parse(&split("keyboard-layouts sideways"))
-                .unwrap_err()
-                .to_string(),
+            mistake("keyboard-layout sideways"),
             "no keyboard layout sideways"
         );
     }
@@ -531,14 +698,14 @@ mod tests {
     #[test]
     fn the_pointer_moves_to_a_point_or_by_an_amount() {
         assert_eq!(
-            requests("pointer move-by -3 4.5"),
+            requests("input pointer move-by -3 4.5"),
             [Request::Pointer(PointerAction::MoveBy {
                 dx: -3.0,
                 dy: 4.5
             })]
         );
         assert_eq!(
-            requests("pointer move 3 4"),
+            requests("input pointer move 3 4"),
             [Request::Pointer(PointerAction::MoveTo { x: 3.0, y: 4.0 })]
         );
     }
@@ -546,7 +713,7 @@ mod tests {
     #[test]
     fn a_touchpad_swipes_and_pinches() {
         assert_eq!(
-            requests("pointer swipe 3 40 -10"),
+            requests("input pointer swipe 3 40 -10"),
             [Request::Pointer(PointerAction::Swipe {
                 fingers: 3,
                 dx: 40.0,
@@ -554,7 +721,7 @@ mod tests {
             })]
         );
         assert_eq!(
-            requests("pointer pinch 2 1.5 10"),
+            requests("input pointer pinch 2 1.5 10"),
             [Request::Pointer(PointerAction::Pinch {
                 fingers: 2,
                 scale: 1.5,
@@ -562,45 +729,43 @@ mod tests {
             })]
         );
         assert_eq!(
-            requests("pointer swipe-begin 3"),
+            requests("input pointer swipe-begin 3"),
             [Request::Pointer(PointerAction::SwipeBegin { fingers: 3 })]
         );
         assert_eq!(
-            requests("pointer swipe-by 12 -4"),
+            requests("input pointer swipe-by 12 -4"),
             [Request::Pointer(PointerAction::SwipeBy {
                 dx: 12.0,
                 dy: -4.0
             })]
         );
         assert_eq!(
-            requests("pointer swipe-cancel"),
+            requests("input pointer swipe-cancel"),
             [Request::Pointer(PointerAction::SwipeEnd {
                 cancelled: true
             })]
         );
         assert_eq!(
-            requests("pointer scroll-fingers 30 0"),
+            requests("input pointer scroll-fingers 30 0"),
             [Request::Pointer(PointerAction::ScrollFingers {
                 dx: 30.0,
                 dy: 0.0
             })]
         );
         assert_eq!(
-            requests("pointer scroll-lifted"),
+            requests("input pointer scroll-lifted"),
             [Request::Pointer(PointerAction::ScrollLifted)]
         );
         assert_eq!(
-            parse(&split("pointer swipe three 1 1"))
-                .unwrap_err()
-                .to_string(),
-            "pointer swipe needs fingers, dx and dy"
+            mistake("input pointer swipe three 1 1"),
+            "input pointer swipe needs fingers, dx and dy"
         );
     }
 
     #[test]
     fn typed_words_keep_their_spaces() {
         assert_eq!(
-            parse(&split("type hello world")).unwrap().requests,
+            requests("input type hello world"),
             [Request::Type("hello world".to_owned())]
         );
     }

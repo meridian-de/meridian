@@ -24,6 +24,7 @@ meridian-dmem.workspace = true
 meridian-motion.workspace = true
 pangocairo = "0.22"
 png.workspace = true
+regex = "1.13"
 reis = { workspace = true, features = ["calloop"] }
 rustix = { workspace = true, features = ["event", "fs", "net", "process", "stdio", "thread"] }
 serde.workspace = true

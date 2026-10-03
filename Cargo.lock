@@ -1376,6 +1376,7 @@ dependencies = [
  "meridian-testing",
  "pangocairo",
  "png",
+ "regex",
  "reis",
  "rustix 1.1.5",
  "serde",

@@ -23,7 +23,7 @@ enum Message {
     Request(Request, mpsc::Sender<Response>),
     Connect(UnixStream),
     Desktop(Box<Desktop>),
-    Subscribe(mpsc::Sender<control::Event>),
+    Subscribe(Vec<String>, mpsc::Sender<control::Event>),
 }
 
 /// Meridian running on a thread of its own, with no Wayland socket: clients
@@ -70,8 +70,8 @@ impl Instance {
                             }
                             Event::Msg(Message::Connect(stream)) => state.add_client(stream),
                             Event::Msg(Message::Desktop(desktop)) => state.apply_desktop(*desktop),
-                            Event::Msg(Message::Subscribe(events)) => {
-                                state.subscribers.push(Subscriber::new(move |event| {
+                            Event::Msg(Message::Subscribe(kinds, events)) => {
+                                state.subscribers.push(Subscriber::new(kinds, move |event| {
                                     events.send(event.clone()).is_ok()
                                 }));
                             }
@@ -126,11 +126,12 @@ impl Instance {
         answered
     }
 
-    /// Hears of windows opening, closing, taking the focus and changing
-    /// their title.
-    pub fn subscribe(&self) -> mpsc::Receiver<control::Event> {
+    /// Hears of what happens of `kinds`, as `meridian event` names them;
+    /// of everything with none named.
+    pub fn subscribe(&self, kinds: &[&str]) -> mpsc::Receiver<control::Event> {
         let (events, heard) = mpsc::channel();
-        let _ = self.sender.send(Message::Subscribe(events));
+        let kinds = kinds.iter().map(|&kind| kind.to_owned()).collect();
+        let _ = self.sender.send(Message::Subscribe(kinds, events));
         heard
     }
 

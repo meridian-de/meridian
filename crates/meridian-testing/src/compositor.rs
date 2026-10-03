@@ -4,7 +4,7 @@ use meridian::{
     Config, Instance, WindowId,
     control::{
         Image, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, PointerAction, Request, Response,
-        Shot, Switch, WindowInfo,
+        Shot, Switch, WindowInfo, WorkspaceTarget,
     },
 };
 
@@ -63,11 +63,14 @@ impl Compositor {
 
     /// Whether it stopped, as it does when told to quit.
     pub fn stopped(&self) -> bool {
-        matches!(self.instance.request(Request::Windows), Response::Error(_))
+        matches!(
+            self.instance.request(Request::Windows(None)),
+            Response::Error(_)
+        )
     }
 
     pub fn windows(&self) -> Vec<WindowInfo> {
-        match self.request(Request::Windows) {
+        match self.request(Request::Windows(None)) {
             Response::Windows(windows) => windows,
             other => panic!("windows: {other:?}"),
         }
@@ -179,7 +182,7 @@ impl Compositor {
     pub fn move_to_workspace(&self, window: WindowId, number: usize) {
         self.request(Request::MoveToWorkspace {
             window,
-            workspace: number,
+            workspace: WorkspaceTarget::Number(number),
         });
     }
 

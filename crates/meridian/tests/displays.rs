@@ -1,4 +1,4 @@
-//! `meridian displays` against a headless compositor with two displays,
+//! `meridian output` against a headless compositor with two displays,
 //! and against a stand-in for one with modes of its own.
 
 mod monitors;
@@ -62,7 +62,7 @@ impl Displays {
 
     fn run(&self, arguments: &[&str]) -> Output {
         let mut command = self.session.command(MERIDIAN);
-        command.arg("displays");
+        command.arg("output");
         command.args(arguments);
         self.session.run(command)
     }
@@ -88,7 +88,7 @@ impl Displays {
 #[test]
 fn show() {
     let displays = Displays::start();
-    let listing = displays.say(&["show", "--modes"]);
+    let listing = displays.say(&["--modes"]);
     assert!(
         listing.contains(&format!("{} ", displays.left)),
         "{listing}"
@@ -113,10 +113,13 @@ fn show() {
 fn a_display_without_a_variable_refresh_rate_refuses_one() {
     let displays = Displays::start();
     let left = &displays.left;
-    let (status, said) = failure(&displays.run(&["set", left, "--vrr", "on"]));
+    let (status, said) = failure(&displays.run(&[left, "vrr", "on"]));
     assert_eq!(
         (status, said.trim()),
-        (1, format!("{left} has no variable refresh rate").as_str())
+        (
+            1,
+            format!("meridian: {left} has no variable refresh rate").as_str()
+        )
     );
     assert!(!displays.session.compositor().output(left).adaptive_sync);
     assert_eq!(layouts(&displays.session), NO_LAYOUTS);
@@ -126,10 +129,10 @@ fn a_display_without_a_variable_refresh_rate_refuses_one() {
 fn a_display_that_cannot_show_hdr_refuses_it() {
     let displays = Displays::start();
     let left = &displays.left;
-    let (status, said) = failure(&displays.run(&["set", left, "--hdr", "on"]));
+    let (status, said) = failure(&displays.run(&[left, "hdr", "on"]));
     assert_eq!(
         (status, said.trim()),
-        (1, format!("{left} cannot show HDR").as_str())
+        (1, format!("meridian: {left} cannot show HDR").as_str())
     );
     assert!(!displays.session.compositor().output(left).hdr);
     assert_eq!(layouts(&displays.session), NO_LAYOUTS);
@@ -139,19 +142,10 @@ fn a_display_that_cannot_show_hdr_refuses_it() {
 fn a_display_that_shrinks_keeps_its_neighbour_touching() {
     let displays = Displays::start();
     let (left, right) = (&displays.left, &displays.right);
-    displays.say(&["set", left, "--scale", "2"]);
+    displays.say(&[left, "scale", "2"]);
     displays.wait_frame(left, (0, 0, WIDTH / 2, HEIGHT / 2));
     displays.wait_frame(right, (WIDTH / 2, 0, WIDTH, HEIGHT));
-    displays.say(&[
-        "set",
-        left,
-        "--transform",
-        "90",
-        "--mode",
-        "1024x768",
-        "--scale",
-        "1",
-    ]);
+    displays.say(&[left, "transform", "90", "mode", "1024x768", "scale", "1"]);
     displays.wait_frame(left, (0, 0, 768, 1024));
     displays.wait_frame(right, (768, 0, WIDTH, HEIGHT));
 }
@@ -161,15 +155,7 @@ fn positions_given_are_taken_as_they_are() {
     let displays = Displays::start();
     let (left, right) = (&displays.left, &displays.right);
     let below = format!("0,{HEIGHT}");
-    displays.say(&[
-        "set",
-        left,
-        "--position",
-        &below,
-        right,
-        "--position",
-        "0,0",
-    ]);
+    displays.say(&[left, "position", &below, right, "position", "0,0"]);
     displays.wait_frame(left, (0, HEIGHT, WIDTH, HEIGHT));
     displays.wait_frame(right, (0, 0, WIDTH, HEIGHT));
 }
@@ -178,20 +164,20 @@ fn positions_given_are_taken_as_they_are() {
 fn turning_a_display_off_and_on() {
     let displays = Displays::start();
     let (left, right) = (&displays.left, &displays.right);
-    displays.say(&["set", left, "--off"]);
+    displays.say(&[left, "off"]);
     wait_until(&format!("{left} off"), || {
         !displays.session.compositor().output(left).powered
     });
     displays.wait_frame(right, (0, 0, WIDTH, HEIGHT));
     // Back in the mode it was in, though it lists none while off.
-    displays.say(&["set", left, "--on"]);
+    displays.say(&[left, "on"]);
     displays.wait_frame(left, (WIDTH, 0, WIDTH, HEIGHT));
 }
 
 #[test]
 fn a_dry_run_changes_nothing() {
     let displays = Displays::start();
-    displays.say(&["set", "--dry-run", &displays.left, "--scale", "2"]);
+    displays.say(&["--dry-run", &displays.left, "scale", "2"]);
     assert_eq!(displays.frame(&displays.left), (0, 0, WIDTH, HEIGHT));
     assert_eq!(layouts(&displays.session), NO_LAYOUTS);
 }
@@ -200,7 +186,7 @@ fn a_dry_run_changes_nothing() {
 fn changes_are_kept_for_the_next_time() {
     let displays = Displays::start();
     let left = &displays.left;
-    displays.say(&["set", left, "--scale", "2"]);
+    displays.say(&[left, "scale", "2"]);
     let kept = layouts(&displays.session);
     assert!(
         kept.contains(&format!(
@@ -208,6 +194,27 @@ fn changes_are_kept_for_the_next_time() {
         )),
         "{kept}"
     );
+}
+
+#[test]
+fn changes_made_once_are_not_kept() {
+    let displays = Displays::start();
+    let left = &displays.left;
+    displays.say(&["--once", left, "scale", "2"]);
+    displays.wait_frame(left, (0, 0, WIDTH / 2, HEIGHT / 2));
+    assert_eq!(layouts(&displays.session), NO_LAYOUTS);
+}
+
+#[test]
+fn one_display_is_shown_alone() {
+    let displays = Displays::start();
+    let listing = displays.say(&[displays.left.as_str()]);
+    assert!(
+        listing.starts_with(&format!("{} ", displays.left)),
+        "{listing}"
+    );
+    assert!(!listing.contains(&displays.right), "{listing}");
+    assert!(listing.contains("  modes\n"), "{listing}");
 }
 
 #[test]
@@ -228,7 +235,7 @@ fn a_primary_display_is_chosen_and_shown() {
     let displays = Displays::start();
     let right = &displays.right;
     displays.say(&["primary", right]);
-    let listing = displays.say(&["show"]);
+    let listing = displays.say(&["--modes"]);
     let mut lines = listing.lines();
     lines
         .find(|line| line.starts_with(&format!("{right} ")))
@@ -239,7 +246,7 @@ fn a_primary_display_is_chosen_and_shown() {
     });
     assert!(!displays.session.compositor().output(&displays.left).primary);
     displays.say(&["primary", "none"]);
-    assert!(!displays.say(&["show"]).contains("primary"));
+    assert!(!displays.say(&["--modes"]).contains("primary"));
 }
 
 #[test]
@@ -247,21 +254,24 @@ fn mistakes() {
     let displays = Displays::start();
     let (left, right) = (&displays.left, &displays.right);
     assert_eq!(
-        failure(&displays.run(&["set", "HDMI-9", "--off"])),
-        (1, "no display HDMI-9\n".to_owned())
+        failure(&displays.run(&["HDMI-9", "off"])),
+        (1, "meridian: no display HDMI-9\n".to_owned())
     );
     assert_eq!(
-        failure(&displays.run(&["set", left, "--transform", "sideways"])),
-        (2, "not a transform: sideways\n".to_owned())
+        failure(&displays.run(&[left, "transform", "sideways"])),
+        (2, "meridian: not a transform: sideways\n".to_owned())
     );
-    displays.say(&["set", right, "--off"]);
+    displays.say(&[right, "off"]);
     assert_eq!(
         failure(&displays.run(&["mirror"])),
-        (1, "mirroring needs two displays that are on\n".to_owned())
+        (
+            1,
+            "meridian: mirroring needs two displays that are on\n".to_owned()
+        )
     );
     assert_eq!(
         failure(&displays.run(&["primary", right])),
-        (1, format!("{right} is off\n"))
+        (1, format!("meridian: {right} is off\n"))
     );
 }
 
@@ -285,7 +295,7 @@ impl Modes {
     fn run(&self, arguments: &[&str]) -> Output {
         self.session
             .command(MERIDIAN)
-            .arg("displays")
+            .arg("output")
             .args(arguments)
             .env("WAYLAND_DISPLAY", Self::DISPLAY)
             .output()
@@ -298,7 +308,7 @@ impl Modes {
     }
 
     fn shown(&self, name: &str) -> Vec<String> {
-        let listing = self.say(&["show"]);
+        let listing = self.say(&["--modes"]);
         let start = listing.find(name).expect("the display listed");
         listing[start..]
             .lines()
@@ -311,7 +321,7 @@ impl Modes {
 #[test]
 fn modes_are_listed() {
     let modes = Modes::start();
-    let listing = modes.say(&["show", "--modes"]);
+    let listing = modes.say(&["--modes"]);
     for expected in [
         "DP-1 \"Meridian Wide 27\"\n  mode 2560x1440 @ 59.951 Hz\n",
         "    2560x1440 @ 59.951 Hz preferred current\n    2560x1440 @ 143.912 Hz\n",
@@ -325,16 +335,16 @@ fn modes_are_listed() {
 fn a_size_keeps_its_rate_or_takes_the_preferred_or_fastest() {
     let modes = Modes::start();
     // Nothing is preferred at 1920x1080 on DP-1.
-    modes.say(&["set", "DP-1", "--mode", "1920x1080"]);
+    modes.say(&["DP-1", "mode", "1920x1080"]);
     assert_eq!(
         modes.shown("DP-1")[1..3],
         ["  mode 1920x1080 @ 60.000 Hz", "  position 0,0"]
     );
     assert_eq!(modes.shown("DP-2")[2], "  position 1920,0");
-    modes.say(&["set", "DP-1", "--mode", "2560x1440"]);
+    modes.say(&["DP-1", "mode", "2560x1440"]);
     assert_eq!(modes.shown("DP-1")[1], "  mode 2560x1440 @ 59.951 Hz");
-    modes.say(&["set", "DP-1", "--mode", "2560x1440@144"]);
-    modes.say(&["set", "DP-1", "--mode", "2560x1440"]);
+    modes.say(&["DP-1", "mode", "2560x1440@144"]);
+    modes.say(&["DP-1", "mode", "2560x1440"]);
     assert_eq!(modes.shown("DP-1")[1], "  mode 2560x1440 @ 143.912 Hz");
 }
 
@@ -342,12 +352,11 @@ fn a_size_keeps_its_rate_or_takes_the_preferred_or_fastest() {
 fn a_rate_asked_for_is_the_nearest_there_is() {
     let modes = Modes::start();
     modes.say(&[
-        "set",
         "DP-1",
-        "--mode",
+        "mode",
         "2560x1440@144",
         "DP-2",
-        "--mode",
+        "mode",
         "1920x1080@72",
     ]);
     assert_eq!(modes.shown("DP-1")[1], "  mode 2560x1440 @ 143.912 Hz");
@@ -370,15 +379,18 @@ fn mirroring_takes_the_largest_size_both_have() {
 fn a_mode_the_display_lacks_fails() {
     let modes = Modes::start();
     assert_eq!(
-        failure(&modes.run(&["set", "DP-1", "--mode", "1000x1000"])),
-        (1, "the displays could not be set up that way\n".to_owned())
+        failure(&modes.run(&["DP-1", "mode", "1000x1000"])),
+        (
+            1,
+            "meridian: the displays could not be set up that way\n".to_owned()
+        )
     );
 }
 
 #[test]
 fn displays_are_kept_by_serial_number() {
     let modes = Modes::start();
-    modes.say(&["set", "DP-2", "--scale", "1.5"]);
+    modes.say(&["DP-2", "scale", "1.5"]);
     let kept = layouts(&modes.session);
     for expected in [
         "('DP-1', 'Meridian', 'Wide 27', 'WIDE1', true, 2560, 1440, 59951, 0, 0, 0, 1.0, false, false, false)",

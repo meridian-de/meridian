@@ -524,7 +524,7 @@ struct Listed {
 }
 
 async fn open_windows() -> Result<Vec<OpenWindow>, crate::meridian::AskError> {
-    crate::meridian::ask::<Listed>("windows")
+    crate::meridian::ask::<Listed>("window")
         .await
         .map(|listed| listed.windows)
 }

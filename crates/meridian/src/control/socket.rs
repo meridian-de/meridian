@@ -8,7 +8,7 @@ use std::{
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use tracing::{debug, warn};
 
-use super::{Reply, Response, Subscriber, text};
+use super::{EVENT_KINDS, Reply, Response, Subscriber, text};
 use crate::state::State;
 
 #[derive(Debug)]
@@ -100,21 +100,48 @@ fn send(mut writer: UnixStream, response: &serde_json::Value) {
     let _ = writer.write_all(&bytes);
 }
 
-fn run_line(state: &mut State, line: &str, writer: UnixStream) {
-    let words = text::split(line);
-    if words == ["subscribe"] {
-        let Ok(mut events) = writer.try_clone() else {
-            return;
-        };
-        state.subscribers.push(Subscriber::new(move |event| {
-            let mut line = serde_json::to_vec(event).unwrap_or_default();
-            line.push(b'\n');
-            events.write_all(&line).is_ok()
-        }));
-        send(writer, &text::encode(&Response::Done));
+fn subscribe(state: &mut State, kinds: &[&str], writer: UnixStream) {
+    let (with_state, kinds): (Vec<&str>, Vec<&str>) =
+        kinds.iter().partition(|&&kind| kind == "--state");
+    let kinds: Vec<String> = kinds.into_iter().map(str::to_owned).collect();
+    if let Some(unknown) = kinds
+        .iter()
+        .find(|kind| !EVENT_KINDS.contains(&kind.split(':').next().unwrap_or_default()))
+    {
+        let known = EVENT_KINDS.join(", ");
+        send(
+            writer,
+            &text::encode(&Response::error(format!(
+                "no events {unknown}: there are {known}"
+            ))),
+        );
         return;
     }
-    let line = match text::parse(&words) {
+    let Ok(mut events) = writer.try_clone() else {
+        return;
+    };
+    let mut subscriber = Subscriber::new(kinds, move |event| {
+        let mut line = serde_json::to_vec(event).unwrap_or_default();
+        line.push(b'\n');
+        events.write_all(&line).is_ok()
+    });
+    send(writer, &text::encode(&Response::Done));
+    if !with_state.is_empty() {
+        for event in state.events_of_now() {
+            subscriber.tell(&event);
+        }
+    }
+    state.subscribers.push(subscriber);
+}
+
+fn run_line(state: &mut State, line: &str, writer: UnixStream) {
+    let words = text::split(line);
+    if let Some((&"event", kinds)) = words.split_first() {
+        subscribe(state, kinds, writer);
+        return;
+    }
+    let parsed = text::parse(&words, &|matching| state.windows_matching(matching));
+    let line = match parsed {
         Ok(line) => line,
         Err(error) => {
             send(writer, &text::encode(&Response::Error(error.to_string())));

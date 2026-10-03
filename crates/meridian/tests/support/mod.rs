@@ -130,7 +130,10 @@ impl Session {
 
     /// Still answering.
     pub fn alive(&self) -> bool {
-        !matches!(self.instance.request(Request::Windows), Response::Error(_))
+        !matches!(
+            self.instance.request(Request::Windows(None)),
+            Response::Error(_)
+        )
     }
 
     pub fn request(&self, request: Request) -> Response {
@@ -147,8 +150,8 @@ impl Session {
         self.instance.ask(request)
     }
 
-    pub fn subscribe(&self) -> std::sync::mpsc::Receiver<meridian::control::Event> {
-        self.instance.subscribe()
+    pub fn subscribe(&self, kinds: &[&str]) -> std::sync::mpsc::Receiver<meridian::control::Event> {
+        self.instance.subscribe(kinds)
     }
 
     /// A connection for a Wayland client.
@@ -188,7 +191,7 @@ impl Session {
     }
 
     pub fn windows(&self) -> Vec<WindowInfo> {
-        match self.request(Request::Windows) {
+        match self.request(Request::Windows(None)) {
             Response::Windows(windows) => windows,
             other => panic!("windows: {other:?}"),
         }

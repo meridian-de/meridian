@@ -210,23 +210,23 @@ fn actions(asked: &Asked) -> gio::SimpleActionGroup {
     let on_off = |on: bool| if on { "on" } else { "off" };
     let group = gio::SimpleActionGroup::new();
     let lines = [
-        ("minimize", format!("minimize {id} on")),
+        ("minimize", format!("window minimize {id} on")),
         (
             "maximize",
-            format!("maximize {id} {}", on_off(!asked.maximized)),
+            format!("window maximize {id} {}", on_off(!asked.maximized)),
         ),
         (
             "left",
             format!(
-                "move-to-workspace {id} {}",
+                "window workspace {id} {}",
                 asked.workspace.saturating_sub(1)
             ),
         ),
         (
             "right",
-            format!("move-to-workspace {id} {}", asked.workspace + 1),
+            format!("window workspace {id} {}", asked.workspace + 1),
         ),
-        ("close", format!("close {id}")),
+        ("close", format!("window close {id}")),
     ];
     for (name, line) in lines {
         let action = gio::SimpleAction::new(name, None);
@@ -235,7 +235,7 @@ fn actions(asked: &Asked) -> gio::SimpleActionGroup {
     }
     for (name, on) in [("above", asked.above), ("sticky", asked.sticky)] {
         let action = gio::SimpleAction::new_stateful(name, None, &on.to_variant());
-        let line = format!("{name} {id} {}", on_off(!on));
+        let line = format!("window {name} {id} {}", on_off(!on));
         action.connect_activate(move |_, _| session::tell_meridian(&line));
         group.add_action(&action);
     }

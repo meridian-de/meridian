@@ -50,7 +50,7 @@ impl KeyboardLayout {
         );
         switch.connect_activate(|_, number| {
             if let Some(number) = number.and_then(glib::Variant::get::<u32>) {
-                session::tell_meridian(&format!("keyboard-layouts {number}"));
+                session::tell_meridian(&format!("keyboard-layout {number}"));
             }
         });
         let actions = gio::SimpleActionGroup::new();
@@ -71,7 +71,7 @@ impl KeyboardLayout {
     fn follow(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let answer = session::ask_meridian(&["keyboard-layouts"]).await;
+            let answer = session::ask_meridian(&["keyboard-layout"]).await;
             let value = answer
                 .ok()
                 .and_then(|answer| serde_json::from_str::<serde_json::Value>(&answer).ok());
@@ -80,7 +80,7 @@ impl KeyboardLayout {
             }
         });
         let weak = Rc::downgrade(self);
-        let heard = session::follow_meridian(move |event| {
+        let heard = session::follow_meridian(&["keyboard-layout"], move |event| {
             if event["event"] == "keyboard-layout"
                 && let Some(layout) = weak.upgrade()
             {
