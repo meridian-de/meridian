@@ -12,6 +12,26 @@ use meridian_media::{Players, Playing};
 use crate::symbol;
 
 const COVER_SIZE: i32 = 36;
+
+/// What became of the song the player shown plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Song {
+    /// Another one plays, or it plays again after a pause.
+    Plays,
+    /// Its cover came, or changed.
+    Covered,
+}
+
+type Told = Box<dyn Fn(&Playing, Song)>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Shown {
+    player: String,
+    title: String,
+    artist: String,
+    art_url: String,
+    playing: bool,
+}
 const NO_COVER: &str = "audio-x-generic-symbolic";
 /// The glyph in the middle of the cover's place while there is none.
 const NO_COVER_SIZE: i32 = 18;
@@ -26,18 +46,18 @@ pub struct Media {
     players: Rc<Players>,
     cover_url: RefCell<String>,
     cover_load: RefCell<Option<glib::JoinHandle<()>>>,
-    song: RefCell<Option<(String, String, String)>>,
-    went_on: Box<dyn Fn(&Playing)>,
+    song: RefCell<Option<Shown>>,
+    went_on: Told,
 }
 
 impl Media {
     /// Fills `tile`; `raised` runs once a click on it has brought the
     /// player's window up, and `went_on` once the player shown plays
-    /// another song.
+    /// another song, plays again after a pause, or its song's cover comes.
     pub fn new(
         tile: &gtk::Box,
         raised: impl Fn() + 'static,
-        went_on: impl Fn(&Playing) + 'static,
+        went_on: impl Fn(&Playing, Song) + 'static,
     ) -> Rc<Self> {
         let about = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -177,14 +197,22 @@ impl Media {
     }
 
     fn follow_song(&self, playing: &Playing) {
-        let song = (
-            playing.player.clone(),
-            playing.title.clone(),
-            playing.artist.clone(),
-        );
-        let before = self.song.replace(Some(song.clone()));
-        if playing.playing && before.is_some_and(|before| before.0 == song.0 && before != song) {
-            (self.went_on)(playing);
+        let now = Shown {
+            player: playing.player.clone(),
+            title: playing.title.clone(),
+            artist: playing.artist.clone(),
+            art_url: playing.art_url.clone(),
+            playing: playing.playing,
+        };
+        let before = self.song.replace(Some(now.clone()));
+        let Some(before) = before.filter(|before| before.player == now.player) else {
+            return;
+        };
+        let other = (&before.title, &before.artist) != (&now.title, &now.artist);
+        if now.playing && (other || !before.playing) {
+            (self.went_on)(playing, Song::Plays);
+        } else if !other && before.art_url != now.art_url {
+            (self.went_on)(playing, Song::Covered);
         }
     }
 

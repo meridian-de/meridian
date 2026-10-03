@@ -30,7 +30,7 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::Zwp
 
 use self::{
     bluetooth::Bluetooth,
-    media::Media,
+    media::{Media, Song},
     network::Network,
     notifications::Notifications,
     osd::Osd,
@@ -300,9 +300,17 @@ impl ControlCenter {
         self.media.replace(Some(Media::new(
             &self.media_tile,
             self.closer(),
-            move |playing| {
-                if let Some(center) = weak.upgrade() {
-                    center.show_song(playing);
+            move |playing, song| {
+                let Some(center) = weak.upgrade() else {
+                    return;
+                };
+                match song {
+                    Song::Plays => center.show_song(playing),
+                    Song::Covered => {
+                        if let Some(osd) = center.osd.borrow().as_ref() {
+                            osd.show_cover_of(playing);
+                        }
+                    }
                 }
             },
         )));

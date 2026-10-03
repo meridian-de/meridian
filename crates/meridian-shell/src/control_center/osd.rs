@@ -3,9 +3,15 @@
 //! cover. It fades out a moment after the last change, and clicks go
 //! through it.
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    pin::pin,
+    rc::Rc,
+    time::Duration,
+};
 
 use adw::prelude::*;
+use futures_util::future::{Either, select};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
@@ -24,6 +30,9 @@ const SONG_SHOWN_MSEC: u32 = 3000;
 const COVER_SIZE: i32 = 40;
 const NO_COVER: &str = "audio-x-generic-symbolic";
 const NO_COVER_SIZE: i32 = 20;
+/// How long a song waits for its cover to be read before it shows without
+/// it, the cover following.
+const COVER_WAIT: Duration = Duration::from_millis(300);
 const DOCK_ROOM: i32 = 32;
 const DOCK_ICON_SIZE: i32 = 48;
 
@@ -37,6 +46,9 @@ pub struct Osd {
     title: gtk::Label,
     artist: gtk::Label,
     cover_load: RefCell<Option<glib::JoinHandle<()>>>,
+    cover_url: Rc<RefCell<String>>,
+    song_waiting: Cell<bool>,
+    told: RefCell<Option<(String, String, String)>>,
     filled: Sprung,
     fade: Fade,
     timeout: RefCell<Option<glib::SourceId>>,
@@ -140,6 +152,9 @@ impl Osd {
             title,
             artist,
             cover_load: RefCell::default(),
+            cover_url: Rc::default(),
+            song_waiting: Cell::new(false),
+            told: RefCell::default(),
             filled,
             timeout: RefCell::default(),
             _dock: dock,
@@ -149,6 +164,10 @@ impl Osd {
     /// Shows `icon`, with `level` from 0 to 1 filling a bar when there is
     /// one.
     pub fn show(self: &Rc<Self>, icon: &str, level: Option<f64>) {
+        if let Some(loading) = self.cover_load.take() {
+            loading.abort();
+        }
+        self.song_waiting.set(false);
         self.song.set_visible(false);
         self.setting.set_visible(true);
         symbol::replace(&self.icon, icon);
@@ -161,33 +180,105 @@ impl Osd {
         self.present(SHOWN_MSEC);
     }
 
-    /// Shows the song `playing` plays, its cover once it is read.
+    /// Shows the song `playing` plays once its cover is read, so that the
+    /// cover does not come in after it; without it, should reading take
+    /// long.
     pub fn show_song(self: &Rc<Self>, playing: &Playing) {
-        self.setting.set_visible(false);
-        self.song.set_visible(true);
-        self.title.set_text(&playing.title);
-        self.artist.set_text(&playing.artist);
-        self.artist.set_visible(!playing.artist.is_empty());
         if let Some(loading) = self.cover_load.take() {
             loading.abort();
         }
-        self.cover.set_icon_name(Some(NO_COVER));
-        self.cover.set_pixel_size(NO_COVER_SIZE);
-        if !playing.art_url.is_empty() {
-            let cover = self.cover.clone();
-            let file = gio::File::for_uri(&playing.art_url);
-            self.cover_load
-                .replace(Some(glib::spawn_future_local(async move {
-                    let Ok((bytes, _)) = file.load_bytes_future().await else {
-                        return;
-                    };
-                    if let Ok(texture) = gtk::gdk::Texture::from_bytes(&bytes) {
-                        cover.set_paintable(Some(&texture));
-                        cover.set_pixel_size(COVER_SIZE);
-                    }
-                })));
+        self.told.replace(Some(told(playing)));
+        let (title, artist, url) = (
+            playing.title.clone(),
+            playing.artist.clone(),
+            playing.art_url.clone(),
+        );
+        if url.is_empty() || *self.cover_url.borrow() == url {
+            if url.is_empty() {
+                self.set_cover(None, "");
+            }
+            self.put_song(&title, &artist);
+            return;
         }
+        self.song_waiting.set(true);
+        let weak = Rc::downgrade(self);
+        self.cover_load
+            .replace(Some(glib::spawn_future_local(async move {
+                let file = gio::File::for_uri(&url);
+                let reading = pin!(file.load_bytes_future());
+                let waiting = pin!(glib::timeout_future(COVER_WAIT));
+                match select(reading, waiting).await {
+                    Either::Left((read, _)) => {
+                        if let Some(osd) = weak.upgrade() {
+                            osd.set_cover(texture_of(read).as_ref(), &url);
+                            osd.put_song(&title, &artist);
+                        }
+                    }
+                    Either::Right(((), reading)) => {
+                        // Its place kept empty: the glyph only once it is
+                        // known there is no cover.
+                        if let Some(osd) = weak.upgrade() {
+                            osd.set_cover(None, "");
+                            osd.cover.set_opacity(0.0);
+                            osd.put_song(&title, &artist);
+                        }
+                        let texture = texture_of(reading.await);
+                        if let Some(osd) = weak.upgrade() {
+                            osd.set_cover(texture.as_ref(), &url);
+                        }
+                    }
+                }
+            })));
+    }
+
+    fn put_song(self: &Rc<Self>, title: &str, artist: &str) {
+        self.song_waiting.set(false);
+        self.setting.set_visible(false);
+        self.song.set_visible(true);
+        self.title.set_text(title);
+        self.artist.set_text(artist);
+        self.artist.set_visible(!artist.is_empty());
         self.present(SONG_SHOWN_MSEC);
+    }
+
+    /// Shows the cover of `playing`, come after its song, if that is the
+    /// song shown last; the cover before stays until it is read.
+    pub fn show_cover_of(self: &Rc<Self>, playing: &Playing) {
+        if self.told.borrow().as_ref() != Some(&told(playing))
+            || *self.cover_url.borrow() == playing.art_url
+        {
+            return;
+        }
+        if self.song_waiting.get() {
+            self.show_song(playing);
+            return;
+        }
+        if let Some(loading) = self.cover_load.take() {
+            loading.abort();
+        }
+        let url = playing.art_url.clone();
+        if url.is_empty() {
+            self.set_cover(None, "");
+            return;
+        }
+        let file = gio::File::for_uri(&url);
+        let (cover, cover_url) = (self.cover.clone(), Rc::clone(&self.cover_url));
+        self.cover_load
+            .replace(Some(glib::spawn_future_local(async move {
+                if let Some(texture) = texture_of(file.load_bytes_future().await) {
+                    show_texture(&cover, Some(&texture));
+                    cover_url.replace(url);
+                }
+            })));
+    }
+
+    fn set_cover(&self, texture: Option<&gtk::gdk::Texture>, url: &str) {
+        show_texture(&self.cover, texture);
+        self.cover_url.replace(if texture.is_some() {
+            url.to_owned()
+        } else {
+            String::new()
+        });
     }
 
     fn present(self: &Rc<Self>, msec: u32) {
@@ -223,6 +314,31 @@ impl Osd {
         );
         self.timeout.replace(Some(source));
     }
+}
+
+fn show_texture(cover: &gtk::Image, texture: Option<&gtk::gdk::Texture>) {
+    cover.set_opacity(1.0);
+    if let Some(texture) = texture {
+        cover.set_paintable(Some(texture));
+        cover.set_pixel_size(COVER_SIZE);
+    } else {
+        cover.set_icon_name(Some(NO_COVER));
+        cover.set_pixel_size(NO_COVER_SIZE);
+    }
+}
+
+fn texture_of(
+    read: Result<(glib::Bytes, Option<glib::GString>), glib::Error>,
+) -> Option<gtk::gdk::Texture> {
+    gtk::gdk::Texture::from_bytes(&read.ok()?.0).ok()
+}
+
+fn told(playing: &Playing) -> (String, String, String) {
+    (
+        playing.player.clone(),
+        playing.title.clone(),
+        playing.artist.clone(),
+    )
 }
 
 fn song_label(class: &str) -> gtk::Label {

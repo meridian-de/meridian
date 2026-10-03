@@ -6,6 +6,7 @@
 use std::{
     collections::HashMap,
     fs,
+    process::Command,
     sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
@@ -2589,16 +2590,34 @@ fn the_symbol_of_a_network_being_joined_pulses() {
 }
 
 const SONG_OSD: (i32, i32) = (520, 522);
+const SONG_COVER: (i32, i32) = (400, 503);
 
 impl Center {
     fn next_song(&self) {
-        let metadata = HashMap::from([
+        self.next_song_covered(false);
+    }
+
+    fn next_song_covered(&self, covered: bool) {
+        let cover = covered.then(|| self.session.directory().join("cover.png"));
+        self.next_song_cover(cover.as_deref());
+    }
+
+    fn next_song_cover(&self, cover: Option<&std::path::Path>) {
+        let mut metadata = HashMap::from([
             ("xesam:title", "Another Song".to_variant()),
             ("xesam:artist", vec!["Someone Else"].to_variant()),
         ]);
+        if let Some(cover) = cover {
+            let url = glib::filename_to_uri(cover, None).expect("the cover's address");
+            metadata.insert("mpris:artUrl", url.to_variant());
+        }
+        self.player_properties()
+            .set("Metadata", metadata.to_variant());
+    }
+
+    fn player_properties(&self) -> &Properties {
         self.player()
             .properties_of(PLAYER_PATH, "org.mpris.MediaPlayer2.Player")
-            .set("Metadata", metadata.to_variant());
     }
 
     fn shows_no_song(&self) -> bool {
@@ -2620,6 +2639,68 @@ fn a_song_gone_on_to_shows_over_the_dock_and_goes() {
     center.next_song();
     wait_until("the song to show", || center.shows(SONG_OSD, MENU_COLOR));
     wait_until("the song to go", || !center.shows(SONG_OSD, MENU_COLOR));
+}
+
+#[test]
+fn a_cover_told_after_its_song_shows_with_it() {
+    let center = Center::start();
+    assert!(center.shows_no_song(), "the first song seen shown");
+    center.next_song();
+    wait_until("the song to show", || center.shows(SONG_OSD, MENU_COLOR));
+    center.next_song_covered(true);
+    wait_until("its cover", || center.shows(SONG_COVER, [255, 0, 0]));
+}
+
+#[test]
+fn a_song_played_again_after_a_pause_shows() {
+    let center = Center::start();
+    assert!(center.shows_no_song(), "the first song seen shown");
+    center
+        .player_properties()
+        .set("PlaybackStatus", "Paused".to_variant());
+    assert!(center.shows_no_song(), "a song shown as it paused");
+    center
+        .player_properties()
+        .set("PlaybackStatus", "Playing".to_variant());
+    wait_until("the song to show", || center.shows(SONG_COVER, [255, 0, 0]));
+}
+
+#[test]
+fn a_song_waits_a_moment_for_its_cover_and_no_longer() {
+    let center = Center::start();
+    assert!(center.shows_no_song(), "the first song seen shown");
+    // Never read: nothing is written into it.
+    let cover = center.session.directory().join("slow-cover.png");
+    let made = Command::new("mkfifo").arg(&cover).status().unwrap();
+    assert!(made.success());
+    let desktop = center.screenshot().pixel(SONG_OSD.0, SONG_OSD.1);
+    center.next_song_cover(Some(&cover));
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        center.screenshot().pixel(SONG_OSD.0, SONG_OSD.1),
+        desktop,
+        "shown before its cover was read"
+    );
+    wait_until("the song without its cover", || {
+        center.shows(SONG_OSD, MENU_COLOR)
+    });
+    assert!(
+        center.shows(SONG_COVER, MENU_COLOR),
+        "the glyph for no cover shown while it is read"
+    );
+}
+
+#[test]
+fn a_song_whose_cover_cannot_be_read_shows_the_glyph_for_none() {
+    let center = Center::start();
+    assert!(center.shows_no_song(), "the first song seen shown");
+    let cover = center.session.directory().join("no-such-cover.png");
+    center.next_song_cover(Some(&cover));
+    wait_until("the song", || center.shows(SONG_OSD, MENU_COLOR));
+    assert!(
+        !center.shows(SONG_COVER, MENU_COLOR),
+        "nothing in the cover's place"
+    );
 }
 
 #[test]
