@@ -1,9 +1,13 @@
 //! org.freedesktop.impl.portal.Screenshot: a picture of the desktop, or the
 //! color of one pixel of it, for an app that cannot look for itself.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::net::UnixStream,
+    rc::Rc,
+    time::Duration,
+};
 
-use futures_channel::oneshot;
 use futures_util::future;
 use gio::DBusConnection;
 use glib::{Variant, VariantDict, variant::ObjectPath};
@@ -111,12 +115,6 @@ impl Screenshot {
             .invoke_and_return_future_local(move |connection, _, call| {
                 let camera = camera.clone();
                 async move {
-                    let camera = camera.ok_or_else(|| {
-                        glib::Error::new(
-                            gio::DBusError::Failed,
-                            "there is no display to take a picture of",
-                        )
-                    })?;
                     let (response, results) = match call {
                         Call::Screenshot {
                             handle,
@@ -124,6 +122,12 @@ impl Screenshot {
                             parent_window,
                             options,
                         } => {
+                            let camera = camera.ok_or_else(|| {
+                                glib::Error::new(
+                                    gio::DBusError::Failed,
+                                    "there is no display to take a picture of",
+                                )
+                            })?;
                             let mut request = Request::export(&connection, &handle)?;
                             request
                                 .unless_closed(camera.screenshot(&app_id, &parent_window, &options))
@@ -131,7 +135,7 @@ impl Screenshot {
                         }
                         Call::PickColor { handle } => {
                             let mut request = Request::export(&connection, &handle)?;
-                            request.unless_closed(camera.pick_color()).await
+                            request.unless_closed(pick_color()).await
                         }
                     }
                     .unwrap_or_else(nothing);
@@ -194,23 +198,6 @@ impl Camera {
                 (Response::Other, results)
             }
         }
-    }
-
-    async fn pick_color(&self) -> (Response, VariantDict) {
-        let results = VariantDict::new(None);
-        let texture = match self.take().await {
-            Ok(texture) => texture,
-            Err(error) => {
-                tracing::warn!("cannot pick a colour: {error}");
-                return (Response::Other, results);
-            }
-        };
-        let mut picker = Picker::new(&texture);
-        let Some((x, y)) = picker.picked().await else {
-            return (Response::Cancelled, results);
-        };
-        results.insert_value("color", &self.composer.pixel(&texture, x, y).to_variant());
-        (Response::Success, results)
     }
 
     async fn take(&self) -> Result<gdk::Texture, ScreenshotError> {
@@ -281,81 +268,61 @@ fn save(
     })
 }
 
-struct Picker {
-    window: gtk::Window,
-    picked: oneshot::Receiver<Option<(u32, u32)>>,
+#[derive(Debug, thiserror::Error)]
+enum PickError {
+    #[error("MERIDIAN_SOCKET is not set")]
+    NoSocket,
+    #[error("the control socket: {0}")]
+    Socket(#[from] std::io::Error),
+    #[error("the answer is not JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("the answer has no colour: {0}")]
+    Unexpected(String),
 }
 
-impl Picker {
-    fn new(texture: &gdk::Texture) -> Self {
-        let window = gtk::Window::builder()
-            .title(gettext("Pick a Colour"))
-            .decorated(false)
-            .build();
-        let picture = gtk::Picture::for_paintable(texture);
-        // The window covers the screen the picture came from, so filling it
-        // keeps the widget's coordinates and the picture's pixels in step.
-        picture.set_content_fit(gtk::ContentFit::Fill);
-        window.set_child(Some(&picture));
-
-        let (sender, picked) = oneshot::channel();
-        let sender = Rc::new(Cell::new(Some(sender)));
-        let answer = move |pixel: Option<(u32, u32)>| {
-            if let Some(sender) = sender.take() {
-                let _ = sender.send(pixel);
-            }
-        };
-
-        let (width, height) = (texture.width(), texture.height());
-        let click = gtk::GestureClick::new();
-        let clicked = answer.clone();
-        click.connect_pressed(move |gesture, _, x, y| {
-            let Some(widget) = gesture.widget() else {
-                return;
-            };
-            let place = |at: f64, across: i32, pixels: i32| {
-                let fraction = if across > 0 {
-                    at / f64::from(across)
-                } else {
-                    0.0
-                };
-                (fraction * f64::from(pixels)).clamp(0.0, f64::from(pixels - 1)) as u32
-            };
-            clicked(Some((
-                place(x, widget.width(), width),
-                place(y, widget.height(), height),
-            )));
-        });
-        picture.add_controller(click);
-
-        let keys = gtk::EventControllerKey::new();
-        let escaped = answer.clone();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                escaped(None);
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        window.add_controller(keys);
-        window.connect_close_request(move |_| {
-            answer(None);
-            glib::Propagation::Stop
-        });
-
-        window.fullscreen();
-        window.present();
-        Self { window, picked }
-    }
-
-    async fn picked(&mut self) -> Option<(u32, u32)> {
-        (&mut self.picked).await.ok().flatten()
+async fn pick_color() -> (Response, VariantDict) {
+    let results = VariantDict::new(None);
+    match picked_color().await {
+        Ok(Some(color)) => {
+            results.insert_value("color", &color.to_variant());
+            (Response::Success, results)
+        }
+        Ok(None) => (Response::Cancelled, results),
+        Err(error) => {
+            tracing::warn!("cannot pick a colour: {error}");
+            (Response::Other, results)
+        }
     }
 }
 
-impl Drop for Picker {
-    fn drop(&mut self) {
-        self.window.destroy();
+async fn picked_color() -> Result<Option<(f64, f64, f64)>, PickError> {
+    let socket = std::env::var_os("MERIDIAN_SOCKET").ok_or(PickError::NoSocket)?;
+    let answer = gio::spawn_blocking(move || {
+        let mut stream = UnixStream::connect(&socket)?;
+        stream.write_all(b"color\n")?;
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer)?;
+        Ok::<_, std::io::Error>(answer)
+    })
+    .await
+    .map_err(|_| std::io::Error::other("the reading thread panicked"))??;
+    let answer: serde_json::Value = serde_json::from_str(&answer)?;
+    if answer["ok"] != true {
+        return Ok(None);
     }
+    answer["color"]
+        .as_str()
+        .and_then(color_of)
+        .map(Some)
+        .ok_or_else(|| PickError::Unexpected(answer.to_string()))
+}
+
+fn color_of(hex: &str) -> Option<(f64, f64, f64)> {
+    let hex = hex.strip_prefix('#').filter(|hex| hex.len() == 6)?;
+    let channel = |at: usize| {
+        u8::from_str_radix(hex.get(at..at + 2)?, 16)
+            .ok()
+            .map(|value| f64::from(value) / 255.0)
+    };
+    Some((channel(0)?, channel(2)?, channel(4)?))
 }

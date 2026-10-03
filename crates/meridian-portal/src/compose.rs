@@ -78,22 +78,6 @@ impl Composer {
         let node = snapshot.to_node()?;
         Some(self.renderer.render_texture(&node, Some(&bounds)))
     }
-
-    /// The color at a pixel of `texture`, as fractions of full red, green
-    /// and blue. Only that pixel is drawn to be read back.
-    pub fn pixel(&self, texture: &gdk::Texture, x: u32, y: u32) -> (f64, f64, f64) {
-        let whole = graphene::Rect::new(0.0, 0.0, texture.width() as f32, texture.height() as f32);
-        let node = gsk::TextureNode::new(texture, &whole);
-        let one = self.renderer.render_texture(
-            &node,
-            Some(&graphene::Rect::new(x as f32, y as f32, 1.0, 1.0)),
-        );
-        let mut downloader = gdk::TextureDownloader::new(&one);
-        downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
-        let (bytes, _) = downloader.download_bytes();
-        let channel = |index: usize| f64::from(bytes.get(index).copied().unwrap_or(0)) / 255.0;
-        (channel(0), channel(1), channel(2))
-    }
 }
 
 impl Drop for Composer {

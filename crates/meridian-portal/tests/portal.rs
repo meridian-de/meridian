@@ -330,10 +330,18 @@ mod screenshot {
             ]),
         );
         let compositor = portal.session.compositor();
-        compositor.wait_window("Pick a Colour");
-        compositor.settle();
-        compositor.click(window.x + window.width / 2, window.y + window.height / 2);
-        let (code, results) = response(&asked);
+        // Clicked until the picking, which the portal asks for, has begun.
+        let answer = std::iter::repeat_with(|| {
+            compositor.click(window.x + window.width / 2, window.y + window.height / 2);
+            asked.recv_timeout(std::time::Duration::from_millis(200))
+        })
+        .take(50)
+        .find_map(Result::ok)
+        .expect("an answer");
+        let (code, results): (u32, HashMap<String, Variant>) = answer
+            .expect("no error")
+            .get()
+            .expect("a response and results");
         assert_eq!(code, 0);
         let (red, green, blue) = results["color"].get::<(f64, f64, f64)>().expect("a colour");
         let channel = |value: f64| (value * 255.0).round() as u8;
@@ -341,7 +349,36 @@ mod screenshot {
             close_to([channel(red), channel(green), channel(blue)], WINDOW),
             "{red} {green} {blue}"
         );
-        wait_until("the picker gone", || portal.dialogs("Pick a Colour") == 0);
+    }
+
+    #[test]
+    fn escape_gives_up_picking_a_colour() {
+        let portal = Portal::start();
+        let asked = portal.call(
+            "Screenshot",
+            "PickColor",
+            Variant::tuple_from_iter([
+                ObjectPath::try_from(format!("{OBJECT}/request/test/5"))
+                    .unwrap()
+                    .to_variant(),
+                "org.example.App".to_variant(),
+                "".to_variant(),
+                HashMap::<&str, Variant>::new().to_variant(),
+            ]),
+        );
+        let compositor = portal.session.compositor();
+        let answer = std::iter::repeat_with(|| {
+            compositor.tap("Escape");
+            asked.recv_timeout(std::time::Duration::from_millis(200))
+        })
+        .take(50)
+        .find_map(Result::ok)
+        .expect("an answer");
+        let (code, _): (u32, HashMap<String, Variant>) = answer
+            .expect("no error")
+            .get()
+            .expect("a response and results");
+        assert_eq!(code, 1);
     }
 
     #[test]
