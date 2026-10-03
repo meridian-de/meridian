@@ -102,6 +102,24 @@ fn a_lock_takes_the_screen_and_every_input() {
 }
 
 #[test]
+fn ctrl_alt_backspace_does_not_end_a_locked_session() {
+    let session = Session::start();
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    wait_shown(&session, rgb(AMBER));
+
+    session.chord(&["Control_L", "Alt_L", "BackSpace"]);
+    locker
+        .heard()
+        .wait_for("BackSpace", |heard| *heard == Locking::Key(14));
+    locker.unlock();
+    wait_until(
+        || close_to(session.screenshot().pixel(0, 0), BACKGROUND),
+        "the desktop back",
+    );
+}
+
+#[test]
 fn a_second_lock_is_refused() {
     let session = Session::start();
     let first = Locker::lock(session.connect(), AMBER);

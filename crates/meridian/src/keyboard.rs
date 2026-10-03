@@ -169,6 +169,7 @@ impl State {
                 ..Modifiers::default()
             })
             && modified.contains(&Keysym::BackSpace)
+            && !self.locked()
         {
             Some(Taken::Quit)
         } else if let Some(vt) = modified.iter().find_map(|&sym| virtual_terminal(sym)) {
