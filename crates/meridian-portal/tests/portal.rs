@@ -203,6 +203,46 @@ mod access {
         );
     }
 
+    fn brightness(settings: &[(&str, &str, &str)]) -> u32 {
+        let builder = settings
+            .iter()
+            .fold(Session::builder(), |builder, (path, key, value)| {
+                builder.setting(path, key, value)
+            });
+        let portal = Portal::start_in(builder.start());
+        let _asked = portal.call(
+            "Access",
+            "AccessDialog",
+            dialog(4, "Camera", &HashMap::new()),
+        );
+        let compositor = portal.session.compositor();
+        let window = compositor.wait_window("Camera");
+        compositor.settle();
+        let [red, green, blue] = compositor
+            .screenshot()
+            .pixel(window.x + 8, window.y + window.height / 2);
+        (u32::from(red) + u32::from(green) + u32::from(blue)) / 3
+    }
+
+    const DARK: (&str, &str, &str) = (
+        "org/gnome/desktop/interface",
+        "color-scheme",
+        "'prefer-dark'",
+    );
+    const GLASS: (&str, &str, &str) = ("org/meridian/appearance", "glass", "true");
+
+    #[test]
+    fn a_question_is_dark_or_light_as_the_system_is() {
+        assert!(brightness(&[]) > 200);
+        assert!(brightness(&[DARK]) < 80);
+    }
+
+    #[test]
+    fn its_glass_is_dark_or_light_as_the_system_is() {
+        assert!(brightness(&[GLASS]) > 200);
+        assert!(brightness(&[GLASS, DARK]) < 150);
+    }
+
     #[test]
     fn the_frontend_can_take_the_question_back() {
         let portal = Portal::start();
