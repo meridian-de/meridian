@@ -198,3 +198,18 @@ fn a_window_maximized_since_it_opened_leaves_its_app_no_size() {
         .expect("the second window, floating");
     assert_eq!(frame(&second), centred(&session, (300, 240)));
 }
+
+#[test]
+fn a_window_of_a_fixed_size_keeps_it_whatever_its_app_s_last_was() {
+    let folder = tempfile::tempdir().unwrap();
+    let session = remembering(&folder.path().join("window-sizes"));
+    let (client, id) = placed(&session, (60, 50), (500, 390));
+    close(&session, client, id);
+
+    let (_client, window) = session.open_window(kept().min_size(300, 200).max_size(300, 200));
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        centred(&session, (300, 240))
+    );
+}

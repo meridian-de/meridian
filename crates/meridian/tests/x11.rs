@@ -317,6 +317,37 @@ fn a_rule_gives_a_window_left_bare_its_shadow_back() {
 }
 
 #[test]
+fn an_x11_window_opens_at_its_own_size_not_the_last_of_its_class() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let terminal = |columns: &str| {
+        let mut command = session.command("xterm");
+        command.args(["-geometry", columns]);
+        session.client(command)
+    };
+    let first = terminal("80x24");
+    let window = compositor.wait_window("xterm");
+    compositor.resize_window(window.id, 900, 600);
+    wait_until("the first resized", || {
+        compositor.window(window.id).width == 900
+    });
+    compositor.close(window.id);
+    drop(first);
+    wait_until("the first gone", || compositor.windows().is_empty());
+
+    let _second = terminal("20x5");
+    let window = compositor.wait_window("xterm");
+    compositor.settle();
+    let window = compositor.window(window.id);
+    assert!(
+        window.width < 400 && window.height < 300,
+        "{}x{}",
+        window.width,
+        window.height
+    );
+}
+
+#[test]
 fn the_dock_is_given_the_icon_an_x11_program_set() {
     let session = Session::builder().x11().start();
     let compositor = session.compositor();

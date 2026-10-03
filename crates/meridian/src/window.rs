@@ -529,14 +529,29 @@ impl Window {
                 .is_some_and(|parent| parent.client() != self.wl_surface().client())
     }
 
-    /// A size for the client's surface, held within what it asked for and
-    /// what keeps the window usable.
-    pub fn bounded_size(&self, size: Size<i32, Logical>, narrowest: i32) -> Size<i32, Logical> {
-        let (min, max) = with_states(self.wl_surface(), |states| {
+    fn size_limits(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {
+        with_states(self.wl_surface(), |states| {
             let mut cached = states.cached_state.get::<SurfaceCachedState>();
             let current = cached.current();
             (current.min_size, current.max_size)
-        });
+        })
+    }
+
+    /// A size for the client's surface within what it allows, so that one
+    /// of a fixed size keeps it.
+    pub fn within_limits(&self, size: Size<i32, Logical>) -> Size<i32, Logical> {
+        let (min, max) = self.size_limits();
+        let clamp = |value: i32, min: i32, max: i32| {
+            let value = value.max(min);
+            if max > 0 { value.min(max) } else { value }
+        };
+        (clamp(size.w, min.w, max.w), clamp(size.h, min.h, max.h)).into()
+    }
+
+    /// A size for the client's surface, held within what it asked for and
+    /// what keeps the window usable.
+    pub fn bounded_size(&self, size: Size<i32, Logical>, narrowest: i32) -> Size<i32, Logical> {
+        let (min, max) = self.size_limits();
         let clamp = |value: i32, min: i32, max: i32, floor: i32| {
             let value = value.max(min).max(floor);
             if max > 0 { value.min(max) } else { value }

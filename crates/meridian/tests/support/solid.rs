@@ -131,6 +131,8 @@ pub struct Solid {
     pub child: Option<Child>,
     /// The smallest it lets itself be made.
     pub min_size: Option<(i32, i32)>,
+    /// The largest it lets itself be made.
+    pub max_size: Option<(i32, i32)>,
     /// Sizes it takes by itself, one for each key it hears.
     pub resizing: Vec<(i32, i32)>,
     /// Keeps to its own size whatever it is asked for, as a dialog shaped
@@ -321,6 +323,7 @@ impl Solid {
             shadow: None,
             child: None,
             min_size: None,
+            max_size: None,
             resizing: Vec::new(),
             own_size: false,
             held_sizes_only: false,
@@ -525,6 +528,11 @@ impl Solid {
 
     pub fn min_size(mut self, width: i32, height: i32) -> Self {
         self.min_size = Some((width, height));
+        self
+    }
+
+    pub fn max_size(mut self, width: i32, height: i32) -> Self {
+        self.max_size = Some((width, height));
         self
     }
 
@@ -911,6 +919,15 @@ impl Client {
         surface
     }
 
+    fn limit(&self, toplevel: &xdg_toplevel::XdgToplevel) {
+        if let Some((width, height)) = self.options.min_size {
+            toplevel.set_min_size(width, height);
+        }
+        if let Some((width, height)) = self.options.max_size {
+            toplevel.set_max_size(width, height);
+        }
+    }
+
     fn open(&mut self, handle: &QueueHandle<Self>, parent: Option<&xdg_toplevel::XdgToplevel>) {
         let index = self.windows.len();
         let surface = self.window_surface(handle);
@@ -924,8 +941,8 @@ impl Client {
             self.options.title.clone()
         });
         toplevel.set_parent(parent);
-        if let Some((width, height)) = self.options.min_size.filter(|_| !child) {
-            toplevel.set_min_size(width, height);
+        if !child {
+            self.limit(&toplevel);
         }
         let fullscreen_on = self.options.fullscreen_on.as_ref().filter(|_| !child);
         if let Some((output, _)) =
