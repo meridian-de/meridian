@@ -58,6 +58,13 @@ pub fn page() -> gtk::Widget {
         }
         None => object::<gtk::Widget>(&builder, "lock_group").set_visible(false),
     }
+    let switch_away: adw::SwitchRow = object(&builder, "lock_on_switch_away");
+    match installed_settings("org.meridian.behaviour") {
+        Some(behaviour) => behaviour
+            .bind("lock-on-switch-away", &switch_away, "active")
+            .build(),
+        None => switch_away.set_visible(false),
+    }
     object(&builder, "page")
 }
 

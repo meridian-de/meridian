@@ -1740,6 +1740,7 @@ mod power {
 
     const BLANK_DELAY: i32 = 137;
     const AUTOMATIC_LOCK: i32 = 255;
+    const LOCK_ON_SWITCH_AWAY: i32 = 365;
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -1769,6 +1770,13 @@ mod power {
         let settings = settings();
         settings.click(ROW_X, AUTOMATIC_LOCK);
         settings.wait_value("org.gnome.desktop.screensaver", "lock-enabled", "false");
+    }
+
+    #[test]
+    fn locking_on_switching_away() {
+        let settings = settings();
+        settings.click(ROW_X, LOCK_ON_SWITCH_AWAY);
+        settings.wait_value("org.meridian.behaviour", "lock-on-switch-away", "false");
     }
 
     const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";

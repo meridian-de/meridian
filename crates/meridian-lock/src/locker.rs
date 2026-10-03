@@ -1,7 +1,8 @@
 //! One per session. Run without options it locks at once and exits once
 //! unlocked; with --daemon it stays, turns the displays off when the
 //! session has been idle for as long as the session settings say, and locks
-//! a while after that, before the machine sleeps, and when logind asks.
+//! a while after that, before the machine sleeps, as another terminal is
+//! switched to, and when logind asks.
 //! Either way a second invocation hands its request to the first and waits
 //! for the unlock.
 
@@ -34,6 +35,7 @@ struct Daemon {
     _hold: ApplicationHoldGuard,
     screensaver: Option<gio::Settings>,
     session: Option<gio::Settings>,
+    behaviour: Option<gio::Settings>,
     idle: Option<Rc<Idle>>,
     logind: Option<Rc<Logind>>,
 }
@@ -111,7 +113,8 @@ impl Locker {
         if !idle.as_ref().is_some_and(|idle| idle.powers()) {
             tracing::warn!("the compositor cannot turn displays off, so they stay on when idle");
         }
-        let (lock, unlock, sleeping) = (
+        let (lock, unlock, left, sleeping) = (
+            Rc::downgrade(self),
             Rc::downgrade(self),
             Rc::downgrade(self),
             Rc::downgrade(self),
@@ -119,12 +122,14 @@ impl Locker {
         let logind = Logind::start(logind::Handlers {
             lock: Box::new(move || with(&lock, Self::lock)),
             unlock: Box::new(move || with(&unlock, Self::unlock)),
+            left: Box::new(move || with(&left, Self::on_left)),
             sleeping: Box::new(move || with(&sleeping, Self::on_sleeping)),
         });
         self.daemon.replace(Some(Daemon {
             _hold: self.application.hold(),
             screensaver,
             session,
+            behaviour: settings_if_installed("org.meridian.behaviour"),
             idle,
             logind,
         }));
@@ -192,6 +197,18 @@ impl Locker {
                     0
                 },
             );
+        }
+    }
+
+    fn on_left(&self) {
+        let wanted = self
+            .daemon
+            .borrow()
+            .as_ref()
+            .and_then(|daemon| daemon.behaviour.as_ref())
+            .is_none_or(|behaviour| behaviour.boolean("lock-on-switch-away"));
+        if wanted {
+            self.lock();
         }
     }
 

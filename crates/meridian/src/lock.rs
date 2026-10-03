@@ -105,11 +105,14 @@ impl SessionLockHandler for State {
         }
         let now = Instant::now();
         let animations = self.shell.desktop.animations;
-        // Over a lock left behind, without animations, or under a curtain
-        // nobody sees the session through, it covers the session at once.
+        // Over a lock left behind, without animations, under a curtain
+        // nobody sees the session through, or while another terminal is in
+        // front, it covers the session at once: coming back shows only the
+        // lock.
         let at_once = !animations.enabled
             || self.shell.locked.is_some()
-            || self.shell.curtain.as_ref().is_some_and(Curtain::holding);
+            || self.shell.curtain.as_ref().is_some_and(Curtain::holding)
+            || !self.backend.showing();
         self.shell.locked = Some(Locked {
             holder: confirmation.ext_session_lock().clone(),
             confirmation: Some(confirmation),

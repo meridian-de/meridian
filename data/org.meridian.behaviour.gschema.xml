@@ -103,5 +103,10 @@
       <summary>The emoji picked last</summary>
       <description>The emoji picker's, the last one picked first.</description>
     </key>
+    <key name="lock-on-switch-away" type="b">
+      <default>true</default>
+      <summary>Lock when switching away</summary>
+      <description>The screen locks as the login screen or another virtual terminal is switched to, so that switching back asks for the password.</description>
+    </key>
   </schema>
 </schemalist>

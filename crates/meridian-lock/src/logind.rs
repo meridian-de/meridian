@@ -1,7 +1,7 @@
 //! The login session as systemd-logind keeps it: requests to lock and
 //! unlock it, and a say in when the machine goes to sleep.
 
-use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, os::fd::OwnedFd, rc::Rc};
 
 use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, SignalSubscription, prelude::*};
 use glib::{VariantTy, variant::Handle};
@@ -11,10 +11,14 @@ const SERVICE: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
 const SESSION: &str = "org.freedesktop.login1.Session";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 pub struct Handlers {
     pub lock: Box<dyn Fn()>,
     pub unlock: Box<dyn Fn()>,
+    /// The session went to the background, the login screen or another
+    /// terminal in front.
+    pub left: Box<dyn Fn()>,
     /// The machine is about to sleep, and waits until
     /// [`Logind::allow_sleep`], or until logind runs out of patience.
     pub sleeping: Box<dyn Fn()>,
@@ -87,6 +91,24 @@ impl Logind {
             },
         )];
         if let Some(session) = &self.session {
+            let left = Rc::clone(&handlers);
+            subscriptions.push(self.bus.subscribe_to_signal(
+                Some(SERVICE),
+                Some(PROPERTIES),
+                Some("PropertiesChanged"),
+                Some(session),
+                Some(SESSION),
+                DBusSignalFlags::NONE,
+                move |signal| {
+                    let active = signal
+                        .parameters
+                        .get::<(String, HashMap<String, glib::Variant>, Vec<String>)>()
+                        .and_then(|(_, changed, _)| changed.get("Active")?.get::<bool>());
+                    if active == Some(false) {
+                        (left.left)();
+                    }
+                },
+            ));
             subscriptions.push(self.bus.subscribe_to_signal(
                 Some(SERVICE),
                 Some(SESSION),

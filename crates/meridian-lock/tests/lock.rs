@@ -7,6 +7,7 @@
 )]
 
 use std::{
+    collections::HashMap,
     fs,
     os::{fd::OwnedFd, unix::fs::PermissionsExt},
     path::Path,
@@ -478,6 +479,16 @@ impl Daemon {
         self.logind.emit(SESSION_PATH, SESSION, signal, None);
     }
 
+    fn switch_away(&self) {
+        let changed = HashMap::from([("Active".to_owned(), false.to_variant())]);
+        self.logind.emit(
+            SESSION_PATH,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            Some(&(SESSION, changed, Vec::<String>::new()).to_variant()),
+        );
+    }
+
     fn prepare_for_sleep(&self, starting: bool) {
         self.logind.emit(
             MANAGER_PATH,
@@ -531,6 +542,41 @@ fn logind_locks_and_unlocks() {
     daemon.awake_screen(Screen::Locked);
     daemon.emit_to_session("Unlock");
     daemon.awake_screen(Screen::Desktop);
+}
+
+#[test]
+fn switching_away_locks() {
+    let Some(daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    daemon.keep_busy(Duration::from_millis(300));
+    daemon.switch_away();
+    daemon.wait_screen(Screen::Locked);
+    daemon.wait_hint(true, 0);
+}
+
+#[test]
+fn switching_away_can_be_left_unlocked() {
+    let Some(daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    let status = daemon
+        .session
+        .command("gsettings")
+        .args([
+            "set",
+            "org.meridian.behaviour",
+            "lock-on-switch-away",
+            "false",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    daemon.keep_busy(Duration::from_millis(300));
+    daemon.switch_away();
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(daemon.screen(), Screen::Desktop);
+    assert!(!daemon.hints().contains(&true));
 }
 
 #[test]

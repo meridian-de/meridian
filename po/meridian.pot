@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-03 18:06+0300\n"
+"POT-Creation-Date: 2026-10-03 18:36+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -79,7 +79,7 @@ msgstr ""
 msgid "Try your finger again"
 msgstr ""
 
-#: crates/meridian-lock/src/logind.rs:124
+#: crates/meridian-lock/src/logind.rs:146
 msgid "Lock the screen before the system sleeps"
 msgstr ""
 
@@ -2323,6 +2323,14 @@ msgstr ""
 msgid "1 hour"
 msgstr ""
 
+#: crates/meridian-settings/ui/power.blp:106
+msgid "Lock When Switching Away"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:107
+msgid "Lock as the login screen or another terminal is switched to"
+msgstr ""
+
 #: crates/meridian-settings/ui/screen-time.blp:7
 msgid "Keep Screen Time"
 msgstr ""
@@ -3447,6 +3455,16 @@ msgstr ""
 
 #: data/org.meridian.behaviour.gschema.xml:104
 msgid "The emoji picker's, the last one picked first."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:108
+msgid "Lock when switching away"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:109
+msgid ""
+"The screen locks as the login screen or another virtual terminal is switched "
+"to, so that switching back asks for the password."
 msgstr ""
 
 #: data/org.meridian.displays.gschema.xml:6
