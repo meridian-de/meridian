@@ -52,6 +52,8 @@ impl Nested {
             .arg(&control)
             .env("WAYLAND_SOCKET", connection.as_raw_fd().to_string())
             .env("XDG_RUNTIME_DIR", directory.path())
+            // Window sizes and screen time kept there, not in the user's.
+            .env("XDG_STATE_HOME", directory.path().join("state"))
             .env_remove("WAYLAND_DISPLAY")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
