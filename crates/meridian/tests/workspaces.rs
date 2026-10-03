@@ -7,7 +7,7 @@ mod support;
 
 use meridian::{
     config::BackendKind,
-    control::{Image, KeyAction, PointerAction, Request, Response, Shot, WindowInfo},
+    control::{Image, KeyAction, PointerAction, Request, Response, Shot, Switch, WindowInfo},
     settings::WorkspaceCount,
 };
 use smithay::utils::Size;
@@ -178,6 +178,21 @@ fn focusing_a_window_switches_to_its_workspace() {
     workspaces(&session, Some(2));
     session.focus(first.id);
     assert_eq!(workspaces(&session, None), (2, 1));
+}
+
+#[test]
+fn a_minimized_window_comes_back_on_the_workspace_shown() {
+    let session = Session::start();
+    let (_other, other) = open(&session, "other", RED);
+    let (_first, first) = open(&session, "first", GREEN);
+    session.minimize(first.id, Switch::On);
+    wait_until(|| session.window(first.id).minimized, "first minimized");
+    workspaces(&session, Some(2));
+    session.focus(first.id);
+    wait_until(|| session.window(first.id).focused, "first back");
+    assert_eq!(workspaces(&session, None), (3, 2));
+    assert_eq!(session.window(first.id).workspace, 2);
+    assert_eq!(session.window(other.id).workspace, 1);
 }
 
 #[test]

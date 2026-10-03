@@ -601,7 +601,8 @@ impl State {
     }
 
     /// Gives a window the keyboard and raises it, with the windows it is the
-    /// parent of above it, showing its workspace; none takes the keyboard
+    /// parent of above it, showing its workspace, or bringing it to the one
+    /// shown when it comes back from minimized; none takes the keyboard
     /// from every window. A modal dialog takes the focus meant for the
     /// window it blocks, which comes back from minimized along with it.
     pub fn focus(&mut self, id: Option<WindowId>) {
@@ -624,6 +625,7 @@ impl State {
             self.update_keyboard_focus();
             return;
         };
+        self.fetch_minimized(id);
         self.show_workspace_of(id);
         self.heed(id);
         // Bounded, should parents ever be set in a loop.

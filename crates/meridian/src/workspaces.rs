@@ -611,6 +611,20 @@ impl State {
         }
     }
 
+    pub(crate) fn fetch_minimized(&mut self, id: WindowId) {
+        let here = self.current_workspace();
+        let away = self.shell.window(id).is_some_and(|window| {
+            window.minimized
+                && !window.sticky
+                && window.workspace != SCRATCHPAD
+                && window.workspace != here
+        });
+        if away {
+            self.send_to_workspace(id, here);
+            self.tidy_workspaces();
+        }
+    }
+
     /// Takes a window, and the dialogs it is the parent of, to the workspace
     /// at `index` of its display, which is shown with the window focused.
     pub fn move_to_workspace(&mut self, id: WindowId, index: usize) {
