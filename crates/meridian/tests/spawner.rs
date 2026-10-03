@@ -4,12 +4,13 @@
 
 mod support;
 
-use std::{fs, os::fd::OwnedFd};
+use std::{fs, io, os::fd::OwnedFd};
 
 use meridian::{
     settings::{Action, Shortcut, parse_accelerator},
     spawner::{self, Program, Spawner},
 };
+use rustix::process::{Pid, Signal, kill_process};
 use support::{Session, wait_until};
 
 #[test]
@@ -75,4 +76,49 @@ fn a_program_is_handed_its_descriptors_from_3_on() {
             format!("{}\n{}\n", first.display(), second.display())
         );
     }
+}
+
+fn sh(script: String) -> Program {
+    Program {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), script.into()],
+        ..Program::default()
+    }
+}
+
+#[test]
+fn a_spawner_slow_to_answer_runs_nothing_twice_and_stays_in_use() {
+    let spawner = Spawner::start(env!("CARGO_BIN_EXE_meridian").as_ref()).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let (parent, ran) = (
+        directory.path().join("parent"),
+        directory.path().join("ran"),
+    );
+    let parent_of = |spawner| {
+        spawner::run(spawner, sh(format!("echo $PPID > {}", parent.display())))
+            .unwrap()
+            .wait();
+        fs::read_to_string(&parent)
+            .unwrap()
+            .trim()
+            .parse::<i32>()
+            .unwrap()
+    };
+    let pid = parent_of(Some(&spawner));
+    let stopped = Pid::from_raw(pid).unwrap();
+
+    kill_process(stopped, Signal::STOP).unwrap();
+    let late = spawner::run(
+        Some(&spawner),
+        sh(format!("echo late >> {}", ran.display())),
+    );
+    kill_process(stopped, Signal::CONT).unwrap();
+    assert_eq!(
+        late.err().map(|error| error.kind()),
+        Some(io::ErrorKind::TimedOut)
+    );
+
+    assert_eq!(parent_of(Some(&spawner)), pid);
+    wait_until(|| fs::read_to_string(&ran).is_ok(), "the late program run");
+    assert_eq!(fs::read_to_string(&ran).unwrap(), "late\n");
 }

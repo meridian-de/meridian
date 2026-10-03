@@ -2,7 +2,8 @@
 //! priority comes with a limit on how long it may run without sleeping
 //! (`RLIMIT_RTTIME`), which is the whole process's, which what it starts
 //! inherits, and which only privileges raise again. The spawner is started
-//! before the limit is set, so what it starts has none.
+//! before the limit is set, so what it starts has none; only once it is
+//! gone does Meridian start programs itself, which then have the limit.
 //!
 //! Meridian keeps open as many files as it may, as every app's connection
 //! and every buffer it hands over is one, and the usual limit of 1024 runs
@@ -94,19 +95,20 @@ impl Started {
 
 #[derive(Serialize, Deserialize)]
 enum Ask {
-    Run(Program),
+    Run(u64, Program),
     StartSession(Vec<(String, String)>),
 }
 
 #[derive(Serialize, Deserialize)]
 enum Answer {
-    Started(u32),
-    Failed(String),
+    Started(u64, u32),
+    Failed(u64, String),
 }
 
 pub struct Spawner {
     socket: OwnedFd,
     lost: Cell<bool>,
+    asked: Cell<u64>,
 }
 
 impl Spawner {
@@ -133,6 +135,7 @@ impl Spawner {
         Ok(Self {
             socket: ours,
             lost: Cell::new(false),
+            asked: Cell::new(0),
         })
     }
 
@@ -141,24 +144,38 @@ impl Spawner {
             return Err(io::Error::other("the spawner was lost"));
         }
         let answer = self.ask(program);
-        if answer
-            .as_ref()
-            .is_err_and(|error| error.kind() != io::ErrorKind::Other)
-        {
+        if answer.as_ref().is_err_and(|error| {
+            !matches!(error.kind(), io::ErrorKind::Other | io::ErrorKind::TimedOut)
+        }) {
             self.lost.set(true);
         }
         answer
     }
 
     fn ask(&self, program: &Program) -> io::Result<Started> {
+        let run = self.asked.get() + 1;
+        self.asked.set(run);
         let fds: Vec<BorrowedFd> = program.fds.iter().map(AsFd::as_fd).collect();
-        send(self.socket.as_fd(), &Ask::Run(clone_of(program)), &fds)?;
-        let (answer, mut fds) = receive::<Answer>(self.socket.as_fd())?
-            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
-        match (answer, fds.pop()) {
-            (Answer::Started(pid), Some(ended)) => Ok(Started { pid, ended }),
-            (Answer::Failed(why), _) => Err(io::Error::other(why)),
-            (Answer::Started(_), None) => Err(io::Error::from(io::ErrorKind::InvalidData)),
+        send(self.socket.as_fd(), &Ask::Run(run, clone_of(program)), &fds)?;
+        loop {
+            let (answer, mut fds) = receive::<Answer>(self.socket.as_fd())
+                .map_err(|error| {
+                    if error.kind() == io::ErrorKind::WouldBlock {
+                        io::Error::new(io::ErrorKind::TimedOut, "the spawner answers late")
+                    } else {
+                        error
+                    }
+                })?
+                .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
+            match (answer, fds.pop()) {
+                // The answer to a run asked for before, too late.
+                (Answer::Started(of, _) | Answer::Failed(of, _), _) if of != run => {}
+                (Answer::Started(_, pid), Some(ended)) => return Ok(Started { pid, ended }),
+                (Answer::Failed(_, why), _) => return Err(io::Error::other(why)),
+                (Answer::Started(..), None) => {
+                    return Err(io::Error::from(io::ErrorKind::InvalidData));
+                }
+            }
         }
     }
 
@@ -176,14 +193,15 @@ impl Spawner {
 }
 
 /// Runs `program` by the spawner, or, without one or when it fails, from
-/// Meridian itself.
+/// Meridian itself. A spawner slow to answer still runs it.
 ///
 /// # Errors
-/// When the program cannot be run.
+/// When the program cannot be run, or the spawner answers late.
 pub fn run(spawner: Option<&Spawner>, program: Program) -> io::Result<Started> {
     if let Some(spawner) = spawner {
         match spawner.run(&program) {
             Ok(started) => return Ok(started),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => return Err(error),
             Err(error) => warn!(
                 "the spawner did not run {}, so Meridian does: {error}",
                 program.program.display()
@@ -285,15 +303,17 @@ pub fn serve() -> ExitCode {
     loop {
         match receive::<Ask>(socket.as_fd()) {
             Ok(None) => return ExitCode::SUCCESS,
-            Ok(Some((Ask::Run(mut program), fds))) => {
+            Ok(Some((Ask::Run(run, mut program), fds))) => {
                 program.fds = fds;
                 let sent = match program.start() {
                     Ok(started) => send(
                         socket.as_fd(),
-                        &Answer::Started(started.pid),
+                        &Answer::Started(run, started.pid),
                         &[started.ended.as_fd()],
                     ),
-                    Err(error) => send(socket.as_fd(), &Answer::Failed(error.to_string()), &[]),
+                    Err(error) => {
+                        send(socket.as_fd(), &Answer::Failed(run, error.to_string()), &[])
+                    }
                 };
                 if let Err(error) = sent {
                     warn!("the spawner cannot answer: {error}");
