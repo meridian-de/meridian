@@ -12,5 +12,11 @@
       <summary>Whether the volume goes past 100%</summary>
       <description>Settings then turns the volume up to 150%, which can distort the sound.</description>
     </key>
+    <key name="alert-volume" type="d">
+      <range min="0" max="1"/>
+      <default>1</default>
+      <summary>How loud the desktop's sounds are</summary>
+      <description>Alerts, notifications, the bell and the volume keys' sound, under the output's own volume, on the same scale as its slider.</description>
+    </key>
   </schema>
 </schemalist>

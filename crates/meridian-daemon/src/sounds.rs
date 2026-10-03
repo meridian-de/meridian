@@ -1,0 +1,536 @@
+//! The desktop's sounds, named as the freedesktop sound naming
+//! specification names them: found in the sound theme
+//! org.gnome.desktop.sound picks, the themes it inherits and the
+//! freedesktop one last, decoded once and played on PipeWire streams of
+//! their own, in the notification role, as loud as org.meridian.sound's
+//! alert volume says. Event sounds turned off silence them all.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    fs::File,
+    io::{BufReader, Cursor},
+    path::{Path, PathBuf},
+    rc::{Rc, Weak},
+    time::SystemTime,
+};
+
+use gio::prelude::*;
+use pipewire::{
+    core::CoreRc,
+    keys,
+    properties::properties,
+    spa::{
+        param::audio::{AudioFormat, AudioInfoRaw, MAX_CHANNELS},
+        pod::{Object, Pod, Value, serialize::PodSerializer},
+        sys as spa_sys,
+        utils::Direction,
+    },
+    stream::{StreamFlags, StreamListener, StreamRc, StreamState},
+};
+
+const SETTINGS: &str = "org.gnome.desktop.sound";
+const MERIDIAN_SETTINGS: &str = "org.meridian.sound";
+const FALLBACK_THEME: &str = "freedesktop";
+const INDEX: &str = "index.theme";
+const EXTENSIONS: [&str; 3] = ["oga", "ogg", "wav"];
+/// The name the streams' nodes go by, which the mixer does not count as
+/// something playing.
+pub const NODE_NAME: &str = "meridian-sound";
+/// How much of a file is played at most: a notification may name any
+/// file, and decoding it holds the daemon up.
+const LONGEST_SECONDS: usize = 10;
+const BYTES_PER_SAMPLE: usize = size_of::<f32>();
+
+#[derive(Debug, PartialEq)]
+struct Clip {
+    rate: u32,
+    channels: usize,
+    samples: Vec<f32>,
+}
+
+struct Decoded {
+    changed: Option<SystemTime>,
+    clip: Rc<Clip>,
+}
+
+struct Playing {
+    id: u64,
+    _stream: StreamRc,
+    _listener: StreamListener<Place>,
+}
+
+struct Place {
+    clip: Rc<Clip>,
+    gain: f32,
+    at: usize,
+    draining: bool,
+}
+
+pub struct Sounds {
+    settings: Option<gio::Settings>,
+    meridian_settings: Option<gio::Settings>,
+    decoded: RefCell<HashMap<PathBuf, Decoded>>,
+    playing: Rc<RefCell<Vec<Playing>>>,
+    next_id: Cell<u64>,
+}
+
+impl Sounds {
+    pub fn new() -> Self {
+        Self {
+            settings: crate::settings_if_installed(SETTINGS),
+            meridian_settings: crate::settings_if_installed(MERIDIAN_SETTINGS),
+            decoded: RefCell::default(),
+            playing: Rc::default(),
+            next_id: Cell::new(0),
+        }
+    }
+
+    /// Whether a sound of its own is still playing.
+    pub fn busy(&self) -> bool {
+        !self.playing.borrow().is_empty()
+    }
+
+    /// Plays the theme's sound named `name`, if it has one.
+    pub fn play(&self, core: &CoreRc, name: &str) {
+        if !self.enabled() {
+            return;
+        }
+        let theme = self
+            .settings
+            .as_ref()
+            .map(|settings| settings.string("theme-name").to_string())
+            .unwrap_or_default();
+        let Some(file) = find(&bases(), &theme, name) else {
+            tracing::debug!("no sound {name} in the theme {theme}");
+            return;
+        };
+        if let Some(clip) = self.decoded(file) {
+            self.start(core, name, clip);
+        }
+    }
+
+    fn decoded(&self, file: PathBuf) -> Option<Rc<Clip>> {
+        let changed = std::fs::metadata(&file)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        if let Some(decoded) = self.decoded.borrow().get(&file)
+            && decoded.changed == changed
+        {
+            return Some(Rc::clone(&decoded.clip));
+        }
+        let clip = Rc::new(decode(&file)?);
+        self.decoded.borrow_mut().insert(
+            file,
+            Decoded {
+                changed,
+                clip: Rc::clone(&clip),
+            },
+        );
+        Some(clip)
+    }
+
+    /// Plays `file`, as a notification may ask.
+    pub fn play_file(&self, core: &CoreRc, file: &Path) {
+        if !self.enabled() {
+            return;
+        }
+        if let Some(clip) = decode(file) {
+            let name = file.file_stem().unwrap_or_default().to_string_lossy();
+            self.start(core, &name, Rc::new(clip));
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_none_or(|settings| settings.boolean("event-sounds"))
+    }
+
+    fn gain(&self) -> f32 {
+        let level = self
+            .meridian_settings
+            .as_ref()
+            .filter(|settings| {
+                settings
+                    .settings_schema()
+                    .is_some_and(|schema| schema.has_key("alert-volume"))
+            })
+            .map_or(1.0, |settings| settings.double("alert-volume"));
+        level.clamp(0.0, 1.0).powi(3) as f32
+    }
+
+    fn start(&self, core: &CoreRc, name: &str, clip: Rc<Clip>) {
+        let id = self.next_id.get();
+        self.next_id.set(id + 1);
+        let place = Place {
+            clip,
+            gain: self.gain(),
+            at: 0,
+            draining: false,
+        };
+        match stream(core, name, place, id, Rc::downgrade(&self.playing)) {
+            Ok(playing) => self.playing.borrow_mut().push(playing),
+            Err(error) => tracing::warn!("could not play {name}: {error}"),
+        }
+    }
+}
+
+fn stream(
+    core: &CoreRc,
+    name: &str,
+    place: Place,
+    id: u64,
+    playing: Weak<RefCell<Vec<Playing>>>,
+) -> Result<Playing, pipewire::Error> {
+    let stream = StreamRc::new(
+        core.clone(),
+        NODE_NAME,
+        properties! {
+            *keys::MEDIA_TYPE => "Audio",
+            *keys::MEDIA_CATEGORY => "Playback",
+            *keys::MEDIA_ROLE => "Notification",
+            *keys::MEDIA_NAME => name,
+            *keys::APP_NAME => "Meridian",
+            *keys::NODE_NAME => NODE_NAME,
+        },
+    )?;
+    let finish = move || {
+        let playing = playing.clone();
+        // Not from within the stream's own callbacks, which dropping it
+        // would pull out from under.
+        glib::idle_add_local_once(move || {
+            if let Some(playing) = playing.upgrade() {
+                playing.borrow_mut().retain(|playing| playing.id != id);
+            }
+        });
+    };
+    let drained = finish.clone();
+    let format = format(&place.clip);
+    let listener = stream
+        .add_local_listener_with_user_data(place)
+        .process(|stream, place| {
+            if let Some(mut buffer) = stream.dequeue_buffer() {
+                let channels = place.clip.channels;
+                let stride = BYTES_PER_SAMPLE * channels;
+                let data = &mut buffer.datas_mut()[0];
+                let mut frames = 0;
+                if let Some(bytes) = data.data() {
+                    let left = &place.clip.samples[place.at..];
+                    frames = (bytes.len() / stride).min(left.len() / channels);
+                    for (to, sample) in bytes
+                        .chunks_exact_mut(BYTES_PER_SAMPLE)
+                        .zip(&left[..frames * channels])
+                    {
+                        to.copy_from_slice(&(sample * place.gain).to_le_bytes());
+                    }
+                    place.at += frames * channels;
+                }
+                let chunk = data.chunk_mut();
+                *chunk.offset_mut() = 0;
+                *chunk.stride_mut() = i32::try_from(stride).unwrap_or_default();
+                *chunk.size_mut() = (frames * stride) as u32;
+            }
+            if place.at >= place.clip.samples.len() && !place.draining {
+                place.draining = true;
+                if let Err(error) = stream.flush(true) {
+                    tracing::warn!("a sound did not end: {error}");
+                }
+            }
+        })
+        .drained(move |_, _| drained())
+        .state_changed(move |_, _, _, state| {
+            if matches!(state, StreamState::Error(_) | StreamState::Unconnected) {
+                finish();
+            }
+        })
+        .register()?;
+    let format = Pod::from_bytes(&format).ok_or(pipewire::Error::CreationFailed)?;
+    stream.connect(
+        Direction::Output,
+        None,
+        StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS,
+        &mut [format],
+    )?;
+    Ok(Playing {
+        id,
+        _stream: stream,
+        _listener: listener,
+    })
+}
+
+fn format(clip: &Clip) -> Vec<u8> {
+    let mut info = AudioInfoRaw::new();
+    info.set_format(AudioFormat::F32LE);
+    info.set_rate(clip.rate);
+    info.set_channels(clip.channels as u32);
+    let mut position = [0; MAX_CHANNELS];
+    if clip.channels == 1 {
+        position[0] = spa_sys::SPA_AUDIO_CHANNEL_MONO;
+    } else {
+        position[0] = spa_sys::SPA_AUDIO_CHANNEL_FL;
+        position[1] = spa_sys::SPA_AUDIO_CHANNEL_FR;
+    }
+    info.set_position(position);
+    let object = Value::Object(Object {
+        type_: spa_sys::SPA_TYPE_OBJECT_Format,
+        id: spa_sys::SPA_PARAM_EnumFormat,
+        properties: info.into(),
+    });
+    PodSerializer::serialize(Cursor::new(Vec::new()), &object)
+        .map(|(bytes, _)| bytes.into_inner())
+        .unwrap_or_default()
+}
+
+fn bases() -> Vec<PathBuf> {
+    std::iter::once(glib::user_data_dir())
+        .chain(glib::system_data_dirs())
+        .map(|folder| folder.join("sounds"))
+        .collect()
+}
+
+fn themes(bases: &[PathBuf], theme: &str) -> Vec<String> {
+    let mut themes = Vec::new();
+    let mut seen = HashSet::new();
+    let mut waiting = vec![theme.to_owned()];
+    while let Some(theme) = waiting.pop() {
+        if theme.is_empty() || !seen.insert(theme.clone()) {
+            continue;
+        }
+        let index = bases
+            .iter()
+            .map(|base| base.join(&theme).join(INDEX))
+            .find(|index| index.is_file());
+        if let Some(index) = index {
+            let file = glib::KeyFile::new();
+            if file
+                .load_from_file(&index, glib::KeyFileFlags::NONE)
+                .is_ok()
+                && let Ok(inherits) = file.string("Sound Theme", "Inherits")
+            {
+                // Looked in in the order listed.
+                waiting.extend(
+                    inherits
+                        .split(',')
+                        .map(|parent| parent.trim().to_owned())
+                        .rev(),
+                );
+            }
+        }
+        themes.push(theme);
+    }
+    if !themes.iter().any(|theme| theme == FALLBACK_THEME) {
+        themes.push(FALLBACK_THEME.to_owned());
+    }
+    themes
+}
+
+fn find(bases: &[PathBuf], theme: &str, name: &str) -> Option<PathBuf> {
+    let themes = themes(bases, theme);
+    let mut name = name;
+    loop {
+        let found = themes.iter().find_map(|theme| {
+            bases.iter().find_map(|base| {
+                EXTENSIONS
+                    .iter()
+                    .map(|extension| {
+                        base.join(theme)
+                            .join("stereo")
+                            .join(format!("{name}.{extension}"))
+                    })
+                    .find(|file| file.is_file())
+            })
+        });
+        if found.is_some() {
+            return found;
+        }
+        name = &name[..name.rfind('-')?];
+    }
+}
+
+fn decode(file: &Path) -> Option<Clip> {
+    let decoded = if file.extension().is_some_and(|extension| extension == "wav") {
+        decode_wav(file)
+    } else {
+        decode_vorbis(file)
+    };
+    match decoded {
+        Ok(clip) if clip.rate > 0 && clip.channels > 0 => Some(clip),
+        Ok(_) => {
+            tracing::warn!("{} holds no sound", file.display());
+            None
+        }
+        Err(error) => {
+            tracing::warn!("cannot play {}: {error}", file.display());
+            None
+        }
+    }
+}
+
+fn decode_vorbis(file: &Path) -> Result<Clip, Box<dyn std::error::Error>> {
+    let mut reader = lewton::inside_ogg::OggStreamReader::new(BufReader::new(File::open(file)?))?;
+    let rate = reader.ident_hdr.audio_sample_rate;
+    let channels = usize::from(reader.ident_hdr.audio_channels);
+    let most = rate as usize * channels * LONGEST_SECONDS;
+    let mut samples = Vec::new();
+    while samples.len() < most
+        && let Some(packet) =
+            reader.read_dec_packet_generic::<lewton::samples::InterleavedSamples<f32>>()?
+    {
+        samples.extend(packet.samples);
+    }
+    samples.truncate(most);
+    Ok(two_channels(rate, channels, samples))
+}
+
+fn decode_wav(file: &Path) -> Result<Clip, Box<dyn std::error::Error>> {
+    let mut reader = hound::WavReader::open(file)?;
+    let spec = reader.spec();
+    let channels = usize::from(spec.channels);
+    let most = spec.sample_rate as usize * channels * LONGEST_SECONDS;
+    let samples = match spec.sample_format {
+        hound::SampleFormat::Float => reader
+            .samples::<f32>()
+            .take(most)
+            .collect::<Result<Vec<_>, _>>()?,
+        hound::SampleFormat::Int => {
+            let full = (1_i64 << (spec.bits_per_sample - 1)) as f32;
+            reader
+                .samples::<i32>()
+                .take(most)
+                .map(|sample| sample.map(|sample| sample as f32 / full))
+                .collect::<Result<Vec<_>, _>>()?
+        }
+    };
+    Ok(two_channels(spec.sample_rate, channels, samples))
+}
+
+fn two_channels(rate: u32, channels: usize, mut samples: Vec<f32>) -> Clip {
+    if channels <= 2 {
+        samples.truncate(samples.len() / channels.max(1) * channels);
+        return Clip {
+            rate,
+            channels,
+            samples,
+        };
+    }
+    Clip {
+        rate,
+        channels: 2,
+        samples: samples
+            .chunks_exact(channels)
+            .flat_map(|frame| [frame[0], frame[1]])
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Folders(tempfile::TempDir);
+
+    impl Folders {
+        fn new() -> Self {
+            Self(tempfile::tempdir().expect("a folder"))
+        }
+
+        fn base(&self, name: &str) -> PathBuf {
+            self.0.path().join(name)
+        }
+
+        fn sound(&self, base: &str, theme: &str, file: &str) -> PathBuf {
+            let folder = self.base(base).join(theme).join("stereo");
+            std::fs::create_dir_all(&folder).expect("a theme");
+            let file = folder.join(file);
+            std::fs::write(&file, "").expect("a sound");
+            file
+        }
+
+        fn index(&self, base: &str, theme: &str, inherits: &str) {
+            let folder = self.base(base).join(theme);
+            std::fs::create_dir_all(&folder).expect("a theme");
+            std::fs::write(
+                folder.join(INDEX),
+                format!("[Sound Theme]\nName={theme}\nInherits={inherits}\n"),
+            )
+            .expect("an index");
+        }
+    }
+
+    #[test]
+    fn a_sound_is_found_in_the_theme_then_what_it_inherits_then_freedesktop() {
+        let folders = Folders::new();
+        let bases = [folders.base("user"), folders.base("system")];
+        folders.index("system", "Warm", "Base");
+        let own = folders.sound("system", "Warm", "bell.oga");
+        let inherited = folders.sound("user", "Base", "complete.wav");
+        let fallback = folders.sound("system", FALLBACK_THEME, "dialog-error.oga");
+        folders.sound("system", "Other", "dialog-error.oga");
+        assert_eq!(find(&bases, "Warm", "bell"), Some(own));
+        assert_eq!(find(&bases, "Warm", "complete"), Some(inherited));
+        assert_eq!(find(&bases, "Warm", "dialog-error"), Some(fallback));
+        assert_eq!(find(&bases, "Warm", "phone-incoming-call"), None);
+    }
+
+    #[test]
+    fn the_user_s_own_copy_of_a_theme_comes_first() {
+        let folders = Folders::new();
+        let bases = [folders.base("user"), folders.base("system")];
+        let mine = folders.sound("user", "Warm", "bell.oga");
+        folders.sound("system", "Warm", "bell.oga");
+        assert_eq!(find(&bases, "Warm", "bell"), Some(mine));
+    }
+
+    #[test]
+    fn a_name_not_found_falls_back_on_its_shorter_names_in_every_theme_first() {
+        let folders = Folders::new();
+        let bases = [folders.base("system")];
+        let bell = folders.sound("system", "Warm", "bell.oga");
+        let window = folders.sound("system", FALLBACK_THEME, "bell-window.oga");
+        assert_eq!(find(&bases, "Warm", "bell-window-system"), Some(window));
+        assert_eq!(find(&bases, "Warm", "bell-terminal"), Some(bell));
+    }
+
+    #[test]
+    fn themes_inheriting_each_other_are_looked_in_once() {
+        let folders = Folders::new();
+        let bases = [folders.base("system")];
+        folders.index("system", "A", "B, C");
+        folders.index("system", "B", "A");
+        assert_eq!(themes(&bases, "A"), ["A", "B", "C", FALLBACK_THEME]);
+    }
+
+    #[test]
+    fn a_frame_cut_short_is_left_out() {
+        assert_eq!(
+            two_channels(8000, 2, vec![0.5, 0.5, 0.25]).samples,
+            [0.5, 0.5]
+        );
+    }
+
+    #[test]
+    fn a_wav_of_more_channels_keeps_the_first_two_as_floats() {
+        let folders = Folders::new();
+        let file = folders.base("four.wav");
+        let spec = hound::WavSpec {
+            channels: 4,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&file, spec).expect("a writer");
+        for sample in [16384_i16, -16384, 0, 0, 8192, 0, 0, 0] {
+            writer.write_sample(sample).expect("a sample");
+        }
+        writer.finalize().expect("a file");
+        assert_eq!(
+            decode(&file),
+            Some(Clip {
+                rate: 8000,
+                channels: 2,
+                samples: vec![0.5, -0.5, 0.25, 0.0],
+            })
+        );
+    }
+}

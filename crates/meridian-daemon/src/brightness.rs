@@ -199,7 +199,7 @@ impl Brightness {
             .as_ref()
             .and_then(|backlight| number(&backlight.actual(&sysfs)))
             .unwrap_or(0);
-        let settings = settings_if_installed(SETTINGS);
+        let settings = crate::settings_if_installed(SETTINGS);
         let shared = Rc::new(Shared {
             connection: connection.clone(),
             registration: Cell::default(),
@@ -272,11 +272,6 @@ impl Drop for Brightness {
             let _ = self.shared.connection.unregister_object(registration);
         }
     }
-}
-
-fn settings_if_installed(id: &str) -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(id, true)?;
-    Some(gio::Settings::new(id))
 }
 
 impl Shared {

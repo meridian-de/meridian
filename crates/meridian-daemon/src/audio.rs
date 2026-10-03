@@ -1,6 +1,6 @@
 //! org.meridian.Audio: the sound outputs and inputs, the default ones'
 //! volumes, and the apps playing sound with theirs, for the top bar, the
-//! volume keys and Settings.
+//! volume keys and Settings; and the desktop's sounds, played as asked.
 //! org.meridian.Privacy: which apps record sound, and whether a camera films
 //! or the screen is shared, for the top bar to show. What changes is
 //! announced by `PropertiesChanged`.
@@ -8,6 +8,7 @@
 use std::{
     cell::RefCell,
     os::fd::AsRawFd,
+    path::PathBuf,
     rc::{Rc, Weak},
 };
 
@@ -18,6 +19,7 @@ use pipewire::{context::ContextRc, loop_::LoopRc, loop_::Timeout};
 use crate::{
     bus,
     mixer::{Mixer, Sound, Watched},
+    sounds::Sounds,
 };
 
 const PATH: &str = "/org/meridian/Audio";
@@ -37,6 +39,9 @@ const INTROSPECTION: &str = r#"
     <method name="SetStreamMuted">
       <arg name="id" type="u" direction="in"/><arg name="muted" type="b" direction="in"/>
     </method>
+    <method name="Play"><arg name="name" type="s" direction="in"/></method>
+    <method name="PlayIfQuiet"><arg name="name" type="s" direction="in"/></method>
+    <method name="PlayFile"><arg name="path" type="s" direction="in"/></method>
     <property name="Available" type="b" access="read"/>
     <property name="Volume" type="d" access="read"/>
     <property name="Muted" type="b" access="read"/>
@@ -89,6 +94,9 @@ enum Set {
     InputVolume(f64),
     StreamVolume(u32, f64),
     StreamMuted(u32, bool),
+    Play(String),
+    PlayIfQuiet(String),
+    PlayFile(PathBuf),
 }
 
 impl DBusMethodCall for Set {
@@ -111,6 +119,11 @@ impl DBusMethodCall for Set {
             "SetStreamMuted" => parameters
                 .get()
                 .map(|(id, muted)| Self::StreamMuted(id, muted)),
+            "Play" => parameters.get().map(|(name,)| Self::Play(name)),
+            "PlayIfQuiet" => parameters.get().map(|(name,)| Self::PlayIfQuiet(name)),
+            "PlayFile" => parameters
+                .get::<(String,)>()
+                .map(|(path,)| Self::PlayFile(path.into())),
             _ => None,
         };
         call.ok_or_else(|| bus::invalid_call(method, &parameters))
@@ -128,6 +141,7 @@ struct Shared {
     sound: RefCell<Sound>,
     watched: RefCell<Watched>,
     mixer: RefCell<Option<Mixer>>,
+    sounds: Sounds,
     context: ContextRc,
     _loop: LoopRc,
     watch: RefCell<Option<SourceId>>,
@@ -154,6 +168,7 @@ impl Audio {
             sound: RefCell::default(),
             watched: RefCell::default(),
             mixer: RefCell::default(),
+            sounds: Sounds::new(),
             context,
             _loop: pipewire_loop,
             watch: RefCell::new(Some(watch)),
@@ -228,6 +243,13 @@ impl Shared {
                 );
             }
             Set::StreamMuted(id, muted) => mixer.set_stream_volume(id, None, muted),
+            Set::Play(name) => self.sounds.play(mixer.core(), &name),
+            Set::PlayIfQuiet(name) => {
+                if !mixer.playing() && !self.sounds.busy() {
+                    self.sounds.play(mixer.core(), &name);
+                }
+            }
+            Set::PlayFile(path) => self.sounds.play_file(mixer.core(), &path),
         }
     }
 

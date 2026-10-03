@@ -173,7 +173,16 @@ impl Session {
     }
 
     fn start_daemon(&mut self) {
-        self.spawn(env!("CARGO_BIN_EXE_meridian-daemon"));
+        self.start_daemon_with(&[]);
+    }
+
+    fn start_daemon_with(&mut self, environment: &[(&str, &std::ffi::OsStr)]) {
+        let child = self
+            .command(env!("CARGO_BIN_EXE_meridian-daemon"))
+            .envs(environment.iter().copied())
+            .spawn()
+            .expect("the daemon runs");
+        self.processes.push(Killed(child));
         wait_until("the daemon's name", || {
             self.bus
                 .call_sync(
@@ -327,6 +336,73 @@ fn silence(seconds: u32) -> Vec<u8> {
     wav.extend_from_slice(&length.to_le_bytes());
     wav.resize(wav.len() + length as usize, 0);
     wav
+}
+
+impl Session {
+    fn add_sound(&self, name: &str, seconds: u32) {
+        let folder = self.directory.path().join("data/sounds/freedesktop/stereo");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("{name}.wav")), silence(seconds)).unwrap();
+    }
+
+    fn nodes(&self) -> Vec<(String, serde_json::Value)> {
+        let dump: Vec<serde_json::Value> = serde_json::from_str(&self.run("pw-dump", &[])).unwrap();
+        dump.into_iter()
+            .filter(|object| object["type"] == "PipeWire:Interface:Node")
+            .map(|object| {
+                let info = &object["info"];
+                (
+                    info["state"].as_str().unwrap_or_default().to_owned(),
+                    info["props"].clone(),
+                )
+            })
+            .collect()
+    }
+
+    fn add_tone(&self, name: &str, seconds: u32) {
+        let folder = self.directory.path().join("data/sounds/freedesktop/stereo");
+        fs::create_dir_all(&folder).unwrap();
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer =
+            hound::WavWriter::create(folder.join(format!("{name}.wav")), spec).unwrap();
+        for at in 0..48000 * seconds {
+            writer
+                .write_sample(if at / 48 % 2 == 0 { 16384_i16 } else { -16384 })
+                .unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+
+    fn record_output(&mut self, output: &str, file: &std::path::Path) -> u32 {
+        let child = self
+            .command("pw-record")
+            .args(["--target", output, "-P", "{ stream.capture.sink=true }"])
+            .arg(file)
+            .spawn()
+            .expect("pw-record runs");
+        let pid = child.id();
+        self.processes.push(Killed(child));
+        pid
+    }
+
+    fn sounds_playing(&self) -> Vec<String> {
+        self.nodes()
+            .into_iter()
+            .filter(|(_, props)| props["node.name"] == "meridian-sound")
+            .map(|(_, props)| props["media.role"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    fn app_running(&self, app: &str) -> bool {
+        self.nodes()
+            .iter()
+            .any(|(state, props)| state == "running" && props["application.name"] == app)
+    }
 }
 
 fn streams(session: &Session) -> Vec<(u32, String, String, f64, bool)> {
@@ -532,4 +608,114 @@ fn the_screen_is_shared_while_the_portals_stream_is_taken() {
     wait_until("the screen no longer shared", || {
         session.privacy("SharingScreen") == false.to_variant()
     });
+}
+
+#[test]
+fn a_sound_of_the_theme_plays_as_a_notification_until_it_ends() {
+    let session = Session::with_sound();
+    session.add_sound("meridian-test", 1);
+    session.call("Play", &("meridian-test",).to_variant());
+    wait_until("the sound playing", || !session.sounds_playing().is_empty());
+    assert_eq!(session.sounds_playing(), ["Notification"]);
+    assert!(streams(&session).is_empty(), "{:?}", streams(&session));
+    wait_until("the sound over", || session.sounds_playing().is_empty());
+}
+
+#[test]
+fn a_sound_the_theme_lacks_plays_nothing() {
+    let session = Session::with_sound();
+    session.call("Play", &("meridian-nothing-of-the-sort",).to_variant());
+    thread::sleep(Duration::from_millis(500));
+    assert!(session.sounds_playing().is_empty());
+}
+
+#[test]
+fn a_quiet_sound_waits_for_an_app_and_for_itself() {
+    let mut session = Session::with_sound();
+    session.add_sound("meridian-test", 3);
+    session.play("Player");
+    wait_until("the app playing", || session.app_running("Player"));
+    session.call("PlayIfQuiet", &("meridian-test",).to_variant());
+    thread::sleep(Duration::from_millis(500));
+    assert!(session.sounds_playing().is_empty());
+
+    session.processes.pop();
+    wait_until("the app gone", || !session.app_running("Player"));
+    session.call("PlayIfQuiet", &("meridian-test",).to_variant());
+    wait_until("the sound playing", || !session.sounds_playing().is_empty());
+    session.call("PlayIfQuiet", &("meridian-test",).to_variant());
+    session.call("Play", &("meridian-test",).to_variant());
+    wait_until("the sound asked for anyway", || {
+        session.sounds_playing().len() == 2
+    });
+}
+
+#[test]
+fn a_sound_is_heard_as_loud_as_the_alert_volume_says() {
+    let mut session = Session::start();
+    session.start_sound();
+    // The schemas as they are here, the alert volume among them, at half.
+    let root = session.directory.path().to_owned();
+    let schemas = root.join("schemas");
+    fs::create_dir_all(&schemas).unwrap();
+    for entry in fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.to_string_lossy().ends_with(".gschema.xml") {
+            fs::copy(&path, schemas.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let compiled = Command::new("glib-compile-schemas")
+        .arg(&schemas)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let keyfile = root.join("config/glib-2.0/settings");
+    fs::create_dir_all(&keyfile).unwrap();
+    fs::write(
+        keyfile.join("keyfile"),
+        "[org/meridian/sound]\nalert-volume=0.5\n",
+    )
+    .unwrap();
+    session.start_daemon_with(&[
+        ("GSETTINGS_BACKEND", "keyfile".as_ref()),
+        ("GSETTINGS_SCHEMA_DIR", schemas.as_os_str()),
+    ]);
+    wait_until("an output", || {
+        session.get("Available") == true.to_variant()
+    });
+    session.call("SetDefaultOutput", &("one",).to_variant());
+    wait_until("the first output", || {
+        session.get("DefaultOutput") == "one".to_variant()
+    });
+    session.add_tone("meridian-tone", 1);
+    let recorded = root.join("recorded.wav");
+    let recording = session.record_output("one", &recorded);
+    wait_until("the recorder", || session.app_running("pw-record"));
+    session.call("Play", &("meridian-tone",).to_variant());
+    wait_until("the tone playing", || !session.sounds_playing().is_empty());
+    wait_until("the tone over", || session.sounds_playing().is_empty());
+    let stopped = Command::new("kill")
+        .args(["-INT", &recording.to_string()])
+        .status()
+        .unwrap();
+    assert!(stopped.success());
+    wait_until("the recording kept", || {
+        hound::WavReader::open(&recorded).is_ok_and(|reader| reader.duration() > 0)
+    });
+    let mut reader = hound::WavReader::open(&recorded).unwrap();
+    let loudest = match reader.spec().sample_format {
+        hound::SampleFormat::Float => reader
+            .samples::<f32>()
+            .map(|sample| sample.unwrap_or_default().abs())
+            .fold(0.0, f32::max),
+        hound::SampleFormat::Int => {
+            let full = (1_i64 << (reader.spec().bits_per_sample - 1)) as f32;
+            reader
+                .samples::<i32>()
+                .map(|sample| sample.unwrap_or_default().unsigned_abs() as f32 / full)
+                .fold(0.0, f32::max)
+        }
+    };
+    // Half on the cubic scale is an eighth, of a tone at half the loudest.
+    assert!((0.05..0.08).contains(&loudest), "loudest {loudest}");
 }

@@ -30,7 +30,7 @@ Before a change goes in:
     crates/meridian-dm/           mdm, the display manager: logs a user in and starts the session
     crates/meridian-portal/       xdg-desktop-portal-meridian
     crates/meridian-polkit-agent/ the password dialog polkit asks for
-    crates/meridian-daemon/       sound and brightness over D-Bus, for the bar and the keys
+    crates/meridian-daemon/       sound, the desktop's sounds and brightness over D-Bus
     crates/meridian-dmem/         keeps the focused app's video memory in place
     crates/meridian-displays/     the display layout, shared by the compositor and settings
     crates/meridian-glass/        glass panes for GTK windows

@@ -1,6 +1,6 @@
 //! PipeWire's sound outputs, their volumes and the defaults WirePlumber
-//! chose, followed as they change and set as asked; and whether apps are
-//! recording sound, filming or sharing the screen.
+//! chose, followed as they change and set as asked; whether apps are
+//! playing or recording sound, filming or sharing the screen.
 //!
 //! Volumes are read and set the way WirePlumber's mixer does: on the route
 //! of the device behind a node when it has one, so that it is saved with
@@ -97,7 +97,7 @@ pub struct Watched {
 /// The PipeWire connection. Dropping it disconnects.
 pub struct Mixer {
     graph: Rc<RefCell<Graph>>,
-    _core: CoreRc,
+    core: CoreRc,
     _registry: RegistryRc,
     _listeners: (pipewire::core::Listener, pipewire::registry::Listener),
 }
@@ -147,7 +147,7 @@ impl Mixer {
         };
         Ok(Self {
             graph,
-            _core: core,
+            core,
             _registry: registry,
             _listeners: (core_listener, registry_listener),
         })
@@ -159,6 +159,20 @@ impl Mixer {
 
     pub fn watched(&self) -> Watched {
         self.graph.borrow().watched()
+    }
+
+    /// The connection, for streams of the daemon's own.
+    pub fn core(&self) -> &CoreRc {
+        &self.core
+    }
+
+    /// Whether an app is playing sound, the desktop's own sounds aside.
+    pub fn playing(&self) -> bool {
+        self.graph
+            .borrow()
+            .nodes
+            .values()
+            .any(|node| node.running && node.facts.media_class == PLAYING && !own(node))
     }
 
     /// Sets the default output's volume and whether it is muted.
@@ -420,7 +434,7 @@ impl Graph {
         let mut streams: Vec<Stream> = self
             .nodes
             .iter()
-            .filter(|(_, node)| node.facts.media_class == PLAYING)
+            .filter(|(_, node)| node.facts.media_class == PLAYING && !own(node))
             .filter_map(|(&id, node)| {
                 let (_, volume) = self.volume(id)?;
                 Some(Stream {
@@ -542,6 +556,10 @@ fn object_of(pod: Option<&Pod>) -> Option<Object> {
         Ok((_, Value::Object(object))) => Some(object),
         _ => None,
     }
+}
+
+fn own(node: &NodeEntry) -> bool {
+    node.facts.name.as_deref() == Some(crate::sounds::NODE_NAME)
 }
 
 fn prop<'a>(props: Option<&'a DictRef>, key: &str) -> Option<&'a str> {

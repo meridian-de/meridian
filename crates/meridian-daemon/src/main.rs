@@ -1,6 +1,6 @@
-//! meridian-daemon: the session's sound and displays' brightness on D-Bus, as
-//! org.meridian.Daemon, for the top bar and the keys. D-Bus starts it when
-//! first asked.
+//! meridian-daemon: the session's sound, the desktop's sounds and the
+//! displays' brightness on D-Bus, as org.meridian.Daemon, for the top bar,
+//! the keys and the shell. D-Bus starts it when first asked.
 
 mod audio;
 mod brightness;
@@ -8,6 +8,7 @@ mod bus;
 mod ddc;
 mod external;
 mod mixer;
+mod sounds;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -47,6 +48,11 @@ fn main() -> glib::ExitCode {
     gio::bus_unown_name(owner);
     objects.borrow_mut().clear();
     glib::ExitCode::SUCCESS
+}
+
+fn settings_if_installed(id: &str) -> Option<gio::Settings> {
+    gio::SettingsSchemaSource::default()?.lookup(id, true)?;
+    Some(gio::Settings::new(id))
 }
 
 fn log() {
