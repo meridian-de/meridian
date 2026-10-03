@@ -61,6 +61,9 @@ pub struct Config {
     pub login_vt: Option<i32>,
     /// Starts black, and comes out once the desktop has drawn.
     pub fade_in: bool,
+    /// Plays the login sound as the session comes out, and the logout
+    /// sound as it ends.
+    pub sounds: bool,
 }
 
 impl Default for Config {
@@ -84,6 +87,7 @@ impl Default for Config {
             login_vt: None,
             desktop_icons_program: None,
             fade_in: false,
+            sounds: false,
             x11: false,
             window_sizes: None,
             screen_time: None,

@@ -100,6 +100,9 @@ impl State {
         if wallpaper && desktop || locked || waited {
             let spring = Spring::SLOW.at_speed(self.shell.desktop.animations.speed);
             self.shell.curtain = Some(Curtain::moving(now, 1.0, 0.0, spring));
+            if self.sounds {
+                drop(crate::sounds::play(&self.environment, "desktop-login"));
+            }
         }
     }
 

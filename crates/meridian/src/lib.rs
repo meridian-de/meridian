@@ -54,6 +54,7 @@ pub mod settings;
 mod shell;
 mod show_desktop;
 mod snap_layouts;
+mod sounds;
 pub mod spawner;
 mod state;
 mod swallowing;
@@ -127,6 +128,8 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     }
     state.desktop_icons_ready();
     let ran = state.run(&mut event_loop);
+    let goodbye =
+        (state.sounds && ran.is_ok()).then(|| sounds::play(&state.environment, "desktop-logout"));
     if let Some(vt) = config.login_vt {
         state.go_under_curtain(&mut event_loop);
         state.leave_for(vt, &mut event_loop);
@@ -136,6 +139,9 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     state.remember_window_sizes();
     if let Some(session) = state.session.take() {
         session.end();
+    }
+    if let Some(goodbye) = goodbye {
+        let _ = goodbye.join();
     }
     ran
 }

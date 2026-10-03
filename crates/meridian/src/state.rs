@@ -173,6 +173,8 @@ pub struct State {
     pub control: Option<ControlSocket>,
     /// Being the desktop session, when it is.
     pub session: Option<DesktopSession>,
+    /// Whether the session's start and end are heard.
+    pub sounds: bool,
     pub x11: Option<X11Display>,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
@@ -670,6 +672,7 @@ impl State {
             shell_actions: ShellActions::new(&config.environment),
             control: None,
             session: None,
+            sounds: config.sounds,
             x11: None,
             settings: None,
             waits: Waits::default(),
@@ -737,6 +740,10 @@ impl State {
             .map_err(|error| anyhow::anyhow!("starting night light: {error}"))?;
         if config.fade_in {
             state.draw_curtain();
+        }
+        // Under a curtain it is heard as that lifts.
+        if state.sounds && state.shell.curtain.is_none() {
+            drop(crate::sounds::play(&state.environment, "desktop-login"));
         }
         Ok(state)
     }
