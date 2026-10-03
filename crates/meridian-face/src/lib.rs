@@ -5,14 +5,15 @@
 //! the power. Lock surfaces have nothing a popover could be put on, so the
 //! menus open on the screen itself.
 
+mod battery;
+mod keyboard;
+pub mod look;
+
 use adw::prelude::*;
 use meridian_i18n::gettext;
 
-use crate::{
-    battery::Battery,
-    keyboard::{self, Keyboard},
-    look::{self, Feedback, column, label},
-};
+use crate::look::{Feedback, column, label};
+pub use crate::{battery::Battery, keyboard::Keyboard};
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";

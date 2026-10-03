@@ -1484,6 +1484,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-face"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "libadwaita",
+ "meridian-i18n",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "meridian-glass"
 version = "0.1.0"
 dependencies = [
@@ -1495,6 +1508,26 @@ dependencies = [
  "tracing",
  "wayland-client",
  "wayland-scanner",
+]
+
+[[package]]
+name = "meridian-greeter"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "gtk4-session-lock",
+ "libadwaita",
+ "meridian-dm",
+ "meridian-face",
+ "meridian-i18n",
+ "meridian-testing",
+ "serde_json",
+ "thiserror",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
@@ -1517,13 +1550,11 @@ dependencies = [
  "libadwaita",
  "libc",
  "libpam-sys",
- "meridian-dm",
+ "meridian-face",
  "meridian-i18n",
  "meridian-media",
  "meridian-testing",
  "rustix 1.1.5",
- "serde_json",
- "thiserror",
  "tracing",
  "tracing-subscriber",
  "wayland-client",

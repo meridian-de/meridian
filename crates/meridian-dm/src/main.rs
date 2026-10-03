@@ -303,7 +303,7 @@ fn greeter_command(program: &Path) -> String {
     format!(
         "{} --greeter --startup {}",
         beside("meridian"),
-        quote(&format!("{} --greeter", beside("meridian-lock")))
+        quote(&beside("meridian-greeter"))
     )
 }
 

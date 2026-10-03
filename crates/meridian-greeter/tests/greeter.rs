@@ -1,4 +1,4 @@
-//! meridian-lock as the login screen, against a stand-in for mdm that
+//! meridian-greeter, the login screen, against a stand-in for mdm that
 //! knows one password.
 
 #![expect(
@@ -19,7 +19,7 @@ use glib::{prelude::*, variant::ObjectPath};
 use meridian_dm::protocol::{self, Reply, Request, Session as Desktop, User};
 use meridian_testing::{Client, Service, Session, wait_until};
 
-const LOCK: &str = env!("CARGO_BIN_EXE_meridian-lock");
+const GREETER: &str = env!("CARGO_BIN_EXE_meridian-greeter");
 const PASSWORD: &str = "secret";
 
 struct Dm {
@@ -120,10 +120,8 @@ impl Dm {
 }
 
 fn greeter(session: &Session, socket: &std::path::Path) -> Client {
-    let mut command = session.command(LOCK);
-    command
-        .arg("--greeter")
-        .env(protocol::SOCKET_VARIABLE, socket);
+    let mut command = session.command(GREETER);
+    command.env(protocol::SOCKET_VARIABLE, socket);
     session.program(command)
 }
 

@@ -83,7 +83,7 @@ pub struct Feedback {
 }
 
 impl Feedback {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let stack = gtk::Stack::new();
         stack.set_size_request(-1, 32);
         stack.set_margin_top(6);

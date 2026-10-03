@@ -15,12 +15,10 @@ use gtk4_session_lock::Instance;
 use meridian_i18n::gettext;
 use zeroize::Zeroizing;
 
+use meridian_face::{Battery, Face, Keyboard, Power, look};
+
 use crate::{
-    battery::Battery,
-    face::{Face, Power},
     fingerprint::{self, Reader, Scan},
-    keyboard::Keyboard,
-    look,
     media::Media,
     notifications::Waiting,
     pam,

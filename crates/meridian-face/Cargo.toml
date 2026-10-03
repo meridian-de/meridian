@@ -1,0 +1,21 @@
+[package]
+name = "meridian-face"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "What the lock screen and the login screen show alike"
+repository.workspace = true
+publish = false
+
+[dependencies]
+adw = { workspace = true, features = ["v1_6"] }
+gio = { workspace = true, features = ["v2_80"] }
+glib.workspace = true
+gtk = { workspace = true, features = ["v4_22"] }
+meridian-i18n.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

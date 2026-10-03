@@ -1,5 +1,5 @@
-//! The login screen: the lock screen's face on every monitor, run by mdm
-//! in a compositor of its own. Whoever is picked logs in through mdm, which
+//! meridian-greeter, the login screen: the lock screen's face on every
+//! monitor, run by mdm in a compositor of its own. Whoever is picked logs in through mdm, which
 //! asks for what PAM wants, and once in, their session starts in the
 //! desktop picked. The login screen stays on its terminal through the
 //! session, for the next login once it is in front again.
@@ -16,12 +16,7 @@ use gtk4_session_lock::Instance;
 use meridian_dm::protocol::{self, Reply, Request, Session, User};
 use meridian_i18n::gettext;
 
-use crate::{
-    battery::Battery,
-    face::{Face, Power},
-    keyboard::Keyboard,
-    look,
-};
+use meridian_face::{Battery, Face, Keyboard, Power, look};
 
 const DM: &str = "the display manager";
 const DEFAULT_SESSION: &str = "meridian";
@@ -32,7 +27,9 @@ const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
 
 /// Runs the login screen until a session starts from it; failure when mdm
 /// cannot be reached or the compositor refuses the lock.
-pub fn run() -> glib::ExitCode {
+fn main() -> glib::ExitCode {
+    log();
+    meridian_i18n::init();
     let application = adw::Application::builder()
         .application_id("org.meridian.Greeter")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
@@ -755,4 +752,16 @@ fn picture(user: &User) -> Option<gtk::gdk::Texture> {
 fn settings_if_installed(schema: &str) -> Option<gio::Settings> {
     gio::SettingsSchemaSource::default()?.lookup(schema, true)?;
     Some(gio::Settings::new(schema))
+}
+
+fn log() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
 }

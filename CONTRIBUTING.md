@@ -24,7 +24,9 @@ Before a change goes in:
     crates/meridian-shell/        the top bar, dock, control center, app grid, search and
                                   pickers, as layer-shell surfaces
     crates/meridian-settings/     the settings app; its interface is in ui/*.blp
-    crates/meridian-lock/         the lock screen, and the login screen mdm shows
+    crates/meridian-lock/         the lock screen
+    crates/meridian-greeter/      the login screen mdm shows
+    crates/meridian-face/         what the lock and login screens show alike
     crates/meridian-dm/           mdm, the display manager: logs a user in and starts the session
     crates/meridian-portal/       xdg-desktop-portal-meridian
     crates/meridian-polkit-agent/ the password dialog polkit asks for

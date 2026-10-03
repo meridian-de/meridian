@@ -31,7 +31,7 @@ sysconfdir := destdir + "/etc"
 release := "target/release"
 schema_dir := "target/schemas"
 check_dir := "target/check"
-programs := "mdm meridian meridian-lock meridian-settings meridian-shell"
+programs := "mdm meridian meridian-greeter meridian-lock meridian-settings meridian-shell"
 helpers := "meridian-daemon meridian-dmem meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
