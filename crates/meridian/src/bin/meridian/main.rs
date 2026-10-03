@@ -9,7 +9,7 @@ mod text;
 
 use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
 
-use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueHint};
+use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::{ArgValueCandidates, CompleteEnv};
 use meridian::{
     Config,
@@ -98,9 +98,9 @@ enum Command {
     Overview(OverviewCommand),
     /// The screen, a display or a window, written to a PNG.
     Screenshot(ScreenshotCommand),
-    /// The color of the pixel clicked next, as #rrggbb; Escape or another
-    /// button gives up.
-    Color(Plain),
+    /// The color of the pixel clicked next, as #rrggbb unless asked
+    /// otherwise; Escape or another button gives up.
+    Color(ColorCommand),
     /// Which app CPU time and VRAM are prioritized for, and its systemd unit.
     Priority(Plain),
     /// Goes on printing what happens, a line each.
@@ -136,6 +136,25 @@ enum Command {
 struct Plain {
     #[command(flatten)]
     client: Client,
+}
+
+#[derive(Debug, Args)]
+struct ColorCommand {
+    #[command(flatten)]
+    client: Client,
+    /// How the color is written.
+    #[arg(long, value_enum, default_value_t = Notation::Hex)]
+    format: Notation,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Notation {
+    Hex,
+    Rgb,
+    Hsl,
+    Hsv,
+    Oklch,
+    Cmyk,
 }
 
 const WINDOW: &str = "WINDOW";
@@ -539,13 +558,22 @@ fn main() -> ExitCode {
                 .collect();
             msg::ask(&command.client, &words)
         }
+        Command::Color(ColorCommand { client, format }) => {
+            let name = format
+                .to_possible_value()
+                .map(|value| value.get_name().to_owned());
+            msg::ask_reworded(&client, &["color".to_owned()], |answer| {
+                if let Some(written) = name.and_then(|name| answer["formats"].get(&name).cloned()) {
+                    answer["color"] = written;
+                }
+            })
+        }
         Command::Version(Plain { client }) => version(&client),
         Command::Window(WindowCommand { client, .. })
         | Command::Workspace(WorkspaceCommand { client, .. })
         | Command::Layer(Plain { client })
         | Command::KeyboardLayout(KeyboardLayoutCommand { client, .. })
         | Command::Overview(OverviewCommand { client, .. })
-        | Command::Color(Plain { client })
         | Command::Priority(Plain { client })
         | Command::Input(InputCommand { client, .. })
         | Command::Action(ActionCommand { client, .. })

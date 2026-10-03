@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     Action, KeyAction, LayoutSwitch, PointerAction, Request, Response, SearchSignal, Shot, Switch,
-    WindowMatch, WorkspaceTarget,
+    WindowMatch, WorkspaceTarget, notation,
 };
 use crate::window::WindowId;
 
@@ -482,8 +482,12 @@ pub fn encode(response: &Response) -> Value {
         } => {
             json!({ "ok": true, "layouts": names, "short": short, "active": active })
         }
-        Response::Color([red, green, blue]) => {
-            json!({ "ok": true, "color": format!("#{red:02x}{green:02x}{blue:02x}") })
+        Response::Color(rgb) => {
+            let formats: serde_json::Map<_, _> = notation::written(*rgb)
+                .into_iter()
+                .map(|(name, text)| (name.to_owned(), Value::String(text)))
+                .collect();
+            json!({ "ok": true, "color": formats["hex"], "formats": formats })
         }
         Response::Actions(actions) => json!({ "ok": true, "actions": actions }),
         Response::Shortcuts(shortcuts) => json!({ "ok": true, "shortcuts": shortcuts }),
@@ -533,11 +537,19 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_picked_is_told_as_hex() {
+    fn a_colour_picked_is_told_as_hex_and_in_each_notation() {
         assert_eq!(requests("color"), [Request::PickColor]);
+        let told = encode(&Response::Color([0x12, 0xAB, 0]));
+        assert_eq!(told["color"], "#12ab00");
+        assert_eq!(told["formats"]["hex"], "#12ab00");
+        assert_eq!(told["formats"]["rgb"], "rgb(18, 171, 0)");
         assert_eq!(
-            encode(&Response::Color([0x12, 0xAB, 0])),
-            json!({ "ok": true, "color": "#12ab00" })
+            told["formats"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            ["cmyk", "hex", "hsl", "hsv", "oklch", "rgb"]
         );
     }
 

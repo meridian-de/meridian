@@ -1,6 +1,7 @@
 //! What can be asked of a running compositor, over its control socket or
 //! from the process embedding it.
 
+mod notation;
 mod socket;
 pub(crate) mod text;
 

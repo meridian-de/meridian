@@ -111,12 +111,30 @@ fn exchange(stream: &UnixStream, requests: &[Vec<String>]) -> std::io::Result<Ve
 
 /// Asks for what `words` say and prints the answer.
 pub fn ask(client: &Client, words: &[String]) -> ExitCode {
+    ask_reworded(client, words, |_| ())
+}
+
+/// As [`ask`], with the answer changed by `reword` before it is printed.
+pub fn ask_reworded(
+    client: &Client,
+    words: &[String],
+    reword: impl FnOnce(&mut Value),
+) -> ExitCode {
     let stream = match connect(client) {
         Ok(stream) => stream,
         Err(status) => return status,
     };
     match exchange(&stream, &[words.to_vec()]) {
-        Ok(answers) => ExitCode::from(tell(client, &words[0], &answers[0])),
+        Ok(answers) => {
+            let line = match serde_json::from_str::<Value>(&answers[0]) {
+                Ok(mut answer) => {
+                    reword(&mut answer);
+                    answer.to_string()
+                }
+                Err(_) => answers[0].clone(),
+            };
+            ExitCode::from(tell(client, &words[0], &line))
+        }
         Err(error) => {
             eprintln!("cannot ask meridian: {error}");
             ExitCode::from(2)

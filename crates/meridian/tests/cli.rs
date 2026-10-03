@@ -346,6 +346,38 @@ fn the_version_running_is_told_beside_the_command_s() {
 }
 
 #[test]
+fn a_colour_picked_is_printed_in_the_notation_asked_for() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    let _client = watched(directory.path());
+    session_settles(&control);
+    let window = &ask(&control, &["window"])["windows"][0];
+    let middle = |place: &str, size: &str| {
+        (window[place].as_i64().unwrap() + window[size].as_i64().unwrap() / 2).to_string()
+    };
+    let (x, y) = (middle("x", "width"), middle("y", "height"));
+    ask(&control, &["input", "pointer", "move", &x, &y]);
+
+    let picking = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["color", "--format", "hsl"])
+        .env("MERIDIAN_SOCKET", &control)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut picking = Running(picking);
+    // Clicks until one is the pick's, since when it began is not told.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while picking.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "no colour was picked");
+        ask(&control, &["input", "pointer", "button", "left"]);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut printed = String::new();
+    std::io::Read::read_to_string(picking.0.stdout.as_mut().unwrap(), &mut printed).unwrap();
+    assert_eq!(printed, "hsl(0, 100%, 50%)\n");
+}
+
+#[test]
 fn a_screenshot_being_written_holds_nothing_up() {
     let directory = tempfile::tempdir().unwrap();
     let control = directory.path().join("control.sock");
