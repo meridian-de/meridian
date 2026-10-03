@@ -20,12 +20,13 @@ const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 const MENU_GAP: f32 = 8.0;
 
-/// Whether logind may ask for a password before it powers off: never over
-/// the lock, which nothing asking could be shown above.
+/// What the power button offers. The login screen offers it all, logind
+/// asking for a password where it must. The lock offers only Suspend, and
+/// never lets logind ask, since nothing could show above the lock.
 #[derive(Clone, Copy)]
 pub enum Power {
-    MayAsk,
-    Quiet,
+    All,
+    Suspend,
 }
 
 pub struct Face {
@@ -323,7 +324,10 @@ impl Corner {
             .build();
         let power_button = gtk::ToggleButton::builder()
             .icon_name("system-shutdown-symbolic")
-            .tooltip_text(gettext("Power Off, Restart or Suspend"))
+            .tooltip_text(match power {
+                Power::All => gettext("Power Off, Restart or Suspend"),
+                Power::Suspend => gettext("Suspend"),
+            })
             .css_classes(["circular", "flat"])
             .build();
         let pages = gtk::Stack::builder()
@@ -333,7 +337,7 @@ impl Corner {
             .css_classes(["lock-menu"])
             .build();
         pages.add_named(&desktops, Some("desktops"));
-        pages.add_named(&power_menu(power, feedback), Some("power"));
+        pages.add_named(&power_menu(power, feedback, &power_button), Some("power"));
         let menu = gtk::Revealer::builder()
             .transition_type(gtk::RevealerTransitionType::SlideUp)
             .child(&pages)
@@ -371,19 +375,22 @@ impl Corner {
     }
 }
 
-fn power_menu(power: Power, feedback: &Feedback) -> gtk::Box {
+fn power_menu(power: Power, feedback: &Feedback, opened: &gtk::ToggleButton) -> gtk::Box {
     let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    for (label, method) in [
-        (gettext("Suspend"), "Suspend"),
-        (gettext("Restart"), "Reboot"),
-        (gettext("Power Off"), "PowerOff"),
-    ] {
+    let mut actions = vec![(gettext("Suspend"), "Suspend")];
+    if matches!(power, Power::All) {
+        actions.push((gettext("Restart"), "Reboot"));
+        actions.push((gettext("Power Off"), "PowerOff"));
+    }
+    for (label, method) in actions {
         let button = gtk::Button::builder()
             .label(label)
             .css_classes(["flat"])
             .build();
         let (stack, status) = (feedback.stack.clone(), feedback.status.clone());
+        let opened = opened.clone();
         button.connect_clicked(move |_| {
+            opened.set_active(false);
             let (stack, status) = (stack.clone(), status.clone());
             ask_logind(method, power, move |refused| {
                 status.set_text(&refused);
@@ -404,7 +411,7 @@ fn ask_logind(method: &'static str, power: Power, refused: impl FnOnce(String) +
                 return;
             }
         };
-        let interactive = matches!(power, Power::MayAsk);
+        let interactive = matches!(power, Power::All);
         if let Err(error) = bus
             .call_future(
                 Some(LOGIND),

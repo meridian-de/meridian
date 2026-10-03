@@ -450,7 +450,7 @@ impl Greeter {
     }
 
     fn add_monitor(self: &Rc<Self>, gdk_monitor: &gtk::gdk::Monitor) {
-        let face = Face::new(&self.answer, Power::MayAsk);
+        let face = Face::new(&self.answer, Power::All);
         face.feedback.hint(&self.hint.borrow());
         let people = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)

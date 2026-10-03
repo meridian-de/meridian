@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-03 17:15+0300\n"
+"POT-Creation-Date: 2026-10-03 17:56+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,30 +18,30 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
-#: crates/meridian-face/src/lib.rs:327
+#: crates/meridian-face/src/lib.rs:328
 #: crates/meridian-settings/ui/behaviour.blp:119
 msgid "Desktop"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:333
+#: crates/meridian-face/src/lib.rs:335
 msgid "Power Off, Restart or Suspend"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:384
+#: crates/meridian-face/src/lib.rs:336 crates/meridian-face/src/lib.rs:388
 #: crates/meridian-shell/src/control_center.rs:488
 #: crates/meridian-shell/src/search.rs:160
 msgid "Suspend"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:385 crates/meridian-shell/src/search.rs:166
+#: crates/meridian-face/src/lib.rs:390 crates/meridian-shell/src/search.rs:166
 msgid "Restart"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:386 crates/meridian-shell/src/search.rs:172
+#: crates/meridian-face/src/lib.rs:391 crates/meridian-shell/src/search.rs:172
 msgid "Power Off"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:432
+#: crates/meridian-face/src/lib.rs:440
 msgid "Not allowed while locked"
 msgstr ""
 

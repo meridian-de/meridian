@@ -1102,3 +1102,40 @@ fn the_battery_shows_in_the_corner_where_there_is_one() {
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }
+
+const POWER: (i32, i32) = (918, 599);
+const POWER_ROWS: [(i32, i32); 3] = [(885, 549), (885, 513), (885, 477)];
+const POWER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
+  <method name="Suspend"><arg type="b" direction="in"/></method>
+  <method name="Reboot"><arg type="b" direction="in"/></method>
+  <method name="PowerOff"><arg type="b" direction="in"/></method>
+</interface></node>"#;
+
+#[test]
+fn the_lock_offers_only_suspend_and_never_lets_logind_ask() {
+    let Some(locking) = Setup::start(Session::builder().system_bus()) else {
+        return;
+    };
+    let logind = Service::builder(LOGIND)
+        .object(MANAGER_PATH, POWER_XML, |_| Ok(None))
+        .start(locking.session.system_bus().address());
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    let compositor = locking.session.compositor();
+    compositor.settle();
+    compositor.click(POWER.0, POWER.1);
+    thread::sleep(Duration::from_millis(500));
+    // Suspend comes last, so whatever else the rows asked for is in by then.
+    for (x, y) in POWER_ROWS {
+        compositor.click(x, y);
+    }
+    wait_until("asked to suspend", || {
+        !logind.calls_to("Suspend").is_empty()
+    });
+    assert!(logind.calls_to("Reboot").is_empty());
+    assert!(logind.calls_to("PowerOff").is_empty());
+    let asked = logind.calls_to("Suspend")[0].parameters.get::<(bool,)>();
+    assert_eq!(asked, Some((false,)));
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
