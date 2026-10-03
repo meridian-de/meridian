@@ -5,7 +5,9 @@
 //! A realtime thread that never sleeps would hold its CPU from everything
 //! else. The kernel counts how long the loop runs without sleeping; at a
 //! soft limit it goes back to normal scheduling, well before the hard limit,
-//! where the kernel would kill it, and asks again a little later.
+//! where the kernel would kill it, and asks again a little later. Back to
+//! normal, it still runs ahead of the apps at a raised nice level, which
+//! realtime scheduling keeps for it.
 
 #![expect(
     unsafe_code,
@@ -13,15 +15,23 @@
 )]
 
 use std::{
-    sync::atomic::{AtomicBool, AtomicI32, Ordering},
+    os::fd::{AsFd, AsRawFd, OwnedFd},
+    sync::{
+        OnceLock,
+        atomic::{AtomicI32, Ordering},
+    },
     thread,
     time::Duration,
 };
 
 use gio::prelude::*;
-use rustix::process::{Resource, Rlimit};
+use rustix::{
+    event::EventfdFlags,
+    process::{Resource, Rlimit},
+};
 use smithay::reexports::calloop::{
-    LoopHandle,
+    Interest, LoopHandle, Mode, PostAction,
+    generic::Generic,
     timer::{TimeoutAction, Timer},
 };
 use tracing::{info, warn};
@@ -29,6 +39,8 @@ use tracing::{info, warn};
 use crate::{session, state::State};
 
 const PRIORITY: u32 = 1;
+
+const NICE: i32 = -11;
 
 /// How long, in microseconds, the loop runs at realtime priority without
 /// sleeping before it goes back to normal scheduling; and before the kernel
@@ -40,7 +52,7 @@ const HARD: u64 = 200_000;
 const AGAIN: Duration = Duration::from_secs(10);
 
 static LOOP_THREAD: AtomicI32 = AtomicI32::new(0);
-static PUT_BACK: AtomicBool = AtomicBool::new(false);
+static PUT_BACK: OnceLock<OwnedFd> = OnceLock::new();
 
 /// Asks for realtime scheduling for the calling thread, the loop's, on the
 /// system bus at `address`, or the system's own with none.
@@ -59,17 +71,47 @@ pub fn start(handle: &LoopHandle<'static, State>, address: Option<String>) {
         warn!("the loop is not realtime: nothing puts it back once it runs too long: {error}");
         return;
     }
-    ask(tid, address.clone());
-    let again = handle.insert_source(Timer::from_duration(AGAIN), move |_, (), _| {
-        if PUT_BACK.swap(false, Ordering::Relaxed) {
-            info!("the loop ran too long at realtime priority, asking again");
-            ask(tid, address.clone());
-        }
-        TimeoutAction::ToDuration(AGAIN)
-    });
-    if let Err(error) = again {
+    if let Err(error) = ask_again_once_put_back(handle, tid, address.clone()) {
         warn!("the loop stays normal once it ran too long: {error}");
     }
+    ask(tid, address);
+}
+
+fn ask_again_once_put_back(
+    handle: &LoopHandle<'static, State>,
+    tid: i32,
+    address: Option<String>,
+) -> std::io::Result<()> {
+    if PUT_BACK.get().is_none() {
+        let flags = EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK;
+        let _ = PUT_BACK.set(rustix::event::eventfd(0, flags)?);
+    }
+    let woken = PUT_BACK
+        .get()
+        .ok_or_else(|| std::io::Error::other("no descriptor to be woken by"))?
+        .try_clone()?;
+    handle
+        .insert_source(
+            Generic::new(woken, Interest::READ, Mode::Level),
+            move |_, woken, state| {
+                let _ = rustix::io::read(woken.as_fd(), &mut [0; 8]);
+                info!("the loop ran too long at realtime priority, asking again later");
+                let address = address.clone();
+                let again = state.loop_handle.insert_source(
+                    Timer::from_duration(AGAIN),
+                    move |_, (), _| {
+                        ask(tid, address.clone());
+                        TimeoutAction::Drop
+                    },
+                );
+                if let Err(error) = again {
+                    warn!("the loop stays normal: {error}");
+                }
+                Ok(PostAction::Continue)
+            },
+        )
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    Ok(())
 }
 
 fn ask(tid: i32, address: Option<String>) {
@@ -80,17 +122,23 @@ fn ask(tid: i32, address: Option<String>) {
             let Some(bus) = session::system_bus(address.as_deref()) else {
                 return;
             };
-            match bus.call_sync(
-                Some("org.freedesktop.RealtimeKit1"),
-                "/org/freedesktop/RealtimeKit1",
-                "org.freedesktop.RealtimeKit1",
-                "MakeThreadRealtime",
-                Some(&(tid, PRIORITY).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            ) {
+            let call = |method, arguments: glib::Variant| {
+                bus.call_sync(
+                    Some("org.freedesktop.RealtimeKit1"),
+                    "/org/freedesktop/RealtimeKit1",
+                    "org.freedesktop.RealtimeKit1",
+                    method,
+                    Some(&arguments),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    -1,
+                    gio::Cancellable::NONE,
+                )
+            };
+            if let Err(error) = call("MakeThreadHighPriority", (tid, NICE).to_variant()) {
+                warn!("the loop runs at normal priority out of realtime: {error}");
+            }
+            match call("MakeThreadRealtime", (tid, PRIORITY).to_variant()) {
                 Ok(_) => info!("the loop runs at realtime priority"),
                 Err(error) => warn!("the loop is not realtime: {error}"),
             }
@@ -105,7 +153,7 @@ fn put_back_when_too_long() -> std::io::Result<()> {
     let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
     action.sa_sigaction = put_back as extern "C" fn(libc::c_int) as libc::sighandler_t;
     action.sa_flags = libc::SA_RESTART;
-    // SAFETY: the handler only makes system calls and stores atomics, which
+    // SAFETY: the handler only makes system calls and loads atomics, which
     // a signal handler may, and `action` lives through the call.
     let set = unsafe { libc::sigaction(libc::SIGXCPU, &raw const action, std::ptr::null_mut()) };
     if set == 0 {
@@ -121,17 +169,24 @@ extern "C" fn put_back(_: libc::c_int) {
         rlim_cur: SOFT,
         rlim_max: HARD,
     };
+    let woken: u64 = 1;
     // SAFETY: plain system calls, with what they read living through them;
     // errno is kept for whatever the signal interrupted.
     unsafe {
         let errno = *libc::__errno_location();
         libc::sched_setscheduler(
             LOOP_THREAD.load(Ordering::Relaxed),
-            libc::SCHED_OTHER,
+            libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK,
             &raw const normal,
         );
         libc::setrlimit(libc::RLIMIT_RTTIME, &raw const limit);
+        if let Some(put_back) = PUT_BACK.get() {
+            libc::write(
+                put_back.as_raw_fd(),
+                (&raw const woken).cast(),
+                size_of::<u64>(),
+            );
+        }
         *libc::__errno_location() = errno;
     }
-    PUT_BACK.store(true, Ordering::Relaxed);
 }

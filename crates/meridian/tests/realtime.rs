@@ -19,9 +19,16 @@ const WAIT: Duration = Duration::from_secs(10);
 
 const RTKIT: &str = r#"<node><interface name="org.freedesktop.RealtimeKit1">
 <method name="MakeThreadRealtime"><arg type="t" direction="in"/><arg type="u" direction="in"/></method>
+<method name="MakeThreadHighPriority"><arg type="t" direction="in"/><arg type="i" direction="in"/></method>
 </interface></node>"#;
 
-fn fake_rtkit(bus: &Bus) -> mpsc::Receiver<(u64, u32)> {
+#[derive(Debug, PartialEq, Eq)]
+enum Ask {
+    Realtime(u64, u32),
+    Nice(u64, i32),
+}
+
+fn fake_rtkit(bus: &Bus) -> mpsc::Receiver<Ask> {
     let (told, heard) = mpsc::channel();
     let (ready, readied) = mpsc::channel();
     let address = bus.address.clone();
@@ -42,8 +49,15 @@ fn fake_rtkit(bus: &Bus) -> mpsc::Receiver<(u64, u32)> {
                     .lookup_interface("org.freedesktop.RealtimeKit1")
                     .unwrap();
                 bus.register_object("/org/freedesktop/RealtimeKit1", &interface)
-                    .method_call(move |_, _, _, _, _, arguments, invocation| {
-                        let _ = told.send(arguments.get::<(u64, u32)>().unwrap());
+                    .method_call(move |_, _, _, _, method, arguments, invocation| {
+                        let ask = if method == "MakeThreadRealtime" {
+                            let (thread, priority) = arguments.get().unwrap();
+                            Ask::Realtime(thread, priority)
+                        } else {
+                            let (thread, nice) = arguments.get().unwrap();
+                            Ask::Nice(thread, nice)
+                        };
+                        let _ = told.send(ask);
                         invocation.return_value(None);
                     })
                     .build()
@@ -75,7 +89,7 @@ fn start() -> (
     MutexGuard<'static, ()>,
     tempfile::TempDir,
     Bus,
-    mpsc::Receiver<(u64, u32)>,
+    mpsc::Receiver<Ask>,
     Session,
 ) {
     let turn = ONE_AT_A_TIME
@@ -94,11 +108,21 @@ fn start() -> (
     (turn, directory, bus, heard, session)
 }
 
+fn asked(heard: &mpsc::Receiver<Ask>) -> u64 {
+    let Ask::Nice(thread, -11) = heard.recv_timeout(WAIT).expect("an ask of rtkit") else {
+        panic!("not first a nice level of -11");
+    };
+    assert_eq!(
+        heard.recv_timeout(WAIT).expect("a second ask of rtkit"),
+        Ask::Realtime(thread, 1)
+    );
+    thread
+}
+
 #[test]
 fn the_loop_asks_for_realtime_priority_for_its_thread_with_its_time_limited() {
     let (_turn, _directory, _bus, heard, _session) = start();
-    let (thread, priority) = heard.recv_timeout(WAIT).expect("an ask of rtkit");
-    assert_eq!(priority, 1);
+    let thread = asked(&heard);
     let name = fs::read_to_string(format!("/proc/self/task/{thread}/comm")).unwrap();
     assert_eq!(name.trim_end(), "meridian");
     let limit = getrlimit(Resource::Rttime);
@@ -108,14 +132,11 @@ fn the_loop_asks_for_realtime_priority_for_its_thread_with_its_time_limited() {
     );
 }
 
-#[test]
 #[expect(
     unsafe_code,
     reason = "the signal is sent as the kernel sends it, to the thread"
 )]
-fn the_loop_running_too_long_goes_back_to_normal_rather_than_ending() {
-    let (_turn, _directory, _bus, heard, session) = start();
-    let (thread, _) = heard.recv_timeout(WAIT).expect("an ask of rtkit");
+fn run_too_long(thread: u64) {
     // As the kernel leaves the limit once it signals: a second further on,
     // which setrlimit takes no higher than the hard one.
     let raised = Rlimit {
@@ -136,15 +157,37 @@ fn the_loop_running_too_long_goes_back_to_normal_rather_than_ending() {
         )
     };
     assert_eq!(sent, 0);
+}
+
+#[test]
+#[expect(unsafe_code, reason = "the thread's scheduling is read back")]
+fn the_loop_running_too_long_goes_back_to_normal_rather_than_ending() {
+    let (_turn, _directory, _bus, heard, session) = start();
+    let thread = asked(&heard);
+    run_too_long(thread);
     session.settle();
     assert!(session.alive());
     // SAFETY: a plain system call.
     let policy = unsafe { libc::sched_getscheduler(i32::try_from(thread).unwrap()) };
-    assert_eq!(policy, libc::SCHED_OTHER);
+    // Threads it starts from then on start at normal priority.
+    assert_eq!(policy, libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK);
     // So that the next time it runs too long, it goes back again.
     let limit = getrlimit(Resource::Rttime);
     assert_eq!(
         (limit.current, limit.maximum),
         (Some(100_000), Some(200_000))
     );
+}
+
+#[test]
+fn the_loop_asks_again_a_while_after_it_ran_too_long() {
+    let (_turn, _directory, _bus, heard, session) = start();
+    let thread = asked(&heard);
+    run_too_long(thread);
+    assert!(
+        heard.recv_timeout(Duration::from_secs(5)).is_err(),
+        "asked again at once"
+    );
+    assert_eq!(asked(&heard), thread);
+    assert!(session.alive());
 }
