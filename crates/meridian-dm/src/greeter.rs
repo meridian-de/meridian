@@ -127,6 +127,14 @@ pub fn serve<L: Login>(
             })?,
             Request::LogIn { user } => {
                 cancel(&mut state);
+                // Only those the login screen was offered: never root, nor an
+                // account without a shell to log in to.
+                if !offer.users.iter().any(|offered| offered.name == user) {
+                    reply(&Reply::Refused {
+                        text: format!("{user} cannot log in here"),
+                    })?;
+                    continue;
+                }
                 state = State::Authenticating(authenticate(login(), user, Arc::clone(&writer)));
             }
             Request::Answer { text } => {
@@ -371,6 +379,16 @@ mod tests {
         assert!(matches!(screen.start(), Reply::Failed { .. }));
         assert_eq!(screen.log_in("ada", "secret"), Reply::Authenticated);
         assert_eq!(screen.start(), Reply::Started);
+    }
+
+    #[test]
+    fn only_the_people_offered_are_asked_for_a_password() {
+        let mut screen = Screen::connect();
+        screen.ask(&Request::LogIn {
+            user: "root".to_owned(),
+        });
+        assert!(matches!(screen.hear(), Reply::Refused { .. }));
+        assert_eq!(screen.log_in("ada", "secret"), Reply::Authenticated);
     }
 
     #[test]
