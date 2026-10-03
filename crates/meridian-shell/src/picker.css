@@ -10,3 +10,21 @@ window.picker {
     border: 1px solid #424247;
     box-shadow: 0 4px 16px alpha(black, 0.35);
 }
+list.picker-list {
+    background: none;
+    color: inherit;
+}
+list.picker-list > row {
+    margin-bottom: 2px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    color: inherit;
+}
+list.picker-list > row:hover {
+    background-color: alpha(currentColor, 0.06);
+}
+list.picker-list > row:focus,
+list.picker-list > row:selected {
+    background-color: var(--accent-bg-color);
+    outline: none;
+}

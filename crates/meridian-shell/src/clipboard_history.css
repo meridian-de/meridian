@@ -14,24 +14,6 @@ button.clipboard-history-clear {
 button.clipboard-history-clear:hover {
     background-color: alpha(currentColor, 0.14);
 }
-list.clipboard-history-list {
-    background: none;
-    color: inherit;
-}
-list.clipboard-history-list > row {
-    margin-bottom: 2px;
-    padding: 10px 12px;
-    border-radius: 14px;
-    color: inherit;
-}
-list.clipboard-history-list > row:hover {
-    background-color: alpha(currentColor, 0.06);
-}
-list.clipboard-history-list > row:focus,
-list.clipboard-history-list > row:selected {
-    background-color: var(--accent-bg-color);
-    outline: none;
-}
 .clipboard-history-empty {
     margin: 24px 0;
     opacity: 0.7;

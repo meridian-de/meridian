@@ -1,5 +1,6 @@
-//! Show Apps, the clipboard history and the emoji picker come over
-//! everything else, one at a time: opening one closes the one open.
+//! Show Apps, the clipboard history, the emoji picker and the color picked
+//! come over everything else, one at a time: opening one closes the one
+//! open.
 
 use std::cell::RefCell;
 

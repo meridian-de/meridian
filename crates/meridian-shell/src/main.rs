@@ -26,6 +26,7 @@ mod search_card;
 mod session;
 mod slide;
 mod sounds;
+mod swatch;
 mod symbol;
 mod uncovering;
 mod wayland;
@@ -39,6 +40,7 @@ use adw::prelude::*;
 use crate::{
     apps::Apps,
     clipboard_history::ClipboardHistory,
+    color_picker::ColorPicker,
     dock::Dock,
     emoji_picker::EmojiPicker,
     overlays::Overlays,
@@ -116,6 +118,7 @@ struct Started {
     _panel: Rc<Panel>,
     _window_menu: Rc<WindowMenu>,
     _clipboard_history: Rc<ClipboardHistory>,
+    _color_picker: Rc<ColorPicker>,
     _emoji_picker: Rc<EmojiPicker>,
     _search: Rc<SearchCard>,
     _dark_style_hours: Option<Rc<Schedule>>,
@@ -166,12 +169,12 @@ fn main() -> glib::ExitCode {
             _panel: Panel::new(&shell, application),
             _window_menu: WindowMenu::new(&shell, application),
             _clipboard_history: ClipboardHistory::new(&shell, application),
+            _color_picker: ColorPicker::new(&shell, application),
             _emoji_picker: EmojiPicker::new(&shell, application),
             _search: SearchCard::install(&shell, application),
             _dark_style_hours: dark_style_hours(),
             _sounds: sounds::Changes::follow(),
         }));
-        color_picker::install(&shell, application);
         let bell = gio::SimpleAction::new("bell", None);
         bell.connect_activate(|_, _| control_center::alerts::ring_bell());
         application.add_action(&bell);

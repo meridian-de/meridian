@@ -66,7 +66,7 @@ impl ClipboardHistory {
         header.append(&clear);
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::Browse)
-            .css_classes(["clipboard-history-list"])
+            .css_classes(["picker-list"])
             .build();
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)

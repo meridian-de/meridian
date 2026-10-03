@@ -1,6 +1,6 @@
-//! What the clipboard history and the emoji picker share: a layer over all
-//! of a display, taking every key, with a card on it that opens with a
-//! corner at the pointer and closes on a press anywhere else.
+//! What the clipboard history, the emoji picker and the color picked share:
+//! a layer over all of a display, taking every key, with a card on it that
+//! opens with a corner at the pointer and closes on a press anywhere else.
 
 use adw::prelude::*;
 use gtk::gdk;

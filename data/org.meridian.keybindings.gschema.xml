@@ -86,7 +86,7 @@
     <key name="pick-color" type="as">
       <default><![CDATA[['<Shift><Super>c']]]></default>
       <summary>Pick a colour on the screen</summary>
-      <description>The colour clicked next goes on the clipboard as #rrggbb.</description>
+      <description>The colour clicked next is shown written in several notations, the one chosen going on the clipboard.</description>
     </key>
     <key name="restore-shortcuts" type="as">
       <default><![CDATA[['<Super>Escape']]]></default>
