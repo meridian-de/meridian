@@ -105,6 +105,119 @@ impl Action {
     }
 }
 
+/// What `meridian action` runs, each with the word it takes, if any.
+pub const ACTION_NAMES: [&str; 36] = [
+    "close",
+    "minimize",
+    "maximize",
+    "unmaximize",
+    "toggle-maximized",
+    "toggle-fullscreen",
+    "tile left|right",
+    "switch-layout",
+    "switch-layout-backward",
+    "terminal",
+    "home-folder",
+    "lock-screen",
+    "performance-overlay",
+    "overview",
+    "show-desktop",
+    "scratchpad",
+    "move-to-scratchpad",
+    "switch-workspace WORKSPACE",
+    "move-to-workspace WORKSPACE",
+    "volume-up",
+    "volume-down",
+    "volume-mute",
+    "mic-mute",
+    "brightness-up",
+    "brightness-down",
+    "play-pause",
+    "next-track",
+    "previous-track",
+    "show-apps",
+    "search",
+    "screenshot",
+    "screenshot-screen",
+    "screenshot-window",
+    "clipboard-history",
+    "emoji-picker",
+    "pick-color",
+];
+
+impl Action {
+    /// The action `meridian action` names by `words`: those a shortcut runs,
+    /// but for the switcher, which lasts only while keys are held.
+    pub fn from_words(words: &[&str]) -> Option<Self> {
+        Some(match words {
+            ["close"] => Self::Close,
+            ["minimize"] => Self::Minimize,
+            ["maximize"] => Self::Maximize,
+            ["unmaximize"] => Self::Unmaximize,
+            ["toggle-maximized"] => Self::ToggleMaximized,
+            ["toggle-fullscreen"] => Self::ToggleFullscreen,
+            ["tile", "left"] => Self::Tile(Side::Left),
+            ["tile", "right"] => Self::Tile(Side::Right),
+            ["switch-layout"] => Self::SwitchLayout,
+            ["switch-layout-backward"] => Self::SwitchLayoutBackward,
+            ["terminal"] => Self::Terminal,
+            ["home-folder"] => Self::HomeFolder,
+            ["lock-screen"] => Self::LockScreen,
+            ["performance-overlay"] => Self::PerformanceOverlay,
+            ["overview"] => Self::Overview,
+            ["show-desktop"] => Self::ShowDesktop,
+            ["scratchpad"] => Self::Scratchpad,
+            ["move-to-scratchpad"] => Self::MoveToScratchpad,
+            ["switch-workspace", target] => {
+                Self::SwitchWorkspace(WorkspaceTarget::from_word(target)?)
+            }
+            ["move-to-workspace", target] => {
+                Self::MoveToWorkspace(WorkspaceTarget::from_word(target)?)
+            }
+            [name] => Self::Shell(
+                ShellAction::ALL
+                    .into_iter()
+                    .find(|action| action.name() == *name)?,
+            ),
+            _ => return None,
+        })
+    }
+
+    /// What it is called, with what it takes.
+    pub fn name(&self) -> String {
+        let named = match self {
+            Self::Close => "close",
+            Self::SwitchWindows => "switch-windows",
+            Self::SwitchWindowsBackward => "switch-windows-backward",
+            Self::SwitchGroup => "switch-group",
+            Self::SwitchGroupBackward => "switch-group-backward",
+            Self::Minimize => "minimize",
+            Self::Maximize => "maximize",
+            Self::Unmaximize => "unmaximize",
+            Self::Tile(Side::Left) => "tile left",
+            Self::Tile(Side::Right) => "tile right",
+            Self::ToggleMaximized => "toggle-maximized",
+            Self::ToggleFullscreen => "toggle-fullscreen",
+            Self::SwitchLayout => "switch-layout",
+            Self::SwitchLayoutBackward => "switch-layout-backward",
+            Self::Terminal => "terminal",
+            Self::HomeFolder => "home-folder",
+            Self::LockScreen => "lock-screen",
+            Self::RestoreShortcuts => "restore-shortcuts",
+            Self::PerformanceOverlay => "performance-overlay",
+            Self::Overview => "overview",
+            Self::ShowDesktop => "show-desktop",
+            Self::Scratchpad => "scratchpad",
+            Self::MoveToScratchpad => "move-to-scratchpad",
+            Self::SwitchWorkspace(target) => return format!("switch-workspace {}", target.name()),
+            Self::MoveToWorkspace(target) => return format!("move-to-workspace {}", target.name()),
+            Self::Command(command) => return format!("command {command}"),
+            Self::Shell(action) => action.name(),
+        };
+        named.to_owned()
+    }
+}
+
 /// A half of an output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -135,6 +248,26 @@ pub enum ShellAction {
 }
 
 impl ShellAction {
+    pub const ALL: [Self; 17] = [
+        Self::VolumeUp,
+        Self::VolumeDown,
+        Self::VolumeMute,
+        Self::MicMute,
+        Self::BrightnessUp,
+        Self::BrightnessDown,
+        Self::PlayPause,
+        Self::NextTrack,
+        Self::PreviousTrack,
+        Self::ShowApps,
+        Self::Search,
+        Self::Screenshot,
+        Self::ScreenshotScreen,
+        Self::ScreenshotWindow,
+        Self::ClipboardHistory,
+        Self::EmojiPicker,
+        Self::PickColor,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::VolumeUp => "volume-up",
@@ -199,6 +332,30 @@ pub enum WorkspaceTarget {
 }
 
 impl WorkspaceTarget {
+    /// A workspace as the `meridian` command names it: its number from 1,
+    /// next, prev, back, last or empty.
+    pub fn from_word(word: &str) -> Option<Self> {
+        Some(match word {
+            "next" => Self::Right,
+            "prev" => Self::Left,
+            "back" => Self::Back,
+            "last" => Self::Last,
+            "empty" => Self::Empty,
+            number => Self::Number(number.parse().ok().filter(|&number| number > 0)?),
+        })
+    }
+
+    pub fn name(self) -> String {
+        match self {
+            Self::Left => "prev".to_owned(),
+            Self::Right => "next".to_owned(),
+            Self::Last => "last".to_owned(),
+            Self::Back => "back".to_owned(),
+            Self::Empty => "empty".to_owned(),
+            Self::Number(number) => number.to_string(),
+        }
+    }
+
     /// The index it names, from the active one of `count`; none past the
     /// last, and none for those that need more of the row to tell.
     pub fn index(self, active: usize, count: usize) -> Option<usize> {

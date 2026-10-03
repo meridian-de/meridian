@@ -1,5 +1,5 @@
-//! Picking a color off the screen: the pixel clicked next, the click
-//! reaching no window.
+//! Picking a color or a window off the screen: the pixel or the window
+//! clicked next, the click reaching no window.
 
 mod support;
 
@@ -70,4 +70,34 @@ fn another_button_gives_up_and_the_pointer_is_the_windows_again() {
     client.heard().wait_since(mark, "the click after", |heard| {
         matches!(heard, Heard::Pressed { .. })
     });
+}
+
+#[test]
+fn the_window_clicked_is_the_window_picked() {
+    let session = Session::start();
+    let (client, window) =
+        session.open_window(Solid::new("red", 0xFF0000).size(300, 200).with_input());
+    session.move_window(window.id, 200, 150);
+    session.settle();
+    let picked = session.ask(Request::PickWindow);
+    session.click(350, 300);
+    match picked.recv_timeout(PATIENCE).unwrap() {
+        Response::Window(picked) => assert_eq!(picked.id, window.id),
+        other => panic!("not the window: {other:?}"),
+    }
+    let picked = session.ask(Request::PickWindow);
+    session.click(20, 20);
+    assert_eq!(
+        picked.recv_timeout(PATIENCE).unwrap(),
+        Response::Error("there is no window under the pointer".to_owned())
+    );
+    session.settle();
+    assert!(
+        !client
+            .heard()
+            .heard()
+            .iter()
+            .any(|heard| matches!(heard, Heard::Pressed { .. })),
+        "the window heard the click"
+    );
 }

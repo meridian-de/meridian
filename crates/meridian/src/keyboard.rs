@@ -43,7 +43,7 @@ enum Taken {
     Global(MeridianShortcutV1),
     Overview(Keysym, Option<char>),
     Switcher(Keysym),
-    GiveUpColorPick,
+    GiveUpPick,
     CloseMenus,
     Release,
     Captured,
@@ -108,7 +108,7 @@ impl State {
             Some(Taken::Global(shortcut)) => {
                 self.global_shortcuts.press(code, shortcut, time.millis());
             }
-            Some(Taken::GiveUpColorPick) => self.give_up_color_pick(time),
+            Some(Taken::GiveUpPick) => self.give_up_pick(time),
             Some(Taken::CloseMenus) => self.release_menus(time),
             Some(Taken::Overview(keysym, typed)) => self.overview_key(keysym, typed),
             Some(Taken::Switcher(keysym)) => self.switcher_key(keysym),
@@ -184,8 +184,8 @@ impl State {
             } else {
                 Taken::Captured
             })
-        } else if self.picking_color() && modified.contains(&Keysym::Escape) {
-            Some(Taken::GiveUpColorPick)
+        } else if self.picking() && modified.contains(&Keysym::Escape) {
+            Some(Taken::GiveUpPick)
         } else {
             // Shift turns Tab into ISO_Left_Tab, so a shortcut naming Shift
             // and Tab is found on the unshifted level. Shortcuts name Latin
@@ -260,7 +260,7 @@ impl State {
             .is_some_and(|inhibitor| inhibitor.is_active())
     }
 
-    fn run_action(&mut self, action: Action, held: Modifiers) {
+    pub(crate) fn run_action(&mut self, action: Action, held: Modifiers) {
         let focused = self.focused();
         match action {
             Action::Close => {

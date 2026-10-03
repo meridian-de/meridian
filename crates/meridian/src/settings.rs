@@ -8,8 +8,8 @@ mod shortcuts;
 pub use self::rules::{WindowRule, window_rule};
 pub(crate) use self::session::Watcher;
 pub use self::shortcuts::{
-    Action, Modifiers, ShellAction, Shortcut, Side, WorkspaceTarget, default_shortcuts, lower,
-    parse_accelerator,
+    ACTION_NAMES, Action, Modifiers, ShellAction, Shortcut, Side, WorkspaceTarget,
+    default_shortcuts, lower, parse_accelerator,
 };
 /// How each set of displays was kept, which `meridian output` and the
 /// settings app keep too.

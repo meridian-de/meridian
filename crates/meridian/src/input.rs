@@ -17,6 +17,8 @@ impl State {
     pub(crate) fn process_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
         match event {
             InputEvent::DeviceAdded { device } => {
+                self.devices
+                    .push((device.id(), crate::requests::device_info(&device)));
                 if device.has_capability(DeviceCapability::Touch) {
                     self.add_touchscreen();
                 }
@@ -25,6 +27,7 @@ impl State {
                 }
             }
             InputEvent::DeviceRemoved { device } => {
+                self.devices.retain(|(id, _)| *id != device.id());
                 if device.has_capability(DeviceCapability::Touch) {
                     self.remove_touchscreen();
                 }

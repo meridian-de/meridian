@@ -1,5 +1,9 @@
 //! Answers to control requests.
 
+mod listings;
+
+pub(crate) use self::listings::device_info;
+
 use std::time::{Duration, Instant};
 
 use smithay::{
@@ -25,6 +29,7 @@ use crate::{
     gestures::Gesture,
     layers::usable_area,
     overview::Overview,
+    picking::Pick,
     security::sandbox_of,
     shell::output_area,
     state::State,
@@ -126,12 +131,14 @@ impl State {
             Request::WaitWindow { pattern, timeout } => {
                 return self.wait_window(pattern, timeout, reply);
             }
-            Request::PickColor => return self.pick_color(reply),
+            Request::PickColor => return self.pick(Pick::Color, reply),
+            Request::PickWindow => return self.pick(Pick::Window, reply),
             Request::WaitIdle { timeout } => {
                 let now = Instant::now();
                 self.waits.idle.push((now, now + timeout, reply));
                 return;
             }
+            request => self.desktop_request(request),
         };
         reply.send(response);
     }

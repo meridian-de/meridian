@@ -102,6 +102,11 @@ install:
     @for program in {{programs}} {{helpers}}; do test -x {{release}}/$program || { echo "error: {{release}}/$program missing; run 'just build' first" >&2; exit 1; }; done
     for program in {{programs}}; do install -Dm755 {{release}}/$program {{bindir}}/$program; done
     for program in {{helpers}}; do install -Dm755 {{release}}/$program {{libexecdir}}/$program; done
+    # Shell completions, which ask meridian itself what to offer as they go.
+    install -d {{datadir}}/bash-completion/completions {{datadir}}/zsh/site-functions {{datadir}}/fish/vendor_completions.d
+    {{release}}/meridian completions bash > {{datadir}}/bash-completion/completions/meridian
+    {{release}}/meridian completions zsh > {{datadir}}/zsh/site-functions/_meridian
+    {{release}}/meridian completions fish > {{datadir}}/fish/vendor_completions.d/meridian.fish
     install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml
     install -Dm644 data/meridian.portal {{datadir}}/xdg-desktop-portal/portals/meridian.portal
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
@@ -154,6 +159,7 @@ uninstall:
     systemctl disable --now meridian-dmem.service || true
     for program in {{programs}}; do rm -f {{bindir}}/$program; done
     for program in {{helpers}}; do rm -f {{libexecdir}}/$program; done
+    rm -f {{datadir}}/bash-completion/completions/meridian {{datadir}}/zsh/site-functions/_meridian {{datadir}}/fish/vendor_completions.d/meridian.fish
     rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml
     rm -f {{datadir}}/xdg-desktop-portal/portals/meridian.portal {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter

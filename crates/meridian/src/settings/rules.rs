@@ -39,7 +39,7 @@ pub struct WindowRule {
 const LEAST_OPACITY: f64 = 0.1;
 
 impl WindowRule {
-    fn matches(&self, app_id: &str, title: &str, tag: &str) -> bool {
+    pub(crate) fn matches(&self, app_id: &str, title: &str, tag: &str) -> bool {
         (self.app_id.is_empty() || self.app_id.eq_ignore_ascii_case(app_id))
             && title.contains(&self.title)
             && (self.tag.is_empty() || self.tag == tag)

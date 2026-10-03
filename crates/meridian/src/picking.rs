@@ -1,6 +1,7 @@
-//! Picking a color off the screen: the pointer shows a crosshair and
-//! reaches no window until a button goes down, and the left button picks
-//! the color of the pixel under it. Any other button, or Escape, gives up.
+//! Picking a color or a window off the screen: the pointer shows a
+//! crosshair and reaches no window until a button goes down, and the left
+//! button picks the color of the pixel under it, or the window. Any other
+//! button, or Escape, gives up.
 
 use smithay::{
     backend::input::InputTime,
@@ -23,13 +24,20 @@ use crate::{
 
 const BTN_LEFT: u32 = 0x110;
 
+/// What is picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Color,
+    Window,
+}
+
 impl State {
-    pub(crate) fn pick_color(&mut self, reply: Reply) {
-        if self.shell.color_pick.is_some() {
-            return reply.send(Response::error("a colour is being picked already"));
+    pub(crate) fn pick(&mut self, pick: Pick, reply: Reply) {
+        if self.shell.pick.is_some() {
+            return reply.send(Response::error("something is being picked already"));
         }
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
-        self.shell.color_pick = Some(reply);
+        self.shell.pick = Some((pick, reply));
         self.shell.cursor.hold(Some(CursorIcon::Crosshair));
         let start = GrabStartData {
             focus: None,
@@ -44,20 +52,30 @@ impl State {
         );
     }
 
-    pub(crate) fn picking_color(&self) -> bool {
-        self.shell.color_pick.is_some()
+    pub(crate) fn picking(&self) -> bool {
+        self.shell.pick.is_some()
     }
 
-    pub(crate) fn give_up_color_pick(&mut self, time: InputTime) {
+    pub(crate) fn give_up_pick(&mut self, time: InputTime) {
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
     }
 
     fn picked(&mut self) {
-        let Some(reply) = self.shell.color_pick.take() else {
+        let Some((pick, reply)) = self.shell.pick.take() else {
             return;
         };
         let at = self.shell.pointer;
+        if pick == Pick::Window {
+            let window = self
+                .window_under(at)
+                .and_then(|(id, _)| self.shell.window(id))
+                .map(|window| self.window_info(window));
+            return reply.send(window.map_or_else(
+                || Response::error("there is no window under the pointer"),
+                Response::Window,
+            ));
+        }
         let Some(output) = self.output_at(at).filter(|output| self.lit(output)) else {
             return reply.send(Response::error("there is no display under the pointer"));
         };
@@ -94,9 +112,12 @@ impl State {
         );
     }
 
-    fn end_color_pick(&mut self) {
-        if let Some(reply) = self.shell.color_pick.take() {
-            reply.send(Response::error("no colour was picked"));
+    fn end_pick(&mut self) {
+        if let Some((pick, reply)) = self.shell.pick.take() {
+            reply.send(Response::error(match pick {
+                Pick::Color => "no colour was picked",
+                Pick::Window => "no window was picked",
+            }));
         }
         self.shell.cursor.hold(None);
     }
@@ -137,8 +158,8 @@ impl PointerGrab<State> for Picking {
     ) {
         if event.button == BTN_LEFT {
             state.picked();
-        } else if state.picking_color() {
-            state.end_color_pick();
+        } else if state.picking() {
+            state.end_pick();
         }
         if handle.current_pressed().is_empty() {
             handle.unset_grab(self, state, event.serial, event.time, true);
@@ -226,6 +247,6 @@ impl PointerGrab<State> for Picking {
     }
 
     fn unset(&mut self, state: &mut State) {
-        state.end_color_pick();
+        state.end_pick();
     }
 }

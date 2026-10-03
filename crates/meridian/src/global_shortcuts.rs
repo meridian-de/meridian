@@ -39,6 +39,13 @@ impl GlobalShortcuts {
         Self::default()
     }
 
+    /// The keys of every shortcut bound.
+    pub fn keys(&self) -> impl Iterator<Item = (Modifiers, Keysym)> + '_ {
+        self.bound
+            .iter()
+            .map(|bound| (bound.modifiers, bound.keysym))
+    }
+
     /// The shortcut bound to `keysym` held with exactly `modifiers`.
     pub fn bound_to(&self, modifiers: Modifiers, keysym: Keysym) -> Option<&MeridianShortcutV1> {
         self.bound

@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use self::socket::ControlSocket;
-pub use crate::settings::WorkspaceTarget;
+pub use crate::settings::{Action, WorkspaceTarget};
 use crate::window::WindowId;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +98,29 @@ pub enum Request {
     KeyboardLayouts(Option<LayoutSwitch>),
     /// Answers with the color of the pixel clicked next.
     PickColor,
+    /// What `meridian action` can run.
+    Actions,
+    /// What a shortcut runs.
+    Action(Action),
+    /// Every shortcut, and what it runs.
+    Shortcuts,
+    /// The window rules, and the windows each matches.
+    Rules,
+    Version,
+    /// The input devices.
+    Devices,
+    /// Where the pointer is.
+    PointerPlace,
+    /// Starts a program with its arguments, as apps are started.
+    Spawn(Vec<String>),
+    /// Answers with the window clicked next.
+    PickWindow,
+    /// Turns a display, or all of them, dark or lit again; any input lights
+    /// them.
+    OutputPower {
+        output: Option<String>,
+        on: bool,
+    },
     /// How far up from the bottom of its output the dock's plate reaches at
     /// rest, in logical pixels, headroom for magnified icons left out; 0
     /// when the dock is gone. The overview leaves room for it.
@@ -279,6 +302,16 @@ pub enum Response {
     },
     /// Red, green and blue.
     Color([u8; 3]),
+    Actions(Vec<String>),
+    Shortcuts(Vec<ShortcutInfo>),
+    Rules(Vec<RuleInfo>),
+    Version(String),
+    Devices(Vec<DeviceInfo>),
+    PointerPlace {
+        x: f64,
+        y: f64,
+        output: Option<String>,
+    },
     Error(String),
 }
 
@@ -596,6 +629,34 @@ pub struct WorkspaceInfo {
     /// Whether the pointer is on its display, which workspace requests go
     /// to unless told.
     pub pointer: bool,
+}
+
+/// A shortcut: its keys, `Super+Shift+Tab`, and what it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShortcutInfo {
+    pub keys: String,
+    /// As `meridian action` names it, or `command` and its command, or
+    /// `app` for one an app holds through the portal.
+    pub action: String,
+}
+
+/// A window rule, what it does, and the windows it matches.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RuleInfo {
+    pub app_id: String,
+    pub title: String,
+    pub tag: String,
+    /// What it does to the windows it matches, a word or two each.
+    pub does: Vec<String>,
+    pub windows: Vec<WindowId>,
+}
+
+/// An input device, and what it is: keyboard, pointer, touchpad, touch,
+/// tablet, tablet-pad or switch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub kinds: Vec<String>,
 }
 
 /// A layer surface, where it is in the layout.

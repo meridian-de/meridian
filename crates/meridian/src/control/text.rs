@@ -7,7 +7,7 @@ use std::{path::PathBuf, time::Duration};
 use serde_json::{Value, json};
 
 use super::{
-    KeyAction, LayoutSwitch, PointerAction, Request, Response, SearchSignal, Shot, Switch,
+    Action, KeyAction, LayoutSwitch, PointerAction, Request, Response, SearchSignal, Shot, Switch,
     WindowMatch, WorkspaceTarget,
 };
 use crate::window::WindowId;
@@ -71,6 +71,28 @@ pub fn parse(
         ("window", arguments) => window(arguments, windows),
         ("workspace", arguments) => workspace(arguments),
         ("output", []) => single(Request::Outputs),
+        ("output", ["power", on]) => single(Request::OutputPower {
+            output: None,
+            on: power(on)?,
+        }),
+        ("output", [name, "power", on]) => single(Request::OutputPower {
+            output: (*name != "all").then(|| (*name).to_owned()),
+            on: power(on)?,
+        }),
+        ("action", []) => single(Request::Actions),
+        ("action", words) => Action::from_words(words)
+            .map(|action| Line::of(Request::Action(action)))
+            .ok_or_else(|| format!("no action {}", words.join(" ")).into()),
+        ("shortcut", []) => single(Request::Shortcuts),
+        ("rule", []) => single(Request::Rules),
+        ("version", []) => single(Request::Version),
+        ("input", []) => single(Request::Devices),
+        ("pointer", []) => single(Request::PointerPlace),
+        ("spawn", []) => Err("spawn needs a program".into()),
+        ("spawn", words) => single(Request::Spawn(
+            words.iter().map(|&word| word.to_owned()).collect(),
+        )),
+        ("lock", []) => single(Request::Action(Action::LockScreen)),
         ("layer", []) => single(Request::Layers),
         ("priority", []) => single(Request::Priority),
         ("color", []) => single(Request::PickColor),
@@ -97,9 +119,11 @@ pub fn parse(
             _ => Err(format!("dock-reach takes a number of pixels, not {pixels}").into()),
         },
         ("dock-reach", _) => Err("dock-reach takes a number of pixels".into()),
-        ("output" | "layer" | "priority" | "color" | "quit" | "input" | "test", [first, ..]) => {
-            Err(format!("{noun} does not take {first}").into())
-        }
+        (
+            "output" | "layer" | "priority" | "color" | "quit" | "input" | "test" | "shortcut"
+            | "rule" | "version" | "pointer" | "lock",
+            [first, ..],
+        ) => Err(format!("{noun} does not take {first}").into()),
         (other, _) => Err(format!("unknown request {other}").into()),
     }
 }
@@ -173,6 +197,7 @@ fn window(
     let numbers = |first: &str, second: &str| first.parse().ok().zip(second.parse().ok());
     match (verb, rest) {
         ("focused", []) => single(Request::Window(one(None)?)),
+        ("pick", []) => single(Request::PickWindow),
         ("focus", [] | [_]) => single(Request::Focus(one(rest.first())?)),
         ("close", [] | [_]) => single(Request::Close(one(rest.first())?)),
         ("maximize" | "minimize" | "fullscreen" | "above" | "sticky", [] | [_] | [_, _]) => {
@@ -224,17 +249,7 @@ fn window(
 }
 
 fn workspace_target(word: &str) -> Result<WorkspaceTarget, ParseError> {
-    Ok(match word {
-        "next" => WorkspaceTarget::Right,
-        "prev" => WorkspaceTarget::Left,
-        "back" => WorkspaceTarget::Back,
-        "last" => WorkspaceTarget::Last,
-        "empty" => WorkspaceTarget::Empty,
-        number => match number.parse() {
-            Ok(number) if number > 0 => WorkspaceTarget::Number(number),
-            _ => return Err(format!("no workspace {word}").into()),
-        },
-    })
+    WorkspaceTarget::from_word(word).ok_or_else(|| format!("no workspace {word}").into())
 }
 
 fn workspace(arguments: &[&str]) -> Result<Line, ParseError> {
@@ -266,6 +281,14 @@ fn keyboard_layout(arguments: &[&str]) -> Result<Line, ParseError> {
         _ => return Err("keyboard-layout takes next, prev or a number".into()),
     };
     Ok(Line::of(Request::KeyboardLayouts(switch)))
+}
+
+fn power(word: &str) -> Result<bool, ParseError> {
+    match word {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("power is on or off, not {word}").into()),
+    }
 }
 
 fn switch(word: &str) -> Result<Switch, ParseError> {
@@ -457,6 +480,14 @@ pub fn encode(response: &Response) -> Value {
         }
         Response::Color([red, green, blue]) => {
             json!({ "ok": true, "color": format!("#{red:02x}{green:02x}{blue:02x}") })
+        }
+        Response::Actions(actions) => json!({ "ok": true, "actions": actions }),
+        Response::Shortcuts(shortcuts) => json!({ "ok": true, "shortcuts": shortcuts }),
+        Response::Rules(rules) => json!({ "ok": true, "rules": rules }),
+        Response::Version(version) => json!({ "ok": true, "version": version }),
+        Response::Devices(devices) => json!({ "ok": true, "devices": devices }),
+        Response::PointerPlace { x, y, output } => {
+            json!({ "ok": true, "pointer": { "x": x, "y": y, "output": output } })
         }
         Response::Error(message) => json!({ "ok": false, "error": message }),
     }
@@ -760,6 +791,49 @@ mod tests {
             mistake("input pointer swipe three 1 1"),
             "input pointer swipe needs fingers, dx and dy"
         );
+    }
+
+    #[test]
+    fn actions_are_named_as_shortcuts_run_them() {
+        assert_eq!(requests("action"), [Request::Actions]);
+        assert_eq!(
+            requests("action tile left"),
+            [Request::Action(Action::Tile(crate::settings::Side::Left))]
+        );
+        assert_eq!(
+            requests("action switch-workspace back"),
+            [Request::Action(Action::SwitchWorkspace(
+                WorkspaceTarget::Back
+            ))]
+        );
+        assert_eq!(
+            requests("action screenshot-window"),
+            [Request::Action(Action::Shell(
+                crate::settings::ShellAction::ScreenshotWindow
+            ))]
+        );
+        assert_eq!(requests("lock"), [Request::Action(Action::LockScreen)]);
+        assert_eq!(mistake("action switch-windows"), "no action switch-windows");
+        assert_eq!(mistake("action tile up"), "no action tile up");
+    }
+
+    #[test]
+    fn displays_go_dark_one_or_all() {
+        assert_eq!(
+            requests("output DP-1 power off"),
+            [Request::OutputPower {
+                output: Some("DP-1".to_owned()),
+                on: false
+            }]
+        );
+        assert_eq!(
+            requests("output all power on"),
+            [Request::OutputPower {
+                output: None,
+                on: true
+            }]
+        );
+        assert_eq!(mistake("output power dim"), "power is on or off, not dim");
     }
 
     #[test]

@@ -5,9 +5,10 @@
 use std::process::ExitCode;
 
 use clap::Args;
+use clap_complete::ArgValueCandidates;
 use meridian_displays::command::{self as displays, Failure, SETTINGS};
 
-use crate::{Client, brightness, msg};
+use crate::{Client, brightness, completions, msg};
 
 const HELP: &str = "\
   output                            every display
@@ -26,6 +27,7 @@ const HELP: &str = "\
       hdr on|off                    high dynamic range
   output mirror | join              showing the same, or side by side
   output primary NAME|none
+  output [NAME|all] power on|off    dark, staying in the layout, until any input
   output [NAME|current|all] brightness [LEVEL | up [STEP] | down [STEP]]
                                     from 0 to 1 or in percent, of the display
                                     under the pointer unless named
@@ -45,8 +47,19 @@ pub struct OutputCommand {
     /// Sets the displays up for now only, keeping nothing.
     #[arg(long)]
     once: bool,
-    #[arg(value_name = "NAME|focused|mirror|join|primary|brightness")]
+    #[arg(
+        value_name = "NAME|focused|mirror|join|primary|brightness",
+        add = ArgValueCandidates::new(completions::output_words)
+    )]
     words: Vec<String>,
+}
+
+impl OutputCommand {
+    fn wire_words(&self) -> Vec<String> {
+        std::iter::once("output".to_owned())
+            .chain(self.words.iter().cloned())
+            .collect()
+    }
 }
 
 pub fn run(command: &OutputCommand) -> ExitCode {
@@ -83,6 +96,7 @@ pub fn run(command: &OutputCommand) -> ExitCode {
         ["primary", ..] => done(Err(Failure::Usage(
             "primary takes a display, or none".to_owned(),
         ))),
+        ["power", _] | [_, "power", _] => msg::ask(client, &command.wire_words()),
         [name] => done(displays::show(Some(name), true)),
         [_, setting, ..] if SETTINGS.contains(setting) => {
             done(displays::set(&command.words, command.dry_run, keep))

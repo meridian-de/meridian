@@ -1,7 +1,10 @@
 //! Answers and events as people read them: one line for each window,
 //! display or layer, in columns.
 
-use meridian::control::{LayerInfo, OutputInfo, Prioritized, WindowInfo, WorkspaceInfo};
+use meridian::control::{
+    DeviceInfo, LayerInfo, OutputInfo, Prioritized, RuleInfo, ShortcutInfo, WindowInfo,
+    WorkspaceInfo,
+};
 use serde_json::Value;
 
 /// What an answer to `request` says, none when it says only that it went;
@@ -47,6 +50,9 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
                 .join("\n"),
         );
     }
+    if let Some(said) = desktop_answer(answer) {
+        return Some(said);
+    }
     if let Some(workspaces) = field("workspaces") {
         return Some(workspaces_text(
             &serde_json::from_value::<Vec<WorkspaceInfo>>(workspaces).ok()?,
@@ -89,6 +95,52 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
     }
     let only_ok = answer.as_object().is_some_and(|fields| fields.len() == 1);
     (!only_ok).then(|| answer.to_string())
+}
+
+fn desktop_answer(answer: &Value) -> Option<String> {
+    let field = |name: &str| answer.get(name).cloned();
+    if let Some(Value::Array(actions)) = field("actions") {
+        return Some(
+            actions
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    if let Some(shortcuts) = field("shortcuts") {
+        let shortcuts = serde_json::from_value::<Vec<ShortcutInfo>>(shortcuts).ok()?;
+        let rows = shortcuts
+            .into_iter()
+            .map(|shortcut| vec![shortcut.keys, shortcut.action])
+            .collect();
+        return Some(columns(rows).join("\n"));
+    }
+    if let Some(rules) = field("rules") {
+        return Some(rules_text(
+            &serde_json::from_value::<Vec<RuleInfo>>(rules).ok()?,
+        ));
+    }
+    if let Some(devices) = field("devices") {
+        let devices = serde_json::from_value::<Vec<DeviceInfo>>(devices).ok()?;
+        let rows = devices
+            .into_iter()
+            .map(|device| vec![device.kinds.join(", "), device.name])
+            .collect();
+        return Some(columns(rows).join("\n"));
+    }
+    if let Some(pointer) = field("pointer") {
+        let at = format!(
+            "{:.0},{:.0}",
+            pointer["x"].as_f64().unwrap_or_default(),
+            pointer["y"].as_f64().unwrap_or_default()
+        );
+        return Some(match pointer["output"].as_str() {
+            Some(output) => format!("{at} on {output}"),
+            None => at,
+        });
+    }
+    None
 }
 
 /// An event as a line, or the JSON as it is when it is of no known shape.
@@ -249,6 +301,42 @@ fn workspaces_text(rows: &[WorkspaceInfo]) -> String {
             .collect(),
     )
     .join("\n")
+}
+
+fn rules_text(rules: &[RuleInfo]) -> String {
+    let rows = rules
+        .iter()
+        .map(|rule| {
+            let matched = [
+                ("app", &rule.app_id),
+                ("title", &rule.title),
+                ("tag", &rule.tag),
+            ]
+            .into_iter()
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(name, value)| format!("{name} {value:?}"))
+            .collect::<Vec<_>>();
+            let windows = rule
+                .windows
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            vec![
+                if matched.is_empty() {
+                    "every window".to_owned()
+                } else {
+                    matched.join(" ")
+                },
+                rule.does.join(", "),
+                if windows.is_empty() {
+                    String::new()
+                } else {
+                    format!("windows {}", windows.join(", "))
+                },
+            ]
+        })
+        .collect();
+    columns(rows).join("\n")
 }
 
 fn layers_text(layers: &[LayerInfo]) -> String {

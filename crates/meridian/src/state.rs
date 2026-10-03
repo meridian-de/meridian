@@ -185,6 +185,7 @@ pub struct State {
     pub touches: HashMap<u32, Finger>,
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
+    pub(crate) devices: Vec<(String, crate::control::DeviceInfo)>,
     pub pen: Pen,
     /// CPU time and graphics memory prioritized for the focused app, where
     /// the system lets them be.
@@ -309,8 +310,8 @@ pub struct Shell {
     /// Where a game that locked the pointer wants it once it lets go, in
     /// the layout.
     pub pointer_hint: Option<(WlSurface, Point<f64, Logical>)>,
-    /// Who asked for the color clicked next, while it is being picked.
-    pub color_pick: Option<Reply>,
+    /// What is being picked, and who asked for it.
+    pub pick: Option<(crate::picking::Pick, Reply)>,
     next_window: u32,
 }
 
@@ -672,6 +673,7 @@ impl State {
             layer_focus: None,
             touches: HashMap::new(),
             touchscreens: 0,
+            devices: Vec::new(),
             pen: Pen::default(),
             spawner: None,
             desktop_icons: DesktopIcons::new(config.desktop_icons_program.clone()),

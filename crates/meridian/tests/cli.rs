@@ -290,6 +290,62 @@ fn events_are_followed_from_the_command_line() {
 }
 
 #[test]
+fn completions_ask_the_session_running() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    assert!(
+        said(&control, &["completions", "fish"]).starts_with("complete --keep-order"),
+        "not fish's"
+    );
+    let offered = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["--", "meridian", "output", ""])
+        .env("COMPLETE", "fish")
+        .env("MERIDIAN_SOCKET", &control)
+        .output()
+        .expect("meridian runs");
+    let offered = String::from_utf8(offered.stdout).unwrap();
+    assert!(
+        offered.lines().any(|line| line == "HEADLESS-1"),
+        "{offered}"
+    );
+    assert!(
+        offered.lines().any(|line| line.starts_with("mirror\t")),
+        "{offered}"
+    );
+
+    let home = directory.path().join("home");
+    let installed = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["completions", "bash", "--install"])
+        .env("HOME", &home)
+        .env_remove("XDG_DATA_HOME")
+        .output()
+        .expect("meridian runs");
+    assert!(installed.status.success(), "{installed:?}");
+    assert!(
+        home.join(".local/share/bash-completion/completions/meridian")
+            .exists()
+    );
+}
+
+#[test]
+fn the_version_running_is_told_beside_the_command_s() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        said(&control, &["version"]),
+        format!("meridian {version}\ncompositor {version}\n")
+    );
+    assert!(
+        said(&control, &["action"])
+            .lines()
+            .any(|line| line == "show-desktop")
+    );
+    assert_eq!(said(&control, &["action", "show-desktop"]), "");
+    assert_eq!(run(&control, &["action", "fly"]).status.code(), Some(1));
+}
+
+#[test]
 fn a_screenshot_being_written_holds_nothing_up() {
     let directory = tempfile::tempdir().unwrap();
     let control = directory.path().join("control.sock");

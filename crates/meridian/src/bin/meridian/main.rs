@@ -2,13 +2,15 @@
 //! of this session.
 
 mod brightness;
+mod completions;
 mod msg;
 mod output;
 mod text;
 
 use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
 
-use clap::{ArgAction, Args, Parser, Subcommand};
+use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueHint};
+use clap_complete::{ArgValueCandidates, CompleteEnv};
 use meridian::{
     Config,
     config::{BackendKind, SettingsSource},
@@ -103,12 +105,28 @@ enum Command {
     Priority(Plain),
     /// Goes on printing what happens, a line each.
     Event(EventCommand),
-    /// Input as if from a device.
+    /// Runs what a shortcut can, or lists what there is.
+    Action(ActionCommand),
+    /// Every shortcut, and what it does.
+    Shortcut(Plain),
+    /// The window rules, and the windows each matches.
+    Rule(Plain),
+    /// Starts a program, as apps are started.
+    Spawn(SpawnCommand),
+    /// Locks the screen.
+    Lock(Plain),
+    /// The input devices, or input as if from one.
     Input(InputCommand),
+    /// Where the pointer is.
+    Pointer(Plain),
+    /// The version of this command and of the compositor running.
+    Version(Plain),
     /// Ends the session.
     Quit(QuitCommand),
     /// Sends words to the compositor as they are, for scripts.
     Msg(MsgCommand),
+    /// Completes the command in a shell.
+    Completions(completions::CompletionsCommand),
     /// Waiting, and displays plugged in and out, for tests.
     #[command(hide = true)]
     Test(TestCommand),
@@ -130,7 +148,7 @@ struct WindowCommand {
     #[command(flatten)]
     client: Client,
     /// Only the windows of an ID, app:REGEX, title:REGEX or pid:N.
-    #[arg(value_name = "MATCH", value_parser = window_match)]
+    #[arg(value_name = "MATCH", value_parser = window_match, add = ArgValueCandidates::new(completions::windows))]
     matching: Option<String>,
     #[command(subcommand)]
     verb: Option<WindowVerb>,
@@ -140,6 +158,8 @@ struct WindowCommand {
 enum WindowVerb {
     /// The focused window.
     Focused,
+    /// The window clicked next; Escape or another button gives up.
+    Pick,
     /// Gives it the keyboard, raising it.
     Focus(Targeted),
     /// Asks it to close.
@@ -161,7 +181,7 @@ enum WindowVerb {
         after_help = TARGETED
     )]
     Move {
-        #[arg(num_args = 2..=3, required = true, hide = true)]
+        #[arg(num_args = 2..=3, required = true, hide = true, add = ArgValueCandidates::new(completions::windows))]
         words: Vec<String>,
     },
     /// Makes its frame that large, titlebar included.
@@ -170,7 +190,7 @@ enum WindowVerb {
         after_help = TARGETED
     )]
     Resize {
-        #[arg(num_args = 2..=3, required = true, hide = true)]
+        #[arg(num_args = 2..=3, required = true, hide = true, add = ArgValueCandidates::new(completions::windows))]
         words: Vec<String>,
     },
     /// Takes it, with its dialogs, to a workspace of its display: a number
@@ -179,8 +199,9 @@ enum WindowVerb {
     Workspace {
         /// Its ID, app:REGEX, title:REGEX or pid:N; the focused one when
         /// left out.
-        #[arg(value_name = WINDOW)]
+        #[arg(value_name = WINDOW, add = ArgValueCandidates::new(completions::windows))]
         window: Option<String>,
+        #[arg(add = ArgValueCandidates::new(completions::workspaces))]
         workspace: String,
     },
 }
@@ -189,7 +210,7 @@ enum WindowVerb {
 struct Targeted {
     /// Its ID, app:REGEX, title:REGEX or pid:N; the focused one when left
     /// out.
-    #[arg(value_name = WINDOW, value_parser = window_match)]
+    #[arg(value_name = WINDOW, value_parser = window_match, add = ArgValueCandidates::new(completions::windows))]
     window: Option<String>,
 }
 
@@ -197,10 +218,10 @@ struct Targeted {
 struct Switched {
     /// Its ID, app:REGEX, title:REGEX or pid:N; the focused one when left
     /// out.
-    #[arg(value_name = WINDOW)]
+    #[arg(value_name = WINDOW, add = ArgValueCandidates::new(completions::windows))]
     window: Option<String>,
     /// on, off, or toggle when left out.
-    #[arg(value_name = "on|off|toggle")]
+    #[arg(value_name = "on|off|toggle", value_parser = ["on", "off", "toggle"])]
     state: Option<String>,
 }
 
@@ -217,9 +238,10 @@ enum WorkspaceVerb {
     /// Shows a workspace on the display the pointer is on: a number from 1,
     /// next, prev, back (the one shown before), last or empty.
     Go {
+        #[arg(add = ArgValueCandidates::new(completions::workspaces))]
         workspace: String,
         /// On this display instead.
-        #[arg(long, value_name = "NAME")]
+        #[arg(long, value_name = "NAME", add = ArgValueCandidates::new(completions::outputs))]
         output: Option<String>,
     },
 }
@@ -229,7 +251,7 @@ struct KeyboardLayoutCommand {
     #[command(flatten)]
     client: Client,
     /// next, prev, or a number from 1.
-    #[arg(value_name = "next|prev|NUMBER")]
+    #[arg(value_name = "next|prev|NUMBER", add = ArgValueCandidates::new(completions::keyboard_layouts))]
     switch: Option<String>,
 }
 
@@ -237,7 +259,7 @@ struct KeyboardLayoutCommand {
 struct OverviewCommand {
     #[command(flatten)]
     client: Client,
-    #[arg(value_name = "on|off|toggle")]
+    #[arg(value_name = "on|off|toggle", value_parser = ["on", "off", "toggle"])]
     state: Option<String>,
 }
 
@@ -246,10 +268,10 @@ struct ScreenshotCommand {
     #[command(flatten)]
     client: Client,
     /// Only this display.
-    #[arg(long, value_name = "NAME", group = "what")]
+    #[arg(long, value_name = "NAME", group = "what", add = ArgValueCandidates::new(completions::outputs))]
     output: Option<String>,
     /// Only this window's frame.
-    #[arg(long, value_name = "ID", group = "what")]
+    #[arg(long, value_name = "ID", group = "what", add = ArgValueCandidates::new(completions::windows))]
     window: Option<u32>,
     /// The window at a point of the layout, alone, with its shadow.
     #[arg(long, value_names = ["X", "Y"], num_args = 2, allow_negative_numbers = true, group = "what")]
@@ -277,7 +299,7 @@ struct EventCommand {
     #[arg(long)]
     state: bool,
     /// Only these; all when none are named.
-    #[arg(value_name = "EVENT", value_parser = event_kind)]
+    #[arg(value_name = "EVENT", value_parser = event_kind, add = ArgValueCandidates::new(completions::events))]
     kinds: Vec<String>,
 }
 
@@ -286,7 +308,31 @@ struct InputCommand {
     #[command(flatten)]
     client: Client,
     #[command(subcommand)]
-    device: InputDevice,
+    device: Option<InputDevice>,
+}
+
+#[derive(Debug, Args)]
+struct ActionCommand {
+    #[command(flatten)]
+    client: Client,
+    /// An action and what it takes, as the list without one names them:
+    /// tile left, switch-workspace next.
+    #[arg(value_name = "ACTION", add = ArgValueCandidates::new(completions::actions))]
+    words: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct SpawnCommand {
+    #[command(flatten)]
+    client: Client,
+    /// The program and its arguments.
+    #[arg(
+        required = true,
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        value_hint = ValueHint::CommandWithArguments
+    )]
+    command: Vec<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -357,7 +403,35 @@ enum TestVerb {
     /// Adds a display.
     Plug,
     /// Takes a display away.
-    Unplug { name: String },
+    Unplug {
+        #[arg(add = ArgValueCandidates::new(completions::outputs))]
+        name: String,
+    },
+}
+
+fn version(client: &Client) -> ExitCode {
+    let own = env!("CARGO_PKG_VERSION");
+    let running = msg::query(client, &["version"])
+        .and_then(|answer| answer["version"].as_str().map(str::to_owned));
+    if client.json {
+        println!(
+            "{}",
+            serde_json::json!({ "ok": true, "version": own, "compositor": running })
+        );
+        return ExitCode::SUCCESS;
+    }
+    println!("meridian {own}");
+    match running {
+        Some(running) if running == own => println!("compositor {running}"),
+        Some(running) => {
+            println!("compositor {running}");
+            eprintln!(
+                "meridian: the compositor running is another version; log in again to run this one"
+            );
+        }
+        None => println!("no compositor running"),
+    }
+    ExitCode::SUCCESS
 }
 
 fn lift_client_options(arguments: &mut Vec<String>) {
@@ -422,6 +496,9 @@ fn parse_size(text: &str) -> Result<Size<i32, Physical>, SizeError> {
 }
 
 fn main() -> ExitCode {
+    CompleteEnv::with_factory(Cli::command)
+        .completer("meridian")
+        .complete();
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.first().map(String::as_str) == Some("--spawner") {
         log();
@@ -437,6 +514,7 @@ fn main() -> ExitCode {
     let words = msg::words(&arguments);
     match command {
         Command::Output(command) => output::run(&command),
+        Command::Completions(command) => completions::run(&command),
         Command::Msg(command) => {
             msg::raw(&command.client, command.batch.as_deref(), &command.words)
         }
@@ -455,6 +533,13 @@ fn main() -> ExitCode {
             msg::ask(&command.client, &words)
         }
         Command::Event(command) => msg::follow(&command.client, &words),
+        Command::Spawn(command) => {
+            let words: Vec<String> = std::iter::once("spawn".to_owned())
+                .chain(command.command)
+                .collect();
+            msg::ask(&command.client, &words)
+        }
+        Command::Version(Plain { client }) => version(&client),
         Command::Window(WindowCommand { client, .. })
         | Command::Workspace(WorkspaceCommand { client, .. })
         | Command::Layer(Plain { client })
@@ -463,6 +548,11 @@ fn main() -> ExitCode {
         | Command::Color(Plain { client })
         | Command::Priority(Plain { client })
         | Command::Input(InputCommand { client, .. })
+        | Command::Action(ActionCommand { client, .. })
+        | Command::Shortcut(Plain { client })
+        | Command::Rule(Plain { client })
+        | Command::Lock(Plain { client })
+        | Command::Pointer(Plain { client })
         | Command::Test(TestCommand { client, .. }) => msg::ask(&client, &words),
     }
 }
