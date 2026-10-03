@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-03 18:36+0300\n"
+"POT-Creation-Date: 2026-10-03 19:35+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -317,6 +317,17 @@ msgstr ""
 
 #: crates/meridian-portal/src/screencast.rs:499
 msgid "Share"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:738
+msgid "Screens"
+msgstr ""
+
+#: crates/meridian-portal/src/screencast.rs:740
+#: crates/meridian-settings/ui/appearance.blp:506
+#: crates/meridian-settings/ui/behaviour.blp:6
+#: crates/meridian-settings/ui/shortcuts.blp:6
+msgid "Windows"
 msgstr ""
 
 #: crates/meridian-portal/src/screencast.rs:831
@@ -1500,12 +1511,6 @@ msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:493
 msgid "Scaling Factor"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance.blp:506
-#: crates/meridian-settings/ui/behaviour.blp:6
-#: crates/meridian-settings/ui/shortcuts.blp:6
-msgid "Windows"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:509
@@ -3005,15 +3010,23 @@ msgstr ""
 msgid "Keyboard Layout"
 msgstr ""
 
-#: crates/meridian-shell/src/panel/privacy.rs:27
+#: crates/meridian-shell/src/panel/privacy.rs:39
 msgid "Camera in use"
 msgstr ""
 
-#: crates/meridian-shell/src/panel/privacy.rs:29
+#: crates/meridian-shell/src/panel/privacy.rs:41
 msgid "Screen shared"
 msgstr ""
 
-#: crates/meridian-shell/src/panel/privacy.rs:95
+#: crates/meridian-shell/src/panel/privacy.rs:43
+msgid "Controlled remotely"
+msgstr ""
+
+#: crates/meridian-shell/src/panel/privacy.rs:54
+msgid "Stop Sharing"
+msgstr ""
+
+#: crates/meridian-shell/src/panel/privacy.rs:159
 #, rust-format
 msgid "Microphone in use by {apps}"
 msgstr ""

@@ -114,7 +114,7 @@ impl Panel {
             .build();
         let control_center = ControlCenter::new(shell, application, &window);
         let middle = gtk::Box::builder().css_classes(["panel-island"]).build();
-        let privacy = Privacy::new();
+        let privacy = Privacy::new(shell);
         middle.append(&privacy.balance);
         middle.append(&clock);
         middle.append(&privacy.widget);

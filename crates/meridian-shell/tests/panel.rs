@@ -1279,3 +1279,71 @@ fn an_app_recording_sound_shows_beside_the_clock_until_it_stops() {
         warning_columns(&panel).is_empty()
     });
 }
+
+const SHARING_PATH: &str = "/org/meridian/Sharing";
+const SHARING_XML: &str = r#"<node><interface name="org.meridian.Sharing">
+  <method name="Stop"/>
+  <property name="Controlled" type="b" access="read"/>
+</interface></node>"#;
+
+fn controlling_portal(panel: &Panel) -> Service {
+    Service::builder("org.freedesktop.impl.portal.desktop.meridian")
+        .object_with_properties(
+            SHARING_PATH,
+            SHARING_XML,
+            &[("Controlled", true.to_variant())],
+            |call, properties| {
+                if call.method == "Stop" {
+                    properties.set("Controlled", false.to_variant());
+                }
+                Ok(None)
+            },
+        )
+        .start(panel.session.session_bus().address())
+}
+
+#[test]
+fn remote_control_shows_beside_the_clock_and_stops_from_its_menu() {
+    let panel = Panel::start();
+    let _daemon = privacy(&panel);
+    let portal = controlling_portal(&panel);
+    wait_until("remote control beside the clock", || {
+        !warning_columns(&panel).is_empty()
+    });
+    let columns = warning_columns(&panel);
+    let x = columns[columns.len() / 2];
+    let compositor = panel.session.compositor();
+    compositor.click(x, 16);
+    wait_until("the menu to open", || panel.menu_top(x).is_some());
+    compositor.settle();
+    // One item: the middle of the card is on it.
+    let top = panel.menu_top(x).expect("a menu");
+    let image = panel.screenshot();
+    let bottom = (top..top + 100)
+        .find(|&y| !Panel::on_card(&image, x, y))
+        .expect("the card's bottom");
+    compositor.click(x, i32::midpoint(top, bottom));
+    wait_until("the portal told to stop", || {
+        !portal.calls_to("Stop").is_empty()
+    });
+    wait_until("nothing beside the clock", || {
+        warning_columns(&panel).is_empty()
+    });
+}
+
+#[test]
+fn a_microphone_alone_opens_no_menu() {
+    let panel = Panel::start();
+    let daemon = privacy(&panel);
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", vec!["Recorder"].to_variant());
+    wait_until("the microphone beside the clock", || {
+        !warning_columns(&panel).is_empty()
+    });
+    let columns = warning_columns(&panel);
+    let x = columns[columns.len() / 2];
+    panel.session.compositor().click(x, 16);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(panel.menu_top(x).is_none());
+}
