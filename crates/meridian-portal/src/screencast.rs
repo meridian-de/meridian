@@ -586,11 +586,7 @@ fn offered(wayland: &Wayland, selection: &Selection) -> Vec<Target> {
     if selection.types & SOURCE_MONITOR != 0 {
         offered.extend(wayland.outputs().into_iter().map(|output| Target {
             kind: SOURCE_MONITOR,
-            title: if output.description.is_empty() {
-                output.name.clone()
-            } else {
-                output.description.clone()
-            },
+            title: screen_title(&output.description, &output.name),
             subtitle: output.name.clone(),
             key: output.name,
             area: Some((
@@ -615,6 +611,19 @@ fn offered(wayland: &Wayland, selection: &Selection) -> Vec<Target> {
         }));
     }
     offered
+}
+
+fn screen_title(description: &str, connector: &str) -> String {
+    let named: Vec<&str> = description
+        .split(" - ")
+        .map(str::trim)
+        .filter(|part| !part.is_empty() && *part != connector)
+        .collect();
+    if named.is_empty() {
+        connector.to_owned()
+    } else {
+        named.join(" ")
+    }
 }
 
 /// Every source of an earlier choice, as it is now, or nothing if any of
@@ -746,10 +755,11 @@ impl Picker {
             } else {
                 check.set_active(true);
             }
-            let subtitle = if target.kind == SOURCE_WINDOW {
-                question::app_name(&target.subtitle)
-            } else {
-                target.subtitle.clone()
+            let subtitle = match target.kind {
+                SOURCE_WINDOW => question::app_name(&target.subtitle),
+                // A screen named by its connector alone needs it only once.
+                _ if target.title == target.subtitle => String::new(),
+                _ => target.subtitle.clone(),
             };
             // Window titles are whatever the app says, not markup.
             let row = adw::ActionRow::builder()
@@ -837,4 +847,19 @@ pub fn remember_row(persist: u32, remote: bool) -> Option<adw::SwitchRow> {
             .subtitle(subtitle)
             .build()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screen_title;
+
+    #[test]
+    fn a_screen_goes_by_its_make_and_model_or_its_connector() {
+        assert_eq!(
+            screen_title("Dell Inc. - DELL U2720Q - DP-1", "DP-1"),
+            "Dell Inc. DELL U2720Q"
+        );
+        assert_eq!(screen_title(" -  - HEADLESS-1", "HEADLESS-1"), "HEADLESS-1");
+        assert_eq!(screen_title("", "eDP-1"), "eDP-1");
+    }
 }
