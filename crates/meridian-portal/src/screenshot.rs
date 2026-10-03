@@ -161,18 +161,11 @@ impl Camera {
         // The frontend only says the permission is settled once the user
         // has answered this question before; otherwise it is ours to ask.
         if !options::flag(options, "permission_store_checked", false) {
-            let who = if app_id.is_empty() {
-                gettext("An application")
-            } else {
-                app_id.to_owned()
-            };
+            let who = question::app_name(app_id);
             let text = Text {
                 title: gettext("Screenshot"),
                 subtitle: gettext("Take a screenshot?"),
-                body: gettext_f(
-                    "{app} is asking for a picture of the screen.",
-                    &[("app", &who)],
-                ),
+                body: gettext_f("{app} wants a picture of the screen.", &[("app", &who)]),
                 deny_label: gettext("Cancel"),
                 grant_label: gettext("Take Screenshot"),
                 icon: "camera-photo-symbolic".to_owned(),

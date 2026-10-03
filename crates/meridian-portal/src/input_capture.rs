@@ -510,7 +510,7 @@ async fn ask(app_id: &str, parent_window: &str) -> bool {
                 .map(|accelerator| global_shortcuts::label(accelerator))
         })
         .filter(|back| !back.is_empty());
-    let who = global_shortcuts::app_name(app_id);
+    let who = question::app_name(app_id);
     let mut body = gettext_f(
         "{app} wants to take the keyboard and mouse when the pointer reaches the edge of the screen, to control another device with them.",
         &[("app", &who)],

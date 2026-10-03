@@ -188,21 +188,32 @@ struct Grant {
     clipboard: bool,
 }
 
-fn device_names(devices: u32) -> String {
+fn device_names(devices: u32) -> Option<String> {
     let has = |device: u32| devices & device != 0;
-    match (
-        has(DEVICE_KEYBOARD),
-        has(DEVICE_POINTER),
-        has(DEVICE_TOUCHSCREEN),
-    ) {
-        (false, false, false) => gettext("nothing"),
-        (true, false, false) => gettext("your keyboard"),
-        (false, true, false) => gettext("your pointer"),
-        (false, false, true) => gettext("your touchscreen"),
-        (true, true, false) => gettext("your keyboard and pointer"),
-        (true, false, true) => gettext("your keyboard and touchscreen"),
-        (false, true, true) => gettext("your pointer and touchscreen"),
-        (true, true, true) => gettext("your keyboard, pointer and touchscreen"),
+    Some(
+        match (
+            has(DEVICE_KEYBOARD),
+            has(DEVICE_POINTER),
+            has(DEVICE_TOUCHSCREEN),
+        ) {
+            (true, false, false) => gettext("your keyboard"),
+            (false, true, false) => gettext("your pointer"),
+            (false, false, true) => gettext("your touchscreen"),
+            (true, true, false) => gettext("your keyboard and pointer"),
+            (true, false, true) => gettext("your keyboard and touchscreen"),
+            (false, true, true) => gettext("your pointer and touchscreen"),
+            (true, true, true) => gettext("your keyboard, pointer and touchscreen"),
+            (false, false, false) => return None,
+        },
+    )
+}
+
+fn recording(who: &str, types: u32) -> String {
+    let args = [("app", who)];
+    match types {
+        SOURCE_WINDOW => gettext_f("{app} wants to record a window.", &args),
+        SOURCE_MONITOR => gettext_f("{app} wants to record the screen.", &args),
+        _ => gettext_f("{app} wants to record the screen or a window.", &args),
     }
 }
 
@@ -436,28 +447,28 @@ impl Recorder {
             let selection = session.selection.borrow();
             (selection.types, selection.multiple, selection.persist_mode)
         };
-        let who = if start.app_id.is_empty() {
-            gettext("An application")
-        } else {
-            start.app_id.clone()
-        };
+        let who = question::app_name(&start.app_id);
         let text = if session.remote {
-            let devices = device_names(grant.devices);
-            let args = [("app", who.as_str()), ("devices", devices.as_str())];
-            let mut body = match (offered.is_empty(), types) {
-                (true, _) => gettext_f("{app} wants to control {devices}.", &args),
-                (false, SOURCE_WINDOW) => gettext_f(
-                    "{app} wants to control {devices}, and to see a window.",
-                    &args,
-                ),
-                (false, SOURCE_MONITOR) => gettext_f(
-                    "{app} wants to control {devices}, and to see the screen.",
-                    &args,
-                ),
-                (false, _) => gettext_f(
-                    "{app} wants to control {devices}, and to see the screen or a window.",
-                    &args,
-                ),
+            let mut body = match device_names(grant.devices) {
+                Some(devices) => {
+                    let args = [("app", who.as_str()), ("devices", devices.as_str())];
+                    match (offered.is_empty(), types) {
+                        (true, _) => gettext_f("{app} wants to control {devices}.", &args),
+                        (false, SOURCE_WINDOW) => gettext_f(
+                            "{app} wants to control {devices}, and to see a window.",
+                            &args,
+                        ),
+                        (false, SOURCE_MONITOR) => gettext_f(
+                            "{app} wants to control {devices}, and to see the screen.",
+                            &args,
+                        ),
+                        (false, _) => gettext_f(
+                            "{app} wants to control {devices}, and to see the screen or a window.",
+                            &args,
+                        ),
+                    }
+                }
+                None => recording(&who, types),
             };
             if grant.clipboard {
                 body.push(' ');
@@ -469,29 +480,23 @@ impl Recorder {
                 title: gettext("Remote Desktop"),
                 subtitle: gettext("Allow remote control?"),
                 body,
-                deny_label: gettext("Cancel"),
+                deny_label: gettext("Don't Allow"),
                 grant_label: gettext("Allow"),
                 icon: "preferences-desktop-remote-desktop-symbolic".to_owned(),
                 modal: true,
             }
         } else {
-            let args = [("app", who.as_str())];
-            let body = match types {
-                SOURCE_WINDOW => gettext_f("{app} wants to record a window.", &args),
-                SOURCE_MONITOR => gettext_f("{app} wants to record the screen.", &args),
-                _ => gettext_f("{app} wants to record the screen or a window.", &args),
-            };
             Text {
                 title: gettext("Screen Sharing"),
                 subtitle: gettext("Share your screen?"),
-                body,
+                body: recording(&who, types),
                 deny_label: gettext("Cancel"),
                 grant_label: gettext("Share"),
                 icon: "video-display-symbolic".to_owned(),
                 modal: true,
             }
         };
-        let picker = Picker::new(offered, multiple, persist);
+        let picker = Picker::new(offered, multiple, persist, session.remote);
         let mut question = Question::new(
             &text,
             Vec::new(),
@@ -706,7 +711,7 @@ pub struct Picker {
 }
 
 impl Picker {
-    pub fn new(offered: &[Target], multiple: bool, persist: u32) -> Self {
+    pub fn new(offered: &[Target], multiple: bool, persist: u32, remote: bool) -> Self {
         let list = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(12)
@@ -741,11 +746,16 @@ impl Picker {
             } else {
                 check.set_active(true);
             }
+            let subtitle = if target.kind == SOURCE_WINDOW {
+                question::app_name(&target.subtitle)
+            } else {
+                target.subtitle.clone()
+            };
             // Window titles are whatever the app says, not markup.
             let row = adw::ActionRow::builder()
                 .use_markup(false)
                 .title(&target.title)
-                .subtitle(&target.subtitle)
+                .subtitle(&subtitle)
                 .activatable_widget(&check)
                 .build();
             row.add_prefix(&check);
@@ -760,7 +770,7 @@ impl Picker {
                 .child(&list)
                 .build()
         });
-        let remember = remember_row(persist);
+        let remember = remember_row(persist, remote);
         let widget: Option<gtk::Widget> = match (scrolled, &remember) {
             (scrolled, None) => scrolled.map(Cast::upcast),
             (scrolled, Some(row)) => {
@@ -812,16 +822,19 @@ impl Picker {
     }
 }
 
-/// Only when the app asked to keep the choice.
-pub fn remember_row(persist: u32) -> Option<adw::SwitchRow> {
+/// Only when the app asked to keep the choice; `remote` for a remote
+/// desktop session, which is allowed control rather than shared a screen.
+pub fn remember_row(persist: u32, remote: bool) -> Option<adw::SwitchRow> {
     (persist != PERSIST_NONE).then(|| {
+        let subtitle = match (persist == PERSIST_UNTIL_REVOKED, remote) {
+            (true, false) => gettext("Share it again next time without asking"),
+            (false, false) => gettext("Share it again without asking until the app quits"),
+            (true, true) => gettext("Allow it again next time without asking"),
+            (false, true) => gettext("Allow it again without asking until the app quits"),
+        };
         adw::SwitchRow::builder()
             .title(gettext("Remember this selection"))
-            .subtitle(if persist == PERSIST_UNTIL_REVOKED {
-                gettext("Share it again next time without asking")
-            } else {
-                gettext("Share it again without asking until the app quits")
-            })
+            .subtitle(subtitle)
             .build()
     })
 }

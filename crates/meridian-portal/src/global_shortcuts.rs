@@ -517,7 +517,7 @@ async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -
         subtitle: gettext("Allow shortcuts in every app?"),
         body: gettext_f(
             "{app} wants these shortcuts to work whatever app is in use. They can be changed in Settings.",
-            &[("app", &app_name(app_id))],
+            &[("app", &question::app_name(app_id))],
         ),
         deny_label: gettext("Don't Allow"),
         grant_label: gettext("Allow"),
@@ -526,15 +526,6 @@ async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -
     };
     let mut question = Question::new(&text, Vec::new(), Some(list.upcast_ref()), parent_window);
     question.answer().await.granted
-}
-
-/// The name an app goes by, from its desktop entry.
-pub fn app_name(app_id: &str) -> String {
-    if app_id.is_empty() {
-        return gettext("An application");
-    }
-    gio_unix::DesktopAppInfo::new(&format!("{app_id}.desktop"))
-        .map_or_else(|| app_id.to_owned(), |app| app.display_name().to_string())
 }
 
 fn asked_of((id, details): (String, VariantDict)) -> Asked {

@@ -46,6 +46,15 @@ pub struct Question {
     answered: oneshot::Receiver<Answer>,
 }
 
+/// The name an app goes by, from its desktop entry.
+pub fn app_name(app_id: &str) -> String {
+    if app_id.is_empty() {
+        return gettext("An application");
+    }
+    gio_unix::DesktopAppInfo::new(&format!("{app_id}.desktop"))
+        .map_or_else(|| app_id.to_owned(), |app| app.display_name().to_string())
+}
+
 /// Whether there is a display to put a window on. Without one the portal
 /// can still answer for settings, but it cannot ask anything.
 pub fn can_ask() -> bool {
@@ -104,7 +113,7 @@ impl Question {
             .homogeneous(true)
             .margin_top(12)
             .build();
-        let deny = gtk::Button::with_label(&or(&text.deny_label, || gettext("Deny")));
+        let deny = gtk::Button::with_label(&or(&text.deny_label, || gettext("Don't Allow")));
         let grant = gtk::Button::with_label(&or(&text.grant_label, || gettext("Allow")));
         grant.add_css_class("suggested-action");
         buttons.append(&deny);
@@ -229,7 +238,9 @@ fn choice_rows(choices: &[Choice]) -> Option<(adw::PreferencesGroup, Vec<Row>)> 
         .iter()
         .map(|choice| {
             if choice.options.is_empty() {
+                // The labels are the app's, not markup.
                 let row = adw::SwitchRow::builder()
+                    .use_markup(false)
                     .title(&choice.label)
                     .active(choice.initial == "true")
                     .build();
@@ -247,6 +258,7 @@ fn choice_rows(choices: &[Choice]) -> Option<(adw::PreferencesGroup, Vec<Row>)> 
                     .position(|(id, _)| *id == choice.initial)
                     .unwrap_or(0);
                 let row = adw::ComboRow::builder()
+                    .use_markup(false)
                     .title(&choice.label)
                     .model(&gtk::StringList::new(&labels))
                     .selected(u32::try_from(selected).unwrap_or(0))
