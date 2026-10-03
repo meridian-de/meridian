@@ -398,16 +398,18 @@ impl State {
 
     fn tile_to(&mut self, id: WindowId, side: Side) {
         let (tile, other) = match side {
-            Side::Left => (Tile::LEFT, Tile::RIGHT),
-            Side::Right => (Tile::RIGHT, Tile::LEFT),
+            Side::Left => (Tile::LEFT, Side::Right),
+            Side::Right => (Tile::RIGHT, Side::Left),
         };
         if self
             .shell
             .window(id)
-            .is_some_and(|window| window.tile() == Some(other))
+            .and_then(Window::tile)
+            .is_some_and(|tile| tile.against(other))
         {
             self.float(id);
         } else if let Some(output) = self.focused_output(id) {
+            let tile = self.tile_beside(id, &output, tile);
             self.tile(id, &output, tile);
         }
     }

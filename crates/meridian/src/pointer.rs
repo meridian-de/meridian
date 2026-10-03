@@ -26,7 +26,7 @@ use crate::{
     settings::WindowButton,
     shell::output_area,
     state::State,
-    tiling::{self, Fit, Snap, Snapping, along_edges},
+    tiling::{self, Fit, Snap, Snapping, Tile, along_edges},
     window::{Window, WindowId},
 };
 
@@ -802,22 +802,22 @@ impl State {
         let output = on(point)?;
         let snap = match tiling::snap_at(point, output_area(output), |beyond| on(beyond).is_some())?
         {
-            Snap::Tile(tile) => Snap::Tile(
-                tile.beside(
-                    self.shell
-                        .windows
-                        .iter()
-                        .filter(|other| {
-                            other.id != dragged
-                                && other.filling() == Some(output)
-                                && self.shell.shows(other)
-                        })
-                        .filter_map(Window::tile),
-                ),
-            ),
+            Snap::Tile(tile) => Snap::Tile(self.tile_beside(dragged, output, tile)),
             Snap::Maximize => Snap::Maximize,
         };
         Some((output.clone(), snap))
+    }
+
+    pub(crate) fn tile_beside(&self, id: WindowId, output: &Output, tile: Tile) -> Tile {
+        tile.beside(
+            self.shell
+                .windows
+                .iter()
+                .filter(|other| {
+                    other.id != id && other.filling() == Some(output) && self.shell.shows(other)
+                })
+                .filter_map(Window::tile),
+        )
     }
 
     pub(crate) fn drop_window(&mut self, id: WindowId, origin: Point<i32, Logical>) {

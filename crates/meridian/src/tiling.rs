@@ -17,7 +17,7 @@ use crate::{
     animation::{Animated, Spring, mix},
     grabs::Edges,
     layers::usable_area,
-    settings::TileGaps,
+    settings::{Side, TileGaps},
     window::WindowId,
 };
 
@@ -215,6 +215,17 @@ impl Tile {
             }
         }
         self
+    }
+
+    /// Top to bottom against the output's edge on `side` and not the other,
+    /// however wide.
+    pub fn against(self, side: Side) -> bool {
+        let tall = self.top.share() <= 0.0 && self.bottom.share() >= 1.0;
+        let (left, right) = (self.left.share() <= 0.0, self.right.share() >= 1.0);
+        tall && match side {
+            Side::Left => left && !right,
+            Side::Right => right && !left,
+        }
     }
 
     /// Of `edges`, those not against the output's, which it is resized by.

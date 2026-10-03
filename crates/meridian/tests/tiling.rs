@@ -370,6 +370,33 @@ fn windows_tiled_side_by_side_resize_together() {
     );
 }
 
+#[test]
+fn tiled_from_the_keyboard_a_window_takes_the_room_a_resized_tile_leaves() {
+    let session = Session::start();
+    let (_left_client, left, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    let (_right_client, right) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(right.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (WIDTH - 1, 300));
+    session.settle();
+    let (x, y, width, height) = tile((0, 3), (0, 6));
+    session.drag((x + width + 3, HEIGHT / 2), (x + width - 97, HEIGHT / 2));
+    session.settle();
+
+    session.focus(left.id);
+    session.chord(&["Super_L", "Down"]);
+    session.settle();
+    session.chord(&["Super_L", "Left"]);
+    session.settle();
+    assert_eq!(frame(&session.window(left.id)), (x, y, width - 100, height));
+    // From the other side, back to floating.
+    session.chord(&["Super_L", "Right"]);
+    session.settle();
+    assert!(session.window(left.id).width < width - 100);
+}
+
 fn lagging_beside(session: &Session, solid: Solid) -> (Running, Running, WindowInfo) {
     let (lagging_client, lagging) = session.open_window(solid.size(300, 200));
     session.move_window(lagging.id, 300, 200);
