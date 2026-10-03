@@ -492,6 +492,7 @@ impl Tty {
     pub fn render(&mut self, shell: &mut Shell, now: Instant) -> Vec<Output> {
         let mut changed = Vec::new();
         let active = self.session.is_active();
+        let animating = shell.animating();
         for screen in &mut self.screens {
             let shown =
                 shell.outputs.contains(&screen.output) && !shell.unlit.contains(&screen.output);
@@ -524,15 +525,18 @@ impl Tty {
                 .with_compositor(|compositor| compositor.vrr_enabled());
             let scale = Scale::from(screen.output.current_scale().fractional_scale());
             let picture = Picture::of(&elements, scale);
-            let held = if following && game.is_some() && game == screen.game {
+            // Meridian's own animations are never held.
+            let held = if following && game.is_some() && game == screen.game && !animating {
                 if picture.rest == screen.picture.rest && picture.pointer != screen.picture.pointer
                 {
                     let period = refresh_period(&screen.output).unwrap_or(FRAME);
                     screen
                         .rhythm
                         .pointer_held(now, screen.refreshed, period, screen.longest)
-                } else {
+                } else if screen.rhythm.steady(now) {
                     Some(screen.queued_at + GAME_HOLD).filter(|&due| now < due)
+                } else {
+                    None
                 }
             } else {
                 None

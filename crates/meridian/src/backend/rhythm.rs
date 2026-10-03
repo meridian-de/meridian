@@ -8,6 +8,12 @@ const KEPT: usize = 4;
 
 const EARLY: Duration = Duration::from_millis(1);
 
+/// Mean frame interval up to which other changes wait for the window: 30 fps.
+const STEADY: Duration = Duration::from_nanos(1_000_000_000 / 30);
+
+/// No frame for this long: the window has stopped drawing.
+const STOPPED: Duration = Duration::from_millis(100);
+
 /// Frame pacing of the window covering a display.
 #[derive(Default)]
 pub struct Rhythm {
@@ -29,6 +35,15 @@ impl Rhythm {
     /// Drops the pace, for another window or none.
     pub fn forget(&mut self) {
         *self = Self::default();
+    }
+
+    /// Whether the window draws at 30 fps or more, and drew lately.
+    pub fn steady(&self, now: Instant) -> bool {
+        let Some(last) = self.last.filter(|_| self.counted >= KEPT) else {
+            return false;
+        };
+        let total: Duration = self.intervals.iter().sum();
+        total / KEPT as u32 <= STEADY && now.saturating_duration_since(last) < STOPPED
     }
 
     /// When a pointer move at `now` may be shown, if not at once. `refreshed`
@@ -202,5 +217,19 @@ mod tests {
         let now = Instant::now();
         let rhythm = Rhythm::default();
         assert_eq!(rhythm.pointer_held(now, now, PERIOD, LONGEST), None);
+    }
+
+    #[test]
+    fn only_a_window_drawing_30_frames_or_more_is_steady() {
+        let start = Instant::now();
+        let fast = paced(start, 16 * MS);
+        let last = start + 16 * MS * KEPT as u32;
+        assert!(fast.steady(last + 50 * MS));
+        assert!(!fast.steady(last + STOPPED));
+        let slow = paced(start, 40 * MS);
+        assert!(!slow.steady(start + 40 * MS * KEPT as u32));
+        let mut forgotten = fast;
+        forgotten.forget();
+        assert!(!forgotten.steady(last));
     }
 }
