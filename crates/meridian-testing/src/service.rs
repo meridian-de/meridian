@@ -124,6 +124,15 @@ impl Service {
             .unwrap_or_else(|| panic!("no object at {path}"))
     }
 
+    /// The properties of the object at `path` with `interface`, where
+    /// objects of several interfaces share the path.
+    pub fn properties_of(&self, path: &str, interface: &str) -> &Properties {
+        self.properties
+            .iter()
+            .find(|properties| properties.path == path && properties.interface == interface)
+            .unwrap_or_else(|| panic!("no {interface} at {path}"))
+    }
+
     /// Sends a signal from the object at `path`, and waits until it is out.
     pub fn emit(&self, path: &str, interface: &str, signal: &str, parameters: Option<&Variant>) {
         self.connection
