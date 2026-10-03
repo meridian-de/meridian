@@ -2,9 +2,12 @@
 //! when the session manager asks. With --greeter it is the login screen
 //! instead, for mdm.
 
+mod battery;
+mod face;
 mod fingerprint;
 mod greeter;
 mod idle;
+mod keyboard;
 mod locker;
 mod logind;
 mod look;

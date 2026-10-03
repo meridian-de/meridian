@@ -2,6 +2,8 @@
 //! the backdrop, the clock, and the password with a line for what is going
 //! on under it.
 
+use std::cell::{Cell, RefCell};
+
 use adw::prelude::*;
 use meridian_i18n::gettext;
 
@@ -70,20 +72,22 @@ pub fn refuse(entry: &gtk::PasswordEntry, refused: bool) {
 
 /// The line under the password: a hint, the spinner while it is checked,
 /// or what went wrong. It is always there, so the prompt does not jump when
-/// any of them shows up.
+/// any of them shows up. Caps Lock on takes the hint's place.
 pub struct Feedback {
     pub stack: gtk::Stack,
     pub hint: gtk::Label,
     pub spinner: adw::Spinner,
     pub status: gtk::Label,
+    said: RefCell<String>,
+    caps_lock: Cell<bool>,
 }
 
 impl Feedback {
-    pub fn new(hint: &str) -> Self {
+    pub fn new() -> Self {
         let stack = gtk::Stack::new();
         stack.set_size_request(-1, 32);
         stack.set_margin_top(6);
-        let hint = label(hint, "dim-label");
+        let hint = label("", "dim-label");
         let spinner = adw::Spinner::new();
         let status = label("", "error");
         stack.add_child(&hint);
@@ -94,8 +98,34 @@ impl Feedback {
             hint,
             spinner,
             status,
+            said: RefCell::default(),
+            caps_lock: Cell::new(false),
         }
     }
+
+    pub fn hint(&self, text: &str) {
+        self.said.replace(text.to_owned());
+        self.show_hint();
+    }
+
+    pub fn set_caps_lock(&self, on: bool) {
+        if self.caps_lock.replace(on) != on {
+            self.show_hint();
+        }
+    }
+
+    fn show_hint(&self) {
+        if self.caps_lock.get() {
+            self.hint.set_text(&gettext("Caps Lock is on"));
+        } else {
+            self.hint.set_text(&self.said.borrow());
+        }
+    }
+}
+
+/// A person's picture, where there is one.
+pub fn picture(path: &str) -> Option<gtk::gdk::Texture> {
+    gtk::gdk::Texture::from_filename(path).ok()
 }
 
 pub fn column(style: &str) -> gtk::Box {

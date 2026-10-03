@@ -1,4 +1,4 @@
-//! The login screen: the lock screen's look on every monitor, run by mdm
+//! The login screen: the lock screen's face on every monitor, run by mdm
 //! in a compositor of its own. Whoever is picked logs in through mdm, which
 //! asks for what PAM wants, and once in, their session starts in the
 //! desktop picked. The login screen stays on its terminal through the
@@ -16,7 +16,12 @@ use gtk4_session_lock::Instance;
 use meridian_dm::protocol::{self, Reply, Request, Session, User};
 use meridian_i18n::gettext;
 
-use crate::look::{self, Feedback, column, label};
+use crate::{
+    battery::Battery,
+    face::{Face, Power},
+    keyboard::Keyboard,
+    look,
+};
 
 const DM: &str = "the display manager";
 const DEFAULT_SESSION: &str = "meridian";
@@ -86,22 +91,14 @@ struct Greeter {
     talking: Cell<bool>,
     front: RefCell<Option<gio::SignalSubscription>>,
     failed: Cell<bool>,
+    keyboard: RefCell<Option<Rc<Keyboard>>>,
+    battery: RefCell<Option<Rc<Battery>>>,
 }
 
 struct Monitor {
-    window: gtk::Window,
-    clock: gtk::Label,
-    date: gtk::Label,
+    face: Face,
     login: gtk::Stack,
-    avatar: adw::Avatar,
-    name: gtk::Label,
-    others: gtk::Button,
     people: gtk::Box,
-    entry: gtk::PasswordEntry,
-    feedback: Feedback,
-    desktops: gtk::Box,
-    desktop: gtk::ToggleButton,
-    power: gtk::ToggleButton,
     curtain: gtk::Box,
 }
 
@@ -148,7 +145,21 @@ impl Greeter {
             talking: Cell::new(false),
             front: RefCell::default(),
             failed: Cell::new(false),
+            keyboard: RefCell::default(),
+            battery: RefCell::default(),
         });
+        let weak = Rc::downgrade(&greeter);
+        greeter.keyboard.replace(Some(Keyboard::follow(move || {
+            if let Some(greeter) = weak.upgrade() {
+                greeter.show_keyboard();
+            }
+        })));
+        let weak = Rc::downgrade(&greeter);
+        greeter.battery.replace(Some(Battery::follow(move || {
+            if let Some(greeter) = weak.upgrade() {
+                greeter.show_battery();
+            }
+        })));
         greeter.follow_lock();
         greeter.follow_front();
         greeter.listen(input, connection);
@@ -280,6 +291,8 @@ impl Greeter {
         if let Some(clock) = self.clock.take() {
             clock.remove();
         }
+        self.keyboard.take();
+        self.battery.take();
         self.monitors.take();
         self.application.quit();
     }
@@ -362,7 +375,7 @@ impl Greeter {
             Reply::Refused { text } => {
                 self.turned_down(&text);
                 for monitor in self.monitors.borrow().iter() {
-                    look::refuse(&monitor.entry, true);
+                    look::refuse(&monitor.face.entry, true);
                 }
             }
             Reply::Failed { text } => self.turned_down(&text),
@@ -398,11 +411,12 @@ impl Greeter {
         self.asked.set(true);
         let placeholder = text.trim().trim_end_matches(':');
         for monitor in self.monitors.borrow().iter() {
-            monitor.entry.set_property("placeholder-text", placeholder);
-            if let Some(text) = monitor.entry.delegate().and_downcast::<gtk::Text>() {
+            let entry = &monitor.face.entry;
+            entry.set_property("placeholder-text", placeholder);
+            if let Some(text) = entry.delegate().and_downcast::<gtk::Text>() {
                 text.set_visibility(!secret);
             }
-            monitor.entry.set_show_peek_icon(secret);
+            entry.set_show_peek_icon(secret);
         }
         self.set_waiting(false);
     }
@@ -428,7 +442,7 @@ impl Greeter {
         if index == self.user.get() {
             for monitor in self.monitors.borrow().iter() {
                 monitor.login.set_visible_child_name("you");
-                monitor.entry.grab_focus();
+                monitor.face.entry.grab_focus();
             }
             return;
         }
@@ -441,30 +455,8 @@ impl Greeter {
     }
 
     fn add_monitor(self: &Rc<Self>, gdk_monitor: &gtk::gdk::Monitor) {
-        let window = gtk::Window::new();
-        window.add_css_class("lock-screen");
-        let top = column("lock-top");
-        let clock = label("", "lock-clock");
-        let date = label("", "lock-date");
-        top.append(&clock);
-        top.append(&date);
-
-        let you = column("lock-you");
-        let avatar = adw::Avatar::new(72, None, true);
-        you.append(&avatar);
-        let name = label("", "title-3");
-        // The name picks another person, when there is anyone else.
-        let others = gtk::Button::builder()
-            .child(&name)
-            .css_classes(["flat"])
-            .halign(gtk::Align::Center)
-            .build();
-        others.set_margin_bottom(4);
-        you.append(&others);
-        let entry = look::password_entry(&self.answer);
-        you.append(&entry);
-        let feedback = Feedback::new(&self.hint.borrow());
-        you.append(&feedback.stack);
+        let face = Face::new(&self.answer, Power::MayAsk);
+        face.feedback.hint(&self.hint.borrow());
         let people = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .valign(gtk::Align::End)
@@ -475,27 +467,10 @@ impl Greeter {
         let login = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
             .vhomogeneous(false)
-            .valign(gtk::Align::End)
-            .css_classes(["lock-bottom"])
             .build();
-        login.add_named(&you, Some("you"));
+        face.set_bottom(&login);
+        login.add_named(&face.prompt, Some("you"));
         login.add_named(&people, Some("people"));
-
-        let Corner {
-            widget: corner,
-            desktops,
-            desktop,
-            power,
-        } = Corner::new(&entry);
-
-        let content = gtk::CenterBox::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .start_widget(&top)
-            .end_widget(&login)
-            .build();
-        let layers = gtk::Overlay::new();
-        layers.set_child(Some(&content));
-        layers.add_overlay(&corner);
         let curtain = gtk::Box::builder()
             .css_classes(["lock-curtain"])
             .can_target(false)
@@ -503,48 +478,57 @@ impl Greeter {
         if self.started.get() && !self.shown.get() {
             curtain.add_css_class("drawn");
         }
-        layers.add_overlay(&curtain);
-        window.set_child(Some(&layers));
+        face.layers.add_overlay(&curtain);
 
         let weak = Rc::downgrade(self);
-        entry.connect_activate(move |_| {
+        face.entry.connect_activate(move |_| {
             if let Some(greeter) = weak.upgrade() {
                 greeter.answer();
             }
         });
         let shown = login.clone();
-        others.connect_clicked(move |_| shown.set_visible_child_name("people"));
-        window.add_controller(self.escape());
+        face.person
+            .connect_clicked(move |_| shown.set_visible_child_name("people"));
+        face.window.add_controller(self.escape());
         let weak = Rc::downgrade(self);
-        window.connect_destroy(move |window| {
+        face.window.connect_destroy(move |window| {
             if let Some(greeter) = weak.upgrade() {
                 greeter
                     .monitors
                     .borrow_mut()
-                    .retain(|monitor| monitor.window != *window);
+                    .retain(|monitor| monitor.face.window != *window);
             }
         });
+        let window = face.window.clone();
         self.monitors.borrow_mut().push(Monitor {
-            window: window.clone(),
-            clock,
-            date,
+            face,
             login,
-            avatar,
-            name,
-            others,
             people,
-            entry,
-            feedback,
-            desktops,
-            desktop,
-            power,
             curtain,
         });
         self.show_users();
         self.show_sessions();
+        self.show_keyboard();
+        self.show_battery();
         self.set_waiting(!self.asked.get());
         self.tick();
         self.instance.assign_window_to_monitor(&window, gdk_monitor);
+    }
+
+    fn show_keyboard(&self) {
+        if let Some(keyboard) = self.keyboard.borrow().as_ref() {
+            for monitor in self.monitors.borrow().iter() {
+                monitor.face.show_keyboard(keyboard);
+            }
+        }
+    }
+
+    fn show_battery(&self) {
+        if let Some(battery) = self.battery.borrow().as_ref() {
+            for monitor in self.monitors.borrow().iter() {
+                monitor.face.show_battery(battery);
+            }
+        }
     }
 
     fn escape(self: &Rc<Self>) -> gtk::EventControllerKey {
@@ -569,16 +553,14 @@ impl Greeter {
         let monitors = self.monitors.borrow();
         let Some(monitor) = monitors
             .iter()
-            .find(|monitor| monitor.window.upcast_ref::<gtk::Widget>() == window)
+            .find(|monitor| monitor.face.window.upcast_ref::<gtk::Widget>() == window)
         else {
             return;
         };
-        if monitor.desktop.is_active() || monitor.power.is_active() {
-            monitor.desktop.set_active(false);
-            monitor.power.set_active(false);
+        if monitor.face.close_menu() {
         } else if monitor.login.visible_child_name().as_deref() == Some("people") {
             monitor.login.set_visible_child_name("you");
-            monitor.entry.grab_focus();
+            monitor.face.entry.grab_focus();
         } else {
             self.answer.delete_text(0, None);
         }
@@ -591,10 +573,12 @@ impl Greeter {
         };
         let shown = user.real_name.as_deref().unwrap_or(&user.name);
         for monitor in self.monitors.borrow().iter() {
-            monitor.name.set_text(shown);
-            monitor.avatar.set_text(Some(shown));
-            monitor.avatar.set_custom_image(picture(user).as_ref());
-            monitor.others.set_can_target(users.len() > 1);
+            let face = &monitor.face;
+            face.name.set_text(shown);
+            face.avatar.set_text(Some(shown));
+            face.avatar.set_custom_image(picture(user).as_ref());
+            face.person.set_can_target(users.len() > 1);
+            face.person.set_focusable(users.len() > 1);
             monitor.login.set_visible_child_name("you");
             while let Some(row) = monitor.people.first_child() {
                 monitor.people.remove(&row);
@@ -623,10 +607,15 @@ impl Greeter {
 
     fn show_sessions(self: &Rc<Self>) {
         let sessions = self.sessions.borrow();
+        let picked = sessions.get(self.session.get());
         for monitor in self.monitors.borrow().iter() {
-            monitor.desktop.set_visible(sessions.len() > 1);
-            while let Some(row) = monitor.desktops.first_child() {
-                monitor.desktops.remove(&row);
+            let face = &monitor.face;
+            face.corner.desktop.set_visible(sessions.len() > 1);
+            face.corner
+                .desktop_name
+                .set_text(picked.map_or("", |session| session.name.as_str()));
+            while let Some(row) = face.corner.desktops.first_child() {
+                face.corner.desktops.remove(&row);
             }
             let mut group: Option<gtk::CheckButton> = None;
             for (index, session) in sessions.iter().enumerate() {
@@ -637,7 +626,7 @@ impl Greeter {
                 check.set_group(group.as_ref());
                 group.get_or_insert_with(|| check.clone());
                 let weak = Rc::downgrade(self);
-                let opened = monitor.desktop.clone();
+                let opened = face.corner.desktop.clone();
                 check.connect_toggled(move |check| {
                     if check.is_active()
                         && let Some(greeter) = weak.upgrade()
@@ -646,15 +635,22 @@ impl Greeter {
                         opened.set_active(false);
                     }
                 });
-                monitor.desktops.append(&check);
+                face.corner.desktops.append(&check);
             }
         }
     }
 
     fn pick_session(&self, index: usize) {
         self.session.set(index);
+        let sessions = self.sessions.borrow();
+        let picked = sessions.get(index);
         for monitor in self.monitors.borrow().iter() {
-            let mut check = monitor.desktops.first_child();
+            monitor
+                .face
+                .corner
+                .desktop_name
+                .set_text(picked.map_or("", |session| session.name.as_str()));
+            let mut check = monitor.face.corner.desktops.first_child();
             for _ in 0..index {
                 check = check.and_then(|check| check.next_sibling());
             }
@@ -668,15 +664,20 @@ impl Greeter {
 
     fn set_waiting(&self, waiting: bool) {
         for monitor in self.monitors.borrow().iter() {
+            let Face {
+                window,
+                entry,
+                feedback,
+                ..
+            } = &monitor.face;
             // Losing sensitivity with the focus inside leaves GtkText
             // without the focus-out it expects, so the focus leaves first.
             if waiting {
-                GtkWindowExt::set_focus(&monitor.window, None::<&gtk::Widget>);
+                GtkWindowExt::set_focus(window, None::<&gtk::Widget>);
             }
-            monitor.entry.set_sensitive(!waiting);
-            let feedback = &monitor.feedback;
+            entry.set_sensitive(!waiting);
             if waiting {
-                look::refuse(&monitor.entry, false);
+                look::refuse(entry, false);
                 feedback.stack.set_visible_child(&feedback.spinner);
             } else if feedback.stack.visible_child().as_ref() == Some(feedback.spinner.upcast_ref())
             {
@@ -688,7 +689,7 @@ impl Greeter {
                 }
             }
             if !waiting {
-                monitor.entry.grab_focus();
+                entry.grab_focus();
             }
         }
     }
@@ -696,14 +697,11 @@ impl Greeter {
     fn show_hint(&self, text: &str) {
         self.hint.replace(text.to_owned());
         for monitor in self.monitors.borrow().iter() {
-            monitor.feedback.hint.set_text(text);
-            if !self.asked.get() {
-                continue;
+            let feedback = &monitor.face.feedback;
+            feedback.hint(text);
+            if self.asked.get() {
+                feedback.stack.set_visible_child(&feedback.hint);
             }
-            monitor
-                .feedback
-                .stack
-                .set_visible_child(&monitor.feedback.hint);
         }
     }
 
@@ -715,149 +713,30 @@ impl Greeter {
 
     fn forget_status(&self) {
         for monitor in self.monitors.borrow().iter() {
-            monitor.feedback.status.set_text("");
+            monitor.face.feedback.status.set_text("");
         }
     }
 
     fn show_status(&self, text: &str) {
         for monitor in self.monitors.borrow().iter() {
-            monitor.feedback.status.set_text(text);
-            monitor
-                .feedback
-                .stack
-                .set_visible_child(&monitor.feedback.status);
+            let feedback = &monitor.face.feedback;
+            feedback.status.set_text(text);
+            feedback.stack.set_visible_child(&feedback.status);
         }
     }
 
     fn tick(&self) {
-        let Some((time, date)) = look::time_and_date(self.interface.as_ref()) else {
+        let Some(now) = look::time_and_date(self.interface.as_ref()) else {
             return;
         };
         for monitor in self.monitors.borrow().iter() {
-            monitor.clock.set_text(&time);
-            monitor.date.set_text(&date);
+            monitor.face.show_time(&now);
         }
     }
-}
-
-struct Corner {
-    widget: gtk::Box,
-    desktops: gtk::Box,
-    desktop: gtk::ToggleButton,
-    power: gtk::ToggleButton,
-}
-
-impl Corner {
-    fn new(entry: &gtk::PasswordEntry) -> Self {
-        let desktops = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let menu_pages = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .vhomogeneous(false)
-            .hhomogeneous(false)
-            .css_classes(["lock-menu"])
-            .build();
-        menu_pages.add_named(&desktops, Some("desktops"));
-        menu_pages.add_named(&power_menu(), Some("power"));
-        let menu = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::SlideUp)
-            .child(&menu_pages)
-            .halign(gtk::Align::End)
-            .build();
-        let desktop = gtk::ToggleButton::builder()
-            .icon_name("preferences-desktop-display-symbolic")
-            .tooltip_text(gettext("Desktop"))
-            .css_classes(["circular", "flat"])
-            .build();
-        let power = gtk::ToggleButton::builder()
-            .icon_name("system-shutdown-symbolic")
-            .tooltip_text(gettext("Power Off, Restart or Suspend"))
-            .css_classes(["circular", "flat"])
-            .build();
-        let buttons = gtk::Box::builder()
-            .spacing(8)
-            .halign(gtk::Align::End)
-            .build();
-        buttons.append(&desktop);
-        buttons.append(&power);
-        let widget = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(8)
-            .halign(gtk::Align::End)
-            .valign(gtk::Align::End)
-            .margin_end(24)
-            .margin_bottom(24)
-            .build();
-        widget.append(&menu);
-        widget.append(&buttons);
-        for (button, other, page) in [(&desktop, &power, "desktops"), (&power, &desktop, "power")] {
-            let (menu, pages, entry) = (menu.clone(), menu_pages.clone(), entry.clone());
-            let other = other.clone();
-            button.connect_toggled(move |button| {
-                if button.is_active() {
-                    other.set_active(false);
-                    pages.set_visible_child_name(page);
-                    menu.set_reveal_child(true);
-                } else if !other.is_active() {
-                    menu.set_reveal_child(false);
-                    entry.grab_focus();
-                }
-            });
-        }
-        Self {
-            widget,
-            desktops,
-            desktop,
-            power,
-        }
-    }
-}
-
-fn power_menu() -> gtk::Box {
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    for (label, method) in [
-        (gettext("Suspend"), "Suspend"),
-        (gettext("Restart"), "Reboot"),
-        (gettext("Power Off"), "PowerOff"),
-    ] {
-        let button = gtk::Button::builder()
-            .label(label)
-            .css_classes(["flat"])
-            .build();
-        button.connect_clicked(move |_| power(method));
-        list.append(&button);
-    }
-    list
-}
-
-fn power(method: &'static str) {
-    glib::spawn_future_local(async move {
-        let bus = match gio::bus_get_future(gio::BusType::System).await {
-            Ok(bus) => bus,
-            Err(error) => {
-                tracing::warn!("no system bus to {method} on: {error}");
-                return;
-            }
-        };
-        if let Err(error) = bus
-            .call_future(
-                Some(LOGIND),
-                LOGIND_PATH,
-                LOGIND_MANAGER,
-                method,
-                Some(&(true,).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await
-        {
-            tracing::warn!("logind refused to {method}: {error}");
-        }
-    });
 }
 
 fn picture(user: &User) -> Option<gtk::gdk::Texture> {
-    gtk::gdk::Texture::from_filename(user.icon.as_deref()?).ok()
+    look::picture(user.icon.as_deref()?)
 }
 
 fn settings_if_installed(schema: &str) -> Option<gio::Settings> {

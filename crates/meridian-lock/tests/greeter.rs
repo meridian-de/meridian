@@ -222,6 +222,36 @@ fn someone_else_logs_in_to_another_desktop_when_picked() {
     assert_eq!(login.wait().code(), Some(0), "it said {:?}", login.heard());
 }
 
+/// Where the keyboard layout shows beside the password, and the second
+/// layout in its menu.
+const LAYOUT: (i32, i32) = (661, 519);
+const SECOND_LAYOUT: (i32, i32) = (662, 469);
+
+#[test]
+fn the_layout_beside_the_password_switches_the_keyboard() {
+    let session = Session::builder()
+        .setting(
+            "org/gnome/desktop/input-sources",
+            "sources",
+            "[('xkb', 'us'), ('xkb', 'de')]",
+        )
+        .start();
+    session.compositor().settle();
+    let desktop = middle(&session);
+    let (dm, socket) = Dm::start(&session);
+    let _login = greeter(&session, &socket);
+    dm.wait_for(&log_in_as_ada());
+    wait_until("the login screen", || middle(&session) != desktop);
+    let compositor = session.compositor();
+    compositor.settle();
+    compositor.click(LAYOUT.0, LAYOUT.1);
+    thread::sleep(Duration::from_millis(500));
+    compositor.click(SECOND_LAYOUT.0, SECOND_LAYOUT.1);
+    wait_until("the second layout", || {
+        compositor.keyboard_layouts(None).1 == 2
+    });
+}
+
 #[test]
 fn the_login_screen_goes_and_fails_once_mdm_does() {
     let session = Session::builder().start();

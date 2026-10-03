@@ -974,3 +974,131 @@ fn the_wallpaper_follows_the_style_as_it_changes() {
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }
+
+const BACKDROP: [u8; 3] = [0x1e, 0x1e, 0x24];
+
+#[test]
+fn without_a_wallpaper_the_backdrop_is_one_flat_colour() {
+    let Some(locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    locking.session.compositor().settle();
+    let (width, height) = size(&locking.session);
+    let shot = locking.session.compositor().screenshot();
+    for (x, y) in [
+        (24, 24),
+        (width / 2, height / 2 - 40),
+        (width - 24, height / 3),
+    ] {
+        let pixel = shot.pixel(x, y);
+        assert!(close_to(pixel, BACKDROP, 1), "{pixel:?} at {x},{y}");
+    }
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
+
+/// Where the keyboard layout shows beside the password, and the second
+/// layout in its menu, on the one display.
+const LAYOUT: (i32, i32) = (661, 519);
+const SECOND_LAYOUT: (i32, i32) = (662, 469);
+
+fn two_layouts() -> SessionBuilder {
+    Session::builder().setting(
+        "org/gnome/desktop/input-sources",
+        "sources",
+        "[('xkb', 'us'), ('xkb', 'de')]",
+    )
+}
+
+#[test]
+fn the_layout_beside_the_password_switches_the_keyboard() {
+    let Some(locking) = Setup::start(two_layouts()) else {
+        return;
+    };
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    let compositor = locking.session.compositor();
+    compositor.settle();
+    assert_eq!(compositor.keyboard_layouts(None).1, 1);
+    compositor.click(LAYOUT.0, LAYOUT.1);
+    thread::sleep(Duration::from_millis(500));
+    compositor.click(SECOND_LAYOUT.0, SECOND_LAYOUT.1);
+    wait_until("the second layout", || {
+        compositor.keyboard_layouts(None).1 == 2
+    });
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
+
+fn says_under_the_password(locking: &Setup) -> bool {
+    let shot = locking.session.compositor().screenshot();
+    let light = |[r, g, b]: [u8; 3]| u32::from(r) + u32::from(g) + u32::from(b);
+    (548..578).any(|y| (380..580).any(|x| light(shot.pixel(x, y)) > light(BACKDROP) + 120))
+}
+
+#[test]
+fn caps_lock_on_is_said_under_the_password() {
+    let Some(locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    let compositor = locking.session.compositor();
+    compositor.settle();
+    assert!(!says_under_the_password(&locking));
+    compositor.tap("Caps_Lock");
+    wait_until("Caps Lock said", || says_under_the_password(&locking));
+    compositor.tap("Caps_Lock");
+    wait_until("Caps Lock no longer said", || {
+        !says_under_the_password(&locking)
+    });
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
+
+const UPOWER: &str = "org.freedesktop.UPower";
+const DISPLAY_DEVICE_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
+const DEVICE_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Device">
+  <property name="IsPresent" type="b" access="read"/>
+  <property name="Percentage" type="d" access="read"/>
+  <property name="IconName" type="s" access="read"/>
+</interface></node>"#;
+
+fn shows_battery(locking: &Setup) -> bool {
+    let shot = locking.session.compositor().screenshot();
+    let light = |[r, g, b]: [u8; 3]| u32::from(r) + u32::from(g) + u32::from(b);
+    (586..612).any(|y| (760..896).any(|x| light(shot.pixel(x, y)) > light(BACKDROP) + 120))
+}
+
+#[test]
+fn the_battery_shows_in_the_corner_where_there_is_one() {
+    let Some(locking) = Setup::start(Session::builder().system_bus()) else {
+        return;
+    };
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    locking.session.compositor().settle();
+    assert!(!shows_battery(&locking));
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+
+    let _upower = Service::builder(UPOWER)
+        .object_with_properties(
+            DISPLAY_DEVICE_PATH,
+            DEVICE_XML,
+            &[
+                ("IsPresent", true.to_variant()),
+                ("Percentage", 80.0.to_variant()),
+                ("IconName", "battery-good-symbolic".to_variant()),
+            ],
+            |_, _| Ok(None),
+        )
+        .start(locking.session.system_bus().address());
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    wait_until("the battery", || shows_battery(&locking));
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-03 01:42+0300\n"
+"POT-Creation-Date: 2026-10-03 15:10+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,6 +17,33 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: crates/meridian-lock/src/face.rs:326
+#: crates/meridian-settings/ui/behaviour.blp:119
+msgid "Desktop"
+msgstr ""
+
+#: crates/meridian-lock/src/face.rs:332
+msgid "Power Off, Restart or Suspend"
+msgstr ""
+
+#: crates/meridian-lock/src/face.rs:383
+#: crates/meridian-shell/src/control_center.rs:488
+#: crates/meridian-shell/src/search.rs:160
+msgid "Suspend"
+msgstr ""
+
+#: crates/meridian-lock/src/face.rs:384 crates/meridian-shell/src/search.rs:166
+msgid "Restart"
+msgstr ""
+
+#: crates/meridian-lock/src/face.rs:385 crates/meridian-shell/src/search.rs:172
+msgid "Power Off"
+msgstr ""
+
+#: crates/meridian-lock/src/face.rs:431
+msgid "Not allowed while locked"
+msgstr ""
 
 #: crates/meridian-lock/src/fingerprint.rs:147
 msgid "Fingerprint not recognized"
@@ -38,43 +65,22 @@ msgstr ""
 msgid "Try your finger again"
 msgstr ""
 
-#: crates/meridian-lock/src/greeter.rs:405
+#: crates/meridian-lock/src/greeter.rs:418
 msgid "No one can log in"
-msgstr ""
-
-#: crates/meridian-lock/src/greeter.rs:797
-#: crates/meridian-settings/ui/behaviour.blp:119
-msgid "Desktop"
-msgstr ""
-
-#: crates/meridian-lock/src/greeter.rs:802
-msgid "Power Off, Restart or Suspend"
-msgstr ""
-
-#: crates/meridian-lock/src/greeter.rs:847
-#: crates/meridian-shell/src/control_center.rs:488
-#: crates/meridian-shell/src/search.rs:160
-msgid "Suspend"
-msgstr ""
-
-#: crates/meridian-lock/src/greeter.rs:848
-#: crates/meridian-shell/src/search.rs:166
-msgid "Restart"
-msgstr ""
-
-#: crates/meridian-lock/src/greeter.rs:849
-#: crates/meridian-shell/src/search.rs:172
-msgid "Power Off"
 msgstr ""
 
 #: crates/meridian-lock/src/logind.rs:124
 msgid "Lock the screen before the system sleeps"
 msgstr ""
 
-#: crates/meridian-lock/src/look.rs:52
+#: crates/meridian-lock/src/look.rs:54
 #: crates/meridian-polkit-agent/src/authentication.rs:164
 #: crates/meridian-polkit-agent/src/authentication.rs:503
 msgid "Password"
+msgstr ""
+
+#: crates/meridian-lock/src/look.rs:119
+msgid "Caps Lock is on"
 msgstr ""
 
 #: crates/meridian-lock/src/media.rs:107
@@ -113,19 +119,19 @@ msgstr ""
 msgid "the password is not one PAM can take"
 msgstr ""
 
-#: crates/meridian-lock/src/screen.rs:302
+#: crates/meridian-lock/src/screen.rs:323
 msgid "Or touch the fingerprint reader"
 msgstr ""
 
-#: crates/meridian-lock/src/screen.rs:303
+#: crates/meridian-lock/src/screen.rs:324
 msgid "Or swipe a finger on the reader"
 msgstr ""
 
-#: crates/meridian-lock/src/screen.rs:475
+#: crates/meridian-lock/src/screen.rs:485
 msgid "the password could not be checked"
 msgstr ""
 
-#: crates/meridian-lock/src/screen.rs:488
+#: crates/meridian-lock/src/screen.rs:498
 msgid "Wrong password"
 msgstr ""
 
@@ -2987,7 +2993,7 @@ msgstr ""
 msgid "%B %-d %Y"
 msgstr ""
 
-#: crates/meridian-shell/src/panel/layout.rs:44
+#: crates/meridian-shell/src/panel/layout.rs:40
 msgid "Keyboard Layout"
 msgstr ""
 

@@ -1,7 +1,7 @@
-//! The lock itself: a window on every monitor over the wallpaper, frosted,
-//! with the time, what is playing and the notifications waiting at the top,
-//! and at the bottom the user and a password field that all of them share,
-//! so whichever the compositor gives the keyboard to takes the typing.
+//! The lock itself: the face the login screen has too on every monitor,
+//! over the wallpaper, frosted, with what is playing and the notifications
+//! waiting under the time. Every monitor shares the password, so whichever
+//! the compositor gives the keyboard to takes the typing.
 
 use std::{
     cell::{Cell, RefCell},
@@ -16,14 +16,18 @@ use meridian_i18n::gettext;
 use zeroize::Zeroizing;
 
 use crate::{
+    battery::Battery,
+    face::{Face, Power},
     fingerprint::{self, Reader, Scan},
-    look::{self, Feedback, column, label},
+    keyboard::Keyboard,
+    look,
     media::Media,
     notifications::Waiting,
     pam,
 };
 
 const SERVICE: &str = "meridian-lock";
+const ICONS: &str = "/var/lib/AccountsService/icons";
 /// How long a lock waits for the wallpaper to load before it goes up
 /// without it, fading it in once loaded.
 const WALLPAPER_WAIT: Duration = Duration::from_millis(500);
@@ -54,18 +58,14 @@ pub struct LockScreen {
     media: RefCell<Option<Rc<Media>>>,
     waiting: RefCell<Option<Rc<Waiting>>>,
     hint: RefCell<String>,
+    keyboard: RefCell<Option<Rc<Keyboard>>>,
+    battery: RefCell<Option<Rc<Battery>>>,
+    picture: RefCell<Option<gtk::gdk::Texture>>,
 }
 
 struct Monitor {
-    window: gtk::Window,
+    face: Face,
     wallpaper: gtk::Picture,
-    clock: gtk::Label,
-    date: gtk::Label,
-    entry: gtk::PasswordEntry,
-    feedback: gtk::Stack,
-    hint: gtk::Label,
-    spinner: adw::Spinner,
-    status: gtk::Label,
 }
 
 impl LockScreen {
@@ -101,6 +101,9 @@ impl LockScreen {
             media: RefCell::default(),
             waiting: RefCell::default(),
             hint: RefCell::default(),
+            keyboard: RefCell::default(),
+            battery: RefCell::default(),
+            picture: RefCell::default(),
         });
         screen.follow_wallpaper_settings();
         let weak = Rc::downgrade(&screen);
@@ -173,6 +176,20 @@ impl LockScreen {
         self.clock.replace(Some(clock));
         self.media.replace(Some(Media::follow()));
         self.waiting.replace(Some(Waiting::follow()));
+        self.picture
+            .replace(look::picture(&format!("{ICONS}/{}", self.user)));
+        let weak = Rc::downgrade(self);
+        self.keyboard.replace(Some(Keyboard::follow(move || {
+            if let Some(screen) = weak.upgrade() {
+                screen.show_keyboard();
+            }
+        })));
+        let weak = Rc::downgrade(self);
+        self.battery.replace(Some(Battery::follow(move || {
+            if let Some(screen) = weak.upgrade() {
+                screen.show_battery();
+            }
+        })));
         // Waits briefly so the wallpaper appears on the first frame instead of the backdrop,
         // unless it takes long to load.
         let weak = Rc::downgrade(self);
@@ -325,6 +342,8 @@ impl LockScreen {
         }
         self.media.take();
         self.waiting.take();
+        self.keyboard.take();
+        self.battery.take();
         self.hint.take();
         if let Some(loading) = self.wallpaper_load.take() {
             loading.abort();
@@ -343,8 +362,7 @@ impl LockScreen {
         if !self.active.get() {
             return;
         }
-        let window = gtk::Window::new();
-        window.add_css_class("lock-screen");
+        let face = Face::new(&self.password, Power::Quiet);
         let wallpaper = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Cover)
             .can_target(false)
@@ -353,91 +371,80 @@ impl LockScreen {
         if let Some((_, texture)) = self.wallpaper.borrow().as_ref() {
             show_wallpaper(&wallpaper, texture);
         }
-        let (top, clock, date) = self.top();
-        let bottom = column("lock-bottom");
-        let avatar = adw::Avatar::new(72, Some(&self.name), true);
-        bottom.append(&avatar);
-        let name = label(&self.name, "title-3");
-        name.set_margin_bottom(10);
-        bottom.append(&name);
-
-        let entry = look::password_entry(&self.password);
-        bottom.append(&entry);
-        let Feedback {
-            stack: feedback,
-            hint,
-            spinner,
-            status,
-        } = Feedback::new(&self.hint.borrow());
-        bottom.append(&feedback);
-        let content = gtk::CenterBox::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .start_widget(&top)
-            .end_widget(&bottom)
-            .build();
-        let layers = gtk::Overlay::new();
-        layers.set_child(Some(&wallpaper));
-        layers.add_overlay(&content);
-        window.set_child(Some(&layers));
+        face.layers.set_child(Some(&wallpaper));
+        if let Some(media) = self.media.borrow().as_ref() {
+            face.top.append(&media.card());
+        }
+        if let Some(waiting) = self.waiting.borrow().as_ref() {
+            face.top.append(&waiting.card());
+        }
+        face.name.set_text(&self.name);
+        face.avatar.set_text(Some(&self.name));
+        face.avatar.set_custom_image(self.picture.borrow().as_ref());
+        face.feedback.hint(&self.hint.borrow());
 
         let weak = Rc::downgrade(self);
-        entry.connect_activate(move |_| {
+        face.entry.connect_activate(move |_| {
             if let Some(screen) = weak.upgrade() {
                 screen.submit();
             }
         });
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
+        keys.connect_key_pressed(move |controller, key, _, _| {
             let Some(screen) = weak.upgrade() else {
                 return glib::Propagation::Proceed;
             };
             if key != gtk::gdk::Key::Escape || screen.checking.get() {
                 return glib::Propagation::Proceed;
             }
-            screen.password.delete_text(0, None);
+            let closed = controller.widget().is_some_and(|window| {
+                screen
+                    .monitors
+                    .borrow()
+                    .iter()
+                    .find(|monitor| monitor.face.window.upcast_ref::<gtk::Widget>() == &window)
+                    .is_some_and(|monitor| monitor.face.close_menu())
+            });
+            if !closed {
+                screen.password.delete_text(0, None);
+            }
             glib::Propagation::Stop
         });
-        window.add_controller(keys);
+        face.window.add_controller(keys);
         let weak: Weak<Self> = Rc::downgrade(self);
-        window.connect_destroy(move |window| {
+        face.window.connect_destroy(move |window| {
             if let Some(screen) = weak.upgrade() {
                 screen
                     .monitors
                     .borrow_mut()
-                    .retain(|monitor| monitor.window != *window);
+                    .retain(|monitor| monitor.face.window != *window);
             }
         });
 
-        self.monitors.borrow_mut().push(Monitor {
-            window: window.clone(),
-            wallpaper,
-            clock,
-            date,
-            entry,
-            feedback,
-            hint,
-            spinner,
-            status,
-        });
+        let window = face.window.clone();
+        self.monitors.borrow_mut().push(Monitor { face, wallpaper });
+        self.show_keyboard();
+        self.show_battery();
         self.set_checking(self.checking.get());
         self.tick();
         self.instance.assign_window_to_monitor(&window, monitor);
     }
 
-    fn top(&self) -> (gtk::Box, gtk::Label, gtk::Label) {
-        let top = column("lock-top");
-        let clock = label("", "lock-clock");
-        let date = label("", "lock-date");
-        top.append(&clock);
-        top.append(&date);
-        if let Some(media) = self.media.borrow().as_ref() {
-            top.append(&media.card());
+    fn show_keyboard(&self) {
+        if let Some(keyboard) = self.keyboard.borrow().as_ref() {
+            for monitor in self.monitors.borrow().iter() {
+                monitor.face.show_keyboard(keyboard);
+            }
         }
-        if let Some(waiting) = self.waiting.borrow().as_ref() {
-            top.append(&waiting.card());
+    }
+
+    fn show_battery(&self) {
+        if let Some(battery) = self.battery.borrow().as_ref() {
+            for monitor in self.monitors.borrow().iter() {
+                monitor.face.show_battery(battery);
+            }
         }
-        (top, clock, date)
     }
 
     fn submit(self: &Rc<Self>) {
@@ -471,7 +478,7 @@ impl LockScreen {
             let wrong = verdict.message.unwrap_or_else(|| gettext("Wrong password"));
             screen.show_status(&wrong);
             for monitor in screen.monitors.borrow().iter() {
-                look::refuse(&monitor.entry, true);
+                look::refuse(&monitor.face.entry, true);
             }
         });
     }
@@ -479,22 +486,27 @@ impl LockScreen {
     fn set_checking(&self, checking: bool) {
         self.checking.set(checking);
         for monitor in self.monitors.borrow().iter() {
+            let Face {
+                window,
+                entry,
+                feedback,
+                ..
+            } = &monitor.face;
             // Losing sensitivity with the focus inside leaves GtkText
             // without the focus-out it expects, so the focus leaves first.
             if checking {
-                GtkWindowExt::set_focus(&monitor.window, None::<&gtk::Widget>);
+                GtkWindowExt::set_focus(window, None::<&gtk::Widget>);
             }
-            monitor.entry.set_sensitive(!checking);
+            entry.set_sensitive(!checking);
             if checking {
-                look::refuse(&monitor.entry, false);
-                monitor.feedback.set_visible_child(&monitor.spinner);
-            } else if monitor.feedback.visible_child().as_ref()
-                == Some(monitor.spinner.upcast_ref())
+                look::refuse(entry, false);
+                feedback.stack.set_visible_child(&feedback.spinner);
+            } else if feedback.stack.visible_child().as_ref() == Some(feedback.spinner.upcast_ref())
             {
-                monitor.feedback.set_visible_child(&monitor.hint);
+                feedback.stack.set_visible_child(&feedback.hint);
             }
             if !checking {
-                monitor.entry.grab_focus();
+                entry.grab_focus();
             }
         }
     }
@@ -502,24 +514,24 @@ impl LockScreen {
     fn show_hint(&self, text: &str) {
         self.hint.replace(text.to_owned());
         for monitor in self.monitors.borrow().iter() {
-            monitor.hint.set_text(text);
+            monitor.face.feedback.hint(text);
         }
     }
 
     fn show_status(&self, text: &str) {
         for monitor in self.monitors.borrow().iter() {
-            monitor.status.set_text(text);
-            monitor.feedback.set_visible_child(&monitor.status);
+            let feedback = &monitor.face.feedback;
+            feedback.status.set_text(text);
+            feedback.stack.set_visible_child(&feedback.status);
         }
     }
 
     fn tick(&self) {
-        let Some((time, date)) = look::time_and_date(self.interface.as_ref()) else {
+        let Some(now) = look::time_and_date(self.interface.as_ref()) else {
             return;
         };
         for monitor in self.monitors.borrow().iter() {
-            monitor.clock.set_text(&time);
-            monitor.date.set_text(&date);
+            monitor.face.show_time(&now);
         }
     }
 }

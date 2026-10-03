@@ -1,8 +1,9 @@
-/* The backdrop is for a session without a wallpaper picture. The picture is
-   drawn larger than the window so that its blurred edges, faded to nothing,
-   fall outside. */
+/* The backdrop is flat, as the login screen's compositor draws it, for a
+   session without a wallpaper picture: a gradient this dark bands on many
+   displays. The picture is drawn larger than the window so that its blurred
+   edges, faded to nothing, fall outside. */
 window.lock-screen {
-    background: radial-gradient(circle at 50% 35%, #3d3846, #1e1e24 70%);
+    background: #1e1e24;
     color: white;
 }
 .lock-wallpaper {
@@ -41,6 +42,24 @@ window.lock-screen {
 }
 .lock-entry:focus-within {
     background: alpha(white, 0.2);
+}
+.lock-layout {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+    border-radius: 99px;
+    font-weight: 600;
+    background: alpha(white, 0.1);
+}
+.lock-layout:hover, .lock-layout:checked {
+    background: alpha(white, 0.18);
+}
+.lock-desktop {
+    border-radius: 99px;
+    padding: 4px 12px;
+}
+.lock-battery {
+    font-feature-settings: "tnum";
 }
 /* A password refused shakes as a head does, a counted number of times; the
    line under it says so in words. */
