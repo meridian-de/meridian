@@ -52,12 +52,20 @@ impl fmt::Display for WindowId {
     }
 }
 
-/// A window as Meridian centered it: where its top left was put, and the
-/// middle it was put around.
+/// A window as Meridian placed it as it opened: where its top left was put,
+/// and what of it stays put while its client resizes it.
 #[derive(Debug, Clone, Copy)]
-pub struct Centred {
+pub struct Opened {
     pub at: Point<i32, Logical>,
-    pub middle: Point<i32, Logical>,
+    pub anchor: Anchor,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Anchor {
+    /// Centered, around this middle.
+    Middle(Point<i32, Logical>),
+    /// Cascaded, from this top left.
+    TopLeft(Point<i32, Logical>),
 }
 
 #[derive(Debug)]
@@ -121,9 +129,9 @@ pub struct Window {
     /// While its frame is being resized from some edges: those, and the frame
     /// when it began, whose opposite edges stay where they were.
     pub resize_anchor: Option<(Edges, Rectangle<i32, Logical>)>,
-    /// Where Meridian centered it as it opened, and the middle it was given,
-    /// until something else places it.
-    pub centred: Option<Centred>,
+    /// Where Meridian placed it as it opened, kept inside the room on its
+    /// output as its client resizes it, until something else places it.
+    pub opened: Option<Opened>,
     /// How far it looks the window in use, from 0 to 1: on its way while
     /// the focus changes.
     pub in_use: Animated,
@@ -212,7 +220,7 @@ impl Window {
             ids: ElementIds::default(),
             motion: None,
             resize_anchor: None,
-            centred: None,
+            opened: None,
             in_use: Animated::at(0.0),
             dimmed: Animated::at(0.0),
             buttons: [Animated::at(0.0); 3],

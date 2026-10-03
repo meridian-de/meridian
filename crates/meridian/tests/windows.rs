@@ -457,14 +457,44 @@ fn cascaded_a_window_opens_a_step_down_and_across_from_the_last() {
 }
 
 #[test]
-fn cascaded_a_window_past_the_edge_starts_again_at_the_top_left() {
+fn cascaded_a_window_past_the_edge_opens_in_the_middle() {
     let session = cascading();
     let (width, height) = session.size;
     let (_first_client, first) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
     session.move_window(first.id, width - 320, height - 260);
     session.settle();
     let (_second_client, second) = session.open_window(Solid::new("blue", 0x0000FF).size(300, 200));
-    assert_eq!((second.x, second.y), (0, 0));
+    assert_eq!(middle(&second), (width / 2, height / 2));
+}
+
+#[test]
+fn cascaded_a_window_steps_from_the_one_in_use() {
+    let session = cascading();
+    let (_first_client, first) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    session.move_window(first.id, 100, 80);
+    let (_second_client, second) = session.open_window(Solid::new("blue", 0x0000FF).size(200, 100));
+    session.move_window(second.id, 500, 300);
+    session.focus(first.id);
+    session.settle();
+    let (_third_client, third) = session.open_window(Solid::new("green", 0x00FF00).size(300, 200));
+    assert_eq!((third.x, third.y), (140, 120));
+}
+
+#[test]
+fn cascaded_a_window_stays_inside_as_it_grows() {
+    let session = cascading();
+    let (_, height) = session.size;
+    let (_first_client, first) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    session.move_window(first.id, 300, 200);
+    session.settle();
+    let (_client, opened) = session.open_window(
+        Solid::new("blue", 0x0000FF)
+            .size(200, 100)
+            .resizing_on_keys(&[(500, 400)]),
+    );
+    assert_eq!((opened.x, opened.y), (340, 240));
+    let grown = resized_by_itself(&session, opened.id);
+    assert_eq!((grown.x, grown.y), (340, height - grown.height));
 }
 
 #[test]

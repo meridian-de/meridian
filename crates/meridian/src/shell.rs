@@ -31,7 +31,7 @@ use crate::{
     state::{Closing, State},
     tiling::{Fit, Tile},
     titlebar::Titlebar,
-    window::{Centred, Window, WindowId, center},
+    window::{Anchor, Opened, Window, WindowId, center},
     workspaces::SCRATCHPAD,
 };
 
@@ -257,7 +257,7 @@ impl State {
         }
         self.forget_floating(id);
         self.keep_resize_anchor(id);
-        self.keep_centred(id);
+        self.keep_opened(id);
         let has_buffer = with_renderer_surface_state(root, |surface| surface.buffer().is_some())
             .unwrap_or(false);
         match (was_mapped, has_buffer) {
@@ -306,49 +306,53 @@ impl State {
         }
     }
 
-    fn keep_centred(&mut self, id: WindowId) {
+    fn keep_opened(&mut self, id: WindowId) {
         let Some(window) = self.shell.window(id) else {
             return;
         };
-        let Some(centred) = window.centred else {
+        let Some(opened) = window.opened else {
             return;
         };
         // Resized from its edges as a dialog is, it keeps its middle.
         if window.resize_anchor.is_some_and(|(edges, _)| edges.centred) {
             let at = window.location;
             if let Some(window) = self.shell.window_mut(id) {
-                window.centred = Some(Centred { at, ..centred });
+                window.opened = Some(Opened { at, ..opened });
             }
             return;
         }
         let placed_elsewhere =
-            window.location != centred.at || window.fitted() || window.resize_anchor.is_some();
+            window.location != opened.at || window.fitted() || window.resize_anchor.is_some();
         if placed_elsewhere || !window.mapped {
             if placed_elsewhere && let Some(window) = self.shell.window_mut(id) {
-                window.centred = None;
+                window.opened = None;
             }
             return;
         }
         let size = window.frame().size;
+        let (anchor, wanted) = match opened.anchor {
+            Anchor::Middle(middle) => (middle, middle - Point::from((size.w / 2, size.h / 2))),
+            Anchor::TopLeft(top_left) => (top_left, top_left),
+        };
         let Some(area) = self
-            .output_at(centred.middle.to_f64())
+            .output_at(anchor.to_f64())
             .map(|output| room_for(window, &output))
         else {
             return;
         };
         let at = Point::from((
-            (centred.middle.x - size.w / 2).clamp(
+            wanted.x.clamp(
                 area.loc.x,
                 area.loc.x.max(area.loc.x + area.size.w - size.w),
             ),
-            (centred.middle.y - size.h / 2).clamp(
+            wanted.y.clamp(
                 area.loc.y,
                 area.loc.y.max(area.loc.y + area.size.h - size.h),
             ),
         ));
         if let Some(window) = self.shell.window_mut(id) {
             window.location = at;
-            window.centred = Some(Centred { at, ..centred });
+            window.opened = Some(Opened { at, ..opened });
         }
     }
 
@@ -408,13 +412,14 @@ impl State {
                 (None, Some(area)) => cascaded.unwrap_or_else(|| centered_on(size, area)),
                 (None, None) => Point::default(),
             };
-            window.centred =
-                (!filling && over_parent.is_none() && cascaded.is_none() && area.is_some()).then(
-                    || Centred {
-                        at: window.location,
-                        middle: window.location + Point::from((size.w / 2, size.h / 2)),
-                    },
-                );
+            let at = window.location;
+            window.opened = (!filling && over_parent.is_none() && area.is_some()).then(|| Opened {
+                at,
+                anchor: match cascaded {
+                    Some(_) => Anchor::TopLeft(at),
+                    None => Anchor::Middle(at + Point::from((size.w / 2, size.h / 2))),
+                },
+            });
         }
         if let Some(size) = too_large {
             self.ask_size(id, size);
@@ -486,22 +491,22 @@ impl State {
 
     fn cascaded(&self, id: WindowId, area: Rectangle<i32, Logical>) -> Option<Point<i32, Logical>> {
         let size = self.shell.window(id)?.frame().size;
-        let last = self
+        let front = self
             .shell
-            .windows
+            .focus_order
             .iter()
-            .filter(|window| {
+            .filter_map(|&other| self.shell.window(other))
+            .find(|window| {
                 window.id != id
                     && self.shell.shows(window)
                     && window.parent().is_none()
                     && !window.fitted()
                     && area.to_f64().contains(center(window.frame()))
-            })
-            .max_by_key(|window| window.id)?;
-        let at = last.location + Point::from((CASCADE, CASCADE));
+            })?;
+        let at = front.location + Point::from((CASCADE, CASCADE));
         let fits =
             at.x + size.w <= area.loc.x + area.size.w && at.y + size.h <= area.loc.y + area.size.h;
-        Some(if fits { at } else { area.loc })
+        fits.then_some(at)
     }
 
     fn unmap(&mut self, id: WindowId) {

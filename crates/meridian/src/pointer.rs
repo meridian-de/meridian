@@ -644,10 +644,8 @@ impl State {
         if !window.fitted() {
             window.floating = None;
         }
-        // Moved since it was put in the middle, it is no longer kept there.
-        window
-            .centred
-            .take_if(|centred| centred.at != window.location);
+        // Moved since it was placed, it is no longer kept there.
+        window.opened.take_if(|opened| opened.at != window.location);
         let grabbed = window.frame();
         window.resize_anchor = Some((edges, grabbed));
         window

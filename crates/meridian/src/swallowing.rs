@@ -81,7 +81,7 @@ impl State {
         };
         window.workspace = workspace;
         window.location = location;
-        window.centred = None;
+        window.opened = None;
         self.arrange(id, fit, None);
     }
 
