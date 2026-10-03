@@ -65,7 +65,7 @@ msgstr ""
 msgid "Try your finger again"
 msgstr ""
 
-#: crates/meridian-lock/src/greeter.rs:418
+#: crates/meridian-lock/src/greeter.rs:415
 msgid "No one can log in"
 msgstr ""
 

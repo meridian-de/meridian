@@ -87,6 +87,7 @@ pub fn people(passwd: &str, login_defs: &str, icon: impl Fn(&str) -> Option<Stri
             icon: icon(&account.name),
             name: account.name,
             real_name: account.real_name,
+            last_session: None,
         })
         .collect()
 }
@@ -117,11 +118,13 @@ broken:x:1003
                     name: "ada".to_owned(),
                     real_name: Some("Ada Lovelace".to_owned()),
                     icon: Some("/var/lib/AccountsService/icons/ada".to_owned()),
+                    last_session: None,
                 },
                 User {
                     name: "grace".to_owned(),
                     real_name: None,
                     icon: None,
+                    last_session: None,
                 },
             ]
         );

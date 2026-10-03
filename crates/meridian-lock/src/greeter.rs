@@ -344,16 +344,13 @@ impl Greeter {
             Reply::Users { users } => {
                 self.users.replace(users);
                 self.user.set(0);
+                self.pick_session(self.their_session());
                 self.show_users();
                 self.log_in();
             }
             Reply::Sessions { sessions } => {
-                let chosen = sessions
-                    .iter()
-                    .position(|session| session.id == DEFAULT_SESSION)
-                    .unwrap_or(0);
                 self.sessions.replace(sessions);
-                self.session.set(chosen);
+                self.session.set(self.their_session());
                 self.show_sessions();
             }
             Reply::Prompt { text, secret } => self.ask(&text, secret),
@@ -447,6 +444,7 @@ impl Greeter {
             return;
         }
         self.user.set(index);
+        self.pick_session(self.their_session());
         self.answer.delete_text(0, None);
         self.forget_status();
         self.show_hint("");
@@ -638,6 +636,21 @@ impl Greeter {
                 face.corner.desktops.append(&check);
             }
         }
+    }
+
+    fn their_session(&self) -> usize {
+        let sessions = self.sessions.borrow();
+        let users = self.users.borrow();
+        let last = users
+            .get(self.user.get())
+            .and_then(|user| user.last_session.as_deref());
+        last.and_then(|last| sessions.iter().position(|session| session.id == last))
+            .or_else(|| {
+                sessions
+                    .iter()
+                    .position(|session| session.id == DEFAULT_SESSION)
+            })
+            .unwrap_or(0)
     }
 
     fn pick_session(&self, index: usize) {

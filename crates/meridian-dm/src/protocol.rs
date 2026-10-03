@@ -69,6 +69,9 @@ pub struct User {
     pub real_name: Option<String>,
     /// The path of their picture, when they have one.
     pub icon: Option<String>,
+    /// The id of the desktop they last started, when they have.
+    #[serde(default)]
+    pub last_session: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,5 +1,6 @@
 //! Meridian's display manager, mdm, and what the login screen says to it.
 
+pub mod desktops_picked;
 pub mod greeter;
 mod pam;
 pub mod protocol;

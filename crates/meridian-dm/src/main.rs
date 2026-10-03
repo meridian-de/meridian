@@ -21,8 +21,9 @@ use std::{
 };
 
 use meridian_dm::{
+    desktops_picked,
     greeter::{self, Conversation, Login, LoginError, Offer},
-    protocol::{self, Reply, SOCKET_VARIABLE},
+    protocol::{self, Reply, SOCKET_VARIABLE, User},
     sessions::{self, Desktop},
     users, vt,
     worker::{self, Seat, Session, WorkerLogin},
@@ -34,6 +35,7 @@ const RUNTIME: &str = "/run/meridian-dm";
 const GREETER_VT: u32 = 1;
 const SESSION_VT: u32 = 2;
 const ICONS: &str = "/var/lib/AccountsService/icons";
+const DESKTOPS_PICKED: &str = "/var/lib/meridian-dm/desktops";
 const DATA_DIRS: &str = "/usr/local/share:/usr/share";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
 const TRIES: u32 = 3;
@@ -258,7 +260,13 @@ impl Login for Returning {
             vt::activate(vt).map_err(LoginError::Back)?;
             return Ok(Opened::Back);
         }
-        Ok(Opened::Started(self.login.start(desktop)?, user))
+        let session = self.login.start(desktop)?;
+        if let Err(error) =
+            desktops_picked::remember(Path::new(DESKTOPS_PICKED), &user, &desktop.id)
+        {
+            tracing::warn!("cannot keep the desktop {user} started: {error}");
+        }
+        Ok(Opened::Started(session, user))
     }
 }
 
@@ -355,10 +363,17 @@ fn reached(listener: &UnixListener, login_screen: &mut Session) -> io::Result<Op
 fn offer() -> Offer {
     let passwd = fs::read_to_string("/etc/passwd").unwrap_or_default();
     let login_defs = fs::read_to_string("/etc/login.defs").unwrap_or_default();
+    let picked = desktops_picked::read(Path::new(DESKTOPS_PICKED));
     let users = users::people(&passwd, &login_defs, |name| {
         let icon = Path::new(ICONS).join(name);
         icon.is_file().then(|| icon.display().to_string())
-    });
+    })
+    .into_iter()
+    .map(|user| User {
+        last_session: picked.get(&user.name).cloned(),
+        ..user
+    })
+    .collect();
     let data_dirs = env::var("XDG_DATA_DIRS").unwrap_or_else(|_| DATA_DIRS.to_owned());
     let desktops = sessions::find(&sessions::directories(&data_dirs), installed);
     Offer { users, desktops }

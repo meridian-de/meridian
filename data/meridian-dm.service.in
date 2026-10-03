@@ -8,6 +8,8 @@ OnFailure=getty@tty1.service
 [Service]
 Type=idle
 ExecStart=@bindir@/mdm
+StateDirectory=meridian-dm
+StateDirectoryMode=0700
 EnvironmentFile=-/etc/locale.conf
 IgnoreSIGPIPE=no
 KeyringMode=shared

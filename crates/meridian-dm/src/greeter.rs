@@ -289,6 +289,7 @@ mod tests {
                     name: "ada".to_owned(),
                     real_name: None,
                     icon: None,
+                    last_session: None,
                 }],
                 desktops: vec![Desktop {
                     id: "meridian".to_owned(),

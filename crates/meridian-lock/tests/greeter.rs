@@ -27,8 +27,29 @@ struct Dm {
     release: mpsc::Sender<()>,
 }
 
+fn people(alans_desktop: Option<&str>) -> Vec<User> {
+    vec![
+        User {
+            name: "ada".to_owned(),
+            real_name: Some("Ada Lovelace".to_owned()),
+            icon: None,
+            last_session: None,
+        },
+        User {
+            name: "alan".to_owned(),
+            real_name: None,
+            icon: None,
+            last_session: alans_desktop.map(str::to_owned),
+        },
+    ]
+}
+
 impl Dm {
     fn start(session: &Session) -> (Self, std::path::PathBuf) {
+        Self::start_with(session, people(None))
+    }
+
+    fn start_with(session: &Session, users: Vec<User>) -> (Self, std::path::PathBuf) {
         let path = session.directory().join("mdm");
         let listener = UnixListener::bind(&path).unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
@@ -45,18 +66,7 @@ impl Dm {
                 let starting = matches!(request, Request::Start { .. });
                 let reply = match request {
                     Request::Users => Reply::Users {
-                        users: vec![
-                            User {
-                                name: "ada".to_owned(),
-                                real_name: Some("Ada Lovelace".to_owned()),
-                                icon: None,
-                            },
-                            User {
-                                name: "alan".to_owned(),
-                                real_name: None,
-                                icon: None,
-                            },
-                        ],
+                        users: users.clone(),
                     },
                     Request::Sessions => Reply::Sessions {
                         sessions: vec![
@@ -250,6 +260,34 @@ fn the_layout_beside_the_password_switches_the_keyboard() {
     wait_until("the second layout", || {
         compositor.keyboard_layouts(None).1 == 2
     });
+}
+
+#[test]
+fn someone_picked_starts_the_desktop_they_last_did() {
+    let session = Session::builder().start();
+    session.compositor().settle();
+    let desktop = middle(&session);
+    let (dm, socket) = Dm::start_with(&session, people(Some("another")));
+    let mut login = greeter(&session, &socket);
+    dm.wait_for(&log_in_as_ada());
+    wait_until("the login screen", || middle(&session) != desktop);
+    let compositor = session.compositor();
+    compositor.settle();
+
+    compositor.click(NAME.0, NAME.1);
+    thread::sleep(Duration::from_millis(500));
+    compositor.click(ALAN.0, ALAN.1);
+    dm.wait_for(&Request::LogIn {
+        user: "alan".to_owned(),
+    });
+    thread::sleep(Duration::from_millis(500));
+    compositor.type_text(PASSWORD);
+    compositor.tap("Return");
+    dm.wait_for(&Request::Start {
+        session: "another".to_owned(),
+    });
+    dm.let_go();
+    assert_eq!(login.wait().code(), Some(0), "it said {:?}", login.heard());
 }
 
 #[test]
