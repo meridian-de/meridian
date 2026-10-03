@@ -36,6 +36,51 @@ fn the_pixel_clicked_is_the_colour_picked() {
 }
 
 #[test]
+fn a_loupe_shows_the_pixels_around_the_pointer_while_picking() {
+    // Too small to reach where the loupe goes, down and right of it.
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(60, 60));
+    session.move_window(window.id, 320, 270);
+    session.settle();
+    let inside = |image: &meridian::control::Image| image.pixel(405, 405);
+    assert_ne!(inside(&session.screenshot()), [0xFF, 0, 0]);
+    let picked = session.ask(Request::PickColor);
+    // Under the titlebar.
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: 350.0,
+        y: 340.0,
+    }));
+    session.settle();
+    let shown = session.screenshot();
+    assert_eq!(inside(&shown), [0xFF, 0, 0]);
+    // The pixel picked, in the middle, ringed dark then light.
+    assert_eq!(shown.pixel(434, 430), [0, 0, 0]);
+    assert_eq!(shown.pixel(436, 430), [0xFF, 0xFF, 0xFF]);
+    session.key("Escape", KeyAction::Tap);
+    assert!(matches!(
+        picked.recv_timeout(PATIENCE).unwrap(),
+        Response::Error(_)
+    ));
+    session.settle();
+    assert_ne!(inside(&session.screenshot()), [0xFF, 0, 0]);
+}
+
+#[test]
+fn near_the_corner_the_loupe_goes_up_and_left_of_the_pointer() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(80, 80));
+    session.move_window(window.id, 880, 560);
+    session.settle();
+    let _picked = session.ask(Request::PickColor);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: 920.0,
+        y: 620.0,
+    }));
+    session.settle();
+    assert_eq!(session.screenshot().pixel(790, 490), [0xFF, 0, 0]);
+}
+
+#[test]
 fn escape_gives_up() {
     let session = Session::start();
     let picked = session.ask(Request::PickColor);

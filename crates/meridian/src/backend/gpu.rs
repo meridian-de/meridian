@@ -24,7 +24,7 @@ use smithay::{
             TextureMapping, buffer_dimensions,
             damage::OutputDamageTracker,
             element::{
-                Kind, RenderElement,
+                Element, Kind, RenderElement,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             },
             gles::{GlesRenderer, GlesTexture},
@@ -36,18 +36,21 @@ use smithay::{
         wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags,
         wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     },
-    utils::{DeviceFd, Logical, Physical, Point, Rectangle, Size, Transform},
+    utils::{DeviceFd, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, get_dmabuf},
 };
 
 use crate::{
     capture::write_into,
     control::Image,
+    picking::{Pick, pixel_under},
     render::{
         self, Assets, OutputElement,
         glass::{self, Panes, Pictured},
+        loupe,
         snapshot::{self, Snapshot},
     },
+    shell::output_area,
     state::Shell,
     window::{Window, WindowId},
     workspaces::WorkspaceId,
@@ -555,6 +558,25 @@ impl Gpu {
             panes,
             &mut elements,
         );
+        if matches!(shell.pick, Some((Pick::Color, _)))
+            && output_area(output).to_f64().contains(shell.pointer)
+            && let Some(size) = output.current_mode().map(|mode| mode.size)
+            && let Some(loupe) = loupe::element(
+                &mut self.renderer,
+                &self.assets.loupe,
+                &elements,
+                pixel_under(output, shell.pointer),
+                size,
+                Scale::from(output.current_scale().fractional_scale()),
+            )
+        {
+            // Under the cursor, over all else.
+            let under_cursor = elements
+                .iter()
+                .take_while(|element| element.kind() == Kind::Cursor)
+                .count();
+            elements.insert(under_cursor, OutputElement::Loupe(loupe));
+        }
         elements
     }
 

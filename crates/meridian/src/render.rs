@@ -3,6 +3,7 @@
 pub mod bounded;
 pub mod glass;
 pub mod lamp;
+pub mod loupe;
 pub mod rounded;
 pub mod shadow;
 pub mod snapshot;
@@ -41,6 +42,7 @@ use self::{
     bounded::Bounded,
     glass::{GlassElement, GlassShaders},
     lamp::{LampElement, LampShader},
+    loupe::{LoupeElement, LoupeShader},
     rounded::{Radii, RoundedRect, RoundedSurface, RoundedTexture, Shaders},
     shadow::Shadows,
     titlebar::{ButtonIcon, ICON_SIZE, TitlebarShader, TitlebarShape},
@@ -88,6 +90,7 @@ smithay::backend::renderer::element::render_elements! {
     Solid = SolidColorRenderElement,
     Glass = GlassElement,
     Lamp = LampElement,
+    Loupe = LoupeElement,
     Bounded = Bounded,
 }
 
@@ -98,6 +101,7 @@ pub struct Assets {
     pub shadows: Shadows,
     pub glass: GlassShaders,
     pub lamp: LampShader,
+    pub loupe: LoupeShader,
     pub wallpaper: WallpaperShaders,
     pub titlebar: TitlebarShader,
 }
@@ -111,6 +115,7 @@ impl Assets {
             shadows: Shadows::new(renderer).context("baking the shadows")?,
             glass: GlassShaders::compile(renderer).context("compiling the glass shaders")?,
             lamp: LampShader::compile(renderer).context("compiling the lamp shader")?,
+            loupe: LoupeShader::compile(renderer).context("compiling the loupe shader")?,
             wallpaper: WallpaperShaders::compile(renderer)
                 .context("compiling the wallpaper shaders")?,
             titlebar: TitlebarShader::compile(renderer).context("compiling the titlebar shader")?,

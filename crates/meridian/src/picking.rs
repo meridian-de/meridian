@@ -1,7 +1,7 @@
 //! Picking a color or a window off the screen: the pointer shows a
-//! crosshair and reaches no window until a button goes down, and the left
-//! button picks the color of the pixel under it, or the window. Any other
-//! button, or Escape, gives up.
+//! crosshair, with a loupe beside it for a color, and reaches no window
+//! until a button goes down, and the left button picks the color of the
+//! pixel under it, or the window. Any other button, or Escape, gives up.
 
 use smithay::{
     backend::input::InputTime,
@@ -11,6 +11,7 @@ use smithay::{
         GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData,
         MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
     },
+    output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER},
 };
@@ -23,6 +24,20 @@ use crate::{
 };
 
 const BTN_LEFT: u32 = 0x110;
+
+pub(crate) fn pixel_under(output: &Output, at: Point<f64, Logical>) -> Point<i32, Physical> {
+    let local = (at - output_area(output).loc.to_f64())
+        .to_physical(output.current_scale().fractional_scale());
+    let size = output
+        .current_mode()
+        .map(|mode| mode.size)
+        .unwrap_or_default();
+    (
+        (local.x.floor() as i32).clamp(0, (size.w - 1).max(0)),
+        (local.y.floor() as i32).clamp(0, (size.h - 1).max(0)),
+    )
+        .into()
+}
 
 /// What is picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,17 +94,7 @@ impl State {
         let Some(output) = self.output_at(at).filter(|output| self.lit(output)) else {
             return reply.send(Response::error("there is no display under the pointer"));
         };
-        let local = (at - output_area(&output).loc.to_f64())
-            .to_physical(output.current_scale().fractional_scale());
-        let size = output
-            .current_mode()
-            .map(|mode| mode.size)
-            .unwrap_or_default();
-        let pixel: Point<i32, Physical> = (
-            (local.x.floor() as i32).clamp(0, (size.w - 1).max(0)),
-            (local.y.floor() as i32).clamp(0, (size.h - 1).max(0)),
-        )
-            .into();
+        let pixel = pixel_under(&output, at);
         let done = Box::new(move |image: Result<crate::control::Image, &str>| {
             reply.send(match image {
                 Ok(image) if image.width > 0 && image.height > 0 => {
