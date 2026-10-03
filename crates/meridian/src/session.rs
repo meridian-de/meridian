@@ -384,7 +384,7 @@ const SESSION_PART: &str = "X-Meridian-Session";
 
 const PROCESS_GONE: &str = "org.freedesktop.DBus.Error.UnixProcessIdUnknown";
 
-fn put_in_scope(bus: &gio::DBusConnection, id: &str, pid: u32) {
+pub(crate) fn put_in_scope(bus: &gio::DBusConnection, id: &str, pid: u32) {
     let name = format!("app-meridian-{}-{pid}.scope", unit_escape(id));
     let properties = vec![
         ("PIDs", vec![pid].to_variant()),

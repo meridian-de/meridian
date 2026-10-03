@@ -869,6 +869,22 @@ impl State {
         self.run_command(command);
     }
 
+    /// Runs a shell command that starts an app, moved out of the session
+    /// into a scope of its own under app.slice, as apps the shell starts are:
+    /// what it uses is its own, and it is prioritized while focused.
+    pub fn spawn_app(&self, command: &str, id: &str) {
+        let Some(started) = self.run_command(command) else {
+            return;
+        };
+        let address = session::bus_address(&self.environment, gio::BusType::Session);
+        let id = id.to_owned();
+        std::thread::spawn(move || {
+            if let Some(bus) = session::bus(address.as_deref()) {
+                session::put_in_scope(&bus, &id, started.pid);
+            }
+        });
+    }
+
     /// Runs a shell command in the session, and quits once it ends, or at
     /// once when it cannot run.
     pub fn spawn_to_end(&self, command: &str) {

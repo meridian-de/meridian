@@ -14,7 +14,10 @@ use std::{
 };
 
 use gio::prelude::*;
-use meridian::control::{Prioritized, Request, Response};
+use meridian::{
+    control::{Prioritized, Request, Response},
+    settings::{Action, Shortcut, parse_accelerator},
+};
 use meridian_dmem::Places;
 use support::{Session, Solid, bus::Bus, wait_until};
 
@@ -132,6 +135,8 @@ fn prioritized(unit: &str, app: &str) -> Prioritized {
 const SYSTEMD: &str = r#"<node><interface name="org.freedesktop.systemd1.Manager">
 <method name="SetUnitProperties"><arg type="s" direction="in"/><arg type="b" direction="in"/>
 <arg type="a(sv)" direction="in"/></method>
+<method name="StartTransientUnit"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="a(sv)" direction="in"/><arg type="a(sa(sv))" direction="in"/></method>
 </interface></node>"#;
 
 fn fake_systemd(bus: &Bus) -> mpsc::Receiver<String> {
@@ -155,7 +160,21 @@ fn fake_systemd(bus: &Bus) -> mpsc::Receiver<String> {
                     .unwrap();
                 let calls = told.clone();
                 bus.register_object("/org/freedesktop/systemd1", &interface)
-                    .method_call(move |_, _, _, _, _, arguments, invocation| {
+                    .method_call(move |_, _, _, _, method, arguments, invocation| {
+                        if method == "StartTransientUnit" {
+                            type Aux = Vec<(String, Vec<(String, glib::Variant)>)>;
+                            let (unit, _, properties, _) = arguments
+                                .get::<(String, String, Vec<(String, glib::Variant)>, Aux)>()
+                                .unwrap();
+                            let slice = properties
+                                .iter()
+                                .find(|(name, _)| name == "Slice")
+                                .and_then(|(_, slice)| slice.get::<String>())
+                                .unwrap_or_default();
+                            let _ = calls.send(format!("{unit} Slice={slice}"));
+                            invocation.return_value(None);
+                            return;
+                        }
                         let (unit, runtime, properties) = arguments
                             .get::<(String, bool, Vec<(String, glib::Variant)>)>()
                             .unwrap();
@@ -334,4 +353,27 @@ fn without_the_session_bus_no_cpu_is_prioritized() {
         || !priority(&session).0.supported,
         "CPU told as not supported",
     );
+}
+
+#[test]
+fn a_program_a_shortcut_starts_runs_in_a_scope_of_its_own() {
+    let tree = Tree::new(false, true);
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    let heard = fake_systemd(&bus);
+    let session = tree.session(Some(&bus));
+    session.change_settings(|desktop| {
+        let (modifiers, keysym) = parse_accelerator("<Super>b").unwrap();
+        desktop.input.shortcuts.push(Shortcut {
+            modifiers,
+            keysym,
+            action: Action::Command("/usr/bin/true --and-more".to_owned()),
+        });
+    });
+    session.chord(&["Super_L", "b"]);
+    let started = heard.recv_timeout(WAIT).expect("a unit started");
+    let pid = started
+        .strip_prefix("app-meridian-true-")
+        .and_then(|rest| rest.strip_suffix(".scope Slice=app.slice"))
+        .unwrap_or_else(|| panic!("{started}"));
+    assert!(pid.parse::<u32>().is_ok(), "{started}");
 }
