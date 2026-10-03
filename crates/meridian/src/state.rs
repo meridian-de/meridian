@@ -109,7 +109,7 @@ use crate::{
     screen_time::{self, ScreenTime},
     security::unsandboxed,
     session::{self, DesktopSession, ShellActions},
-    settings::{Desktop, Input, Wallpaper, Watcher, WindowButton},
+    settings::{Desktop, Input, KeyboardLayout, Wallpaper, Watcher, WindowButton},
     shell::output_area,
     snap_layouts::SnapLayouts,
     spawner::{self, Program, Spawner, Started},
@@ -162,6 +162,8 @@ pub struct State {
     pub environment: Vec<(OsString, OsString)>,
     /// Kept over the wallpaper the settings ask for.
     pub own_wallpaper: Option<Wallpaper>,
+    /// Kept over the keyboard layouts the settings ask for.
+    pub own_keyboard_layout: Option<KeyboardLayout>,
     /// Keys whose press a shortcut took, so their release is kept too.
     pub taken_keys: HashSet<Keycode>,
     pub super_tap: SuperTap,
@@ -659,6 +661,7 @@ impl State {
             socket_name,
             environment: config.environment.clone(),
             own_wallpaper: config.wallpaper.clone(),
+            own_keyboard_layout: config.keyboard_layout.clone(),
             taken_keys: HashSet::new(),
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
@@ -755,6 +758,9 @@ impl State {
     pub fn apply_desktop(&mut self, mut desktop: Desktop) {
         if let Some(wallpaper) = &self.own_wallpaper {
             desktop.look.wallpaper.clone_from(wallpaper);
+        }
+        if let Some(layout) = &self.own_keyboard_layout {
+            desktop.input.layout.clone_from(layout);
         }
         self.fade_restyle(&desktop.look);
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);

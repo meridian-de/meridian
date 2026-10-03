@@ -15,7 +15,7 @@ use meridian::{
     Config,
     config::{BackendKind, SettingsSource},
     control::{EVENT_KINDS, WindowChange},
-    settings::Wallpaper,
+    settings::{KeyboardLayout, Wallpaper},
 };
 use smithay::utils::{Physical, Size};
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
@@ -578,6 +578,37 @@ fn login_wallpaper() -> Wallpaper {
     }
 }
 
+fn system_keyboard_layout() -> Option<KeyboardLayout> {
+    use gio::prelude::DBusProxyExt;
+    let read = || -> Result<_, glib::Error> {
+        let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)?;
+        let proxy = gio::DBusProxy::new_sync(
+            &bus,
+            gio::DBusProxyFlags::DO_NOT_CONNECT_SIGNALS,
+            None,
+            Some("org.freedesktop.locale1"),
+            "/org/freedesktop/locale1",
+            "org.freedesktop.locale1",
+            gio::Cancellable::NONE,
+        )?;
+        let property = |name| {
+            proxy
+                .cached_property(name)
+                .and_then(|value| value.get::<String>())
+                .unwrap_or_default()
+        };
+        Ok(KeyboardLayout::from_system(
+            &property("X11Layout"),
+            &property("X11Variant"),
+            &property("X11Options"),
+        ))
+    };
+    read().unwrap_or_else(|error| {
+        tracing::warn!("no system keymap from systemd-localed: {error}");
+        None
+    })
+}
+
 fn compositor(cli: Compositor) -> ExitCode {
     log();
     // Inside another compositor, the outputs are its windows; otherwise the
@@ -604,6 +635,8 @@ fn compositor(cli: Compositor) -> ExitCode {
         ends_with_startup: cli.greeter,
         settings: SettingsSource::Session,
         wallpaper: cli.greeter.then(login_wallpaper),
+        // The login screen types in the system's layouts, being no one's.
+        keyboard_layout: cli.greeter.then(system_keyboard_layout).flatten(),
         desktop_session: cli.session,
         cgroups: cli.session.then(meridian_dmem::Places::system),
         realtime: backend == BackendKind::Tty,

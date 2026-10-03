@@ -556,6 +556,16 @@ impl KeyboardLayout {
         }
     }
 
+    /// From the system's keymap as systemd-localed keeps it, each a
+    /// comma-separated list; none without a layout.
+    pub fn from_system(layouts: &str, variants: &str, options: &str) -> Option<Self> {
+        (!layouts.is_empty()).then(|| Self {
+            layouts: layouts.to_owned(),
+            variants: variants.to_owned(),
+            options: options.to_owned(),
+        })
+    }
+
     /// The keymap's layouts, `names` in order, each as its language, short:
     /// from the layout it was made of where those line up, else from its
     /// name.
@@ -668,6 +678,19 @@ mod tests {
     fn layouts_without_variants_leave_the_variants_out() {
         let layout = KeyboardLayout::from_sources([("xkb", "us"), ("xkb", "ru")], &[]);
         assert_eq!(layout.variants, "");
+    }
+
+    #[test]
+    fn the_system_keymap_needs_a_layout() {
+        assert_eq!(
+            KeyboardLayout::from_system("", "", "grp:alt_shift_toggle"),
+            None
+        );
+        let layout = KeyboardLayout::from_system("us,ru", ",", "grp:alt_shift_toggle");
+        assert_eq!(
+            layout.map(|layout| layout.layouts),
+            Some("us,ru".to_owned())
+        );
     }
 
     #[test]
