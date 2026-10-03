@@ -10,7 +10,6 @@ use meridian_i18n::gettext;
 use crate::{
     Shell,
     menu::{self, Opens},
-    motion::settings_if_installed,
     session,
 };
 
@@ -19,7 +18,6 @@ pub struct KeyboardLayout {
     label: gtk::Label,
     menu: gio::Menu,
     switch: gio::SimpleAction,
-    sources: Option<gio::Settings>,
     heard: RefCell<Option<glib::JoinHandle<()>>>,
 }
 
@@ -61,7 +59,6 @@ impl KeyboardLayout {
             label,
             menu,
             switch,
-            sources: settings_if_installed("org.gnome.desktop.input-sources"),
             heard: RefCell::default(),
         });
         layout.follow();
@@ -97,17 +94,10 @@ impl KeyboardLayout {
             .unwrap_or_default();
         let active = told["active"].as_u64().unwrap_or(1);
         self.widget.set_visible(layouts.len() > 1);
-        let sources: Vec<(String, String)> = self
-            .sources
-            .as_ref()
-            .and_then(|sources| sources.value("sources").get())
-            .unwrap_or_default();
         let index = usize::try_from(active.saturating_sub(1)).unwrap_or(0);
-        let source = (sources.len() == layouts.len())
-            .then(|| sources.get(index).map(|(_, id)| id.as_str()))
-            .flatten();
         let name = layouts.get(index).copied().unwrap_or_default();
-        self.label.set_text(&short_name(source, name));
+        self.label
+            .set_text(told["short"][index].as_str().unwrap_or_default());
         self.widget.set_tooltip_text(Some(name));
         self.menu.remove_all();
         for (number, name) in (1u32..).zip(&layouts) {
@@ -125,29 +115,5 @@ impl Drop for KeyboardLayout {
         if let Some(heard) = self.heard.take() {
             heard.abort();
         }
-    }
-}
-
-fn short_name(source: Option<&str>, name: &str) -> String {
-    let code = source
-        .map(|id| id.split(['+', '(']).next().unwrap_or(id))
-        .filter(|code| !code.is_empty());
-    match code {
-        Some("us" | "gb") => "EN".to_owned(),
-        Some(code) => code.chars().take(3).collect::<String>().to_uppercase(),
-        None => name.chars().take(2).collect::<String>().to_uppercase(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::short_name;
-
-    #[test]
-    fn a_layout_shows_as_its_language() {
-        assert_eq!(short_name(Some("us"), "English (US)"), "EN");
-        assert_eq!(short_name(Some("ru"), "Russian"), "RU");
-        assert_eq!(short_name(Some("de+nodeadkeys"), "German"), "DE");
-        assert_eq!(short_name(None, "Russian"), "RU");
     }
 }

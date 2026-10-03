@@ -475,8 +475,12 @@ pub fn encode(response: &Response) -> Value {
         Response::Priority { cpu, vram } => {
             json!({ "ok": true, "priority": { "cpu": cpu, "vram": vram } })
         }
-        Response::KeyboardLayouts { names, active } => {
-            json!({ "ok": true, "layouts": names, "active": active })
+        Response::KeyboardLayouts {
+            names,
+            short,
+            active,
+        } => {
+            json!({ "ok": true, "layouts": names, "short": short, "active": active })
         }
         Response::Color([red, green, blue]) => {
             json!({ "ok": true, "color": format!("#{red:02x}{green:02x}{blue:02x}") })

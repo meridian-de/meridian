@@ -30,7 +30,7 @@ impl Compositor {
     /// switched first to the one numbered `switch`, when given.
     pub fn keyboard_layouts(&self, switch: Option<usize>) -> (Vec<String>, usize) {
         match self.request(Request::KeyboardLayouts(switch.map(LayoutSwitch::Number))) {
-            Response::KeyboardLayouts { names, active } => (names, active),
+            Response::KeyboardLayouts { names, active, .. } => (names, active),
             other => panic!("not the keyboard layouts: {other:?}"),
         }
     }

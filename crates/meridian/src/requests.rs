@@ -493,7 +493,7 @@ impl State {
 
     fn keyboard_layouts_request(&mut self, switch: Option<LayoutSwitch>) -> Response {
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-        let response = keyboard.with_xkb_state(self, |mut context| {
+        let switched = keyboard.with_xkb_state(self, |mut context| {
             let count = context.xkb().lock().expect("the keymap").layouts().count();
             match switch {
                 None => {}
@@ -503,20 +503,21 @@ impl State {
                     context.set_layout(Layout(u32::try_from(number - 1).unwrap_or(0)));
                 }
                 Some(LayoutSwitch::Number(number)) => {
-                    return Response::error(format!("no keyboard layout {number}"));
+                    return Err(format!("no keyboard layout {number}"));
                 }
             }
-            let xkb = context.xkb().lock().expect("the keymap");
-            Response::KeyboardLayouts {
-                names: xkb
-                    .layouts()
-                    .map(|layout| xkb.layout_name(layout).to_owned())
-                    .collect(),
-                active: xkb.active_layout().0 as usize + 1,
-            }
+            Ok(())
         });
+        if let Err(message) = switched {
+            return Response::error(message);
+        }
         self.tell_keyboard_layout();
-        response
+        let (names, active) = self.keyboard_layouts_now();
+        Response::KeyboardLayouts {
+            short: self.shell.desktop.input.layout.short_names(&names),
+            names,
+            active,
+        }
     }
 
     pub(crate) fn tell_keyboard_layout(&mut self) {
@@ -526,7 +527,11 @@ impl State {
         }
         self.told_layout = Some(now.clone());
         let (layouts, active) = now;
-        let event = Event::KeyboardLayout { layouts, active };
+        let event = Event::KeyboardLayout {
+            short: self.shell.desktop.input.layout.short_names(&layouts),
+            layouts,
+            active,
+        };
         self.subscribers
             .retain_mut(|subscriber| subscriber.tell(&event));
     }

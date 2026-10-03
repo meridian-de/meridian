@@ -232,7 +232,11 @@ impl State {
             .collect();
         let (layouts, active) = self.keyboard_layouts_now();
         events.extend([
-            Event::KeyboardLayout { layouts, active },
+            Event::KeyboardLayout {
+                short: self.shell.desktop.input.layout.short_names(&layouts),
+                layouts,
+                active,
+            },
             Event::Overview {
                 open: self.overview_active(),
             },

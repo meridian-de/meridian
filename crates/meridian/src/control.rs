@@ -295,9 +295,11 @@ pub enum Response {
     },
     WorkspaceList(Vec<WorkspaceInfo>),
     Layers(Vec<LayerInfo>),
-    /// The layouts' names, and the number of the active one.
+    /// The layouts' names, each short too, and the number of the active
+    /// one.
     KeyboardLayouts {
         names: Vec<String>,
+        short: Vec<String>,
         active: usize,
     },
     /// Red, green and blue.
@@ -341,6 +343,7 @@ pub enum Event {
     /// is counted from 1.
     KeyboardLayout {
         layouts: Vec<String>,
+        short: Vec<String>,
         active: usize,
     },
     Overview {

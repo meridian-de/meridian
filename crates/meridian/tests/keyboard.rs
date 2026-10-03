@@ -448,10 +448,16 @@ fn subscribers_hear_the_layout_in_use_change() {
     let heard = events
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("the layout told");
-    let Event::KeyboardLayout { layouts, active } = heard else {
+    let Event::KeyboardLayout {
+        layouts,
+        short,
+        active,
+    } = heard
+    else {
         panic!("not the layout: {heard:?}");
     };
     assert_eq!((layouts.len(), active), (2, 2));
+    assert_eq!(short, ["EN", "DE"]);
     drop(client);
 }
 
@@ -459,7 +465,7 @@ fn subscribers_hear_the_layout_in_use_change() {
 fn the_layouts_are_told_and_switched_on_request() {
     let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "de")]);
     let layouts = |switch| match session.request(Request::KeyboardLayouts(switch)) {
-        Response::KeyboardLayouts { names, active } => (names.len(), active),
+        Response::KeyboardLayouts { names, active, .. } => (names.len(), active),
         other => panic!("not the layouts: {other:?}"),
     };
     assert_eq!(layouts(None), (2, 1));

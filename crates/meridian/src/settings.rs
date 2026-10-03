@@ -555,6 +555,32 @@ impl KeyboardLayout {
             options: options.join(","),
         }
     }
+
+    /// The keymap's layouts, `names` in order, each as its language, short:
+    /// from the layout it was made of where those line up, else from its
+    /// name.
+    pub fn short_names(&self, names: &[String]) -> Vec<String> {
+        let layouts = if self.layouts.is_empty() {
+            std::env::var("XKB_DEFAULT_LAYOUT").unwrap_or_default()
+        } else {
+            self.layouts.clone()
+        };
+        let layouts: Vec<&str> = layouts.split(',').collect();
+        let lined_up = layouts.len() == names.len();
+        names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| short_name(lined_up.then(|| layouts[index]), name))
+            .collect()
+    }
+}
+
+fn short_name(layout: Option<&str>, name: &str) -> String {
+    match layout.filter(|layout| !layout.is_empty()) {
+        Some("us" | "gb") => "EN".to_owned(),
+        Some(layout) => layout.chars().take(3).collect::<String>().to_uppercase(),
+        None => name.chars().take(2).collect::<String>().to_uppercase(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -642,6 +668,21 @@ mod tests {
     fn layouts_without_variants_leave_the_variants_out() {
         let layout = KeyboardLayout::from_sources([("xkb", "us"), ("xkb", "ru")], &[]);
         assert_eq!(layout.variants, "");
+    }
+
+    #[test]
+    fn a_layout_is_short_for_its_language() {
+        let names = ["English (US)", "Russian", "German"].map(str::to_owned);
+        let layout = KeyboardLayout {
+            layouts: "us,ru,de".to_owned(),
+            ..KeyboardLayout::default()
+        };
+        assert_eq!(layout.short_names(&names), ["EN", "RU", "DE"]);
+        let unknown = KeyboardLayout {
+            layouts: "us".to_owned(),
+            ..KeyboardLayout::default()
+        };
+        assert_eq!(unknown.short_names(&names), ["EN", "RU", "GE"]);
     }
 
     #[test]
