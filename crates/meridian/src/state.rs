@@ -164,6 +164,8 @@ pub struct State {
     pub own_wallpaper: Option<Wallpaper>,
     /// Kept over the keyboard layouts the settings ask for.
     pub own_keyboard_layout: Option<KeyboardLayout>,
+    /// The shortcuts the settings name run, unless the config says none do.
+    pub shortcuts: bool,
     /// Keys whose press a shortcut took, so their release is kept too.
     pub taken_keys: HashSet<Keycode>,
     pub super_tap: SuperTap,
@@ -662,6 +664,7 @@ impl State {
             environment: config.environment.clone(),
             own_wallpaper: config.wallpaper.clone(),
             own_keyboard_layout: config.keyboard_layout.clone(),
+            shortcuts: config.shortcuts,
             taken_keys: HashSet::new(),
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
@@ -761,6 +764,9 @@ impl State {
         }
         if let Some(layout) = &self.own_keyboard_layout {
             desktop.input.layout.clone_from(layout);
+        }
+        if !self.shortcuts {
+            desktop.input.shortcuts.clear();
         }
         self.fade_restyle(&desktop.look);
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);

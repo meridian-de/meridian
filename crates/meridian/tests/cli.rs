@@ -462,3 +462,30 @@ fn the_login_screen_s_compositor_ends_with_its_startup_command() {
     };
     assert!(status.success(), "{status}");
 }
+
+#[test]
+fn the_login_screen_s_compositor_runs_no_shortcuts() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("control.sock");
+    let spawned = directory.path().join("spawned");
+    let _meridian = Running(
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(["--headless", "--greeter", "--control"])
+            .arg(&control)
+            .args(["--startup", "sleep 30"])
+            .env("XDG_RUNTIME_DIR", directory.path())
+            .env("TERMINAL", format!("touch {}", spawned.display()))
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("meridian runs"),
+    );
+    wait_for(&control);
+    said(&control, &["input", "key", "Super_L", "press"]);
+    said(&control, &["input", "key", "Return"]);
+    said(&control, &["input", "key", "Super_L", "release"]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!spawned.exists(), "Super+Return opened a terminal");
+}

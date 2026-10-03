@@ -27,6 +27,9 @@ pub struct Config {
     pub wallpaper: Option<Wallpaper>,
     /// The keymap, in place of the layouts the settings ask for.
     pub keyboard_layout: Option<KeyboardLayout>,
+    /// Run the shortcuts the settings name. The login screen's compositor
+    /// runs none, so that nothing but the login screen starts there.
+    pub shortcuts: bool,
     /// Set for everything Meridian runs, on top of its own environment.
     pub environment: Vec<(OsString, OsString)>,
     /// Be the desktop session: name it to D-Bus and systemd, and start the
@@ -72,6 +75,7 @@ impl Default for Config {
             settings: SettingsSource::Fixed,
             wallpaper: None,
             keyboard_layout: None,
+            shortcuts: true,
             environment: Vec::new(),
             desktop_session: false,
             cgroups: None,
