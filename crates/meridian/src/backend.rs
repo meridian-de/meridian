@@ -4,6 +4,7 @@ pub mod gpu;
 pub mod headless;
 mod lease;
 pub mod nested;
+mod rhythm;
 pub mod tty;
 
 use std::time::Instant;

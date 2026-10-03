@@ -24,7 +24,12 @@ use smithay::{
         egl::{EGLDevice, EGLDisplay},
         input::InputEvent,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
-        renderer::{Color32F, element::RenderElementStates, gles::GlesRenderer},
+        renderer::{
+            Color32F,
+            element::{Element, Id, Kind as ElementKind, RenderElementStates},
+            gles::GlesRenderer,
+            utils::CommitCounter,
+        },
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
     },
@@ -48,7 +53,7 @@ use smithay::{
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
         wayland_server::DisplayHandle,
     },
-    utils::{Clock, DeviceFd, Monotonic, Time, Transform},
+    utils::{Clock, DeviceFd, Monotonic, Physical, Rectangle, Scale, Time, Transform},
     wayland::dmabuf::DmabufFeedback,
     wayland::presentation::Refresh,
 };
@@ -62,6 +67,7 @@ use super::{
     Backend,
     gpu::{Capture, Gpu},
     lease::Leases,
+    rhythm::Rhythm,
 };
 use crate::{
     night_light,
@@ -85,11 +91,9 @@ const PLANE_STATE: &[&str] = &[
 
 const LEAVING: Duration = Duration::from_secs(1);
 
-/// How long a change other than a game's frame waits for the game's next
-/// one on a display whose refresh rate follows the game, before it is shown
-/// on its own: each frame queued sets when the display refreshes next, so
-/// the pointer moving or a panel changing between the game's frames would
-/// break their rhythm. Games above 30 frames a second never meet it.
+/// Under VRR every queued frame starts a refresh, so another client's change
+/// waits up to this long for the game's next frame instead of breaking its
+/// pace.
 const GAME_HOLD: Duration = Duration::from_millis(33);
 
 const CLOSEFB: libc::c_ulong = 0xC008_64D0;
@@ -140,6 +144,45 @@ struct Screen {
     panes: Panes,
     game: Option<(WindowId, u64)>,
     queued_at: Instant,
+    queued_game: bool,
+    picture: Picture,
+    refreshed: Instant,
+    rhythm: Rhythm,
+    longest: Duration,
+}
+
+#[derive(Default, PartialEq)]
+struct Picture {
+    pointer: Vec<Mark>,
+    rest: Vec<Mark>,
+}
+
+#[derive(PartialEq)]
+struct Mark {
+    id: Id,
+    commit: CommitCounter,
+    geometry: Rectangle<i32, Physical>,
+    alpha: u32,
+}
+
+impl Picture {
+    fn of(elements: &[OutputElement], scale: Scale<f64>) -> Self {
+        let mut picture = Self::default();
+        for element in elements {
+            let mark = Mark {
+                id: element.id().clone(),
+                commit: element.current_commit(),
+                geometry: element.geometry(scale),
+                alpha: element.alpha().to_bits(),
+            };
+            if element.kind() == ElementKind::Cursor {
+                picture.pointer.push(mark);
+            } else {
+                picture.rest.push(mark);
+            }
+        }
+        picture
+    }
 }
 
 impl Tty {
@@ -479,16 +522,31 @@ impl Tty {
             let following = screen
                 .drm
                 .with_compositor(|compositor| compositor.vrr_enabled());
-            let held = following
-                && game.is_some()
-                && game == screen.game
-                && now < screen.queued_at + GAME_HOLD;
-            if held {
-                let due = screen.queued_at + GAME_HOLD;
+            let scale = Scale::from(screen.output.current_scale().fractional_scale());
+            let picture = Picture::of(&elements, scale);
+            let held = if following && game.is_some() && game == screen.game {
+                if picture.rest == screen.picture.rest && picture.pointer != screen.picture.pointer
+                {
+                    let period = refresh_period(&screen.output).unwrap_or(FRAME);
+                    screen
+                        .rhythm
+                        .pointer_held(now, screen.refreshed, period, screen.longest)
+                } else {
+                    Some(screen.queued_at + GAME_HOLD).filter(|&due| now < due)
+                }
+            } else {
+                None
+            };
+            if let Some(due) = held {
                 self.held = Some(self.held.map_or(due, |held| held.min(due)));
             } else if !screen.queued && screen.draw(&mut self.gpu.renderer, &elements, clear) {
+                if game.map(|(id, _)| id) != screen.game.map(|(id, _)| id) {
+                    screen.rhythm.forget();
+                }
+                screen.queued_game = game.is_some() && game != screen.game;
                 screen.game = game;
                 screen.queued_at = now;
+                screen.picture = picture;
                 changed.push(screen.output.clone());
             }
             self.gpu.hand_out(
@@ -582,6 +640,7 @@ impl Tty {
 impl Screen {
     fn forget_queued(&mut self) {
         self.queued = false;
+        self.queued_game = false;
         self.feedback = None;
     }
 
@@ -791,6 +850,18 @@ impl State {
                 warn!("{} did not show its frame: {error}", screen.output.name());
             }
             screen.queued = false;
+            let now = Instant::now();
+            screen.refreshed = match flip.map(|flip| flip.time) {
+                Some(DrmEventTime::Monotonic(time)) => now
+                    .checked_sub(
+                        Duration::from(Clock::<Monotonic>::new().now()).saturating_sub(time),
+                    )
+                    .unwrap_or(now),
+                _ => now,
+            };
+            if std::mem::take(&mut screen.queued_game) {
+                screen.rhythm.shown(screen.refreshed);
+            }
             if let Some(mut feedback) = screen.feedback.take() {
                 let period = refresh_period(&screen.output).unwrap_or(FRAME);
                 let refresh = if screen
@@ -916,6 +987,11 @@ impl Tty {
             panes: Panes::default(),
             game: None,
             queued_at: Instant::now(),
+            queued_game: false,
+            picture: Picture::default(),
+            refreshed: Instant::now(),
+            rhythm: Rhythm::default(),
+            longest: longest_wait(self.outputs.device(), connector.handle()),
         });
         Some(output)
     }
@@ -951,6 +1027,26 @@ fn shown_mode(
         return None;
     }
     device.get_crtc(crtc).ok()?.mode()
+}
+
+/// One period at the display's lowest VRR rate from its EDID plus 2 Hz of
+/// margin, at most 1/30 s.
+#[expect(
+    clippy::redundant_closure_for_method_calls,
+    reason = "the method's type is libdisplay-info's, not a dependency of Meridian's own"
+)]
+fn longest_wait(device: &DrmDevice, connector: connector::Handle) -> Duration {
+    let lowest = display_info::for_connector(device, connector).and_then(|info| {
+        info.edid()?
+            .display_descriptors()
+            .iter()
+            .find_map(|descriptor| descriptor.range_limits())
+            .map(|limits| limits.min_vert_rate_hz)
+    });
+    let hertz = lowest
+        .filter(|&hertz| hertz > 0)
+        .map_or(30, |hertz| (hertz + 2).max(30));
+    Duration::from_secs(1) / hertz.cast_unsigned()
 }
 
 fn shade(device: &DrmDevice, screen: &Screen, kelvin: f64) -> bool {

@@ -1,0 +1,206 @@
+//! When the pointer may refresh a display whose VRR follows a fullscreen
+//! window: evenly spaced between the window's frames, never delaying one.
+
+use std::time::{Duration, Instant};
+
+/// Frame intervals kept; the shortest predicts the next frame.
+const KEPT: usize = 4;
+
+const EARLY: Duration = Duration::from_millis(1);
+
+/// Frame pacing of the window covering a display.
+#[derive(Default)]
+pub struct Rhythm {
+    last: Option<Instant>,
+    intervals: [Duration; KEPT],
+    counted: usize,
+}
+
+impl Rhythm {
+    /// Records a frame of the window shown at `at`.
+    pub fn shown(&mut self, at: Instant) {
+        if let Some(last) = self.last.filter(|&last| at > last) {
+            self.intervals[self.counted % KEPT] = at - last;
+            self.counted += 1;
+        }
+        self.last = Some(at);
+    }
+
+    /// Drops the pace, for another window or none.
+    pub fn forget(&mut self) {
+        *self = Self::default();
+    }
+
+    /// When a pointer move at `now` may be shown, if not at once. `refreshed`
+    /// is the display's last refresh, `period` its shortest, `longest` the
+    /// most the pointer waits for the window.
+    pub fn pointer_held(
+        &self,
+        now: Instant,
+        refreshed: Instant,
+        period: Duration,
+        longest: Duration,
+    ) -> Option<Instant> {
+        let due = self.pointer_due(now, refreshed, period, longest);
+        (due > now + EARLY).then_some(due)
+    }
+
+    fn pointer_due(
+        &self,
+        now: Instant,
+        refreshed: Instant,
+        period: Duration,
+        longest: Duration,
+    ) -> Instant {
+        let waited = refreshed + longest;
+        let Some(last) = self.last.filter(|_| self.counted >= KEPT) else {
+            let drawing = self.last.is_some_and(|last| now < last + longest);
+            return if drawing { waited } else { now };
+        };
+        let shortest = self.intervals.iter().copied().min().unwrap_or_default();
+        let expected = last + shortest;
+        // Stopped drawing, like an idle terminal.
+        if now >= expected + longest {
+            return now;
+        }
+        let gaps = shortest.as_nanos() / period.as_nanos().max(1);
+        if gaps >= 2 {
+            let gap = shortest / gaps as u32;
+            let from = now
+                .max(refreshed + period)
+                .saturating_duration_since(last)
+                .saturating_sub(EARLY);
+            let next = from.as_nanos().div_ceil(gap.as_nanos()).max(1);
+            if next < gaps {
+                return last + gap * next as u32;
+            }
+        }
+        // No gap left: wait for its frame, with a refresh of slack.
+        waited.max(expected + period)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+    /// 144 Hz.
+    const PERIOD: Duration = Duration::from_nanos(6_944_444);
+    /// A display down to 48 Hz.
+    const LONGEST: Duration = Duration::from_millis(20);
+
+    fn paced(start: Instant, interval: Duration) -> Rhythm {
+        let mut rhythm = Rhythm::default();
+        for frame in 0..=KEPT as u32 {
+            rhythm.shown(start + interval * frame);
+        }
+        rhythm
+    }
+
+    #[test]
+    fn at_30_frames_the_pointer_refreshes_evenly_between_them() {
+        let start = Instant::now();
+        let interval = Duration::from_nanos(33_333_333);
+        let rhythm = paced(start, interval);
+        let last = start + interval * KEPT as u32;
+        // Gaps of 8.3 ms; the last pointer refresh ends at 31.9 ms, before
+        // the frame at 33.3 ms.
+        let gap = interval / 4;
+        let held = |now, refreshed| rhythm.pointer_held(now, refreshed, PERIOD, LONGEST);
+        assert_eq!(held(last + MS, last), Some(last + gap));
+        assert_eq!(held(last + gap, last), None);
+        assert_eq!(held(last + gap + 2 * MS, last + gap), Some(last + gap * 2));
+        assert_eq!(held(last + gap * 3, last + gap * 2), None);
+        assert!(last + gap * 3 + PERIOD <= last + interval);
+    }
+
+    #[test]
+    fn a_gap_missed_waits_for_the_next() {
+        let start = Instant::now();
+        let interval = Duration::from_nanos(33_333_333);
+        let rhythm = paced(start, interval);
+        let last = start + interval * KEPT as u32;
+        let gap = interval / 4;
+        let held = rhythm.pointer_held(last + gap + 2 * MS, last, PERIOD, LONGEST);
+        assert_eq!(held, Some(last + gap * 2));
+    }
+
+    #[test]
+    fn a_refresh_just_shown_is_not_followed_at_once() {
+        let start = Instant::now();
+        let interval = Duration::from_nanos(33_333_333);
+        let rhythm = paced(start, interval);
+        let last = start + interval * KEPT as u32;
+        let gap = interval / 4;
+        let now = last + gap + Duration::from_micros(500);
+        let held = rhythm.pointer_held(now, last + gap, PERIOD, LONGEST);
+        assert_eq!(held, Some(last + gap * 2));
+    }
+
+    #[test]
+    fn after_the_last_gap_the_pointer_waits_for_the_frame() {
+        let start = Instant::now();
+        let interval = Duration::from_nanos(33_333_333);
+        let rhythm = paced(start, interval);
+        let last = start + interval * KEPT as u32;
+        let refreshed = last + interval / 4 * 3;
+        let held = rhythm.pointer_held(refreshed + 2 * MS, refreshed, PERIOD, LONGEST);
+        assert_eq!(held, Some(refreshed + LONGEST));
+    }
+
+    #[test]
+    fn at_100_frames_the_pointer_goes_with_them() {
+        let start = Instant::now();
+        let interval = 10 * MS;
+        let rhythm = paced(start, interval);
+        let last = start + interval * KEPT as u32;
+        let held = rhythm.pointer_held(last + 2 * MS, last, PERIOD, LONGEST);
+        assert_eq!(held, Some(last + LONGEST));
+    }
+
+    #[test]
+    fn the_shortest_interval_sets_the_gaps() {
+        let start = Instant::now();
+        let mut rhythm = Rhythm::default();
+        for at in [0, 40, 80, 100, 140] {
+            rhythm.shown(start + at * MS);
+        }
+        // The 20 ms interval sets two gaps of 10 ms.
+        let last = start + 140 * MS;
+        let held = |now, refreshed| rhythm.pointer_held(now, refreshed, PERIOD, LONGEST);
+        assert_eq!(held(last + MS, last), Some(last + 10 * MS));
+        assert_eq!(held(last + 11 * MS, last + 10 * MS), Some(last + 30 * MS));
+    }
+
+    #[test]
+    fn a_window_that_stopped_drawing_holds_nothing() {
+        let start = Instant::now();
+        let interval = 50 * MS;
+        let rhythm = paced(start, interval);
+        let last = start + interval * KEPT as u32;
+        let refreshed = last + interval + 19 * MS;
+        let now = last + interval + LONGEST;
+        assert_eq!(rhythm.pointer_held(now, refreshed, PERIOD, LONGEST), None);
+    }
+
+    #[test]
+    fn without_a_pace_yet_the_pointer_waits_for_a_frame_on_its_way() {
+        let start = Instant::now();
+        let mut rhythm = Rhythm::default();
+        rhythm.shown(start);
+        rhythm.shown(start + 10 * MS);
+        let last = start + 10 * MS;
+        let held = |now, refreshed| rhythm.pointer_held(now, refreshed, PERIOD, LONGEST);
+        assert_eq!(held(last + MS, last), Some(last + LONGEST));
+        // No frame within the longest wait: not drawing.
+        assert_eq!(held(last + LONGEST + MS, last + 15 * MS), None);
+    }
+
+    #[test]
+    fn over_a_window_that_never_drew_nothing_waits() {
+        let now = Instant::now();
+        let rhythm = Rhythm::default();
+        assert_eq!(rhythm.pointer_held(now, now, PERIOD, LONGEST), None);
+    }
+}
