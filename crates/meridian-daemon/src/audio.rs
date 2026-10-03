@@ -95,6 +95,9 @@ enum Set {
     StreamVolume(u32, f64),
     StreamMuted(u32, bool),
     Play(String),
+    /// A sound of the theme, unless something else plays, an app's or
+    /// another of the desktop's; the same sound still playing gives way to
+    /// it, so that each volume step is heard.
     PlayIfQuiet(String),
     PlayFile(PathBuf),
 }
@@ -245,8 +248,8 @@ impl Shared {
             Set::StreamMuted(id, muted) => mixer.set_stream_volume(id, None, muted),
             Set::Play(name) => self.sounds.play(mixer.core(), &name),
             Set::PlayIfQuiet(name) => {
-                if !mixer.playing() && !self.sounds.busy() {
-                    self.sounds.play(mixer.core(), &name);
+                if !mixer.playing() && !self.sounds.busy_but(&name) {
+                    self.sounds.replay(mixer.core(), &name);
                 }
             }
             Set::PlayFile(path) => self.sounds.play_file(mixer.core(), &path),

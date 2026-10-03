@@ -390,6 +390,17 @@ impl Session {
         pid
     }
 
+    fn sound_ids(&self) -> Vec<u64> {
+        let dump: Vec<serde_json::Value> = serde_json::from_str(&self.run("pw-dump", &[])).unwrap();
+        dump.into_iter()
+            .filter(|object| {
+                object["type"] == "PipeWire:Interface:Node"
+                    && object["info"]["props"]["node.name"] == "meridian-sound"
+            })
+            .filter_map(|object| object["id"].as_u64())
+            .collect()
+    }
+
     fn sounds_playing(&self) -> Vec<String> {
         self.nodes()
             .into_iter()
@@ -630,9 +641,10 @@ fn a_sound_the_theme_lacks_plays_nothing() {
 }
 
 #[test]
-fn a_quiet_sound_waits_for_an_app_and_for_itself() {
+fn a_quiet_sound_waits_for_an_app_and_another_sound_but_not_for_itself() {
     let mut session = Session::with_sound();
     session.add_sound("meridian-test", 3);
+    session.add_sound("meridian-other", 3);
     session.play("Player");
     wait_until("the app playing", || session.app_running("Player"));
     session.call("PlayIfQuiet", &("meridian-test",).to_variant());
@@ -642,12 +654,25 @@ fn a_quiet_sound_waits_for_an_app_and_for_itself() {
     session.processes.pop();
     wait_until("the app gone", || !session.app_running("Player"));
     session.call("PlayIfQuiet", &("meridian-test",).to_variant());
-    wait_until("the sound playing", || !session.sounds_playing().is_empty());
+    wait_until("the sound playing", || session.sound_ids().len() == 1);
+    let first = session.sound_ids()[0];
+    // Long before the first would end by itself.
     session.call("PlayIfQuiet", &("meridian-test",).to_variant());
-    session.call("Play", &("meridian-test",).to_variant());
-    wait_until("the sound asked for anyway", || {
-        session.sounds_playing().len() == 2
-    });
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let ids = session.sound_ids();
+        if ids.len() == 1 && ids[0] != first {
+            break;
+        }
+        assert!(Instant::now() < deadline, "not played over itself: {ids:?}");
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    session.call("Play", &("meridian-other",).to_variant());
+    wait_until("another sound playing", || session.sound_ids().len() == 2);
+    session.call("PlayIfQuiet", &("meridian-test",).to_variant());
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(session.sound_ids().len(), 2, "played over another sound");
 }
 
 #[test]

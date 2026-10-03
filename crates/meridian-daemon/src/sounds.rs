@@ -41,6 +41,10 @@ pub const NODE_NAME: &str = "meridian-sound";
 /// file, and decoding it holds the daemon up.
 const LONGEST_SECONDS: usize = 10;
 const BYTES_PER_SAMPLE: usize = size_of::<f32>();
+/// How quickly a sound cut short fades away, in parts of a second: soon
+/// enough not to be heard over the one taking its place, slow enough not
+/// to click.
+const CUT_FADE_PER_SECOND: usize = 200;
 
 #[derive(Debug, PartialEq)]
 struct Clip {
@@ -56,6 +60,8 @@ struct Decoded {
 
 struct Playing {
     id: u64,
+    name: String,
+    cut: Rc<Cell<bool>>,
     _stream: StreamRc,
     _listener: StreamListener<Place>,
 }
@@ -64,6 +70,9 @@ struct Place {
     clip: Rc<Clip>,
     gain: f32,
     at: usize,
+    end: usize,
+    cut: Rc<Cell<bool>>,
+    fading_from: Option<usize>,
     draining: bool,
 }
 
@@ -86,9 +95,23 @@ impl Sounds {
         }
     }
 
-    /// Whether a sound of its own is still playing.
-    pub fn busy(&self) -> bool {
-        !self.playing.borrow().is_empty()
+    /// Whether a sound of its own other than `name` is still playing.
+    pub fn busy_but(&self, name: &str) -> bool {
+        self.playing
+            .borrow()
+            .iter()
+            .any(|playing| playing.name != name)
+    }
+
+    /// Plays the theme's sound named `name` in place of the same sound
+    /// still playing, which fades away.
+    pub fn replay(&self, core: &CoreRc, name: &str) {
+        for playing in self.playing.borrow().iter() {
+            if playing.name == name {
+                playing.cut.set(true);
+            }
+        }
+        self.play(core, name);
     }
 
     /// Plays the theme's sound named `name`, if it has one.
@@ -163,16 +186,48 @@ impl Sounds {
     fn start(&self, core: &CoreRc, name: &str, clip: Rc<Clip>) {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
+        let cut = Rc::new(Cell::new(false));
         let place = Place {
+            end: clip.samples.len(),
             clip,
             gain: self.gain(),
             at: 0,
+            cut,
+            fading_from: None,
             draining: false,
         };
         match stream(core, name, place, id, Rc::downgrade(&self.playing)) {
             Ok(playing) => self.playing.borrow_mut().push(playing),
             Err(error) => tracing::warn!("could not play {name}: {error}"),
         }
+    }
+}
+
+impl Place {
+    fn fill(&mut self, bytes: &mut [u8], requested: usize) -> usize {
+        let channels = self.clip.channels;
+        if self.cut.get() && self.fading_from.is_none() {
+            self.fading_from = Some(self.at);
+            let fade = self.clip.rate as usize / CUT_FADE_PER_SECOND * channels;
+            self.end = self.end.min(self.at + fade);
+        }
+        let left = &self.clip.samples[self.at..self.end];
+        let mut frames = (bytes.len() / (BYTES_PER_SAMPLE * channels)).min(left.len() / channels);
+        if requested > 0 {
+            frames = frames.min(requested);
+        }
+        for (index, (to, sample)) in bytes
+            .chunks_exact_mut(BYTES_PER_SAMPLE)
+            .zip(&left[..frames * channels])
+            .enumerate()
+        {
+            let faded = self.fading_from.map_or(1.0, |from| {
+                1.0 - (self.at + index - from) as f32 / (self.end - from) as f32
+            });
+            to.copy_from_slice(&(sample * self.gain * faded).to_le_bytes());
+        }
+        self.at += frames * channels;
+        frames
     }
 }
 
@@ -183,6 +238,7 @@ fn stream(
     id: u64,
     playing: Weak<RefCell<Vec<Playing>>>,
 ) -> Result<Playing, pipewire::Error> {
+    let cut = Rc::clone(&place.cut);
     let stream = StreamRc::new(
         core.clone(),
         NODE_NAME,
@@ -211,27 +267,16 @@ fn stream(
         .add_local_listener_with_user_data(place)
         .process(|stream, place| {
             if let Some(mut buffer) = stream.dequeue_buffer() {
-                let channels = place.clip.channels;
-                let stride = BYTES_PER_SAMPLE * channels;
+                let requested = usize::try_from(buffer.requested()).unwrap_or_default();
+                let stride = BYTES_PER_SAMPLE * place.clip.channels;
                 let data = &mut buffer.datas_mut()[0];
-                let mut frames = 0;
-                if let Some(bytes) = data.data() {
-                    let left = &place.clip.samples[place.at..];
-                    frames = (bytes.len() / stride).min(left.len() / channels);
-                    for (to, sample) in bytes
-                        .chunks_exact_mut(BYTES_PER_SAMPLE)
-                        .zip(&left[..frames * channels])
-                    {
-                        to.copy_from_slice(&(sample * place.gain).to_le_bytes());
-                    }
-                    place.at += frames * channels;
-                }
+                let frames = data.data().map_or(0, |bytes| place.fill(bytes, requested));
                 let chunk = data.chunk_mut();
                 *chunk.offset_mut() = 0;
                 *chunk.stride_mut() = i32::try_from(stride).unwrap_or_default();
                 *chunk.size_mut() = (frames * stride) as u32;
             }
-            if place.at >= place.clip.samples.len() && !place.draining {
+            if place.at >= place.end && !place.draining {
                 place.draining = true;
                 if let Err(error) = stream.flush(true) {
                     tracing::warn!("a sound did not end: {error}");
@@ -254,6 +299,8 @@ fn stream(
     )?;
     Ok(Playing {
         id,
+        name: name.to_owned(),
+        cut,
         _stream: stream,
         _listener: listener,
     })
@@ -456,6 +503,41 @@ mod tests {
             )
             .expect("an index");
         }
+    }
+
+    #[test]
+    fn a_sound_cut_short_fades_away_within_a_moment_and_asks_go_no_further() {
+        let mut place = Place {
+            clip: Rc::new(Clip {
+                rate: 48000,
+                channels: 1,
+                samples: vec![1.0; 48000],
+            }),
+            gain: 1.0,
+            at: 0,
+            end: 48000,
+            cut: Rc::default(),
+            fading_from: None,
+            draining: false,
+        };
+        let mut bytes = vec![0; 4096 * BYTES_PER_SAMPLE];
+        assert_eq!(place.fill(&mut bytes, 100), 100);
+        assert_eq!(
+            place.fill(&mut bytes, 0),
+            4096,
+            "the whole buffer when not told"
+        );
+        place.cut.set(true);
+        let frames = place.fill(&mut bytes, 1024);
+        assert_eq!(frames, 48000 / CUT_FADE_PER_SECOND);
+        let written: Vec<f32> = bytes[..frames * BYTES_PER_SAMPLE]
+            .chunks_exact(BYTES_PER_SAMPLE)
+            .map(|sample| f32::from_le_bytes(sample.try_into().unwrap()))
+            .collect();
+        assert!((written[0] - 1.0).abs() < 1e-6);
+        assert!(written.windows(2).all(|pair| pair[1] < pair[0]));
+        assert!(written[frames - 1] < 0.01);
+        assert_eq!(place.at, place.end);
     }
 
     #[test]
