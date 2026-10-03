@@ -1,0 +1,9 @@
+/* Under glass a question draws its own corners, at Meridian's radius, which
+   rounds it as any window without glass: only its colours change. */
+window.portal-question.glass {
+    border-radius: 15px;
+}
+window.portal-question .portal-answers button {
+    min-height: 36px;
+    border-radius: 99px;
+}

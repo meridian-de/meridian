@@ -5,7 +5,13 @@ use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
 use futures_channel::oneshot;
+use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::gettext;
+
+/// Of the window under glass, as the style rounds it: Meridian's corner
+/// radius, which rounds it without glass, so that only colors change.
+const RADIUS: i32 = 15;
+const LIST_RADIUS: i32 = 12;
 
 /// One of the lists an app can attach to a question. One with no options
 /// is a plain on/off choice.
@@ -77,6 +83,7 @@ impl Question {
             .resizable(false)
             .default_width(380)
             .build();
+        window.add_css_class("portal-question");
 
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -112,6 +119,7 @@ impl Question {
             .spacing(12)
             .homogeneous(true)
             .margin_top(12)
+            .css_classes(["portal-answers"])
             .build();
         let deny = gtk::Button::with_label(&or(&text.deny_label, || gettext("Don't Allow")));
         let grant = gtk::Button::with_label(&or(&text.grant_label, || gettext("Allow")));
@@ -120,14 +128,7 @@ impl Question {
         buttons.append(&grant);
         content.append(&buttons);
 
-        let header = adw::HeaderBar::builder()
-            .show_start_title_buttons(false)
-            .show_end_title_buttons(false)
-            .build();
-        let view = adw::ToolbarView::new();
-        view.add_top_bar(&header);
-        view.set_content(Some(&content));
-        window.set_content(Some(&view));
+        window.set_content(Some(&content));
 
         let (sender, answered) = oneshot::channel();
         let sender = Cell::new(Some(sender));
@@ -169,6 +170,7 @@ impl Question {
         window.add_controller(keys);
 
         window.present();
+        glaze(&window, [&deny, &grant]);
         // A question about what an app may do opens on the answer that gives
         // it nothing, so a stray key never grants anything.
         GtkWindowExt::set_focus(&window, Some(&deny));
@@ -197,6 +199,24 @@ impl Question {
 impl Drop for Question {
     fn drop(&mut self) {
         self.window.destroy();
+    }
+}
+
+fn glaze(window: &adw::Window, buttons: [&gtk::Button; 2]) {
+    let glass = Glass::shared();
+    glass.make(window, Corners::Radius(RADIUS), Tier::Dialog);
+    for button in buttons {
+        glass.make(button, Corners::Pill, Tier::Inset);
+    }
+    let mut within = vec![window.clone().upcast::<gtk::Widget>()];
+    while let Some(part) = within.pop() {
+        if part.has_css_class("boxed-list") {
+            glass.make(&part, Corners::Radius(LIST_RADIUS), Tier::Inset);
+        }
+        within.extend(std::iter::successors(
+            part.first_child(),
+            gtk::Widget::next_sibling,
+        ));
     }
 }
 

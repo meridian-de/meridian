@@ -1614,6 +1614,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "libc",
+ "meridian-glass",
  "meridian-i18n",
  "meridian-testing",
  "pipewire",

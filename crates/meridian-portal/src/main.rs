@@ -53,6 +53,15 @@ fn main() -> glib::ExitCode {
     // not started the compositor yet is exactly when a toolkit asks for it.
     let wayland = if gtk::init().is_ok() {
         adw::init().expect("libadwaita starts once GTK has");
+        if let Some(display) = gtk::gdk::Display::default() {
+            let provider = gtk::CssProvider::new();
+            provider.load_from_string(include_str!("style.css"));
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+        }
         // GTK first: it takes the connection the portal may have been
         // started with, and this one then finds the compositor by name.
         Wayland::connect()
