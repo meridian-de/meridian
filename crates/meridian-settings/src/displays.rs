@@ -292,11 +292,15 @@ fn set_items(row: &adw::ComboRow, labels: &[String], selected: Option<usize>) {
     );
 }
 
-fn title_of(head: &Head) -> &str {
-    if head.description.is_empty() {
-        &head.name
+fn title_of(head: &Head) -> String {
+    let named: Vec<&str> = [head.make.trim(), head.model.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    if named.is_empty() {
+        head.name.clone()
     } else {
-        &head.description
+        named.join(" ")
     }
 }
 
@@ -333,12 +337,7 @@ impl Displays {
             )
             .collect();
         let labels: Vec<String> = std::iter::once(gettext("None"))
-            .chain(
-                heads
-                    .iter()
-                    .filter(|head| head.enabled)
-                    .map(|head| title_of(head).to_owned()),
-            )
+            .chain(heads.iter().filter(|head| head.enabled).map(title_of))
             .collect();
         let selected = choices.iter().position(|choice| *choice == primary);
         self.primary_heads.replace(choices);
@@ -490,7 +489,7 @@ impl Displays {
     }
 
     fn show(&self, rows: &Rows, head: &Head, only_enabled: bool) {
-        rows.group.set_title(title_of(head));
+        rows.group.set_title(&title_of(head));
         rows.enabled.set_active(head.enabled);
         // Turning off the last one would leave nothing to turn it on from.
         rows.enabled.set_sensitive(!only_enabled);
