@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Asks for a password when polkit wants one, for the Meridian session"
+description = "Asks for a password when polkit or the keyring wants one, for the Meridian session"
 repository.workspace = true
 publish = false
 
@@ -17,6 +17,7 @@ gtk = { workspace = true, features = ["v4_22"] }
 gtk4-layer-shell.workspace = true
 meridian-glass.workspace = true
 meridian-i18n.workspace = true
+meridian-keyring = { path = "../meridian-keyring" }
 meridian-motion.workspace = true
 nix = { version = "0.31", features = ["user"] }
 thiserror.workspace = true

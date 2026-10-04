@@ -1,18 +1,27 @@
 //! meridian-polkit-agent: asks for a password when polkitd wants the user
 //! at the keyboard to prove who they are, for requests from this login
-//! session.
+//! session, and when the keyring or another program asks through the
+//! system prompter.
 
 mod agent;
 mod authentication;
 mod helper;
 mod overlay;
+mod prompt;
+mod prompter;
+mod screen;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use crate::agent::Agent;
+use crate::{agent::Agent, prompter::Prompter, screen::Screen};
 
 fn main() -> glib::ExitCode {
     log();
+    // Passwords are typed here, for polkit and for the keyring.
+    meridian_keyring::sys::harden();
     meridian_i18n::init();
     if gtk::init().is_err() {
         tracing::warn!("no display to ask for a password on");
@@ -45,26 +54,49 @@ fn main() -> glib::ExitCode {
         let main_loop = main_loop.clone();
         glib_unix::unix_signal_add_local_once(signal, move || main_loop.quit());
     }
+    let screen = Rc::new(Screen::default());
     let agent: Rc<RefCell<Option<Agent>>> = Rc::default();
-    let failed = Rc::new(std::cell::Cell::new(false));
-    let registering = main_loop.clone();
-    let registered = Rc::clone(&agent);
-    let failure = Rc::clone(&failed);
-    glib::spawn_future_local(async move {
-        match Agent::register().await {
-            Ok(agent) => {
-                registered.replace(Some(agent));
-            }
-            Err(error) => {
-                tracing::warn!("{error}");
-                failure.set(true);
-                registering.quit();
+    let prompter: Rc<RefCell<Option<Prompter>>> = Rc::default();
+    // Polkit's agent and the prompter each go on without the other; with
+    // neither there is nothing to do.
+    let failures = Rc::new(Cell::new(0));
+    let fail = {
+        let failures = Rc::clone(&failures);
+        let main_loop = main_loop.clone();
+        move |error: &dyn std::fmt::Display| {
+            tracing::warn!("{error}");
+            failures.set(failures.get() + 1);
+            if failures.get() == 2 {
+                main_loop.quit();
             }
         }
-    });
+    };
+    {
+        let (agent, screen, fail) = (Rc::clone(&agent), Rc::clone(&screen), fail.clone());
+        glib::spawn_future_local(async move {
+            match Agent::register(screen).await {
+                Ok(registered) => {
+                    agent.replace(Some(registered));
+                }
+                Err(error) => fail(&error),
+            }
+        });
+    }
+    {
+        let (prompter, screen) = (Rc::clone(&prompter), Rc::clone(&screen));
+        glib::spawn_future_local(async move {
+            match Prompter::start(screen).await {
+                Ok(started) => {
+                    prompter.replace(Some(started));
+                }
+                Err(error) => fail(&error),
+            }
+        });
+    }
     main_loop.run();
     agent.replace(None);
-    if failed.get() {
+    prompter.replace(None);
+    if failures.get() == 2 {
         glib::ExitCode::FAILURE
     } else {
         glib::ExitCode::SUCCESS

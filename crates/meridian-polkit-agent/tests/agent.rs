@@ -8,6 +8,8 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
+mod support;
+
 use std::{
     sync::{Mutex, mpsc},
     thread,
@@ -17,6 +19,8 @@ use std::{
 use gio::{DBusCallFlags, prelude::*};
 use glib::Variant;
 use meridian_testing::{Call, Client, PATIENCE, Service, Session, wait_until};
+
+use crate::support::{Asker, PROMPTER};
 
 const NAMESPACE: &str = "authentication";
 const SESSION_PATH: &str = "/org/freedesktop/login1/session/c7";
@@ -366,4 +370,45 @@ fn the_dialog_answers_at_once_and_fades_out_with_the_keyboard_let_go() {
             .any(|layer| layer.namespace == NAMESPACE && layer.keyboard == "none")
     });
     wait_until("the dialog gone", || setup.dialogs() == 0);
+}
+
+impl Setup {
+    fn asker(&self) -> Asker {
+        let connection = self.session.session_bus().connect();
+        wait_until("the prompter on the bus", || {
+            self.session.session_bus().has_owner(&connection, PROMPTER)
+        });
+        Asker::start(self.session.session_bus().address(), "org.example.Asker")
+    }
+}
+
+#[test]
+fn a_prompt_waits_while_polkit_asks() {
+    let setup = Setup::start();
+    let answer = setup.begin("one");
+    setup.wait_dialog();
+    let mut asker = setup.asker();
+    asker.begin();
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(asker.readies(), 0);
+    setup.session.compositor().tap("Escape");
+    refused_with(&answer, CANCELLED);
+    asker.wait_ready();
+}
+
+#[test]
+fn polkit_waits_while_a_prompt_is_up() {
+    let setup = Setup::start();
+    let mut asker = setup.asker();
+    asker.begin();
+    asker.wait_ready();
+    asker.perform("password", &[("message", "Unlock".to_variant())]);
+    setup.wait_dialog();
+    let answer = setup.begin("one");
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(setup.dialogs(), 1);
+    asker.stop();
+    setup.wait_dialog();
+    setup.session.compositor().tap("Escape");
+    refused_with(&answer, CANCELLED);
 }

@@ -20,11 +20,25 @@ impl State {
         let Ok(credentials) = client.get_credentials(&self.display) else {
             return false;
         };
-        std::fs::read_link(format!("/proc/{}/exe", credentials.pid))
-            .ok()
-            .and_then(|exe| exe.file_name()?.to_str().map(str::to_owned))
-            .is_some_and(|program| PROMPTS.contains(&program.as_str()))
+        program(credentials.pid).is_some_and(|program| is_prompt_program(&program))
     }
+}
+
+fn program(pid: i32) -> Option<String> {
+    std::fs::read_link(format!("/proc/{pid}/exe"))
+        .ok()
+        .and_then(|exe| exe.file_name()?.to_str().map(str::to_owned))
+        .or_else(|| {
+            std::fs::read_to_string(format!("/proc/{pid}/comm"))
+                .ok()
+                .map(|name| name.trim_end().to_owned())
+        })
+}
+
+fn is_prompt_program(program: &str) -> bool {
+    PROMPTS
+        .iter()
+        .any(|prompt| program == *prompt || prompt.get(..15) == Some(program))
 }
 
 impl Shell {
@@ -53,5 +67,18 @@ impl Shell {
             || layer_map_for_output(output)
                 .layers()
                 .any(|layer| layer.user_data().get::<Prompt>().is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_prompt_program;
+
+    #[test]
+    fn a_prompt_is_known_by_its_whole_name_or_the_kernel_s_cut() {
+        assert!(is_prompt_program("meridian-polkit-agent"));
+        assert!(is_prompt_program("meridian-polkit"));
+        assert!(!is_prompt_program("meridian-polki"));
+        assert!(!is_prompt_program("meridian-shell"));
     }
 }

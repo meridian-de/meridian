@@ -11,7 +11,10 @@ use std::{
 use gio::{BusType, DBusCallFlags, DBusConnection, DBusNodeInfo, RegistrationId, prelude::*};
 use glib::{SourceId, Variant};
 
-use crate::authentication::{Authentication, Refusal};
+use crate::{
+    authentication::{Authentication, Refusal},
+    screen::{Asker, Screen},
+};
 
 const PATH: &str = "/org/meridian/PolicyKit1/AuthenticationAgent";
 const INTERFACE: &str = "org.freedesktop.PolicyKit1.AuthenticationAgent";
@@ -57,6 +60,7 @@ pub struct Agent {
 
 struct Shared {
     system: DBusConnection,
+    screen: Rc<Screen>,
     subject: Variant,
     registration: Cell<Option<RegistrationId>>,
     queue: RefCell<VecDeque<Rc<Authentication>>>,
@@ -65,7 +69,7 @@ struct Shared {
 
 impl Agent {
     /// Tells polkitd to send this login session's requests here.
-    pub async fn register() -> Result<Self, RegisterError> {
+    pub async fn register(screen: Rc<Screen>) -> Result<Self, RegisterError> {
         let system = gio::bus_get_future(BusType::System)
             .await
             .map_err(RegisterError::NoBus)?;
@@ -79,6 +83,7 @@ impl Agent {
             .to_variant();
         let shared = Rc::new(Shared {
             system: system.clone(),
+            screen: Rc::clone(&screen),
             subject,
             registration: Cell::default(),
             queue: RefCell::default(),
@@ -130,6 +135,12 @@ impl Agent {
             )
             .await
             .map_err(RegisterError::Refused)?;
+        let weak = Rc::downgrade(&shared);
+        screen.connect_release(move || {
+            if let Some(shared) = weak.upgrade() {
+                shared.schedule_advance();
+            }
+        });
         Ok(Self { shared })
     }
 }
@@ -238,12 +249,19 @@ impl Shared {
     }
 
     fn advance(&self) {
-        let next = {
+        let (next, empty) = {
             let mut queue = self.queue.borrow_mut();
             queue.retain(|authentication| !authentication.is_done());
-            queue.front().filter(|first| !first.is_begun()).cloned()
+            (
+                queue.front().filter(|first| !first.is_begun()).cloned(),
+                queue.is_empty(),
+            )
         };
-        if let Some(next) = next {
+        if empty {
+            self.screen.release(Asker::Polkit);
+        } else if let Some(next) = next
+            && self.screen.take(Asker::Polkit)
+        {
             next.begin();
         }
     }

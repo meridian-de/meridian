@@ -11,6 +11,9 @@ use meridian_glass::{Corners, Glass, Tier};
 use meridian_motion::Spring;
 
 const CARD_RADIUS: i32 = 28;
+/// The card's width as the style sets it, padding and all; long text wraps
+/// rather than widening it.
+const CARD_WIDTH: i32 = 380;
 
 pub struct Overlay {
     pub window: gtk::Window,
@@ -23,9 +26,14 @@ impl Overlay {
     /// `card` on an overlay of its own, glass while glass is on, Enter
     /// pressing `default`. Not shown until presented.
     pub fn new(title: &str, card: gtk::Box, default: &gtk::Button) -> Self {
+        let clamp = adw::Clamp::builder()
+            .maximum_size(CARD_WIDTH)
+            .tightening_threshold(CARD_WIDTH)
+            .child(&card)
+            .build();
         let dim = adw::Bin::builder()
             .css_classes(["authentication-dim"])
-            .child(&card)
+            .child(&clamp)
             .opacity(0.0)
             .build();
         let window = gtk::Window::builder()
