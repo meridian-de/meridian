@@ -44,6 +44,16 @@
       <summary>When the scheduled dark style ends</summary>
       <description>In minutes after midnight, local time; before dark-style-from, it ends the next day.</description>
     </key>
+    <key name="accent-from-wallpaper" type="b">
+      <default>false</default>
+      <summary>Whether the accent colour is taken from the wallpaper</summary>
+      <description>The colours in wallpaper-accent take the place of the one org.gnome.desktop.interface accent-color names, which is kept at the nearest of its own for apps that only read it.</description>
+    </key>
+    <key name="wallpaper-accent" type="(ss)">
+      <default>('', '')</default>
+      <summary>The wallpaper's accent colours</summary>
+      <description>As #rrggbb, taken from the light picture and from the dark one. The shell keeps them while accent-from-wallpaper is on; either is empty when its picture has next to no colour.</description>
+    </key>
     <key name="shell-dark" type="b">
       <default>false</default>
       <summary>Whether the shell is always dark</summary>

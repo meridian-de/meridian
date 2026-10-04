@@ -21,6 +21,7 @@ gio-unix.workspace = true
 glam = "0.33"
 glib = { workspace = true, features = ["v2_72"] }
 libc.workspace = true
+meridian-accent = { workspace = true, features = ["gio"] }
 meridian-displays.workspace = true
 meridian-dmem.workspace = true
 meridian-motion.workspace = true

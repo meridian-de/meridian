@@ -57,6 +57,37 @@ mod settings {
     }
 
     #[test]
+    fn the_wallpaper_s_accent_is_read_exactly() {
+        let portal = Portal::start();
+        let accent_is = |expected: u32| {
+            let [red, green, blue, _] = meridian_accent::rgba(expected);
+            let wanted = (f64::from(red), f64::from(green), f64::from(blue));
+            wait_until(&format!("the accent read as {expected:06x}"), || {
+                portal
+                    .read_one(APPEARANCE, "accent-color")
+                    .ok()
+                    .and_then(|value| value.get::<(f64, f64, f64)>())
+                    == Some(wanted)
+            });
+        };
+        portal.set(
+            "org.meridian.appearance",
+            "wallpaper-accent",
+            "('#112233', '#445566')",
+        );
+        accent_is(0x3584e4);
+        portal.set("org.meridian.appearance", "accent-from-wallpaper", "true");
+        accent_is(0x112233);
+        portal.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+        accent_is(0x445566);
+        assert!(
+            portal
+                .read_one("org.meridian.appearance", "accent-from-wallpaper")
+                .is_err()
+        );
+    }
+
+    #[test]
     fn an_unknown_key_is_an_error() {
         let portal = Portal::start();
         assert!(portal.read_one(APPEARANCE, "nonsense").is_err());

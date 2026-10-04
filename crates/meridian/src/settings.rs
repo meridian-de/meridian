@@ -175,7 +175,7 @@ impl Default for Look {
             buttons: ButtonLayout::default(),
             title_font: "Adwaita Sans Bold 11".to_owned(),
             icon_theme: "Adwaita".to_owned(),
-            accent: accent_color("blue"),
+            accent: meridian_accent::rgba(meridian_accent::LIBADWAITA[0].color),
             cursor_theme: String::new(),
             cursor_size: 0,
         }
@@ -371,23 +371,6 @@ impl ButtonLayout {
             right: side(right).into_iter().rev().collect(),
         }
     }
-}
-
-/// An accent color by the name the session stores it by, as libadwaita
-/// shows it; blue for a name it does not know.
-pub fn accent_color(name: &str) -> [f32; 4] {
-    let hex = match name {
-        "teal" => "#2190a4",
-        "green" => "#3a944a",
-        "yellow" => "#c88800",
-        "orange" => "#ed5b00",
-        "red" => "#e62d42",
-        "pink" => "#d56199",
-        "purple" => "#9141ac",
-        "slate" => "#6f8396",
-        _ => "#3584e4",
-    };
-    parse_color(hex).unwrap_or([0.0, 0.0, 0.0, 1.0])
 }
 
 /// A color as the session stores it, `#rrggbb`, as 0..1 RGBA.

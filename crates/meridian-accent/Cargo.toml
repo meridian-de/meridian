@@ -1,0 +1,22 @@
+[package]
+name = "meridian-accent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The accent colour, as the compositor, the shell, the portal and Settings resolve it"
+repository.workspace = true
+publish = false
+
+[features]
+# The accent as the session's settings hold it.
+gio = ["dep:gio"]
+# A display's styles following it.
+gtk = ["gio", "dep:gtk"]
+
+[dependencies]
+gio = { workspace = true, optional = true }
+gtk = { workspace = true, optional = true, features = ["v4_12"] }
+
+[lints]
+workspace = true

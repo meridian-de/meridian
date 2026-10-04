@@ -43,10 +43,7 @@ const SCHEMAS: [&str; 7] = [
     "org.gnome.desktop.privacy",
 ];
 const APPEARANCE_KEYS: [&str; 4] = ["color-scheme", "accent-color", "contrast", "reduced-motion"];
-
-const ACCENTS: [u32; 9] = [
-    0x3584e4, 0x2190a4, 0x3a944a, 0xc88800, 0xed5b00, 0xe62d42, 0xd56199, 0x9141ac, 0x6f8396,
-];
+const MERIDIAN_SCHEMA: &str = "org.meridian.appearance";
 
 pub struct Settings {
     _registration: Registration,
@@ -83,6 +80,7 @@ impl Settings {
         let schemas = Rc::new(Schemas(
             SCHEMAS
                 .into_iter()
+                .chain([MERIDIAN_SCHEMA])
                 .filter_map(|name| installed(name).map(|settings| (name, settings)))
                 .collect(),
         ));
@@ -140,13 +138,14 @@ fn matches(pattern: &str, name: &str) -> bool {
     }
 }
 
-fn appearance_key(schema: &str, key: &str) -> Option<&'static str> {
+fn appearance_keys(schema: &str, key: &str) -> &'static [&'static str] {
     match (schema, key) {
-        (INTERFACE_SCHEMA, "color-scheme") => Some("color-scheme"),
-        (INTERFACE_SCHEMA, "accent-color") => Some("accent-color"),
-        (A11Y_SCHEMA, "high-contrast") => Some("contrast"),
-        (A11Y_SCHEMA, "reduced-motion") => Some("reduced-motion"),
-        _ => None,
+        (INTERFACE_SCHEMA, "color-scheme") => &["color-scheme", "accent-color"],
+        (INTERFACE_SCHEMA, "accent-color")
+        | (MERIDIAN_SCHEMA, "accent-from-wallpaper" | "wallpaper-accent") => &["accent-color"],
+        (A11Y_SCHEMA, "high-contrast") => &["contrast"],
+        (A11Y_SCHEMA, "reduced-motion") => &["reduced-motion"],
+        _ => &[],
     }
 }
 
@@ -192,14 +191,12 @@ impl Schemas {
                 .to_variant()
             }
             "accent-color" => {
-                let accent = self
-                    .key(INTERFACE_SCHEMA, key)
-                    .and_then(|settings| usize::try_from(settings.enum_(key)).ok())
-                    .and_then(|index| ACCENTS.get(index))
-                    .copied()
-                    .unwrap_or(ACCENTS[0]);
-                let channel = |shift: u32| f64::from((accent >> shift) & 0xff) / 255.0;
-                (channel(16), channel(8), channel(0)).to_variant()
+                let accent = meridian_accent::from_settings(
+                    self.named(INTERFACE_SCHEMA),
+                    self.named(MERIDIAN_SCHEMA),
+                );
+                let [red, green, blue, _] = meridian_accent::rgba(accent);
+                (f64::from(red), f64::from(green), f64::from(blue)).to_variant()
             }
             "contrast" => self.preference("high-contrast", "high").to_variant(),
             "reduced-motion" => self.preference("reduced-motion", "reduce").to_variant(),
@@ -211,6 +208,8 @@ impl Schemas {
     fn value(&self, namespace: &str, key: &str) -> Option<Variant> {
         if namespace == APPEARANCE {
             self.appearance(key)
+        } else if namespace == MERIDIAN_SCHEMA {
+            None
         } else {
             self.key(namespace, key).map(|settings| settings.value(key))
         }
@@ -241,6 +240,7 @@ impl Schemas {
         };
         std::iter::once(APPEARANCE)
             .chain(self.0.iter().map(|(name, _)| *name))
+            .filter(|name| *name != MERIDIAN_SCHEMA)
             .filter(|name| wanted(name))
             .map(|name| (name.to_owned(), self.namespace(name)))
             .collect()
@@ -256,11 +256,13 @@ impl Schemas {
                 Some(&(namespace, key, value).to_variant()),
             );
         };
-        emit(schema, key, value.clone());
-        if let Some(mirrored) = appearance_key(schema, key)
-            && let Some(value) = self.appearance(mirrored)
-        {
-            emit(APPEARANCE, mirrored, value);
+        if schema != MERIDIAN_SCHEMA {
+            emit(schema, key, value.clone());
+        }
+        for mirrored in appearance_keys(schema, key) {
+            if let Some(value) = self.appearance(mirrored) {
+                emit(APPEARANCE, mirrored, value);
+            }
         }
     }
 }

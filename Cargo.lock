@@ -1625,6 +1625,7 @@ dependencies = [
  "glam",
  "glib",
  "libc",
+ "meridian-accent",
  "meridian-displays",
  "meridian-dmem",
  "meridian-motion",
@@ -1650,6 +1651,14 @@ dependencies = [
  "wayland-server",
  "x11rb",
  "xcursor",
+]
+
+[[package]]
+name = "meridian-accent"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "gtk4",
 ]
 
 [[package]]
@@ -1899,6 +1908,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "libc",
+ "meridian-accent",
  "meridian-capture",
  "meridian-glass",
  "meridian-i18n",

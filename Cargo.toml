@@ -26,6 +26,7 @@ hound = "3.5"
 lewton = "0.10"
 libc = "0.2"
 libpam-sys = "0.2"
+meridian-accent = { path = "crates/meridian-accent" }
 meridian-capture = { path = "crates/meridian-capture" }
 meridian-displays = { path = "crates/meridian-displays" }
 meridian-dmem = { path = "crates/meridian-dmem" }

@@ -33,6 +33,7 @@ Before a change goes in:
     crates/meridian-daemon/       sound, the desktop's sounds and brightness over D-Bus
     crates/meridian-dmem/         keeps the focused app's video memory in place
     crates/meridian-displays/     the display layout, shared by the compositor and settings
+    crates/meridian-accent/       the accent colour, resolved alike by every part
     crates/meridian-glass/        glass panes for GTK windows
     crates/meridian-media/        what MPRIS players play
     crates/meridian-motion/       the springs animations run on
