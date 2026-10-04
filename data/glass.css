@@ -28,7 +28,7 @@
     --card-background: #ffffff;
     --card-foreground: #1c1c20;
     --card-rim: alpha(black, 0.1);
-    --backdrop-background: alpha(#fbfbfd, 0.74);
+    --backdrop-background: #fbfbfd;
     --backdrop-text-shadow: none;
     --backdrop-tile: alpha(white, 0.55);
     --backdrop-tile-shine: inset 0 1px alpha(white, 0.7), 0 1px 3px alpha(black, 0.08);
@@ -42,7 +42,7 @@
         --card-background: #36363a;
         --card-foreground: white;
         --card-rim: #424247;
-        --backdrop-background: alpha(#101014, 0.74);
+        --backdrop-background: #101014;
         --backdrop-text-shadow: 0 1px 3px alpha(black, 0.5);
         --backdrop-tile: alpha(white, 0.2);
         --backdrop-tile-shine: inset 0 1px alpha(white, 0.2);

@@ -2319,7 +2319,7 @@ fn open_grid(dock: &Dock) {
 }
 
 fn folder_open(dock: &Dock) -> bool {
-    dock.screenshot().pixel(800, 600)[0] < 55
+    (40..70).contains(&dock.screenshot().pixel(800, 600)[0])
 }
 
 const TOOLS: (i32, i32) = (212, 360);
