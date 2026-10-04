@@ -44,7 +44,7 @@ use self::{
     lamp::{LampElement, LampShader},
     loupe::{LoupeElement, LoupeShader},
     rounded::{Radii, RoundedRect, RoundedSurface, RoundedTexture, Shaders},
-    shadow::Shadows,
+    shadow::{Cast, Shadows, SliceIds},
     titlebar::{ButtonIcon, ICON_SIZE, TitlebarShader, TitlebarShape},
     wallpaper::WallpaperShaders,
 };
@@ -556,7 +556,7 @@ impl Painter<'_> {
     fn scratchpad_glass(&mut self, output: &Output, (pane, alpha): (&Id, f32), glass: bool) {
         let area = Rectangle::from_size(output_area(output).size.to_f64());
         let tint = if glass {
-            CardGlass::of(self.look.dark).tint
+            CardGlass::of(self.look.dark).backdrop
         } else {
             SCRATCHPAD_DIM
         };
@@ -596,7 +596,7 @@ impl Painter<'_> {
                     .elements(
                         self.renderer,
                         &window.ids.shadow[usize::from(active)],
-                        active,
+                        Cast::Window { active },
                         framing.pose.frame,
                         framing.decor,
                         (self.place.origin, self.place.scale),
@@ -626,6 +626,7 @@ impl Painter<'_> {
         let radii = Radii::all(f64::from(CORNER_RADIUS));
         let opacity = snapping.opacity(self.now) as f32;
         if glass {
+            self.card_shadow(&snapping.shadow_ids, preview, CORNER_RADIUS, opacity);
             let tint = CardGlass::of(self.look.dark).tint;
             self.glass_pane(
                 (&snapping.id, &snapping.rim_ids),
@@ -720,8 +721,8 @@ impl Painter<'_> {
                 slot.size + reach.to_size().upscale(2.0),
             );
             let radii = Radii::all(switcher::HIGHLIGHT_RADIUS);
+            let tint = CardGlass::of(self.look.dark).selected;
             if glass {
-                let tint = CardGlass::of(self.look.dark).selected;
                 let ids = (&switcher.highlight_id, &switcher.highlight_rim_ids);
                 self.glass_pane(ids, area, radii, tint, alpha);
             } else {
@@ -729,33 +730,80 @@ impl Painter<'_> {
                     switcher.highlight_id.clone(),
                     &self.assets.shaders,
                     area,
-                    overview::HIGHLIGHT_COLOR,
+                    tint,
                     radii,
                     alpha,
                 )));
             }
         }
+        self.card_shadow(
+            &switcher.shadow_ids,
+            switcher.panel,
+            switcher::PANEL_RADIUS as i32,
+            alpha,
+        );
         let panel = Rectangle::new(switcher.panel.loc - origin, switcher.panel.size);
         let radii = Radii::all(switcher::PANEL_RADIUS);
+        let ids = (&switcher.panel_id, &switcher.rim_ids);
         if glass {
             let tint = CardGlass::of(self.look.dark).tint;
-            self.glass_pane(
-                (&switcher.panel_id, &switcher.rim_ids),
-                panel,
-                radii,
-                tint,
-                alpha,
-            );
+            self.glass_pane(ids, panel, radii, tint, alpha);
         } else {
-            self.elements.push(OutputElement::Shape(RoundedRect::new(
-                switcher.panel_id.clone(),
+            self.plain_card(ids, panel, radii, alpha);
+        }
+    }
+
+    fn card_shadow(
+        &mut self,
+        ids: &SliceIds,
+        frame: Rectangle<f64, Logical>,
+        radius: i32,
+        alpha: f32,
+    ) {
+        self.elements.extend(
+            self.assets
+                .shadows
+                .elements(
+                    self.renderer,
+                    ids,
+                    Cast::Card { radius },
+                    frame,
+                    1.0,
+                    (self.place.origin, self.place.scale),
+                    alpha,
+                )
+                .into_iter()
+                .map(OutputElement::Texture),
+        );
+    }
+
+    fn plain_card(
+        &mut self,
+        (fill_id, rims): (&Id, &[Id; 3]),
+        area: Rectangle<f64, Logical>,
+        radii: Radii,
+        alpha: f32,
+    ) {
+        let look = CardGlass::of(self.look.dark);
+        self.elements.push(OutputElement::Shape(
+            RoundedRect::new(
+                rims[0].clone(),
                 &self.assets.shaders,
-                panel,
-                switcher::PANEL_COLOR,
+                area,
+                look.plain_rim,
                 radii,
                 alpha,
-            )));
-        }
+            )
+            .hollowed([1.0; 4]),
+        ));
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            fill_id.clone(),
+            &self.assets.shaders,
+            area,
+            look.plain,
+            radii,
+            alpha,
+        )));
     }
 
     fn glass_pane(
@@ -817,26 +865,20 @@ impl Painter<'_> {
                 alpha,
             )));
         }
+        self.card_shadow(
+            &layouts.shadow_ids,
+            layouts.panel,
+            snap_layouts::PANEL_RADIUS as i32,
+            alpha,
+        );
         let panel = Rectangle::new(layouts.panel.loc - origin, layouts.panel.size);
         let radii = Radii::all(snap_layouts::PANEL_RADIUS);
+        let ids = (&layouts.panel_id, &layouts.rim_ids);
         if glass {
             let tint = CardGlass::of(self.look.dark).tint;
-            self.glass_pane(
-                (&layouts.panel_id, &layouts.rim_ids),
-                panel,
-                radii,
-                tint,
-                alpha,
-            );
+            self.glass_pane(ids, panel, radii, tint, alpha);
         } else {
-            self.elements.push(OutputElement::Shape(RoundedRect::new(
-                layouts.panel_id.clone(),
-                &self.assets.shaders,
-                panel,
-                switcher::PANEL_COLOR,
-                radii,
-                alpha,
-            )));
+            self.plain_card(ids, panel, radii, alpha);
         }
     }
 

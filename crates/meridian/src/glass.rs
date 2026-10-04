@@ -32,8 +32,8 @@ const VERSION: u32 = 1;
 pub const MOST_FROST: u32 = 6;
 const DEFAULT_FROST: u32 = 4;
 
-/// The glass of a card the shell draws, as data/glass.css gives it, for
-/// what Meridian draws on glass itself.
+/// The look of a card the shell draws, with glass and without, as
+/// data/glass.css gives it, for what Meridian draws itself.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CardGlass {
     /// Premultiplied.
@@ -45,6 +45,11 @@ pub struct CardGlass {
     /// at 0.1.
     pub selected: [f32; 4],
     pub contrast: Contrast,
+    /// Without glass: the card, and its rim.
+    pub plain: [f32; 4],
+    pub plain_rim: [f32; 4],
+    /// Premultiplied: the tint of glass across all of an output.
+    pub backdrop: [f32; 4],
 }
 
 impl CardGlass {
@@ -56,6 +61,11 @@ impl CardGlass {
                 rim: [0.12, 0.2, 0.05],
                 selected: [0.1, 0.1, 0.1, 0.1],
                 contrast: Contrast::Dark,
+                // #36363a and #424247.
+                plain: [0.212, 0.212, 0.227, 1.0],
+                plain_rim: [0.259, 0.259, 0.278, 1.0],
+                // #101014 at 0.25.
+                backdrop: [0.0157, 0.0157, 0.0196, 0.25],
             }
         } else {
             Self {
@@ -65,7 +75,20 @@ impl CardGlass {
                 // #1c1c20 at 0.1.
                 selected: [0.011, 0.011, 0.0125, 0.1],
                 contrast: Contrast::Light,
+                // White, and black at 0.1.
+                plain: [1.0, 1.0, 1.0, 1.0],
+                plain_rim: [0.0, 0.0, 0.0, 0.1],
+                // #fbfbfd at 0.08.
+                backdrop: [0.0787, 0.0787, 0.0794, 0.08],
             }
+        }
+    }
+
+    /// The glass across all of an output of `size`, blurred the most.
+    pub fn across(&self, size: Size<i32, Logical>) -> Glass {
+        Glass {
+            frost: MOST_FROST,
+            ..self.under(size, 0)
         }
     }
 

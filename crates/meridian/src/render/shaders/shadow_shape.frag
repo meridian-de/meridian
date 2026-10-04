@@ -9,6 +9,8 @@ uniform float radius;
 // the standard deviation of its blur and how dark it is.
 uniform vec3 first;
 uniform vec3 second;
+// How far down the shadow falls.
+uniform float drop;
 
 //_COVERAGE_
 
@@ -16,7 +18,7 @@ uniform vec3 second;
 float shape(vec2 p, vec3 layer) {
     float side = frame + 2.0 * layer.x;
     float bent = max(radius + layer.x, 0.0);
-    return coverage(p - vec2(margin - layer.x), vec2(side), vec4(bent));
+    return coverage(p - vec2(margin - layer.x, margin - layer.x + drop), vec2(side), vec4(bent));
 }
 
 // How much of each layer's shape covers each pixel, in the first two

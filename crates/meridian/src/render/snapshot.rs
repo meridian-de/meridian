@@ -23,7 +23,7 @@ use smithay::{
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
-use super::{Assets, Painter, Place, whole};
+use super::{Assets, Painter, Place, shadow::Shadows, whole};
 use crate::{
     animation::Pose,
     settings::Look,
@@ -56,7 +56,7 @@ impl Snapshot {
     ) -> Result<Self, GlesError> {
         let pose = window.rest_pose();
         let frame = window.frame();
-        let area = drawn_area(window, assets);
+        let area = drawn_area(window);
         let size: Size<i32, Physical> = area.size.to_f64().to_physical(scale).to_i32_ceil();
 
         let mut painter = Painter {
@@ -370,13 +370,13 @@ where
     Ok(())
 }
 
-fn drawn_area(window: &Window, assets: &Assets) -> Rectangle<i32, Logical> {
+fn drawn_area(window: &Window) -> Rectangle<i32, Logical> {
     let frame = window.frame();
     let geometry = window.surface.geometry();
     let mut surfaces = window.surface.bbox();
     surfaces.loc += window.content_origin() - geometry.loc;
     let framed = if window.gets_shadow() {
-        let margin = assets.shadows.margin();
+        let margin = Shadows::margin();
         Rectangle::new(
             frame.loc - Point::from((margin, margin)),
             frame.size + Size::from((2 * margin, 2 * margin)),

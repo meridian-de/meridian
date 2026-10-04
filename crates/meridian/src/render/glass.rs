@@ -143,7 +143,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
             let size = crate::shell::output_area(output).size;
             Panel {
                 id: &shell.scratchpad.pane,
-                glass: card.under(size, 0),
+                glass: card.across(size),
                 size: size.to_f64(),
             }
         });

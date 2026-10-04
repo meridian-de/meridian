@@ -19,6 +19,7 @@ use crate::{
     glass::{CardGlass, Glass},
     layers::usable_area,
     overview::{DARK_INK, Title, WHITE_INK, draw_title},
+    render::shadow::SliceIds,
     settings::Modifiers,
     state::State,
     window::{Window, WindowId},
@@ -37,8 +38,6 @@ const MARGIN: f64 = 48.0;
 pub const HIGHLIGHT: f64 = 8.0;
 pub const HIGHLIGHT_RADIUS: f64 = 14.0;
 pub const PANEL_RADIUS: f64 = 28.0;
-/// Premultiplied: the shell's cards, nearly opaque.
-pub const PANEL_COLOR: [f32; 4] = [0.2, 0.2, 0.213, 0.94];
 
 #[derive(Debug)]
 pub struct Switcher {
@@ -62,6 +61,7 @@ pub struct Switcher {
     /// highlight's.
     pub rim_ids: [Id; 3],
     pub highlight_rim_ids: [Id; 3],
+    pub shadow_ids: SliceIds,
 }
 
 /// A window's picture in the row.
@@ -179,6 +179,7 @@ impl State {
             highlight_id: Id::new(),
             rim_ids: [Id::new(), Id::new(), Id::new()],
             highlight_rim_ids: [Id::new(), Id::new(), Id::new()],
+            shadow_ids: std::array::from_fn(|_| Id::new()),
         });
         self.title_switcher();
     }
@@ -235,10 +236,10 @@ impl State {
 
     fn title_switcher(&mut self) {
         let font = self.shell.desktop.look.title_font.clone();
-        let ink = if self.shell.desktop.glass && !self.shell.desktop.look.dark {
-            DARK_INK
-        } else {
+        let ink = if self.shell.desktop.look.dark {
             WHITE_INK
+        } else {
+            DARK_INK
         };
         let Some(switcher) = self.shell.switcher.as_ref() else {
             return;
