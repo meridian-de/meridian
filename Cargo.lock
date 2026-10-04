@@ -1887,6 +1887,7 @@ dependencies = [
  "futures-util",
  "gbm",
  "gdk4-wayland",
+ "getrandom",
  "gio",
  "gio-unix",
  "glib",
@@ -1909,6 +1910,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-scanner",
+ "zeroize",
 ]
 
 [[package]]

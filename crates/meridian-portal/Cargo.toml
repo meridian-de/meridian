@@ -20,6 +20,7 @@ futures-channel = "0.3"
 futures-util = { workspace = true, features = ["async-await-macro", "std"] }
 gbm.workspace = true
 gdk-wayland.workspace = true
+getrandom = "0.4"
 gio.workspace = true
 gio-unix.workspace = true
 glib.workspace = true
@@ -39,10 +40,12 @@ tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 wayland-scanner.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true
 png.workspace = true
+rustix = { workspace = true, features = ["pipe"] }
 
 [lints]
 workspace = true

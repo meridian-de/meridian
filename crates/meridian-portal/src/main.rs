@@ -19,6 +19,7 @@ mod remotedesktop;
 mod request;
 mod screencast;
 mod screenshot;
+mod secret;
 mod session;
 mod settings;
 mod sharing;

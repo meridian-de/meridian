@@ -14,6 +14,7 @@ use crate::{
     remotedesktop::RemoteDesktop,
     screencast::{Recorder, ScreenCast},
     screenshot::Screenshot,
+    secret::Secret,
     session::Sessions,
     settings::Settings,
     sharing::Sharing,
@@ -85,6 +86,7 @@ pub struct Portal {
     _clipboard: Clipboard,
     _global_shortcuts: GlobalShortcuts,
     _input_capture: InputCapture,
+    _secret: Secret,
     _sharing: Sharing,
 }
 
@@ -106,6 +108,7 @@ impl Portal {
             _clipboard: Clipboard::export(connection, &sessions)?,
             _global_shortcuts: GlobalShortcuts::export(connection, wayland)?,
             _input_capture: InputCapture::export(connection, wayland)?,
+            _secret: Secret::export(connection)?,
             _sharing: Sharing::export(connection, &sessions)?,
         })
     }
