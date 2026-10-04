@@ -16,13 +16,15 @@ use std::{
 use adw::prelude::*;
 use gtk::{gdk, graphene, gsk};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use wayland_client::protocol::wl_output::Transform;
 
 use crate::{
     motion::{self, settings_if_installed},
     painted::Painted,
     session, sounds,
-    wayland::{PictureError, Wayland},
+    wayland::Wayland,
 };
+use meridian_capture::{CaptureError, Picture};
 use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::{gettext, gettext_f};
 
@@ -428,7 +430,7 @@ enum ShotError {
     #[error(transparent)]
     Ask(#[from] session::AskError),
     #[error(transparent)]
-    Picture(#[from] PictureError),
+    Picture(#[from] CaptureError),
     #[error("no display {0}")]
     NoDisplay(String),
     #[error("the display has no output")]
@@ -473,11 +475,34 @@ async fn freeze(
     let (Some(bare), Some(pointed)) = (bare, pointed) else {
         return Err(ShotError::NoPictures);
     };
+    let (bare, pointed) = futures_util::future::join(bare, pointed).await;
     let frozen = Frozen {
-        bare: bare.await?,
-        pointed: pointed.await?,
+        bare: upright(bare?),
+        pointed: upright(pointed?),
     };
     Ok((monitor, frozen))
+}
+
+fn upright(picture: Picture) -> gdk::Texture {
+    if picture.transform == Transform::Normal {
+        return picture.texture;
+    }
+    let (width, height) = picture.upright_size();
+    let snapshot = gtk::Snapshot::new();
+    picture.draw_upright(&snapshot);
+    let renderer = gsk::GLRenderer::new();
+    let turned = snapshot.to_node().filter(|_| {
+        gdk::Display::default()
+            .is_some_and(|display| renderer.realize_for_display(&display).is_ok())
+    });
+    let Some(node) = turned else {
+        tracing::warn!("a turned display is pictured as the compositor drew it");
+        return picture.texture;
+    };
+    let texture =
+        renderer.render_texture(&node, Some(&graphene::Rect::new(0.0, 0.0, width, height)));
+    renderer.unrealize();
+    texture
 }
 
 async fn picture_window((x, y): (i32, i32)) -> Result<gdk::Texture, ShotError> {

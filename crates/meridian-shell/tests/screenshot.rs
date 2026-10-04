@@ -253,6 +253,29 @@ fn control_print_saves_the_screen_without_the_tool() {
 }
 
 #[test]
+fn a_turned_screen_is_saved_the_right_way_round() {
+    let shots = Shots::start();
+    let mut randr = shots.session.command("wlr-randr");
+    randr.args(["--output", "HEADLESS-1", "--transform", "90"]);
+    let turned = shots.session.run(randr);
+    assert!(turned.status.success(), "{turned:?}");
+    shots.session.compositor().settle();
+    let screen = shots.session.compositor().outputs()[0].clone();
+    assert!(screen.height > screen.width, "{screen:?} not turned");
+    let window = shots.session.compositor().window(shots.id);
+    shots.session.compositor().chord(&["Control_L", "Print"]);
+    let (width, height, pixels) = picture(&shots.saved());
+    assert_eq!((width, height), (screen.width, screen.height));
+    let at = |x: i32, y: i32| {
+        let index = ((y - screen.y) * width + x - screen.x) as usize * 4;
+        [pixels[index], pixels[index + 1], pixels[index + 2]]
+    };
+    let (x, y) = (window.x + window.width / 4, window.y + window.height / 4);
+    assert_eq!(at(x, y), [0, 255, 0], "the window where it is");
+    assert_ne!(at(x, window.y + window.height + 20), [0, 255, 0]);
+}
+
+#[test]
 fn a_shot_taken_is_heard() {
     let shots = Shots::start();
     let daemon = Service::builder("org.meridian.Daemon")
