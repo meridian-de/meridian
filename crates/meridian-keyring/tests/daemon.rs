@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use gio::{DBusCallFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
 use meridian_keyring::control;
-use meridian_testing::wait_until;
+use meridian_testing::{Client, wait_until};
 
 use crate::support::*;
 
@@ -362,6 +362,35 @@ fn an_empty_password_makes_no_keyring() {
     let home = Home::new();
     assert_eq!(home.login(""), control::FAILED);
     assert!(!home.keyrings().join("login.keyring").exists());
+}
+
+#[test]
+fn only_the_login_hands_over_a_login() {
+    let mut home = Home::empty();
+    // Without the test named as the login, the test is any program of the
+    // user's.
+    let daemon = Client::start(home.command(env!("CARGO_BIN_EXE_meridian-keyring")), None);
+    home.start_with(daemon);
+    assert_eq!(home.login("planted"), control::REFUSED);
+    assert_eq!(
+        home.control(control::CHANGE, &[b"old", b"planted"]),
+        control::REFUSED
+    );
+    assert!(!home.keyrings().join("login.keyring").exists());
+    assert_eq!(home.control(control::START, &[]), control::DONE);
+}
+
+#[test]
+fn a_client_that_sends_nothing_holds_up_no_other() {
+    let home = Home::new();
+    let _silent = std::os::unix::net::UnixStream::connect(home.control_socket()).unwrap();
+    let started = std::time::Instant::now();
+    assert_eq!(home.control(control::START, &[]), control::DONE);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[test]

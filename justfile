@@ -28,10 +28,13 @@ systemunitdir := destdir + prefix + "/lib/systemd/system"
 sysusersdir := destdir + prefix + "/lib/sysusers.d"
 tmpfilesdir := destdir + prefix + "/lib/tmpfiles.d"
 sysconfdir := destdir + "/etc"
+# Where PAM looks for modules: lib64/security on Fedora, lib/security elsewhere.
+pamdir := destdir + env("PAM_MODULE_DIR", "/usr/lib64/security")
 release := "target/release"
 schema_dir := "target/schemas"
 check_dir := "target/check"
 programs := "mdm meridian meridian-greeter meridian-lock meridian-settings meridian-shell"
+pam_module := "libpam_meridian_keyring.so"
 helpers := "meridian-daemon meridian-dmem meridian-keyring meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
@@ -99,7 +102,7 @@ po: pot
 
 # Install the release build. Does not build: run `just build` first.
 install:
-    @for program in {{programs}} {{helpers}}; do test -x {{release}}/$program || { echo "error: {{release}}/$program missing; run 'just build' first" >&2; exit 1; }; done
+    @for program in {{programs}} {{helpers}} {{pam_module}}; do test -x {{release}}/$program || { echo "error: {{release}}/$program missing; run 'just build' first" >&2; exit 1; }; done
     for program in {{programs}}; do install -Dm755 {{release}}/$program {{bindir}}/$program; done
     for program in {{helpers}}; do install -Dm755 {{release}}/$program {{libexecdir}}/$program; done
     # Shell completions, which ask meridian itself what to offer as they go.
@@ -116,6 +119,8 @@ install:
     # The display manager: its service, its PAM services and the login screen's user.
     install -Dm644 data/meridian-login.pam {{sysconfdir}}/pam.d/meridian-login
     install -Dm644 data/meridian-greeter.pam {{sysconfdir}}/pam.d/meridian-greeter
+    # Their keyring module, which hands the login password to the keyring.
+    install -Dm755 {{release}}/{{pam_module}} {{pamdir}}/pam_meridian_keyring.so
     install -Dm644 data/meridian-dm.sysusers {{sysusersdir}}/meridian-dm.conf
     install -Dm644 data/meridian-dm.tmpfiles {{tmpfilesdir}}/meridian-dm.conf
     mkdir -p {{systemunitdir}}
@@ -169,6 +174,7 @@ uninstall:
     rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml {{datadir}}/glib-2.0/schemas/90_meridian.gschema.override
     rm -f {{datadir}}/xdg-desktop-portal/portals/meridian.portal {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter
+    rm -f {{pamdir}}/pam_meridian_keyring.so
     rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/meridian-mimeapps.list

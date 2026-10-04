@@ -82,13 +82,24 @@ impl Home {
         command
     }
 
+    /// The daemon, taking logins from the test as from the login.
     pub fn spawn_daemon(&self) -> Client {
-        Client::start(self.command(env!("CARGO_BIN_EXE_meridian-keyring")), None)
+        let mut command = self.command(env!("CARGO_BIN_EXE_meridian-keyring"));
+        command.env(
+            control::LOGIN_UID,
+            rustix::process::getuid().as_raw().to_string(),
+        );
+        Client::start(command, None)
     }
 
     /// Starts the daemon and waits for it to take its name and socket.
     pub fn start(&mut self) {
-        self.daemon = Some(self.spawn_daemon());
+        self.start_with(self.spawn_daemon());
+    }
+
+    /// Waits for `daemon` to take its name and socket.
+    pub fn start_with(&mut self, daemon: Client) {
+        self.daemon = Some(daemon);
         let connection = self.bus.connect();
         wait_until("the daemon on the bus", || {
             self.bus.has_owner(&connection, NAME) && self.control_socket().exists()

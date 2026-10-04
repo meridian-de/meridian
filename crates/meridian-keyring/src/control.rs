@@ -1,6 +1,9 @@
 //! The control socket, `$XDG_RUNTIME_DIR/meridian/keyring/control`, which
 //! the PAM module hands the login password to. Only the user and root may
-//! connect.
+//! connect, and only the login, a process of root's, may hand over a login
+//! or a change of password: one of the user's programs could otherwise
+//! leave a password of its choosing to wrap the login keyring with. The
+//! lock screen, the user's own, only unlocks.
 //!
 //! A request is "MKC1", an operation byte, then the operation's strings,
 //! each a u32 little-endian length and bytes. The answer is one byte.
@@ -16,6 +19,11 @@ use std::{
     },
     path::{Path, PathBuf},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
     time::Duration,
 };
 
@@ -39,6 +47,13 @@ pub const FAILED: u8 = 2;
 pub const REFUSED: u8 = 3;
 
 const MAX_PASSWORD: usize = 1024;
+/// Requests read at once, each on a thread of its own so that a client slow
+/// to send holds up nothing else.
+const MAX_READING: usize = 16;
+/// Names the user id the tests hand logins over from, as they cannot be
+/// root. Whoever can set the daemon's environment can as well run another
+/// program in its place, so this opens nothing.
+pub const LOGIN_UID: &str = "MERIDIAN_KEYRING_LOGIN_UID";
 
 /// The control socket's directory and path under `runtime`.
 pub fn socket_path(runtime: &Path) -> PathBuf {
@@ -63,12 +78,13 @@ pub fn listen(path: &Path, daemon: &Rc<Daemon>) -> io::Result<UnixListener> {
     listener.set_nonblocking(true)?;
     let accepting = listener.try_clone()?;
     let weak = Rc::downgrade(daemon);
+    let reading = Arc::new(AtomicUsize::new(0));
     glib_unix::unix_fd_add_local(listener.as_raw_fd(), glib::IOCondition::IN, move |_, _| {
         let Some(daemon) = weak.upgrade() else {
             return glib::ControlFlow::Break;
         };
         while let Ok((stream, _)) = accepting.accept() {
-            take(stream, &daemon);
+            take(stream, &daemon, &reading);
         }
         glib::ControlFlow::Continue
     });
@@ -89,34 +105,76 @@ fn bind(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-fn take(stream: UnixStream, daemon: &Rc<Daemon>) {
-    let allowed = rustix::net::sockopt::socket_peercred(&stream).is_ok_and(|peer| {
-        let uid = peer.uid.as_raw();
-        uid == 0 || uid == rustix::process::getuid().as_raw()
-    });
-    let mut stream = stream;
-    if !allowed {
+fn take(mut stream: UnixStream, daemon: &Rc<Daemon>, reading: &Arc<AtomicUsize>) {
+    let own = rustix::process::getuid().as_raw();
+    let Some(peer) = rustix::net::sockopt::socket_peercred(&stream)
+        .ok()
+        .filter(|peer| peer.uid.as_raw() == 0 || peer.uid.as_raw() == own)
+    else {
         let _ = stream.write_all(&[REFUSED]);
         return;
+    };
+    let login = runs_as(peer.pid, login_uid());
+    if reading.fetch_add(1, Ordering::SeqCst) >= MAX_READING {
+        reading.fetch_sub(1, Ordering::SeqCst);
+        let _ = stream.write_all(&[FAILED]);
+        return;
     }
-    let request = stream
-        .set_nonblocking(false)
-        .and_then(|()| stream.set_read_timeout(Some(Duration::from_secs(2))))
-        .map_err(|error| error.to_string())
-        .and_then(|()| read_request(&mut stream));
-    match request {
-        Ok(request) => {
-            let daemon = Rc::clone(daemon);
-            glib::spawn_future_local(async move {
-                let answer = daemon.control(request).await;
-                let _ = stream.write_all(&[answer]);
-            });
-        }
-        Err(error) => {
-            tracing::warn!("a control request did not read: {error}");
-            let _ = stream.write_all(&[FAILED]);
-        }
+    let (read, request) = futures_channel::oneshot::channel();
+    let counted = Arc::clone(reading);
+    let spawned = thread::Builder::new()
+        .name("keyring control".to_owned())
+        .spawn(move || {
+            let request = stream
+                .set_nonblocking(false)
+                .and_then(|()| stream.set_read_timeout(Some(Duration::from_secs(2))))
+                .and_then(|()| stream.set_write_timeout(Some(Duration::from_secs(2))))
+                .map_err(|error| error.to_string())
+                .and_then(|()| read_request(&mut stream));
+            counted.fetch_sub(1, Ordering::SeqCst);
+            let _ = read.send((request, stream));
+        });
+    if spawned.is_err() {
+        reading.fetch_sub(1, Ordering::SeqCst);
+        return;
     }
+    let daemon = Rc::clone(daemon);
+    glib::spawn_future_local(async move {
+        let Ok((request, mut stream)) = request.await else {
+            return;
+        };
+        let answer = match request {
+            Ok(Request::Login(_) | Request::Change { .. }) if !login => {
+                tracing::warn!("a login handed over by a program that is not the login");
+                REFUSED
+            }
+            Ok(request) => daemon.control(request).await,
+            Err(error) => {
+                tracing::warn!("a control request did not read: {error}");
+                FAILED
+            }
+        };
+        let _ = stream.write_all(&[answer]);
+    });
+}
+
+fn login_uid() -> u32 {
+    std::env::var(LOGIN_UID)
+        .ok()
+        .and_then(|uid| uid.parse().ok())
+        .unwrap_or(0)
+}
+
+fn runs_as(pid: rustix::process::Pid, uid: u32) -> bool {
+    let pid = rustix::process::Pid::as_raw(Some(pid));
+    std::fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|status| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("Uid:"))
+            .and_then(|ids| ids.split_whitespace().next())
+            .and_then(|real| real.parse::<u32>().ok())
+            == Some(uid)
+    })
 }
 
 fn read_request(stream: &mut impl Read) -> Result<Request, String> {

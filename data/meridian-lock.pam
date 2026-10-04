@@ -1,4 +1,6 @@
 #%PAM-1.0
-# Only the auth stack is used: the lock asks for the password of a user who
-# is already logged in.
-auth include login
+# Only auth is used: the lock asks for the password of a user who is already
+# logged in, and once it is accepted the keyring module hands it to their
+# keyring.
+auth substack login
+auth optional pam_meridian_keyring.so unlock

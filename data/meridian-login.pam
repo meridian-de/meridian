@@ -1,6 +1,12 @@
 #%PAM-1.0
-# Logging in from the login screen is logging in.
-auth     include login
+# Logging in from the login screen is logging in. The keyring module after
+# each stack keeps the password, and at session open hands it to the user's
+# keyring. The substack keeps a module of the login stack that suffices from
+# ending auth before the keyring module has the password.
+auth     substack login
+auth     optional pam_meridian_keyring.so
 account  include login
-password include login
+password substack login
+password optional pam_meridian_keyring.so
 session  include login
+session  optional pam_meridian_keyring.so

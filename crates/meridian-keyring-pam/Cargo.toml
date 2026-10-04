@@ -1,0 +1,26 @@
+[package]
+name = "meridian-keyring-pam"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Hands the login password to the Meridian keyring, which it unlocks"
+repository.workspace = true
+publish = false
+
+[lib]
+name = "pam_meridian_keyring"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libpam-sys.workspace = true
+libc.workspace = true
+rustix = { workspace = true, features = ["process", "thread"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+meridian-keyring = { path = "../meridian-keyring" }
+tempfile.workspace = true
+
+[lints]
+workspace = true
