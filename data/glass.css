@@ -31,7 +31,7 @@
     --backdrop-background: #fbfbfd;
     --backdrop-text-shadow: none;
     --backdrop-tile: alpha(white, 0.55);
-    --backdrop-tile-shine: inset 0 1px alpha(white, 0.7), 0 1px 3px alpha(black, 0.08);
+    --backdrop-tile-shine: inset 0 1px alpha(white, 0.5), 0 1px 3px alpha(black, 0.08);
     --control-fill: alpha(currentColor, 0.1);
     --control-hover: alpha(currentColor, 0.16);
     --control-pressed: alpha(currentColor, 0.22);
@@ -65,15 +65,16 @@
 .glass.light {
     --glass-background: alpha(#fbfbfd, 0.05);
     --glass-foreground: #1c1c20;
-    --glass-rim: alpha(white, 0.4);
-    --glass-shine: inset 0 1px alpha(white, 0.7), inset 0 -1px alpha(white, 0.15);
+    /* White on light glass reads as a glare, not an edge. */
+    --glass-rim: alpha(black, 0.08);
+    --glass-shine: inset 0 1px alpha(white, 0.5);
 }
 /* A control set into glass catches the light as the glass does. */
 .glass-inset {
     box-shadow: inset 0 0 0 1px alpha(white, 0.12), inset 0 1px alpha(white, 0.2);
 }
 .glass-inset.light {
-    box-shadow: inset 0 0 0 1px alpha(white, 0.4), inset 0 1px alpha(white, 0.7);
+    box-shadow: inset 0 0 0 1px alpha(black, 0.05), inset 0 1px alpha(white, 0.35);
 }
 .glass.glass-bar {
     --glass-depth: 0 2px 8px alpha(black, 0.2);

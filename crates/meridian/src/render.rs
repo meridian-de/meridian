@@ -817,17 +817,10 @@ impl Painter<'_> {
         let rim = CardGlass::of(self.look.dark).rim;
         // All round, then moved down and up by a pixel.
         let insets = [[1.0; 4], [0.0, 1.0, 0.0, -1.0], [0.0, -1.0, 0.0, 1.0]];
-        for ((id, white), inset) in rims.iter().zip(rim).zip(insets) {
+        for ((id, color), inset) in rims.iter().zip(rim).zip(insets) {
             self.elements.push(OutputElement::Shape(
-                RoundedRect::new(
-                    id.clone(),
-                    &self.assets.shaders,
-                    area,
-                    [white; 4],
-                    radii,
-                    alpha,
-                )
-                .hollowed(inset),
+                RoundedRect::new(id.clone(), &self.assets.shaders, area, color, radii, alpha)
+                    .hollowed(inset),
             ));
         }
         self.elements.push(OutputElement::Shape(RoundedRect::new(
