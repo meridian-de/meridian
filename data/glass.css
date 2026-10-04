@@ -20,7 +20,8 @@
 
    and "light" too in the light style, with the contrast set light, or dark
    otherwise. The shapes sent are rounded as the parts' border-radius. A
-   part's rim is drawn inside it, so it has no border of its own. */
+   part's rim is drawn inside it, so it has no border of its own. A dialog's
+   boxed lists take the class "dialog-list", with glass or without. */
 
 /* A card without glass, and what is all of the screen, in the style there
    is. */
@@ -90,6 +91,18 @@
 }
 .glass.glass-dialog.light {
     --glass-background: alpha(#fbfbfd, 0.7);
+}
+/* A dialog's lists, as round as the shell's rows. */
+list.boxed-list.dialog-list {
+    border-radius: 20px;
+}
+list.boxed-list.dialog-list > row:first-child {
+    border-top-left-radius: 20px;
+    border-top-right-radius: 20px;
+}
+list.boxed-list.dialog-list > row:last-child {
+    border-bottom-left-radius: 20px;
+    border-bottom-right-radius: 20px;
 }
 /* A dialog's lists and its default button, set into its glass. */
 .glass.glass-dialog .boxed-list {

@@ -25,7 +25,7 @@ use self::protocol::{
 };
 
 const STYLE: &str = include_str!("../../../data/glass.css");
-const LIST_RADIUS: i32 = 12;
+const LIST_RADIUS: i32 = 20;
 
 mod protocol {
     #![allow(
@@ -293,12 +293,13 @@ impl Glass {
         self.style(&pane.borrow());
     }
 
-    /// Makes every boxed list under `root` a pane set into the glass it is
-    /// on, rounded as libadwaita rounds one.
+    /// Makes every boxed list under `root` one of a dialog's, rounder than
+    /// libadwaita has it, and a pane set into the glass it is on.
     pub fn make_lists(self: &Rc<Self>, root: &impl IsA<gtk::Widget>) {
         let mut within = vec![root.as_ref().clone()];
         while let Some(part) = within.pop() {
             if part.has_css_class("boxed-list") {
+                part.add_css_class("dialog-list");
                 self.make(&part, Corners::Radius(LIST_RADIUS), Tier::Inset);
             }
             within.extend(std::iter::successors(
