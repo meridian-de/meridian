@@ -15,10 +15,10 @@ path = "src/main.rs"
 [dependencies]
 adw = { workspace = true, features = ["v1_9"] }
 bitflags.workspace = true
-drm = "0.14"
+drm.workspace = true
 futures-channel = "0.3"
 futures-util = { workspace = true, features = ["async-await-macro", "std"] }
-gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
+gbm.workspace = true
 gdk-wayland.workspace = true
 gio.workspace = true
 gio-unix.workspace = true
@@ -26,6 +26,7 @@ glib.workspace = true
 glib-unix.workspace = true
 gtk = { workspace = true, features = ["v4_22"] }
 libc.workspace = true
+meridian-capture.workspace = true
 meridian-glass.workspace = true
 meridian-i18n.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }

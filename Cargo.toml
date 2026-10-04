@@ -12,7 +12,9 @@ repository = "https://github.com/sachesi/meridian"
 [workspace.dependencies]
 adw = { package = "libadwaita", version = "0.9" }
 bitflags = "2.13"
+drm = "0.14"
 futures-util = { version = "0.3", default-features = false }
+gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
 gdk-wayland = { package = "gdk4-wayland", version = "0.11" }
 gio = "0.22"
 gio-unix = "0.22"
@@ -24,6 +26,7 @@ hound = "3.5"
 lewton = "0.10"
 libc = "0.2"
 libpam-sys = "0.2"
+meridian-capture = { path = "crates/meridian-capture" }
 meridian-displays = { path = "crates/meridian-displays" }
 meridian-dmem = { path = "crates/meridian-dmem" }
 meridian-face = { path = "crates/meridian-face" }

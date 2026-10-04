@@ -3,7 +3,9 @@
 use gtk::{gdk, graphene, gsk, prelude::*};
 use wayland_client::protocol::wl_output::Transform;
 
-use crate::{capture::Picture, wayland::Area};
+use meridian_capture::Picture;
+
+use crate::wayland::Area;
 
 /// A picture of an output, and where the output sits in the layout.
 pub struct Piece {
@@ -50,7 +52,7 @@ impl Composer {
         let scale = pieces
             .iter()
             .filter(|piece| piece.area.width > 0)
-            .map(|piece| upright(&piece.picture).0 / piece.area.width as f32)
+            .map(|piece| piece.picture.upright_size().0 / piece.area.width as f32)
             .fold(1.0, f32::max);
 
         let snapshot = gtk::Snapshot::new();
@@ -62,7 +64,7 @@ impl Composer {
         );
         snapshot.append_color(&gdk::RGBA::BLACK, &bounds);
         for piece in pieces {
-            let (width, height) = upright(&piece.picture);
+            let (width, height) = piece.picture.upright_size();
             snapshot.save();
             snapshot.translate(&graphene::Point::new(
                 (piece.area.x - left) as f32 * scale,
@@ -72,7 +74,7 @@ impl Composer {
                 piece.area.width as f32 * scale / width,
                 piece.area.height as f32 * scale / height,
             );
-            draw_upright(&snapshot, &piece.picture);
+            piece.picture.draw_upright(&snapshot);
             snapshot.restore();
         }
         let node = snapshot.to_node()?;
@@ -84,54 +86,4 @@ impl Drop for Composer {
     fn drop(&mut self) {
         self.renderer.unrealize();
     }
-}
-
-fn turned(transform: Transform) -> bool {
-    matches!(
-        transform,
-        Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
-    )
-}
-
-fn upright(picture: &Picture) -> (f32, f32) {
-    let (width, height) = (
-        picture.texture.width() as f32,
-        picture.texture.height() as f32,
-    );
-    if turned(picture.transform) {
-        (height, width)
-    } else {
-        (width, height)
-    }
-}
-
-/// Draws the picture the right way round at the origin: the compositor
-/// drew it turned counter-clockwise, and flipped first for the flipped
-/// transforms, so it is turned clockwise and flipped back.
-fn draw_upright(snapshot: &gtk::Snapshot, picture: &Picture) {
-    let (width, height) = (
-        picture.texture.width() as f32,
-        picture.texture.height() as f32,
-    );
-    let (upright_width, _) = upright(picture);
-    let flipped = matches!(
-        picture.transform,
-        Transform::Flipped | Transform::Flipped90 | Transform::Flipped180 | Transform::Flipped270
-    );
-    if flipped {
-        snapshot.translate(&graphene::Point::new(upright_width, 0.0));
-        snapshot.scale(-1.0, 1.0);
-    }
-    let (offset, angle) = match picture.transform {
-        Transform::_90 | Transform::Flipped90 => ((height, 0.0), 90.0),
-        Transform::_180 | Transform::Flipped180 => ((width, height), 180.0),
-        Transform::_270 | Transform::Flipped270 => ((0.0, width), 270.0),
-        _ => ((0.0, 0.0), 0.0),
-    };
-    snapshot.translate(&graphene::Point::new(offset.0, offset.1));
-    snapshot.rotate(angle);
-    snapshot.append_texture(
-        &picture.texture,
-        &graphene::Rect::new(0.0, 0.0, width, height),
-    );
 }

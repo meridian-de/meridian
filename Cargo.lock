@@ -1454,6 +1454,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-capture"
+version = "0.1.0"
+dependencies = [
+ "drm",
+ "gbm",
+ "glib",
+ "gtk4",
+ "rustix 1.1.5",
+ "thiserror",
+ "wayland-client",
+ "wayland-protocols",
+]
+
+[[package]]
 name = "meridian-daemon"
 version = "0.1.0"
 dependencies = [
@@ -1639,6 +1653,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "libc",
+ "meridian-capture",
  "meridian-glass",
  "meridian-i18n",
  "meridian-testing",

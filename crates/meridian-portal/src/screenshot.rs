@@ -12,10 +12,11 @@ use futures_util::future;
 use gio::DBusConnection;
 use glib::{Variant, VariantDict, variant::ObjectPath};
 use gtk::{gdk, prelude::*};
+use meridian_capture::CaptureError;
 use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
-    capture::{CaptureError, capture},
+    capture::capture,
     compose::{Composer, Piece},
     options,
     portal::{self, OBJECT_PATH, Registration, Response},
