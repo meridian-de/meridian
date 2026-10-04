@@ -5,6 +5,7 @@
 mod agent;
 mod authentication;
 mod helper;
+mod overlay;
 
 use std::{cell::RefCell, rc::Rc};
 

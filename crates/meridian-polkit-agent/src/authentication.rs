@@ -4,23 +4,22 @@
 
 use std::{
     cell::{Cell, RefCell},
-    f64::consts::TAU,
     rc::{Rc, Weak},
 };
 
 use adw::prelude::*;
 use gio::DBusMethodInvocation;
-use gtk::{Justification, Orientation, gdk};
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk::{Orientation, gdk};
 use nix::unistd::{Uid, User};
 
 use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::{gettext, gettext_f};
-use meridian_motion::Spring;
 
-use crate::helper::{Helper, Said};
+use crate::{
+    helper::{Helper, Said},
+    overlay::{Overlay, label},
+};
 
-const CARD_RADIUS: i32 = 28;
 const CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
 const FAILED: &str = "org.freedesktop.PolicyKit1.Error.Failed";
 
@@ -67,10 +66,7 @@ pub struct Authentication {
 }
 
 struct Window {
-    window: gtk::Window,
-    dim: adw::Bin,
-    coming: adw::SpringAnimation,
-    card: gtk::Box,
+    overlay: Overlay,
     users: Option<adw::ComboRow>,
     password: adw::PasswordEntryRow,
     status: gtk::Label,
@@ -131,7 +127,7 @@ impl Authentication {
         };
         self.helper.replace(None);
         if let Some(window) = self.window.take() {
-            window.leave();
+            window.overlay.leave();
         }
         match result {
             Ok(()) => invocation.return_value(None),
@@ -181,14 +177,9 @@ impl Authentication {
         buttons.append(&authenticate);
         content.append(&buttons);
 
-        let dim = adw::Bin::builder()
-            .css_classes(["authentication-dim"])
-            .child(&content)
-            .opacity(0.0)
-            .build();
-        let window = over_everything(&dim, &authenticate);
+        let overlay = Overlay::new(&title(), content, &authenticate);
+        let window = &overlay.window;
         let glass = Glass::shared();
-        glass.make(&content, Corners::Radius(CARD_RADIUS), Tier::Dialog);
         for button in [&cancel, &authenticate] {
             glass.make(button, Corners::Pill, Tier::Inset);
         }
@@ -218,14 +209,9 @@ impl Authentication {
             glib::Propagation::Stop
         });
         window.add_controller(keys);
-        window.present();
-        let coming = fading(&dim, 1.0);
-        coming.play();
+        overlay.present();
         Window {
-            window,
-            dim,
-            coming,
-            card: content,
+            overlay,
             users,
             password,
             status,
@@ -344,7 +330,7 @@ impl Authentication {
                     self.show_status(&gettext("Sorry, that didn’t work. Please try again."), true);
                 }
                 if let Some(window) = &*self.window.borrow() {
-                    window.card.add_css_class("refused");
+                    window.overlay.card.add_css_class("refused");
                 }
                 self.converse();
             }
@@ -374,83 +360,20 @@ impl Authentication {
         // The entry is made insensitive while PAM checks the password;
         // losing sensitivity with the focus still in it leaves GtkText
         // without the focus-out it expects.
-        gtk::prelude::GtkWindowExt::set_focus(&window.window, None::<&gtk::Widget>);
+        gtk::prelude::GtkWindowExt::set_focus(&window.overlay.window, None::<&gtk::Widget>);
         window.password.set_sensitive(false);
         window.authenticate.set_sensitive(false);
         window.status.set_visible(false);
-        window.card.remove_css_class("refused");
+        window.overlay.card.remove_css_class("refused");
         helper.answer(&window.password.text());
         window.password.set_text("");
     }
-}
-
-impl Window {
-    fn leave(self) {
-        self.window.set_keyboard_mode(KeyboardMode::None);
-        if let Some(surface) = self.window.surface() {
-            surface.set_input_region(Some(&gtk::cairo::Region::create()));
-        }
-        self.coming.pause();
-        let going = fading(&self.dim, 0.0);
-        going.set_initial_velocity(self.coming.velocity());
-        going.connect_done(move |_| self.window.destroy());
-        going.play();
-    }
-}
-
-fn over_everything(dim: &adw::Bin, authenticate: &gtk::Button) -> gtk::Window {
-    let window = gtk::Window::builder()
-        .title(title())
-        .css_classes(["authentication"])
-        .child(dim)
-        .default_widget(authenticate)
-        .build();
-    window.init_layer_shell();
-    window.set_namespace(Some("authentication"));
-    window.set_layer(Layer::Overlay);
-    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-        window.set_anchor(edge, true);
-    }
-    window.set_exclusive_zone(-1);
-    window.set_keyboard_mode(KeyboardMode::Exclusive);
-    window
-}
-
-fn fading(dim: &adw::Bin, opacity: f64) -> adw::SpringAnimation {
-    let response = Spring::SWIFT.at_speed(speed()).response;
-    adw::SpringAnimation::builder()
-        .widget(dim)
-        .target(&adw::PropertyAnimationTarget::new(dim, "opacity"))
-        .value_from(dim.opacity())
-        .value_to(opacity)
-        .spring_params(&adw::SpringParams::new(1.0, 1.0, (TAU / response).powi(2)))
-        .build()
-}
-
-fn speed() -> f64 {
-    const APPEARANCE: &str = "org.meridian.appearance";
-    gio::SettingsSchemaSource::default()
-        .and_then(|schemas| schemas.lookup(APPEARANCE, true))
-        .filter(|schema| schema.has_key("animation-speed"))
-        .map_or(1.0, |_| {
-            gio::Settings::new(APPEARANCE).double("animation-speed")
-        })
 }
 
 fn dismiss(authentication: &Weak<Authentication>) {
     if let Some(authentication) = authentication.upgrade() {
         authentication.finish(Err(&Refusal::DISMISSED));
     }
-}
-
-fn label(text: &str, style: &str) -> gtk::Label {
-    gtk::Label::builder()
-        .label(text)
-        .wrap(true)
-        .max_width_chars(36)
-        .justify(Justification::Center)
-        .css_classes([style])
-        .build()
 }
 
 fn display_name(uid: u32) -> String {
