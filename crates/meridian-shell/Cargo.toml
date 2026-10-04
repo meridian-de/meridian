@@ -23,6 +23,7 @@ meridian-glass.workspace = true
 meridian-i18n.workspace = true
 meridian-media.workspace = true
 meridian-motion.workspace = true
+png.workspace = true
 rustix = { workspace = true, features = ["event", "fs"] }
 serde_json.workspace = true
 thiserror.workspace = true

@@ -1711,6 +1711,7 @@ dependencies = [
  "meridian-media",
  "meridian-motion",
  "meridian-testing",
+ "png",
  "rustix 1.1.5",
  "serde_json",
  "thiserror",

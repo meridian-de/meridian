@@ -11,12 +11,13 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
+    sync::atomic::{AtomicU32, Ordering},
 };
 
 use adw::prelude::*;
 use gtk::{gdk, graphene, gsk};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-use wayland_client::protocol::wl_output::Transform;
+use wayland_client::protocol::wl_output::{Transform, WlOutput};
 
 use crate::{
     motion::{self, settings_if_installed},
@@ -36,6 +37,7 @@ const SCREEN_ACTION: &str = "screenshot-screen";
 const WINDOW_ACTION: &str = "screenshot-window";
 const FOLDER: &str = "screenshot-folder";
 const POINTER: &str = "screenshot-pointer";
+const COMPRESSION: &str = "screenshot-compression";
 const DIM: f32 = 0.45;
 const LEAST_DRAG: f64 = 4.0;
 /// How far under the top bar the tool's bar hangs, as far as the cards that
@@ -92,7 +94,6 @@ pub struct Screenshots {
     tool: RefCell<Option<Rc<Tool>>>,
     opening: Cell<bool>,
     told: RefCell<HashMap<u32, PathBuf>>,
-    last: RefCell<Option<(u32, gdk::Texture)>>,
     heard: RefCell<Option<gio::SignalSubscription>>,
 }
 
@@ -112,7 +113,6 @@ impl Screenshots {
             tool: RefCell::default(),
             opening: Cell::new(false),
             told: RefCell::default(),
-            last: RefCell::default(),
             heard: RefCell::default(),
         });
         let action = gio::SimpleAction::new(ACTION, None);
@@ -167,29 +167,32 @@ impl Screenshots {
         let pointer = self.shows_pointer();
         let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
         glib::spawn_future_local(async move {
-            let frozen = match freeze(&wayland, None).await {
-                Ok((_, frozen)) => frozen,
+            let shot = match picture_display(&wayland, pointer).await {
+                Ok(shot) => shot,
                 Err(error) => {
                     tracing::warn!("no screenshot: {error}");
                     return;
                 }
             };
             if let Some(screenshots) = weak.upgrade() {
-                screenshots.keep(frozen.picture(pointer));
+                screenshots.keep(&shot);
             }
         });
     }
 
     fn keep_window(self: &Rc<Self>, point: (i32, i32)) {
-        let weak = Rc::downgrade(self);
+        sounds::play("screen-capture");
+        let (weak, folder, small) = (Rc::downgrade(self), self.folder(), self.small());
         glib::spawn_future_local(async move {
-            match picture_window(point).await {
-                Ok(shot) => {
-                    if let Some(screenshots) = weak.upgrade() {
-                        screenshots.keep(&shot);
-                    }
+            let written = match picture_window(point, &folder, small).await {
+                Ok(written) => written,
+                Err(error) => {
+                    tracing::warn!("no screenshot: {error}");
+                    return;
                 }
-                Err(error) => tracing::warn!("no screenshot: {error}"),
+            };
+            if let Some(screenshots) = weak.upgrade() {
+                screenshots.put_away(written).await;
             }
         });
     }
@@ -259,38 +262,51 @@ impl Screenshots {
             )
     }
 
+    fn small(&self) -> bool {
+        self.settings
+            .as_ref()
+            .filter(|settings| motion::has_key(settings, COMPRESSION))
+            .is_some_and(|settings| settings.string(COMPRESSION) == "small")
+    }
+
     fn keep(self: &Rc<Self>, shot: &gdk::Texture) {
         sounds::play("screen-capture");
-        let folder = self.folder();
-        let name = glib::DateTime::now_local()
-            // Translators: a file name, with the date and time as strftime writes them.
-            .and_then(|now| now.format(&gettext("Screenshot From %Y-%m-%d %H-%M-%S.png")))
-            .map_or_else(|_| gettext("Screenshot.png"), |name| name.to_string());
-        let path = folder.join(name);
-        let (weak, shot) = (Rc::downgrade(self), shot.clone());
+        let pixels = Pixels::of(shot);
+        let (weak, folder, small) = (Rc::downgrade(self), self.folder(), self.small());
         glib::spawn_future_local(async move {
-            let png = match save(&shot, &path).await {
-                Ok(png) => png,
+            let written = match write_aside(pixels, &folder, small).await {
+                Ok(written) => written,
                 Err(error) => {
                     tracing::warn!("{error}");
                     return;
                 }
             };
-            let Some(screenshots) = weak.upgrade() else {
-                return;
-            };
-            // Copied whichever surface has the keyboard, as GTK's own
-            // clipboard can only while one of the shell's does.
-            if !screenshots.wayland.copy_png(&png)
-                && let Some(display) = gdk::Display::default()
-            {
-                display.clipboard().set_texture(&shot);
+            if let Some(screenshots) = weak.upgrade() {
+                screenshots.put_away(written).await;
             }
-            screenshots.tell(shot, path).await;
         });
     }
 
-    async fn tell(self: &Rc<Self>, shot: gdk::Texture, path: PathBuf) {
+    async fn put_away(self: &Rc<Self>, written: Written) {
+        self.copy(&written.png);
+        match written.put_away().await {
+            Ok(path) => self.tell(path).await,
+            Err(error) => tracing::warn!("{error}"),
+        }
+    }
+
+    fn copy(&self, png: &glib::Bytes) {
+        if !self.wayland.copy_png(png)
+            && let Some(display) = gdk::Display::default()
+        {
+            display
+                .clipboard()
+                .set_content(Some(&gdk::ContentProvider::for_bytes("image/png", png)))
+                .unwrap_or_else(|error| tracing::warn!("a screenshot was not copied: {error}"));
+        }
+    }
+
+    async fn tell(self: &Rc<Self>, path: PathBuf) {
         let bus = match gio::bus_get_future(gio::BusType::Session).await {
             Ok(bus) => bus,
             Err(error) => {
@@ -338,7 +354,6 @@ impl Screenshots {
         match told.map(|reply| reply.get::<(u32,)>()) {
             Ok(Some((id,))) => {
                 self.told.borrow_mut().insert(id, path);
-                self.last.replace(Some((id, shot)));
             }
             Ok(None) => {}
             Err(error) => {
@@ -381,28 +396,14 @@ impl Screenshots {
         let Some(path) = self.told.borrow().get(&id).cloned() else {
             return;
         };
-        let last = self
-            .last
-            .borrow()
-            .as_ref()
-            .filter(|(last, _)| *last == id)
-            .map(|(_, shot)| shot.clone());
-        let shot = match last {
-            Some(shot) => shot,
-            None => match gdk::Texture::from_filename(&path) {
-                Ok(shot) => shot,
-                Err(error) => {
-                    tracing::warn!("{} cannot be opened: {error}", path.display());
-                    return;
-                }
-            },
-        };
-        editor::open(&self.application, &shot, path);
+        match gdk::Texture::from_filename(&path) {
+            Ok(shot) => editor::open(&self.application, &shot, path),
+            Err(error) => tracing::warn!("{} cannot be opened: {error}", path.display()),
+        }
     }
 
     fn forget(&self, id: u32) {
         self.told.borrow_mut().remove(&id);
-        self.last.borrow_mut().take_if(|(last, _)| *last == id);
     }
 }
 
@@ -437,12 +438,6 @@ enum ShotError {
     NoOutput,
     #[error("the compositor gives no pictures of displays")]
     NoPictures,
-    #[error("{}: {source}", .path.display())]
-    Load {
-        path: PathBuf,
-        #[source]
-        source: glib::Error,
-    },
     #[error("{0} was not saved")]
     Lost(String),
     #[error("{shown} was not saved: {source}")]
@@ -461,16 +456,7 @@ async fn freeze(
         Some(connector) => connector,
         None => session::pointer_output().await?,
     };
-    let monitor = gdk::Display::default()
-        .map(|display| display.monitors())
-        .iter()
-        .flat_map(|monitors| monitors.iter::<gdk::Monitor>().flatten())
-        .find(|monitor| monitor.connector().as_deref() == Some(connector.as_str()))
-        .ok_or(ShotError::NoDisplay(connector))?;
-    let output = monitor
-        .downcast_ref::<gdk_wayland::WaylandMonitor>()
-        .and_then(gdk_wayland::WaylandMonitor::wl_output)
-        .ok_or(ShotError::NoOutput)?;
+    let (monitor, output) = wl_output(&connector)?;
     let [bare, pointed] = [false, true].map(|pointer| wayland.picture_output(&output, pointer));
     let (Some(bare), Some(pointed)) = (bare, pointed) else {
         return Err(ShotError::NoPictures);
@@ -481,6 +467,20 @@ async fn freeze(
         pointed: upright(pointed?),
     };
     Ok((monitor, frozen))
+}
+
+fn wl_output(connector: &str) -> Result<(gdk::Monitor, WlOutput), ShotError> {
+    let monitor = gdk::Display::default()
+        .map(|display| display.monitors())
+        .iter()
+        .flat_map(|monitors| monitors.iter::<gdk::Monitor>().flatten())
+        .find(|monitor| monitor.connector().as_deref() == Some(connector))
+        .ok_or_else(|| ShotError::NoDisplay(connector.to_owned()))?;
+    let output = monitor
+        .downcast_ref::<gdk_wayland::WaylandMonitor>()
+        .and_then(gdk_wayland::WaylandMonitor::wl_output)
+        .ok_or(ShotError::NoOutput)?;
+    Ok((monitor, output))
 }
 
 fn upright(picture: Picture) -> gdk::Texture {
@@ -505,16 +505,28 @@ fn upright(picture: Picture) -> gdk::Texture {
     texture
 }
 
-async fn picture_window((x, y): (i32, i32)) -> Result<gdk::Texture, ShotError> {
-    let path = glib::user_runtime_dir().join(format!("window-shot-{}.png", std::process::id()));
-    let answer = session::ask_meridian(&[
-        "screenshot",
-        "--window-at",
-        &x.to_string(),
-        &y.to_string(),
-        &path.to_string_lossy(),
-    ])
-    .await?;
+async fn picture_display(wayland: &Wayland, pointer: bool) -> Result<gdk::Texture, ShotError> {
+    let connector = session::pointer_output().await?;
+    let output = wl_output(&connector)?.1;
+    let picture = wayland
+        .picture_output(&output, pointer)
+        .ok_or(ShotError::NoPictures)?;
+    Ok(upright(picture.await?))
+}
+
+async fn picture_window(
+    (x, y): (i32, i32),
+    folder: &Path,
+    small: bool,
+) -> Result<Written, ShotError> {
+    let part = part_in(folder).await?;
+    let (x, y) = (x.to_string(), y.to_string());
+    let path = part.to_string_lossy();
+    let mut words = vec!["screenshot", "--window-at", &x, &y, &path];
+    if small {
+        words.insert(1, "--small");
+    }
+    let answer = session::ask_meridian(&words).await?;
     let told: serde_json::Value = match serde_json::from_str(&answer) {
         Ok(told) => told,
         Err(source) => return Err(session::AskError::Unreadable { answer, source }.into()),
@@ -523,37 +535,161 @@ async fn picture_window((x, y): (i32, i32)) -> Result<gdk::Texture, ShotError> {
         let refused = told["error"].as_str().unwrap_or("no picture of the window");
         return Err(session::AskError::Refused(refused.to_owned()).into());
     }
-    let shot = gdk::Texture::from_filename(&path).map_err(|source| ShotError::Load {
-        path: path.clone(),
-        source,
-    });
-    let _ = std::fs::remove_file(&path);
-    shot
+    let read = part.clone();
+    let png = gio::spawn_blocking(move || std::fs::read(&read))
+        .await
+        .map_err(|_| ShotError::Lost(part.display().to_string()))?
+        .map_err(|source| ShotError::Unsaved {
+            shown: part.display().to_string(),
+            source,
+        })?;
+    Ok(Written {
+        png: glib::Bytes::from_owned(png),
+        part,
+    })
 }
 
-async fn save(shot: &gdk::Texture, path: &Path) -> Result<glib::Bytes, ShotError> {
-    let mut downloader = gdk::TextureDownloader::new(shot);
-    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
-    let (bytes, stride) = downloader.download_bytes();
-    let pixels = gdk::MemoryTexture::new(
-        shot.width(),
-        shot.height(),
-        gdk::MemoryFormat::R8g8b8a8,
-        &bytes,
-        stride,
-    );
-    let path = path.to_owned();
-    let shown = path.display().to_string();
-    gio::spawn_blocking(move || {
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
+struct Pixels {
+    bytes: glib::Bytes,
+    stride: usize,
+    width: u32,
+    height: u32,
+}
+
+impl Pixels {
+    fn of(shot: &gdk::Texture) -> Self {
+        let mut downloader = gdk::TextureDownloader::new(shot);
+        downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
+        let (bytes, stride) = downloader.download_bytes();
+        Self {
+            bytes,
+            stride,
+            width: shot.width().unsigned_abs(),
+            height: shot.height().unsigned_abs(),
         }
-        // Written aside and moved into place, so that no one sees half
-        // a picture.
+    }
+
+    fn png(&self, small: bool) -> Result<Vec<u8>, png::EncodingError> {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, self.width, self.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(if small {
+            png::Compression::Balanced
+        } else {
+            png::Compression::Fast
+        });
+        let mut writer = encoder.write_header()?;
+        let row = self.width as usize * 4;
+        if self.stride == row {
+            writer.write_image_data(&self.bytes)?;
+        } else {
+            let rows: Vec<u8> = self
+                .bytes
+                .chunks(self.stride)
+                .flat_map(|line| &line[..row])
+                .copied()
+                .collect();
+            writer.write_image_data(&rows)?;
+        }
+        writer.finish()?;
+        Ok(png)
+    }
+}
+
+struct Written {
+    png: glib::Bytes,
+    part: PathBuf,
+}
+
+impl Written {
+    async fn put_away(self) -> Result<PathBuf, ShotError> {
+        let name = glib::DateTime::now_local()
+            // Translators: a file name, with the date and time as strftime writes them.
+            .and_then(|now| now.format(&gettext("Screenshot From %Y-%m-%d %H-%M-%S.png")))
+            .map_or_else(|_| gettext("Screenshot.png"), |name| name.to_string());
+        let part = self.part;
+        let shown = part.display().to_string();
+        gio::spawn_blocking(move || name_new(&part, &name))
+            .await
+            .map_err(|_| ShotError::Lost(shown.clone()))?
+            .map_err(|source| ShotError::Unsaved { shown, source })
+    }
+}
+
+fn name_new(part: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let folder = part.parent().unwrap_or(Path::new("."));
+    let stem = name.strip_suffix(".png").unwrap_or(name);
+    for number in 1_u32.. {
+        let path = if number == 1 {
+            folder.join(name)
+        } else {
+            folder.join(format!("{stem} ({number}).png"))
+        };
+        match rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            part,
+            rustix::fs::CWD,
+            &path,
+            rustix::fs::RenameFlags::NOREPLACE,
+        ) {
+            Ok(()) => return Ok(path),
+            // Where the file system cannot keep a name from being taken,
+            // looking first is the best there is.
+            Err(rustix::io::Errno::INVAL) if !path.exists() => {
+                std::fs::rename(part, &path)?;
+                return Ok(path);
+            }
+            Err(rustix::io::Errno::EXIST | rustix::io::Errno::INVAL) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    unreachable!("a name is found before the numbers run out")
+}
+
+async fn part_in(folder: &Path) -> Result<PathBuf, ShotError> {
+    static WRITTEN: AtomicU32 = AtomicU32::new(0);
+    let part = folder.join(format!(
+        ".screenshot-{}-{}.part",
+        std::process::id(),
+        WRITTEN.fetch_add(1, Ordering::Relaxed)
+    ));
+    let shown = folder.display().to_string();
+    let folder = folder.to_owned();
+    gio::spawn_blocking(move || std::fs::create_dir_all(folder))
+        .await
+        .map_err(|_| ShotError::Lost(shown.clone()))?
+        .map_err(|source| ShotError::Unsaved { shown, source })?;
+    Ok(part)
+}
+
+async fn write_aside(pixels: Pixels, folder: &Path, small: bool) -> Result<Written, ShotError> {
+    let part = part_in(folder).await?;
+    let shown = part.display().to_string();
+    let png = gio::spawn_blocking(move || pixels.png(small))
+        .await
+        .map_err(|_| ShotError::Lost(shown.clone()))?
+        .map_err(|error| ShotError::Unsaved {
+            shown: shown.clone(),
+            source: std::io::Error::other(error),
+        })?;
+    let png = glib::Bytes::from_owned(png);
+    let (written, path) = (png.clone(), part.clone());
+    gio::spawn_blocking(move || std::fs::write(path, &written))
+        .await
+        .map_err(|_| ShotError::Lost(shown.clone()))?
+        .map_err(|source| ShotError::Unsaved { shown, source })?;
+    Ok(Written { png, part })
+}
+
+async fn save(shot: &gdk::Texture, path: &Path) -> Result<(), ShotError> {
+    let pixels = Pixels::of(shot);
+    let (path, shown) = (path.to_owned(), path.display().to_string());
+    gio::spawn_blocking(move || {
+        let png = pixels.png(false).map_err(std::io::Error::other)?;
         let part = path.with_extension("png.part");
-        let png = pixels.save_to_png_bytes();
-        std::fs::write(&part, &png)?;
-        std::fs::rename(&part, &path).map(|()| png)
+        std::fs::write(&part, png)?;
+        std::fs::rename(&part, &path)
     })
     .await
     .map_err(|_| ShotError::Lost(shown.clone()))?

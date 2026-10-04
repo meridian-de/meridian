@@ -276,6 +276,53 @@ fn a_turned_screen_is_saved_the_right_way_round() {
 }
 
 #[test]
+fn shots_taken_in_the_same_second_are_both_kept() {
+    let shots = Shots::start();
+    shots.session.compositor().chord(&["Control_L", "Print"]);
+    shots.session.compositor().chord(&["Control_L", "Print"]);
+    wait_until("two shots in the pictures", || {
+        fs::read_dir(shots.folder()).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().extension().is_some_and(|end| end == "png"))
+                .count()
+                == 2
+        })
+    });
+}
+
+#[test]
+fn shots_are_smaller_when_asked() {
+    // Without the first shot's banner in the second.
+    let shots = Shots::start_with(Session::builder().setting(
+        "org/gnome/desktop/notifications",
+        "show-banners",
+        "false",
+    ));
+    let size = |shots: &Shots| {
+        shots.session.compositor().chord(&["Control_L", "Print"]);
+        let saved = shots.saved();
+        let size = fs::metadata(&saved).expect("the shot").len();
+        fs::remove_file(saved).expect("the shot gone");
+        size
+    };
+    let fast = size(&shots);
+    let mut small = shots.session.command("gsettings");
+    small.args([
+        "set",
+        "org.meridian.behaviour",
+        "screenshot-compression",
+        "small",
+    ]);
+    assert!(shots.session.run(small).status.success());
+    let small = size(&shots);
+    assert!(
+        small < fast,
+        "{small} bytes squeezed small, {fast} written fast"
+    );
+}
+
+#[test]
 fn a_shot_taken_is_heard() {
     let shots = Shots::start();
     let daemon = Service::builder("org.meridian.Daemon")

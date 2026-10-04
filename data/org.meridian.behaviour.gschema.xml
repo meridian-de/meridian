@@ -98,6 +98,15 @@
       <summary>Whether screenshots show the pointer</summary>
       <description>Set from the screenshot tool, for the shots after too.</description>
     </key>
+    <key name="screenshot-compression" type="s">
+      <choices>
+        <choice value="fast"/>
+        <choice value="small"/>
+      </choices>
+      <default>'fast'</default>
+      <summary>How screenshots are compressed</summary>
+      <description>Fast saves at once in larger files; small takes longer for smaller ones.</description>
+    </key>
     <key name="emoji-recent" type="as">
       <default>[]</default>
       <summary>The emoji picked last</summary>
