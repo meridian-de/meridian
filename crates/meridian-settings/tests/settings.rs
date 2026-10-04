@@ -38,6 +38,7 @@ enum Page {
     DateTime,
     Autostart,
     Privacy,
+    Passwords,
 }
 
 impl Page {
@@ -3030,5 +3031,224 @@ mod privacy {
         wait_until("the row gone", || {
             settings.session.compositor().screenshot() != before
         });
+    }
+}
+
+mod passwords {
+    use std::collections::HashMap;
+
+    use glib::{prelude::*, variant::ObjectPath};
+
+    use super::*;
+
+    const SERVICE: &str = r#"<node><interface name="org.freedesktop.Secret.Service">
+  <method name="Lock">
+    <arg type="ao" direction="in"/><arg type="ao" direction="out"/><arg type="o" direction="out"/>
+  </method>
+  <method name="Unlock">
+    <arg type="ao" direction="in"/><arg type="ao" direction="out"/><arg type="o" direction="out"/>
+  </method>
+  <method name="ChangeLock"><arg type="o" direction="in"/><arg type="o" direction="out"/></method>
+  <property name="Collections" type="ao" access="read"/>
+</interface></node>"#;
+    const COLLECTION: &str = r#"<node><interface name="org.freedesktop.Secret.Collection">
+  <property name="Label" type="s" access="read"/>
+  <property name="Locked" type="b" access="read"/>
+  <property name="Items" type="ao" access="read"/>
+</interface></node>"#;
+    const ITEM: &str = r#"<node><interface name="org.freedesktop.Secret.Item">
+  <method name="Delete"><arg type="o" direction="out"/></method>
+  <property name="Label" type="s" access="read"/>
+  <property name="Attributes" type="a{ss}" access="read"/>
+  <property name="Modified" type="t" access="read"/>
+</interface></node>"#;
+    const KEYRING: &str = r#"<node><interface name="org.meridian.Keyring1">
+  <method name="SshKeys"><arg type="a(ssb)" direction="out"/></method>
+  <method name="LockSshKey"><arg type="s" direction="in"/></method>
+</interface></node>"#;
+    const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
+    const MAIL: &str = "/org/freedesktop/secrets/collection/login/1";
+
+    fn path(path: &str) -> ObjectPath {
+        ObjectPath::try_from(path).unwrap()
+    }
+
+    fn keyring(session: &Session, locks_keys: bool) -> Service {
+        let none = || path("/");
+        Service::builder("org.freedesktop.secrets")
+            .object_with_properties(
+                "/org/freedesktop/secrets",
+                SERVICE,
+                &[("Collections", vec![path(LOGIN)].to_variant())],
+                move |call, _| {
+                    Ok(Some(match call.method.as_str() {
+                        "Lock" | "Unlock" => (vec![path(LOGIN)], none()).to_variant(),
+                        "ChangeLock" => (none(),).to_variant(),
+                        _ => return Ok(None),
+                    }))
+                },
+            )
+            .properties(
+                LOGIN,
+                COLLECTION,
+                &[
+                    ("Label", "Login".to_variant()),
+                    ("Locked", false.to_variant()),
+                    ("Items", vec![path(MAIL)].to_variant()),
+                ],
+            )
+            .object_with_properties(
+                MAIL,
+                ITEM,
+                &[
+                    ("Label", "Mail account".to_variant()),
+                    (
+                        "Attributes",
+                        HashMap::from([("application", "Mail")]).to_variant(),
+                    ),
+                    ("Modified", 1_700_000_000u64.to_variant()),
+                ],
+                move |call, _| Ok((call.method == "Delete").then(|| (none(),).to_variant())),
+            )
+            .object("/org/meridian/Keyring", KEYRING, move |call| {
+                match call.method.as_str() {
+                    "SshKeys" => Ok(Some(
+                        (vec![("/home/me/.ssh/id_ed25519", "me@host", true)],).to_variant(),
+                    )),
+                    "LockSshKey" if !locks_keys => Err((
+                        "org.freedesktop.DBus.Error.Failed".to_owned(),
+                        "the agent did not answer".to_owned(),
+                    )),
+                    _ => Ok(None),
+                }
+            })
+            .start(session.session_bus().address())
+    }
+
+    fn opened() -> (Settings, Service) {
+        opened_with(true)
+    }
+
+    fn opened_with(locks_keys: bool) -> (Settings, Service) {
+        let mut keyring = None;
+        let settings = Settings::prepared(Session::builder().size(1600, 1100), |session| {
+            keyring = Some(super::passwords::keyring(session, locks_keys));
+        })
+        .tall(1100);
+        let keyring = keyring.unwrap();
+        settings.open(Page::Passwords);
+        wait_until("the keys read", || !keyring.calls_to("SshKeys").is_empty());
+        settings.session.compositor().settle();
+        (settings, keyring)
+    }
+
+    // On the login keyring's row, its saved password's, the ssh key's, and
+    // the question that deleting the password asks.
+    const LOCK: (i32, i32) = (802, 172);
+    const CHANGE_PASSWORD: (i32, i32) = (845, 172);
+    const DELETE: (i32, i32) = (845, 306);
+    const LOCK_KEY: (i32, i32) = (845, 458);
+    const CONFIRM: (i32, i32) = (546, 591);
+    const CANCEL: (i32, i32) = (413, 591);
+    // The failure's one button, and a bare part of the page that the
+    // failure dims.
+    const CLOSE: (i32, i32) = (480, 591);
+    const BLANK: (i32, i32) = (600, 800);
+
+    fn ask_to_delete(settings: &Settings) {
+        settings.click_to_open(DELETE.0, DELETE.1);
+        wait_until("the question", || {
+            let [red, green, _] = settings.pixel(CONFIRM.0, CONFIRM.1);
+            red > green.saturating_add(20)
+        });
+        settings.session.compositor().settle();
+    }
+
+    #[test]
+    fn a_saved_password_is_deleted_once_confirmed() {
+        let (settings, keyring) = opened();
+        ask_to_delete(&settings);
+        settings.click(CONFIRM.0, CONFIRM.1);
+        wait_until("the password deleted", || {
+            keyring
+                .calls_to("Delete")
+                .iter()
+                .any(|call| call.path == MAIL)
+        });
+    }
+
+    #[test]
+    fn the_signals_of_one_change_read_the_keyrings_once() {
+        let (_settings, keyring) = opened();
+        let read = || keyring.calls_to("SshKeys").len();
+        let before = read();
+        for _ in 0..5 {
+            keyring.emit(
+                LOGIN,
+                "org.freedesktop.Secret.Collection",
+                "ItemChanged",
+                Some(&(path(MAIL),).to_variant()),
+            );
+        }
+        wait_until("the keyrings read again", || read() > before);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(read(), before + 1);
+    }
+
+    #[test]
+    fn a_saved_password_is_kept_when_not_confirmed() {
+        let (settings, keyring) = opened();
+        ask_to_delete(&settings);
+        settings.click(CANCEL.0, CANCEL.1);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(keyring.calls_to("Delete").is_empty());
+    }
+
+    #[test]
+    fn a_keyring_is_locked() {
+        let (settings, keyring) = opened();
+        settings.click(LOCK.0, LOCK.1);
+        wait_until("the keyring locked", || {
+            keyring.calls_to("Lock").iter().any(|call| {
+                call.parameters.get::<(Vec<ObjectPath>,)>() == Some((vec![path(LOGIN)],))
+            })
+        });
+    }
+
+    #[test]
+    fn a_keyring_is_given_a_new_password() {
+        let (settings, keyring) = opened();
+        settings.click(CHANGE_PASSWORD.0, CHANGE_PASSWORD.1);
+        wait_until("the new password asked for", || {
+            keyring
+                .calls_to("ChangeLock")
+                .iter()
+                .any(|call| call.parameters.get::<(ObjectPath,)>() == Some((path(LOGIN),)))
+        });
+    }
+
+    #[test]
+    fn an_unlocked_ssh_key_is_locked() {
+        let (settings, keyring) = opened();
+        settings.click(LOCK_KEY.0, LOCK_KEY.1);
+        wait_until("the key locked", || {
+            keyring.calls_to("LockSshKey").iter().any(|call| {
+                call.parameters.get::<(String,)>() == Some(("/home/me/.ssh/id_ed25519".to_owned(),))
+            })
+        });
+    }
+
+    #[test]
+    fn a_key_the_keyring_cannot_lock_says_so() {
+        let (settings, keyring) = opened_with(false);
+        let dimmed = || settings.pixel(BLANK.0, BLANK.1)[0] < 235;
+        settings.click(LOCK_KEY.0, LOCK_KEY.1);
+        wait_until("the key asked to lock", || {
+            !keyring.calls_to("LockSshKey").is_empty()
+        });
+        wait_until("the failure shown", dimmed);
+        settings.session.compositor().settle();
+        settings.click(CLOSE.0, CLOSE.1);
+        wait_until("the failure closed", || !dimmed());
     }
 }

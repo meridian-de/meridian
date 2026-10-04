@@ -16,6 +16,7 @@ mod mouse;
 mod multitasking;
 mod network;
 mod notifications;
+mod passwords;
 mod power;
 mod privacy;
 mod rows;
