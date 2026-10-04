@@ -718,10 +718,27 @@ impl Image {
     /// # Errors
     /// When the file cannot be written.
     pub fn write_png(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        self.write_png_compressed(path, png::Compression::Fast)
+    }
+
+    /// Smaller than [`Self::write_png`] writes it, and slower.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn write_small_png(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        self.write_png_compressed(path, png::Compression::Balanced)
+    }
+
+    fn write_png_compressed(
+        &self,
+        path: &std::path::Path,
+        compression: png::Compression,
+    ) -> anyhow::Result<()> {
         let file = std::io::BufWriter::new(std::fs::File::create(path)?);
         let mut encoder = png::Encoder::new(file, self.width, self.height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(compression);
         encoder.write_header()?.write_image_data(&self.pixels)?;
         Ok(())
     }

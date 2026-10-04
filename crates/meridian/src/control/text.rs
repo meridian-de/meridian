@@ -23,7 +23,15 @@ const BTN_MIDDLE: u32 = 0x112;
 #[derive(Debug, PartialEq)]
 pub struct Line {
     pub requests: Vec<Request>,
-    pub png: Option<PathBuf>,
+    pub png: Option<Png>,
+}
+
+/// Where a screenshot is written, and whether to compress for smaller size
+/// over faster encoding.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Png {
+    pub path: PathBuf,
+    pub small: bool,
 }
 
 impl Line {
@@ -340,6 +348,10 @@ fn wait(arguments: &[&str]) -> Result<Line, ParseError> {
 }
 
 fn screenshot(arguments: &[&str]) -> Result<Line, ParseError> {
+    let (small, arguments) = match arguments {
+        ["--small", rest @ ..] => (true, rest),
+        rest => (false, rest),
+    };
     let (shot, rest) = match arguments {
         ["--output", name, rest @ ..] => (Shot::Output((*name).to_owned()), rest),
         ["--window-at", x, y, rest @ ..] => {
@@ -357,7 +369,10 @@ fn screenshot(arguments: &[&str]) -> Result<Line, ParseError> {
     let path = rest.first().ok_or("screenshot needs a file to write")?;
     Ok(Line {
         requests: vec![Request::Screenshot(shot)],
-        png: Some(PathBuf::from(path)),
+        png: Some(Png {
+            path: PathBuf::from(path),
+            small,
+        }),
     })
 }
 
@@ -646,9 +661,16 @@ mod tests {
             line.requests,
             [Request::Screenshot(Shot::Window(WindowId(2)))]
         );
-        assert_eq!(line.png, Some(PathBuf::from("/tmp/shot.png")));
-        let line = parse_line("screenshot --window-at 40 -8 /tmp/shot.png").unwrap();
+        assert_eq!(
+            line.png,
+            Some(Png {
+                path: PathBuf::from("/tmp/shot.png"),
+                small: false
+            })
+        );
+        let line = parse_line("screenshot --small --window-at 40 -8 /tmp/shot.png").unwrap();
         assert_eq!(line.requests, [Request::Screenshot(Shot::WindowAt(40, -8))]);
+        assert!(line.png.is_some_and(|png| png.small));
     }
 
     #[test]

@@ -164,12 +164,17 @@ fn run_line(state: &mut State, line: &str, writer: UnixStream) {
                 match (response, png) {
                     // Encoding a picture of a large display takes long
                     // enough to hold everything else up.
-                    (Response::Screenshot(image), Some(path)) => {
+                    (Response::Screenshot(image), Some(text::Png { path, small })) => {
                         let written =
                             thread::Builder::new()
                                 .name("screenshot".to_owned())
                                 .spawn(move || {
-                                    let answer = match image.write_png(&path) {
+                                    let written = if small {
+                                        image.write_small_png(&path)
+                                    } else {
+                                        image.write_png(&path)
+                                    };
+                                    let answer = match written {
                                         Ok(()) => serde_json::json!({ "ok": true, "path": path }),
                                         Err(error) => text::encode(&Response::Error(format!(
                                             "{}: {error}",
