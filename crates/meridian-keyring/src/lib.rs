@@ -8,6 +8,8 @@
     reason = "a library for the daemon and its tests only, not published"
 )]
 
+pub mod agent;
+pub mod askpass;
 pub mod control;
 pub mod crypto;
 pub mod dh;
@@ -18,6 +20,7 @@ mod prompt;
 pub mod prompter;
 pub mod service;
 pub mod sessions;
+pub mod ssh;
 pub mod store;
 pub mod sys;
 mod unlocking;

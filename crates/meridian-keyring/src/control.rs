@@ -11,7 +11,7 @@
 use std::{
     io::{self, Read, Write},
     os::{
-        fd::AsRawFd,
+        fd::{AsRawFd, OwnedFd},
         unix::{
             fs::{DirBuilderExt, PermissionsExt},
             net::{UnixListener, UnixStream},
@@ -68,10 +68,14 @@ pub enum Request {
     Start,
 }
 
-/// Listens at `path`, or on the socket systemd passed in, answering each
-/// request through `daemon`.
-pub fn listen(path: &Path, daemon: &Rc<Daemon>) -> io::Result<UnixListener> {
-    let listener = match crate::sys::passed_socket() {
+/// Listens on the socket systemd `passed` in, or else at `path`, answering
+/// each request through `daemon`.
+pub fn listen(
+    path: &Path,
+    passed: Option<OwnedFd>,
+    daemon: &Rc<Daemon>,
+) -> io::Result<UnixListener> {
+    let listener = match passed {
         Some(socket) => UnixListener::from(socket),
         None => bind(path)?,
     };
@@ -91,7 +95,7 @@ pub fn listen(path: &Path, daemon: &Rc<Daemon>) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-fn bind(path: &Path) -> io::Result<UnixListener> {
+pub fn bind(path: &Path) -> io::Result<UnixListener> {
     if let Some(directory) = path.parent() {
         std::fs::DirBuilder::new()
             .recursive(true)

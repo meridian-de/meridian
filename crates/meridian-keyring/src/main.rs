@@ -1,16 +1,22 @@
 //! meridian-keyring: keeps the session's passwords and keys.
 
-use std::process::ExitCode;
+use std::{path::Path, process::ExitCode};
 
 use gio::{BusType, prelude::*};
 use meridian_keyring::{
-    control,
+    askpass, control,
     service::{self, Daemon},
+    ssh::Ssh,
     store::Store,
     sys,
 };
 
 fn main() -> ExitCode {
+    if let Some(socket) = std::env::var_os(askpass::VARIABLE) {
+        let prompt = std::env::args().nth(1).unwrap_or_default();
+        let kind = std::env::var("SSH_ASKPASS_PROMPT").unwrap_or_default();
+        return askpass::run(Path::new(&socket), &prompt, &kind);
+    }
     log();
     sys::harden();
     meridian_i18n::init();
@@ -29,10 +35,24 @@ fn main() -> ExitCode {
         }
     };
     let daemon = Daemon::start(bus.clone(), store);
-    let control = control::socket_path(&glib::user_runtime_dir());
-    let _listener = control::listen(&control, &daemon)
+    let mut passed = sys::passed_sockets();
+    let mut passed = |name: &str| {
+        let at = passed.iter().position(|(passed, _)| passed == name)?;
+        Some(passed.remove(at).1)
+    };
+    let runtime = glib::user_runtime_dir();
+    let control = control::socket_path(&runtime);
+    let _listener = control::listen(&control, passed("control"), &daemon)
         .inspect_err(|error| tracing::error!("cannot listen at {}: {error}", control.display()))
         .ok();
+    let ssh = Ssh::start(
+        &daemon,
+        &runtime,
+        glib::home_dir().join(".ssh"),
+        passed("ssh"),
+    )
+    .inspect_err(|error| tracing::error!("cannot serve ssh: {error}"))
+    .ok();
     own_name(&bus);
     let main_loop = glib::MainLoop::new(None, false);
     for signal in [libc_signal::TERM, libc_signal::INT] {
@@ -40,6 +60,7 @@ fn main() -> ExitCode {
         glib_unix::unix_signal_add_local_once(signal, move || main_loop.quit());
     }
     main_loop.run();
+    drop(ssh);
     drop(daemon);
     ExitCode::SUCCESS
 }

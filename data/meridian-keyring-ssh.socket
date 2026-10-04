@@ -1,0 +1,12 @@
+[Unit]
+Description=Meridian keyring's ssh agent socket
+
+[Socket]
+ListenStream=%t/meridian/keyring/ssh
+FileDescriptorName=ssh
+Service=meridian-keyring.service
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

@@ -877,11 +877,22 @@ impl Daemon {
             content_type,
             secret: Sealed::new(&plain),
         };
-        let created = self
+        let path = self.put_item(id, draft, replace)?;
+        Ok(Some((object_path(&path), object_path("/")).to_variant()))
+    }
+
+    /// Adds `draft` to keyring `id`, or with `replace` puts it in place of
+    /// an item with the same attributes, and saves; the item's path.
+    pub fn put_item(
+        self: &Rc<Self>,
+        id: &str,
+        draft: Draft,
+        replace: bool,
+    ) -> Result<String, Refusal> {
+        let (number, new) = self
             .with_keyring_mut(id, |keyring| keyring.create_item(draft, replace))
             .ok_or_else(|| no_such_object(&collection_path(id)))?
             .map_err(|error| keyring_refusal(&error))?;
-        let (number, new) = created;
         self.save(id)
             .map_err(|message| Refusal::new(FAILED, message))?;
         let path = item_path(id, number);
@@ -896,7 +907,7 @@ impl Daemon {
             );
         }
         self.collection_changed(id);
-        Ok(Some((object_path(&path), object_path("/")).to_variant()))
+        Ok(path)
     }
 
     fn item_call(
@@ -1266,6 +1277,12 @@ pub struct Refusal {
 impl Refusal {
     fn new(name: &'static str, message: String) -> Self {
         Self { name, message }
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
     }
 }
 

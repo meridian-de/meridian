@@ -11,16 +11,19 @@
 )]
 
 use std::{
+    collections::{HashMap, VecDeque},
     io::{Read, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, Mutex, OnceLock},
+    thread,
 };
 
 use gio::{DBusCallFlags, DBusConnection, prelude::*};
 use glib::{Variant, variant::ObjectPath};
-use meridian_keyring::control;
-use meridian_testing::{Bus, Client, wait_until};
+use meridian_keyring::{control, exchange::Exchange};
+use meridian_testing::{Bus, Client, Service, wait_until};
 
 pub const NAME: &str = "org.freedesktop.secrets";
 pub const ROOT: &str = "/org/freedesktop/secrets";
@@ -78,6 +81,7 @@ impl Home {
             .env("XDG_DATA_HOME", self.path("data"))
             .env("XDG_RUNTIME_DIR", self.path("runtime"))
             .env("DBUS_SESSION_BUS_ADDRESS", self.bus.address())
+            .env("SSH_AUTH_SOCK", self.ssh_socket())
             .env("LANG", "C.UTF-8");
         command
     }
@@ -102,7 +106,9 @@ impl Home {
         self.daemon = Some(daemon);
         let connection = self.bus.connect();
         wait_until("the daemon on the bus", || {
-            self.bus.has_owner(&connection, NAME) && self.control_socket().exists()
+            self.bus.has_owner(&connection, NAME)
+                && self.control_socket().exists()
+                && self.ssh_socket().exists()
         });
     }
 
@@ -115,6 +121,10 @@ impl Home {
 
     pub fn control_socket(&self) -> PathBuf {
         control::socket_path(&self.path("runtime"))
+    }
+
+    pub fn ssh_socket(&self) -> PathBuf {
+        meridian_keyring::ssh::socket_path(&self.path("runtime"))
     }
 
     pub fn control(&self, operation: u8, fields: &[&[u8]]) -> u8 {
@@ -279,4 +289,124 @@ pub fn search(
 
 pub fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+pub const PROMPTER: &str = r#"<node><interface name="org.gnome.keyring.internal.Prompter">
+  <method name="BeginPrompting"><arg type="o" direction="in"/></method>
+  <method name="PerformPrompt">
+    <arg type="o" direction="in"/><arg type="s" direction="in"/>
+    <arg type="a{sv}" direction="in"/><arg type="s" direction="in"/>
+  </method>
+  <method name="StopPrompting"><arg type="o" direction="in"/></method>
+</interface></node>"#;
+pub const CALLBACK: &str = "org.gnome.keyring.internal.Prompter.Callback";
+
+pub type Prompted = HashMap<String, Variant>;
+
+/// The user, as a prompter answering from a script: a reply and the
+/// password typed, for each prompt in turn, "no" once it runs out. "keep"
+/// is a yes with the prompt's choice ticked.
+pub struct User {
+    pub service: Service,
+    asked: Arc<Mutex<Vec<Prompted>>>,
+}
+
+impl User {
+    pub fn answering(home: &Home, script: &[(&str, Option<&str>)]) -> Self {
+        let script: VecDeque<(String, Option<String>)> = script
+            .iter()
+            .map(|(reply, password)| ((*reply).to_owned(), password.map(str::to_owned)))
+            .collect();
+        let script = Mutex::new(script);
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&asked);
+        let connection: Arc<OnceLock<DBusConnection>> = Arc::default();
+        let calling = Arc::clone(&connection);
+        let exchanges: Mutex<HashMap<String, Exchange>> = Mutex::default();
+        let service = Service::builder("org.gnome.keyring.SystemPrompter")
+            .object("/org/gnome/keyring/Prompter", PROMPTER, move |call| {
+                let sender = call.sender.clone().unwrap();
+                let path: String = call.parameters.child_value(0).str().unwrap().to_owned();
+                let key = format!("{sender}{path}");
+                let mut exchanges = exchanges.lock().unwrap();
+                let reply = match call.method.as_str() {
+                    "BeginPrompting" => {
+                        let exchange = exchanges.entry(key).or_default();
+                        Some((String::new(), exchange.begin()))
+                    }
+                    "PerformPrompt" => {
+                        let properties: Prompted = call.parameters.child_value(2).get().unwrap();
+                        heard.lock().unwrap().push(properties);
+                        let exchange = exchanges.get_mut(&key).unwrap();
+                        let text: String = call.parameters.child_value(3).get().unwrap();
+                        exchange.receive(&text).unwrap();
+                        let (reply, password) = script
+                            .lock()
+                            .unwrap()
+                            .pop_front()
+                            .unwrap_or(("no".to_owned(), None));
+                        let text = exchange
+                            .send(password.as_deref().map(str::as_bytes))
+                            .unwrap();
+                        Some((reply, text))
+                    }
+                    _ => None,
+                };
+                // "wait" is a user who never answers.
+                if reply.as_ref().is_some_and(|(reply, _)| reply == "wait") {
+                    return Ok(None);
+                }
+                let calling = Arc::clone(&calling);
+                thread::spawn(move || {
+                    wait_until("the prompter's connection", || calling.get().is_some());
+                    let connection = calling.get().unwrap();
+                    let (method, arguments) = match &reply {
+                        Some((reply, text)) => {
+                            let properties = glib::VariantDict::new(None);
+                            let reply = if reply == "keep" {
+                                properties.insert("choice-chosen", true);
+                                "yes"
+                            } else {
+                                reply.as_str()
+                            };
+                            (
+                                "PromptReady",
+                                Some(Variant::tuple_from_iter([
+                                    reply.to_variant(),
+                                    properties.end(),
+                                    text.to_variant(),
+                                ])),
+                            )
+                        }
+                        None => ("PromptDone", None),
+                    };
+                    let _ = connection.call_sync(
+                        Some(&sender),
+                        &path,
+                        CALLBACK,
+                        method,
+                        arguments.as_ref(),
+                        None,
+                        DBusCallFlags::NONE,
+                        -1,
+                        gio::Cancellable::NONE,
+                    );
+                });
+                Ok(None)
+            })
+            .start(home.bus.address());
+        let _ = connection.set(service.connection().clone());
+        Self { service, asked }
+    }
+
+    pub fn asked(&self) -> Vec<Prompted> {
+        self.asked.lock().unwrap().clone()
+    }
+
+    pub fn text(&self, prompt: usize, name: &str) -> String {
+        self.asked()[prompt]
+            .get(name)
+            .and_then(|value| value.str().map(str::to_owned))
+            .unwrap_or_default()
+    }
 }

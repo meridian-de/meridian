@@ -128,18 +128,34 @@ pub fn harden() {
     }
 }
 
-/// The one socket systemd passed, as `sd_listen_fds(3)` describes: fd 3,
-/// when `LISTEN_PID` is this process and `LISTEN_FDS` is 1.
-pub fn passed_socket() -> Option<std::os::fd::OwnedFd> {
+/// The sockets systemd passed, as `sd_listen_fds(3)` describes, by the
+/// names their units give them; each closed on exec, so that what the
+/// daemon runs does not hold them.
+pub fn passed_sockets() -> Vec<(String, std::os::fd::OwnedFd)> {
     const FIRST: std::os::fd::RawFd = 3;
-    let pid: u32 = std::env::var("LISTEN_PID").ok()?.parse().ok()?;
-    let count: u32 = std::env::var("LISTEN_FDS").ok()?.parse().ok()?;
-    if pid != std::process::id() || count != 1 {
-        return None;
+    let pid: Option<u32> = std::env::var("LISTEN_PID")
+        .ok()
+        .and_then(|pid| pid.parse().ok());
+    let count: Option<i32> = std::env::var("LISTEN_FDS")
+        .ok()
+        .and_then(|count| count.parse().ok());
+    let (Some(pid), Some(count)) = (pid, count) else {
+        return Vec::new();
+    };
+    if pid != std::process::id() || !(1..=16).contains(&count) {
+        return Vec::new();
     }
-    // SAFETY: systemd passed fd 3 to this process for it to own, and
-    // nothing else in it took it: this runs once, at start.
-    Some(unsafe { std::os::fd::FromRawFd::from_raw_fd(FIRST) })
+    let names = std::env::var("LISTEN_FDNAMES").unwrap_or_default();
+    let mut names = names.split(':');
+    (FIRST..FIRST + count)
+        .map(|fd| {
+            // SAFETY: systemd passed these to this process for it to own,
+            // and nothing else in it took them: this runs once, at start.
+            let fd: std::os::fd::OwnedFd = unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) };
+            let _ = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC);
+            (names.next().unwrap_or_default().to_owned(), fd)
+        })
+        .collect()
 }
 
 #[cfg(test)]
