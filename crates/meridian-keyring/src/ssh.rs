@@ -360,7 +360,10 @@ impl Ssh {
                 rustix::process::Signal::TERM,
             ));
         });
-        for name in ["LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"] {
+        for name in ["LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"]
+            .into_iter()
+            .chain(meridian_watchdog::VARIABLES)
+        {
             launcher.unsetenv(name);
         }
         launcher.setenv("SSH_AUTH_SOCK", &self.agent_socket, true);

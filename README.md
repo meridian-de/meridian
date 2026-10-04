@@ -19,8 +19,13 @@ the development packages for GTK 4.22, libadwaita 1.9, gtk4-layer-shell, libinpu
 libseat, libdrm, GBM, libdisplay-info, PipeWire, PAM, systemd's libudev, Wayland and
 xkbcommon. `just install` only copies what the build left in `target/release`, so the
 two can run as different users. `just uninstall` removes what `install` put in place,
-with the same prefix. The autostart entries, PAM files and udev rule go under `/etc`
-whatever the prefix.
+with the same prefix. The PAM files and udev rule go under `/etc` whatever the prefix.
+
+The shell, the screen lock, the authentication agent, the keyring, the daemon and the
+portal run as systemd user units of the session, and systemd starts each again when it
+crashes, stops answering or is killed. A part keeps running the build it started with, so
+after an install it takes a new login, or `systemctl --user restart meridian-shell` and
+the like, for the new one to run.
 
 The desktop's sounds come from the sound theme picked in Settings. A Meridian session
 defaults to the Meridian theme, which is packaged on its own; without it, the freedesktop

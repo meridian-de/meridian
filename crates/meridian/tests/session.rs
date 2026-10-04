@@ -186,17 +186,9 @@ fn the_autostart_programs_for_this_desktop_start() {
 }
 
 #[test]
-fn an_autostart_program_runs_in_a_scope_of_its_own_and_meridians_own_in_the_session() {
+fn an_autostart_program_runs_in_a_scope_of_its_own() {
     let (tx, rx) = mpsc::channel();
-    // Started in this order, by name.
-    let entries = [
-        (
-            "first",
-            "meridian-part",
-            entry("true", "X-Meridian-Session=true"),
-        ),
-        ("first", "org.example.Starter", entry("true", "")),
-    ];
+    let entries = [("first", "org.example.Starter", entry("true", ""))];
     let entries: Vec<(&str, &str, &str)> = entries
         .iter()
         .map(|(dir, file, entry)| (*dir, *file, entry.as_str()))

@@ -44,6 +44,7 @@ const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manag
 </interface></node>"#;
 const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.login1.Session">
   <method name="SetLockedHint"><arg type="b" direction="in"/></method>
+  <property name="LockedHint" type="b" access="read"/>
   <signal name="Lock"/><signal name="Unlock"/>
 </interface></node>"#;
 
@@ -429,7 +430,17 @@ impl Daemon {
                     fds: vec![writer],
                 })
             })
-            .object(SESSION_PATH, SESSION_XML, |_| Ok(None))
+            .object_with_properties(
+                SESSION_PATH,
+                SESSION_XML,
+                &[("LockedHint", false.to_variant())],
+                |call, properties| {
+                    if let Some((locked,)) = call.parameters.get::<(bool,)>() {
+                        properties.set("LockedHint", locked.to_variant());
+                    }
+                    Ok(None)
+                },
+            )
             .start(locking.session.system_bus().address());
         let daemon = locking.lock(&["--daemon"]);
         let daemon = Self {
@@ -505,6 +516,32 @@ impl std::ops::Deref for Daemon {
     fn deref(&self) -> &Setup {
         &self.locking
     }
+}
+
+#[test]
+fn a_daemon_started_again_while_locked_locks_again() {
+    let Some(mut daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    daemon.emit_to_session("Lock");
+    daemon.wait_hint(true, 0);
+    daemon.wait_screen(Screen::Locked);
+    let pid = rustix::process::Pid::from_raw(daemon.daemon.id().cast_signed()).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+    let abandoned = |locking: &Setup| {
+        let (width, _) = size(&locking.session);
+        locking
+            .session
+            .compositor()
+            .try_screenshot()
+            .is_some_and(|shot| close_to(shot.pixel(width / 2, 100), ABANDONED, 4))
+    };
+    wait_until("the abandoned lock shown", || abandoned(&daemon));
+    daemon.daemon = daemon.lock(&["--daemon"]);
+    wait_until("the lock taken up again", || !abandoned(&daemon));
+    daemon.session.compositor().settle();
+    daemon.enter(PASSWORD);
+    daemon.wait_screen(Screen::Desktop);
 }
 
 #[test]

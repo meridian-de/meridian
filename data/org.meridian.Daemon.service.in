@@ -1,3 +1,4 @@
 [D-BUS Service]
 Name=org.meridian.Daemon
 Exec=@libexecdir@/meridian-daemon
+SystemdService=meridian-daemon.service

@@ -4,6 +4,5 @@ Description=Meridian keyring
 [Service]
 ExecStart=@libexecdir@/meridian-keyring
 Sockets=meridian-keyring.socket meridian-keyring-ssh.socket
-Restart=on-failure
 LimitCORE=0
 NoNewPrivileges=yes

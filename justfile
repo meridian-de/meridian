@@ -11,8 +11,8 @@
 #   sudo systemctl enable --force meridian-dm   (the login screen, in place of
 #                                                the display manager there was)
 #
-# The autostart entries, the PAM files, the udev rule and the module to load
-# go under /etc whatever the prefix, as nothing reads them from /usr/local.
+# The PAM files, the udev rule and the module to load go under /etc whatever
+# the prefix, as nothing reads them from /usr/local.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -130,9 +130,15 @@ install:
     # Brightness over DDC/CI: the displays' I²C buses, for the session's user.
     install -Dm644 data/60-meridian-i2c.rules {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules
     install -Dm644 data/meridian-i2c.conf {{sysconfdir}}/modules-load.d/meridian-i2c.conf
-    mkdir -p {{datadir}}/wayland-sessions {{datadir}}/applications {{datadir}}/dbus-1/services {{sysconfdir}}/xdg/autostart
-    # Started with the session, binding graphical-session.target.
+    mkdir -p {{datadir}}/wayland-sessions {{datadir}}/applications {{datadir}}/dbus-1/services
+    # Started with the session, binding graphical-session.target, and with it
+    # the shell, the locker and the agent; the daemon and the portal when D-Bus
+    # first asks for them. systemd watches every part and starts it again.
     install -Dm644 data/meridian-session.target {{userunitdir}}/meridian-session.target
+    install -Dm644 data/meridian-.service.d/part.conf {{userunitdir}}/meridian-.service.d/part.conf
+    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-daemon meridian-portal; do {{paths}} data/$part.service.in > {{userunitdir}}/$part.service; done
+    # Autostart entries an earlier install left would start them twice.
+    rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
     # The keyring, started by the session, by the login handing it the
     # password, or by ssh, over sockets every user's systemd listens on.
     {{paths}} data/meridian-keyring.service.in > {{userunitdir}}/meridian-keyring.service
@@ -150,8 +156,6 @@ install:
     # the daemon over D-Bus, which starts it when first asked.
     {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
     {{paths}} data/org.freedesktop.impl.portal.desktop.meridian.service.in > {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
-    # Nothing D-Bus activates the shell, the locker or the agent; the session starts them.
-    for entry in meridian-shell meridian-lock meridian-polkit-agent; do {{translated}} data/$entry.desktop.in | {{paths}} > {{sysconfdir}}/xdg/autostart/$entry.desktop; done
     for lang in $(cat po/LINGUAS); do install -d {{datadir}}/locale/$lang/LC_MESSAGES; msgfmt -o {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo po/$lang.po; done
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
@@ -179,11 +183,11 @@ uninstall:
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/desktop-menu/meridian-background.desktop {{datadir}}/spiral/desktop-menu/meridian-displays.desktop
     rm -f {{datadir}}/meridian/glass.css
-    rm -f {{userunitdir}}/meridian-session.target
+    rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
+    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-daemon meridian-portal; do rm -f {{userunitdir}}/$part.service; done
     rm -f {{userunitdir}}/meridian-keyring.service
     for socket in meridian-keyring meridian-keyring-ssh; do rm -f {{userunitdir}}/$socket.socket {{userunitdir}}/sockets.target.wants/$socket.socket; done
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
-    rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
     for lang in $(cat po/LINGUAS); do rm -f {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo; done
     glib-compile-schemas {{datadir}}/glib-2.0/schemas || true
     update-desktop-database -q {{datadir}}/applications || true

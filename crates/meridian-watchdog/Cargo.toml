@@ -1,0 +1,19 @@
+[package]
+name = "meridian-watchdog"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Tells systemd that a part of the Meridian session is up, and alive while its main loop runs"
+repository.workspace = true
+publish = false
+
+[dependencies]
+glib.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

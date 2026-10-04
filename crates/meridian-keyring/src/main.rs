@@ -59,6 +59,7 @@ fn main() -> ExitCode {
         let main_loop = main_loop.clone();
         glib_unix::unix_signal_add_local_once(signal, move || main_loop.quit());
     }
+    meridian_watchdog::ready();
     main_loop.run();
     drop(ssh);
     drop(daemon);

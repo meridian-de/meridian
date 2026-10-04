@@ -30,6 +30,7 @@ libc.workspace = true
 meridian-capture.workspace = true
 meridian-glass.workspace = true
 meridian-i18n.workspace = true
+meridian-watchdog.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }
 reis.workspace = true
 rustix = { workspace = true, features = ["event", "fs"] }

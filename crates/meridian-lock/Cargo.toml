@@ -20,6 +20,7 @@ libpam-sys.workspace = true
 meridian-face.workspace = true
 meridian-i18n.workspace = true
 meridian-media.workspace = true
+meridian-watchdog.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 wayland-client.workspace = true

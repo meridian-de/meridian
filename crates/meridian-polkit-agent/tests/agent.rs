@@ -28,7 +28,7 @@ const AGENT: &str = "org.freedesktop.PolicyKit1.AuthenticationAgent";
 const CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
 
 const MANAGER: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
-  <method name="GetSessionByPID"><arg type="u" direction="in"/><arg type="o" direction="out"/></method>
+  <method name="GetSession"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
 </interface></node>"#;
 const LOGIN_SESSION: &str = r#"<node><interface name="org.freedesktop.login1.Session">
   <property name="Id" type="s" access="read"/>
@@ -58,7 +58,15 @@ impl Setup {
         let session = builder.system_bus().start();
         let address = session.system_bus().address().to_owned();
         let logind = Service::builder("org.freedesktop.login1")
-            .object("/org/freedesktop/login1", MANAGER, |_| {
+            // As logind answers a unit of the user's systemd: "auto" is the
+            // user's graphical session, and the agent is in no session itself.
+            .object("/org/freedesktop/login1", MANAGER, |call| {
+                if call.parameters.get::<(String,)>() != Some(("auto".to_owned(),)) {
+                    return Err((
+                        "org.freedesktop.login1.NoSuchSession".to_owned(),
+                        "no such session".to_owned(),
+                    ));
+                }
                 Ok(Some(
                     (glib::variant::ObjectPath::try_from(SESSION_PATH).unwrap(),).to_variant(),
                 ))

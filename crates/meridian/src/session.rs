@@ -370,14 +370,8 @@ fn autostart(exported: &[(String, String)]) {
                 .ok()
                 .flatten()
                 .and_then(|pid| u32::try_from(pid).ok());
-            let entry = app.downcast_ref::<gio_unix::DesktopAppInfo>();
-            // Meridian's own programs run with it in the login session,
-            // which keeps VRAM for them outright.
-            if entry.is_some_and(|entry| entry.boolean(SESSION_PART)) {
-                return;
-            }
             let id = app.id().or_else(|| {
-                entry?
+                app.downcast_ref::<gio_unix::DesktopAppInfo>()?
                     .filename()?
                     .file_stem()
                     .map(|stem| stem.to_string_lossy().into())
@@ -413,8 +407,6 @@ fn autostart(exported: &[(String, String)]) {
         }
     }
 }
-
-const SESSION_PART: &str = "X-Meridian-Session";
 
 const PROCESS_GONE: &str = "org.freedesktop.DBus.Error.UnixProcessIdUnknown";
 

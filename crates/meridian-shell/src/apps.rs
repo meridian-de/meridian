@@ -188,6 +188,9 @@ pub fn open_settings_page(page: &str, display: &gdk::Display) {
 /// and every other app's.
 pub fn launch_context(display: &gdk::Display) -> gdk::AppLaunchContext {
     let context = display.app_launch_context();
+    for name in meridian_watchdog::VARIABLES {
+        context.unsetenv(name);
+    }
     context.connect_launched(|_, app, platform_data| {
         let pid = glib::VariantDict::new(Some(platform_data))
             .lookup::<i32>("pid")

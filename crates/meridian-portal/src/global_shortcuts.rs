@@ -575,10 +575,11 @@ pub fn label(accelerator: &str) -> String {
 }
 
 fn open_settings() {
-    if let Err(error) = gio::Subprocess::newv(
-        &["meridian-settings".as_ref(), "shortcuts".as_ref()],
-        gio::SubprocessFlags::NONE,
-    ) {
+    let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::NONE);
+    for name in meridian_watchdog::VARIABLES {
+        launcher.unsetenv(name);
+    }
+    if let Err(error) = launcher.spawn(&["meridian-settings".as_ref(), "shortcuts".as_ref()]) {
         tracing::warn!("cannot open Settings at the shortcuts: {error}");
     }
 }

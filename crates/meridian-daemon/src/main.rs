@@ -40,7 +40,7 @@ fn main() -> glib::ExitCode {
                 Err(error) => tracing::warn!("no sound: {error}"),
             }
         },
-        |_, _| {},
+        |_, _| meridian_watchdog::ready(),
         // Another one has the name, or the bus went away.
         move |_, _| quit.quit(),
     );

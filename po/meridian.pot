@@ -3242,18 +3242,6 @@ msgstr ""
 msgid "Display Settings…"
 msgstr ""
 
-#: data/meridian-lock.desktop.in:3
-msgid "Meridian Screen Lock"
-msgstr ""
-
-#: data/meridian-polkit-agent.desktop.in:3
-msgid "Meridian Authentication Agent"
-msgstr ""
-
-#: data/meridian-shell.desktop.in:3
-msgid "Meridian Shell"
-msgstr ""
-
 #: data/meridian.desktop.in:3
 msgid "Meridian"
 msgstr ""

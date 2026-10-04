@@ -39,6 +39,7 @@ fn main() -> glib::ExitCode {
         }
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         started.replace(Some(Locker::new(application)));
+        meridian_watchdog::ready();
     });
     let asked = Rc::clone(&locker);
     application.connect_command_line(move |_, invocation| {

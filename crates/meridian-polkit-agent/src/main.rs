@@ -93,6 +93,7 @@ fn main() -> glib::ExitCode {
             }
         });
     }
+    meridian_watchdog::ready();
     main_loop.run();
     agent.replace(None);
     prompter.replace(None);

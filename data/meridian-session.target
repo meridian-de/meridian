@@ -2,5 +2,5 @@
 Description=Meridian session
 Documentation=man:systemd.special(7)
 BindsTo=graphical-session.target
-Wants=graphical-session-pre.target meridian-keyring.service
+Wants=graphical-session-pre.target meridian-keyring.service meridian-shell.service meridian-lock.service meridian-polkit-agent.service
 After=graphical-session-pre.target

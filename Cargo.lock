@@ -1676,6 +1676,7 @@ dependencies = [
  "hound",
  "lewton",
  "meridian-testing",
+ "meridian-watchdog",
  "pipewire",
  "rustix 1.1.5",
  "serde_json",
@@ -1796,6 +1797,7 @@ dependencies = [
  "hmac",
  "meridian-i18n",
  "meridian-testing",
+ "meridian-watchdog",
  "rustix 1.1.5",
  "sha2",
  "subtle",
@@ -1834,6 +1836,7 @@ dependencies = [
  "meridian-i18n",
  "meridian-media",
  "meridian-testing",
+ "meridian-watchdog",
  "rustix 1.1.5",
  "tracing",
  "tracing-subscriber",
@@ -1871,6 +1874,7 @@ dependencies = [
  "meridian-keyring",
  "meridian-motion",
  "meridian-testing",
+ "meridian-watchdog",
  "nix",
  "thiserror",
  "tracing",
@@ -1899,6 +1903,7 @@ dependencies = [
  "meridian-glass",
  "meridian-i18n",
  "meridian-testing",
+ "meridian-watchdog",
  "pipewire",
  "png",
  "reis",
@@ -1954,6 +1959,7 @@ dependencies = [
  "meridian-media",
  "meridian-motion",
  "meridian-testing",
+ "meridian-watchdog",
  "png",
  "rustix 1.1.5",
  "serde_json",
@@ -1979,6 +1985,15 @@ dependencies = [
  "tempfile",
  "wayland-client",
  "wayland-protocols",
+]
+
+[[package]]
+name = "meridian-watchdog"
+version = "0.1.0"
+dependencies = [
+ "glib",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

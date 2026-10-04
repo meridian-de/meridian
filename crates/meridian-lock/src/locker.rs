@@ -134,6 +134,11 @@ impl Locker {
             logind,
         }));
         self.update_idle_timeout();
+        // The daemon before this one ended with the session locked, as one
+        // that crashed does and systemd starts again: the lock goes on.
+        if self.logind().is_some_and(|logind| logind.locked_hint()) {
+            self.lock();
+        }
     }
 
     fn on_idle(&self, notice: Notice) {

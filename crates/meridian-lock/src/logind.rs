@@ -173,6 +173,29 @@ impl Logind {
         self.sleep_delay.take();
     }
 
+    /// Whether the session is left locked: set by a lock that ended without
+    /// unlocking it, as one that crashed does.
+    pub fn locked_hint(&self) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        self.bus
+            .call_sync(
+                Some(SERVICE),
+                session,
+                PROPERTIES,
+                "Get",
+                Some(&(SESSION, "LockedHint").to_variant()),
+                Some(VariantTy::new("(v)").expect("a valid type")),
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .ok()
+            .and_then(|reply| reply.child_value(0).as_variant()?.get::<bool>())
+            .unwrap_or(false)
+    }
+
     pub fn set_locked_hint(&self, locked: bool) {
         let Some(session) = &self.session else {
             return;

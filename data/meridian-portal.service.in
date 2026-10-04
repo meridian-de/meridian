@@ -1,0 +1,7 @@
+[Unit]
+Description=Meridian portal
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=@libexecdir@/xdg-desktop-portal-meridian

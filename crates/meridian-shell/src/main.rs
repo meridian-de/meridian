@@ -178,6 +178,7 @@ fn main() -> glib::ExitCode {
         let bell = gio::SimpleAction::new("bell", None);
         bell.connect_activate(|_, _| control_center::alerts::ring_bell());
         application.add_action(&bell);
+        meridian_watchdog::ready();
     });
     application.run()
 }

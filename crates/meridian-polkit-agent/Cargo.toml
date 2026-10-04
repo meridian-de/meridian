@@ -19,6 +19,7 @@ meridian-glass.workspace = true
 meridian-i18n.workspace = true
 meridian-keyring = { path = "../meridian-keyring" }
 meridian-motion.workspace = true
+meridian-watchdog.workspace = true
 nix = { version = "0.31", features = ["user"] }
 thiserror.workspace = true
 tracing.workspace = true

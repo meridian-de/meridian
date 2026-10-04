@@ -99,7 +99,7 @@ fn main() -> glib::ExitCode {
                 failing.quit();
             }
         },
-        |_, _| {},
+        |_, _| meridian_watchdog::ready(),
         move |_, name| {
             tracing::warn!("cannot take {name} on the session bus");
             loss.set(true);

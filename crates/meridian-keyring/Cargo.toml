@@ -27,6 +27,7 @@ glib-unix.workspace = true
 hkdf = "0.13"
 hmac = "0.13"
 meridian-i18n.workspace = true
+meridian-watchdog.workspace = true
 rustix = { workspace = true, features = ["fs", "mm", "net", "param", "process"] }
 sha2 = "0.11"
 subtle = "2.6"
