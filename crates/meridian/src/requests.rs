@@ -608,7 +608,10 @@ impl State {
                     .window_under(point)
                     .and_then(|(id, _)| self.backend.gpu_mut().window_image(&mut self.shell, id));
                 return reply.send(match image {
-                    Some(image) => Response::Screenshot(image),
+                    Some((image, frame)) => Response::Screenshot {
+                        image,
+                        frame: Some([frame.loc.x, frame.loc.y, frame.size.w, frame.size.h]),
+                    },
                     None => Response::error(format!("no window to picture at {x},{y}")),
                 });
             }
@@ -657,7 +660,12 @@ impl State {
             }
         };
         let done = Box::new(move |image: Result<crate::control::Image, &str>| {
-            reply.send(image.map_or_else(Response::error, Response::Screenshot));
+            reply.send(
+                image.map_or_else(Response::error, |image| Response::Screenshot {
+                    image,
+                    frame: None,
+                }),
+            );
         });
         self.capture_output(
             &output,

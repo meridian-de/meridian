@@ -288,7 +288,7 @@ impl Compositor {
 
     pub fn screenshot(&self) -> Image {
         match self.request(Request::Screenshot(Shot::Screen)) {
-            Response::Screenshot(image) => image,
+            Response::Screenshot { image, .. } => image,
             other => panic!("screenshot: {other:?}"),
         }
     }
@@ -297,7 +297,7 @@ impl Compositor {
     /// every output off.
     pub fn try_screenshot(&self) -> Option<Image> {
         match self.instance.request(Request::Screenshot(Shot::Screen)) {
-            Response::Screenshot(image) => Some(image),
+            Response::Screenshot { image, .. } => Some(image),
             _ => None,
         }
     }

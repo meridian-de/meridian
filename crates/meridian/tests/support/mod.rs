@@ -232,7 +232,7 @@ impl Session {
     /// A screenshot, or why there is none.
     pub fn try_shot(&self, shot: Shot) -> Result<Image, String> {
         match self.instance.request(Request::Screenshot(shot)) {
-            Response::Screenshot(image) => Ok(image),
+            Response::Screenshot { image, .. } => Ok(image),
             Response::Error(message) => Err(message),
             other => panic!("screenshot: {other:?}"),
         }
@@ -247,7 +247,7 @@ impl Session {
 
     pub fn shot(&self, shot: Shot) -> Image {
         match self.request(Request::Screenshot(shot)) {
-            Response::Screenshot(image) => image,
+            Response::Screenshot { image, .. } => image,
             other => panic!("screenshot: {other:?}"),
         }
     }

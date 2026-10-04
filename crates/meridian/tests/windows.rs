@@ -359,7 +359,15 @@ fn a_window_is_pictured_alone_with_its_shadow() {
     session.move_window(blue.id, 300, 200);
     session.settle();
     // Uncovered by blue, above it.
-    let image = session.shot(meridian::control::Shot::WindowAt(150, 180));
+    let shot = meridian::control::Request::Screenshot(meridian::control::Shot::WindowAt(150, 180));
+    let meridian::control::Response::Screenshot {
+        image,
+        frame: Some([left, top, frame_width, frame_height]),
+    } = session.request(shot)
+    else {
+        panic!("no picture of the window with its frame");
+    };
+    assert_eq!((frame_width, frame_height), (300, 240));
     let (width, height) = (
         i32::try_from(image.width).unwrap(),
         i32::try_from(image.height).unwrap(),
@@ -376,6 +384,14 @@ fn a_window_is_pictured_alone_with_its_shadow() {
     assert_eq!(blue_pixels, 0);
     let shadowed = (0..width / 2).any(|x| (1..255).contains(&alpha(x, height / 2)));
     assert!(shadowed, "no shadow at the side");
+    let middle = top + frame_height / 2;
+    assert_color(&image, (left, middle), RED);
+    assert_color(&image, (left + frame_width - 1, middle), RED);
+    assert!(alpha(left - 1, middle) < 255, "the frame starts at {left}");
+    assert!(
+        alpha(left + frame_width, middle) < 255,
+        "the frame ends where told"
+    );
 }
 
 fn middle(window: &meridian::control::WindowInfo) -> (i32, i32) {

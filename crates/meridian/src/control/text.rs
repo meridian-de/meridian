@@ -474,8 +474,8 @@ pub fn encode(response: &Response) -> Value {
         Response::Window(window) => json!({ "ok": true, "window": window }),
         Response::Outputs(outputs) => json!({ "ok": true, "outputs": outputs }),
         Response::Output(output) => json!({ "ok": true, "output": output }),
-        Response::Screenshot(image) => {
-            json!({ "ok": true, "width": image.width, "height": image.height })
+        Response::Screenshot { image, frame } => {
+            json!({ "ok": true, "width": image.width, "height": image.height, "frame": frame })
         }
         Response::Overview {
             active,

@@ -121,7 +121,7 @@ impl Snapshot {
         &self.id
     }
 
-    pub(super) fn area(&self) -> Rectangle<i32, Logical> {
+    pub(crate) fn area(&self) -> Rectangle<i32, Logical> {
         self.area
     }
 

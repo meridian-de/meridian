@@ -370,7 +370,11 @@ impl Gpu {
 
     /// A window drawn alone, with its shadow, on nothing: its pixels, not
     /// premultiplied.
-    pub fn window_image(&mut self, shell: &mut Shell, id: WindowId) -> Option<Image> {
+    pub fn window_image(
+        &mut self,
+        shell: &mut Shell,
+        id: WindowId,
+    ) -> Option<(Image, Rectangle<i32, Physical>)> {
         let scale = shell
             .outputs
             .iter()
@@ -387,6 +391,13 @@ impl Gpu {
         )
         .inspect_err(|error| tracing::warn!("could not picture a window: {error}"))
         .ok()?;
+        let frame = Rectangle::new(
+            Point::<i32, Logical>::from((0, 0)) - snapshot.area().loc,
+            window.frame().size,
+        )
+        .to_f64()
+        .to_physical(scale)
+        .to_i32_round();
         let mut texture = snapshot.texture().clone();
         let size = texture.size();
         let target = self.renderer.bind(&mut texture).ok()?;
@@ -403,7 +414,7 @@ impl Gpu {
                 }
             }
         }
-        Some(image)
+        Some((image, frame))
     }
 
     /// The pixels of a client's shared memory buffer.

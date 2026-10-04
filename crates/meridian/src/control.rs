@@ -278,7 +278,11 @@ pub enum Response {
     Window(WindowInfo),
     Outputs(Vec<OutputInfo>),
     Output(OutputInfo),
-    Screenshot(Image),
+    /// A picture, and where a window's frame is in it, in its pixels.
+    Screenshot {
+        image: Image,
+        frame: Option<[i32; 4]>,
+    },
     Overview {
         active: bool,
         selected: Option<WindowId>,

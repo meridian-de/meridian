@@ -408,7 +408,8 @@ fn a_screenshot_being_written_holds_nothing_up() {
     let answered = Instant::now();
     assert_eq!(outputs["ok"], true);
     let (written, line) = shot.join().unwrap();
-    assert!(line.starts_with(r#"{"ok":true"#), "{line}");
+    let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(answer["ok"], true, "{line}");
     assert!(
         answered < written,
         "the outputs were told only once the screenshot was written"
