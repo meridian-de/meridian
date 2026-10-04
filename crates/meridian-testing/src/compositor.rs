@@ -293,6 +293,14 @@ impl Compositor {
         }
     }
 
+    /// The output named `name`.
+    pub fn screenshot_of(&self, name: &str) -> Image {
+        match self.request(Request::Screenshot(Shot::Output(name.to_owned()))) {
+            Response::Screenshot { image, .. } => image,
+            other => panic!("screenshot of {name}: {other:?}"),
+        }
+    }
+
     /// The screen, or None while there is nothing to take, such as with
     /// every output off.
     pub fn try_screenshot(&self) -> Option<Image> {
