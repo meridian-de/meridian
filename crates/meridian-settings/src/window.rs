@@ -168,14 +168,32 @@ pub fn new(application: &adw::Application) -> adw::ApplicationWindow {
     let pages: adw::ViewStack = object(&builder, "pages");
     window.set_application(Some(application));
 
+    // Pages are built the first time they are shown, once the window is:
+    // building all of them held its first frame back.
     for page in PAGES {
         pages.add_titled_with_icon(
-            &(page.build)(),
+            &adw::Bin::new(),
             Some(page.name),
             &gettext(page.title),
             page.icon,
         );
     }
+    let build_shown = |pages: &adw::ViewStack| {
+        let Some(holder) = pages
+            .visible_child()
+            .and_downcast::<adw::Bin>()
+            .filter(|holder| holder.is_mapped() && holder.child().is_none())
+        else {
+            return;
+        };
+        let name = pages.page(&holder).name().unwrap_or_default();
+        if let Some(page) = PAGES.iter().find(|page| page.name == name) {
+            holder.set_child(Some(&(page.build)()));
+        }
+    };
+    let shown = pages.clone();
+    window.connect_map(move |_| build_shown(&shown));
+    pages.connect_visible_child_notify(build_shown);
     let show_title = move |pages: &adw::ViewStack| {
         if let Some(child) = pages.visible_child() {
             content.set_title(&pages.page(&child).title().unwrap_or_default());
