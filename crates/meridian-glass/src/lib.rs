@@ -194,6 +194,7 @@ impl Compositor {
 
 pub struct Glass {
     compositor: Option<Compositor>,
+    style: Option<gtk::CssProvider>,
     appearance: Option<gio::Settings>,
     panes: RefCell<Vec<Rc<RefCell<Pane>>>>,
 }
@@ -209,7 +210,7 @@ impl Glass {
     }
 
     fn new() -> Rc<Self> {
-        if let Some(display) = gdk::Display::default() {
+        let style = gdk::Display::default().map(|display| {
             let provider = gtk::CssProvider::new();
             provider.load_from_string(STYLE);
             // Above the app's own, so that glass' colors win over whatever
@@ -219,13 +220,15 @@ impl Glass {
                 &provider,
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
             );
-        }
+            provider
+        });
         let appearance = gio::SettingsSchemaSource::default()
             .and_then(|source| source.lookup("org.meridian.appearance", true))
             .filter(|schema| schema.has_key("glass"))
             .map(|_| gio::Settings::new("org.meridian.appearance"));
         let glass = Rc::new(Self {
             compositor: Compositor::new(),
+            style,
             appearance,
             panes: RefCell::default(),
         });
@@ -240,7 +243,18 @@ impl Glass {
             appearance.connect_changed(Some("glass"), move |_, _| restyle());
         }
         adw::StyleManager::default().connect_dark_notify(move |_| restyle());
+        glass.follow_style();
         glass
+    }
+
+    fn follow_style(&self) {
+        if let Some(style) = &self.style {
+            style.set_prefers_color_scheme(if dark() {
+                gtk::InterfaceColorScheme::Dark
+            } else {
+                gtk::InterfaceColorScheme::Light
+            });
+        }
     }
 
     /// Whether there is glass: the compositor draws it, and it is on in
@@ -256,8 +270,7 @@ impl Glass {
     /// Makes `widget`, which has to be in its window already, a pane of
     /// glass of `tier`, with `corners`. While it is glass it has the style
     /// classes "glass" and the tier's, "glass-card" and the like, and
-    /// "light" too where dark content goes over it; its window has
-    /// "glass-light" then.
+    /// "light" too where dark content goes over it.
     pub fn make(self: &Rc<Self>, widget: &impl IsA<gtk::Widget>, corners: Corners, tier: Tier) {
         let widget = widget.as_ref();
         let Some(window) = widget.native().map(Cast::upcast::<gtk::Widget>) else {
@@ -356,18 +369,14 @@ impl Glass {
                     widget.add_css_class(part.tier.class());
                 }
                 // A part set into glass keeps its own colors.
-                if part.tier != Tier::Inset {
-                    set_class(&widget, "glass", on);
-                    set_class(&widget, "light", light);
-                }
+                set_class(&widget, "glass", on && part.tier != Tier::Inset);
+                set_class(&widget, "light", light);
             }
-        }
-        if let Some(window) = pane.window.upgrade() {
-            set_class(&window, "glass-light", light && !pane.parts.is_empty());
         }
     }
 
     fn restyle(&self) {
+        self.follow_style();
         for pane in self.panes.borrow().iter() {
             let mut pane = pane.borrow_mut();
             self.style(&pane);

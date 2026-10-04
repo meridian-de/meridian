@@ -7,12 +7,12 @@ button.clipboard-history-clear {
     min-height: 28px;
     padding: 0 12px;
     border-radius: 10px;
-    background-color: alpha(currentColor, 0.08);
+    background-color: var(--control-fill);
     box-shadow: none;
     color: inherit;
 }
 button.clipboard-history-clear:hover {
-    background-color: alpha(currentColor, 0.14);
+    background-color: var(--control-hover);
 }
 .clipboard-history-empty {
     margin: 24px 0;

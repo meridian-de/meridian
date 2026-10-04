@@ -3,7 +3,7 @@
     margin: 0 4px 8px;
     padding: 0 12px;
     border-radius: 14px;
-    background-color: alpha(currentColor, 0.08);
+    background-color: var(--control-fill);
 }
 .emoji-field > image {
     opacity: 0.7;
@@ -31,10 +31,10 @@ listview.emoji-lines > row {
     font-size: 24px;
 }
 .emoji-cell:hover {
-    background-color: alpha(currentColor, 0.1);
+    background-color: var(--control-fill);
 }
 .emoji-cell.chosen {
-    background-color: var(--accent-bg-color);
+    background-color: var(--glass-accent, var(--accent-bg-color));
 }
 .emoji-none {
     padding: 0 24px;
@@ -52,5 +52,5 @@ button.emoji-group {
 }
 button.emoji-group.in-sight {
     opacity: 1;
-    background-color: alpha(currentColor, 0.1);
+    background-color: var(--control-fill);
 }

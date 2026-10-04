@@ -78,6 +78,7 @@ impl Panel {
             .system_bus()
             // The clock as wide whatever the day, so the rest stays put.
             .setting("org/gnome/desktop/interface", "clock-show-date", "false")
+            .dark()
     }
 
     fn start_in(builder: SessionBuilder) -> Self {
@@ -406,7 +407,10 @@ fn windows_fill_the_room_below_it() {
 
 #[test]
 fn floating_it_takes_room_down_to_its_islands() {
-    let panel = Panel::start_with(&[("org/meridian/panel", "style", "'floating'")]);
+    let panel = Panel::start_with(&[
+        ("org/meridian/panel", "style", "'floating'"),
+        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    ]);
     let top = panel.usable_top();
     let middle = panel.session.compositor().outputs()[0].width / 2;
     let image = panel.screenshot();
@@ -666,7 +670,10 @@ fn the_wheel_over_the_dots_goes_between_workspaces_in_the_overview_too() {
 }
 
 fn floating(style: &str) -> (Panel, Image) {
-    let panel = Panel::start_with(&[("org/meridian/behaviour", "edge-tiling", "false")]);
+    let panel = Panel::start_with(&[
+        ("org/meridian/behaviour", "edge-tiling", "false"),
+        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    ]);
     let solid = panel.usable_top();
     let mut command = panel.session.command("gsettings");
     command.args(["set", "org.meridian.panel", "style", style]);
@@ -740,7 +747,7 @@ fn a_bar_floating_no_more_is_as_tall_as_before() {
 
 #[test]
 fn the_bar_is_black_or_follows_the_style() {
-    let panel = Panel::start();
+    let panel = Panel::start_with(&[("org/gnome/desktop/interface", "color-scheme", "'default'")]);
     let (x, y) = (
         panel.session.compositor().outputs()[0].width / 3,
         panel.usable_top() / 2,

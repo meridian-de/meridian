@@ -21,30 +21,23 @@ window.shell-question {
     border-radius: 99px;
     padding: 0 12px;
     min-height: 36px;
-    background-color: alpha(currentColor, 0.1);
+    background-color: var(--control-fill);
     color: inherit;
 }
 .question-buttons button {
     min-height: 36px;
     border-radius: 99px;
-    background-color: alpha(currentColor, 0.1);
+    background-color: var(--control-fill);
     color: inherit;
 }
 .question-buttons button:hover {
-    background-color: alpha(currentColor, 0.17);
+    background-color: var(--control-hover);
 }
 .question-buttons button.suggested-action {
-    background-color: var(--accent-bg-color);
+    background-color: var(--glass-accent, var(--accent-bg-color));
     color: var(--accent-fg-color);
 }
 .question-buttons button.destructive-action {
-    background-color: var(--destructive-bg-color);
+    background-color: var(--glass-destructive, var(--destructive-bg-color));
     color: var(--destructive-fg-color);
-}
-/* Set into glass, the answer tints it rather than hiding it. */
-.question-card.glass .question-buttons button.suggested-action {
-    background-color: alpha(var(--accent-bg-color), 0.75);
-}
-.question-card.glass .question-buttons button.destructive-action {
-    background-color: alpha(var(--destructive-bg-color), 0.75);
 }

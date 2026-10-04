@@ -696,7 +696,8 @@ impl Center {
                     .system_bus()
                     // The clock as wide whatever the day, so the rest stays
                     // put.
-                    .setting("org/gnome/desktop/interface", "clock-show-date", "false"),
+                    .setting("org/gnome/desktop/interface", "clock-show-date", "false")
+                    .dark(),
                 |builder, &(path, key, value)| builder.setting(path, key, value),
             )
             .start();
@@ -1288,8 +1289,13 @@ fn a_click_under_the_menu_closes_it() {
 
 #[test]
 fn dark_style_is_switched_on() {
-    let center = Center::start();
-    center.open_menu();
+    let center =
+        Center::start_with(&[("org/gnome/desktop/interface", "color-scheme", "'default'")]);
+    center.click(STATUS);
+    wait_until("the menu to open, light", || {
+        center.shows(MENU, [0xFF, 0xFF, 0xFF])
+    });
+    center.session.compositor().settle();
     center.click(DARK_STYLE);
     wait_until("the dark style", || {
         center.setting("org.gnome.desktop.interface", "color-scheme") == "'prefer-dark'"
@@ -1971,6 +1977,7 @@ fn do_not_disturb_keeps_it_to_the_list() {
 fn clear_all_closes_the_card_up_to_the_end() {
     let session = Session::builder()
         .system_bus()
+        .dark()
         .size(960, 1000)
         .setting("org/gnome/desktop/interface", "enable-animations", "true")
         .setting("org/meridian/appearance", "animation-speed", "0.25")
@@ -2031,7 +2038,11 @@ fn one_is_dismissed_from_the_list() {
 }
 
 fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
-    let session = Session::builder().system_bus().size(960, 1000).start();
+    let session = Session::builder()
+        .system_bus()
+        .dark()
+        .size(960, 1000)
+        .start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
     let connection = bus.connect();
@@ -2072,7 +2083,11 @@ fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
 
 #[test]
 fn notifications_are_listed_again_once_the_shell_starts_again() {
-    let session = Session::builder().system_bus().size(960, 1000).start();
+    let session = Session::builder()
+        .system_bus()
+        .dark()
+        .size(960, 1000)
+        .start();
     let compositor = session.compositor();
     let bus = session.session_bus();
     let connection = bus.connect();
@@ -2107,9 +2122,9 @@ fn notifications_are_listed_again_once_the_shell_starts_again() {
 
 #[test]
 fn the_card_ends_right_under_the_notifications() {
-    // The card's padding.
+    // The card's padding, less its rim.
     listed(1, |_, bottom, list_bottom| {
-        assert_eq!(bottom - list_bottom, 16);
+        assert_eq!(bottom - list_bottom, 15);
     });
 }
 
@@ -2314,7 +2329,11 @@ fn an_app_s_notifications_go_together_until_all_are_asked_for() {
     // Under the newest of three from Tester, below one from Other and the
     // Display card, there for night light alone.
     const MORE: (i32, i32) = (746, 669);
-    let session = Session::builder().system_bus().size(960, 1000).start();
+    let session = Session::builder()
+        .system_bus()
+        .dark()
+        .size(960, 1000)
+        .start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
     let connection = bus.connect();

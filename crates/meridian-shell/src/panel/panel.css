@@ -51,14 +51,11 @@ window.panel.floating-bar .panel-bar {
 }
 .panel-bar menubutton > button:hover,
 .panel-bar .workspaces:hover {
-    background-color: alpha(currentColor, 0.17);
+    background-color: var(--control-hover);
 }
 .panel-bar menubutton > button:active,
 .panel-bar menubutton > button:checked {
-    background-color: alpha(currentColor, 0.28);
-}
-.panel-bar menubutton > button:checked:hover {
-    background-color: alpha(currentColor, 0.32);
+    background-color: var(--control-pressed);
 }
 .panel-app > button image {
     -gtk-icon-size: 16px;
@@ -98,7 +95,7 @@ calendar.panel-calendar > header > button {
     color: inherit;
 }
 calendar.panel-calendar > header > button:hover {
-    background-color: alpha(currentColor, 0.1);
+    background-color: var(--control-fill);
 }
 calendar.panel-calendar > grid > label.day-name {
     font-size: 80%;
@@ -118,7 +115,7 @@ calendar.panel-calendar > grid > label.day-number.other-month {
     opacity: 0.35;
 }
 calendar.panel-calendar > grid > label.day-number:selected {
-    background-color: alpha(currentColor, 0.15);
+    background-color: var(--control-fill);
     color: inherit;
 }
 calendar.panel-calendar > grid > label.day-number.today {
@@ -140,11 +137,11 @@ button.panel-search {
 }
 button.tray-item:hover,
 button.panel-search:hover {
-    background-color: alpha(currentColor, 0.17);
+    background-color: var(--control-hover);
 }
 button.tray-item:active,
 button.panel-search:active {
-    background-color: alpha(currentColor, 0.28);
+    background-color: var(--control-pressed);
 }
 .panel-bar .tray > menubutton > button {
     padding: 2px 6px;

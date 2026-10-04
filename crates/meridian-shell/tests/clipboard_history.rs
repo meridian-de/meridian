@@ -24,7 +24,7 @@ struct History {
 
 impl History {
     fn start() -> Self {
-        let session = Session::start();
+        let session = Session::builder().dark().start();
         let shell = session.client(session.command(SHELL));
         let bus = session.session_bus();
         let connection = bus.connect();

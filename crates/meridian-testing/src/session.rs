@@ -99,6 +99,17 @@ impl SessionBuilder {
         self
     }
 
+    /// In the dark style, which the shell's cards and bars are looked for
+    /// by the colors of.
+    #[must_use]
+    pub fn dark(self) -> Self {
+        self.setting(
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "'prefer-dark'",
+        )
+    }
+
     /// A setting to start with, a `GSettings` path, key and value.
     #[must_use]
     pub fn setting(mut self, path: &str, key: &str, value: &str) -> Self {

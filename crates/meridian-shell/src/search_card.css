@@ -3,10 +3,9 @@ window.search {
 }
 .search-card {
     border-radius: 28px;
-    background-color: #36363a;
-    color: white;
-    border: 1px solid #424247;
-    box-shadow: 0 16px 48px alpha(black, 0.3);
+    background-color: var(--card-background);
+    color: var(--card-foreground);
+    box-shadow: inset 0 0 0 1px var(--card-rim), 0 16px 48px alpha(black, 0.3);
 }
 .search-field {
     min-height: 54px;
@@ -31,10 +30,10 @@ window.search {
     border-radius: 20px;
 }
 .search-row:hover {
-    background-color: alpha(currentColor, 0.06);
+    background-color: var(--row-hover);
 }
 .search-row.selected {
-    background-color: var(--accent-bg-color);
+    background-color: var(--glass-accent, var(--accent-bg-color));
     color: var(--accent-fg-color);
 }
 .search-row image.sandboxed {

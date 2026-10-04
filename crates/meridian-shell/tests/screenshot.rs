@@ -37,7 +37,7 @@ impl Shots {
     }
 
     fn start_with(builder: SessionBuilder) -> Self {
-        let session = builder.start();
+        let session = builder.dark().start();
         fs::write(
             session.directory().join("config/user-dirs.dirs"),
             format!(

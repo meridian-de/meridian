@@ -1,8 +1,9 @@
-/* Glass: what is behind blurred by the compositor, a tint that lets it
-   show, a rim that catches the light, and a shadow for depth. One set of
-   tokens per style and per tier, and the one rule that applies them, over
-   whatever a surface's own rule gives it when it is not glass: only its
-   colours change, so nothing moves as glass comes or goes.
+/* The shell's cards, with glass and without. Glass: what is behind blurred
+   by the compositor, a tint that lets it show, a rim that catches the light,
+   and a shadow for depth. One set of tokens per style and per tier, and the
+   one rule that applies them, over whatever a surface's own rule gives it
+   when it is not glass: only its colours change, so nothing moves as glass
+   comes or goes.
 
    An app drawing glass over meridian-glass-v1 loads this file one priority
    above its own styles, only once it has bound the protocol, and gives each
@@ -14,27 +15,65 @@
      glass-menu      4   a menu's or tooltip's card; the popover casts the shadow
      glass-dialog    4   a card body text goes over
      glass-backdrop  6   all of the screen
-     glass-inset     1   a part set into another's glass, sent after it,
-                         keeping its own colours (no "glass" class)
+     glass-inset     1   a control set into another's glass, sent after it,
+                         keeping its own fill (no "glass" class)
 
    and "light" too in the light style, with the contrast set light, or dark
-   otherwise. The shapes sent are rounded as the parts' border-radius. */
+   otherwise. The shapes sent are rounded as the parts' border-radius. A
+   part's rim is drawn inside it, so it has no border of its own. */
+
+/* A card without glass, and what is all of the screen, in the style there
+   is. */
+:root {
+    --card-background: #ffffff;
+    --card-foreground: #1c1c20;
+    --card-rim: alpha(black, 0.1);
+    --backdrop-background: alpha(#fbfbfd, 0.74);
+    --backdrop-text-shadow: none;
+    --backdrop-tile: alpha(white, 0.55);
+    --backdrop-tile-shine: inset 0 1px alpha(white, 0.7), 0 1px 3px alpha(black, 0.08);
+    --control-fill: alpha(currentColor, 0.1);
+    --control-hover: alpha(currentColor, 0.16);
+    --control-pressed: alpha(currentColor, 0.22);
+    --row-hover: alpha(currentColor, 0.06);
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --card-background: #36363a;
+        --card-foreground: white;
+        --card-rim: #424247;
+        --backdrop-background: alpha(#101014, 0.74);
+        --backdrop-text-shadow: 0 1px 3px alpha(black, 0.5);
+        --backdrop-tile: alpha(white, 0.2);
+        --backdrop-tile-shine: inset 0 1px alpha(white, 0.2);
+    }
+}
+
 .glass {
     --glass-background: alpha(#1c1c20, 0.15);
     --glass-foreground: white;
-    --glass-border: alpha(white, 0.12);
+    --glass-rim: alpha(white, 0.12);
     --glass-shine: inset 0 1px alpha(white, 0.2), inset 0 -1px alpha(white, 0.05);
     --glass-depth: 0 0 transparent;
+    /* A chosen control tints the glass it is set into, rather than hiding it. */
+    --glass-accent: alpha(var(--accent-bg-color), 0.75);
+    --glass-destructive: alpha(var(--destructive-bg-color), 0.75);
     background-color: var(--glass-background);
     color: var(--glass-foreground);
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-shine), var(--glass-depth);
+    box-shadow: inset 0 0 0 1px var(--glass-rim), var(--glass-shine), var(--glass-depth);
 }
 .glass.light {
     --glass-background: alpha(#fbfbfd, 0.05);
     --glass-foreground: #1c1c20;
-    --glass-border: alpha(white, 0.4);
+    --glass-rim: alpha(white, 0.4);
     --glass-shine: inset 0 1px alpha(white, 0.7), inset 0 -1px alpha(white, 0.15);
+}
+/* A control set into glass catches the light as the glass does. */
+.glass-inset {
+    box-shadow: inset 0 0 0 1px alpha(white, 0.12), inset 0 1px alpha(white, 0.2);
+}
+.glass-inset.light {
+    box-shadow: inset 0 0 0 1px alpha(white, 0.4), inset 0 1px alpha(white, 0.7);
 }
 .glass.glass-bar {
     --glass-depth: 0 2px 8px alpha(black, 0.2);
@@ -53,16 +92,16 @@
 }
 /* A dialog's lists and its default button, set into its glass. */
 .glass.glass-dialog .boxed-list {
-    background-color: alpha(currentColor, 0.08);
+    background-color: var(--control-fill);
     color: inherit;
-    box-shadow: none;
 }
 .glass.glass-dialog button.suggested-action:not(:disabled) {
-    background-color: alpha(var(--accent-bg-color), 0.75);
+    background-color: var(--glass-accent);
 }
 /* All of the screen, with no edge to catch the light. */
 .glass.glass-backdrop {
     --glass-background: alpha(#101014, 0.25);
+    --glass-rim: transparent;
     --glass-shine: inset 0 0 transparent;
 }
 .glass.glass-backdrop.light {

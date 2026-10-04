@@ -13,7 +13,7 @@ adw = { workspace = true, features = ["v1_6"] }
 gdk-wayland = { workspace = true, features = ["wayland_crate"] }
 gio.workspace = true
 glib.workspace = true
-gtk = { workspace = true, features = ["v4_12"] }
+gtk = { workspace = true, features = ["v4_20"] }
 tracing.workspace = true
 wayland-client.workspace = true
 wayland-scanner.workspace = true

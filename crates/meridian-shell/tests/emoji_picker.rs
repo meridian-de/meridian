@@ -35,7 +35,7 @@ struct Picker {
 
 impl Picker {
     fn start() -> Self {
-        let session = Session::start();
+        let session = Session::builder().dark().start();
         let shell = session.client(session.command(SHELL));
         Self::on_bus(session, shell)
     }
@@ -142,7 +142,7 @@ fn an_emoji_clicked_is_typed_into_the_window_in_use() {
 
 #[test]
 fn an_emoji_is_typed_into_an_x11_window_too() {
-    let session = Session::builder().x11().start();
+    let session = Session::builder().x11().dark().start();
     let shell = session.client(session.command(SHELL));
     let picker = Picker::with_terminal(session, shell, |session, reading| {
         let mut terminal = session.command("xterm");
@@ -207,6 +207,7 @@ fn it_opens_at_the_pointer_not_its_corner_first() {
 #[test]
 fn it_opens_filled_in_rather_than_filling_in_as_it_shows() {
     let session = Session::builder()
+        .dark()
         .setting("org/gnome/desktop/interface", "enable-animations", "true")
         .start();
     let shell = session.client(session.command(SHELL));

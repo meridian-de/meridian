@@ -40,7 +40,7 @@ impl Searching {
     }
 
     fn start_in(builder: SessionBuilder) -> Self {
-        let session = builder.size(1280, 800).start();
+        let session = builder.size(1280, 800).dark().start();
         for app in [ALPHA, BETA] {
             install(
                 &session,

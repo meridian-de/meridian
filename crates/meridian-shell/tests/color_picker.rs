@@ -24,7 +24,7 @@ struct Picking {
 
 impl Picking {
     fn pick() -> Self {
-        let session = Session::start();
+        let session = Session::builder().dark().start();
         let shell = session.client(session.command(SHELL));
         let bus = session.session_bus();
         let connection = bus.connect();

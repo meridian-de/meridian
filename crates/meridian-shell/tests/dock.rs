@@ -57,6 +57,7 @@ impl Dock {
     fn builder() -> SessionBuilder {
         Session::builder()
             .size(1280, 800)
+            .dark()
             .setting(
                 "org/meridian/dock",
                 "favorite-apps",
@@ -912,6 +913,7 @@ const SPIRAL: &str = "io.github.sachesi.spiral";
 fn width_of_default_pins(installed: &[&str]) -> i32 {
     let builder = Session::builder()
         .size(1280, 800)
+        .dark()
         .setting("org/meridian/dock", "magnification", "false")
         .setting("org/meridian/dock", "show-launcher", "false")
         .setting("org/meridian/dock", "show-downloads", "false")
@@ -1524,6 +1526,7 @@ fn what_is_said_over_an_icon_thrown_away_keeps_its_glass_as_it_fades() {
     let dock = Dock::start_with(
         Dock::builder()
             .setting("org/meridian/appearance", "glass", "true")
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
             .setting("org/gnome/desktop/interface", "enable-animations", "true"),
     );
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
@@ -1850,7 +1853,11 @@ fn a_click_on_nothing_closes_the_apps() {
 }
 
 fn glass() -> Dock {
-    Dock::start_with(Dock::builder().setting("org/meridian/appearance", "glass", "true"))
+    Dock::start_with(
+        Dock::builder()
+            .setting("org/meridian/appearance", "glass", "true")
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    )
 }
 
 fn plate_top(dock: &Dock, image: &Image) -> i32 {
@@ -1893,6 +1900,7 @@ fn a_menu_keeps_its_glass_as_it_fades_away() {
     let dock = Dock::start_with(
         Dock::builder()
             .setting("org/meridian/appearance", "glass", "true")
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
             .setting("org/gnome/desktop/interface", "enable-animations", "true"),
     );
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
@@ -1980,7 +1988,11 @@ fn a_shell_kept_dark_stays_dark_in_the_light_style() {
 
 #[test]
 fn show_apps_is_of_light_glass_in_the_light_style_and_dark_in_the_dark() {
-    let dock = Dock::start_with(tall().setting("org/meridian/appearance", "glass", "true"));
+    let dock = Dock::start_with(
+        tall()
+            .setting("org/meridian/appearance", "glass", "true")
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    );
     let beside = (40, dock.height / 2);
     let brightness = |image: &Image| {
         image
