@@ -7,7 +7,7 @@ use adw::prelude::*;
 use meridian_i18n::gettext;
 use serde::Deserialize;
 
-use crate::rows::{builder, installed_settings, object, write};
+use crate::rows::{bind_choices, builder, installed_settings, object, write};
 
 const SCREENSHOT_FOLDER: &str = "screenshot-folder";
 
@@ -41,6 +41,13 @@ pub fn page() -> gtk::Widget {
                     .build();
             }
             follow_screenshot_folder(&builder, &behaviour);
+            bind_choices(
+                &object(&builder, "screenshot_compression"),
+                &behaviour,
+                "screenshot-compression",
+                vec!["fast".to_variant(), "small".to_variant()],
+                None,
+            );
             if desktop_icons_installed() {
                 object::<gtk::Widget>(&builder, "desktop_group").set_visible(true);
                 let in_overview =

@@ -1307,20 +1307,20 @@ mod behaviour {
 
     #[test]
     fn frame_rates_shown() {
-        let settings = Settings::standard().tall(1025);
+        let settings = Settings::standard().tall(1080);
         settings.open(Page::Behaviour);
-        settings.click(SWITCH_X, 931);
+        settings.click(SWITCH_X, 986);
         settings.wait_value(BEHAVIOUR, "performance-overlay", "true");
     }
 
     /// Where the CPU row is, below the frame rates, and the VRAM row below
     /// it.
-    const CPU: i32 = 986;
-    const VRAM: i32 = 1041;
+    const CPU: i32 = 1041;
+    const VRAM: i32 = 1096;
 
     #[test]
     fn cpu_not_prioritized_for_the_focused_app() {
-        let settings = Settings::start(Session::builder().size(1600, 1200).cgroups()).tall(1115);
+        let settings = Settings::start(Session::builder().size(1600, 1200).cgroups()).tall(1170);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, CPU);
         settings.wait_value(BEHAVIOUR, "cpu-for-focused-app", "false");
@@ -1328,7 +1328,7 @@ mod behaviour {
 
     #[test]
     fn vram_not_prioritized_for_the_focused_app() {
-        let settings = Settings::start(Session::builder().size(1600, 1200).cgroups()).tall(1115);
+        let settings = Settings::start(Session::builder().size(1600, 1200).cgroups()).tall(1170);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, VRAM);
         settings.wait_value(BEHAVIOUR, "vram-for-focused-app", "false");
@@ -1336,7 +1336,7 @@ mod behaviour {
 
     #[test]
     fn no_priority_rows_where_the_system_does_not_support_them() {
-        let settings = Settings::start(Session::builder().size(1600, 1200)).tall(1115);
+        let settings = Settings::start(Session::builder().size(1600, 1200)).tall(1170);
         settings.open(Page::Behaviour);
         settings.session.compositor().settle();
         settings.click(SWITCH_X, CPU);
@@ -1348,8 +1348,8 @@ mod behaviour {
 
     /// Where the desktop's switch is, below the frame rates, with the two
     /// priority rows hidden.
-    const DESKTOP_ICONS: i32 = 1049;
-    const ICONS_IN_OVERVIEW: i32 = 1103;
+    const DESKTOP_ICONS: i32 = 1104;
+    const ICONS_IN_OVERVIEW: i32 = 1158;
 
     fn spiral_desktop_installed(session: &Session) {
         use std::os::unix::fs::PermissionsExt;
@@ -1366,7 +1366,7 @@ mod behaviour {
             Session::builder().size(1600, 1200),
             spiral_desktop_installed,
         )
-        .tall(1115);
+        .tall(1170);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, DESKTOP_ICONS);
         settings.wait_value(BEHAVIOUR, "desktop-icons", "false");
@@ -1378,7 +1378,7 @@ mod behaviour {
             Session::builder().size(1600, 1300),
             spiral_desktop_installed,
         )
-        .tall(1205);
+        .tall(1260);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, ICONS_IN_OVERVIEW);
         settings.wait_value(BEHAVIOUR, "overview-shows-desktop-icons", "false");
@@ -1386,7 +1386,7 @@ mod behaviour {
 
     #[test]
     fn no_switch_for_icons_where_spiral_is_not_installed() {
-        let settings = Settings::start(Session::builder().size(1600, 1200)).tall(1115);
+        let settings = Settings::start(Session::builder().size(1600, 1200)).tall(1170);
         settings.open(Page::Behaviour);
         settings.session.compositor().settle();
         settings.click(SWITCH_X, DESKTOP_ICONS);
@@ -1403,6 +1403,15 @@ mod behaviour {
         settings.session.compositor().settle();
         settings.click(RESET_FOLDER.0, RESET_FOLDER.1);
         settings.wait_value(BEHAVIOUR, "screenshot-folder", "''");
+    }
+
+    #[test]
+    fn screenshots_squeezed_small() {
+        const COMPRESSION: i32 = 868;
+        let settings = Settings::standard().tall(1025);
+        settings.open(Page::Behaviour);
+        settings.pick(COMPRESSION, &["Down", "Down"]);
+        settings.wait_value(BEHAVIOUR, "screenshot-compression", "'small'");
     }
 }
 

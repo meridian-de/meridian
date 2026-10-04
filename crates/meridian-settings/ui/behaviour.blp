@@ -92,6 +92,18 @@ Adw.PreferencesPage page {
         ]
       }
     }
+
+    Adw.ComboRow screenshot_compression {
+      title: _("Compression");
+      subtitle: _("Fast saves at once in larger files");
+
+      model: StringList {
+        strings [
+          _("Fast"),
+          _("Small Files"),
+        ]
+      };
+    }
   }
 
   Adw.PreferencesGroup performance_group {
