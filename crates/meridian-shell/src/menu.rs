@@ -52,10 +52,32 @@ pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<
     card.add_css_class("shell-menu-card");
     card.set_overflow(gtk::Overflow::Hidden);
     shell.glass.make(&card, Corners::Radius(RADIUS), Tier::Menu);
+    let glass = Rc::downgrade(&shell.glass);
+    // A menu of a model makes its items again as the model changes.
+    popover.connect_show(move |popover| {
+        if let Some(glass) = glass.upgrade() {
+            glaze_items(&glass, popover.upcast_ref());
+        }
+    });
     if opens == Opens::Downward {
         popover.add_css_class("downward");
     }
     Some(card)
+}
+
+fn glaze_items(glass: &Rc<Glass>, widget: &gtk::Widget) {
+    if widget.css_name() == "modelbutton" {
+        glass.make_while(widget, Corners::Pill, |item| {
+            let state = item.state_flags();
+            state.contains(gtk::StateFlags::PRELIGHT)
+                || state.contains(gtk::StateFlags::SELECTED | gtk::StateFlags::FOCUS_VISIBLE)
+        });
+    }
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        glaze_items(glass, &widget);
+        child = widget.next_sibling();
+    }
 }
 
 /// Runs `then` once `layer`, presented, has its size: a menu popped up in a

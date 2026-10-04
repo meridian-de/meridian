@@ -197,6 +197,7 @@ pub struct Glass {
     style: Option<gtk::CssProvider>,
     appearance: Option<gio::Settings>,
     panes: RefCell<Vec<Rc<RefCell<Pane>>>>,
+    following: RefCell<Vec<glib::WeakRef<gtk::Widget>>>,
     styling: Cell<bool>,
 }
 
@@ -232,6 +233,7 @@ impl Glass {
             style,
             appearance,
             panes: RefCell::default(),
+            following: RefCell::default(),
             styling: Cell::new(false),
         });
         let weak = Rc::downgrade(&glass);
@@ -311,13 +313,25 @@ impl Glass {
 
     /// Sets `widget` into the glass it is on, as [`Tier::Inset`], while
     /// `shows` holds for it: for a control with a fill of its own only
-    /// while it is hovered, chosen or being edited.
+    /// while it is hovered, chosen or being edited. A widget followed
+    /// already is left as it is.
     pub fn make_while(
         self: &Rc<Self>,
         widget: &impl IsA<gtk::Widget>,
         corners: Corners,
         shows: impl Fn(&gtk::Widget) -> bool + 'static,
     ) {
+        {
+            let mut following = self.following.borrow_mut();
+            following.retain(|kept| kept.upgrade().is_some());
+            if following
+                .iter()
+                .any(|kept| kept.upgrade().as_ref() == Some(widget.as_ref()))
+            {
+                return;
+            }
+            following.push(widget.as_ref().downgrade());
+        }
         let glass = Rc::downgrade(self);
         let follow = Rc::new(move |widget: &gtk::Widget| {
             let Some(glass) = glass.upgrade() else {
