@@ -6,7 +6,7 @@
 //! draws them there.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
 
@@ -197,6 +197,7 @@ pub struct Glass {
     style: Option<gtk::CssProvider>,
     appearance: Option<gio::Settings>,
     panes: RefCell<Vec<Rc<RefCell<Pane>>>>,
+    styling: Cell<bool>,
 }
 
 thread_local! {
@@ -231,6 +232,7 @@ impl Glass {
             style,
             appearance,
             panes: RefCell::default(),
+            styling: Cell::new(false),
         });
         let weak = Rc::downgrade(&glass);
         let restyle = move || {
@@ -306,10 +308,55 @@ impl Glass {
         }
     }
 
+    /// Sets `widget` into the glass it is on, as [`Tier::Inset`], while
+    /// `shows` holds for it: for a control with a fill of its own only
+    /// while it is hovered, chosen or being edited.
+    pub fn make_while(
+        self: &Rc<Self>,
+        widget: &impl IsA<gtk::Widget>,
+        corners: Corners,
+        shows: impl Fn(&gtk::Widget) -> bool + 'static,
+    ) {
+        let glass = Rc::downgrade(self);
+        let follow = Rc::new(move |widget: &gtk::Widget| {
+            let Some(glass) = glass.upgrade() else {
+                return;
+            };
+            if glass.styling.get() {
+                return;
+            }
+            let wanted = widget.native().is_some() && shows(widget);
+            match (wanted, glass.is_part(widget)) {
+                (true, false) => glass.make(widget, corners, Tier::Inset),
+                (false, true) => glass.unmake(widget),
+                _ => {}
+            }
+        });
+        let widget = widget.as_ref();
+        let changed = Rc::clone(&follow);
+        widget.connect_state_flags_changed(move |widget, _| changed(widget));
+        let changed = Rc::clone(&follow);
+        widget.connect_notify_local(Some("css-classes"), move |widget, _| changed(widget));
+        let changed = Rc::clone(&follow);
+        widget.connect_map(move |widget| changed(widget));
+        follow(widget);
+    }
+
+    fn is_part(&self, widget: &gtk::Widget) -> bool {
+        self.panes.borrow().iter().any(|pane| {
+            pane.borrow()
+                .parts
+                .iter()
+                .any(|part| part.widget.upgrade().as_ref() == Some(widget))
+        })
+    }
+
     /// Takes the glass off `widget`.
     pub fn unmake(&self, widget: &impl IsA<gtk::Widget>) {
         let widget = widget.as_ref();
+        self.styling.set(true);
         unstyle(widget);
+        self.styling.set(false);
         for pane in self.panes.borrow().iter() {
             let mut pane = pane.borrow_mut();
             let before = pane.parts.len();
@@ -362,6 +409,7 @@ impl Glass {
     fn style(&self, pane: &Pane) {
         let on = self.on();
         let light = on && !dark();
+        self.styling.set(true);
         for part in &pane.parts {
             if let Some(widget) = part.widget.upgrade() {
                 unstyle(&widget);
@@ -373,6 +421,7 @@ impl Glass {
                 set_class(&widget, "light", light);
             }
         }
+        self.styling.set(false);
     }
 
     fn restyle(&self) {
@@ -547,6 +596,17 @@ fn drop_glass(pane: &mut Pane) {
     }
     pane.surface = None;
     pane.sent = None;
+}
+
+/// Whether `widget` is hovered, pressed, checked or selected: when a
+/// control flat at rest has a fill.
+pub fn lit(widget: &gtk::Widget) -> bool {
+    widget.state_flags().intersects(
+        gtk::StateFlags::PRELIGHT
+            | gtk::StateFlags::ACTIVE
+            | gtk::StateFlags::CHECKED
+            | gtk::StateFlags::SELECTED,
+    )
 }
 
 fn unstyle(widget: &gtk::Widget) {

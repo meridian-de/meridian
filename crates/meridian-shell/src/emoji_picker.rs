@@ -24,7 +24,7 @@ use crate::{
     overlays, picker, session,
 };
 use emoji::Group;
-use meridian_glass::{Corners, Tier};
+use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::gettext;
 
 const ACTION: &str = "emoji-picker";
@@ -41,6 +41,8 @@ const LAID_OUT_AFTER: Duration = Duration::from_secs(3);
 /// How big an emoji is, as `emoji_picker.css` has it.
 const EMOJI_SIZE: i32 = 24;
 const RECENT: usize = 2 * COLUMNS as usize;
+const FIELD_RADIUS: i32 = 14;
+const CELL_RADIUS: i32 = 10;
 
 #[derive(Clone)]
 enum Line {
@@ -122,6 +124,9 @@ impl EmojiPicker {
         let unfold = Unfold::new(&card, &inside);
         unfold.set(false);
         shell.glass.make(&card, Corners::Radius(24), Tier::Card);
+        shell
+            .glass
+            .make(&field, Corners::Radius(FIELD_RADIUS), Tier::Inset);
 
         let picker = Rc::new(Self {
             shell: Rc::clone(shell),
@@ -187,6 +192,9 @@ impl EmojiPicker {
                     .height_request(LINE)
                     .css_classes(["emoji-cell"])
                     .build();
+                Glass::shared().make_while(&cell, Corners::Radius(CELL_RADIUS), |cell| {
+                    cell.has_css_class("chosen") || meridian_glass::lit(cell)
+                });
                 let click = gtk::GestureClick::new();
                 let weak = weak.clone();
                 click.connect_released(move |click, _, _, _| {
@@ -423,6 +431,11 @@ impl EmojiPicker {
                 .focusable(false)
                 .css_classes(["flat", "emoji-group"])
                 .build();
+            self.shell
+                .glass
+                .make_while(&button, Corners::Radius(CELL_RADIUS), |button| {
+                    button.has_css_class("in-sight")
+                });
             let (weak, line) = (Rc::downgrade(self), *line);
             button.connect_clicked(move |_| {
                 if let Some(picker) = weak.upgrade() {

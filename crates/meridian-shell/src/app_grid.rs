@@ -42,6 +42,7 @@ const PREVIEW_SIZE: i32 = 24;
 const PREVIEWED: usize = 9;
 const TILE_WIDTH: i32 = 168;
 const TILE_HEIGHT: i32 = 152;
+const TILE_RADIUS: i32 = 24;
 const MARGIN_X: i32 = 96;
 const ROOM_ABOVE: i32 = 132;
 const ROOM_BELOW: i32 = 150;
@@ -221,16 +222,20 @@ impl AppGrid {
             shown_listener: RefCell::default(),
             shell: Rc::clone(shell),
         });
-        shell
-            .glass
-            .make(&backdrop, Corners::Radius(0), Tier::Backdrop);
-        shell.glass.make(&grid.search, Corners::Pill, Tier::Inset);
-        shell
-            .glass
-            .make(&grid.folder_card, Corners::Radius(28), Tier::Card);
+        grid.glaze(backdrop.upcast_ref());
         grid.connect(shell);
         grid.add_actions();
         grid
+    }
+
+    fn glaze(&self, backdrop: &gtk::Widget) {
+        let glass = &self.shell.glass;
+        glass.make(backdrop, Corners::Radius(0), Tier::Backdrop);
+        glass.make(&self.search, Corners::Pill, Tier::Inset);
+        glass.make(&self.folder_card, Corners::Radius(28), Tier::Card);
+        glass.make_while(&self.folder_title, Corners::Radius(10), |title| {
+            title.has_css_class("editing")
+        });
     }
 
     fn connect(self: &Rc<Self>, shell: &Rc<Shell>) {
@@ -607,6 +612,11 @@ impl AppGrid {
             .valign(gtk::Align::Center)
             .css_classes(["app-grid-tile", "sinks"])
             .build();
+        self.shell
+            .glass
+            .make_while(&button, Corners::Radius(TILE_RADIUS), |tile| {
+                tile.has_css_class("chosen") || meridian_glass::lit(tile)
+            });
         let weak = Rc::downgrade(self);
         match tile {
             Tile::App(app) => {

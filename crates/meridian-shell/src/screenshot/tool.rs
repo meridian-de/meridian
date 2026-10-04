@@ -233,6 +233,19 @@ impl Tool {
         paint_window.set_anchor(Edge::Top, true);
         paint_window.set_anchor(Edge::Left, true);
         screenshots.glass.make(&paint.bar, Corners::Pill, Tier::Bar);
+        let buttons = [bar_box.upcast_ref::<gtk::Widget>(), paint.bar.upcast_ref()]
+            .into_iter()
+            .flat_map(|bar| std::iter::successors(bar.first_child(), gtk::Widget::next_sibling))
+            .filter(ObjectExt::is::<gtk::Button>);
+        for button in buttons {
+            if &button == capture.upcast_ref::<gtk::Widget>() {
+                screenshots.glass.make(&button, Corners::Pill, Tier::Inset);
+            } else {
+                screenshots
+                    .glass
+                    .make_while(&button, Corners::Pill, meridian_glass::lit);
+            }
+        }
 
         let mode = screenshots.mode();
         let pointer_shown = screenshots.shows_pointer();

@@ -183,6 +183,7 @@ impl ColorPicker {
                     .build(),
             );
             self.list.append(&row);
+            picker::glaze_row(&row);
         }
     }
 

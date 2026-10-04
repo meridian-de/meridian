@@ -248,6 +248,7 @@ impl ClipboardHistory {
                 row.append(&dot);
             }
             self.list.append(&row);
+            picker::glaze_row(&row);
         }
         let empty = self.entries.borrow().is_empty();
         self.list.set_visible(!empty);

@@ -5,6 +5,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
+use meridian_glass::{Corners, Glass};
 use meridian_i18n::gettext;
 
 use crate::symbol;
@@ -86,6 +87,7 @@ impl Page {
             .css_classes(["choice"])
             .build();
         self.list.append(&button);
+        Glass::shared().make_while(&button, Corners::Pill, meridian_glass::lit);
         button
     }
 

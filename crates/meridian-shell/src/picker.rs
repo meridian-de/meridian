@@ -5,14 +5,27 @@
 use adw::prelude::*;
 use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use meridian_glass::{Corners, Glass};
 
 use crate::motion;
 
 const STYLE: &str = include_str!("picker.css");
 const EDGE: i32 = 12;
+const ROW_RADIUS: i32 = 14;
 
 pub fn load_style() {
     motion::add_timed_style(STYLE);
+}
+
+/// Sets the row of the card's list that `child` was put in into the card's
+/// glass while it is the one chosen.
+pub fn glaze_row(child: &impl IsA<gtk::Widget>) {
+    if let Some(row) = child.as_ref().parent() {
+        Glass::shared().make_while(&row, Corners::Radius(ROW_RADIUS), |row| {
+            row.state_flags()
+                .intersects(gtk::StateFlags::SELECTED | gtk::StateFlags::FOCUSED)
+        });
+    }
 }
 
 /// A layer over all of a display, named `namespace`, which also styles it,

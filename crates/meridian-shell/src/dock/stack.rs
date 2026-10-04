@@ -6,6 +6,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use adw::prelude::*;
 use gtk::gdk;
+use meridian_glass::Corners;
 use meridian_i18n::gettext;
 
 use super::{
@@ -215,6 +216,7 @@ impl Dock {
             .build();
         column.append(&title);
         let read = folder.read.borrow();
+        let mut cells = Vec::new();
         if read.newest.is_empty() {
             column.append(
                 &gtk::Label::builder()
@@ -232,7 +234,9 @@ impl Dock {
                 .max_children_per_line(4)
                 .build();
             for info in &read.newest {
-                grid.append(&file_cell(&folder.file.child(info.name()), info));
+                let cell = file_cell(&folder.file.child(info.name()), info);
+                grid.append(&cell);
+                cells.push(cell);
             }
             column.append(
                 &gtk::ScrolledWindow::builder()
@@ -259,6 +263,11 @@ impl Dock {
             .css_classes(["dock-stack"])
             .build();
         self.show_popover(item, &popover);
+        let glass = &self.shell.glass;
+        glass.make_while(&open, Corners::Pill, |_| true);
+        for cell in &cells {
+            glass.make_while(cell, Corners::Radius(10), meridian_glass::lit);
+        }
     }
 
     pub(super) fn open_or_remove_stack(&self, key: &str, open: bool) {

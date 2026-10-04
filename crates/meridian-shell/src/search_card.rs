@@ -43,6 +43,7 @@ const MAX_PAGES: usize = 5;
 const LIST_HEIGHT: i32 = 8 * 44 + 16;
 const ICON_SIZE: i32 = 28;
 const SYMBOL_SIZE: i32 = 18;
+const ROW_RADIUS: i32 = 20;
 
 enum Opens {
     App(gio_unix::DesktopAppInfo),
@@ -734,6 +735,11 @@ impl SearchCard {
             .enumerate()
             .map(|(index, hit)| {
                 let row = row(hit);
+                self.shell
+                    .glass
+                    .make_while(&row, Corners::Radius(ROW_RADIUS), |row| {
+                        row.has_css_class("selected")
+                    });
                 let click = gtk::GestureClick::new();
                 let weak = Rc::downgrade(self);
                 click.connect_released(move |_, _, _, _| {
