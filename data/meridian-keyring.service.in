@@ -1,0 +1,8 @@
+[Unit]
+Description=Meridian keyring
+
+[Service]
+ExecStart=@libexecdir@/meridian-keyring
+Restart=on-failure
+LimitCORE=0
+NoNewPrivileges=yes

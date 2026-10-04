@@ -1,0 +1,40 @@
+[package]
+name = "meridian-keyring"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Keeps the session's passwords and keys, for apps through the Secret Service and for ssh"
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "meridian-keyring"
+path = "src/main.rs"
+
+[dependencies]
+aes = "0.9"
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+cbc = "0.2"
+chacha20poly1305 = "0.11"
+crypto-bigint = { version = "0.7", default-features = false, features = ["zeroize"] }
+getrandom = "0.4"
+gio.workspace = true
+glib.workspace = true
+glib-unix.workspace = true
+hkdf = "0.13"
+hmac = "0.13"
+rustix = { workspace = true, features = ["fs", "mm", "net", "param", "process"] }
+sha2 = "0.11"
+subtle = "2.6"
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+meridian-testing.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

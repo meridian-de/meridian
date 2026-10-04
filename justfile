@@ -32,7 +32,7 @@ release := "target/release"
 schema_dir := "target/schemas"
 check_dir := "target/check"
 programs := "mdm meridian meridian-greeter meridian-lock meridian-settings meridian-shell"
-helpers := "meridian-daemon meridian-dmem meridian-polkit-agent xdg-desktop-portal-meridian"
+helpers := "meridian-daemon meridian-dmem meridian-keyring meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
 # A desktop entry with the translations of po/ merged in, on standard output.
@@ -128,6 +128,12 @@ install:
     mkdir -p {{datadir}}/wayland-sessions {{datadir}}/applications {{datadir}}/dbus-1/services {{sysconfdir}}/xdg/autostart
     # Started with the session, binding graphical-session.target.
     install -Dm644 data/meridian-session.target {{userunitdir}}/meridian-session.target
+    # The keyring, started by the session or by the login handing it the
+    # password over its socket, which every user's systemd listens on.
+    {{paths}} data/meridian-keyring.service.in > {{userunitdir}}/meridian-keyring.service
+    install -Dm644 data/meridian-keyring.socket {{userunitdir}}/meridian-keyring.socket
+    install -d {{userunitdir}}/sockets.target.wants
+    ln -sf ../meridian-keyring.socket {{userunitdir}}/sockets.target.wants/meridian-keyring.socket
     # Display managers list the sessions they can start from wayland-sessions.
     {{translated}} data/meridian.desktop.in | {{paths}} > {{datadir}}/wayland-sessions/meridian.desktop
     {{translated}} data/org.meridian.Settings.desktop.in | {{paths}} > {{datadir}}/applications/org.meridian.Settings.desktop
@@ -169,6 +175,7 @@ uninstall:
     rm -f {{datadir}}/spiral/desktop-menu/meridian-background.desktop {{datadir}}/spiral/desktop-menu/meridian-displays.desktop
     rm -f {{datadir}}/meridian/glass.css
     rm -f {{userunitdir}}/meridian-session.target
+    rm -f {{userunitdir}}/meridian-keyring.service {{userunitdir}}/meridian-keyring.socket {{userunitdir}}/sockets.target.wants/meridian-keyring.socket
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
     for lang in $(cat po/LINGUAS); do rm -f {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo; done

@@ -1,0 +1,10 @@
+[Unit]
+Description=Meridian keyring's control socket
+
+[Socket]
+ListenStream=%t/meridian/keyring/control
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

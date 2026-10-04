@@ -1,0 +1,162 @@
+//! What needs unsafe code: memory for secrets in the clear, on pages of
+//! their own kept out of swap and core dumps and wiped before they go
+//! back, and the socket systemd passes.
+
+#![expect(
+    unsafe_code,
+    reason = "mapping pages and taking a passed descriptor are unsafe in rustix and std"
+)]
+
+use std::{
+    fmt, ptr,
+    ptr::NonNull,
+    slice,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+use rustix::{
+    mm::{self, Advice, MapFlags, ProtFlags},
+    process::{self, DumpableBehavior, Resource, Rlimit},
+};
+use zeroize::Zeroize;
+
+/// Bytes on locked pages. Their length is fixed when made; the pages are
+/// wiped and unmapped when it goes.
+pub struct Locked {
+    pages: NonNull<u8>,
+    mapped: usize,
+    len: usize,
+}
+
+// SAFETY: the pages are this value's alone, like a Box's allocation.
+unsafe impl Send for Locked {}
+// SAFETY: shared references only read.
+unsafe impl Sync for Locked {}
+
+static UNLOCKABLE: AtomicBool = AtomicBool::new(false);
+
+impl Locked {
+    /// `len` zero bytes.
+    pub fn new(len: usize) -> Self {
+        let page = rustix::param::page_size();
+        let mapped = len.max(1).div_ceil(page) * page;
+        // SAFETY: a fresh private mapping, overlapping nothing.
+        let pages = unsafe {
+            mm::mmap_anonymous(
+                ptr::null_mut(),
+                mapped,
+                ProtFlags::READ | ProtFlags::WRITE,
+                MapFlags::PRIVATE,
+            )
+        }
+        .unwrap_or_else(|error| panic!("cannot map {mapped} bytes for a secret: {error}"));
+        // SAFETY: the mapping just made, whole.
+        if let Err(error) = unsafe { mm::mlock(pages, mapped) }
+            && !UNLOCKABLE.swap(true, Ordering::Relaxed)
+        {
+            tracing::warn!("secrets can be swapped out: mlock failed: {error}");
+        }
+        // SAFETY: as above. Advice only; a kernel without it dumps the pages.
+        let _ = unsafe { mm::madvise(pages, mapped, Advice::LinuxDontDump) };
+        Self {
+            pages: NonNull::new(pages.cast()).expect("mmap does not return null"),
+            mapped,
+            len,
+        }
+    }
+
+    pub fn from_slice(bytes: &[u8]) -> Self {
+        let mut locked = Self::new(bytes.len());
+        locked.copy_from_slice(bytes);
+        locked
+    }
+
+    /// Shortens it to `len`, wiping what is cut off.
+    pub fn truncate(&mut self, len: usize) {
+        if len < self.len {
+            self[len..].zeroize();
+            self.len = len;
+        }
+    }
+}
+
+impl std::ops::Deref for Locked {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        // SAFETY: `len` bytes of the mapping, initialized as mmap zeroes it.
+        unsafe { slice::from_raw_parts(self.pages.as_ptr(), self.len) }
+    }
+}
+
+impl std::ops::DerefMut for Locked {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        // SAFETY: as in deref, and borrowed mutably through self.
+        unsafe { slice::from_raw_parts_mut(self.pages.as_ptr(), self.len) }
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        // SAFETY: the whole mapping, which only this value refers to.
+        unsafe {
+            slice::from_raw_parts_mut(self.pages.as_ptr(), self.mapped).zeroize();
+            let _ = mm::munlock(self.pages.as_ptr().cast(), self.mapped);
+            let _ = mm::munmap(self.pages.as_ptr().cast(), self.mapped);
+        }
+    }
+}
+
+impl fmt::Debug for Locked {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Locked({} bytes)", self.len)
+    }
+}
+
+/// Keeps the process from being dumped or traced by the user's other
+/// processes, which could read its secrets out.
+pub fn harden() {
+    if let Err(error) = process::set_dumpable_behavior(DumpableBehavior::NotDumpable) {
+        tracing::warn!("the keyring can be traced and dumped: {error}");
+    }
+    let none = Rlimit {
+        current: Some(0),
+        maximum: Some(0),
+    };
+    if let Err(error) = process::setrlimit(Resource::Core, none) {
+        tracing::warn!("the keyring can leave a core dump: {error}");
+    }
+}
+
+/// The one socket systemd passed, as `sd_listen_fds(3)` describes: fd 3,
+/// when `LISTEN_PID` is this process and `LISTEN_FDS` is 1.
+pub fn passed_socket() -> Option<std::os::fd::OwnedFd> {
+    const FIRST: std::os::fd::RawFd = 3;
+    let pid: u32 = std::env::var("LISTEN_PID").ok()?.parse().ok()?;
+    let count: u32 = std::env::var("LISTEN_FDS").ok()?.parse().ok()?;
+    if pid != std::process::id() || count != 1 {
+        return None;
+    }
+    // SAFETY: systemd passed fd 3 to this process for it to own, and
+    // nothing else in it took it: this runs once, at start.
+    Some(unsafe { std::os::fd::FromRawFd::from_raw_fd(FIRST) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Locked;
+
+    #[test]
+    fn truncating_keeps_the_start() {
+        let mut locked = Locked::from_slice(b"secret!");
+        locked.truncate(6);
+        assert_eq!(&*locked, b"secret");
+        locked.truncate(9);
+        assert_eq!(&*locked, b"secret");
+    }
+
+    #[test]
+    fn an_empty_one_is_mapped_all_the_same() {
+        assert!(Locked::new(0).is_empty());
+    }
+}
