@@ -1,8 +1,9 @@
 //! Root's part of prioritizing VRAM for the focused app: the dmem
 //! controller turned on down to each user's systemd as users log in, all of
 //! each GPU's memory kept for them next to the system's services, and some
-//! held outright for each login session, where the compositor runs. Set
-//! again as users and sessions come and go.
+//! held outright for each login session, where the compositor runs, and for
+//! each user's systemd, where the session's other parts run. Set again as
+//! users and sessions come and go.
 
 use std::{mem::MaybeUninit, path::PathBuf, process::ExitCode};
 

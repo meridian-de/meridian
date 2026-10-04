@@ -140,9 +140,10 @@ pub fn held_for_session(region: &Region) -> u64 {
 /// Root's part, for every user there is: the controller on down to each
 /// user's slice, never inside their systemd, and all of each region kept for their slice, their
 /// systemd and their login sessions, next to the system's services. Each
-/// login session also holds [`held_for_session`] outright, as far as its
-/// parents hold that much for all of theirs. Answers with the users'
-/// slices, to follow for systemds and sessions to come.
+/// login session holds [`held_for_session`] outright, and so does each
+/// user's systemd, for the session's parts it runs in session.slice, as far
+/// as their parents hold that much for all of theirs. Answers with the
+/// users' slices, to follow for systemds and sessions to come.
 ///
 /// # Errors
 /// When the controller cannot be turned on for the users.
@@ -152,31 +153,36 @@ pub fn set_up_users(places: &Places, regions: &[Region]) -> io::Result<Vec<PathB
     turn_on_below(&users)?;
     keep(&users, regions, 1.0)?;
     let mut slices = Vec::new();
-    let mut all_sessions = 0;
+    let mut all_holders = 0;
     for slice in children(&users, "user-", ".slice") {
         let (Ok(()), Ok(())) = (turn_on_below(&slice), keep(&slice, regions, 1.0)) else {
             continue;
         };
-        for manager in children(&slice, "user@", ".service") {
+        let holders: Vec<PathBuf> = children(&slice, "user@", ".service")
+            .into_iter()
+            .chain(children(&slice, "session-", ".scope"))
+            .collect();
+        for holder in &holders {
             // Gone meanwhile, when the user logs out.
-            let _ = keep(&manager, regions, 1.0);
+            let _ = keep(holder, regions, 1.0).and_then(|()| hold(holder, regions, 1));
         }
-        let sessions = children(&slice, "session-", ".scope");
-        for session in &sessions {
-            let _ = keep(session, regions, 1.0).and_then(|()| hold(session, regions, 1));
-        }
-        let _ = hold(&slice, regions, sessions.len());
-        all_sessions += sessions.len();
+        let _ = hold(&slice, regions, holders.len());
+        all_holders += holders.len();
         slices.push(slice);
     }
-    hold(&users, regions, all_sessions)?;
+    hold(&users, regions, all_holders)?;
     Ok(slices)
 }
 
-fn hold(cgroup: &Path, regions: &[Region], sessions: usize) -> io::Result<()> {
+/// Holds outright, in `dmem.min`, what `holders` login sessions hold.
+///
+/// # Errors
+/// When `cgroup` has no such file, as it has not while the controller is
+/// off in its parent, or it is not ours to write.
+pub fn hold(cgroup: &Path, regions: &[Region], holders: usize) -> io::Result<()> {
     let file = cgroup.join("dmem.min");
     for region in regions {
-        let bytes = held_for_session(region).saturating_mul(sessions as u64);
+        let bytes = held_for_session(region).saturating_mul(holders as u64);
         write(&file, &format!("{} {bytes}", region.name))?;
     }
     Ok(())
@@ -314,15 +320,17 @@ mod tests {
             );
         }
         assert_eq!(read(&session, "cgroup.subtree_control"), "");
-        // Held outright: the session, and its parents for it.
+        // Held outright: the session and the user's systemd, and their
+        // parents for both.
+        for cgroup in [&session, &manager] {
+            assert_eq!(read(cgroup, "dmem.min"), "drm/card/vram0 100", "{cgroup:?}");
+        }
         for cgroup in [
-            &session,
             manager.parent().unwrap(),
             &places.cgroups.join("user.slice"),
         ] {
-            assert_eq!(read(cgroup, "dmem.min"), "drm/card/vram0 100", "{cgroup:?}");
+            assert_eq!(read(cgroup, "dmem.min"), "drm/card/vram0 200", "{cgroup:?}");
         }
-        assert_eq!(read(&manager, "dmem.min"), "");
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 
-use meridian_dmem::{Places, Region, keep, turn_on_below};
+use meridian_dmem::{Places, Region, hold, keep, turn_on_below};
 use tracing::{info, warn};
 
 /// What the app in use keeps of each GPU's memory.
@@ -34,9 +34,10 @@ impl Vram {
         let manager = places.user_manager(uid);
         let apps = manager.join("app.slice");
         let (writer, jobs) = mpsc::channel();
+        let written = regions.clone();
         thread::Builder::new()
             .name("vram".to_owned())
-            .spawn(move || write_all(&regions, &jobs))
+            .spawn(move || write_all(&written, &jobs))
             .ok()?;
         // The controller on for each app's unit, down from the user's
         // systemd, which is theirs and running by now; and all of it kept
@@ -45,8 +46,14 @@ impl Vram {
             warn!("the dmem controller is not on for apps: {error}");
             return None;
         }
-        for slice in [apps.clone(), manager.join("session.slice")] {
+        let session = manager.join("session.slice");
+        for slice in [apps.clone(), session.clone()] {
             let _ = writer.send((slice, 1.0));
+        }
+        // The session's parts run there, held for outright as the login
+        // session is; root holds as much for the user's systemd.
+        if let Err(error) = hold(&session, &regions, 1) {
+            warn!("VRAM not held for the session's parts: {error}");
         }
         // What a Meridian before this one kept for the app it had in use,
         // as when it ended without taking it back.
