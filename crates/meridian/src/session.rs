@@ -23,6 +23,8 @@ const EXPORTED: [&str; 9] = [
 
 const TARGET: &str = "meridian-session.target";
 
+const SSH_SOCKET: &str = "meridian-keyring-ssh.socket";
+
 /// The session's names, as the environment of everything it runs and of
 /// what D-Bus and systemd start.
 #[derive(Debug)]
@@ -46,7 +48,7 @@ impl DesktopSession {
             let value = value.unwrap_or_else(|| "meridian".to_owned());
             environment.push((name.into(), value.into()));
         }
-        let exported: Vec<(String, String)> = EXPORTED
+        let mut exported: Vec<(String, String)> = EXPORTED
             .iter()
             .filter_map(|&name| {
                 let value = environment
@@ -58,6 +60,10 @@ impl DesktopSession {
                 Some((name.to_owned(), value))
             })
             .collect();
+        if let Some(agent) = keyring_agent() {
+            environment.push(("SSH_AUTH_SOCK".into(), agent.clone().into()));
+            exported.push(("SSH_AUTH_SOCK".to_owned(), agent));
+        }
         let session = Self { exported };
         let told = spawner.map(|spawner| spawner.start_session(&session.exported));
         if let Some(Err(error)) = &told {
@@ -233,6 +239,34 @@ pub(crate) fn system_bus(address: Option<&str>) -> Option<gio::DBusConnection> {
         return shared(gio::BusType::System);
     };
     bus_at(address)
+}
+
+fn keyring_agent() -> Option<String> {
+    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
+    let agent = runtime.join("meridian/keyring/ssh");
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let from = |variable: &str, fallback: &str| {
+        std::env::var_os(variable)
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(fallback)))
+    };
+    // As systemd searches for user units, the first found deciding.
+    let unit = [
+        from("XDG_CONFIG_HOME", ".config").map(|config| config.join("systemd/user")),
+        Some(PathBuf::from("/etc/systemd/user")),
+        Some(runtime.join("systemd/user")),
+        from("XDG_DATA_HOME", ".local/share").map(|data| data.join("systemd/user")),
+        Some(PathBuf::from("/usr/local/lib/systemd/user")),
+        Some(PathBuf::from("/usr/lib/systemd/user")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|directory| directory.join(SSH_SOCKET))
+    .find(|unit| unit.symlink_metadata().is_ok());
+    let installed = unit.is_some_and(|unit| {
+        std::fs::canonicalize(unit).is_ok_and(|target| target != std::path::Path::new("/dev/null"))
+    });
+    (installed || agent.exists()).then(|| agent.to_str().map(ToOwned::to_owned))?
 }
 
 fn session_bus() -> Option<gio::DBusConnection> {

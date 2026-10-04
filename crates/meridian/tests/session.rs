@@ -272,6 +272,45 @@ fn what_the_bus_starts_finds_the_session() {
     );
 }
 
+fn told_systemd(prepare: impl FnOnce(&Path)) -> (Desktop, String) {
+    let (tx, rx) = mpsc::channel();
+    let desktop = Desktop::start(&[], |root, bus| {
+        prepare(root);
+        tx.send(fake_systemd(&bus.address)).unwrap();
+    });
+    let heard = rx.recv().unwrap();
+    let set = std::iter::from_fn(|| heard.recv_timeout(WAIT).ok())
+        .find(|call| call.starts_with("SetEnvironment"))
+        .expect("SetEnvironment");
+    (desktop, set)
+}
+
+fn ssh_socket_unit(root: &Path) -> PathBuf {
+    let units = root.join("home/systemd/user");
+    fs::create_dir_all(&units).unwrap();
+    units.join("meridian-keyring-ssh.socket")
+}
+
+#[test]
+fn ssh_finds_the_keyrings_agent_before_it_listens() {
+    let (desktop, set) = told_systemd(|root| {
+        fs::write(ssh_socket_unit(root), "[Socket]\n").unwrap();
+    });
+    let agent = desktop.path("meridian/keyring/ssh");
+    assert!(
+        set.contains(&format!(" SSH_AUTH_SOCK={}", agent.display())),
+        "{set}"
+    );
+}
+
+#[test]
+fn a_masked_agent_is_not_given_to_ssh() {
+    let (_desktop, set) = told_systemd(|root| {
+        std::os::unix::fs::symlink("/dev/null", ssh_socket_unit(root)).unwrap();
+    });
+    assert!(!set.contains("SSH_AUTH_SOCK="), "{set}");
+}
+
 const SYSTEMD: &str = r#"<node><interface name="org.freedesktop.systemd1.Manager">
 <method name="SetEnvironment"><arg type="as" direction="in"/></method>
 <method name="UnsetEnvironment"><arg type="as" direction="in"/></method>
