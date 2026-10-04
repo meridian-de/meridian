@@ -556,7 +556,7 @@ impl Painter<'_> {
     fn scratchpad_glass(&mut self, output: &Output, (pane, alpha): (&Id, f32), glass: bool) {
         let area = Rectangle::from_size(output_area(output).size.to_f64());
         let tint = if glass {
-            CardGlass::of(self.look.dark).backdrop
+            CardGlass::for_look(self.look).backdrop
         } else {
             SCRATCHPAD_DIM
         };
@@ -627,7 +627,7 @@ impl Painter<'_> {
         let opacity = snapping.opacity(self.now) as f32;
         if glass {
             self.card_shadow(&snapping.shadow_ids, preview, CORNER_RADIUS, opacity);
-            let tint = CardGlass::of(self.look.dark).tint;
+            let tint = CardGlass::for_look(self.look).tint;
             self.glass_pane(
                 (&snapping.id, &snapping.rim_ids),
                 area,
@@ -721,7 +721,7 @@ impl Painter<'_> {
                 slot.size + reach.to_size().upscale(2.0),
             );
             let radii = Radii::all(switcher::HIGHLIGHT_RADIUS);
-            let tint = CardGlass::of(self.look.dark).selected;
+            let tint = CardGlass::for_look(self.look).selected;
             if glass {
                 let ids = (&switcher.highlight_id, &switcher.highlight_rim_ids);
                 self.glass_pane(ids, area, radii, tint, alpha);
@@ -746,7 +746,7 @@ impl Painter<'_> {
         let radii = Radii::all(switcher::PANEL_RADIUS);
         let ids = (&switcher.panel_id, &switcher.rim_ids);
         if glass {
-            let tint = CardGlass::of(self.look.dark).tint;
+            let tint = CardGlass::for_look(self.look).tint;
             self.glass_pane(ids, panel, radii, tint, alpha);
         } else {
             self.plain_card(ids, panel, radii, alpha);
@@ -784,7 +784,7 @@ impl Painter<'_> {
         radii: Radii,
         alpha: f32,
     ) {
-        let look = CardGlass::of(self.look.dark);
+        let look = CardGlass::for_look(self.look);
         self.elements.push(OutputElement::Shape(
             RoundedRect::new(
                 rims[0].clone(),
@@ -814,7 +814,7 @@ impl Painter<'_> {
         tint: [f32; 4],
         alpha: f32,
     ) {
-        let rim = CardGlass::of(self.look.dark).rim;
+        let rim = CardGlass::for_look(self.look).rim;
         // All round, then moved down and up by a pixel.
         let insets = [[1.0; 4], [0.0, 1.0, 0.0, -1.0], [0.0, -1.0, 0.0, 1.0]];
         for ((id, color), inset) in rims.iter().zip(rim).zip(insets) {
@@ -868,7 +868,7 @@ impl Painter<'_> {
         let radii = Radii::all(snap_layouts::PANEL_RADIUS);
         let ids = (&layouts.panel_id, &layouts.rim_ids);
         if glass {
-            let tint = CardGlass::of(self.look.dark).tint;
+            let tint = CardGlass::for_look(self.look).tint;
             self.glass_pane(ids, panel, radii, tint, alpha);
         } else {
             self.plain_card(ids, panel, radii, alpha);

@@ -59,7 +59,9 @@
     /* A chosen control tints the glass it is set into, rather than hiding it. */
     --glass-accent: alpha(var(--accent-bg-color), 0.75);
     --glass-destructive: alpha(var(--destructive-bg-color), 0.75);
-    background-color: var(--glass-background);
+    /* With the accent over it where Meridian tints glass. */
+    background-color: color-mix(in srgb, var(--glass-background),
+                                var(--glass-tint, transparent) var(--glass-tint-amount, 0%));
     color: var(--glass-foreground);
     box-shadow: inset 0 0 0 1px var(--glass-rim), var(--glass-shine), var(--glass-depth);
 }

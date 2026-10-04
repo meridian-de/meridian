@@ -161,6 +161,8 @@ pub struct Look {
     pub icon_theme: String,
     /// What the desktop picks things out in, as 0..1 RGBA.
     pub accent: [f32; 4],
+    /// How far glass' tints are mixed with the accent, 0 for not at all.
+    pub glass_tint: f32,
     /// The pointer's theme, and its size in logical pixels; empty and 0
     /// for those the environment names.
     pub cursor_theme: String,
@@ -176,6 +178,7 @@ impl Default for Look {
             title_font: "Adwaita Sans Bold 11".to_owned(),
             icon_theme: "Adwaita".to_owned(),
             accent: meridian_accent::rgba(meridian_accent::LIBADWAITA[0].color),
+            glass_tint: 0.0,
             cursor_theme: String::new(),
             cursor_size: 0,
         }

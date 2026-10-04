@@ -1896,6 +1896,29 @@ fn the_plate_is_glass() {
 }
 
 #[test]
+fn the_plate_takes_the_accent_when_glass_is_tinted() {
+    let dock = Dock::start_with(dark_glass(Dock::builder()).setting(
+        "org/gnome/desktop/interface",
+        "accent-color",
+        "'green'",
+    ));
+    dock.settle();
+    let at = |image: &Image| {
+        let top = plate_top(&dock, image);
+        image.pixel(dock.width / 2 + 6, top + 4)
+    };
+    let [red, green, blue] = at(&dock.screenshot());
+    dock.gsettings("org.meridian.appearance", "glass-tint-strength", "1.0");
+    dock.gsettings("org.meridian.appearance", "glass-tint", "true");
+    wait_until("the plate tinted green", || {
+        let [tinted_red, tinted_green, tinted_blue] = at(&dock.screenshot());
+        tinted_green > green.saturating_add(2)
+            && tinted_red <= red.saturating_add(1)
+            && tinted_blue.abs_diff(blue) < 20
+    });
+}
+
+#[test]
 fn a_menu_keeps_its_glass_as_it_fades_away() {
     let dock = Dock::start_with(
         Dock::builder()

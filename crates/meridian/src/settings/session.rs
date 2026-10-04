@@ -324,6 +324,14 @@ impl Store {
             desktop.animations.speed = appearance.double("animation-speed");
             desktop.glass = appearance.boolean("glass");
             desktop.glass_clarity = appearance.double("glass-clarity");
+            if appearance
+                .settings_schema()
+                .is_some_and(|schema| schema.has_key("glass-tint"))
+                && appearance.boolean("glass-tint")
+            {
+                look.glass_tint =
+                    meridian_accent::glass_tint(appearance.double("glass-tint-strength"));
+            }
             if appearance.string("minimize-effect") == "magic-lamp" {
                 desktop.animations.minimize = MinimizeEffect::MagicLamp;
             }
@@ -540,6 +548,20 @@ mod tests {
                 "{wallpaper}[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\n"
             )),
             rgba(0x445566)
+        );
+    }
+
+    #[test]
+    fn glass_is_tinted_only_while_asked() {
+        let tint = |keyfile: &str| read(keyfile).look.glass_tint.to_bits();
+        assert_eq!(tint(""), 0.0_f32.to_bits());
+        assert_eq!(
+            tint("[org/meridian/appearance]\nglass-tint-strength=1.0\n"),
+            0.0_f32.to_bits()
+        );
+        assert_eq!(
+            tint("[org/meridian/appearance]\nglass-tint=true\nglass-tint-strength=1.0\n"),
+            meridian_accent::glass_tint(1.0).to_bits()
         );
     }
 

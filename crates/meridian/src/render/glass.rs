@@ -114,7 +114,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
     if !shell.desktop.glass {
         return Vec::new();
     }
-    let card = CardGlass::of(shell.desktop.look.dark);
+    let card = CardGlass::for_look(&shell.desktop.look);
     let switchers = [&shell.switcher, &shell.switcher_leaving]
         .into_iter()
         .flatten()

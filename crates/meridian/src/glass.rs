@@ -85,6 +85,18 @@ impl CardGlass {
         }
     }
 
+    /// As [`CardGlass::of`] the look's style, its tints mixed with the
+    /// accent as far as the look has them.
+    pub fn for_look(look: &crate::settings::Look) -> Self {
+        let mut card = Self::of(look.dark);
+        if look.glass_tint > 0.0 {
+            for tint in [&mut card.tint, &mut card.backdrop] {
+                *tint = tinted(*tint, look.accent, look.glass_tint);
+            }
+        }
+        card
+    }
+
     /// The glass across all of an output of `size`, blurred the most.
     pub fn across(&self, size: Size<i32, Logical>) -> Glass {
         Glass {
@@ -105,6 +117,11 @@ impl CardGlass {
             ..Glass::default()
         }
     }
+}
+
+fn tinted(tint: [f32; 4], accent: [f32; 4], amount: f32) -> [f32; 4] {
+    let mix = |channel: usize| tint[channel] * (1.0 - amount) + accent[channel] * amount;
+    [mix(0), mix(1), mix(2), tint[3] * (1.0 - amount) + amount]
 }
 
 /// What shows through glass is kept within reach of what goes over it.
@@ -327,5 +344,32 @@ impl Dispatch2<MeridianGlassV1, State> for Pane {
                 *cached.current() = Glass::default();
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Look;
+
+    #[test]
+    fn the_accent_is_laid_over_glass_s_tint_but_not_its_rims() {
+        let mut look = Look {
+            dark: true,
+            accent: meridian_accent::rgba(0x1f9e7a),
+            ..Look::default()
+        };
+        assert_eq!(CardGlass::for_look(&look), CardGlass::of(true));
+        look.glass_tint = meridian_accent::glass_tint(1.0);
+        let (plain, tinted) = (CardGlass::of(true), CardGlass::for_look(&look));
+        for (plain, tinted) in [(plain.tint, tinted.tint), (plain.backdrop, tinted.backdrop)] {
+            assert!(tinted[3] > plain[3] && tinted[3] < plain[3] + 0.2);
+            assert!(tinted[1] > tinted[0] && tinted[1] > plain[1]);
+        }
+        assert_eq!(plain.rim, tinted.rim);
+        assert_eq!(
+            plain.plain.map(f32::to_bits),
+            tinted.plain.map(f32::to_bits)
+        );
     }
 }

@@ -196,6 +196,7 @@ pub struct Glass {
     compositor: Option<Compositor>,
     style: Option<gtk::CssProvider>,
     accent: Option<Rc<meridian_accent::Style>>,
+    tint: Option<gtk::CssProvider>,
     appearance: Option<gio::Settings>,
     panes: RefCell<Vec<Rc<RefCell<Pane>>>>,
     following: RefCell<Vec<glib::WeakRef<gtk::Widget>>>,
@@ -227,6 +228,15 @@ impl Glass {
             provider
         });
         let accent = display.as_ref().map(meridian_accent::Style::follow);
+        let tint = display.as_ref().map(|display| {
+            let provider = gtk::CssProvider::new();
+            gtk::style_context_add_provider_for_display(
+                display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+            provider
+        });
         let appearance = gio::SettingsSchemaSource::default()
             .and_then(|source| source.lookup("org.meridian.appearance", true))
             .filter(|schema| schema.has_key("glass"))
@@ -235,6 +245,7 @@ impl Glass {
             compositor: Compositor::new(),
             style,
             accent,
+            tint,
             appearance,
             panes: RefCell::default(),
             following: RefCell::default(),
@@ -249,7 +260,24 @@ impl Glass {
         if let Some(appearance) = &glass.appearance {
             let restyle = restyle.clone();
             appearance.connect_changed(Some("glass"), move |_, _| restyle());
+            let weak = Rc::downgrade(&glass);
+            appearance.connect_changed(None, move |_, key| {
+                if key.starts_with("glass-tint")
+                    && let Some(glass) = weak.upgrade()
+                {
+                    glass.tint();
+                }
+            });
         }
+        if let Some(accent) = &glass.accent {
+            let weak = Rc::downgrade(&glass);
+            accent.connect_changed(move |_| {
+                if let Some(glass) = weak.upgrade() {
+                    glass.tint();
+                }
+            });
+        }
+        glass.tint();
         adw::StyleManager::default().connect_dark_notify(move |_| restyle());
         glass.follow_style();
         glass
@@ -263,6 +291,31 @@ impl Glass {
                 gtk::InterfaceColorScheme::Light
             });
         }
+    }
+
+    fn tint(&self) {
+        let (Some(tint), Some(accent)) = (&self.tint, &self.accent) else {
+            return;
+        };
+        let amount = self
+            .appearance
+            .as_ref()
+            .filter(|appearance| {
+                appearance
+                    .settings_schema()
+                    .is_some_and(|schema| schema.has_key("glass-tint"))
+                    && appearance.boolean("glass-tint")
+            })
+            .map(|appearance| {
+                meridian_accent::glass_tint(appearance.double("glass-tint-strength"))
+            });
+        tint.load_from_string(&amount.map_or_else(String::new, |amount| {
+            format!(
+                ":root {{ --glass-tint: {}; --glass-tint-amount: {:.0}%; }}",
+                meridian_accent::hex(accent.accent()),
+                amount * 100.0
+            )
+        }));
     }
 
     /// The accent of the display, where there is one.

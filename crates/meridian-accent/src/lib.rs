@@ -204,6 +204,12 @@ fn text_contrast(color: u32) -> f32 {
     }
 }
 
+/// How much of the accent is laid over glass' tint, from
+/// `glass-tint-strength`: slight at most, and still seen at the least.
+pub fn glass_tint(strength: f64) -> f32 {
+    (0.04 + 0.12 * strength.clamp(0.0, 1.0)) as f32
+}
+
 /// The accent for a libadwaita app's own provider, above libadwaita's; its
 /// `--accent-color` follows from the background in either style.
 pub fn app_css(color: u32) -> String {
