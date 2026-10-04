@@ -1,0 +1,52 @@
+[package]
+name = "meridian-keyring-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+glib = "0.22"
+libfuzzer-sys = "0.4"
+meridian-keyring = { path = ".." }
+
+# Fuzzed apart from the workspace, on nightly.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "format"
+path = "fuzz_targets/format.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "agent"
+path = "fuzz_targets/agent.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "exchange"
+path = "fuzz_targets/exchange.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "requests"
+path = "fuzz_targets/requests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secret"
+path = "fuzz_targets/secret.rs"
+test = false
+doc = false
+bench = false

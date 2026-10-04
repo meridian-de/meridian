@@ -7,15 +7,10 @@
     reason = "mapping pages and taking a passed descriptor are unsafe in rustix and std"
 )]
 
-use std::{
-    fmt, ptr,
-    ptr::NonNull,
-    slice,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{fmt, ptr, ptr::NonNull, slice};
 
 use rustix::{
-    mm::{self, Advice, MapFlags, ProtFlags},
+    mm::{self, MapFlags, ProtFlags},
     process::{self, DumpableBehavior, Resource, Rlimit},
 };
 use zeroize::Zeroize;
@@ -33,7 +28,8 @@ unsafe impl Send for Locked {}
 // SAFETY: shared references only read.
 unsafe impl Sync for Locked {}
 
-static UNLOCKABLE: AtomicBool = AtomicBool::new(false);
+#[cfg(not(miri))]
+static UNLOCKABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl Locked {
     /// `len` zero bytes.
@@ -50,14 +46,18 @@ impl Locked {
             )
         }
         .unwrap_or_else(|error| panic!("cannot map {mapped} bytes for a secret: {error}"));
-        // SAFETY: the mapping just made, whole.
-        if let Err(error) = unsafe { mm::mlock(pages, mapped) }
-            && !UNLOCKABLE.swap(true, Ordering::Relaxed)
+        // Miri, which the parsers are tested under, cannot lock pages.
+        #[cfg(not(miri))]
         {
-            tracing::warn!("secrets can be swapped out: mlock failed: {error}");
+            // SAFETY: the mapping just made, whole.
+            if let Err(error) = unsafe { mm::mlock(pages, mapped) }
+                && !UNLOCKABLE.swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                tracing::warn!("secrets can be swapped out: mlock failed: {error}");
+            }
+            // SAFETY: as above. Advice only; a kernel without it dumps the pages.
+            let _ = unsafe { mm::madvise(pages, mapped, mm::Advice::LinuxDontDump) };
         }
-        // SAFETY: as above. Advice only; a kernel without it dumps the pages.
-        let _ = unsafe { mm::madvise(pages, mapped, Advice::LinuxDontDump) };
         Self {
             pages: NonNull::new(pages.cast()).expect("mmap does not return null"),
             mapped,
@@ -101,6 +101,7 @@ impl Drop for Locked {
         // SAFETY: the whole mapping, which only this value refers to.
         unsafe {
             slice::from_raw_parts_mut(self.pages.as_ptr(), self.mapped).zeroize();
+            #[cfg(not(miri))]
             let _ = mm::munlock(self.pages.as_ptr().cast(), self.mapped);
             let _ = mm::munmap(self.pages.as_ptr().cast(), self.mapped);
         }

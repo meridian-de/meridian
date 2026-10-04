@@ -181,7 +181,7 @@ fn runs_as(pid: rustix::process::Pid, uid: u32) -> bool {
     })
 }
 
-fn read_request(stream: &mut impl Read) -> Result<Request, String> {
+pub fn read_request(stream: &mut impl Read) -> Result<Request, String> {
     let mut head = [0; 5];
     stream
         .read_exact(&mut head)
