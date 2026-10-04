@@ -8,9 +8,7 @@ use futures_channel::oneshot;
 use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::gettext;
 
-/// Of the window under glass, as the style rounds it: Meridian's corner
-/// radius, which rounds it without glass, so that only colors change.
-const RADIUS: i32 = 15;
+const RADIUS: i32 = 28;
 
 /// One of the lists an app can attach to a question. One with no options
 /// is a plain on/off choice.

@@ -203,7 +203,7 @@ mod access {
         );
     }
 
-    fn brightness(settings: &[(&str, &str, &str)]) -> u32 {
+    fn brightness(settings: &[(&str, &str, &str)], at: fn(i32, i32) -> (i32, i32)) -> u32 {
         let builder = settings
             .iter()
             .fold(Session::builder(), |builder, (path, key, value)| {
@@ -218,9 +218,8 @@ mod access {
         let compositor = portal.session.compositor();
         let window = compositor.wait_window("Camera");
         compositor.settle();
-        let [red, green, blue] = compositor
-            .screenshot()
-            .pixel(window.x + 8, window.y + window.height / 2);
+        let (x, y) = at(window.width, window.height);
+        let [red, green, blue] = compositor.screenshot().pixel(window.x + x, window.y + y);
         (u32::from(red) + u32::from(green) + u32::from(blue)) / 3
     }
 
@@ -231,16 +230,27 @@ mod access {
     );
     const GLASS: (&str, &str, &str) = ("org/meridian/appearance", "glass", "true");
 
+    fn inside(_: i32, height: i32) -> (i32, i32) {
+        (8, height / 2)
+    }
+
     #[test]
     fn a_question_is_dark_or_light_as_the_system_is() {
-        assert!(brightness(&[]) > 200);
-        assert!(brightness(&[DARK]) < 80);
+        assert!(brightness(&[], inside) > 200);
+        assert!(brightness(&[DARK], inside) < 80);
     }
 
     #[test]
     fn its_glass_is_dark_or_light_as_the_system_is() {
-        assert!(brightness(&[GLASS]) > 200);
-        assert!(brightness(&[GLASS, DARK]) < 150);
+        assert!(brightness(&[GLASS], inside) > 200);
+        assert!(brightness(&[GLASS, DARK], inside) < 150);
+    }
+
+    #[test]
+    fn its_glass_is_as_round_as_the_shells_dialogs() {
+        // Outside a corner rounded at 28px, inside one at a window's 15px.
+        let corner = brightness(&[GLASS], |_, _| (7, 7));
+        assert!(corner < 200, "the corner is the question's: {corner}");
     }
 
     #[test]
