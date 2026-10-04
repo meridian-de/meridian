@@ -40,6 +40,13 @@ fn main() -> glib::ExitCode {
         .application_id("org.meridian.Settings")
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
+    application.connect_startup(|_| {
+        // Libadwaita keeps to its own accents; this one lives as long as
+        // the app.
+        if let Some(display) = gtk::gdk::Display::default() {
+            std::mem::forget(meridian_accent::Style::follow(&display));
+        }
+    });
     application.connect_activate(|application| {
         present(application);
     });

@@ -1940,6 +1940,7 @@ dependencies = [
  "glib-unix",
  "gtk4",
  "libadwaita",
+ "meridian-accent",
  "meridian-displays",
  "meridian-i18n",
  "meridian-testing",

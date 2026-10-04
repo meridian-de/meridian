@@ -1,0 +1,84 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.NavigationPage page {
+  tag: "fonts";
+  title: _("Fonts");
+
+  child: Adw.PreferencesPage {
+    Adw.PreferencesGroup {
+      Adw.ActionRow {
+        title: _("Interface");
+        activatable-widget: interface_font;
+
+        [suffix]
+        FontDialogButton interface_font {
+          valign: center;
+
+          dialog: FontDialog {};
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Documents");
+        activatable-widget: document_font;
+
+        [suffix]
+        FontDialogButton document_font {
+          valign: center;
+
+          dialog: FontDialog {};
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Monospace");
+        activatable-widget: monospace_font;
+
+        [suffix]
+        FontDialogButton monospace_font {
+          valign: center;
+
+          dialog: FontDialog {};
+        }
+      }
+
+      Adw.ComboRow font_hinting {
+        title: _("Hinting");
+
+        model: StringList {
+          strings [
+            _("None"),
+            _("Slight"),
+            _("Medium"),
+            _("Full"),
+          ]
+        };
+      }
+
+      Adw.ComboRow font_antialiasing {
+        title: _("Antialiasing");
+
+        model: StringList {
+          strings [
+            _("None"),
+            _("Grayscale"),
+            _("Subpixel"),
+          ]
+        };
+      }
+
+      Adw.SpinRow text_scaling {
+        title: _("Scaling Factor");
+        digits: 2;
+
+        adjustment: Adjustment {
+          lower: 0.5;
+          upper: 3;
+          step-increment: 0.05;
+          page-increment: 0.25;
+        };
+      }
+    }
+  };
+}

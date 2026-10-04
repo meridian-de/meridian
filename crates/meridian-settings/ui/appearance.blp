@@ -1,621 +1,502 @@
 using Gtk 4.0;
 using Adw 1;
 
-ScrolledWindow page {
-  hscrollbar-policy: never;
+Adw.NavigationView page {
+  Adw.NavigationPage {
+    tag: "appearance";
+    title: _("Appearance");
 
-  child: Viewport {
-    scroll-to-focus: true;
+    child: ScrolledWindow {
+      hscrollbar-policy: never;
 
-    child: Adw.Clamp {
-      child: Box {
-        orientation: vertical;
-        spacing: 24;
+      child: Viewport {
+        scroll-to-focus: true;
 
-        styles [
-          "appearance-groups",
-        ]
+        child: Adw.Clamp {
+          child: Box {
+            orientation: vertical;
+            spacing: 24;
 
-        Box style_section {
-          orientation: vertical;
-          spacing: 12;
+            styles [
+              "appearance-groups",
+            ]
 
-          Adw.PreferencesGroup style_group {
-            title: _("Style");
+            Box style_section {
+              orientation: vertical;
+              spacing: 12;
 
-            Box {
-              homogeneous: true;
-              spacing: 18;
+              Adw.PreferencesGroup style_group {
+                title: _("Style");
 
-              ToggleButton light_style {
-                styles [
-                  "style-choice",
-                ]
+                Box {
+                  homogeneous: true;
+                  spacing: 18;
 
-                child: Box {
-                  orientation: vertical;
-                  spacing: 8;
-
-                  Overlay {
-                    overflow: hidden;
-
+                  ToggleButton light_style {
                     styles [
-                      "style-preview",
+                      "style-choice",
                     ]
 
-                    $MeridianWallpaperThumb light_preview {}
+                    child: Box {
+                      orientation: vertical;
+                      spacing: 8;
 
-                    [overlay]
+                      Overlay {
+                        overflow: hidden;
+
+                        styles [
+                          "style-preview",
+                        ]
+
+                        $MeridianWallpaperThumb light_preview {}
+
+                        [overlay]
+                        Box {
+                          halign: center;
+                          valign: center;
+                          width-request: 76;
+                          height-request: 52;
+
+                          styles [
+                            "style-window",
+                            "light",
+                          ]
+                        }
+                      }
+
+                      Label {
+                        label: _("Light");
+                      }
+                    };
+                  }
+
+                  ToggleButton dark_style {
+                    group: light_style;
+
+                    styles [
+                      "style-choice",
+                    ]
+
+                    child: Box {
+                      orientation: vertical;
+                      spacing: 8;
+
+                      Overlay {
+                        overflow: hidden;
+
+                        styles [
+                          "style-preview",
+                        ]
+
+                        $MeridianWallpaperThumb dark_preview {}
+
+                        [overlay]
+                        Box {
+                          halign: center;
+                          valign: center;
+                          width-request: 76;
+                          height-request: 52;
+
+                          styles [
+                            "style-window",
+                            "dark",
+                          ]
+                        }
+                      }
+
+                      Label {
+                        label: _("Dark");
+                      }
+                    };
+                  }
+                }
+              }
+
+              Adw.PreferencesGroup {
+                Adw.ExpanderRow dark_schedule {
+                  title: _("Dark Style on a Schedule");
+                  show-enable-switch: true;
+                  enable-expansion: false;
+
+                  Adw.ActionRow {
+                    title: _("From");
+
+                    [suffix]
                     Box {
-                      halign: center;
+                      spacing: 4;
                       valign: center;
-                      width-request: 76;
-                      height-request: 52;
 
-                      styles [
-                        "style-window",
-                        "light",
-                      ]
+                      SpinButton from_hour {
+                        numeric: true;
+                        wrap: true;
+
+                        adjustment: Adjustment {
+                          lower: 0;
+                          upper: 23;
+                          step-increment: 1;
+                        };
+                      }
+
+                      Label {
+                        label: ":";
+                      }
+
+                      SpinButton from_minute {
+                        numeric: true;
+                        wrap: true;
+
+                        adjustment: Adjustment {
+                          lower: 0;
+                          upper: 59;
+                          step-increment: 5;
+                        };
+                      }
                     }
                   }
 
-                  Label {
-                    label: _("Light");
-                  }
-                };
-              }
+                  Adw.ActionRow {
+                    title: _("Until");
 
-              ToggleButton dark_style {
-                group: light_style;
-
-                styles [
-                  "style-choice",
-                ]
-
-                child: Box {
-                  orientation: vertical;
-                  spacing: 8;
-
-                  Overlay {
-                    overflow: hidden;
-
-                    styles [
-                      "style-preview",
-                    ]
-
-                    $MeridianWallpaperThumb dark_preview {}
-
-                    [overlay]
+                    [suffix]
                     Box {
-                      halign: center;
+                      spacing: 4;
                       valign: center;
-                      width-request: 76;
-                      height-request: 52;
 
-                      styles [
-                        "style-window",
-                        "dark",
-                      ]
+                      SpinButton until_hour {
+                        numeric: true;
+                        wrap: true;
+
+                        adjustment: Adjustment {
+                          lower: 0;
+                          upper: 23;
+                          step-increment: 1;
+                        };
+                      }
+
+                      Label {
+                        label: ":";
+                      }
+
+                      SpinButton until_minute {
+                        numeric: true;
+                        wrap: true;
+
+                        adjustment: Adjustment {
+                          lower: 0;
+                          upper: 59;
+                          step-increment: 5;
+                        };
+                      }
                     }
                   }
+                }
 
-                  Label {
-                    label: _("Dark");
+                Adw.PreferencesRow accent_row {
+                  title: _("Accent Color");
+                  activatable: false;
+
+                  child: Box {
+                    orientation: vertical;
+                    spacing: 12;
+                    margin-top: 12;
+                    margin-bottom: 12;
+                    margin-start: 12;
+                    margin-end: 12;
+
+                    Label {
+                      label: _("Accent Color");
+                      xalign: 0;
+                    }
+
+                    Adw.WrapBox accents {
+                      child-spacing: 6;
+                      line-spacing: 6;
+
+                      ToggleButton blue {
+                        tooltip-text: _("Blue");
+                        icon-name: "object-select-symbolic";
+
+                        styles [
+                          "accent-swatch",
+                          "blue",
+                        ]
+                      }
+
+                      ToggleButton teal {
+                        tooltip-text: _("Teal");
+                        icon-name: "object-select-symbolic";
+                        group: blue;
+
+                        styles [
+                          "accent-swatch",
+                          "teal",
+                        ]
+                      }
+
+                      ToggleButton green {
+                        tooltip-text: _("Green");
+                        icon-name: "object-select-symbolic";
+                        group: blue;
+
+                        styles [
+                          "accent-swatch",
+                          "green",
+                        ]
+                      }
+
+                      ToggleButton yellow {
+                        tooltip-text: _("Yellow");
+                        icon-name: "object-select-symbolic";
+                        group: blue;
+
+                        styles [
+                          "accent-swatch",
+                          "yellow",
+                        ]
+                      }
+
+                      ToggleButton orange {
+                        tooltip-text: _("Orange");
+                        icon-name: "object-select-symbolic";
+                        group: blue;
+
+                        styles [
+                          "accent-swatch",
+                          "orange",
+                        ]
+                      }
+
+                      ToggleButton red {
+                        tooltip-text: _("Red");
+                        icon-name: "object-select-symbolic";
+                        group: blue;
+
+                        styles [
+                          "accent-swatch",
+                          "red",
+                        ]
+                      }
+
+                      ToggleButton pink {
+                        tooltip-text: _("Pink");
+                        icon-name: "object-select-symbolic";
+                        group: blue;
+
+                        styles [
+                          "accent-swatch",
+                          "pink",
+                        ]
+                      }
+
+                      ToggleButton purple {
+                        tooltip-text: _("Purple");
+                        icon-name: "object-select-symbolic";
+                        group: blue;
+
+                        styles [
+                          "accent-swatch",
+                          "purple",
+                        ]
+                      }
+
+                      ToggleButton slate {
+                        tooltip-text: _("Slate");
+                        icon-name: "object-select-symbolic";
+                        group: blue;
+
+                        styles [
+                          "accent-swatch",
+                          "slate",
+                        ]
+                      }
+
+                      ToggleButton wallpaper_accent {
+                        tooltip-text: _("From Wallpaper");
+                        icon-name: "object-select-symbolic";
+                        group: blue;
+
+                        styles [
+                          "accent-swatch",
+                          "wallpaper",
+                        ]
+                      }
+                    }
+                  };
+                }
+              }
+            }
+
+            Box background_section {
+              orientation: vertical;
+              spacing: 12;
+
+              Adw.PreferencesGroup background_group {
+                title: _("Background");
+
+                header-suffix: Adw.ToggleGroup wallpaper_time {
+                  valign: center;
+                  active-name: "both";
+
+                  Adw.Toggle {
+                    name: "both";
+                    label: _("Both");
+                    tooltip: _("A picture chosen is shown day and night");
+                  }
+
+                  Adw.Toggle {
+                    name: "day";
+                    label: _("Day");
+                    tooltip: _("A picture chosen is shown in the light style");
+                  }
+
+                  Adw.Toggle {
+                    name: "night";
+                    label: _("Night");
+                    tooltip: _("A picture chosen is shown in the dark style");
                   }
                 };
+
+                FlowBox wallpapers {
+                  homogeneous: true;
+                  selection-mode: none;
+                  activate-on-single-click: true;
+                  min-children-per-line: 2;
+                  max-children-per-line: 8;
+                  column-spacing: 12;
+                  row-spacing: 12;
+
+                  styles [
+                    "wallpapers",
+                  ]
+                }
+              }
+
+              Adw.PreferencesGroup {
+                Adw.ComboRow picture_position {
+                  title: _("Picture Position");
+
+                  model: StringList {
+                    strings [
+                      _("Zoom"),
+                      _("Centered"),
+                      _("Scaled"),
+                      _("Stretched"),
+                      _("Tiled"),
+                      _("Spanned"),
+                    ]
+                  };
+                }
+
+                Adw.ActionRow {
+                  title: _("Color");
+                  subtitle: _("Around a picture that does not fill the display, or without one");
+                  activatable-widget: background_color;
+
+                  [suffix]
+                  ColorDialogButton background_color {
+                    valign: center;
+
+                    dialog: ColorDialog {
+                      with-alpha: false;
+                    };
+                  }
+                }
               }
             }
-          }
 
-          Adw.PreferencesGroup {
-            Adw.ExpanderRow dark_schedule {
-              title: _("Dark Style on a Schedule");
-              show-enable-switch: true;
-              enable-expansion: false;
+            Adw.PreferencesGroup shell_group {
+              title: _("Shell");
 
-              Adw.ActionRow {
-                title: _("From");
+              Adw.SwitchRow glass {
+                title: _("Glass");
+                subtitle: _("What is behind the dock, the menus and the top bar's islands shows through them");
+              }
+
+              Adw.ActionRow glass_clarity_row {
+                title: _("Clarity");
+                subtitle: _("From frosted to as clear as keeps text readable");
 
                 [suffix]
-                Box {
-                  spacing: 4;
+                Scale glass_clarity {
+                  width-request: 200;
                   valign: center;
+                  draw-value: false;
 
-                  SpinButton from_hour {
-                    numeric: true;
-                    wrap: true;
-
-                    adjustment: Adjustment {
-                      lower: 0;
-                      upper: 23;
-                      step-increment: 1;
-                    };
-                  }
-
-                  Label {
-                    label: ":";
-                  }
-
-                  SpinButton from_minute {
-                    numeric: true;
-                    wrap: true;
-
-                    adjustment: Adjustment {
-                      lower: 0;
-                      upper: 59;
-                      step-increment: 5;
-                    };
-                  }
+                  adjustment: Adjustment {
+                    lower: 0;
+                    upper: 1;
+                    step-increment: 0.05;
+                    page-increment: 0.25;
+                  };
                 }
               }
 
-              Adw.ActionRow {
-                title: _("Until");
+              Adw.SwitchRow glass_tint {
+                title: _("Tint with Accent");
+                subtitle: _("Glass leans slightly to the accent color");
+              }
+
+              Adw.ActionRow glass_tint_strength_row {
+                title: _("Tint Strength");
+                subtitle: _("From just seen to slight");
 
                 [suffix]
-                Box {
-                  spacing: 4;
+                Scale glass_tint_strength {
+                  width-request: 200;
                   valign: center;
+                  draw-value: false;
 
-                  SpinButton until_hour {
-                    numeric: true;
-                    wrap: true;
+                  adjustment: Adjustment {
+                    lower: 0;
+                    upper: 1;
+                    step-increment: 0.05;
+                    page-increment: 0.25;
+                  };
+                }
+              }
 
-                    adjustment: Adjustment {
-                      lower: 0;
-                      upper: 23;
-                      step-increment: 1;
-                    };
-                  }
+              Adw.SwitchRow shell_dark {
+                title: _("Always Dark");
+                subtitle: _("The dock, the top bar and its menus stay dark in the light style too");
+              }
+            }
 
-                  Label {
-                    label: ":";
-                  }
+            Adw.PreferencesGroup {
+              Adw.ActionRow themes_row {
+                title: _("Themes & Cursor");
+                use-markup: false;
+                activatable: true;
 
-                  SpinButton until_minute {
-                    numeric: true;
-                    wrap: true;
+                [suffix]
+                Image {
+                  icon-name: "go-next-symbolic";
+                }
+              }
 
-                    adjustment: Adjustment {
-                      lower: 0;
-                      upper: 59;
-                      step-increment: 5;
-                    };
-                  }
+              Adw.ActionRow fonts_row {
+                title: _("Fonts");
+                activatable: true;
+
+                [suffix]
+                Image {
+                  icon-name: "go-next-symbolic";
+                }
+              }
+
+              Adw.ActionRow windows_row {
+                title: _("Windows & Animations");
+                use-markup: false;
+                activatable: true;
+
+                [suffix]
+                Image {
+                  icon-name: "go-next-symbolic";
                 }
               }
             }
-
-            Adw.PreferencesRow accent_row {
-              title: _("Accent Color");
-              activatable: false;
-
-              child: Box {
-                orientation: vertical;
-                spacing: 12;
-                margin-top: 12;
-                margin-bottom: 12;
-                margin-start: 12;
-                margin-end: 12;
-
-                Label {
-                  label: _("Accent Color");
-                  xalign: 0;
-                }
-
-                Adw.WrapBox accents {
-                  child-spacing: 6;
-                  line-spacing: 6;
-
-                  ToggleButton blue {
-                    tooltip-text: _("Blue");
-                    icon-name: "object-select-symbolic";
-
-                    styles [
-                      "accent-swatch",
-                      "blue",
-                    ]
-                  }
-
-                  ToggleButton teal {
-                    tooltip-text: _("Teal");
-                    icon-name: "object-select-symbolic";
-                    group: blue;
-
-                    styles [
-                      "accent-swatch",
-                      "teal",
-                    ]
-                  }
-
-                  ToggleButton green {
-                    tooltip-text: _("Green");
-                    icon-name: "object-select-symbolic";
-                    group: blue;
-
-                    styles [
-                      "accent-swatch",
-                      "green",
-                    ]
-                  }
-
-                  ToggleButton yellow {
-                    tooltip-text: _("Yellow");
-                    icon-name: "object-select-symbolic";
-                    group: blue;
-
-                    styles [
-                      "accent-swatch",
-                      "yellow",
-                    ]
-                  }
-
-                  ToggleButton orange {
-                    tooltip-text: _("Orange");
-                    icon-name: "object-select-symbolic";
-                    group: blue;
-
-                    styles [
-                      "accent-swatch",
-                      "orange",
-                    ]
-                  }
-
-                  ToggleButton red {
-                    tooltip-text: _("Red");
-                    icon-name: "object-select-symbolic";
-                    group: blue;
-
-                    styles [
-                      "accent-swatch",
-                      "red",
-                    ]
-                  }
-
-                  ToggleButton pink {
-                    tooltip-text: _("Pink");
-                    icon-name: "object-select-symbolic";
-                    group: blue;
-
-                    styles [
-                      "accent-swatch",
-                      "pink",
-                    ]
-                  }
-
-                  ToggleButton purple {
-                    tooltip-text: _("Purple");
-                    icon-name: "object-select-symbolic";
-                    group: blue;
-
-                    styles [
-                      "accent-swatch",
-                      "purple",
-                    ]
-                  }
-
-                  ToggleButton slate {
-                    tooltip-text: _("Slate");
-                    icon-name: "object-select-symbolic";
-                    group: blue;
-
-                    styles [
-                      "accent-swatch",
-                      "slate",
-                    ]
-                  }
-                }
-              };
-            }
-          }
-        }
-
-        Box background_section {
-          orientation: vertical;
-          spacing: 12;
-
-          Adw.PreferencesGroup background_group {
-            title: _("Background");
-
-            header-suffix: Adw.ToggleGroup wallpaper_time {
-              valign: center;
-              active-name: "both";
-
-              Adw.Toggle {
-                name: "both";
-                label: _("Both");
-                tooltip: _("A picture chosen is shown day and night");
-              }
-
-              Adw.Toggle {
-                name: "day";
-                label: _("Day");
-                tooltip: _("A picture chosen is shown in the light style");
-              }
-
-              Adw.Toggle {
-                name: "night";
-                label: _("Night");
-                tooltip: _("A picture chosen is shown in the dark style");
-              }
-            };
-
-            FlowBox wallpapers {
-              homogeneous: true;
-              selection-mode: none;
-              activate-on-single-click: true;
-              min-children-per-line: 2;
-              max-children-per-line: 8;
-              column-spacing: 12;
-              row-spacing: 12;
-
-              styles [
-                "wallpapers",
-              ]
-            }
-          }
-
-          Adw.PreferencesGroup {
-            Adw.ComboRow picture_position {
-              title: _("Picture Position");
-
-              model: StringList {
-                strings [
-                  _("Zoom"),
-                  _("Centered"),
-                  _("Scaled"),
-                  _("Stretched"),
-                  _("Tiled"),
-                  _("Spanned"),
-                ]
-              };
-            }
-
-            Adw.ActionRow {
-              title: _("Color");
-              subtitle: _("Around a picture that does not fill the display, or without one");
-              activatable-widget: background_color;
-
-              [suffix]
-              ColorDialogButton background_color {
-                valign: center;
-
-                dialog: ColorDialog {
-                  with-alpha: false;
-                };
-              }
-            }
-          }
-        }
-
-        Adw.PreferencesGroup themes_group {
-          title: _("Themes");
-
-          Adw.ComboRow icon_theme {
-            title: _("Icons");
-
-            model: StringList {};
-          }
-
-          Adw.ComboRow cursor_theme {
-            title: _("Cursor");
-
-            model: StringList {};
-          }
-
-          Adw.ComboRow cursor_size {
-            title: _("Cursor Size");
-
-            model: StringList {
-              strings [
-                _("Default"),
-                _("Medium"),
-                _("Large"),
-                _("Larger"),
-                _("Largest"),
-              ]
-            };
-          }
-
-          Adw.ComboRow gtk_theme {
-            title: _("GTK 3 Apps");
-            subtitle: _("Newer apps keep their own look");
-
-            model: StringList {};
-          }
-        }
-
-        Adw.PreferencesGroup fonts_group {
-          title: _("Fonts");
-
-          Adw.ActionRow {
-            title: _("Interface");
-            activatable-widget: interface_font;
-
-            [suffix]
-            FontDialogButton interface_font {
-              valign: center;
-
-              dialog: FontDialog {};
-            }
-          }
-
-          Adw.ActionRow {
-            title: _("Documents");
-            activatable-widget: document_font;
-
-            [suffix]
-            FontDialogButton document_font {
-              valign: center;
-
-              dialog: FontDialog {};
-            }
-          }
-
-          Adw.ActionRow {
-            title: _("Monospace");
-            activatable-widget: monospace_font;
-
-            [suffix]
-            FontDialogButton monospace_font {
-              valign: center;
-
-              dialog: FontDialog {};
-            }
-          }
-
-          Adw.ComboRow font_hinting {
-            title: _("Hinting");
-
-            model: StringList {
-              strings [
-                _("None"),
-                _("Slight"),
-                _("Medium"),
-                _("Full"),
-              ]
-            };
-          }
-
-          Adw.ComboRow font_antialiasing {
-            title: _("Antialiasing");
-
-            model: StringList {
-              strings [
-                _("None"),
-                _("Grayscale"),
-                _("Subpixel"),
-              ]
-            };
-          }
-
-          Adw.SpinRow text_scaling {
-            title: _("Scaling Factor");
-            digits: 2;
-
-            adjustment: Adjustment {
-              lower: 0.5;
-              upper: 3;
-              step-increment: 0.05;
-              page-increment: 0.25;
-            };
-          }
-        }
-
-        Adw.PreferencesGroup windows_group {
-          title: _("Windows");
-
-          Adw.ComboRow button_set {
-            title: _("Titlebar Buttons");
-
-            model: StringList {
-              strings [
-                _("Close Only"),
-                _("Minimize and Close"),
-                _("Minimize, Maximize and Close"),
-              ]
-            };
-          }
-
-          Adw.ComboRow button_side {
-            title: _("Button Placement");
-
-            model: StringList {
-              strings [
-                _("Right"),
-                _("Left"),
-              ]
-            };
-          }
-
-          Adw.ActionRow {
-            title: _("Titlebar Font");
-            activatable-widget: title_font;
-
-            [suffix]
-            FontDialogButton title_font {
-              valign: center;
-
-              dialog: FontDialog {};
-            }
-          }
-        }
-
-        Adw.PreferencesGroup motion_group {
-          Adw.SwitchRow animations {
-            title: _("Animations");
-            subtitle: _("Windows open, close and change size with short animations");
-          }
-
-          Adw.ActionRow animation_speed_row {
-            title: _("Animation Speed");
-            subtitle: _("From half as fast to twice as fast");
-
-            [suffix]
-            Scale animation_speed {
-              width-request: 200;
-              valign: center;
-              draw-value: false;
-              round-digits: 1;
-
-              adjustment: Adjustment {
-                lower: -1;
-                upper: 1;
-                step-increment: 0.1;
-                page-increment: 0.5;
-              };
-
-              marks [
-                mark (0, bottom),
-              ]
-            }
-          }
-
-          Adw.ComboRow minimize_effect {
-            title: _("Minimize Effect");
-
-            model: StringList {
-              strings [
-                _("Scale"),
-                _("Magic Lamp"),
-              ]
-            };
-          }
-        }
-
-        Adw.PreferencesGroup shell_group {
-          title: _("Shell");
-
-          Adw.SwitchRow glass {
-            title: _("Glass");
-            subtitle: _("What is behind the dock, the menus and the top bar's islands shows through them");
-          }
-
-          Adw.ActionRow glass_clarity_row {
-            title: _("Clarity");
-            subtitle: _("From frosted to as clear as keeps text readable");
-
-            [suffix]
-            Scale glass_clarity {
-              width-request: 200;
-              valign: center;
-              draw-value: false;
-
-              adjustment: Adjustment {
-                lower: 0;
-                upper: 1;
-                step-increment: 0.05;
-                page-increment: 0.25;
-              };
-            }
-          }
-
-          Adw.SwitchRow shell_dark {
-            title: _("Always Dark");
-            subtitle: _("The dock, the top bar and its menus stay dark in the light style too");
-          }
-        }
+          };
+        };
       };
     };
-  };
+  }
 }

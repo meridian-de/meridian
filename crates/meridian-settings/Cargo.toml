@@ -15,6 +15,7 @@ gio-unix.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
 glib-unix.workspace = true
 gtk = { workspace = true, features = ["v4_22"] }
+meridian-accent = { workspace = true, features = ["gtk"] }
 meridian-displays.workspace = true
 meridian-i18n.workspace = true
 quick-xml = { version = "0.42", features = ["serialize"] }

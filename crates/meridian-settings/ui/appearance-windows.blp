@@ -1,0 +1,92 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.NavigationPage page {
+  tag: "windows";
+  title: _("Windows & Animations");
+
+  child: Adw.PreferencesPage {
+    Adw.PreferencesGroup windows_group {
+      title: _("Windows");
+
+      Adw.ComboRow button_set {
+        title: _("Titlebar Buttons");
+
+        model: StringList {
+          strings [
+            _("Close Only"),
+            _("Minimize and Close"),
+            _("Minimize, Maximize and Close"),
+          ]
+        };
+      }
+
+      Adw.ComboRow button_side {
+        title: _("Button Placement");
+
+        model: StringList {
+          strings [
+            _("Right"),
+            _("Left"),
+          ]
+        };
+      }
+
+      Adw.ActionRow {
+        title: _("Titlebar Font");
+        activatable-widget: title_font;
+
+        [suffix]
+        FontDialogButton title_font {
+          valign: center;
+
+          dialog: FontDialog {};
+        }
+      }
+    }
+
+    Adw.PreferencesGroup motion_group {
+      title: _("Animations");
+
+      Adw.SwitchRow animations {
+        title: _("Animations");
+        subtitle: _("Windows open, close and change size with short animations");
+      }
+
+      Adw.ActionRow animation_speed_row {
+        title: _("Animation Speed");
+        subtitle: _("From half as fast to twice as fast");
+
+        [suffix]
+        Scale animation_speed {
+          width-request: 200;
+          valign: center;
+          draw-value: false;
+          round-digits: 1;
+
+          adjustment: Adjustment {
+            lower: -1;
+            upper: 1;
+            step-increment: 0.1;
+            page-increment: 0.5;
+          };
+
+          marks [
+            mark (0, bottom),
+          ]
+        }
+      }
+
+      Adw.ComboRow minimize_effect {
+        title: _("Minimize Effect");
+
+        model: StringList {
+          strings [
+            _("Scale"),
+            _("Magic Lamp"),
+          ]
+        };
+      }
+    }
+  };
+}

@@ -10,7 +10,8 @@
   opacity: 0;
 }
 
-.accent-swatch:checked > image {
+.accent-swatch:checked > image,
+.accent-swatch.wallpaper > image {
   opacity: 1;
 }
 
@@ -23,6 +24,12 @@
 .accent-swatch.pink { background: var(--accent-pink); }
 .accent-swatch.purple { background: var(--accent-purple); }
 .accent-swatch.slate { background: var(--accent-slate); }
+
+/* Until the wallpaper's colours are known. */
+.accent-swatch.wallpaper {
+  background: alpha(currentColor, 0.1);
+  color: inherit;
+}
 
 .appearance-groups {
   margin: 24px 12px;

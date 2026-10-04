@@ -1,16 +1,17 @@
-//! Style, accent color, wallpaper, themes, fonts and window decorations.
-//! The widgets show what `GSettings` holds and write to it; the compositor
-//! and the apps pick the changes up from there.
+//! Style, accent color, wallpaper and the shell's glass, and on subpages
+//! themes, fonts, window decorations and animations. The widgets show what
+//! `GSettings` holds and write to it; the compositor, the shell and the apps
+//! pick the changes up from there.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, VecDeque},
     rc::Rc,
 };
 
 use adw::prelude::*;
 use gtk::gdk;
-use meridian_i18n::{gettext, ngettext_f};
+use meridian_i18n::{gettext, gettext_f, ngettext_f};
 
 use crate::{
     rows::{bind_choices, bind_time, builder, installed_settings, object, write},
@@ -27,38 +28,62 @@ const CURSOR_SIZES: [i32; 5] = [24, 32, 48, 64, 96];
 const RIGHT_BUTTONS: [&str; 3] = ["close", "minimize,close", "minimize,maximize,close"];
 const LEFT_BUTTONS: [&str; 3] = ["close", "close,minimize", "close,minimize,maximize"];
 
+const DECODERS: u32 = 3;
+
 pub fn page() -> gtk::Widget {
     Thumb::ensure_type();
     let builder = builder("appearance");
-    let page: gtk::Widget = object(&builder, "page");
+    let page: adw::NavigationView = object(&builder, "page");
     let interface = installed_settings("org.gnome.desktop.interface");
     let appearance = installed_settings("org.meridian.appearance");
+    let wm = installed_settings("org.gnome.desktop.wm.preferences");
     match &interface {
-        Some(interface) => {
-            bind_style(&builder, interface, appearance.as_ref());
-            bind_themes(&builder, interface);
-            bind_fonts(&builder, interface);
-        }
+        Some(interface) => bind_style(&builder, interface, appearance.as_ref()),
         None => {
-            for group in [
-                "style_section",
-                "themes_group",
-                "fonts_group",
-                "motion_group",
-            ] {
-                object::<gtk::Widget>(&builder, group).set_visible(false);
+            for hidden in ["style_section", "themes_row", "fonts_row"] {
+                object::<gtk::Widget>(&builder, hidden).set_visible(false);
             }
         }
     }
     match installed_settings("org.gnome.desktop.background") {
-        Some(settings) => Background::bind(&builder, &page, settings),
+        Some(settings) => Background::bind(&builder, page.upcast_ref(), settings),
         None => object::<gtk::Widget>(&builder, "background_section").set_visible(false),
     }
-    match installed_settings("org.gnome.desktop.wm.preferences") {
-        Some(wm) => bind_windows(&builder, &wm),
-        None => object::<gtk::Widget>(&builder, "windows_group").set_visible(false),
+    bind_shell(&builder, appearance.as_ref());
+    if let Some(interface) = &interface {
+        let themed = interface.clone();
+        subpage(&page, &object(&builder, "themes_row"), move || {
+            themes_page(&themed)
+        });
+        let fonts = interface.clone();
+        subpage(&page, &object(&builder, "fonts_row"), move || {
+            fonts_page(&fonts)
+        });
     }
-    page
+    subpage(&page, &object(&builder, "windows_row"), move || {
+        windows_page(interface.as_ref(), appearance.as_ref(), wm.as_ref())
+    });
+    page.upcast()
+}
+
+fn subpage(
+    navigation: &adw::NavigationView,
+    row: &adw::ActionRow,
+    make: impl Fn() -> adw::NavigationPage + 'static,
+) {
+    let page: OnceCell<adw::NavigationPage> = OnceCell::new();
+    let navigation = navigation.downgrade();
+    row.connect_activated(move |_| {
+        if let Some(navigation) = navigation.upgrade() {
+            navigation.push(page.get_or_init(&make));
+        }
+    });
+}
+
+fn has_key(settings: &gio::Settings, key: &str) -> bool {
+    settings
+        .settings_schema()
+        .is_some_and(|schema| schema.has_key(key))
 }
 
 fn bind_style(
@@ -68,47 +93,15 @@ fn bind_style(
 ) {
     bind_style_choice(builder, interface);
     bind_schedule(builder, appearance);
-    let animations: adw::SwitchRow = object(builder, "animations");
-    interface
-        .bind("enable-animations", &animations, "active")
-        .build();
-    let speed: gtk::Widget = object(builder, "animation_speed_row");
-    let effect: adw::ComboRow = object(builder, "minimize_effect");
-    if let Some(appearance) = appearance {
-        for key in ["glass", "shell-dark"] {
-            appearance
-                .bind(
-                    key,
-                    &object::<adw::SwitchRow>(builder, &key.replace('-', "_")),
-                    "active",
-                )
-                .build();
-        }
-        bind_clarity(builder, appearance);
-        bind_speed(builder, appearance);
-        bind_choices(
-            &effect,
-            appearance,
-            "minimize-effect",
-            vec!["scale".to_variant(), "magic-lamp".to_variant()],
-            None,
-        );
-        for row in [&speed, effect.upcast_ref()] {
-            animations
-                .bind_property("active", row, "sensitive")
-                .sync_create()
-                .build();
-        }
-    } else {
-        speed.set_visible(false);
-        effect.set_visible(false);
-        object::<gtk::Widget>(builder, "shell_group").set_visible(false);
-    }
+    bind_accent(builder, interface, appearance);
+}
 
-    let has_accent = interface
-        .settings_schema()
-        .is_some_and(|schema| schema.has_key("accent-color"));
-    if !has_accent {
+fn bind_accent(
+    builder: &gtk::Builder,
+    interface: &gio::Settings,
+    appearance: Option<&gio::Settings>,
+) {
+    if !has_key(interface, "accent-color") {
         object::<gtk::Widget>(builder, "accent_row").set_visible(false);
         return;
     }
@@ -118,62 +111,99 @@ fn bind_style(
             .map(|accent| object(builder, accent))
             .collect(),
     );
+    let wallpaper: gtk::ToggleButton = object(builder, "wallpaper_accent");
+    let appearance = appearance
+        .filter(|appearance| has_key(appearance, "accent-from-wallpaper"))
+        .cloned();
     let showing = Rc::new(Cell::new(false));
     for (index, swatch) in swatches.iter().enumerate() {
-        let (interface, showing) = (interface.clone(), Rc::clone(&showing));
+        let (interface, appearance, showing) =
+            (interface.clone(), appearance.clone(), Rc::clone(&showing));
         let accent = i32::try_from(index).unwrap_or_default();
         swatch.connect_toggled(move |swatch| {
-            if !showing.get()
-                && swatch.is_active()
-                && let Err(error) = interface.set_enum("accent-color", accent)
-            {
+            if showing.get() || !swatch.is_active() {
+                return;
+            }
+            // Turned off first: meanwhile the shell keeps accent-color at
+            // the one nearest to the wallpaper's.
+            if let Some(appearance) = &appearance {
+                write(appearance, "accent-from-wallpaper", &false.to_variant());
+            }
+            if let Err(error) = interface.set_enum("accent-color", accent) {
                 tracing::warn!("cannot set the accent colour: {error}");
             }
         });
     }
-    let show = move |interface: &gio::Settings| {
-        let accent = usize::try_from(interface.enum_("accent-color")).unwrap_or(usize::MAX);
-        if let Some(swatch) = swatches.get(accent) {
+    wallpaper.set_visible(appearance.is_some());
+    let colors = gtk::CssProvider::new();
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &colors,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+    let show: Rc<dyn Fn()> = {
+        let (interface, appearance) = (interface.clone(), appearance.clone());
+        let (wallpaper, showing) = (wallpaper.downgrade(), Rc::clone(&showing));
+        Rc::new(move || {
+            let Some(wallpaper) = wallpaper.upgrade() else {
+                return;
+            };
+            if let Some(appearance) = &appearance {
+                let taken: (String, String) = appearance
+                    .value("wallpaper-accent")
+                    .get()
+                    .unwrap_or_default();
+                colors.load_from_string(&wallpaper_swatch_css(&taken));
+            }
+            let from_wallpaper = appearance
+                .as_ref()
+                .is_some_and(|appearance| appearance.boolean("accent-from-wallpaper"));
+            let accent = usize::try_from(interface.enum_("accent-color")).unwrap_or(usize::MAX);
             showing.set(true);
-            swatch.set_active(true);
+            if from_wallpaper {
+                wallpaper.set_active(true);
+            } else if let Some(swatch) = swatches.get(accent) {
+                swatch.set_active(true);
+            }
             showing.set(false);
-        }
-    };
-    show(interface);
-    interface.connect_changed(Some("accent-color"), move |interface, _| show(interface));
-}
-
-fn bind_speed(builder: &gtk::Builder, appearance: &gio::Settings) {
-    appearance
-        .bind(
-            "animation-speed",
-            &object::<gtk::Scale>(builder, "animation_speed").adjustment(),
-            "value",
-        )
-        .mapping(|speed, _| Some(speed.get::<f64>()?.max(0.01).log2().to_value()))
-        .set_mapping(|doublings, _| {
-            let speed = 2_f64.powf(doublings.get::<f64>().ok()?);
-            Some(((speed * 100.0).round() / 100.0).to_variant())
+            wallpaper.set_icon_name(if from_wallpaper {
+                "object-select-symbolic"
+            } else {
+                "preferences-desktop-wallpaper-symbolic"
+            });
         })
-        .build();
+    };
+    show();
+    let changed = Rc::clone(&show);
+    interface.connect_changed(Some("accent-color"), move |_, _| changed());
+    let Some(appearance) = appearance else {
+        return;
+    };
+    appearance.connect_changed(None, move |_, key| {
+        if matches!(key, "accent-from-wallpaper" | "wallpaper-accent") {
+            show();
+        }
+    });
+    wallpaper.connect_toggled(move |wallpaper| {
+        if !showing.get() && wallpaper.is_active() {
+            write(&appearance, "accent-from-wallpaper", &true.to_variant());
+        }
+    });
 }
 
-fn bind_clarity(builder: &gtk::Builder, appearance: &gio::Settings) {
-    appearance
-        .bind(
-            "glass-clarity",
-            &object::<gtk::Scale>(builder, "glass_clarity").adjustment(),
-            "value",
-        )
-        .build();
-    object::<adw::SwitchRow>(builder, "glass")
-        .bind_property(
-            "active",
-            &object::<gtk::Widget>(builder, "glass_clarity_row"),
-            "sensitive",
-        )
-        .sync_create()
-        .build();
+fn wallpaper_swatch_css((light, dark): &(String, String)) -> String {
+    match (meridian_accent::parse(light), meridian_accent::parse(dark)) {
+        (Some(light), Some(dark)) => format!(
+            ".accent-swatch.wallpaper {{ background: linear-gradient(135deg, {} 50%, {} 50%); \
+             color: {}; }}",
+            meridian_accent::hex(light),
+            meridian_accent::hex(dark),
+            meridian_accent::foreground(light)
+        ),
+        _ => String::new(),
+    }
 }
 
 fn bind_schedule(builder: &gtk::Builder, appearance: Option<&gio::Settings>) {
@@ -187,6 +217,9 @@ fn bind_schedule(builder: &gtk::Builder, appearance: Option<&gio::Settings>) {
             appearance
                 .bind("dark-style-scheduled", &schedule, "enable-expansion")
                 .build();
+            // Shut while it is on as well; turned on, it opens to set the
+            // hours.
+            schedule.set_expanded(false);
             for (key, hour, minute) in [
                 ("dark-style-from", "from_hour", "from_minute"),
                 ("dark-style-until", "until_hour", "until_minute"),
@@ -198,6 +231,34 @@ fn bind_schedule(builder: &gtk::Builder, appearance: Option<&gio::Settings>) {
                     &object(builder, minute),
                 );
             }
+            // The hours, seen while it is shut.
+            let shown = schedule.downgrade();
+            let show_hours = move |appearance: &gio::Settings| {
+                let Some(schedule) = shown.upgrade() else {
+                    return;
+                };
+                let time = |key| {
+                    let minutes = appearance.uint(key);
+                    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+                };
+                schedule.set_subtitle(&if appearance.boolean("dark-style-scheduled") {
+                    gettext_f(
+                        "From {from} until {until}",
+                        &[
+                            ("from", &time("dark-style-from")),
+                            ("until", &time("dark-style-until")),
+                        ],
+                    )
+                } else {
+                    String::new()
+                });
+            };
+            show_hours(appearance);
+            appearance.connect_changed(None, move |appearance, key| {
+                if key.starts_with("dark-style-") {
+                    show_hours(appearance);
+                }
+            });
         }
         None => schedule.set_visible(false),
     }
@@ -233,37 +294,65 @@ fn bind_style_choice(builder: &gtk::Builder, interface: &gio::Settings) {
     }
 }
 
-fn bind_themes(builder: &gtk::Builder, interface: &gio::Settings) {
-    let icons = themes::folders("icons");
-    for (row, key, found) in [
-        ("icon_theme", "icon-theme", themes::icon_themes(&icons)),
-        (
-            "cursor_theme",
-            "cursor-theme",
-            themes::cursor_themes(&icons),
-        ),
-        (
-            "gtk_theme",
-            "gtk-theme",
-            themes::gtk_themes(&themes::folders("themes")),
-        ),
-    ] {
-        let row: adw::ComboRow = object(builder, row);
-        let labels = row
-            .model()
-            .and_downcast::<gtk::StringList>()
-            .expect("a combo row of strings");
-        for theme in &found {
-            labels.append(&theme.name);
-        }
-        let values = found
-            .iter()
-            .map(|Theme { id, .. }| id.to_variant())
-            .collect();
-        bind_choices(&row, interface, key, values, None);
+fn bind_shell(builder: &gtk::Builder, appearance: Option<&gio::Settings>) {
+    let Some(appearance) = appearance else {
+        object::<gtk::Widget>(builder, "shell_group").set_visible(false);
+        return;
+    };
+    for key in ["glass", "shell-dark"] {
+        appearance
+            .bind(
+                key,
+                &object::<adw::SwitchRow>(builder, &key.replace('-', "_")),
+                "active",
+            )
+            .build();
     }
+    appearance
+        .bind(
+            "glass-clarity",
+            &object::<gtk::Scale>(builder, "glass_clarity").adjustment(),
+            "value",
+        )
+        .build();
+    let glass: adw::SwitchRow = object(builder, "glass");
+    let clarity: gtk::Widget = object(builder, "glass_clarity_row");
+    let tint: adw::SwitchRow = object(builder, "glass_tint");
+    let strength: gtk::Widget = object(builder, "glass_tint_strength_row");
+    if has_key(appearance, "glass-tint") {
+        appearance.bind("glass-tint", &tint, "active").build();
+        appearance
+            .bind(
+                "glass-tint-strength",
+                &object::<gtk::Scale>(builder, "glass_tint_strength").adjustment(),
+                "value",
+            )
+            .build();
+    } else {
+        tint.set_visible(false);
+        strength.set_visible(false);
+    }
+    let show = {
+        let (glass, tint) = (glass.downgrade(), tint.downgrade());
+        move || {
+            let (Some(glass), Some(tint)) = (glass.upgrade(), tint.upgrade()) else {
+                return;
+            };
+            clarity.set_sensitive(glass.is_active());
+            tint.set_sensitive(glass.is_active());
+            strength.set_sensitive(glass.is_active() && tint.is_active());
+        }
+    };
+    show();
+    let shown = show.clone();
+    glass.connect_active_notify(move |_| shown());
+    tint.connect_active_notify(move |_| show());
+}
+
+fn themes_page(interface: &gio::Settings) -> adw::NavigationPage {
+    let builder = builder("appearance-themes");
     bind_choices(
-        &object(builder, "cursor_size"),
+        &object(&builder, "cursor_size"),
         interface,
         "cursor-size",
         CURSOR_SIZES.map(|size| size.to_variant()).into(),
@@ -277,18 +366,55 @@ fn bind_themes(builder: &gtk::Builder, interface: &gio::Settings) {
             )
         }),
     );
+    let rows: [(adw::ComboRow, &'static str); 3] = [
+        (object(&builder, "icon_theme"), "icon-theme"),
+        (object(&builder, "cursor_theme"), "cursor-theme"),
+        (object(&builder, "gtk_theme"), "gtk-theme"),
+    ];
+    let interface = interface.clone();
+    glib::spawn_future_local(async move {
+        let found = gio::spawn_blocking(|| {
+            let icons = themes::folders("icons");
+            [
+                themes::icon_themes(&icons),
+                themes::cursor_themes(&icons),
+                themes::gtk_themes(&themes::folders("themes")),
+            ]
+        })
+        .await;
+        let Ok(found) = found else {
+            return;
+        };
+        for ((row, key), found) in rows.into_iter().zip(found) {
+            let labels = row
+                .model()
+                .and_downcast::<gtk::StringList>()
+                .expect("a combo row of strings");
+            for theme in &found {
+                labels.append(&theme.name);
+            }
+            let values = found
+                .iter()
+                .map(|Theme { id, .. }| id.to_variant())
+                .collect();
+            bind_choices(&row, &interface, key, values, None);
+            row.set_sensitive(true);
+        }
+    });
+    object(&builder, "page")
 }
 
-fn bind_fonts(builder: &gtk::Builder, interface: &gio::Settings) {
+fn fonts_page(interface: &gio::Settings) -> adw::NavigationPage {
+    let builder = builder("appearance-fonts");
     for (key, button) in [
         ("font-name", "interface_font"),
         ("document-font-name", "document_font"),
         ("monospace-font-name", "monospace_font"),
     ] {
-        bind_font(interface, key, &object(builder, button));
+        bind_font(interface, key, &object(&builder, button));
     }
     bind_choices(
-        &object(builder, "font_hinting"),
+        &object(&builder, "font_hinting"),
         interface,
         "font-hinting",
         ["none", "slight", "medium", "full"]
@@ -297,7 +423,7 @@ fn bind_fonts(builder: &gtk::Builder, interface: &gio::Settings) {
         None,
     );
     bind_choices(
-        &object(builder, "font_antialiasing"),
+        &object(&builder, "font_antialiasing"),
         interface,
         "font-antialiasing",
         ["none", "grayscale", "rgba"]
@@ -308,10 +434,11 @@ fn bind_fonts(builder: &gtk::Builder, interface: &gio::Settings) {
     interface
         .bind(
             "text-scaling-factor",
-            &object::<adw::SpinRow>(builder, "text_scaling"),
+            &object::<adw::SpinRow>(&builder, "text_scaling"),
             "value",
         )
         .build();
+    object(&builder, "page")
 }
 
 fn bind_font(settings: &gio::Settings, key: &str, button: &gtk::FontDialogButton) {
@@ -326,6 +453,63 @@ fn bind_font(settings: &gio::Settings, key: &str, button: &gtk::FontDialogButton
         .build();
 }
 
+fn windows_page(
+    interface: Option<&gio::Settings>,
+    appearance: Option<&gio::Settings>,
+    wm: Option<&gio::Settings>,
+) -> adw::NavigationPage {
+    let builder = builder("appearance-windows");
+    match wm {
+        Some(wm) => bind_windows(&builder, wm),
+        None => object::<gtk::Widget>(&builder, "windows_group").set_visible(false),
+    }
+    let Some(interface) = interface else {
+        object::<gtk::Widget>(&builder, "motion_group").set_visible(false);
+        return object(&builder, "page");
+    };
+    let animations: adw::SwitchRow = object(&builder, "animations");
+    interface
+        .bind("enable-animations", &animations, "active")
+        .build();
+    let speed: gtk::Widget = object(&builder, "animation_speed_row");
+    let effect: adw::ComboRow = object(&builder, "minimize_effect");
+    if let Some(appearance) = appearance {
+        bind_speed(&builder, appearance);
+        bind_choices(
+            &effect,
+            appearance,
+            "minimize-effect",
+            vec!["scale".to_variant(), "magic-lamp".to_variant()],
+            None,
+        );
+        for row in [&speed, effect.upcast_ref()] {
+            animations
+                .bind_property("active", row, "sensitive")
+                .sync_create()
+                .build();
+        }
+    } else {
+        speed.set_visible(false);
+        effect.set_visible(false);
+    }
+    object(&builder, "page")
+}
+
+fn bind_speed(builder: &gtk::Builder, appearance: &gio::Settings) {
+    appearance
+        .bind(
+            "animation-speed",
+            &object::<gtk::Scale>(builder, "animation_speed").adjustment(),
+            "value",
+        )
+        .mapping(|speed, _| Some(speed.get::<f64>()?.max(0.01).log2().to_value()))
+        .set_mapping(|doublings, _| {
+            let speed = 2_f64.powf(doublings.get::<f64>().ok()?);
+            Some(((speed * 100.0).round() / 100.0).to_variant())
+        })
+        .build();
+}
+
 struct Background {
     settings: gio::Settings,
     grid: gtk::FlowBox,
@@ -334,10 +518,13 @@ struct Background {
     time: adw::ToggleGroup,
     light_preview: Thumb,
     dark_preview: Thumb,
+    listed: RefCell<Vec<Wallpaper>>,
     tiles: RefCell<Vec<Tile>>,
+    /// Counts the listings asked for, so that an older one is dropped.
+    listing: Cell<u64>,
     thumbnails: RefCell<HashMap<String, gdk::Texture>>,
     wanted: RefCell<VecDeque<String>>,
-    decoding: Cell<bool>,
+    decoding: Cell<u32>,
     set_elsewhere: Cell<bool>,
 }
 
@@ -360,10 +547,12 @@ impl Background {
             time: object(builder, "wallpaper_time"),
             light_preview: object(builder, "light_preview"),
             dark_preview: object(builder, "dark_preview"),
+            listed: RefCell::default(),
             tiles: RefCell::default(),
+            listing: Cell::new(0),
             thumbnails: RefCell::default(),
             wanted: RefCell::default(),
-            decoding: Cell::new(false),
+            decoding: Cell::new(0),
             set_elsewhere: Cell::new(false),
         });
         // The grid keeps the rest for as long as the page is shown.
@@ -387,6 +576,7 @@ impl Background {
                 background.set_wallpaper(&wallpaper);
             }
         });
+        background.accept_drops();
         let this = Rc::downgrade(&background);
         background.time.connect_active_name_notify(move |_| {
             this.upgrade().inspect(Background::show_chosen);
@@ -400,57 +590,15 @@ impl Background {
                 "picture-uri" | "picture-uri-dark"
                     if background.set_elsewhere.get() || !background.is_listed() =>
                 {
-                    background.list();
+                    background.show_listed();
                 }
                 "picture-uri" | "picture-uri-dark" | "primary-color" => background.show_chosen(),
                 _ => {}
             }
         });
+        background.show_chosen();
         background.list();
-        bind_choices(
-            &background.position,
-            &background.settings,
-            "picture-options",
-            [
-                "zoom",
-                "centered",
-                "scaled",
-                "stretched",
-                "wallpaper",
-                "spanned",
-            ]
-            .map(ToVariant::to_variant)
-            .into(),
-            // The one value left out, which hides the picture.
-            Some(|_| gettext("None")),
-        );
-        // The compositor reads the color as #rrggbb and nothing else.
-        background
-            .settings
-            .bind(
-                "primary-color",
-                &object::<gtk::ColorDialogButton>(builder, "background_color"),
-                "rgba",
-            )
-            .mapping(|color, _| {
-                gdk::RGBA::parse(color.str()?)
-                    .ok()
-                    .map(|rgba| rgba.to_value())
-            })
-            .set_mapping(|rgba, _| {
-                let rgba = rgba.get::<gdk::RGBA>().ok()?;
-                let channel = |value: f32| (value * 255.0).round() as u8;
-                Some(
-                    format!(
-                        "#{:02x}{:02x}{:02x}",
-                        channel(rgba.red()),
-                        channel(rgba.green()),
-                        channel(rgba.blue())
-                    )
-                    .to_variant(),
-                )
-            })
-            .build();
+        bind_placement(builder, &background.position, &background.settings);
     }
 
     fn set_wallpaper(&self, wallpaper: &Wallpaper) {
@@ -483,11 +631,31 @@ impl Background {
     }
 
     fn list(self: &Rc<Self>) {
+        let listing = self.listing.get() + 1;
+        self.listing.set(listing);
+        let this = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let listed = gio::spawn_blocking(|| {
+                let mut listed = wallpapers::installed();
+                listed.extend(wallpapers::added());
+                listed
+            })
+            .await;
+            let (Some(background), Ok(listed)) = (this.upgrade(), listed) else {
+                return;
+            };
+            if background.listing.get() == listing {
+                background.listed.replace(listed);
+                background.show_listed();
+            }
+        });
+    }
+
+    fn show_listed(self: &Rc<Self>) {
         for tile in self.tiles.take() {
             self.grid.remove(&tile.child);
         }
-        let mut listed = wallpapers::installed();
-        listed.extend(wallpapers::added());
+        let mut listed = self.listed.borrow().clone();
         let (light, dark) = self.set();
         let set_elsewhere =
             !light.is_empty() && !listed.iter().any(|wallpaper| self.is_set(wallpaper));
@@ -595,32 +763,33 @@ impl Background {
     }
 
     fn decode(self: &Rc<Self>) {
-        if self.decoding.replace(true) {
-            return;
-        }
-        let this = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while let Some(uri) = this
-                .upgrade()
-                .and_then(|background| background.wanted.borrow_mut().pop_front())
-            {
-                let decoding = uri.clone();
-                let decoded = gio::spawn_blocking(move || wallpapers::thumbnail(&decoding)).await;
-                let Some(background) = this.upgrade() else {
-                    return;
-                };
-                match decoded {
-                    Ok(Ok(texture)) => background.show_thumbnail(&uri, &texture),
-                    Ok(Err(error)) => {
-                        tracing::warn!("cannot show the picture {uri}: {error}");
+        while self.decoding.get() < DECODERS && !self.wanted.borrow().is_empty() {
+            self.decoding.set(self.decoding.get() + 1);
+            let this = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                while let Some(uri) = this
+                    .upgrade()
+                    .and_then(|background| background.wanted.borrow_mut().pop_front())
+                {
+                    let decoding = uri.clone();
+                    let decoded =
+                        gio::spawn_blocking(move || wallpapers::thumbnail(&decoding)).await;
+                    let Some(background) = this.upgrade() else {
+                        return;
+                    };
+                    match decoded {
+                        Ok(Ok(texture)) => background.show_thumbnail(&uri, &texture),
+                        Ok(Err(error)) => {
+                            tracing::warn!("cannot show the picture {uri}: {error}");
+                        }
+                        Err(_) => {}
                     }
-                    Err(_) => {}
                 }
-            }
-            if let Some(background) = this.upgrade() {
-                background.decoding.set(false);
-            }
-        });
+                if let Some(background) = this.upgrade() {
+                    background.decoding.set(background.decoding.get() - 1);
+                }
+            });
+        }
     }
 
     fn show_thumbnail(&self, uri: &str, texture: &gdk::Texture) {
@@ -641,6 +810,23 @@ impl Background {
                 tile.thumb.set_dark(Some(texture));
             }
         }
+    }
+
+    fn accept_drops(self: &Rc<Self>) {
+        let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        let this = Rc::downgrade(self);
+        drop.connect_drop(move |_, value, _, _| {
+            let (Some(background), Ok(files)) = (this.upgrade(), value.get::<gdk::FileList>())
+            else {
+                return false;
+            };
+            let Some(picture) = files.files().into_iter().find(is_picture) else {
+                return false;
+            };
+            background.add(&picture);
+            true
+        });
+        self.grid.add_controller(drop);
     }
 
     fn choose(self: &Rc<Self>, parent: &gtk::Widget) {
@@ -690,8 +876,15 @@ impl Background {
             match copied {
                 Ok(Ok(copy)) => {
                     let uri = gio::File::for_path(copy).uri();
+                    let added = Wallpaper::single(&uri, true);
+                    {
+                        let mut listed = background.listed.borrow_mut();
+                        if !listed.contains(&added) {
+                            listed.push(added);
+                        }
+                    }
+                    background.show_listed();
                     background.set_picture(&uri, &uri);
-                    background.list();
                 }
                 Ok(Err(error)) => {
                     tracing::warn!("cannot add the picture: {error}");
@@ -704,11 +897,22 @@ impl Background {
     fn remove(self: &Rc<Self>, uri: &str) {
         if let Err(error) = gio::File::for_uri(uri).delete(gio::Cancellable::NONE) {
             tracing::warn!("cannot remove the picture {uri}: {error}");
+            return;
         }
-        if self.set().0 == uri {
-            self.set_picture("", "");
+        self.listed
+            .borrow_mut()
+            .retain(|wallpaper| wallpaper.light != uri);
+        let (light, dark) = self.set();
+        if light == uri || dark == uri {
+            let kept = |set: String| if set == uri { String::new() } else { set };
+            let (light, dark) = (kept(light), kept(dark));
+            match (light.is_empty(), dark.is_empty()) {
+                (true, false) => self.set_picture(&dark, &dark),
+                (false, true) => self.set_picture(&light, &light),
+                _ => self.set_picture(&light, &dark),
+            }
         }
-        self.list();
+        self.show_listed();
     }
 
     /// Sets both pictures as one change, so that no one sees the light
@@ -726,6 +930,57 @@ impl Background {
         }
         change.apply();
     }
+}
+
+fn bind_placement(builder: &gtk::Builder, position: &adw::ComboRow, settings: &gio::Settings) {
+    bind_choices(
+        position,
+        settings,
+        "picture-options",
+        [
+            "zoom",
+            "centered",
+            "scaled",
+            "stretched",
+            "wallpaper",
+            "spanned",
+        ]
+        .map(ToVariant::to_variant)
+        .into(),
+        // The one value left out, which hides the picture.
+        Some(|_| gettext("None")),
+    );
+    // The compositor reads the color as #rrggbb and nothing else.
+    settings
+        .bind(
+            "primary-color",
+            &object::<gtk::ColorDialogButton>(builder, "background_color"),
+            "rgba",
+        )
+        .mapping(|color, _| {
+            gdk::RGBA::parse(color.str()?)
+                .ok()
+                .map(|rgba| rgba.to_value())
+        })
+        .set_mapping(|rgba, _| {
+            let rgba = rgba.get::<gdk::RGBA>().ok()?;
+            let channel = |value: f32| (value * 255.0).round() as u8;
+            Some(
+                format!(
+                    "#{:02x}{:02x}{:02x}",
+                    channel(rgba.red()),
+                    channel(rgba.green()),
+                    channel(rgba.blue())
+                )
+                .to_variant(),
+            )
+        })
+        .build();
+}
+
+fn is_picture(file: &gio::File) -> bool {
+    let (kind, _) = gio::content_type_guess(file.path(), None);
+    gio::content_type_is_mime_type(&kind, "image/*")
 }
 
 fn add_tile() -> gtk::FlowBoxChild {

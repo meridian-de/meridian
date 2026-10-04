@@ -204,8 +204,11 @@ mod appearance {
     const ACCENT_Y: i32 = 429;
     const ACCENT_X: i32 = 348;
     const ACCENT_STEP: i32 = 30;
+    // After libadwaita's nine.
+    const WALLPAPER_ACCENT: i32 = ACCENT_X + 9 * ACCENT_STEP;
     const INTERFACE: &str = "org.gnome.desktop.interface";
     const BACKGROUND: &str = "org.gnome.desktop.background";
+    const APPEARANCE: &str = "org.meridian.appearance";
     // The first row of wallpapers, three across, and in the first a tile's
     // upper left and lower right, and the button of a picture added.
     const TILES_Y: i32 = 575;
@@ -213,23 +216,30 @@ mod appearance {
     const UPPER_LEFT: (i32, i32) = (340, 530);
     const LOWER_RIGHT: (i32, i32) = (480, 620);
     const REMOVE_PICTURE: (i32, i32) = (476, 542);
-    // In a window TALL_HEIGHT high.
+    const GLASS_SWITCH: (i32, i32) = (840, 843);
+    const CLARITY_END: (i32, i32) = (849, 898);
+    const TINT_SWITCH: (i32, i32) = (840, 953);
+    const TINT_END: (i32, i32) = (849, 1008);
+    const SHELL_DARK_SWITCH: (i32, i32) = (840, 1063);
+    const THEMES_ROW: (i32, i32) = (600, 1140);
+    const FONTS_ROW: (i32, i32) = (600, 1195);
+    const WINDOWS_ROW: (i32, i32) = (600, 1250);
+    // In the header while a subpage is open.
+    const BACK: (i32, i32) = (262, 22);
+    // On the subpages.
+    const ICONS: i32 = 96;
+    const CURSOR: i32 = 151;
+    const CURSOR_SIZE: i32 = 206;
+    const GTK_3: i32 = 261;
+    const HINTING: i32 = 261;
+    const ANTIALIASING: i32 = 316;
+    const MORE_SCALING: (i32, i32) = (846, 371);
+    const TITLEBAR_BUTTONS: i32 = 136;
+    const BUTTON_PLACEMENT: i32 = 191;
+    const ANIMATIONS_SWITCH: (i32, i32) = (839, 365);
+    const SPEED_END: (i32, i32) = (850, 419);
+    const MINIMIZE_EFFECT: i32 = 475;
     const TALL_HEIGHT: i32 = 2150;
-    const ICONS: i32 = 843;
-    const CURSOR: i32 = 898;
-    const CURSOR_SIZE: i32 = 953;
-    const GTK_3: i32 = 1008;
-    const HINTING: i32 = 1291;
-    const ANTIALIASING: i32 = 1346;
-    const MORE_SCALING: (i32, i32) = (846, 1401);
-    const TITLEBAR_BUTTONS: i32 = 1519;
-    const BUTTON_PLACEMENT: i32 = 1574;
-    const ANIMATIONS_SWITCH: (i32, i32) = (840, 1707);
-    const SPEED_END: (i32, i32) = (849, 1762);
-    const MINIMIZE_EFFECT: i32 = 1817;
-    const GLASS_SWITCH: (i32, i32) = (840, 1935);
-    const CLARITY_END: (i32, i32) = (849, 1990);
-    const SHELL_DARK_SWITCH: (i32, i32) = (840, 2045);
 
     const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
     const BLUE: [u8; 4] = [0x30, 0x30, 0xA0, 0xFF];
@@ -344,6 +354,28 @@ mod appearance {
     }
 
     #[test]
+    fn the_accent_taken_from_the_wallpaper_and_given_back() {
+        let settings = settings();
+        settings.click(WALLPAPER_ACCENT, ACCENT_Y);
+        settings.wait_value(APPEARANCE, "accent-from-wallpaper", "true");
+        settings.click(ACCENT_X + 2 * ACCENT_STEP, ACCENT_Y);
+        settings.wait_value(APPEARANCE, "accent-from-wallpaper", "false");
+        settings.wait_value(INTERFACE, "accent-color", "'green'");
+    }
+
+    #[test]
+    fn a_schedule_already_on_is_shut() {
+        let settings = Settings::start(builder().setting(
+            "org/meridian/appearance",
+            "dark-style-scheduled",
+            "true",
+        ))
+        .tall(TALL_HEIGHT);
+        settings.click(ACCENT_X + 7 * ACCENT_STEP, ACCENT_Y);
+        settings.wait_value(INTERFACE, "accent-color", "'purple'");
+    }
+
+    #[test]
     fn a_pair_of_pictures_is_chosen_from_its_tile() {
         let wallpapers = std::cell::OnceCell::new();
         let settings = Settings::prepared(builder(), |session| {
@@ -449,12 +481,86 @@ mod appearance {
     }
 
     #[test]
+    fn a_night_picture_removed_leaves_the_day_s_for_both() {
+        let pictures = std::cell::OnceCell::new();
+        let settings = Settings::prepared(builder(), |session| {
+            let folder = session.directory().join("data/backgrounds");
+            let day = picture(&folder.join("day.png"), YELLOW);
+            let night = picture(&folder.join("night.png"), GREEN);
+            for (key, uri) in [("picture-uri", &day), ("picture-uri-dark", &night)] {
+                let mut command = session.command("gsettings");
+                command.args(["set", BACKGROUND, key, uri]);
+                assert!(command.status().unwrap().success());
+            }
+            let _ = pictures.set(day);
+        })
+        .tall(TALL_HEIGHT);
+        wait_until("the night's tile", || {
+            close_to(settings.pixel(TILE_X[2], TILES_Y), GREEN)
+        });
+        settings.click(TILE_X[2] + REMOVE_PICTURE.0 - TILE_X[0], REMOVE_PICTURE.1);
+        let day = quoted(pictures.get().unwrap());
+        settings.wait_value(BACKGROUND, "picture-uri-dark", &day);
+        assert_eq!(settings.get(BACKGROUND, "picture-uri"), day);
+    }
+
+    #[test]
+    fn glass_clear_and_tinted() {
+        let settings = settings();
+        settings.click(GLASS_SWITCH.0, GLASS_SWITCH.1);
+        settings.wait_value(APPEARANCE, "glass", "true");
+        settings.click(CLARITY_END.0, CLARITY_END.1);
+        let value_over = |key: &str, least: f64| {
+            wait_until(&format!("{key} over {least}"), || {
+                settings
+                    .get(APPEARANCE, key)
+                    .parse::<f64>()
+                    .is_ok_and(|value| value > least)
+            });
+        };
+        value_over("glass-clarity", 0.9);
+        settings.click(TINT_SWITCH.0, TINT_SWITCH.1);
+        settings.wait_value(APPEARANCE, "glass-tint", "true");
+        settings.click(TINT_END.0, TINT_END.1);
+        value_over("glass-tint-strength", 0.9);
+    }
+
+    #[test]
+    fn a_shell_kept_dark() {
+        let settings = settings();
+        settings.click(SHELL_DARK_SWITCH.0, SHELL_DARK_SWITCH.1);
+        settings.wait_value(APPEARANCE, "shell-dark", "true");
+    }
+
+    #[test]
+    fn the_page_asked_for_by_name_is_shown_rather_than_its_subpage() {
+        let settings = settings();
+        settings.click_to_open(FONTS_ROW.0, FONTS_ROW.1);
+        let mut again = settings.session.command(SETTINGS);
+        again.arg("appearance");
+        assert!(again.status().expect("meridian-settings runs").success());
+        settings.session.compositor().settle();
+        settings.click(DARK_CARD.0, DARK_CARD.1);
+        settings.wait_value(INTERFACE, "color-scheme", "'prefer-dark'");
+    }
+
+    #[test]
+    fn back_from_a_subpage() {
+        let settings = settings();
+        settings.click_to_open(FONTS_ROW.0, FONTS_ROW.1);
+        settings.click_to_open(BACK.0, BACK.1);
+        settings.click(DARK_CARD.0, DARK_CARD.1);
+        settings.wait_value(INTERFACE, "color-scheme", "'prefer-dark'");
+    }
+
+    #[test]
     fn a_layout_set_elsewhere_is_kept_until_changed() {
         let settings = settings();
         assert_eq!(
             settings.get("org.gnome.desktop.wm.preferences", "button-layout"),
             "'close,minimize,maximize:'"
         );
+        settings.click_to_open(WINDOWS_ROW.0, WINDOWS_ROW.1);
         // Read as buttons on the left, which a new set of buttons keeps.
         settings.pick(TITLEBAR_BUTTONS, &["Down", "Down"]);
         settings.wait_value(
@@ -467,12 +573,13 @@ mod appearance {
     #[test]
     fn animation_speed() {
         let settings = settings();
+        settings.click_to_open(WINDOWS_ROW.0, WINDOWS_ROW.1);
         settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
-        settings.wait_value("org.gnome.desktop.interface", "enable-animations", "true");
+        settings.wait_value(INTERFACE, "enable-animations", "true");
         settings.click(SPEED_END.0, SPEED_END.1);
         wait_until("animations to be faster", || {
             settings
-                .get("org.meridian.appearance", "animation-speed")
+                .get(APPEARANCE, "animation-speed")
                 .parse::<f64>()
                 .is_ok_and(|speed| speed > 1.8)
         });
@@ -481,17 +588,19 @@ mod appearance {
     #[test]
     fn minimize_effect() {
         let settings = settings();
+        settings.click_to_open(WINDOWS_ROW.0, WINDOWS_ROW.1);
         settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
-        settings.wait_value("org.gnome.desktop.interface", "enable-animations", "true");
+        settings.wait_value(INTERFACE, "enable-animations", "true");
         settings.pick(MINIMIZE_EFFECT, &["End"]);
-        settings.wait_value("org.meridian.appearance", "minimize-effect", "'magic-lamp'");
+        settings.wait_value(APPEARANCE, "minimize-effect", "'magic-lamp'");
         settings.pick(MINIMIZE_EFFECT, &["Home"]);
-        settings.wait_value("org.meridian.appearance", "minimize-effect", "'scale'");
+        settings.wait_value(APPEARANCE, "minimize-effect", "'scale'");
     }
 
     #[test]
     fn titlebar_buttons_are_drawn_where_asked() {
         let settings = settings();
+        settings.click_to_open(WINDOWS_ROW.0, WINDOWS_ROW.1);
         settings.pick(BUTTON_PLACEMENT, &["Down"]);
         settings.wait_value(
             "org.gnome.desktop.wm.preferences",
@@ -511,6 +620,18 @@ mod appearance {
         compositor.click(right - SLOT_STEP, beside.y + TITLEBAR / 2);
         wait_until("the window beside to minimize", || {
             compositor.window(settings.beside).minimized
+        });
+    }
+
+    fn open_themes(settings: &Settings) {
+        settings.click_to_open(THEMES_ROW.0, THEMES_ROW.1);
+        wait_until("the themes listed", || {
+            let image = settings.session.compositor().screenshot();
+            (325..365)
+                .flat_map(|x| (88..104).map(move |y| (x, y)))
+                .map(|(x, y)| brightness(image.pixel(x, y)))
+                .min()
+                .is_some_and(|darkest| darkest < 240)
         });
     }
 
@@ -535,6 +656,7 @@ mod appearance {
             file("themes/Zz/gtk-3.0/gtk.css", "");
         })
         .tall(TALL_HEIGHT);
+        open_themes(&settings);
         settings.pick(ICONS, &["End"]);
         settings.wait_value(INTERFACE, "icon-theme", "'zz-icons'");
         settings.pick(CURSOR, &["End"]);
@@ -546,6 +668,7 @@ mod appearance {
     #[test]
     fn a_larger_cursor() {
         let settings = settings();
+        open_themes(&settings);
         settings.pick(CURSOR_SIZE, &["End"]);
         settings.wait_value(INTERFACE, "cursor-size", "96");
     }
@@ -553,33 +676,13 @@ mod appearance {
     #[test]
     fn how_text_is_drawn() {
         let settings = settings();
+        settings.click_to_open(FONTS_ROW.0, FONTS_ROW.1);
         settings.pick(HINTING, &["End"]);
         settings.wait_value(INTERFACE, "font-hinting", "'full'");
         settings.pick(ANTIALIASING, &["End"]);
         settings.wait_value(INTERFACE, "font-antialiasing", "'rgba'");
         settings.click(MORE_SCALING.0, MORE_SCALING.1);
         settings.wait_value(INTERFACE, "text-scaling-factor", "1.05");
-    }
-
-    #[test]
-    fn glass() {
-        let settings = settings();
-        settings.click(GLASS_SWITCH.0, GLASS_SWITCH.1);
-        settings.wait_value("org.meridian.appearance", "glass", "true");
-        settings.click(CLARITY_END.0, CLARITY_END.1);
-        wait_until("glass to be clearer", || {
-            settings
-                .get("org.meridian.appearance", "glass-clarity")
-                .parse::<f64>()
-                .is_ok_and(|clarity| clarity > 0.9)
-        });
-    }
-
-    #[test]
-    fn a_shell_kept_dark() {
-        let settings = settings();
-        settings.click(SHELL_DARK_SWITCH.0, SHELL_DARK_SWITCH.1);
-        settings.wait_value("org.meridian.appearance", "shell-dark", "true");
     }
 }
 

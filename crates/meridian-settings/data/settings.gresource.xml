@@ -3,6 +3,9 @@
   <gresource prefix="/org/meridian/Settings">
     <file preprocess="xml-stripblanks">add-source.ui</file>
     <file preprocess="xml-stripblanks">appearance.ui</file>
+    <file preprocess="xml-stripblanks">appearance-fonts.ui</file>
+    <file preprocess="xml-stripblanks">appearance-themes.ui</file>
+    <file preprocess="xml-stripblanks">appearance-windows.ui</file>
     <file preprocess="xml-stripblanks">autostart.ui</file>
     <file preprocess="xml-stripblanks">behaviour.ui</file>
     <file preprocess="xml-stripblanks">custom-shortcut.ui</file>
