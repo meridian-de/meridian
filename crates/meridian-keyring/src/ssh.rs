@@ -30,7 +30,7 @@ use std::{
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 use futures_util::{StreamExt, lock::Mutex};
-use gio::SubprocessFlags;
+use gio::{SubprocessFlags, prelude::*};
 use meridian_i18n::{gettext, gettext_f};
 use zeroize::Zeroizing;
 
@@ -254,8 +254,18 @@ struct Load {
     asking: Option<Stopper>,
 }
 
+/// What Settings shows of the ssh keys, on the daemon's connection.
+pub const KEYRING_PATH: &str = "/org/meridian/Keyring";
+pub const KEYRING: &str = "org.meridian.Keyring1";
+const KEYRING_XML: &str = r#"<node><interface name="org.meridian.Keyring1">
+  <method name="SshKeys"><arg type="a(ssb)" name="keys" direction="out"/></method>
+  <method name="LockSshKey"><arg type="s" name="path" direction="in"/></method>
+  <signal name="SshKeysChanged"/>
+</interface></node>"#;
+
 pub struct Ssh {
     daemon: Weak<Daemon>,
+    registration: Option<gio::RegistrationId>,
     agent_socket: PathBuf,
     askpass_socket: PathBuf,
     keys: PathBuf,
@@ -284,8 +294,12 @@ impl Ssh {
         askpass.set_nonblocking(true)?;
         let accepting = askpass.try_clone()?;
         let agent_socket = directory.join("agent");
+        let registration = export_keys(&daemon.bus, &keys, &agent_socket)
+            .inspect_err(|error| tracing::warn!("cannot tell Settings of the ssh keys: {error}"))
+            .ok();
         let ssh = Rc::new(Self {
             daemon: Rc::downgrade(daemon),
+            registration,
             agent_socket: agent_socket.clone(),
             askpass_socket,
             keys: keys.clone(),
@@ -445,6 +459,11 @@ impl Ssh {
             tracing::info!("{} not loaded: {}", load.key.path.display(), errors.trim());
             return;
         }
+        if let Some(daemon) = self.daemon.upgrade() {
+            let _ = daemon
+                .bus
+                .emit_signal(None, KEYRING_PATH, KEYRING, "SshKeysChanged", None);
+        }
         if load.keep
             && let Some(passphrase) = &load.typed
             && let Some(daemon) = self.daemon.upgrade()
@@ -547,11 +566,13 @@ impl Ssh {
         let text = Text {
             title: gettext("Unlock SSH Key"),
             message: gettext_f("Unlock the SSH Key “{name}”", &[("name", &key.name())]),
-            description: gettext("ssh wants to use this key. It stays unlocked until you log out."),
+            description: gettext(
+                "ssh wants to use this key. It stays unlocked until you log out or lock it in Settings.",
+            ),
             warning,
             continue_label: gettext("Unlock"),
             choice_label: if keepable {
-                gettext("Unlock it whenever I log in")
+                gettext("Remember the passphrase")
             } else {
                 String::new()
             },
@@ -582,7 +603,58 @@ impl Drop for Ssh {
         if let Some(agent) = self.agent.take() {
             agent.force_exit();
         }
+        if let (Some(registration), Some(daemon)) =
+            (self.registration.take(), self.daemon.upgrade())
+        {
+            let _ = daemon.bus.unregister_object(registration);
+        }
     }
+}
+
+fn export_keys(
+    bus: &gio::DBusConnection,
+    keys: &Path,
+    agent: &Path,
+) -> Result<gio::RegistrationId, glib::Error> {
+    let interface = gio::DBusNodeInfo::for_xml(KEYRING_XML)
+        .ok()
+        .and_then(|node| node.lookup_interface(KEYRING))
+        .expect("the interface is well formed");
+    let (keys, agent) = (keys.to_owned(), agent.to_owned());
+    bus.register_object(KEYRING_PATH, &interface)
+        .method_call(move |bus, _, _, _, method, parameters, invocation| {
+            if method == "LockSshKey" {
+                let path = parameters.get::<(String,)>().map(|(path,)| path);
+                match lock_key(&keys, &agent, path.as_deref()) {
+                    Ok(()) => {
+                        let _ =
+                            bus.emit_signal(None, KEYRING_PATH, KEYRING, "SshKeysChanged", None);
+                        invocation.return_value(None);
+                    }
+                    Err(error) => invocation.return_error(gio::DBusError::Failed, &error),
+                }
+                return;
+            }
+            if method != "SshKeys" {
+                invocation.return_error(
+                    gio::DBusError::UnknownMethod,
+                    &format!("no method {method}"),
+                );
+                return;
+            }
+            let held = held(&agent).unwrap_or_default();
+            let listed: Vec<(String, String, bool)> = self::keys(&keys)
+                .into_iter()
+                .map(|key| {
+                    let loaded = held
+                        .iter()
+                        .any(|identity| identity.blob == key.identity.blob);
+                    (key.path.to_string_lossy().into_owned(), key.name(), loaded)
+                })
+                .collect();
+            invocation.return_value(Some(&(listed,).to_variant()));
+        })
+        .build()
 }
 
 async fn confirm(daemon: &Weak<Daemon>, question: &askpass::Question) -> Option<Locked> {
@@ -641,6 +713,30 @@ fn keep_passphrase(daemon: &Rc<Daemon>, key: &Key, passphrase: &[u8]) {
             "cannot keep the passphrase of {}: {error}",
             key.path.display()
         );
+    }
+}
+
+/// Has the agent at `agent` let go of the key at `path` in `keys`, so that
+/// it is asked for again on its next use.
+fn lock_key(keys: &Path, agent: &Path, path: Option<&str>) -> Result<(), String> {
+    let path = path.ok_or_else(|| "LockSshKey takes the key's path".to_owned())?;
+    let key = self::keys(keys)
+        .into_iter()
+        .find(|key| key.path.as_os_str() == path)
+        .ok_or_else(|| format!("no key at {path}"))?;
+    let Ok(mut stream) = UnixStream::connect(agent) else {
+        // No agent, nothing unlocked.
+        return Ok(());
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .map_err(|error| error.to_string())?;
+    let answer = exchange(&mut stream, &agent::remove_identity(&key.identity.blob))
+        .map_err(|error| error.to_string())?;
+    // A key the agent does not hold is locked already.
+    match answer.first() {
+        Some(&agent::SUCCESS | &agent::FAILURE) => Ok(()),
+        _ => Err(format!("the agent did not answer for {path}")),
     }
 }
 

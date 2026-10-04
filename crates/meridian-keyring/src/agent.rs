@@ -13,6 +13,8 @@ pub const FAILURE: u8 = 5;
 pub const REQUEST_IDENTITIES: u8 = 11;
 pub const IDENTITIES_ANSWER: u8 = 12;
 pub const SIGN_REQUEST: u8 = 13;
+pub const REMOVE_IDENTITY: u8 = 18;
+pub const SUCCESS: u8 = 6;
 
 /// As OpenSSH's own agent bounds a message.
 pub const MAX_MESSAGE: usize = 256 * 1024;
@@ -119,6 +121,13 @@ pub fn signing_key(message: &[u8]) -> Option<&[u8]> {
         return None;
     };
     Reader(rest).string()
+}
+
+/// Asks the agent to let go of the key with this public blob.
+pub fn remove_identity(blob: &[u8]) -> Vec<u8> {
+    let mut message = vec![REMOVE_IDENTITY];
+    put_string(&mut message, blob);
+    message
 }
 
 /// The key in a `.pub` file: its type, the base64 blob, a comment.

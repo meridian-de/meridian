@@ -233,3 +233,76 @@ fn an_askpass_the_daemon_did_not_run_is_refused() {
     assert!(asked.stdout.is_empty());
     assert!(user.asked().is_empty());
 }
+
+#[test]
+fn settings_is_told_which_keys_are_loaded() {
+    let home = ssh_home();
+    let _user = User::answering(&home, &[]);
+    let connection = home.bus.connect();
+    let listed = || -> Vec<(String, String, bool)> {
+        let reply = connection
+            .call_sync(
+                Some(NAME),
+                meridian_keyring::ssh::KEYRING_PATH,
+                meridian_keyring::ssh::KEYRING,
+                "SshKeys",
+                None,
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .unwrap();
+        reply.child_value(0).get().unwrap()
+    };
+    let names: Vec<(String, bool)> = listed()
+        .into_iter()
+        .map(|(_, name, loaded)| (name, loaded))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("locked@test".to_owned(), false),
+            ("open@test".to_owned(), false)
+        ]
+    );
+    assert!(sign(&home, "open"));
+    let open = listed()
+        .into_iter()
+        .find(|(_, name, _)| name == "open@test")
+        .unwrap();
+    assert_eq!(open.0, key(&home, "open").to_str().unwrap());
+    assert!(open.2);
+}
+
+#[test]
+fn a_key_locked_from_settings_is_asked_for_again() {
+    let home = ssh_home();
+    let user = User::answering(
+        &home,
+        &[("yes", Some(PASSPHRASE)), ("yes", Some(PASSPHRASE))],
+    );
+    assert!(sign(&home, "locked"));
+    assert_eq!(user.asked()[0]["choice-chosen"].get::<bool>(), Some(false));
+    let connection = home.bus.connect();
+    connection
+        .call_sync(
+            Some(NAME),
+            meridian_keyring::ssh::KEYRING_PATH,
+            meridian_keyring::ssh::KEYRING,
+            "LockSshKey",
+            Some(&glib::prelude::ToVariant::to_variant(&(key(
+                &home, "locked",
+            )
+            .to_str()
+            .unwrap(),))),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .unwrap();
+    assert_eq!(loaded(&home), 0);
+    assert!(sign(&home, "locked"));
+    assert_eq!(user.asked().len(), 2);
+}
