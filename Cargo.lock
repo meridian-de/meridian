@@ -1754,6 +1754,7 @@ dependencies = [
  "glib",
  "gtk4",
  "libadwaita",
+ "meridian-accent",
  "tracing",
  "wayland-client",
  "wayland-scanner",

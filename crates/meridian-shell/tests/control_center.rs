@@ -1011,6 +1011,24 @@ fn a_page_comes_in_once_the_card_is_gone() {
 }
 
 #[test]
+fn a_switch_on_takes_an_accent_beyond_libadwaita_s() {
+    let center = Center::start_with(&[
+        ("org/meridian/appearance", "accent-from-wallpaper", "true"),
+        (
+            "org/meridian/appearance",
+            "wallpaper-accent",
+            "('#c03a9e', '#c03a9e')",
+        ),
+    ]);
+    center.open_menu();
+    center.click(NETWORK_PAGE);
+    wait_until("the page's switch in the accent", || {
+        let image = center.screenshot();
+        close_to(image.pixel(SWITCH_ON.0, SWITCH_ON.1), [0xC0, 0x3A, 0x9E], 8)
+    });
+}
+
+#[test]
 fn the_card_takes_a_page_s_height_as_the_one_shown_goes() {
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),

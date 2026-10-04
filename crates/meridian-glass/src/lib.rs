@@ -195,6 +195,7 @@ impl Compositor {
 pub struct Glass {
     compositor: Option<Compositor>,
     style: Option<gtk::CssProvider>,
+    accent: Option<Rc<meridian_accent::Style>>,
     appearance: Option<gio::Settings>,
     panes: RefCell<Vec<Rc<RefCell<Pane>>>>,
     following: RefCell<Vec<glib::WeakRef<gtk::Widget>>>,
@@ -212,18 +213,20 @@ impl Glass {
     }
 
     fn new() -> Rc<Self> {
-        let style = gdk::Display::default().map(|display| {
+        let display = gdk::Display::default();
+        let style = display.as_ref().map(|display| {
             let provider = gtk::CssProvider::new();
             provider.load_from_string(STYLE);
             // Above the app's own, so that glass' colors win over whatever
             // a part's rule gives it when it is not glass.
             gtk::style_context_add_provider_for_display(
-                &display,
+                display,
                 &provider,
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
             );
             provider
         });
+        let accent = display.as_ref().map(meridian_accent::Style::follow);
         let appearance = gio::SettingsSchemaSource::default()
             .and_then(|source| source.lookup("org.meridian.appearance", true))
             .filter(|schema| schema.has_key("glass"))
@@ -231,6 +234,7 @@ impl Glass {
         let glass = Rc::new(Self {
             compositor: Compositor::new(),
             style,
+            accent,
             appearance,
             panes: RefCell::default(),
             following: RefCell::default(),
@@ -259,6 +263,11 @@ impl Glass {
                 gtk::InterfaceColorScheme::Light
             });
         }
+    }
+
+    /// The accent of the display, where there is one.
+    pub fn accent(&self) -> Option<Rc<meridian_accent::Style>> {
+        self.accent.clone()
     }
 
     /// Whether there is glass: the compositor draws it, and it is on in
