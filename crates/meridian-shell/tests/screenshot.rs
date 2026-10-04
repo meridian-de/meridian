@@ -14,6 +14,12 @@ use meridian_testing::{
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const GREEN: u32 = 0x00ff00;
 const RED: u32 = 0xff0000;
+const PEN: u32 = 0xe62d42;
+const FILE_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.FileManager1">
+  <method name="ShowItems">
+    <arg type="as" direction="in"/><arg type="s" direction="in"/>
+  </method>
+</interface></node>"#;
 const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
   <method name="Play"><arg type="s" direction="in"/></method>
 </interface></node>"#;
@@ -68,7 +74,10 @@ impl Shots {
     }
 
     fn open(&self) {
-        let (x, y) = self.middle();
+        self.open_dimming(self.middle());
+    }
+
+    fn open_dimming(&self, (x, y): (i32, i32)) {
         self.session.compositor().tap("Print");
         wait_until("the tool over the display", || {
             let [red, green, blue] = self.screenshot().pixel(x, y);
@@ -204,13 +213,30 @@ fn a_dragged_selection_is_saved() {
 }
 
 #[test]
-fn a_window_is_saved_by_clicking_it() {
+fn a_window_clicked_is_saved_on_return() {
     let shots = Shots::start();
     shots.open();
     shots.choose(1);
     let (x, y) = shots.middle();
     shots.session.compositor().click(x, y);
+    shots.session.compositor().tap("Return");
     assert_alone_with_its_shadow(&shots);
+}
+
+#[test]
+fn what_is_painted_on_a_window_is_in_its_shot() {
+    let shots = Shots::start();
+    shots.open();
+    shots.choose(1);
+    let (x, y) = shots.middle();
+    let compositor = shots.session.compositor();
+    compositor.click(x, y);
+    compositor.tap("p");
+    compositor.drag((x - 40, y), (x + 40, y));
+    compositor.tap("Return");
+    assert_alone_with_its_shadow(&shots);
+    let (_, _, pixels) = picture(&shots.saved());
+    assert!(pixels_of(&pixels, PEN) > 100, "nothing painted");
 }
 
 fn assert_alone_with_its_shadow(shots: &Shots) {
@@ -238,6 +264,7 @@ fn the_screen_is_saved_whole() {
     shots.choose(2);
     let (x, y) = shots.middle();
     shots.session.compositor().click(x, y);
+    shots.session.compositor().tap("Return");
     let screen = shots.session.compositor().outputs()[0].clone();
     let (width, height, _) = picture(&shots.saved());
     assert_eq!((width, height), (screen.width, screen.height));
@@ -388,6 +415,7 @@ fn a_shot_saved_is_on_the_clipboard_too() {
     shots.choose(2);
     let (x, y) = shots.middle();
     shots.session.compositor().click(x, y);
+    shots.session.compositor().tap("Return");
     let saved = fs::read(shots.saved()).expect("the shot saved");
     wait_until("the shot on the clipboard", || {
         let mut paste = shots.session.command("wl-paste");
@@ -397,45 +425,310 @@ fn a_shot_saved_is_on_the_clipboard_too() {
 }
 
 #[test]
-fn what_is_painted_on_a_shot_is_saved_over_it() {
+fn what_is_painted_on_a_selection_is_in_its_shot() {
     let shots = Shots::start();
     shots.open();
     let (x, y) = shots.middle();
-    shots
-        .session
-        .compositor()
-        .drag((x - 100, y - 75), (x + 100, y + 75));
-    shots.session.compositor().tap("Return");
-    let saved = shots.saved();
-    let (_, _, before) = picture(&saved);
-    assert_eq!(pixels_of(&before, RED), 0);
+    let compositor = shots.session.compositor();
+    compositor.drag((x - 100, y - 75), (x + 100, y + 75));
+    compositor.tap("p");
+    compositor.drag((x - 60, y), (x + 60, y));
+    compositor.tap("Return");
+    let (width, height, pixels) = picture(&shots.saved());
+    assert_eq!((width, height), (200, 150));
+    assert!(pixels_of(&pixels, PEN) > 100, "nothing painted");
+}
 
-    // The notification of it, the shot green on it at the top right above
-    // the window, opens it to be painted on.
+#[test]
+fn undone_marks_are_left_out_and_redone_ones_back() {
+    for (keys, painted) in [
+        (&[&["Control_L", "z"][..]][..], false),
+        (
+            &[&["Control_L", "z"][..], &["Control_L", "y"][..]][..],
+            true,
+        ),
+    ] {
+        let shots = Shots::start();
+        shots.open();
+        let (x, y) = shots.middle();
+        let compositor = shots.session.compositor();
+        compositor.drag((x - 100, y - 75), (x + 100, y + 75));
+        compositor.tap("p");
+        compositor.drag((x - 60, y), (x + 60, y));
+        for chord in keys {
+            compositor.chord(chord);
+        }
+        compositor.tap("Return");
+        let (_, _, pixels) = picture(&shots.saved());
+        assert_eq!(pixels_of(&pixels, PEN) > 100, painted, "after {keys:?}");
+    }
+}
+
+#[test]
+fn a_numbered_step_is_a_circle_in_the_colour() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.middle();
+    let compositor = shots.session.compositor();
+    compositor.drag((x - 100, y - 75), (x + 100, y + 75));
+    compositor.tap("n");
+    compositor.click(x, y);
+    compositor.tap("Return");
+    let (_, _, pixels) = picture(&shots.saved());
+    // A circle 28 across, less the number in it.
+    let circle = pixels_of(&pixels, PEN);
+    assert!(
+        (300..620).contains(&circle),
+        "{circle} pixels of the circle"
+    );
+}
+
+#[test]
+fn a_part_hidden_is_in_blocks_of_five() {
+    let shots = Shots::start();
+    let window = shots.session.compositor().window(shots.id);
+    // Red over the window's left half, green the rest.
+    shots
+        .window
+        .paint_area((0, 0, window.width / 2, window.height), RED);
+    shots.session.compositor().settle();
+    shots.open();
+    let (x, y) = shots.middle();
+    let compositor = shots.session.compositor();
+    compositor.drag((x - 50, y - 40), (x + 50, y + 40));
+    compositor.tap("r");
+    // Over the edge between red and green at 50 in the shot, which falls
+    // in the block from 48 to 53, the part starting at 18.
+    compositor.drag((x - 32, y - 23), (x + 32, y + 23));
+    compositor.tap("Return");
+    let (width, _, pixels) = picture(&shots.saved());
+    let at = |column: i32, row: i32| {
+        let index = (row * width + column) as usize * 4;
+        [pixels[index], pixels[index + 1], pixels[index + 2]]
+    };
+    let (red, green) = ([255, 0, 0], [0, 255, 0]);
+    assert_eq!(at(50, 5), green, "the edge moved outside the part");
+    let block: Vec<[u8; 3]> = (48..53).map(|column| at(column, 40)).collect();
+    assert!(
+        block
+            .iter()
+            .all(|pixel| *pixel == block[0] && *pixel != red && *pixel != green),
+        "not one block over the edge: {block:?}"
+    );
+    assert_eq!(at(47, 40), red, "the block before is not red");
+    assert_eq!(at(53, 40), green, "the block after is not green");
+}
+
+#[test]
+fn the_paint_bar_keeps_off_the_dock() {
+    const BAR: [u8; 3] = [0x36, 0x36, 0x3a];
+    let shots = Shots::start();
+    shots.open();
+    let compositor = shots.session.compositor();
+    let screen = compositor.outputs()[0].clone();
+    // Down to just above the dock, which leaves no room for the bar under
+    // it.
+    let (left, top, bottom) = (screen.width / 2 - 150, 300, screen.height - 100);
+    compositor.drag((left, top), (left + 300, bottom));
+    compositor.settle();
+    let image = shots.screenshot();
+    let middle = screen.width / 2;
+    let bar_at = |from: i32, to: i32| (from..to).any(|y| image.pixel(middle, y) == BAR);
+    assert!(!bar_at(bottom, screen.height), "the bar over the dock");
+    assert!(bar_at(top - 80, top), "no bar over the selection");
+}
+
+#[test]
+fn escape_puts_the_brush_down_before_it_closes() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.middle();
+    let compositor = shots.session.compositor();
+    compositor.drag((x - 100, y - 75), (x + 100, y + 75));
+    compositor.tap("p");
+    compositor.tap("Escape");
+    compositor.settle();
+    assert_ne!(shots.screenshot().pixel(x, y - 100), [0, 255, 0], "closed");
+    // With no brush, a drag in it moves it.
+    compositor.drag((x, y), (x + 30, y));
+    compositor.tap("Escape");
+    wait_until("the tool to close", || {
+        shots.screenshot().pixel(x, y) == [0, 255, 0]
+    });
+}
+
+#[test]
+fn a_selection_is_resized_by_its_corner_and_moved() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.middle();
+    let compositor = shots.session.compositor();
+    // Over the window's top left corner, half on it.
+    let window = compositor.window(shots.id);
+    let (left, top) = (window.x - 60, window.y - 40);
+    compositor.drag((left, top), (left + 120, top + 80));
+    compositor.drag((left + 120, top + 80), (left + 160, top + 100));
+    compositor.drag((left + 80, top + 50), (x - 80, y - 50));
+    compositor.tap("Return");
+    let (width, height, pixels) = picture(&shots.saved());
+    assert_eq!((width, height), (160, 100));
+    assert_eq!(
+        pixels_of(&pixels, GREEN),
+        160 * 100,
+        "moved onto the window"
+    );
+}
+
+#[test]
+fn the_last_selection_and_kind_come_back() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.middle();
+    let compositor = shots.session.compositor();
+    compositor.drag((x - 70, y - 30), (x + 70, y + 30));
+    compositor.tap("Return");
+    let first = shots.saved();
+    assert_eq!(picture(&first).0, 140);
+    fs::remove_file(first).expect("the first shot gone");
+    // Beside the selection, on the window.
+    shots.open_dimming((x - 130, y));
+    compositor.tap("Return");
+    let (width, height, _) = picture(&shots.saved());
+    assert_eq!((width, height), (140, 60));
+
+    shots.open_dimming((x - 130, y));
+    shots.choose(2);
+    compositor.tap("Escape");
+    // The display under the pointer is not dimmed, as it would be taken.
+    wait_until("the tool closed", || {
+        shots.screenshot().pixel(x, y) == [0, 255, 0]
+    });
+    compositor.tap("Print");
+    wait_until("the tool's bar", || {
+        let image = shots.screenshot();
+        let width = i32::try_from(image.width).expect("a width");
+        (0..120).any(|row| {
+            (width / 3..width * 2 / 3).any(|column| {
+                image
+                    .pixel(column, row)
+                    .iter()
+                    .all(|&channel| channel > 240)
+            })
+        })
+    });
+    compositor.settle();
+    compositor.click(x, y);
+    compositor.tap("Return");
+    let screen = compositor.outputs()[0].clone();
+    wait_until("the screen saved whole", || {
+        fs::read_dir(shots.folder()).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                gdk::Texture::from_filename(entry.path()).is_ok_and(|shot| {
+                    (shot.width(), shot.height()) == (screen.width, screen.height)
+                })
+            })
+        })
+    });
+}
+
+#[test]
+fn control_c_copies_without_saving() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.middle();
+    let compositor = shots.session.compositor();
+    compositor.drag((x - 40, y - 30), (x + 40, y + 30));
+    compositor.chord(&["Control_L", "c"]);
+    wait_until("the shot on the clipboard", || {
+        let mut paste = shots.session.command("wl-paste");
+        paste.args(["--type", "image/png"]);
+        paste.output().is_ok_and(|pasted| {
+            pasted.status.success()
+                && gdk::Texture::from_bytes(&glib::Bytes::from_owned(pasted.stdout))
+                    .is_ok_and(|shot| (shot.width(), shot.height()) == (80, 60))
+        })
+    });
+    compositor.settle();
+    let saved = fs::read_dir(shots.folder()).map_or(0, Iterator::count);
+    assert_eq!(saved, 0, "a shot only copied was saved");
+}
+
+#[test]
+fn control_s_saves_without_copying() {
+    let shots = Shots::start();
+    shots.open();
+    let (x, y) = shots.middle();
+    let compositor = shots.session.compositor();
+    compositor.drag((x - 40, y - 30), (x + 40, y + 30));
+    compositor.chord(&["Control_L", "s"]);
+    let (width, height, _) = picture(&shots.saved());
+    assert_eq!((width, height), (80, 60));
+    let mut paste = shots.session.command("wl-paste");
+    paste.args(["--list-types"]);
+    let types = paste.output().expect("wl-paste runs");
+    assert!(
+        !String::from_utf8_lossy(&types.stdout).contains("image/png"),
+        "a shot only saved was copied"
+    );
+}
+
+#[test]
+fn every_display_is_frozen() {
+    let shots = Shots::start_with(Session::builder().outputs(2));
+    let compositor = shots.session.compositor();
+    let outputs = compositor.outputs();
+    let before: Vec<[u8; 3]> = outputs
+        .iter()
+        .map(|output| {
+            compositor
+                .screenshot_of(&output.name)
+                .pixel(output.width / 2, output.height - 5)
+        })
+        .collect();
+    shots.open();
+    for (output, before) in outputs.iter().zip(before) {
+        let after = compositor
+            .screenshot_of(&output.name)
+            .pixel(output.width / 2, output.height - 5);
+        let sum = |pixel: [u8; 3]| pixel.iter().map(|&channel| u32::from(channel)).sum::<u32>();
+        assert!(
+            sum(after) + 60 < sum(before),
+            "{} not dimmed: {before:?} then {after:?}",
+            output.name
+        );
+    }
+}
+
+#[test]
+fn the_notification_shows_the_shot_in_its_folder() {
+    let shots = Shots::start();
+    let files = Service::builder("org.freedesktop.FileManager1")
+        .object("/org/freedesktop/FileManager1", FILE_MANAGER_XML, |_| {
+            Ok(None)
+        })
+        .start(shots.session.session_bus().address());
+    shots.session.compositor().chord(&["Control_L", "Print"]);
+    let saved = shots.saved();
+    // The shot, green, in the notification at the top right, and Show in
+    // Files under the text beside it.
     let mut shown = None;
     wait_until("the notification of the shot", || {
         let image = shots.screenshot();
         let width = i32::try_from(image.width).expect("a width");
-        shown = (width - 450..width - 10)
-            .flat_map(|x| (0..160).map(move |y| (x, y)))
+        shown = (0..160)
+            .flat_map(|y| (width - 450..width - 10).map(move |x| (x, y)))
             .find(|&(x, y)| image.pixel(x, y) == [0, 255, 0]);
         shown.is_some()
     });
     let (x, y) = shown.expect("the notification");
-    shots.session.compositor().click(x + 4, y + 4);
-    let editor = shots.session.compositor().wait_window("Screenshot");
-    shots.session.compositor().settle();
-
-    // Red is the pen's first color.
-    let middle = editor.y + 47 + (editor.height - 47) / 2;
-    shots.session.compositor().drag(
-        (editor.x + editor.width / 2 - 60, middle),
-        (editor.x + editor.width / 2 + 60, middle),
-    );
-    shots.session.compositor().chord(&["Control_L", "s"]);
-    wait_until("the painted shot saved over it", || {
-        let (_, _, after) = picture(&saved);
-        pixels_of(&after, 0xe62d42) > 100
+    shots.session.compositor().click(x + 99, y + 74);
+    let uri = gio::File::for_path(&saved).uri().to_string();
+    wait_until("the shot shown in its folder", || {
+        files.calls_to("ShowItems").iter().any(|call| {
+            call.parameters
+                .get::<(Vec<String>, String)>()
+                .is_some_and(|(uris, _)| uris == [uri.clone()])
+        })
     });
 }
 

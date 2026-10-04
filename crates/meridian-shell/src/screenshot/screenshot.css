@@ -48,6 +48,19 @@ window.screenshot-tool {
 .screenshot-green { background-color: #3a944a; }
 .screenshot-blue { background-color: #3584e4; }
 .screenshot-black { background-color: #1c1c20; }
-.screenshot-colors button:checked {
+.screenshot-paint button {
+    min-width: 32px;
+    padding: 0;
+}
+.screenshot-paint button:checked {
+    background-color: alpha(currentColor, 0.2);
+}
+.screenshot-paint button:disabled {
+    color: alpha(currentColor, 0.4);
+}
+.screenshot-paint separator {
     background-color: alpha(currentColor, 0.15);
+    min-width: 1px;
+    margin-top: 6px;
+    margin-bottom: 6px;
 }

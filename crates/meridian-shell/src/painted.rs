@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use gtk::{glib, subclass::prelude::*};
+use gtk::{glib, prelude::*, subclass::prelude::*};
 
 type Draw = Box<dyn Fn(&Painted, &gtk::Snapshot, f32, f32)>;
 
@@ -53,5 +53,11 @@ impl Painted {
         let painted: Self = glib::Object::new();
         painted.imp().draw.replace(Some(Box::new(draw)));
         painted
+    }
+
+    /// Drawn by `draw` from now on.
+    pub fn set_draw(&self, draw: impl Fn(&Self, &gtk::Snapshot, f32, f32) + 'static) {
+        self.imp().draw.replace(Some(Box::new(draw)));
+        self.queue_draw();
     }
 }

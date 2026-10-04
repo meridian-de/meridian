@@ -107,6 +107,21 @@
       <summary>How screenshots are compressed</summary>
       <description>Fast saves at once in larger files; small takes longer for smaller ones.</description>
     </key>
+    <key name="screenshot-mode" type="s">
+      <choices>
+        <choice value="selection"/>
+        <choice value="window"/>
+        <choice value="screen"/>
+      </choices>
+      <default>'selection'</default>
+      <summary>What the screenshot tool takes</summary>
+      <description>Set from the screenshot tool, which opens as it was last left.</description>
+    </key>
+    <key name="screenshot-selections" type="a{s(iiii)}">
+      <default>{}</default>
+      <summary>The last part of each display taken</summary>
+      <description>By the display's connector: x, y, width and height in its logical pixels. Set from the screenshot tool, which opens with the last selection on the display it opens on.</description>
+    </key>
     <key name="emoji-recent" type="as">
       <default>[]</default>
       <summary>The emoji picked last</summary>
