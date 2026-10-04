@@ -103,6 +103,11 @@ impl Service {
         }
     }
 
+    /// Its connection, for calls made as the service.
+    pub fn connection(&self) -> &DBusConnection {
+        &self.connection
+    }
+
     /// The calls heard so far.
     pub fn calls(&self) -> Vec<Call> {
         self.calls.lock().expect("the calls heard").clone()

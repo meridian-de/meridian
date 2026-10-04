@@ -13,6 +13,7 @@ use meridian_keyring::{
 fn main() -> ExitCode {
     log();
     sys::harden();
+    meridian_i18n::init();
     let store = match Store::open(&Store::default_directory()) {
         Ok(store) => store,
         Err(error) => {

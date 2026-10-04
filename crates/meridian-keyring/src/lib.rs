@@ -11,9 +11,11 @@
 pub mod control;
 pub mod crypto;
 pub mod dh;
+pub mod exchange;
 pub mod format;
 pub mod keyring;
 mod prompt;
+pub mod prompter;
 pub mod service;
 pub mod sessions;
 pub mod store;

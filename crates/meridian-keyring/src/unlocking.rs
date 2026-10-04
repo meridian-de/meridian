@@ -141,6 +141,35 @@ impl Daemon {
         Ok(())
     }
 
+    /// Whether `password` is keyring `id`'s, unlocking it if it was locked.
+    pub async fn check_password(
+        self: &Rc<Self>,
+        id: &str,
+        password: Locked,
+    ) -> Result<(), KeyringError> {
+        if self.with_keyring(id, Keyring::is_locked).unwrap_or(true) {
+            return self.unlock_keyring(id, password).await;
+        }
+        let file = self
+            .with_keyring(id, |keyring| keyring.file().map(ToOwned::to_owned))
+            .flatten()
+            .ok_or(KeyringError::Locked)?;
+        let checked = gio::spawn_blocking(move || keyring::open(&file, &password).map(|_| ()))
+            .await
+            .map_err(|_| KeyringError::Locked)?;
+        match checked {
+            Err(KeyringError::WrongPassword) => {
+                *self.failures.borrow_mut().entry(id.to_owned()).or_default() += 1;
+                Err(KeyringError::WrongPassword)
+            }
+            Err(error) => Err(error),
+            Ok(()) => {
+                self.failures.borrow_mut().remove(id);
+                Ok(())
+            }
+        }
+    }
+
     /// Makes keyring `id`, sealed under `password`, unlocked.
     pub async fn create_keyring(
         self: &Rc<Self>,
@@ -186,13 +215,30 @@ impl Daemon {
     /// passwords: nothing for the first two, then doubling up to half a
     /// minute.
     pub fn backoff(&self, id: &str) -> Duration {
-        let failures = self.failures.borrow().get(id).copied().unwrap_or(0);
-        match failures {
-            0..=2 => Duration::ZERO,
-            _ => Duration::from_secs((1u64 << (failures - 3).min(5)).min(30)),
-        }
+        backoff(self.failures.borrow().get(id).copied().unwrap_or(0))
+    }
+}
+
+fn backoff(failures: u32) -> Duration {
+    match failures {
+        0..=2 => Duration::ZERO,
+        _ => Duration::from_secs((1u64 << (failures - 3).min(5)).min(30)),
     }
 }
 
 /// The login keyring's label, as it is stored.
 pub const LOGIN_LABEL: &str = "Login";
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    #[test]
+    fn wrong_passwords_wait_longer_each_time_up_to_half_a_minute() {
+        let waits: Vec<u64> = (0..10)
+            .map(|failures| super::backoff(failures).as_secs())
+            .collect();
+        assert_eq!(waits, [0, 0, 0, 1, 2, 4, 8, 16, 30, 30]);
+        assert_eq!(super::backoff(u32::MAX), Duration::from_secs(30));
+    }
+}

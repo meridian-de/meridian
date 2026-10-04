@@ -1040,8 +1040,8 @@ impl Daemon {
         }
         match method {
             "Prompt" => {
-                let (window,) = args::<(String,)>(parameters)?;
-                prompt.start(self, window);
+                args::<(String,)>(parameters)?;
+                prompt.start(self);
                 Ok(None)
             }
             "Dismiss" => {
