@@ -1012,19 +1012,39 @@ fn a_page_comes_in_once_the_card_is_gone() {
 
 #[test]
 fn a_switch_on_takes_an_accent_beyond_libadwaita_s() {
-    let center = Center::start_with(&[
-        ("org/meridian/appearance", "accent-from-wallpaper", "true"),
-        (
-            "org/meridian/appearance",
-            "wallpaper-accent",
-            "('#c03a9e', '#c03a9e')",
-        ),
+    use gio::prelude::FileExt;
+
+    let center =
+        Center::start_with(&[("org/meridian/appearance", "accent-from-wallpaper", "true")]);
+    let magenta = [192, 58, 158];
+    let pixbuf = gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 32, 32)
+        .expect("a picture");
+    pixbuf.fill(u32::from_be_bytes([
+        magenta[0], magenta[1], magenta[2], 0xff,
+    ]));
+    let path = center.session.directory().join("magenta.png");
+    pixbuf.savev(&path, "png", &[]).expect("the picture saved");
+    let mut command = center.session.command("gsettings");
+    command.args([
+        "set",
+        "org.gnome.desktop.background",
+        "picture-uri",
+        &gio::File::for_path(&path).uri(),
     ]);
+    assert!(command.status().expect("gsettings runs").success());
+    let accent =
+        meridian_accent::from_pixels(&[magenta; 64], 8, true).expect("the picture's accent");
     center.open_menu();
     center.click(NETWORK_PAGE);
     wait_until("the page's switch in the accent", || {
         let image = center.screenshot();
-        close_to(image.pixel(SWITCH_ON.0, SWITCH_ON.1), [0xC0, 0x3A, 0x9E], 8)
+        close_to(
+            image.pixel(SWITCH_ON.0, SWITCH_ON.1),
+            accent.to_be_bytes()[1..]
+                .try_into()
+                .expect("three channels"),
+            8,
+        )
     });
 }
 

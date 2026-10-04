@@ -1,5 +1,6 @@
 //! meridian-shell: the dock and the top bar of the Meridian session.
 
+mod accent;
 mod app_grid;
 mod apps;
 mod calculator;
@@ -38,6 +39,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::{
+    accent::Accent,
     apps::Apps,
     clipboard_history::ClipboardHistory,
     color_picker::ColorPicker,
@@ -122,6 +124,7 @@ struct Started {
     _emoji_picker: Rc<EmojiPicker>,
     _search: Rc<SearchCard>,
     _dark_style_hours: Option<Rc<Schedule>>,
+    _accent: Option<Rc<Accent>>,
     _sounds: Rc<sounds::Changes>,
 }
 
@@ -173,6 +176,7 @@ fn main() -> glib::ExitCode {
             _emoji_picker: EmojiPicker::new(&shell, application),
             _search: SearchCard::install(&shell, application),
             _dark_style_hours: dark_style_hours(),
+            _accent: shell.glass.accent().and_then(Accent::follow),
             _sounds: sounds::Changes::follow(),
         }));
         let bell = gio::SimpleAction::new("bell", None);

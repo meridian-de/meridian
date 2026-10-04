@@ -18,6 +18,7 @@ glib = { workspace = true, features = ["v2_72"] }
 glib-unix.workspace = true
 gtk = { workspace = true, features = ["v4_22"] }
 gtk4-layer-shell.workspace = true
+meridian-accent = { workspace = true, features = ["gtk"] }
 meridian-capture.workspace = true
 meridian-glass.workspace = true
 meridian-i18n.workspace = true

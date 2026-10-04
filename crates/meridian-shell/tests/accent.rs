@@ -1,0 +1,89 @@
+//! The accent taken from the wallpaper.
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
+use gio::prelude::*;
+use gtk::gdk_pixbuf::{Colorspace, Pixbuf};
+use meridian_testing::{Client, Session, SessionBuilder, wait_until};
+
+const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
+
+struct Shell {
+    session: Session,
+    _shell: Client,
+}
+
+impl Shell {
+    fn start(builder: SessionBuilder) -> Self {
+        let session = builder.start();
+        let shell = session.client(session.command(SHELL));
+        Self {
+            session,
+            _shell: shell,
+        }
+    }
+
+    fn get(&self, schema: &str, key: &str) -> String {
+        let mut command = self.session.command("gsettings");
+        command.args(["get", schema, key]);
+        let output = command.output().unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn set(&self, schema: &str, key: &str, value: &str) {
+        let mut command = self.session.command("gsettings");
+        command.args(["set", schema, key, value]);
+        assert!(command.status().unwrap().success());
+    }
+
+    #[track_caller]
+    fn wait_value(&self, schema: &str, key: &str, value: &str) {
+        wait_until(&format!("{schema} {key} to be {value}"), || {
+            self.get(schema, key) == value
+        });
+    }
+}
+
+#[test]
+fn the_accent_is_taken_from_the_wallpaper() {
+    let shell = Shell::start(Session::builder().setting(
+        "org/meridian/appearance",
+        "accent-from-wallpaper",
+        "true",
+    ));
+    let picture = |name: &str, rgb: [u8; 3]| {
+        let pixbuf = Pixbuf::new(Colorspace::Rgb, false, 8, 32, 32).unwrap();
+        pixbuf.fill(u32::from_be_bytes([rgb[0], rgb[1], rgb[2], 0xff]));
+        let path = shell.session.directory().join(name);
+        pixbuf.savev(&path, "png", &[]).unwrap();
+        format!("'{}'", gio::File::for_path(&path).uri())
+    };
+    let (green, red) = (
+        picture("green.png", [40, 160, 50]),
+        picture("red.png", [200, 40, 40]),
+    );
+    shell.set("org.gnome.desktop.background", "picture-uri-dark", &red);
+    shell.set("org.gnome.desktop.background", "picture-uri", &green);
+    let named = |hex: &str| {
+        let color = meridian_accent::parse(hex).unwrap();
+        meridian_accent::LIBADWAITA[meridian_accent::nearest_libadwaita(color)].name
+    };
+    wait_until("the wallpaper's accents", || {
+        let held = shell.get("org.meridian.appearance", "wallpaper-accent");
+        let held: Vec<&str> = held
+            .trim_matches(['(', ')'])
+            .split(", ")
+            .map(|hex| hex.trim_matches('\''))
+            .collect();
+        held.len() == 2
+            && held.iter().all(|hex| hex.len() == 7)
+            && named(held[0]) == "green"
+            && named(held[1]) == "red"
+    });
+    shell.wait_value("org.gnome.desktop.interface", "accent-color", "'green'");
+    shell.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+    shell.wait_value("org.gnome.desktop.interface", "accent-color", "'red'");
+}

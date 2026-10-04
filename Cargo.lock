@@ -1964,6 +1964,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "libadwaita",
+ "meridian-accent",
  "meridian-capture",
  "meridian-glass",
  "meridian-i18n",
