@@ -14,7 +14,9 @@ use meridian_i18n::{gettext, gettext_noop};
 
 use crate::{
     passwords,
-    rows::{bind_choices, builder, describe_seconds, installed_settings, object},
+    rows::{
+        app_name_and_icon, bind_choices, builder, describe_seconds, installed_settings, object,
+    },
 };
 
 const STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
@@ -207,18 +209,18 @@ impl Remembered {
         let info = (!granted.app_id.is_empty())
             .then(|| gio_unix::DesktopAppInfo::new(&format!("{}.desktop", granted.app_id)))
             .flatten();
-        let name = match (&info, granted.app_id.is_empty()) {
-            (Some(info), _) => info.display_name().to_string(),
-            (None, true) => gettext("An application"),
-            (None, false) => granted.app_id.clone(),
+        let (name, named) = if granted.app_id.is_empty() {
+            (Some(gettext("An application")), None)
+        } else {
+            app_name_and_icon(&granted.app_id, info.as_ref())
         };
         let row = adw::ActionRow::builder()
             .use_markup(false)
-            .title(name)
+            .title(name.unwrap_or_else(|| granted.app_id.clone()))
             .subtitle(gettext(granted.does))
             .build();
         let icon = gtk::Image::builder().pixel_size(32).build();
-        match info.as_ref().and_then(gio::prelude::AppInfoExt::icon) {
+        match named {
             Some(named) => icon.set_from_gicon(&named),
             None => icon.set_icon_name(Some("application-x-executable")),
         }

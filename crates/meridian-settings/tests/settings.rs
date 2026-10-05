@@ -197,6 +197,16 @@ impl Settings {
         self.session.compositor().screenshot().pixel(x, y)
     }
 
+    fn wait_kept_icon(&self, xs: std::ops::Range<i32>, ys: std::ops::Range<i32>) {
+        let red = |[r, g, b]: [u8; 3]| r > 200 && g < 60 && b < 60;
+        wait_until("the kept icon", || {
+            let image = self.session.compositor().screenshot();
+            xs.clone()
+                .flat_map(|x| ys.clone().map(move |y| (x, y)))
+                .any(|(x, y)| red(image.pixel(x, y)))
+        });
+    }
+
     fn wait_still(&self) {
         const CARET: usize = 100;
         let compositor = self.session.compositor();
@@ -212,6 +222,24 @@ impl Settings {
             changed < CARET
         });
     }
+}
+
+fn kept_app(session: &Session, id: &str) {
+    let apps = session.directory().join("cache/meridian/apps");
+    std::fs::create_dir_all(&apps).unwrap();
+    let icon = apps.join(format!("{id}.png"));
+    meridian_testing::Image {
+        width: 64,
+        height: 64,
+        pixels: [0xE0, 0x20, 0x20, 0xFF].repeat(64 * 64),
+    }
+    .write_png(&icon)
+    .unwrap();
+    std::fs::write(
+        apps.join(format!("{id}.ini")),
+        format!("[App]\nName=Gone\nIcon={}\n", icon.display()),
+    )
+    .unwrap();
 }
 
 fn system_data(session: &Session) -> String {
@@ -2303,6 +2331,30 @@ mod screen_time {
     }
 
     #[test]
+    fn a_removed_app_shows_by_its_kept_icon() {
+        let settings = Settings::prepared(
+            Session::builder().size(1600, 900).setting(
+                "org/meridian/behaviour",
+                "screen-time",
+                "true",
+            ),
+            |session| {
+                let keyfile = glib::KeyFile::new();
+                let today = glib::DateTime::now_local().unwrap().format("%F").unwrap();
+                keyfile.set_uint64(&today, "total", 600);
+                keyfile.set_uint64(&today, "org.example.Gone", 600);
+                let folder = session.directory().join("state/meridian");
+                std::fs::create_dir_all(&folder).unwrap();
+                keyfile.save_to_file(folder.join("screen-time")).unwrap();
+                kept_app(session, "org.example.Gone");
+            },
+        )
+        .tall(900);
+        settings.open(Page::ScreenTime);
+        settings.wait_kept_icon(320..400, 440..520);
+    }
+
+    #[test]
     fn keeping_screen_time() {
         let settings = Settings::standard().tall(900);
         settings.open(Page::ScreenTime);
@@ -3296,6 +3348,19 @@ mod privacy {
                 })
             })
             .start(session.session_bus().address())
+    }
+
+    /// An app removed since it was allowed to share shows as it was kept.
+    #[test]
+    fn a_removed_app_shows_by_its_kept_icon() {
+        let mut store = None;
+        let settings = Settings::prepared(Session::builder().size(1600, 1000), |session| {
+            store = Some(super::privacy::store(session));
+            kept_app(session, "org.example.Recorder");
+        })
+        .tall(1000);
+        settings.open(Page::Privacy);
+        settings.wait_kept_icon(300..420, FORGET.1 - 30..FORGET.1 + 30);
     }
 
     #[test]

@@ -220,6 +220,27 @@ pub fn follow(proxy: &gio::DBusProxy, show: impl Fn(&gio::DBusProxy) + 'static) 
     proxy.connect_notify_local(Some("g-name-owner"), move |proxy, _| show(proxy));
 }
 
+/// The name and icon of the app listed by `id`: from its entry while it is
+/// installed, which keeps them, and as kept once it is removed.
+pub fn app_name_and_icon(
+    id: &str,
+    entry: Option<&impl IsA<gio::AppInfo>>,
+) -> (Option<String>, Option<gio::Icon>) {
+    if let Some(entry) = entry {
+        if let Some(display) = gtk::gdk::Display::default() {
+            meridian_apps::keep(id, entry, &display);
+        }
+        return (Some(entry.display_name().to_string()), entry.icon());
+    }
+    let Some(kept) = meridian_apps::kept(id) else {
+        return (None, None);
+    };
+    let icon = kept
+        .icon
+        .map(|icon| gio::FileIcon::new(&gio::File::for_path(icon)).upcast());
+    (Some(kept.name), icon)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

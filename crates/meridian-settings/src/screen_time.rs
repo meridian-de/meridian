@@ -12,7 +12,7 @@ use std::{
 use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 
-use crate::rows::{builder, installed_settings, object};
+use crate::rows::{app_name_and_icon, builder, installed_settings, object};
 
 /// The key a day's time in all is kept under, beside its apps' ids.
 const TOTAL: &str = "total";
@@ -192,15 +192,12 @@ impl Week {
 
 fn app_row(app: &str, seconds: u64, share: f64) -> adw::ActionRow {
     let entry = gio_unix::DesktopAppInfo::new(&format!("{app}.desktop"));
+    let (name, named) = app_name_and_icon(app, entry.as_ref());
     let row = adw::ActionRow::builder()
-        .title(
-            entry
-                .as_ref()
-                .map_or_else(|| app.to_owned(), |entry| entry.display_name().to_string()),
-        )
+        .title(name.unwrap_or_else(|| app.to_owned()))
         .build();
     let icon = gtk::Image::builder().pixel_size(32).build();
-    match entry.as_ref().and_then(AppInfoExt::icon) {
+    match named {
         Some(named) => icon.set_from_gicon(&named),
         None => icon.set_icon_name(Some("application-x-executable")),
     }

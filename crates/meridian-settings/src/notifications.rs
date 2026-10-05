@@ -7,7 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 
-use crate::rows::{bind_time, builder, installed_settings, object};
+use crate::rows::{app_name_and_icon, bind_time, builder, installed_settings, object};
 
 const APP_SCHEMA: &str = "org.gnome.desktop.notifications.application";
 const APP_PATH: &str = "/org/gnome/desktop/notifications/application";
@@ -113,21 +113,23 @@ impl Apps {
 fn app_row(settings: &gio::Settings, child: &str) -> adw::ExpanderRow {
     let id = settings.string("application-id");
     let info = id.ends_with(".desktop").then(|| desktop_app(&id)).flatten();
-    let name = info.as_ref().map_or_else(
-        || {
-            if id.is_empty() {
-                child.to_owned()
-            } else {
-                id.to_string()
-            }
-        },
-        |info| info.name().to_string(),
-    );
+    let (name, icon) = if id.ends_with(".desktop") {
+        app_name_and_icon(&id, info.as_ref())
+    } else {
+        (None, None)
+    };
+    let name = name.unwrap_or_else(|| {
+        if id.is_empty() {
+            child.to_owned()
+        } else {
+            id.to_string()
+        }
+    });
     let row = adw::ExpanderRow::builder()
         .title(name)
         .use_markup(false)
         .build();
-    let icon = info.as_ref().and_then(AppInfoExt::icon).map_or_else(
+    let icon = icon.map_or_else(
         || gtk::Image::from_icon_name("application-x-executable-symbolic"),
         |icon| gtk::Image::from_gicon(&icon),
     );

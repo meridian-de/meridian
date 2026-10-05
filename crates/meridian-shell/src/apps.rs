@@ -65,6 +65,11 @@ impl Apps {
             return found.clone();
         }
         let found = search(app_id);
+        // Settings shows apps by the ids their windows give, after they are
+        // removed too.
+        if let (Some(app), Some(display)) = (&found, gdk::Display::default()) {
+            meridian_apps::keep(app_id, app, &display);
+        }
         self.found
             .borrow_mut()
             .insert(app_id.to_owned(), found.clone());
