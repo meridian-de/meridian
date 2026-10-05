@@ -100,9 +100,9 @@ struct Glazed {
     contrast: Contrast,
 }
 
-/// A panel Meridian draws on glass itself, as Alt+Tab's, the snap layouts'
-/// and the preview of where a window held at an edge goes are: its tint's
-/// element, its glass and its size.
+/// A panel Meridian draws on glass itself, as Alt+Tab's, the snap layouts',
+/// the performance numbers' and the preview of where a window held at an
+/// edge goes are: its tint's element, its glass and its size.
 pub struct Panel<'a> {
     pub id: &'a Id,
     pub glass: Glass,
@@ -160,10 +160,19 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
                 size,
             }
         });
+    let performance = shell.performance.panel.as_ref().map(|panel| {
+        let size = panel.card_size();
+        Panel {
+            id: &panel.ids.tint,
+            glass: card.under(size.to_i32_round(), crate::performance::RADIUS as i32),
+            size,
+        }
+    });
     switchers
         .chain(layouts)
         .chain(scratchpad)
         .chain(snapping)
+        .chain(performance)
         .collect()
 }
 

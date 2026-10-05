@@ -1085,7 +1085,8 @@ impl State {
         self.draw_switcher();
         self.draw_overview();
         self.lift_curtain(now);
-        self.shell.performance.write(now);
+        let dark = self.shell.desktop.look.dark;
+        self.shell.performance.write(now, dark);
         let started = Instant::now();
         let changed = self.backend.render(&mut self.shell, now);
         self.shell

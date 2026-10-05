@@ -195,7 +195,11 @@ pub fn output_elements(
     if cursor {
         painter.cursor(&shell.cursor, shell.pointer);
     }
-    painter.performance(output, shell.performance.panel.as_ref());
+    painter.performance(
+        output,
+        shell.performance.panel.as_ref(),
+        shell.desktop.glass,
+    );
     painter.theme_fade(output, shell.theme_fade.as_ref());
     if painter.lock(output, shell.locked.as_ref()) {
         let none = painter.elements.len();
@@ -922,15 +926,15 @@ impl Painter<'_> {
         ));
     }
 
-    fn performance(&mut self, output: &Output, panel: Option<&performance::Panel>) {
+    fn performance(&mut self, output: &Output, panel: Option<&performance::Panel>, glass: bool) {
         let Some(panel) = panel else {
             return;
         };
-        let size = panel.size.to_f64() + Size::from((2.0, 2.0)).upscale(performance::PADDING);
-        let area = output_area(output).size.to_f64();
+        let size = panel.card_size();
+        let zone = layer_map_for_output(output).non_exclusive_zone().to_f64();
         let at = Point::from((
-            (area.w - size.w - performance::MARGIN).round(),
-            performance::MARGIN,
+            (zone.loc.x + zone.size.w - size.w - performance::MARGIN).round(),
+            zone.loc.y + performance::MARGIN,
         ));
         let origin = self.place.origin.to_f64();
         let text = origin + at + Point::from((performance::PADDING, performance::PADDING));
@@ -945,14 +949,22 @@ impl Painter<'_> {
         ) {
             self.elements.push(OutputElement::Buffer(element));
         }
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            panel.id.clone(),
-            &self.assets.shaders,
-            Rectangle::new(at, size),
-            performance::PANEL_COLOR,
-            Radii::all(performance::RADIUS),
+        let ids = &panel.ids;
+        let radius = performance::RADIUS;
+        self.card_shadow(
+            &ids.shadow,
+            Rectangle::new(origin + at, size),
+            radius as i32,
             1.0,
-        )));
+        );
+        let card = Rectangle::new(at, size);
+        let radii = Radii::all(radius);
+        if glass {
+            let tint = CardGlass::for_look(self.look).tint;
+            self.glass_pane((&ids.tint, &ids.rims), card, radii, tint, 1.0);
+        } else {
+            self.plain_card((&ids.tint, &ids.rims), card, radii, 1.0);
+        }
     }
 
     fn overview_title(&mut self, overview: &Overview, pose: Pose) {

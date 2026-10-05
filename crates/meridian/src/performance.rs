@@ -1,7 +1,7 @@
 //! How frames come along: how many a second change the picture, how far
 //! apart they are, how long drawing one takes, and how long input waits to
-//! reach the screen. Shown, when asked, in a panel at the top right of every
-//! output.
+//! reach the screen. Shown, when asked, on a card at the top right of every
+//! output, under the zones layer surfaces keep.
 
 use std::{
     collections::VecDeque,
@@ -17,18 +17,22 @@ use smithay::{
     utils::{Logical, Size, Transform},
 };
 
+use crate::{
+    overview::{DARK_INK, WHITE_INK},
+    render::shadow::SliceIds,
+};
+
 const SPAN: Duration = Duration::from_secs(1);
 const REFRESH: Duration = Duration::from_millis(250);
 /// Input no frame answered within this long is taken to have changed
 /// nothing, preventing attribution to a later unrelated change.
 const UNANSWERED: Duration = Duration::from_millis(150);
 const FONT: &str = "Monospace 10";
-/// Text inset in the panel, and the panel's room from the output's corner.
-pub const PADDING: f64 = 10.0;
+/// Text inset in the panel, and the panel's room from the usable area's
+/// corner; inset and rounded as the control center.
+pub const PADDING: f64 = 16.0;
 pub const MARGIN: f64 = 16.0;
-pub const RADIUS: f64 = 10.0;
-/// Premultiplied, as the overview's title pill.
-pub const PANEL_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.7];
+pub const RADIUS: f64 = 36.0;
 
 #[derive(Debug, Default)]
 pub struct Performance {
@@ -56,12 +60,38 @@ struct Summary {
     input: Option<(Duration, Duration)>,
 }
 
-/// The numbers as text, white, for the GPU to lay on a dark panel.
+/// The numbers as text, in the style's ink, for the GPU to lay on a card.
 #[derive(Debug)]
 pub struct Panel {
     pub text: MemoryRenderBuffer,
+    /// Of the text.
     pub size: Size<i32, Logical>,
-    pub id: Id,
+    pub ids: PanelIds,
+}
+
+/// The elements of the card, kept as the numbers change.
+#[derive(Debug, Clone)]
+pub struct PanelIds {
+    pub tint: Id,
+    pub rims: [Id; 3],
+    pub shadow: SliceIds,
+}
+
+impl PanelIds {
+    fn new() -> Self {
+        Self {
+            tint: Id::new(),
+            rims: std::array::from_fn(|_| Id::new()),
+            shadow: std::array::from_fn(|_| Id::new()),
+        }
+    }
+}
+
+impl Panel {
+    /// The card, its text inset.
+    pub fn card_size(&self) -> Size<f64, Logical> {
+        self.size.to_f64() + Size::from((2.0 * PADDING, 2.0 * PADDING))
+    }
 }
 
 impl Performance {
@@ -101,8 +131,9 @@ impl Performance {
         }
     }
 
-    /// Writes the numbers down again, now and then, while shown.
-    pub fn write(&mut self, now: Instant) {
+    /// Writes the numbers down again, now and then, while shown, dark on a
+    /// light style.
+    pub fn write(&mut self, now: Instant, dark: bool) {
         if !self.shown {
             self.panel = None;
             self.written = None;
@@ -116,8 +147,12 @@ impl Performance {
         }
         self.written = Some(now);
         let text = describe(&self.summary(now));
-        let id = self.panel.take().map_or_else(Id::new, |panel| panel.id);
-        self.panel = Some(draw_panel(&text, id));
+        let ids = self
+            .panel
+            .take()
+            .map_or_else(PanelIds::new, |panel| panel.ids);
+        let ink = if dark { WHITE_INK } else { DARK_INK };
+        self.panel = Some(draw_panel(&text, ink, ids));
     }
 
     fn summary(&self, now: Instant) -> Summary {
@@ -174,7 +209,7 @@ fn describe(summary: &Summary) -> String {
     text
 }
 
-fn draw_panel(text: &str, id: Id) -> Panel {
+fn draw_panel(text: &str, [red, green, blue]: [f64; 3], ids: PanelIds) -> Panel {
     let measure =
         cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).expect("a one pixel image");
     let context = cairo::Context::new(&measure).expect("a context on an image");
@@ -190,7 +225,7 @@ fn draw_panel(text: &str, id: Id) -> Panel {
     {
         let cr = cairo::Context::new(&surface).expect("a context on an image");
         pangocairo::functions::update_layout(&cr, &layout);
-        cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+        cr.set_source_rgba(red, green, blue, 1.0);
         pangocairo::functions::show_layout(&cr, &layout);
     }
     surface.flush();
@@ -205,7 +240,7 @@ fn draw_panel(text: &str, id: Id) -> Panel {
             None,
         ),
         size: (width, height).into(),
-        id,
+        ids,
     }
 }
 
