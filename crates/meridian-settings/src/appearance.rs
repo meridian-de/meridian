@@ -854,25 +854,15 @@ impl Background {
         });
     }
 
-    /// Copies pictures among those added, so that they stay when those
-    /// chosen are moved or deleted, and sets the first.
     fn add(self: &Rc<Self>, files: &[gio::File]) {
         let paths: Vec<_> = files.iter().filter_map(gio::File::path).collect();
         let this = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let copied = gio::spawn_blocking(move || {
-                let folder = wallpapers::added_folder();
                 paths
-                    .into_iter()
-                    .map(|path| {
-                        if path.parent() == Some(folder.as_path()) {
-                            return Ok(path);
-                        }
-                        std::fs::create_dir_all(&folder)?;
-                        let copy = wallpapers::copy_name(&path);
-                        std::fs::copy(&path, &copy).map(|_| copy)
-                    })
-                    .collect::<Vec<std::io::Result<_>>>()
+                    .iter()
+                    .map(|path| wallpapers::add(path))
+                    .collect::<Vec<_>>()
             })
             .await;
             let (Some(background), Ok(copied)) = (this.upgrade(), copied) else {
@@ -922,20 +912,8 @@ impl Background {
         self.show_listed();
     }
 
-    /// Sets both pictures as one change, so that no one sees the light
-    /// picture paired with the dark one before.
     fn set_picture(&self, light: &str, dark: &str) {
-        let Some(schema) = self.settings.schema_id() else {
-            return;
-        };
-        let change = gio::Settings::new(&schema);
-        change.delay();
-        write(&change, "picture-uri", &light.to_variant());
-        write(&change, "picture-uri-dark", &dark.to_variant());
-        if !light.is_empty() && change.string("picture-options") == "none" {
-            write(&change, "picture-options", &"zoom".to_variant());
-        }
-        change.apply();
+        wallpapers::set(&self.settings, light, dark);
     }
 }
 

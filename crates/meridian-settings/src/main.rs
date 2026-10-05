@@ -51,8 +51,19 @@ fn main() -> glib::ExitCode {
         present(application);
     });
     // `meridian-settings displays` opens at Displays, in the window open
-    // already if there is one.
+    // already if there is one. `--set-wallpaper` opens nothing.
     application.connect_command_line(|application, command_line| {
+        let arguments = command_line.arguments();
+        if arguments
+            .get(1)
+            .is_some_and(|first| first == "--set-wallpaper")
+        {
+            let Some(picture) = arguments.get(2) else {
+                command_line.printerr_literal("--set-wallpaper needs a picture\n");
+                return glib::ExitCode::FAILURE;
+            };
+            return set_wallpaper(command_line, &command_line.create_file_for_arg(picture));
+        }
         let window = present(application);
         if let Some(page) = command_line.arguments().get(1) {
             let page = page.to_string_lossy();
@@ -64,6 +75,35 @@ fn main() -> glib::ExitCode {
         glib::ExitCode::SUCCESS
     });
     application.run()
+}
+
+fn set_wallpaper(
+    command_line: &gio::ApplicationCommandLine,
+    picture: &gio::File,
+) -> glib::ExitCode {
+    let Some(settings) = rows::installed_settings("org.gnome.desktop.background") else {
+        command_line.printerr_literal("no background settings are installed\n");
+        return glib::ExitCode::FAILURE;
+    };
+    let kept = picture
+        .path()
+        .ok_or_else(|| std::io::Error::other("not a local file"))
+        .and_then(|path| wallpapers::add(&path));
+    match kept {
+        Ok(copy) => {
+            let uri = gio::File::for_path(copy).uri();
+            wallpapers::set(&settings, &uri, &uri);
+            gio::Settings::sync();
+            glib::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            command_line.printerr_literal(&format!(
+                "cannot set {} as the wallpaper: {error}\n",
+                picture.uri()
+            ));
+            glib::ExitCode::FAILURE
+        }
+    }
 }
 
 fn log() {

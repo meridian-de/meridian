@@ -521,6 +521,57 @@ mod appearance {
     }
 
     #[test]
+    fn a_picture_is_set_from_the_command_line() {
+        let settings = settings();
+        let chosen = settings.session.directory().join("holiday.png");
+        picture(&chosen, YELLOW);
+        let mut command = settings.session.command(SETTINGS);
+        command.args(["--set-wallpaper", &chosen.display().to_string()]);
+        assert!(command.status().unwrap().success());
+        let copy = format!(
+            "'file://{}'",
+            settings
+                .session
+                .directory()
+                .join("data/backgrounds/holiday.png")
+                .display()
+        );
+        settings.wait_value(BACKGROUND, "picture-uri", &copy);
+        assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), copy);
+        wait_until("its tile", || {
+            close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
+        });
+    }
+
+    #[test]
+    fn a_picture_is_set_from_the_command_line_without_a_window() {
+        let session = builder().start();
+        let chosen = session.directory().join("holiday.png");
+        picture(&chosen, YELLOW);
+        let mut command = session.command(SETTINGS);
+        command.env("XDG_DATA_DIRS", system_data(&session));
+        command.args(["--set-wallpaper", &chosen.display().to_string()]);
+        assert!(command.status().unwrap().success());
+        let mut get = session.command("gsettings");
+        get.args(["get", BACKGROUND, "picture-uri"]);
+        let set = String::from_utf8(get.output().unwrap().stdout).unwrap();
+        assert_eq!(
+            set.trim(),
+            format!(
+                "'file://{}'",
+                session
+                    .directory()
+                    .join("data/backgrounds/holiday.png")
+                    .display()
+            )
+        );
+        assert!(session.compositor().windows().is_empty());
+        let mut missing = session.command(SETTINGS);
+        missing.args(["--set-wallpaper", "/nonexistent/picture.png"]);
+        assert!(!missing.status().unwrap().success());
+    }
+
+    #[test]
     fn a_picture_added_is_removed() {
         let added = std::cell::OnceCell::new();
         let settings = Settings::prepared(builder(), |session| {

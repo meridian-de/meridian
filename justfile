@@ -92,7 +92,7 @@ pot:
     xgettext --join-existing --from-code=UTF-8 --language=C --keyword=_ --keyword=C_:1c,2 \
         --add-comments=Translators --sort-by-file -o po/meridian.pot crates/meridian-settings/ui/*.blp
     xgettext --join-existing --from-code=UTF-8 --language=Desktop --sort-by-file -o po/meridian.pot \
-        data/*.desktop.in data/desktop-menu/*.desktop.in
+        data/*.desktop.in data/desktop-menu/*.desktop.in data/item-menu/*.desktop.in
     xgettext --join-existing --from-code=UTF-8 --sort-by-file -o po/meridian.pot data/*.gschema.xml
 
 # Merge the template into every po/<lang>.po listed in po/LINGUAS.
@@ -152,6 +152,9 @@ install:
     # Spiral's desktop menu offers these two beside its own entries.
     mkdir -p {{datadir}}/spiral/desktop-menu
     for entry in meridian-background meridian-displays; do {{translated}} data/desktop-menu/$entry.desktop.in | {{paths}} > {{datadir}}/spiral/desktop-menu/$entry.desktop; done
+    # And its menu of a picture offers to set it as the wallpaper.
+    mkdir -p {{datadir}}/spiral/item-menu
+    {{translated}} data/item-menu/meridian-wallpaper.desktop.in | {{paths}} > {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     # The top bar's sound, the volume keys and the desktop's sounds go through
     # the daemon over D-Bus, which starts it when first asked.
     {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
@@ -182,6 +185,7 @@ uninstall:
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/desktop-menu/meridian-background.desktop {{datadir}}/spiral/desktop-menu/meridian-displays.desktop
+    rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/meridian/glass.css
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
     for part in meridian-shell meridian-lock meridian-polkit-agent meridian-daemon meridian-portal; do rm -f {{userunitdir}}/$part.service; done

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Set as Wallpaper
+Icon=preferences-desktop-wallpaper
+Exec=@bindir@/meridian-settings --set-wallpaper %f
+TryExec=@bindir@/meridian-settings
+MimeType=image/*;
+OnlyShowIn=meridian;

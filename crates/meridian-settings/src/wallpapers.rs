@@ -155,6 +155,35 @@ pub fn added() -> Vec<Wallpaper> {
         .collect()
 }
 
+/// Copies a picture among those added, unless it is one already, so that it
+/// stays when the one chosen is moved or deleted; where the copy is.
+pub fn add(path: &Path) -> std::io::Result<PathBuf> {
+    let folder = added_folder();
+    if path.parent() == Some(folder.as_path()) {
+        return Ok(path.to_owned());
+    }
+    std::fs::create_dir_all(&folder)?;
+    let copy = copy_name(path);
+    std::fs::copy(path, &copy).map(|_| copy)
+}
+
+/// Sets the light and the dark picture as one change, so that no one sees
+/// the light picture paired with the dark one before; a picture is shown
+/// zoomed when none was.
+pub fn set(settings: &gio::Settings, light: &str, dark: &str) {
+    let Some(schema) = settings.schema_id() else {
+        return;
+    };
+    let change = gio::Settings::new(&schema);
+    change.delay();
+    crate::rows::write(&change, "picture-uri", &light.to_variant());
+    crate::rows::write(&change, "picture-uri-dark", &dark.to_variant());
+    if !light.is_empty() && change.string("picture-options") == "none" {
+        crate::rows::write(&change, "picture-options", &"zoom".to_variant());
+    }
+    change.apply();
+}
+
 /// A name in the added folder for a copy of `path`, which is its own name
 /// unless a picture has it already.
 pub fn copy_name(path: &Path) -> PathBuf {
