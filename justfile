@@ -147,6 +147,8 @@ install:
     # Display managers list the sessions they can start from wayland-sessions.
     {{translated}} data/meridian.desktop.in | {{paths}} > {{datadir}}/wayland-sessions/meridian.desktop
     {{translated}} data/org.meridian.Settings.desktop.in | {{paths}} > {{datadir}}/applications/org.meridian.Settings.desktop
+    # Settings has Screen Time's icon built in; search shows it too.
+    install -Dm644 crates/meridian-settings/data/icons/screen-time-symbolic.svg {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     # Glass' colours, for apps that draw glass here as the shell does.
     install -Dm644 data/glass.css {{datadir}}/meridian/glass.css
     # Spiral's desktop menu offers these two beside its own entries.
@@ -163,6 +165,7 @@ install:
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
+    [ -n "{{destdir}}" ] || gtk-update-icon-cache -qtf {{datadir}}/icons/hicolor || true
     [ -n "{{destdir}}" ] || { systemd-sysusers meridian-dm.conf && systemd-tmpfiles --create meridian-dm.conf && systemctl daemon-reload; } || true
     # Root's part of prioritizing VRAM for the focused app, restarted onto the
     # build just installed; on a kernel without the dmem controller it is
@@ -186,6 +189,7 @@ uninstall:
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/desktop-menu/meridian-background.desktop {{datadir}}/spiral/desktop-menu/meridian-displays.desktop
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
+    rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     rm -f {{datadir}}/meridian/glass.css
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
     for part in meridian-shell meridian-lock meridian-polkit-agent meridian-daemon meridian-portal; do rm -f {{userunitdir}}/$part.service; done
@@ -195,3 +199,4 @@ uninstall:
     for lang in $(cat po/LINGUAS); do rm -f {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo; done
     glib-compile-schemas {{datadir}}/glib-2.0/schemas || true
     update-desktop-database -q {{datadir}}/applications || true
+    gtk-update-icon-cache -qtf {{datadir}}/icons/hicolor || true

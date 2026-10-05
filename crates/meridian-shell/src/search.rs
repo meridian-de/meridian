@@ -144,7 +144,7 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
     SettingsPage {
         name: "screen-time",
         title: gettext_noop("Screen Time"),
-        icon: "preferences-system-time-symbolic",
+        icon: "screen-time-symbolic",
         keywords: "usage apps hours week",
     },
     SettingsPage {
