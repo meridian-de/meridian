@@ -13,14 +13,15 @@ use crate::{
     Shell,
     control_center::bus,
     menu::{self, Opens},
+    reveal::Reveal,
 };
 
 const PORTAL: &str = "org.freedesktop.impl.portal.desktop.meridian";
 
 pub struct Privacy {
-    pub widget: gtk::Revealer,
+    pub widget: Reveal,
     /// As wide, to go left of the clock and keep it in the middle.
-    pub balance: gtk::Revealer,
+    pub balance: Reveal,
     icons: gtk::Box,
     menu: gtk::PopoverMenu,
     microphone: gtk::Image,
@@ -55,18 +56,14 @@ impl Privacy {
         let menu = gtk::PopoverMenu::from_model(Some(&menu));
         menu.set_parent(&icons);
         menu::dress(shell, menu.upcast_ref(), Opens::Downward);
-        let widget = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::SlideRight)
-            .child(&icons)
-            .build();
+        let widget = Reveal::new(gtk::Orientation::Horizontal);
+        widget.set_child(&icons);
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let widths = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         widths.add_widget(&icons);
         widths.add_widget(&spacer);
-        let balance = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::SlideLeft)
-            .child(&spacer)
-            .build();
+        let balance = Reveal::new(gtk::Orientation::Horizontal);
+        balance.set_child(&spacer);
         let privacy = Rc::new(Self {
             widget,
             balance,
@@ -171,8 +168,10 @@ impl Privacy {
             self.menu.popdown();
         }
         let shown = self.microphone.is_visible() || self.camera.is_visible() || stoppable;
-        self.widget.set_reveal_child(shown);
-        self.balance.set_reveal_child(shown);
+        if shown != self.widget.opens() {
+            self.widget.open_to(shown, || ());
+            self.balance.open_to(shown, || ());
+        }
     }
 
     fn stoppable(&self) -> bool {

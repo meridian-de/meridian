@@ -26,6 +26,7 @@ use super::alerts;
 use crate::{
     menu,
     motion::{self, Spring, settings_if_installed},
+    reveal::Reveal,
     schedule::{Keys, Schedule},
     slide::{Pose, Slide},
 };
@@ -62,13 +63,10 @@ const STYLE: &str = include_str!("notifications.css");
 const BANNER_MSEC: u32 = 5000;
 const MOST_BANNERS: usize = 3;
 const BANNER_SHIFT: f64 = 12.0;
-const BANNER_ROOM_MSEC: u32 = 200;
 const BANNER_SPACING: i32 = 8;
 const ICON_SIZE: i32 = 32;
 const LIST_HEIGHT: i32 = 320;
 const ROW_SPACING: i32 = 8;
-const ROW_IN_MSEC: u32 = 250;
-const ROW_CLOSE_MSEC: u32 = 200;
 const ROW_SHIFT: f64 = 48.0;
 
 #[derive(Clone, Copy)]
@@ -154,7 +152,7 @@ impl Row {
 
 struct Listed {
     row: Row,
-    revealer: gtk::Revealer,
+    room: Reveal,
     slide: Slide,
     when: Option<gtk::Label>,
 }
@@ -162,7 +160,7 @@ struct Listed {
 pub struct Notifications {
     glass: Rc<Glass>,
     activated: Box<dyn Fn()>,
-    section: gtk::Revealer,
+    section: Reveal,
     list: gtk::Box,
     window: gtk::Window,
     banners: gtk::Box,
@@ -175,7 +173,7 @@ pub struct Notifications {
     banners_hidden: Cell<bool>,
     notifications: RefCell<Vec<Notification>>,
     rows: RefCell<Vec<Listed>>,
-    waiting: RefCell<Vec<gtk::Revealer>>,
+    waiting: RefCell<Vec<Reveal>>,
     expanded: RefCell<HashSet<String>>,
     shown_banners: RefCell<Vec<Shown>>,
     timeouts: RefCell<HashMap<u32, glib::SourceId>>,
@@ -188,7 +186,7 @@ impl Notifications {
     pub fn new(
         application: &adw::Application,
         glass: &Rc<Glass>,
-        section: &gtk::Revealer,
+        section: &Reveal,
         activated: impl Fn() + 'static,
     ) -> Rc<Self> {
         motion::add_timed_style(STYLE);
@@ -233,16 +231,6 @@ impl Notifications {
             expanded: RefCell::default(),
             shown_banners: RefCell::default(),
             timeouts: RefCell::default(),
-        });
-        let weak = Rc::downgrade(&notifications);
-        section.connect_child_revealed_notify(move |section| {
-            if let Some(notifications) = weak.upgrade()
-                && !section.is_child_revealed()
-            {
-                for revealer in notifications.waiting.take() {
-                    notifications.list.remove(&revealer);
-                }
-            }
         });
         let weak = Rc::downgrade(&notifications);
         clear.connect_clicked(move |_| {
@@ -757,7 +745,7 @@ impl Notifications {
                 let listed = kept.remove(at);
                 if moving {
                     self.list
-                        .reorder_child_after(&listed.revealer, previous.as_ref());
+                        .reorder_child_after(&listed.room, previous.as_ref());
                 }
                 if let (Row::More(_, label), Some(button)) = (
                     &row,
@@ -769,14 +757,14 @@ impl Notifications {
             } else {
                 let listed = self.arrive(row);
                 self.list
-                    .insert_child_after(&listed.revealer, previous.as_ref());
-                listed.revealer.set_reveal_child(true);
+                    .insert_child_after(&listed.room, previous.as_ref());
+                listed.room.open_to(true, || ());
                 listed
                     .slide
                     .show(true, Pose::default(), Spring::SWIFT, || ());
                 listed
             };
-            previous = Some(listed.revealer.clone().upcast());
+            previous = Some(listed.room.clone().upcast());
             rows.push(listed);
         }
         self.expanded.borrow_mut().retain(|app| {
@@ -799,17 +787,20 @@ impl Notifications {
 
     fn reveal_section(self: &Rc<Self>, revealed: bool) {
         if revealed {
-            for revealer in self.waiting.take() {
-                self.close_up(&revealer);
+            for room in self.waiting.take() {
+                self.close_up(&room);
             }
+            self.section.open_to(true, || ());
+            return;
         }
-        let msec = if revealed {
-            ROW_IN_MSEC
-        } else {
-            ROW_CLOSE_MSEC
-        };
-        self.section.set_transition_duration(motion::at_speed(msec));
-        self.section.set_reveal_child(revealed);
+        let weak = Rc::downgrade(self);
+        self.section.open_to(false, move || {
+            if let Some(notifications) = weak.upgrade() {
+                for room in notifications.waiting.take() {
+                    notifications.list.remove(&room);
+                }
+            }
+        });
     }
 
     fn arrive(self: &Rc<Self>, row: Row) -> Listed {
@@ -825,23 +816,18 @@ impl Notifications {
         // Above each, inside what closes up, so none is left between.
         slide.set_margin_top(ROW_SPACING);
         slide.set_opacity(0.0);
-        let revealer = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::SlideDown)
-            .transition_duration(motion::at_speed(ROW_IN_MSEC))
-            .child(&slide)
-            .build();
+        let room = Reveal::new(gtk::Orientation::Vertical);
+        room.set_child(&slide);
         Listed {
             row,
-            revealer,
+            room,
             slide,
             when,
         }
     }
 
     fn leave(self: &Rc<Self>, listed: Listed) {
-        let Listed {
-            revealer, slide, ..
-        } = listed;
+        let Listed { room, slide, .. } = listed;
         let weak = Rc::downgrade(self);
         slide.show(
             false,
@@ -853,38 +839,30 @@ impl Notifications {
                 };
                 // The last to go close up with the heading over them, as one.
                 if notifications.rows.borrow().is_empty() {
-                    notifications.waiting.borrow_mut().push(revealer.clone());
+                    notifications.waiting.borrow_mut().push(room.clone());
                     notifications.reveal_section(false);
                 } else {
-                    notifications.close_up(&revealer);
+                    notifications.close_up(&room);
                 }
             },
         );
     }
 
-    fn close_up(self: &Rc<Self>, revealer: &gtk::Revealer) {
-        let gone = glib::clone!(
-            #[weak(rename_to = notifications)]
-            self,
-            #[weak]
-            revealer,
-            move || {
-                if revealer.parent().is_some() {
-                    notifications.list.remove(&revealer);
+    fn close_up(self: &Rc<Self>, room: &Reveal) {
+        room.open_to(
+            false,
+            glib::clone!(
+                #[weak(rename_to = notifications)]
+                self,
+                #[weak]
+                room,
+                move || {
+                    if room.parent().is_some() {
+                        notifications.list.remove(&room);
+                    }
                 }
-            }
+            ),
         );
-        revealer.set_transition_duration(motion::at_speed(ROW_CLOSE_MSEC));
-        revealer.set_reveal_child(false);
-        if revealer.is_child_revealed() {
-            revealer.connect_child_revealed_notify(move |revealer| {
-                if !revealer.is_child_revealed() {
-                    gone();
-                }
-            });
-        } else {
-            gone();
-        }
     }
 
     fn expander(self: &Rc<Self>, app: &str, label: &str) -> gtk::Button {
@@ -923,29 +901,20 @@ impl Notifications {
         // Under each, inside what closes up, so none is left between.
         slide.set_margin_bottom(BANNER_SPACING);
         slide.set_opacity(0.0);
-        let room = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::SlideDown)
-            .child(&slide)
-            .build();
+        let room = Reveal::new(gtk::Orientation::Vertical);
+        room.set_child(&slide);
         let alone = self.banners.first_child().is_none();
         self.banners.prepend(&room);
         self.glass
             .make(&shown.card, Corners::Radius(24), Tier::Card);
-        room.set_transition_duration(if alone {
-            0
+        let fade_in =
+            move || slide.show(true, Pose::moved(BANNER_SHIFT, 0.0), Spring::SWIFT, || ());
+        if alone {
+            room.set_open(true);
+            fade_in();
         } else {
-            motion::at_speed(BANNER_ROOM_MSEC)
-        });
-        room.connect_child_revealed_notify(glib::clone!(
-            #[weak]
-            slide,
-            move |room| {
-                if room.reveals_child() && room.is_child_revealed() {
-                    slide.show(true, Pose::moved(BANNER_SHIFT, 0.0), Spring::SWIFT, || ());
-                }
-            }
-        ));
-        room.set_reveal_child(true);
+            room.open_to(true, fade_in);
+        }
         self.shown_banners.borrow_mut().insert(0, shown);
         // The oldest give way.
         loop {
@@ -998,7 +967,7 @@ impl Notifications {
             let Some(slide) = shown.card.parent().and_downcast::<Slide>() else {
                 continue;
             };
-            let Some(room) = slide.parent().and_downcast::<gtk::Revealer>() else {
+            let Some(room) = slide.parent().and_downcast::<Reveal>() else {
                 continue;
             };
             let (weak, card) = (Rc::downgrade(self), shown.card);
@@ -1011,29 +980,21 @@ impl Notifications {
                         return;
                     };
                     notifications.glass.unmake(&card);
-                    let gone = glib::clone!(
-                        #[weak]
-                        notifications,
-                        #[weak]
-                        room,
-                        move || {
-                            if room.parent().is_some() {
-                                notifications.banners.remove(&room);
+                    room.open_to(
+                        false,
+                        glib::clone!(
+                            #[weak]
+                            notifications,
+                            #[weak]
+                            room,
+                            move || {
+                                if room.parent().is_some() {
+                                    notifications.banners.remove(&room);
+                                }
+                                notifications.show_banner_window();
                             }
-                            notifications.show_banner_window();
-                        }
+                        ),
                     );
-                    room.set_transition_duration(motion::at_speed(BANNER_ROOM_MSEC));
-                    room.set_reveal_child(false);
-                    if room.is_child_revealed() {
-                        room.connect_child_revealed_notify(move |room| {
-                            if !room.is_child_revealed() {
-                                gone();
-                            }
-                        });
-                    } else {
-                        gone();
-                    }
                 },
             );
         }
@@ -1077,7 +1038,7 @@ fn inset_when_shown(glass: &Rc<Glass>, widget: &impl IsA<gtk::Widget>) {
     });
 }
 
-fn fill_section(section: &gtk::Revealer) -> (gtk::Box, gtk::Button) {
+fn fill_section(section: &Reveal) -> (gtk::Box, gtk::Button) {
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     heading.append(
         &gtk::Label::builder()
@@ -1099,8 +1060,7 @@ fn fill_section(section: &gtk::Revealer) -> (gtk::Box, gtk::Button) {
         .margin_top(12)
         .build();
     content.append(&heading);
-    section.set_transition_type(gtk::RevealerTransitionType::SlideDown);
-    section.set_child(Some(&content));
+    section.set_child(&content);
     let list = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["notification-rows"])

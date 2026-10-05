@@ -51,6 +51,7 @@ use self::{
 use crate::{
     Shell, apps, menu,
     motion::{self, Spring},
+    reveal::Reveal,
     slide::{Pose, Slide},
     symbol,
     uncovering::Uncovering,
@@ -164,7 +165,7 @@ pub struct ControlCenter {
     outputs_button: gtk::Button,
     power_page: Page,
     outputs: Page,
-    notification_section: gtk::Revealer,
+    notification_section: Reveal,
     media_tile: gtk::Box,
     services: RefCell<Services>,
     interface: Option<gio::Settings>,
@@ -255,7 +256,7 @@ impl ControlCenter {
             outputs_button: slider_button("audio-speakers-symbolic", &gettext("Sound Output")),
             power_page: Page::new(&gettext("Power"), false),
             outputs: Page::new(&gettext("Sound Output"), false),
-            notification_section: gtk::Revealer::new(),
+            notification_section: Reveal::new(gtk::Orientation::Vertical),
             media_tile: gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
                 .css_classes(["media"])

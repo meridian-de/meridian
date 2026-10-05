@@ -20,6 +20,7 @@ mod picker;
 mod probe;
 mod protocols;
 mod question;
+mod reveal;
 mod room;
 mod schedule;
 mod screenshot;
