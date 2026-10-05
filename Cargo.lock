@@ -1955,6 +1955,9 @@ dependencies = [
 [[package]]
 name = "meridian-motion"
 version = "0.1.0"
+dependencies = [
+ "gtk4",
+]
 
 [[package]]
 name = "meridian-polkit-agent"

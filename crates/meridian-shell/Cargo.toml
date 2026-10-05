@@ -26,7 +26,7 @@ meridian-capture.workspace = true
 meridian-glass.workspace = true
 meridian-i18n.workspace = true
 meridian-media.workspace = true
-meridian-motion.workspace = true
+meridian-motion = { workspace = true, features = ["gtk"] }
 meridian-watchdog.workspace = true
 png.workspace = true
 rrule.workspace = true

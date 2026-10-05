@@ -1,7 +1,14 @@
 //! How things in Meridian move: on springs, which carry the speed a thing
 //! has into where it is sent next, so that turning it back half way, or
 //! letting go of it with the fingers, leaves no jolt. The compositor and the
-//! shell take their springs from here, to move alike.
+//! shell take their springs from here, to move alike; with `gtk`, the
+//! shell, the lock screen and the polkit agent their driver too.
+
+#[cfg(feature = "gtk")]
+mod widget;
+
+#[cfg(feature = "gtk")]
+pub use widget::{Fade, Sprung, add_timed_style, lingers, reduced, speed, travelling};
 
 use std::{
     f64::consts::TAU,
@@ -14,6 +21,10 @@ const NEAR: f64 = 0.001;
 /// thrown away, as an app dragged off a dock is: its icon then fades where
 /// it is let go, and does not go back where it was taken from.
 pub const THROWN_AWAY: &str = "application/x-meridian-thrown-away";
+
+/// The curve a CSS transition [`Spring::css_millis`] long follows to move
+/// as the spring does, fitted to within 1% of the way.
+pub const CSS_CURVE: &str = "cubic-bezier(0.2, 0.05, 0.15, 1)";
 
 /// A spring pulling a value to where it goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,6 +47,12 @@ impl Spring {
 
     pub const fn new(response: f64) -> Self {
         Self { response }
+    }
+
+    /// How long a CSS transition on [`CSS_CURVE`] runs to move as this
+    /// does, in milliseconds: from rest, it is 99% of the way there then.
+    pub const fn css_millis(self) -> u64 {
+        (self.response * 1060.0 + 0.5) as u64
     }
 
     /// As it is at `speed` times the usual pace; there at once at an
