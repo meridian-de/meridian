@@ -19,7 +19,9 @@ const SWITCH_X: i32 = 840;
 
 #[derive(Clone, Copy)]
 enum Page {
-    Network = 1,
+    Appearance,
+    Themes,
+    Network,
     Displays,
     Sound,
     Notifications,
@@ -42,8 +44,31 @@ enum Page {
 }
 
 impl Page {
-    fn at(self) -> (i32, i32) {
-        (80, 72 + 44 * self as i32)
+    fn name(self) -> &'static str {
+        match self {
+            Self::Appearance => "appearance",
+            Self::Themes => "themes",
+            Self::Network => "network",
+            Self::Displays => "displays",
+            Self::Sound => "sound",
+            Self::Notifications => "notifications",
+            Self::Panel => "panel",
+            Self::Dock => "dock",
+            Self::Search => "search",
+            Self::Keyboard => "keyboard",
+            Self::Shortcuts => "shortcuts",
+            Self::Mouse => "mouse",
+            Self::Multitasking => "multitasking",
+            Self::Behaviour => "behaviour",
+            Self::WindowRules => "window-rules",
+            Self::Power => "power",
+            Self::ScreenTime => "screen-time",
+            Self::DefaultApps => "default-apps",
+            Self::DateTime => "date-time",
+            Self::Autostart => "autostart",
+            Self::Privacy => "privacy",
+            Self::Passwords => "passwords",
+        }
     }
 }
 
@@ -102,8 +127,10 @@ impl Settings {
     }
 
     fn open(&self, page: Page) {
-        let (x, y) = page.at();
-        self.click(x, y);
+        let mut command = self.session.command(SETTINGS);
+        command.arg(page.name());
+        assert!(command.status().expect("meridian-settings runs").success());
+        self.session.compositor().settle();
     }
 
     fn click(&self, x: i32, y: i32) {
@@ -237,24 +264,20 @@ mod appearance {
     const TINT_SWITCH: (i32, i32) = (840, 953);
     const TINT_END: (i32, i32) = (849, 1008);
     const SHELL_DARK_SWITCH: (i32, i32) = (840, 1063);
-    const THEMES_ROW: (i32, i32) = (600, 1140);
-    const FONTS_ROW: (i32, i32) = (600, 1195);
-    const WINDOWS_ROW: (i32, i32) = (600, 1250);
-    // In the header while a subpage is open.
-    const BACK: (i32, i32) = (262, 22);
-    // On the subpages.
+    const TITLEBAR_BUTTONS: i32 = 1180;
+    const BUTTON_PLACEMENT: i32 = 1235;
+    const ANIMATIONS_SWITCH: (i32, i32) = (839, 1354);
+    const SPEED_END: (i32, i32) = (850, 1408);
+    const MINIMIZE_EFFECT: i32 = 1463;
+    // On the Themes and Fonts pages.
     const ICONS: i32 = 96;
     const CURSOR: i32 = 151;
     const CURSOR_SIZE: i32 = 206;
     const GTK_3: i32 = 261;
-    const HINTING: i32 = 261;
-    const ANTIALIASING: i32 = 316;
-    const MORE_SCALING: (i32, i32) = (846, 371);
-    const TITLEBAR_BUTTONS: i32 = 136;
-    const BUTTON_PLACEMENT: i32 = 191;
-    const ANIMATIONS_SWITCH: (i32, i32) = (839, 365);
-    const SPEED_END: (i32, i32) = (850, 419);
-    const MINIMIZE_EFFECT: i32 = 475;
+    const HINTING: i32 = 339;
+    const ANTIALIASING: i32 = 394;
+    const MORE_SCALING: (i32, i32) = (846, 449);
+    const FONTS_IN_SIDEBAR: (i32, i32) = (80, 160);
     const TALL_HEIGHT: i32 = 2150;
 
     const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
@@ -647,34 +670,12 @@ mod appearance {
     }
 
     #[test]
-    fn the_page_asked_for_by_name_is_shown_rather_than_its_subpage() {
-        let settings = settings();
-        settings.click_to_open(FONTS_ROW.0, FONTS_ROW.1);
-        let mut again = settings.session.command(SETTINGS);
-        again.arg("appearance");
-        assert!(again.status().expect("meridian-settings runs").success());
-        settings.session.compositor().settle();
-        settings.click(DARK_CARD.0, DARK_CARD.1);
-        settings.wait_value(INTERFACE, "color-scheme", "'prefer-dark'");
-    }
-
-    #[test]
-    fn back_from_a_subpage() {
-        let settings = settings();
-        settings.click_to_open(FONTS_ROW.0, FONTS_ROW.1);
-        settings.click_to_open(BACK.0, BACK.1);
-        settings.click(DARK_CARD.0, DARK_CARD.1);
-        settings.wait_value(INTERFACE, "color-scheme", "'prefer-dark'");
-    }
-
-    #[test]
     fn a_layout_set_elsewhere_is_kept_until_changed() {
         let settings = settings();
         assert_eq!(
             settings.get("org.gnome.desktop.wm.preferences", "button-layout"),
             "'close,minimize,maximize:'"
         );
-        settings.click_to_open(WINDOWS_ROW.0, WINDOWS_ROW.1);
         // Read as buttons on the left, which a new set of buttons keeps.
         settings.pick(TITLEBAR_BUTTONS, &["Down", "Down"]);
         settings.wait_value(
@@ -687,7 +688,6 @@ mod appearance {
     #[test]
     fn animation_speed() {
         let settings = settings();
-        settings.click_to_open(WINDOWS_ROW.0, WINDOWS_ROW.1);
         settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
         settings.wait_value(INTERFACE, "enable-animations", "true");
         settings.click(SPEED_END.0, SPEED_END.1);
@@ -702,7 +702,6 @@ mod appearance {
     #[test]
     fn minimize_effect() {
         let settings = settings();
-        settings.click_to_open(WINDOWS_ROW.0, WINDOWS_ROW.1);
         settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
         settings.wait_value(INTERFACE, "enable-animations", "true");
         settings.pick(MINIMIZE_EFFECT, &["End"]);
@@ -714,7 +713,6 @@ mod appearance {
     #[test]
     fn titlebar_buttons_are_drawn_where_asked() {
         let settings = settings();
-        settings.click_to_open(WINDOWS_ROW.0, WINDOWS_ROW.1);
         settings.pick(BUTTON_PLACEMENT, &["Down"]);
         settings.wait_value(
             "org.gnome.desktop.wm.preferences",
@@ -738,7 +736,7 @@ mod appearance {
     }
 
     fn open_themes(settings: &Settings) {
-        settings.click_to_open(THEMES_ROW.0, THEMES_ROW.1);
+        settings.open(Page::Themes);
         wait_until("the themes listed", || {
             let image = settings.session.compositor().screenshot();
             (325..365)
@@ -790,7 +788,7 @@ mod appearance {
     #[test]
     fn how_text_is_drawn() {
         let settings = settings();
-        settings.click_to_open(FONTS_ROW.0, FONTS_ROW.1);
+        settings.click(FONTS_IN_SIDEBAR.0, FONTS_IN_SIDEBAR.1);
         settings.pick(HINTING, &["End"]);
         settings.wait_value(INTERFACE, "font-hinting", "'full'");
         settings.pick(ANTIALIASING, &["End"]);
@@ -3113,8 +3111,6 @@ mod network {
 mod desktop_menu {
     use super::*;
 
-    const APPEARANCE: (i32, i32) = (80, 72);
-
     fn page_shown(settings: &Settings) -> Vec<u8> {
         let shot = settings.session.compositor().screenshot();
         let row = shot.width as usize * 4;
@@ -3139,7 +3135,7 @@ mod desktop_menu {
             .collect()
     }
 
-    fn opens(entry: &str, page: (i32, i32)) {
+    fn opens(entry: &str, page: Page) {
         let settings = Settings::standard();
         settings.open(Page::Behaviour);
         let before = page_shown(&settings);
@@ -3150,7 +3146,8 @@ mod desktop_menu {
         settings.session.compositor().settle();
         let opened = page_shown(&settings);
         assert_ne!(opened, before, "{entry} left the page as it was");
-        settings.click(page.0, page.1);
+        settings.open(Page::Behaviour);
+        settings.open(page);
         assert!(
             opened == page_shown(&settings),
             "{entry} opened another page"
@@ -3159,12 +3156,12 @@ mod desktop_menu {
 
     #[test]
     fn change_background_opens_appearance() {
-        opens("meridian-background.desktop.in", APPEARANCE);
+        opens("meridian-background.desktop.in", Page::Appearance);
     }
 
     #[test]
     fn display_settings_opens_displays() {
-        opens("meridian-displays.desktop.in", Page::Displays.at());
+        opens("meridian-displays.desktop.in", Page::Displays);
     }
 }
 

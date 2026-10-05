@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-05 11:28+0300\n"
+"POT-Creation-Date: 2026-10-05 11:43+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -481,7 +481,7 @@ msgid "Screens"
 msgstr ""
 
 #: crates/meridian-portal/src/screencast.rs:756
-#: crates/meridian-settings/ui/appearance-windows.blp:10
+#: crates/meridian-settings/ui/appearance.blp:460
 #: crates/meridian-settings/ui/behaviour.blp:6
 #: crates/meridian-settings/ui/shortcuts.blp:6
 msgid "Windows"
@@ -528,38 +528,31 @@ msgstr ""
 msgid "Take Screenshot"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:258
+#: crates/meridian-settings/src/appearance.rs:230
 #, rust-format
 msgid "From {from} until {until}"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:378
-#, rust-format
-msgid "{size} Pixel"
-msgid_plural "{size} Pixels"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/meridian-settings/src/appearance.rs:728
+#: crates/meridian-settings/src/appearance.rs:583
 msgid "Remove Picture"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:874
+#: crates/meridian-settings/src/appearance.rs:729
 msgid "Pictures"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:879
+#: crates/meridian-settings/src/appearance.rs:734
 msgid "Add Pictures"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:979
+#: crates/meridian-settings/src/appearance.rs:834
 #: crates/meridian-settings/src/displays.rs:357
-#: crates/meridian-settings/ui/appearance-fonts.blp:51
-#: crates/meridian-settings/ui/appearance-fonts.blp:64
+#: crates/meridian-settings/ui/fonts.blp:65
+#: crates/meridian-settings/ui/fonts.blp:78
 msgid "None"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:1023
+#: crates/meridian-settings/src/appearance.rs:878
 msgid "Add Picture…"
 msgstr ""
 
@@ -645,7 +638,7 @@ msgid "Set"
 msgstr ""
 
 #: crates/meridian-settings/src/date_time.rs:295
-#: crates/meridian-settings/src/window.rs:142
+#: crates/meridian-settings/src/window.rs:152
 #: crates/meridian-settings/ui/date-time.blp:14
 #: crates/meridian-shell/src/search.rs:130
 msgid "Date & Time"
@@ -749,7 +742,7 @@ msgid "White of what is not made for HDR, in cd/m²"
 msgstr ""
 
 #: crates/meridian-settings/src/displays.rs:404
-#: crates/meridian-settings/ui/appearance-windows.blp:85
+#: crates/meridian-settings/ui/appearance.blp:523
 msgid "Scale"
 msgstr ""
 
@@ -942,7 +935,7 @@ msgid "_Close"
 msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:17
-#: crates/meridian-settings/src/window.rs:64
+#: crates/meridian-settings/src/window.rs:74
 #: crates/meridian-shell/src/control_center/notifications.rs:225
 #: crates/meridian-shell/src/control_center/notifications.rs:1135
 #: crates/meridian-shell/src/search.rs:52
@@ -954,7 +947,7 @@ msgid "Banners"
 msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:19
-#: crates/meridian-settings/src/window.rs:58
+#: crates/meridian-settings/src/window.rs:68
 #: crates/meridian-shell/src/control_center.rs:229
 #: crates/meridian-shell/src/search.rs:46
 msgid "Sound"
@@ -1273,7 +1266,7 @@ msgid "Show the Apps"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:187
-#: crates/meridian-settings/src/window.rs:82
+#: crates/meridian-settings/src/window.rs:92
 #: crates/meridian-settings/ui/search.blp:6
 #: crates/meridian-shell/src/app_grid.rs:175
 #: crates/meridian-shell/src/panel.rs:607
@@ -1377,93 +1370,107 @@ msgstr ""
 msgid "Disabled"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:40
-#: crates/meridian-settings/ui/appearance.blp:7
+#: crates/meridian-settings/src/themes.rs:49
+#, rust-format
+msgid "{size} Pixel"
+msgid_plural "{size} Pixels"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-settings/src/window.rs:38
 #: crates/meridian-shell/src/search.rs:28
 msgid "Appearance"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:46
+#: crates/meridian-settings/src/window.rs:44
+msgid "Themes"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:50
+msgid "Fonts"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:56
 #: crates/meridian-shell/src/search.rs:34
 msgid "Network & Bluetooth"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:52
+#: crates/meridian-settings/src/window.rs:62
 #: crates/meridian-shell/src/search.rs:40
 msgid "Displays"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:70
+#: crates/meridian-settings/src/window.rs:80
 #: crates/meridian-settings/ui/top-bar.blp:6
 #: crates/meridian-shell/src/panel.rs:87 crates/meridian-shell/src/search.rs:58
 msgid "Panel"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:76
+#: crates/meridian-settings/src/window.rs:86
 #: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:301
 #: crates/meridian-shell/src/search.rs:64
 msgid "Dock"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:88
+#: crates/meridian-settings/src/window.rs:98
 #: crates/meridian-shell/src/search.rs:76
 msgid "Keyboard"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:94
+#: crates/meridian-settings/src/window.rs:104
 #: crates/meridian-shell/src/search.rs:82
 msgid "Keyboard Shortcuts"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:100
+#: crates/meridian-settings/src/window.rs:110
 #: crates/meridian-shell/src/search.rs:88
 msgid "Mouse & Touchpad"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:106
+#: crates/meridian-settings/src/window.rs:116
 #: crates/meridian-shell/src/search.rs:94
 msgid "Multitasking"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:112
+#: crates/meridian-settings/src/window.rs:122
 #: crates/meridian-shell/src/search.rs:100
 msgid "Behaviour"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:118
+#: crates/meridian-settings/src/window.rs:128
 #: crates/meridian-settings/ui/window-rules.blp:6
 #: crates/meridian-shell/src/search.rs:106
 msgid "Window Rules"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:124
+#: crates/meridian-settings/src/window.rs:134
 #: crates/meridian-shell/src/control_center.rs:290
 #: crates/meridian-shell/src/search.rs:112
 msgid "Power"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:130
+#: crates/meridian-settings/src/window.rs:140
 #: crates/meridian-shell/src/search.rs:118
 msgid "Screen Time"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:136
+#: crates/meridian-settings/src/window.rs:146
 #: crates/meridian-settings/ui/default-apps.blp:6
 #: crates/meridian-shell/src/search.rs:124
 msgid "Default Apps"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:148
+#: crates/meridian-settings/src/window.rs:158
 #: crates/meridian-shell/src/search.rs:136
 msgid "Autostart"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:154
+#: crates/meridian-settings/src/window.rs:164
 #: crates/meridian-settings/ui/window-rule.blp:201
 msgid "Privacy"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:160
+#: crates/meridian-settings/src/window.rs:170
 msgid "Passwords"
 msgstr ""
 
@@ -1555,347 +1562,246 @@ msgstr ""
 msgid "Search layouts"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance-fonts.blp:6
-#: crates/meridian-settings/ui/appearance.blp:477
-msgid "Fonts"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:11
-msgid "Interface"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:23
-msgid "Documents"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:35
-msgid "Monospace"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:47
-msgid "Hinting"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:52
-msgid "Slight"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:53
-#: crates/meridian-settings/ui/appearance-themes.blp:30
-#: crates/meridian-shell/src/screenshot/bars.rs:215
-msgid "Medium"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:54
-msgid "Full"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:60
-msgid "Antialiasing"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:65
-msgid "Grayscale"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:66
-msgid "Subpixel"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-fonts.blp:72
-msgid "Scaling Factor"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-themes.blp:6
-#: crates/meridian-settings/ui/appearance.blp:466
-msgid "Themes & Cursor"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-themes.blp:11
-msgid "Icons"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-themes.blp:18
-msgid "Cursor"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-themes.blp:25
-msgid "Cursor Size"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-themes.blp:29
-msgid "Default"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-themes.blp:31
-msgid "Large"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-themes.blp:32
-msgid "Larger"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-themes.blp:33
-msgid "Largest"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-themes.blp:39
-msgid "GTK 3 Apps"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-themes.blp:40
-msgid "Newer apps keep their own look"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:6
-#: crates/meridian-settings/ui/appearance.blp:487
-msgid "Windows & Animations"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:13
-msgid "Titlebar Buttons"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:17
-msgid "Close Only"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:18
-msgid "Minimize and Close"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:19
-msgid "Minimize, Maximize and Close"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:25
-msgid "Button Placement"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:29
-#: crates/meridian-settings/ui/mouse.blp:15
-msgid "Right"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:30
-#: crates/meridian-settings/ui/mouse.blp:14
-msgid "Left"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:36
-msgid "Titlebar Font"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:49
-#: crates/meridian-settings/ui/appearance-windows.blp:52
-msgid "Animations"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:53
-msgid "Windows open, close and change size with short animations"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:57
-msgid "Animation Speed"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:58
-msgid "From half as fast to twice as fast"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:81
-msgid "Minimize Effect"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance-windows.blp:86
-msgid "Magic Lamp"
-msgstr ""
-
-#: crates/meridian-settings/ui/appearance.blp:29
+#: crates/meridian-settings/ui/appearance.blp:24
 #: crates/meridian-settings/ui/top-bar.blp:9
 msgid "Style"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:68
+#: crates/meridian-settings/ui/appearance.blp:63
 msgid "Light"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:108
+#: crates/meridian-settings/ui/appearance.blp:103
 msgid "Dark"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:117
+#: crates/meridian-settings/ui/appearance.blp:112
 msgid "Dark Style on a Schedule"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:122
+#: crates/meridian-settings/ui/appearance.blp:117
 #: crates/meridian-settings/ui/displays.blp:70
 #: crates/meridian-settings/ui/notifications.blp:17
 msgid "From"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:158
+#: crates/meridian-settings/ui/appearance.blp:153
 #: crates/meridian-settings/ui/notifications.blp:53
 msgid "Until"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:195
-#: crates/meridian-settings/ui/appearance.blp:207
+#: crates/meridian-settings/ui/appearance.blp:190
+#: crates/meridian-settings/ui/appearance.blp:202
 msgid "Accent Color"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:216
+#: crates/meridian-settings/ui/appearance.blp:211
 #: crates/meridian-shell/src/screenshot/marks.rs:16
 msgid "Blue"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:226
+#: crates/meridian-settings/ui/appearance.blp:221
 msgid "Teal"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:237
+#: crates/meridian-settings/ui/appearance.blp:232
 #: crates/meridian-shell/src/screenshot/marks.rs:15
 msgid "Green"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:248
+#: crates/meridian-settings/ui/appearance.blp:243
 #: crates/meridian-shell/src/screenshot/marks.rs:14
 msgid "Yellow"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:259
+#: crates/meridian-settings/ui/appearance.blp:254
 msgid "Orange"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:270
+#: crates/meridian-settings/ui/appearance.blp:265
 #: crates/meridian-shell/src/screenshot/marks.rs:13
 msgid "Red"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:281
+#: crates/meridian-settings/ui/appearance.blp:276
 msgid "Pink"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:292
+#: crates/meridian-settings/ui/appearance.blp:287
 msgid "Purple"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:303
+#: crates/meridian-settings/ui/appearance.blp:298
 msgid "Slate"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:314
+#: crates/meridian-settings/ui/appearance.blp:309
 msgid "From Wallpaper"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:334
+#: crates/meridian-settings/ui/appearance.blp:329
 msgid "Background"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:342
+#: crates/meridian-settings/ui/appearance.blp:337
 msgid "Both"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:343
+#: crates/meridian-settings/ui/appearance.blp:338
 msgid "A picture chosen is shown day and night"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:348
+#: crates/meridian-settings/ui/appearance.blp:343
 msgid "Day"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:349
+#: crates/meridian-settings/ui/appearance.blp:344
 msgid "A picture chosen is shown in the light style"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:354
+#: crates/meridian-settings/ui/appearance.blp:349
 msgid "Night"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:355
+#: crates/meridian-settings/ui/appearance.blp:350
 msgid "A picture chosen is shown in the dark style"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:376
+#: crates/meridian-settings/ui/appearance.blp:371
 msgid "Picture Position"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:380
+#: crates/meridian-settings/ui/appearance.blp:375
 msgid "Zoom"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:381
+#: crates/meridian-settings/ui/appearance.blp:376
 msgid "Centered"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:382
+#: crates/meridian-settings/ui/appearance.blp:377
 msgid "Scaled"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:383
+#: crates/meridian-settings/ui/appearance.blp:378
 msgid "Stretched"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:384
+#: crates/meridian-settings/ui/appearance.blp:379
 msgid "Tiled"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:385
+#: crates/meridian-settings/ui/appearance.blp:380
 msgid "Spanned"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:391
+#: crates/meridian-settings/ui/appearance.blp:386
 msgid "Color"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:392
+#: crates/meridian-settings/ui/appearance.blp:387
 msgid "Around a picture that does not fill the display, or without one"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:408
+#: crates/meridian-settings/ui/appearance.blp:403
 msgid "Shell"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:411
+#: crates/meridian-settings/ui/appearance.blp:406
 msgid "Glass"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:412
+#: crates/meridian-settings/ui/appearance.blp:407
 msgid ""
 "What is behind the dock, the menus and the top bar's islands shows through "
 "them"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:416
+#: crates/meridian-settings/ui/appearance.blp:411
 msgid "Clarity"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:417
+#: crates/meridian-settings/ui/appearance.blp:412
 msgid "From frosted to as clear as keeps text readable"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:435
+#: crates/meridian-settings/ui/appearance.blp:430
 msgid "Tint with Accent"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:436
+#: crates/meridian-settings/ui/appearance.blp:431
 msgid "Glass leans slightly to the accent color"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:440
+#: crates/meridian-settings/ui/appearance.blp:435
 msgid "Tint Strength"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:441
+#: crates/meridian-settings/ui/appearance.blp:436
 msgid "From just seen to slight"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:459
+#: crates/meridian-settings/ui/appearance.blp:454
 msgid "Always Dark"
 msgstr ""
 
-#: crates/meridian-settings/ui/appearance.blp:460
+#: crates/meridian-settings/ui/appearance.blp:455
 msgid "The dock, the top bar and its menus stay dark in the light style too"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:463
+msgid "Titlebar Buttons"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:467
+msgid "Close Only"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:468
+msgid "Minimize and Close"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:469
+msgid "Minimize, Maximize and Close"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:475
+msgid "Button Placement"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:479
+#: crates/meridian-settings/ui/mouse.blp:15
+msgid "Right"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:480
+#: crates/meridian-settings/ui/mouse.blp:14
+msgid "Left"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:487
+#: crates/meridian-settings/ui/appearance.blp:490
+msgid "Animations"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:491
+msgid "Windows open, close and change size with short animations"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:495
+msgid "Animation Speed"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:496
+msgid "From half as fast to twice as fast"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:519
+msgid "Minimize Effect"
+msgstr ""
+
+#: crates/meridian-settings/ui/appearance.blp:524
+msgid "Magic Lamp"
 msgstr ""
 
 #: crates/meridian-settings/ui/autostart.blp:6
@@ -2314,6 +2220,56 @@ msgstr ""
 
 #: crates/meridian-settings/ui/dock.blp:153
 msgid "Add Folder…"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:7
+msgid "Interface"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:20
+msgid "Documents"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:33
+msgid "Monospace"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:46
+msgid "Titlebars"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:61
+msgid "Hinting"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:66
+msgid "Slight"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:67
+#: crates/meridian-settings/ui/themes.blp:26
+#: crates/meridian-shell/src/screenshot/bars.rs:215
+msgid "Medium"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:68
+msgid "Full"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:74
+msgid "Antialiasing"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:79
+msgid "Grayscale"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:80
+msgid "Subpixel"
+msgstr ""
+
+#: crates/meridian-settings/ui/fonts.blp:86
+msgid "Scaling Factor"
 msgstr ""
 
 #: crates/meridian-settings/ui/keyboard.blp:6
@@ -2832,6 +2788,42 @@ msgstr ""
 msgid "Percent for each press of a volume key"
 msgstr ""
 
+#: crates/meridian-settings/ui/themes.blp:7
+msgid "Icons"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:14
+msgid "Cursor"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:21
+msgid "Cursor Size"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:25
+msgid "Default"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:27
+msgid "Large"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:28
+msgid "Larger"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:29
+msgid "Largest"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:35
+msgid "GTK 3 Apps"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:36
+msgid "Newer apps keep their own look"
+msgstr ""
+
 #: crates/meridian-settings/ui/top-bar.blp:13
 #: crates/meridian-shell/src/screenshot/marks.rs:17
 msgid "Black"
@@ -3014,11 +3006,6 @@ msgstr ""
 msgid ""
 "Where and how the windows of an app open; a later rule wins over an earlier "
 "one"
-msgstr ""
-
-#: crates/meridian-settings/ui/window.blp:41
-#: crates/meridian-shell/src/control_center/parts.rs:33
-msgid "Back"
 msgstr ""
 
 #: crates/meridian-shell/src/app_grid/folders.rs:16
@@ -3206,6 +3193,10 @@ msgstr ""
 
 #: crates/meridian-shell/src/control_center/osd.rs:72
 msgid "OSD"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/parts.rs:33
+msgid "Back"
 msgstr ""
 
 #: crates/meridian-shell/src/dock.rs:1460

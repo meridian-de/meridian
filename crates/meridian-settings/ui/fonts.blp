@@ -1,0 +1,97 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup {
+    Adw.ActionRow interface_font_row {
+      title: _("Interface");
+      activatable-widget: interface_font;
+
+      [suffix]
+      FontDialogButton interface_font {
+        valign: center;
+        use-font: true;
+
+        dialog: FontDialog {};
+      }
+    }
+
+    Adw.ActionRow document_font_row {
+      title: _("Documents");
+      activatable-widget: document_font;
+
+      [suffix]
+      FontDialogButton document_font {
+        valign: center;
+        use-font: true;
+
+        dialog: FontDialog {};
+      }
+    }
+
+    Adw.ActionRow monospace_font_row {
+      title: _("Monospace");
+      activatable-widget: monospace_font;
+
+      [suffix]
+      FontDialogButton monospace_font {
+        valign: center;
+        use-font: true;
+
+        dialog: FontDialog {};
+      }
+    }
+
+    Adw.ActionRow title_font_row {
+      title: _("Titlebars");
+      activatable-widget: title_font;
+
+      [suffix]
+      FontDialogButton title_font {
+        valign: center;
+        use-font: true;
+
+        dialog: FontDialog {};
+      }
+    }
+  }
+
+  Adw.PreferencesGroup text_group {
+    Adw.ComboRow font_hinting {
+      title: _("Hinting");
+
+      model: StringList {
+        strings [
+          _("None"),
+          _("Slight"),
+          _("Medium"),
+          _("Full"),
+        ]
+      };
+    }
+
+    Adw.ComboRow font_antialiasing {
+      title: _("Antialiasing");
+
+      model: StringList {
+        strings [
+          _("None"),
+          _("Grayscale"),
+          _("Subpixel"),
+        ]
+      };
+    }
+
+    Adw.SpinRow text_scaling {
+      title: _("Scaling Factor");
+      digits: 2;
+
+      adjustment: Adjustment {
+        lower: 0.5;
+        upper: 3;
+        step-increment: 0.05;
+        page-increment: 0.25;
+      };
+    }
+  }
+}

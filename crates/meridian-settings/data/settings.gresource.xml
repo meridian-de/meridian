@@ -3,9 +3,6 @@
   <gresource prefix="/org/meridian/Settings">
     <file preprocess="xml-stripblanks">add-source.ui</file>
     <file preprocess="xml-stripblanks">appearance.ui</file>
-    <file preprocess="xml-stripblanks">appearance-fonts.ui</file>
-    <file preprocess="xml-stripblanks">appearance-themes.ui</file>
-    <file preprocess="xml-stripblanks">appearance-windows.ui</file>
     <file preprocess="xml-stripblanks">autostart.ui</file>
     <file preprocess="xml-stripblanks">behaviour.ui</file>
     <file preprocess="xml-stripblanks">custom-shortcut.ui</file>
@@ -13,6 +10,7 @@
     <file preprocess="xml-stripblanks">default-apps.ui</file>
     <file preprocess="xml-stripblanks">displays.ui</file>
     <file preprocess="xml-stripblanks">dock.ui</file>
+    <file preprocess="xml-stripblanks">fonts.ui</file>
     <file preprocess="xml-stripblanks">keyboard.ui</file>
     <file preprocess="xml-stripblanks">mouse.ui</file>
     <file preprocess="xml-stripblanks">network.ui</file>
@@ -26,6 +24,7 @@
     <file preprocess="xml-stripblanks">set-shortcut.ui</file>
     <file preprocess="xml-stripblanks">shortcuts.ui</file>
     <file preprocess="xml-stripblanks">sound.ui</file>
+    <file preprocess="xml-stripblanks">themes.ui</file>
     <file preprocess="xml-stripblanks">top-bar.ui</file>
     <file preprocess="xml-stripblanks">window.ui</file>
     <file preprocess="xml-stripblanks">window-rule.ui</file>

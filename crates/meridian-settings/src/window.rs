@@ -1,15 +1,13 @@
 //! A sidebar of pages beside the one that is open; on a narrow window the
 //! sidebar and the page take turns.
 
-use std::rc::Rc;
-
 use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 
 use crate::{
-    appearance, autostart, behaviour, date_time, default_apps, displays, dock, keyboard, mouse,
-    multitasking, network, notifications, passwords, power, privacy, rows::builder, rows::object,
-    screen_time, search, shortcuts, sound, topbar, window_rules,
+    appearance, autostart, behaviour, date_time, default_apps, displays, dock, fonts, keyboard,
+    mouse, multitasking, network, notifications, passwords, power, privacy, rows::builder,
+    rows::object, screen_time, search, shortcuts, sound, themes, topbar, window_rules,
 };
 
 struct Page {
@@ -33,12 +31,24 @@ const fn page(
     }
 }
 
-const PAGES: [Page; 21] = [
+const PAGES: [Page; 23] = [
     page(
         "appearance",
         gettext_noop("Appearance"),
         "preferences-desktop-appearance-symbolic",
         appearance::page,
+    ),
+    page(
+        "themes",
+        gettext_noop("Themes"),
+        "applications-graphics-symbolic",
+        themes::page,
+    ),
+    page(
+        "fonts",
+        gettext_noop("Fonts"),
+        "preferences-desktop-font-symbolic",
+        fonts::page,
     ),
     page(
         "network",
@@ -162,40 +172,6 @@ const PAGES: [Page; 21] = [
     ),
 ];
 
-struct Header {
-    content: adw::NavigationPage,
-    bar: adw::HeaderBar,
-    back: gtk::Button,
-}
-
-impl Header {
-    fn show(&self, pages: &adw::ViewStack) {
-        let subpage = subpage(pages);
-        let title = match &subpage {
-            Some((_, page)) => page.title(),
-            None => pages
-                .visible_child()
-                .and_then(|child| pages.page(&child).title())
-                .unwrap_or_default(),
-        };
-        self.content.set_title(&title);
-        self.back.set_visible(subpage.is_some());
-        // The split view's own way back, when it is narrow, would go past it.
-        self.bar.set_show_back_button(subpage.is_none());
-    }
-}
-
-fn subpage(pages: &adw::ViewStack) -> Option<(adw::NavigationView, adw::NavigationPage)> {
-    let navigation = pages
-        .visible_child()
-        .and_downcast::<adw::Bin>()?
-        .child()
-        .and_downcast::<adw::NavigationView>()?;
-    let page = navigation.visible_page()?;
-    navigation.previous_page(&page)?;
-    Some((navigation, page))
-}
-
 pub fn new(application: &adw::Application) -> adw::ApplicationWindow {
     let builder = builder("window");
     let window: adw::ApplicationWindow = object(&builder, "window");
@@ -214,49 +190,29 @@ pub fn new(application: &adw::Application) -> adw::ApplicationWindow {
             page.icon,
         );
     }
-    let header = Rc::new(Header {
-        content,
-        bar: object(&builder, "content_header"),
-        back: object(&builder, "back"),
-    });
-    let build_shown = {
-        let header = Rc::clone(&header);
-        Rc::new(move |pages: &adw::ViewStack| {
-            let Some(holder) = pages
-                .visible_child()
-                .and_downcast::<adw::Bin>()
-                .filter(|holder| holder.is_mapped() && holder.child().is_none())
-            else {
-                return;
-            };
-            let name = pages.page(&holder).name().unwrap_or_default();
-            let Some(page) = PAGES.iter().find(|page| page.name == name) else {
-                return;
-            };
-            let built = (page.build)();
-            if let Some(navigation) = built.downcast_ref::<adw::NavigationView>() {
-                let (header, pages) = (Rc::clone(&header), pages.downgrade());
-                navigation.connect_visible_page_notify(move |_| {
-                    if let Some(pages) = pages.upgrade() {
-                        header.show(&pages);
-                    }
-                });
-            }
-            holder.set_child(Some(&built));
-        })
-    };
-    let (shown, build) = (pages.clone(), Rc::clone(&build_shown));
-    window.connect_map(move |_| build(&shown));
-    pages.connect_visible_child_notify(move |pages| build_shown(pages));
-    header.show(&pages);
-    let showing = Rc::clone(&header);
-    pages.connect_visible_child_notify(move |pages| showing.show(pages));
-    let shown = pages.clone();
-    header.back.connect_clicked(move |_| {
-        if let Some((navigation, _)) = subpage(&shown) {
-            navigation.pop();
+    let build_shown = |pages: &adw::ViewStack| {
+        let Some(holder) = pages
+            .visible_child()
+            .and_downcast::<adw::Bin>()
+            .filter(|holder| holder.is_mapped() && holder.child().is_none())
+        else {
+            return;
+        };
+        let name = pages.page(&holder).name().unwrap_or_default();
+        if let Some(page) = PAGES.iter().find(|page| page.name == name) {
+            holder.set_child(Some(&(page.build)()));
         }
-    });
+    };
+    let shown = pages.clone();
+    window.connect_map(move |_| build_shown(&shown));
+    pages.connect_visible_child_notify(build_shown);
+    let show_title = move |pages: &adw::ViewStack| {
+        if let Some(child) = pages.visible_child() {
+            content.set_title(&pages.page(&child).title().unwrap_or_default());
+        }
+    };
+    show_title(&pages);
+    pages.connect_visible_child_notify(show_title);
     let shown = split_view.clone();
     object::<adw::ViewSwitcherSidebar>(&builder, "sidebar")
         .connect_activated(move |_| shown.set_show_content(true));
@@ -265,11 +221,6 @@ pub fn new(application: &adw::Application) -> adw::ApplicationWindow {
         let page = page.and_then(glib::Variant::str).unwrap_or_default();
         if pages.child_by_name(page).is_some() {
             pages.set_visible_child_name(page);
-            // Asked for by name, a page shows itself rather than a subpage
-            // left open in it.
-            if let Some((navigation, _)) = subpage(&pages) {
-                while navigation.pop() {}
-            }
             split_view.set_show_content(true);
         }
     });

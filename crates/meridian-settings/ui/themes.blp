@@ -1,0 +1,42 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesPage page {
+  Adw.PreferencesGroup themes_group {
+    Adw.ComboRow icon_theme {
+      title: _("Icons");
+      sensitive: false;
+
+      model: StringList {};
+    }
+
+    Adw.ComboRow cursor_theme {
+      title: _("Cursor");
+      sensitive: false;
+
+      model: StringList {};
+    }
+
+    Adw.ComboRow cursor_size {
+      title: _("Cursor Size");
+
+      model: StringList {
+        strings [
+          _("Default"),
+          _("Medium"),
+          _("Large"),
+          _("Larger"),
+          _("Largest"),
+        ]
+      };
+    }
+
+    Adw.ComboRow gtk_theme {
+      title: _("GTK 3 Apps");
+      subtitle: _("Newer apps keep their own look");
+      sensitive: false;
+
+      model: StringList {};
+    }
+  }
+}

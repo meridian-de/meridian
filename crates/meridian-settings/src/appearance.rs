@@ -1,29 +1,25 @@
-//! Style, accent color, wallpaper and the shell's glass, and on subpages
-//! themes, fonts, window decorations and animations. The widgets show what
-//! `GSettings` holds and write to it; the compositor, the shell and the apps
-//! pick the changes up from there.
+//! Style, accent color, wallpaper, the shell's glass, window decorations and
+//! animations. The widgets show what `GSettings` holds and write to it; the
+//! compositor, the shell and the apps pick the changes up from there.
 
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     rc::Rc,
 };
 
 use adw::prelude::*;
 use gtk::gdk;
-use meridian_i18n::{gettext, gettext_f, ngettext_f};
+use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
     rows::{bind_choices, bind_time, builder, installed_settings, object, write},
-    themes::{self, Theme},
     wallpapers::{self, Thumb, Wallpaper},
 };
 
 const ACCENTS: [&str; 9] = [
     "blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate",
 ];
-
-const CURSOR_SIZES: [i32; 5] = [24, 32, 48, 64, 96];
 
 const RIGHT_BUTTONS: [&str; 3] = ["close", "minimize,close", "minimize,maximize,close"];
 const LEFT_BUTTONS: [&str; 3] = ["close", "close,minimize", "close,minimize,maximize"];
@@ -33,51 +29,30 @@ const DECODERS: u32 = 3;
 pub fn page() -> gtk::Widget {
     Thumb::ensure_type();
     let builder = builder("appearance");
-    let page: adw::NavigationView = object(&builder, "page");
+    let page: gtk::Widget = object(&builder, "page");
     let interface = installed_settings("org.gnome.desktop.interface");
     let appearance = installed_settings("org.meridian.appearance");
-    let wm = installed_settings("org.gnome.desktop.wm.preferences");
     match &interface {
-        Some(interface) => bind_style(&builder, interface, appearance.as_ref()),
+        Some(interface) => {
+            bind_style(&builder, interface, appearance.as_ref());
+            bind_motion(&builder, interface, appearance.as_ref());
+        }
         None => {
-            for hidden in ["style_section", "themes_row", "fonts_row"] {
+            for hidden in ["style_section", "motion_group"] {
                 object::<gtk::Widget>(&builder, hidden).set_visible(false);
             }
         }
     }
     match installed_settings("org.gnome.desktop.background") {
-        Some(settings) => Background::bind(&builder, page.upcast_ref(), settings),
+        Some(settings) => Background::bind(&builder, &page, settings),
         None => object::<gtk::Widget>(&builder, "background_section").set_visible(false),
     }
     bind_shell(&builder, appearance.as_ref());
-    if let Some(interface) = &interface {
-        let themed = interface.clone();
-        subpage(&page, &object(&builder, "themes_row"), move || {
-            themes_page(&themed)
-        });
-        let fonts = interface.clone();
-        subpage(&page, &object(&builder, "fonts_row"), move || {
-            fonts_page(&fonts)
-        });
+    match installed_settings("org.gnome.desktop.wm.preferences") {
+        Some(wm) => bind_windows(&builder, &wm),
+        None => object::<gtk::Widget>(&builder, "windows_group").set_visible(false),
     }
-    subpage(&page, &object(&builder, "windows_row"), move || {
-        windows_page(interface.as_ref(), appearance.as_ref(), wm.as_ref())
-    });
-    page.upcast()
-}
-
-fn subpage(
-    navigation: &adw::NavigationView,
-    row: &adw::ActionRow,
-    make: impl Fn() -> adw::NavigationPage + 'static,
-) {
-    let page: OnceCell<adw::NavigationPage> = OnceCell::new();
-    let navigation = navigation.downgrade();
-    row.connect_activated(move |_| {
-        if let Some(navigation) = navigation.upgrade() {
-            navigation.push(page.get_or_init(&make));
-        }
-    });
+    page
 }
 
 fn has_key(settings: &gio::Settings, key: &str) -> bool {
@@ -349,132 +324,19 @@ fn bind_shell(builder: &gtk::Builder, appearance: Option<&gio::Settings>) {
     tint.connect_active_notify(move |_| show());
 }
 
-fn themes_page(interface: &gio::Settings) -> adw::NavigationPage {
-    let builder = builder("appearance-themes");
-    bind_choices(
-        &object(&builder, "cursor_size"),
-        interface,
-        "cursor-size",
-        CURSOR_SIZES.map(|size| size.to_variant()).into(),
-        Some(|size| {
-            let size = size.get::<i32>().unwrap_or_default();
-            ngettext_f(
-                "{size} Pixel",
-                "{size} Pixels",
-                size.unsigned_abs(),
-                &[("size", &size.to_string())],
-            )
-        }),
-    );
-    let rows: [(adw::ComboRow, &'static str); 3] = [
-        (object(&builder, "icon_theme"), "icon-theme"),
-        (object(&builder, "cursor_theme"), "cursor-theme"),
-        (object(&builder, "gtk_theme"), "gtk-theme"),
-    ];
-    let interface = interface.clone();
-    glib::spawn_future_local(async move {
-        let found = gio::spawn_blocking(|| {
-            let icons = themes::folders("icons");
-            [
-                themes::icon_themes(&icons),
-                themes::cursor_themes(&icons),
-                themes::gtk_themes(&themes::folders("themes")),
-            ]
-        })
-        .await;
-        let Ok(found) = found else {
-            return;
-        };
-        for ((row, key), found) in rows.into_iter().zip(found) {
-            let labels = row
-                .model()
-                .and_downcast::<gtk::StringList>()
-                .expect("a combo row of strings");
-            for theme in &found {
-                labels.append(&theme.name);
-            }
-            let values = found
-                .iter()
-                .map(|Theme { id, .. }| id.to_variant())
-                .collect();
-            bind_choices(&row, &interface, key, values, None);
-            row.set_sensitive(true);
-        }
-    });
-    object(&builder, "page")
-}
-
-fn fonts_page(interface: &gio::Settings) -> adw::NavigationPage {
-    let builder = builder("appearance-fonts");
-    for (key, button) in [
-        ("font-name", "interface_font"),
-        ("document-font-name", "document_font"),
-        ("monospace-font-name", "monospace_font"),
-    ] {
-        bind_font(interface, key, &object(&builder, button));
-    }
-    bind_choices(
-        &object(&builder, "font_hinting"),
-        interface,
-        "font-hinting",
-        ["none", "slight", "medium", "full"]
-            .map(ToVariant::to_variant)
-            .into(),
-        None,
-    );
-    bind_choices(
-        &object(&builder, "font_antialiasing"),
-        interface,
-        "font-antialiasing",
-        ["none", "grayscale", "rgba"]
-            .map(ToVariant::to_variant)
-            .into(),
-        None,
-    );
-    interface
-        .bind(
-            "text-scaling-factor",
-            &object::<adw::SpinRow>(&builder, "text_scaling"),
-            "value",
-        )
-        .build();
-    object(&builder, "page")
-}
-
-fn bind_font(settings: &gio::Settings, key: &str, button: &gtk::FontDialogButton) {
-    settings
-        .bind(key, button, "font-desc")
-        .mapping(|name, _| Some(gtk::pango::FontDescription::from_string(name.str()?).to_value()))
-        .set_mapping(|font, _| {
-            font.get::<gtk::pango::FontDescription>()
-                .ok()
-                .map(|font| font.to_str().to_variant())
-        })
-        .build();
-}
-
-fn windows_page(
-    interface: Option<&gio::Settings>,
+fn bind_motion(
+    builder: &gtk::Builder,
+    interface: &gio::Settings,
     appearance: Option<&gio::Settings>,
-    wm: Option<&gio::Settings>,
-) -> adw::NavigationPage {
-    let builder = builder("appearance-windows");
-    match wm {
-        Some(wm) => bind_windows(&builder, wm),
-        None => object::<gtk::Widget>(&builder, "windows_group").set_visible(false),
-    }
-    let Some(interface) = interface else {
-        object::<gtk::Widget>(&builder, "motion_group").set_visible(false);
-        return object(&builder, "page");
-    };
-    let animations: adw::SwitchRow = object(&builder, "animations");
+) {
+    let animations: adw::SwitchRow = object(builder, "animations");
     interface
         .bind("enable-animations", &animations, "active")
         .build();
-    let speed: gtk::Widget = object(&builder, "animation_speed_row");
-    let effect: adw::ComboRow = object(&builder, "minimize_effect");
+    let speed: gtk::Widget = object(builder, "animation_speed_row");
+    let effect: adw::ComboRow = object(builder, "minimize_effect");
     if let Some(appearance) = appearance {
-        bind_speed(&builder, appearance);
+        bind_speed(builder, appearance);
         bind_choices(
             &effect,
             appearance,
@@ -492,7 +354,6 @@ fn windows_page(
         speed.set_visible(false);
         effect.set_visible(false);
     }
-    object(&builder, "page")
 }
 
 fn bind_speed(builder: &gtk::Builder, appearance: &gio::Settings) {
@@ -1038,5 +899,4 @@ fn bind_windows(builder: &gtk::Builder, wm: &gio::Settings) {
             write(&wm, "button-layout", &layout.to_variant());
         });
     }
-    bind_font(wm, "titlebar-font", &object(builder, "title_font"));
 }

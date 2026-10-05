@@ -1,14 +1,20 @@
 //! The themes installed for GTK 3 apps, icons and the pointer, found where
-//! the toolkits look for them.
+//! the toolkits look for them, and the page that picks them.
 
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
 
+use adw::prelude::*;
+use meridian_i18n::ngettext_f;
+
+use crate::rows::{bind_choices, builder, installed_settings, object};
+
 const BUILT_IN: &str = "Adwaita";
 const FALLBACKS: [&str; 2] = ["hicolor", "locolor"];
 const ALIAS: &str = "default";
+const CURSOR_SIZES: [i32; 5] = [24, 32, 48, 64, 96];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
@@ -16,6 +22,67 @@ pub struct Theme {
     pub id: String,
     /// As its index names it.
     pub name: String,
+}
+
+/// A row each for the themes of icons, the pointer and GTK 3 apps, listed
+/// away from the main loop, and the pointer's size.
+pub fn page() -> gtk::Widget {
+    let builder = builder("themes");
+    let page: gtk::Widget = object(&builder, "page");
+    let Some(interface) = installed_settings("org.gnome.desktop.interface") else {
+        object::<gtk::Widget>(&builder, "themes_group").set_visible(false);
+        return page;
+    };
+    bind_choices(
+        &object(&builder, "cursor_size"),
+        &interface,
+        "cursor-size",
+        CURSOR_SIZES.map(|size| size.to_variant()).into(),
+        Some(|size| {
+            let size = size.get::<i32>().unwrap_or_default();
+            ngettext_f(
+                "{size} Pixel",
+                "{size} Pixels",
+                size.unsigned_abs(),
+                &[("size", &size.to_string())],
+            )
+        }),
+    );
+    let rows: [(adw::ComboRow, &'static str); 3] = [
+        (object(&builder, "icon_theme"), "icon-theme"),
+        (object(&builder, "cursor_theme"), "cursor-theme"),
+        (object(&builder, "gtk_theme"), "gtk-theme"),
+    ];
+    glib::spawn_future_local(async move {
+        let found = gio::spawn_blocking(|| {
+            let icons = folders("icons");
+            [
+                icon_themes(&icons),
+                cursor_themes(&icons),
+                gtk_themes(&folders("themes")),
+            ]
+        })
+        .await;
+        let Ok(found) = found else {
+            return;
+        };
+        for ((row, key), found) in rows.into_iter().zip(found) {
+            let labels = row
+                .model()
+                .and_downcast::<gtk::StringList>()
+                .expect("a combo row of strings");
+            for theme in &found {
+                labels.append(&theme.name);
+            }
+            let values = found
+                .iter()
+                .map(|Theme { id, .. }| id.to_variant())
+                .collect();
+            bind_choices(&row, &interface, key, values, None);
+            row.set_sensitive(true);
+        }
+    });
+    page
 }
 
 /// Themes for GTK 3 apps: those with a gtk-3.0 folder.

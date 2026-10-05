@@ -10,6 +10,7 @@ mod date_time;
 mod default_apps;
 mod displays;
 mod dock;
+mod fonts;
 mod keyboard;
 mod meridian;
 mod mouse;

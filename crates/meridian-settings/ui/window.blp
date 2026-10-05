@@ -34,14 +34,7 @@ Adw.ApplicationWindow window {
     content: Adw.NavigationPage content_page {
       child: Adw.ToolbarView {
         [top]
-        Adw.HeaderBar content_header {
-          [start]
-          Button back {
-            icon-name: "go-previous-symbolic";
-            tooltip-text: _("Back");
-            visible: false;
-          }
-        }
+        Adw.HeaderBar {}
 
         content: Adw.ViewStack pages {};
       };
