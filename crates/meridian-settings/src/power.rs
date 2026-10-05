@@ -1,6 +1,5 @@
 //! The power mode power-profiles-daemon keeps, the battery's percentage in
-//! the top bar while `UPower` tells of a battery, and when the screen blanks
-//! and locks.
+//! the top bar while `UPower` tells of a battery, and when the screen blanks.
 
 use std::collections::HashMap;
 
@@ -31,39 +30,6 @@ pub fn page() -> gtk::Widget {
             Some(describe_seconds),
         ),
         None => object::<gtk::Widget>(&builder, "blank_group").set_visible(false),
-    }
-    match installed_settings("org.gnome.desktop.screensaver") {
-        Some(screensaver) => {
-            let delay: adw::ComboRow = object(&builder, "lock_delay");
-            screensaver
-                .bind(
-                    "lock-enabled",
-                    &object::<adw::SwitchRow>(&builder, "lock_enabled"),
-                    "active",
-                )
-                .build();
-            screensaver
-                .bind("lock-enabled", &delay, "sensitive")
-                .get()
-                .build();
-            bind_choices(
-                &delay,
-                &screensaver,
-                "lock-delay",
-                [0u32, 30, 60, 120, 180, 300, 1800, 3600]
-                    .map(|seconds| seconds.to_variant())
-                    .into(),
-                Some(describe_seconds),
-            );
-        }
-        None => object::<gtk::Widget>(&builder, "lock_group").set_visible(false),
-    }
-    let switch_away: adw::SwitchRow = object(&builder, "lock_on_switch_away");
-    match installed_settings("org.meridian.behaviour") {
-        Some(behaviour) => behaviour
-            .bind("lock-on-switch-away", &switch_away, "active")
-            .build(),
-        None => switch_away.set_visible(false),
     }
     object(&builder, "page")
 }

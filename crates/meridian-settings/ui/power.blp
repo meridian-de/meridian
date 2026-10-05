@@ -75,36 +75,4 @@ Adw.PreferencesPage page {
       };
     }
   }
-
-  Adw.PreferencesGroup lock_group {
-    title: _("Screen Lock");
-
-    Adw.SwitchRow lock_enabled {
-      title: _("Automatic Screen Lock");
-      subtitle: _("Lock after the screen turns off, and before the computer sleeps");
-    }
-
-    Adw.ComboRow lock_delay {
-      title: _("Lock Delay");
-      subtitle: _("How long after the screen turns off it locks");
-
-      model: StringList {
-        strings [
-          _("Screen Turns Off"),
-          _("30 seconds"),
-          _("1 minute"),
-          _("2 minutes"),
-          _("3 minutes"),
-          _("5 minutes"),
-          _("30 minutes"),
-          _("1 hour"),
-        ]
-      };
-    }
-
-    Adw.SwitchRow lock_on_switch_away {
-      title: _("Lock When Switching Away");
-      subtitle: _("Lock as the login screen or another terminal is switched to");
-    }
-  }
 }

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-05 11:43+0300\n"
+"POT-Creation-Date: 2026-10-05 11:52+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -19,6 +19,7 @@ msgstr ""
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
 #: crates/meridian-face/src/lib.rs:334
+#: crates/meridian-settings/src/window.rs:107
 #: crates/meridian-settings/ui/behaviour.blp:131
 msgid "Desktop"
 msgstr ""
@@ -29,15 +30,15 @@ msgstr ""
 
 #: crates/meridian-face/src/lib.rs:342 crates/meridian-face/src/lib.rs:400
 #: crates/meridian-shell/src/control_center.rs:504
-#: crates/meridian-shell/src/search.rs:160
+#: crates/meridian-shell/src/search.rs:178
 msgid "Suspend"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:402 crates/meridian-shell/src/search.rs:166
+#: crates/meridian-face/src/lib.rs:402 crates/meridian-shell/src/search.rs:184
 msgid "Restart"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:403 crates/meridian-shell/src/search.rs:172
+#: crates/meridian-face/src/lib.rs:403 crates/meridian-shell/src/search.rs:190
 msgid "Power Off"
 msgstr ""
 
@@ -94,7 +95,7 @@ msgstr ""
 
 #: crates/meridian-keyring/src/prompt.rs:224
 #: crates/meridian-keyring/src/ssh.rs:587
-#: crates/meridian-settings/src/passwords.rs:293
+#: crates/meridian-settings/src/passwords.rs:291
 msgid "Unlock"
 msgstr ""
 
@@ -385,7 +386,7 @@ msgid "Allow taking the keyboard and mouse?"
 msgstr ""
 
 #: crates/meridian-portal/src/question.rs:57
-#: crates/meridian-settings/src/privacy.rs:174
+#: crates/meridian-settings/src/privacy.rs:216
 msgid "An application"
 msgstr ""
 
@@ -616,7 +617,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/bluetooth.rs:185
 #: crates/meridian-settings/src/network.rs:366
-#: crates/meridian-settings/src/privacy.rs:190
+#: crates/meridian-settings/src/privacy.rs:232
 msgid "Forget"
 msgstr ""
 
@@ -638,9 +639,9 @@ msgid "Set"
 msgstr ""
 
 #: crates/meridian-settings/src/date_time.rs:295
-#: crates/meridian-settings/src/window.rs:152
+#: crates/meridian-settings/src/window.rs:175
 #: crates/meridian-settings/ui/date-time.blp:14
-#: crates/meridian-shell/src/search.rs:130
+#: crates/meridian-shell/src/search.rs:142
 msgid "Date & Time"
 msgstr ""
 
@@ -930,15 +931,15 @@ msgid "The VPN Was Not Imported"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:650
-#: crates/meridian-settings/src/passwords.rs:430
+#: crates/meridian-settings/src/passwords.rs:428
 msgid "_Close"
 msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:17
-#: crates/meridian-settings/src/window.rs:74
+#: crates/meridian-settings/src/window.rs:123
 #: crates/meridian-shell/src/control_center/notifications.rs:225
 #: crates/meridian-shell/src/control_center/notifications.rs:1135
-#: crates/meridian-shell/src/search.rs:52
+#: crates/meridian-shell/src/search.rs:100
 msgid "Notifications"
 msgstr ""
 
@@ -947,9 +948,9 @@ msgid "Banners"
 msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:19
-#: crates/meridian-settings/src/window.rs:68
+#: crates/meridian-settings/src/window.rs:53
 #: crates/meridian-shell/src/control_center.rs:229
-#: crates/meridian-shell/src/search.rs:46
+#: crates/meridian-shell/src/search.rs:40
 msgid "Sound"
 msgstr ""
 
@@ -958,92 +959,92 @@ msgstr ""
 msgid "On the Lock Screen"
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:175
+#: crates/meridian-settings/src/passwords.rs:173
 msgid "There is no login keyring yet."
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:177
+#: crates/meridian-settings/src/passwords.rs:175
 msgid "The login keyring is locked. Unlock it to see the passwords in it."
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:179
+#: crates/meridian-settings/src/passwords.rs:177
 msgid "No app has saved a password yet."
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:181
+#: crates/meridian-settings/src/passwords.rs:179
 msgid ""
 "Passwords that apps saved in the login keyring. Delete one and the app asks "
 "for it again."
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:287
-#: crates/meridian-settings/src/passwords.rs:376
+#: crates/meridian-settings/src/passwords.rs:285
+#: crates/meridian-settings/src/passwords.rs:374
 msgid "Locked"
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:289
-#: crates/meridian-settings/src/passwords.rs:374
+#: crates/meridian-settings/src/passwords.rs:287
+#: crates/meridian-settings/src/passwords.rs:372
 msgid "Unlocked"
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:295
-#: crates/meridian-settings/src/passwords.rs:382
+#: crates/meridian-settings/src/passwords.rs:293
+#: crates/meridian-settings/src/passwords.rs:380
 msgid "Lock"
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:304
+#: crates/meridian-settings/src/passwords.rs:302
 msgid "Change Password"
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:331
+#: crates/meridian-settings/src/passwords.rs:329
 msgid "Delete"
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:335
+#: crates/meridian-settings/src/passwords.rs:333
 #, rust-format
 msgid ""
 "{app} locks the passwords it keeps itself with it. They can no longer be "
 "read, and {app} starts over without them."
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:340
+#: crates/meridian-settings/src/passwords.rs:338
 msgid "The app that saved it will ask for it again."
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:350
+#: crates/meridian-settings/src/passwords.rs:348
 #, rust-format
 msgid "Delete “{label}”?"
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:353
+#: crates/meridian-settings/src/passwords.rs:351
 msgid "_Cancel"
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:354
+#: crates/meridian-settings/src/passwords.rs:352
 msgid "_Delete"
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:427
+#: crates/meridian-settings/src/passwords.rs:425
 msgid "The Keyring Did Not Do It"
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:455
+#: crates/meridian-settings/src/passwords.rs:453
 msgid "SSH key passphrase"
 msgstr ""
 
-#: crates/meridian-settings/src/privacy.rs:23
+#: crates/meridian-settings/src/privacy.rs:27
 msgid "Shares the screen without asking"
 msgstr ""
 
-#: crates/meridian-settings/src/privacy.rs:27
+#: crates/meridian-settings/src/privacy.rs:31
 msgid "Controls this computer without asking"
 msgstr ""
 
-#: crates/meridian-settings/src/privacy.rs:105
+#: crates/meridian-settings/src/privacy.rs:147
 msgid "No app shares the screen or controls this computer without asking"
 msgstr ""
 
-#: crates/meridian-settings/src/privacy.rs:107
+#: crates/meridian-settings/src/privacy.rs:149
 msgid ""
 "Apps allowed to start again without asking. Forget one to be asked next time."
 msgstr ""
@@ -1237,7 +1238,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:170
 #: crates/meridian-shell/src/control_center.rs:484
-#: crates/meridian-shell/src/search.rs:154
+#: crates/meridian-shell/src/search.rs:172
 msgid "Lock Screen"
 msgstr ""
 
@@ -1266,11 +1267,11 @@ msgid "Show the Apps"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:187
-#: crates/meridian-settings/src/window.rs:92
+#: crates/meridian-settings/src/window.rs:152
 #: crates/meridian-settings/ui/search.blp:6
 #: crates/meridian-shell/src/app_grid.rs:175
 #: crates/meridian-shell/src/panel.rs:607
-#: crates/meridian-shell/src/search.rs:70
+#: crates/meridian-shell/src/search.rs:124
 #: crates/meridian-shell/src/search_card.rs:171
 #: crates/meridian-shell/src/search_card.rs:186
 #: data/org.meridian.keybindings.gschema.xml:58
@@ -1377,101 +1378,121 @@ msgid_plural "{size} Pixels"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/meridian-settings/src/window.rs:38
+#: crates/meridian-settings/src/window.rs:37
+msgid "Devices"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:41
 #: crates/meridian-shell/src/search.rs:28
-msgid "Appearance"
+msgid "Displays"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:44
-msgid "Themes"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:50
-msgid "Fonts"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:56
+#: crates/meridian-settings/src/window.rs:47
 #: crates/meridian-shell/src/search.rs:34
 msgid "Network & Bluetooth"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:62
-#: crates/meridian-shell/src/search.rs:40
-msgid "Displays"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:80
-#: crates/meridian-settings/ui/top-bar.blp:6
-#: crates/meridian-shell/src/panel.rs:87 crates/meridian-shell/src/search.rs:58
-msgid "Panel"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:86
-#: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:301
-#: crates/meridian-shell/src/search.rs:64
-msgid "Dock"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:98
-#: crates/meridian-shell/src/search.rs:76
-msgid "Keyboard"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:104
-#: crates/meridian-shell/src/search.rs:82
-msgid "Keyboard Shortcuts"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:110
-#: crates/meridian-shell/src/search.rs:88
-msgid "Mouse & Touchpad"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:116
-#: crates/meridian-shell/src/search.rs:94
-msgid "Multitasking"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:122
-#: crates/meridian-shell/src/search.rs:100
-msgid "Behaviour"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:128
-#: crates/meridian-settings/ui/window-rules.blp:6
-#: crates/meridian-shell/src/search.rs:106
-msgid "Window Rules"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:134
+#: crates/meridian-settings/src/window.rs:59
 #: crates/meridian-shell/src/control_center.rs:290
-#: crates/meridian-shell/src/search.rs:112
+#: crates/meridian-shell/src/search.rs:46
 msgid "Power"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:140
-#: crates/meridian-shell/src/search.rs:118
-msgid "Screen Time"
+#: crates/meridian-settings/src/window.rs:65
+#: crates/meridian-shell/src/search.rs:52
+msgid "Keyboard"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:146
-#: crates/meridian-settings/ui/default-apps.blp:6
-#: crates/meridian-shell/src/search.rs:124
-msgid "Default Apps"
+#: crates/meridian-settings/src/window.rs:71
+#: crates/meridian-shell/src/search.rs:58
+msgid "Keyboard Shortcuts"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:77
+#: crates/meridian-shell/src/search.rs:64
+msgid "Mouse & Touchpad"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:84
+msgid "Look"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:88
+#: crates/meridian-shell/src/search.rs:70
+msgid "Appearance"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:94
+#: crates/meridian-shell/src/search.rs:76
+msgid "Themes"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:100
+#: crates/meridian-shell/src/search.rs:82
+msgid "Fonts"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:111
+#: crates/meridian-settings/ui/top-bar.blp:6
+#: crates/meridian-shell/src/panel.rs:87 crates/meridian-shell/src/search.rs:88
+msgid "Panel"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:117
+#: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:301
+#: crates/meridian-shell/src/search.rs:94
+msgid "Dock"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:129
+#: crates/meridian-shell/src/search.rs:106
+msgid "Behaviour"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:135
+#: crates/meridian-shell/src/search.rs:112
+msgid "Multitasking"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:141
+#: crates/meridian-settings/ui/window-rules.blp:6
+#: crates/meridian-shell/src/search.rs:118
+msgid "Window Rules"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:148
+#: crates/meridian-settings/ui/notifications.blp:95
+#: crates/meridian-settings/ui/shortcuts.blp:41
+#: crates/meridian-settings/ui/sound.blp:89
+#: crates/meridian-shell/src/app_grid.rs:1065
+msgid "Apps"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:158
+#: crates/meridian-settings/ui/default-apps.blp:6
+#: crates/meridian-shell/src/search.rs:130
+msgid "Default Apps"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:164
 #: crates/meridian-shell/src/search.rs:136
 msgid "Autostart"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:164
-#: crates/meridian-settings/ui/window-rule.blp:201
-msgid "Privacy"
+#: crates/meridian-settings/src/window.rs:171
+#: crates/meridian-settings/ui/shortcuts.blp:18
+#: crates/meridian-shell/src/app_grid/folders.rs:27
+msgid "System"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:170
-msgid "Passwords"
+#: crates/meridian-settings/src/window.rs:181
+#: crates/meridian-shell/src/search.rs:148
+msgid "Screen Time"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:187
+#: crates/meridian-shell/src/search.rs:154
+msgid "Privacy & Security"
 msgstr ""
 
 #: crates/meridian-settings/src/window_rules.rs:138
@@ -2452,39 +2473,8 @@ msgstr ""
 msgid "Do Not Disturb on a Schedule"
 msgstr ""
 
-#: crates/meridian-settings/ui/notifications.blp:95
-#: crates/meridian-settings/ui/shortcuts.blp:41
-#: crates/meridian-settings/ui/sound.blp:89
-#: crates/meridian-shell/src/app_grid.rs:1065
-msgid "Apps"
-msgstr ""
-
 #: crates/meridian-settings/ui/notifications.blp:96
 msgid "Each app that has sent a notification"
-msgstr ""
-
-#: crates/meridian-settings/ui/passwords.blp:6
-msgid "Keyrings"
-msgstr ""
-
-#: crates/meridian-settings/ui/passwords.blp:8
-msgid ""
-"Each keyring keeps its passwords under a password of its own. The login "
-"keyring opens when you log in."
-msgstr ""
-
-#: crates/meridian-settings/ui/passwords.blp:21
-msgid "Saved Passwords"
-msgstr ""
-
-#: crates/meridian-settings/ui/passwords.blp:33
-msgid "SSH Keys"
-msgstr ""
-
-#: crates/meridian-settings/ui/passwords.blp:35
-msgid ""
-"The keys in your .ssh folder. Each is unlocked the first time ssh uses it, "
-"and stays unlocked until you log out or lock it here."
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:6
@@ -2540,17 +2530,17 @@ msgid "How long without input before the screen turns off"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:64
-#: crates/meridian-settings/ui/power.blp:95
+#: crates/meridian-settings/ui/privacy.blp:21
 msgid "1 minute"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:65
-#: crates/meridian-settings/ui/power.blp:96
+#: crates/meridian-settings/ui/privacy.blp:22
 msgid "2 minutes"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:66
-#: crates/meridian-settings/ui/power.blp:97
+#: crates/meridian-settings/ui/privacy.blp:23
 msgid "3 minutes"
 msgstr ""
 
@@ -2559,7 +2549,7 @@ msgid "4 minutes"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:68
-#: crates/meridian-settings/ui/power.blp:98
+#: crates/meridian-settings/ui/privacy.blp:24
 msgid "5 minutes"
 msgstr ""
 
@@ -2585,52 +2575,76 @@ msgstr ""
 msgid "Never"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:80
+#: crates/meridian-settings/ui/privacy.blp:6
 msgid "Screen Lock"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:83
+#: crates/meridian-settings/ui/privacy.blp:9
 msgid "Automatic Screen Lock"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:84
+#: crates/meridian-settings/ui/privacy.blp:10
 msgid "Lock after the screen turns off, and before the computer sleeps"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:88
+#: crates/meridian-settings/ui/privacy.blp:14
 msgid "Lock Delay"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:89
+#: crates/meridian-settings/ui/privacy.blp:15
 msgid "How long after the screen turns off it locks"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:93
+#: crates/meridian-settings/ui/privacy.blp:19
 msgid "Screen Turns Off"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:94
+#: crates/meridian-settings/ui/privacy.blp:20
 msgid "30 seconds"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:99
+#: crates/meridian-settings/ui/privacy.blp:25
 msgid "30 minutes"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:100
+#: crates/meridian-settings/ui/privacy.blp:26
 msgid "1 hour"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:106
+#: crates/meridian-settings/ui/privacy.blp:32
 msgid "Lock When Switching Away"
 msgstr ""
 
-#: crates/meridian-settings/ui/power.blp:107
+#: crates/meridian-settings/ui/privacy.blp:33
 msgid "Lock as the login screen or another terminal is switched to"
 msgstr ""
 
-#: crates/meridian-settings/ui/privacy.blp:6
+#: crates/meridian-settings/ui/privacy.blp:38
 msgid "Remembered Sharing"
+msgstr ""
+
+#: crates/meridian-settings/ui/privacy.blp:50
+msgid "Keyrings"
+msgstr ""
+
+#: crates/meridian-settings/ui/privacy.blp:52
+msgid ""
+"Each keyring keeps its passwords under a password of its own. The login "
+"keyring opens when you log in."
+msgstr ""
+
+#: crates/meridian-settings/ui/privacy.blp:65
+msgid "Saved Passwords"
+msgstr ""
+
+#: crates/meridian-settings/ui/privacy.blp:77
+msgid "SSH Keys"
+msgstr ""
+
+#: crates/meridian-settings/ui/privacy.blp:79
+msgid ""
+"The keys in your .ssh folder. Each is unlocked the first time ssh uses it, "
+"and stays unlocked until you log out or lock it here."
 msgstr ""
 
 #: crates/meridian-settings/ui/screen-time.blp:7
@@ -2691,11 +2705,6 @@ msgstr ""
 
 #: crates/meridian-settings/ui/set-shortcut.blp:33
 msgid "Replace"
-msgstr ""
-
-#: crates/meridian-settings/ui/shortcuts.blp:18
-#: crates/meridian-shell/src/app_grid/folders.rs:27
-msgid "System"
 msgstr ""
 
 #: crates/meridian-settings/ui/shortcuts.blp:22
@@ -2996,6 +3005,10 @@ msgstr ""
 
 #: crates/meridian-settings/ui/window-rule.blp:192
 msgid "As the Window Looks"
+msgstr ""
+
+#: crates/meridian-settings/ui/window-rule.blp:201
+msgid "Privacy"
 msgstr ""
 
 #: crates/meridian-settings/ui/window-rule.blp:205
@@ -3483,7 +3496,7 @@ msgstr ""
 msgid "Screenshot Bar"
 msgstr ""
 
-#: crates/meridian-shell/src/search.rs:178
+#: crates/meridian-shell/src/search.rs:196
 msgid "Log Out"
 msgstr ""
 

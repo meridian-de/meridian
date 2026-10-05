@@ -15,7 +15,6 @@
     <file preprocess="xml-stripblanks">mouse.ui</file>
     <file preprocess="xml-stripblanks">network.ui</file>
     <file preprocess="xml-stripblanks">notifications.ui</file>
-    <file preprocess="xml-stripblanks">passwords.ui</file>
     <file preprocess="xml-stripblanks">multitasking.ui</file>
     <file preprocess="xml-stripblanks">power.ui</file>
     <file preprocess="xml-stripblanks">privacy.ui</file>

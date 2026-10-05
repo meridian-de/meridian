@@ -22,10 +22,10 @@ pub(crate) struct SettingsPage {
 
 pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
     SettingsPage {
-        name: "appearance",
-        title: gettext_noop("Appearance"),
-        icon: "preferences-desktop-appearance-symbolic",
-        keywords: "dark light style accent colour color wallpaper background theme icons cursor fonts text glass animations",
+        name: "displays",
+        title: gettext_noop("Displays"),
+        icon: "video-display-symbolic",
+        keywords: "monitors screens resolution scale refresh rate brightness arrangement night light warm",
     },
     SettingsPage {
         name: "network",
@@ -34,40 +34,16 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
         keywords: "wifi wi-fi wireless ethernet wired internet connection password vpn wireguard openvpn bluetooth devices pair headphones",
     },
     SettingsPage {
-        name: "displays",
-        title: gettext_noop("Displays"),
-        icon: "video-display-symbolic",
-        keywords: "monitors screens resolution scale refresh rate brightness arrangement night light warm",
-    },
-    SettingsPage {
         name: "sound",
         title: gettext_noop("Sound"),
         icon: "audio-speakers-symbolic",
         keywords: "volume audio speakers headphones microphone output input apps alerts bell louder",
     },
     SettingsPage {
-        name: "notifications",
-        title: gettext_noop("Notifications"),
-        icon: "preferences-system-notifications-symbolic",
-        keywords: "do not disturb banners alerts sounds apps lock screen",
-    },
-    SettingsPage {
-        name: "panel",
-        title: gettext_noop("Panel"),
-        icon: "go-top-symbolic",
-        keywords: "top bar clock date tray",
-    },
-    SettingsPage {
-        name: "dock",
-        title: gettext_noop("Dock"),
-        icon: "user-bookmarks-symbolic",
-        keywords: "icons auto-hide magnification show apps grid downloads trash folders",
-    },
-    SettingsPage {
-        name: "search",
-        title: gettext_noop("Search"),
-        icon: "system-search-symbolic",
-        keywords: "find sums calculator windows settings pages",
+        name: "power",
+        title: gettext_noop("Power"),
+        icon: "power-profile-balanced-symbolic",
+        keywords: "energy mode performance balanced saver battery percentage screen blank idle",
     },
     SettingsPage {
         name: "keyboard",
@@ -88,10 +64,40 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
         keywords: "pointer speed scrolling tap click",
     },
     SettingsPage {
-        name: "multitasking",
-        title: gettext_noop("Multitasking"),
-        icon: "preferences-desktop-multitasking-symbolic",
-        keywords: "workspaces switcher alt tab",
+        name: "appearance",
+        title: gettext_noop("Appearance"),
+        icon: "preferences-desktop-appearance-symbolic",
+        keywords: "dark light style accent colour color wallpaper background glass titlebar buttons animations",
+    },
+    SettingsPage {
+        name: "themes",
+        title: gettext_noop("Themes"),
+        icon: "applications-graphics-symbolic",
+        keywords: "icons cursor pointer size gtk",
+    },
+    SettingsPage {
+        name: "fonts",
+        title: gettext_noop("Fonts"),
+        icon: "preferences-desktop-font-symbolic",
+        keywords: "text typeface monospace titlebar hinting antialiasing scaling size",
+    },
+    SettingsPage {
+        name: "panel",
+        title: gettext_noop("Panel"),
+        icon: "go-top-symbolic",
+        keywords: "top bar clock date tray",
+    },
+    SettingsPage {
+        name: "dock",
+        title: gettext_noop("Dock"),
+        icon: "user-bookmarks-symbolic",
+        keywords: "icons auto-hide magnification show apps grid downloads trash folders",
+    },
+    SettingsPage {
+        name: "notifications",
+        title: gettext_noop("Notifications"),
+        icon: "preferences-system-notifications-symbolic",
+        keywords: "do not disturb banners alerts sounds apps lock screen",
     },
     SettingsPage {
         name: "behaviour",
@@ -100,22 +106,22 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
         keywords: "windows tiling snap layouts overview hot corner screenshots frame rate",
     },
     SettingsPage {
+        name: "multitasking",
+        title: gettext_noop("Multitasking"),
+        icon: "preferences-desktop-multitasking-symbolic",
+        keywords: "workspaces switcher alt tab",
+    },
+    SettingsPage {
         name: "window-rules",
         title: gettext_noop("Window Rules"),
         icon: "focus-windows-symbolic",
         keywords: "apps windows workspace size position opacity always on top",
     },
     SettingsPage {
-        name: "power",
-        title: gettext_noop("Power"),
-        icon: "power-profile-balanced-symbolic",
-        keywords: "energy mode performance balanced saver battery percentage screen lock blank idle password",
-    },
-    SettingsPage {
-        name: "screen-time",
-        title: gettext_noop("Screen Time"),
-        icon: "preferences-system-time-symbolic",
-        keywords: "usage apps hours week",
+        name: "search",
+        title: gettext_noop("Search"),
+        icon: "system-search-symbolic",
+        keywords: "find sums calculator windows settings pages",
     },
     SettingsPage {
         name: "default-apps",
@@ -124,16 +130,28 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
         keywords: "browser web mail calendar music video photos files editor terminal open with",
     },
     SettingsPage {
+        name: "autostart",
+        title: gettext_noop("Autostart"),
+        icon: "system-run-symbolic",
+        keywords: "startup login start apps programs",
+    },
+    SettingsPage {
         name: "date-time",
         title: gettext_noop("Date & Time"),
         icon: "preferences-system-time-symbolic",
         keywords: "clock time zone timezone network ntp calendar day",
     },
     SettingsPage {
-        name: "autostart",
-        title: gettext_noop("Autostart"),
-        icon: "system-run-symbolic",
-        keywords: "startup login start apps programs",
+        name: "screen-time",
+        title: gettext_noop("Screen Time"),
+        icon: "preferences-system-time-symbolic",
+        keywords: "usage apps hours week",
+    },
+    SettingsPage {
+        name: "privacy",
+        title: gettext_noop("Privacy & Security"),
+        icon: "preferences-system-privacy-symbolic",
+        keywords: "screen lock password keyring secrets ssh keys sharing remote control forget",
     },
 ];
 

@@ -14,7 +14,7 @@ use adw::prelude::*;
 use glib::{Variant, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
 
-use crate::rows::{builder, object, row_button};
+use crate::rows::{object, row_button};
 
 const SECRETS: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
@@ -63,16 +63,15 @@ struct Passwords {
     subscriptions: RefCell<Vec<gio::SignalSubscription>>,
 }
 
-pub fn page() -> gtk::Widget {
-    let builder = builder("passwords");
+pub fn bind(builder: &gtk::Builder) {
     let lists: [gtk::ListBox; 3] = [
-        object(&builder, "keyrings"),
-        object(&builder, "saved"),
-        object(&builder, "keys"),
+        object(builder, "keyrings"),
+        object(builder, "saved"),
+        object(builder, "keys"),
     ];
     let groups: [adw::PreferencesGroup; 2] = [
-        object(&builder, "saved_group"),
-        object(&builder, "keys_group"),
+        object(builder, "saved_group"),
+        object(builder, "keys_group"),
     ];
     glib::spawn_future_local(async move {
         let connection = match gio::bus_get_future(gio::BusType::Session).await {
@@ -114,7 +113,6 @@ pub fn page() -> gtk::Widget {
         }
         passwords.show();
     });
-    object(&builder, "page")
 }
 
 impl Passwords {

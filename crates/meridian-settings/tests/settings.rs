@@ -126,6 +126,11 @@ impl Settings {
         self
     }
 
+    fn at(self, page: Page) -> Self {
+        self.open(page);
+        self
+    }
+
     fn open(&self, page: Page) {
         let mut command = self.session.command(SETTINGS);
         command.arg(page.name());
@@ -277,7 +282,7 @@ mod appearance {
     const HINTING: i32 = 339;
     const ANTIALIASING: i32 = 394;
     const MORE_SCALING: (i32, i32) = (846, 449);
-    const FONTS_IN_SIDEBAR: (i32, i32) = (80, 160);
+    const FONTS_IN_SIDEBAR: (i32, i32) = (80, 542);
     const TALL_HEIGHT: i32 = 2150;
 
     const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
@@ -294,7 +299,9 @@ mod appearance {
     }
 
     fn settings() -> Settings {
-        Settings::start(builder()).tall(TALL_HEIGHT)
+        Settings::start(builder())
+            .tall(TALL_HEIGHT)
+            .at(Page::Appearance)
     }
 
     fn picture(path: &std::path::Path, color: [u8; 4]) -> String {
@@ -409,7 +416,8 @@ mod appearance {
             "dark-style-scheduled",
             "true",
         ))
-        .tall(TALL_HEIGHT);
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
         settings.click(ACCENT_X + 7 * ACCENT_STEP, ACCENT_Y);
         settings.wait_value(INTERFACE, "accent-color", "'purple'");
     }
@@ -420,7 +428,8 @@ mod appearance {
         let settings = Settings::prepared(builder(), |session| {
             let _ = wallpapers.set(install_wallpapers(session));
         })
-        .tall(TALL_HEIGHT);
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
         let (day, night, _) = wallpapers.get().unwrap();
         wait_until("the tile to show the pair", || {
             close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
@@ -438,7 +447,8 @@ mod appearance {
         let settings = Settings::prepared(builder(), |session| {
             let _ = wallpapers.set(install_wallpapers(session));
         })
-        .tall(TALL_HEIGHT);
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
         let (day, _, plain) = wallpapers.get().unwrap();
         wait_until("the tile to show the pair", || {
             close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
@@ -457,7 +467,8 @@ mod appearance {
         let settings = Settings::prepared(builder(), |session| {
             let _ = wallpapers.set(install_wallpapers(session));
         })
-        .tall(TALL_HEIGHT);
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
         let (_, _, plain) = wallpapers.get().unwrap();
         let other = picture(&settings.session.directory().join("other.png"), YELLOW);
         settings.set(BACKGROUND, "picture-uri", &other);
@@ -607,7 +618,8 @@ mod appearance {
             }
             let _ = added.set(path);
         })
-        .tall(TALL_HEIGHT);
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
         wait_until("its tile", || {
             close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
         });
@@ -631,7 +643,8 @@ mod appearance {
             }
             let _ = pictures.set(day);
         })
-        .tall(TALL_HEIGHT);
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
         wait_until("the night's tile", || {
             close_to(settings.pixel(TILE_X[2], TILES_Y), GREEN)
         });
@@ -767,7 +780,8 @@ mod appearance {
             file("icons/zz-cursor/cursors/left_ptr", "");
             file("themes/Zz/gtk-3.0/gtk.css", "");
         })
-        .tall(TALL_HEIGHT);
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
         open_themes(&settings);
         settings.pick(ICONS, &["End"]);
         settings.wait_value(INTERFACE, "icon-theme", "'zz-icons'");
@@ -2004,8 +2018,6 @@ mod power {
     use super::*;
 
     const BLANK_DELAY: i32 = 137;
-    const AUTOMATIC_LOCK: i32 = 255;
-    const LOCK_ON_SWITCH_AWAY: i32 = 365;
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -2028,20 +2040,6 @@ mod power {
         // Seven minutes is an item of its own after Never.
         settings.pick(BLANK_DELAY, &["End", "Up"]);
         settings.wait_value("org.gnome.desktop.session", "idle-delay", "uint32 0");
-    }
-
-    #[test]
-    fn automatic_lock() {
-        let settings = settings();
-        settings.click(ROW_X, AUTOMATIC_LOCK);
-        settings.wait_value("org.gnome.desktop.screensaver", "lock-enabled", "false");
-    }
-
-    #[test]
-    fn locking_on_switching_away() {
-        let settings = settings();
-        settings.click(ROW_X, LOCK_ON_SWITCH_AWAY);
-        settings.wait_value("org.meridian.behaviour", "lock-on-switch-away", "false");
     }
 
     const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
@@ -3182,7 +3180,29 @@ mod privacy {
   </method>
   <method name="Delete"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
 </interface></node>"#;
-    const FORGET: (i32, i32) = (845, 153);
+    const FORGET: (i32, i32) = (845, 374);
+    const AUTOMATIC_LOCK: i32 = 137;
+    const LOCK_ON_SWITCH_AWAY: i32 = 247;
+
+    fn settings() -> Settings {
+        let settings = Settings::standard().tall(900);
+        settings.open(Page::Privacy);
+        settings
+    }
+
+    #[test]
+    fn automatic_lock() {
+        let settings = settings();
+        settings.click(ROW_X, AUTOMATIC_LOCK);
+        settings.wait_value("org.gnome.desktop.screensaver", "lock-enabled", "false");
+    }
+
+    #[test]
+    fn locking_on_switching_away() {
+        let settings = settings();
+        settings.click(ROW_X, LOCK_ON_SWITCH_AWAY);
+        settings.wait_value("org.meridian.behaviour", "lock-on-switch-away", "false");
+    }
 
     fn store(session: &Session) -> Service {
         let entries = Arc::new(Mutex::new(vec![(
@@ -3358,16 +3378,16 @@ mod passwords {
 
     // On the login keyring's row, its saved password's, the ssh key's, and
     // the question that deleting the password asks.
-    const LOCK: (i32, i32) = (802, 172);
-    const CHANGE_PASSWORD: (i32, i32) = (845, 172);
-    const DELETE: (i32, i32) = (845, 306);
-    const LOCK_KEY: (i32, i32) = (845, 458);
+    const LOCK: (i32, i32) = (802, 473);
+    const CHANGE_PASSWORD: (i32, i32) = (845, 473);
+    const DELETE: (i32, i32) = (845, 607);
+    const LOCK_KEY: (i32, i32) = (845, 759);
     const CONFIRM: (i32, i32) = (546, 591);
     const CANCEL: (i32, i32) = (413, 591);
     // The failure's one button, and a bare part of the page that the
     // failure dims.
     const CLOSE: (i32, i32) = (480, 591);
-    const BLANK: (i32, i32) = (600, 800);
+    const BLANK: (i32, i32) = (600, 1000);
 
     fn ask_to_delete(settings: &Settings) {
         settings.click_to_open(DELETE.0, DELETE.1);

@@ -1,6 +1,7 @@
-//! Screen sharing and remote control that apps may start again without
-//! asking, as the portal frontend keeps them in the permission store: one
-//! row an app and kind, each to be forgotten.
+//! When the screen locks; screen sharing and remote control that apps may
+//! start again without asking, as the portal frontend keeps them in the
+//! permission store, one row an app and kind, each to be forgotten; and the
+//! keyrings.
 
 use std::{
     cell::{Cell, OnceCell},
@@ -11,7 +12,10 @@ use std::{
 use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 
-use crate::rows::{builder, object};
+use crate::{
+    passwords,
+    rows::{bind_choices, builder, describe_seconds, installed_settings, object},
+};
 
 const STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
 const STORE_PATH: &str = "/org/freedesktop/impl/portal/PermissionStore";
@@ -45,6 +49,8 @@ struct Remembered {
 
 pub fn page() -> gtk::Widget {
     let builder = builder("privacy");
+    bind_lock(&builder);
+    passwords::bind(&builder);
     let (list, group): (gtk::ListBox, adw::PreferencesGroup) = (
         object(&builder, "remembered"),
         object(&builder, "remembered_group"),
@@ -78,6 +84,42 @@ pub fn page() -> gtk::Widget {
         remembered.show();
     });
     object(&builder, "page")
+}
+
+fn bind_lock(builder: &gtk::Builder) {
+    match installed_settings("org.gnome.desktop.screensaver") {
+        Some(screensaver) => {
+            let delay: adw::ComboRow = object(builder, "lock_delay");
+            screensaver
+                .bind(
+                    "lock-enabled",
+                    &object::<adw::SwitchRow>(builder, "lock_enabled"),
+                    "active",
+                )
+                .build();
+            screensaver
+                .bind("lock-enabled", &delay, "sensitive")
+                .get()
+                .build();
+            bind_choices(
+                &delay,
+                &screensaver,
+                "lock-delay",
+                [0u32, 30, 60, 120, 180, 300, 1800, 3600]
+                    .map(|seconds| seconds.to_variant())
+                    .into(),
+                Some(describe_seconds),
+            );
+        }
+        None => object::<gtk::Widget>(builder, "lock_group").set_visible(false),
+    }
+    let switch_away: adw::SwitchRow = object(builder, "lock_on_switch_away");
+    match installed_settings("org.meridian.behaviour") {
+        Some(behaviour) => behaviour
+            .bind("lock-on-switch-away", &switch_away, "active")
+            .build(),
+        None => switch_away.set_visible(false),
+    }
 }
 
 impl Remembered {
