@@ -1,6 +1,7 @@
 //! A widget holding one child, drawn moved and scaled from where it is
 //! laid out: moving it is only allocating it again, never measuring it, and
-//! it can move by less than a pixel.
+//! it can move by less than a pixel. One told to glide goes to a new place
+//! in its parent from where it was seen, rather than jumping there.
 
 use std::cell::{Cell, OnceCell};
 
@@ -68,6 +69,15 @@ mod imp {
         /// it does not.
         pub shown: OnceCell<Sprung>,
         pub aside: Cell<Pose>,
+        /// Whether it glides to a new place, and its way there: from 1,
+        /// `glide_from` away from it, to 0.
+        pub glides: Cell<bool>,
+        pub glide: OnceCell<Sprung>,
+        pub glide_from: Cell<(f64, f64)>,
+        /// Where in its parent it was last laid out, while it is shown.
+        pub placed: Cell<Option<(f64, f64)>>,
+        /// Where in its parent it is drawn whatever its place, while held.
+        pub held: Cell<Option<(f64, f64)>>,
     }
 
     #[glib::object_subclass]
@@ -103,6 +113,9 @@ mod imp {
         }
 
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            if self.glides.get() {
+                self.follow_place();
+            }
             if let Some(child) = self.obj().first_child() {
                 let pose = self.pose.get();
                 let middle = graphene::Point::new(width as f32 / 2.0, height as f32 / 2.0);
@@ -116,6 +129,41 @@ mod imp {
                 child.allocate(width, height, baseline, Some(drawn));
             }
         }
+    }
+}
+
+impl imp::Slide {
+    fn follow_place(&self) {
+        let slide = self.obj();
+        let Some(origin) = slide
+            .parent()
+            .and_then(|parent| slide.compute_point(&parent, &graphene::Point::zero()))
+            .map(|origin| (f64::from(origin.x()), f64::from(origin.y())))
+        else {
+            return;
+        };
+        let before = self.placed.replace(Some(origin));
+        if crate::motion::reduced() {
+            return;
+        }
+        if let Some((x, y)) = self.held.get() {
+            self.pose.set(Pose::moved(x - origin.0, y - origin.1));
+            return;
+        }
+        let Some(before) = before.filter(|&before| before != origin) else {
+            return;
+        };
+        let pose = self.pose.get();
+        let from = (before.0 + pose.x - origin.0, before.1 + pose.y - origin.1);
+        self.glide_from.set(from);
+        self.pose.set(Pose::moved(from.0, from.1));
+        // Sent on once allocated, as moving it allocates it again.
+        let slide = slide.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(slide) = slide.upgrade() {
+                slide.glide_home();
+            }
+        });
     }
 }
 
@@ -159,6 +207,58 @@ impl Slide {
     pub fn show(&self, shown: bool, aside: Pose, spring: Spring, done: impl FnOnce() + 'static) {
         self.imp().aside.set(aside);
         self.shown().to(if shown { 1.0 } else { 0.0 }, spring, done);
+    }
+
+    /// Has it glide to a new place in its parent, rather than jump there.
+    pub fn set_glides(&self) {
+        self.imp().glides.set(true);
+        let slide = self.downgrade();
+        self.connect_unmap(move |_| {
+            if let Some(slide) = slide.upgrade() {
+                slide.imp().placed.set(None);
+            }
+        });
+    }
+
+    /// Draws it with its top left corner at `at` in its parent, wherever it
+    /// is laid out; or, with none, sends it from there to its place.
+    pub fn hold_at(&self, at: Option<(f64, f64)>) {
+        let imp = self.imp();
+        // Laid out again, GTK tells of the pointer as if it moved, and a
+        // drag holding it here would do so again, each frame.
+        if imp.held.get() == at {
+            return;
+        }
+        if imp.held.replace(at).is_some() && at.is_none() {
+            let pose = imp.pose.get();
+            imp.glide_from.set((pose.x, pose.y));
+            self.glide_home();
+        }
+        self.queue_allocate();
+    }
+
+    /// Where its top left corner is drawn in its parent.
+    pub fn drawn_at(&self) -> Option<(f64, f64)> {
+        let imp = self.imp();
+        let (x, y) = imp.placed.get()?;
+        let pose = imp.pose.get();
+        Some((x + pose.x, y + pose.y))
+    }
+
+    fn glide_home(&self) {
+        let glide = self.imp().glide.get_or_init(|| {
+            let slide = self.downgrade();
+            Sprung::new(self, 0.0, move |along| {
+                if let Some(slide) = slide.upgrade()
+                    && slide.imp().held.get().is_none()
+                {
+                    let (x, y) = slide.imp().glide_from.get();
+                    slide.set_pose(Pose::moved(x * along, y * along));
+                }
+            })
+        });
+        glide.set(1.0);
+        glide.to(0.0, Spring::QUICK, || ());
     }
 
     fn shown(&self) -> &Sprung {

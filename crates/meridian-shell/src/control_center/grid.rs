@@ -12,17 +12,18 @@ use adw::prelude::*;
 use meridian_i18n::gettext;
 
 use super::layout::{self, COLUMNS, Size};
-use crate::motion;
+use crate::{motion, slide::Slide};
 
 const SCHEMA: &str = "org.meridian.control-center";
 const DEFAULT_LAYOUT: &[(&str, Size)] = &[
     ("network", Size::Medium),
     ("media", Size::Large),
     ("bluetooth", Size::Medium),
-    ("dark-style", Size::Small),
+    ("do-not-disturb", Size::Medium),
+    ("night-light", Size::Medium),
+    ("dark-style", Size::Medium),
     ("keep-awake", Size::Small),
     ("power-mode", Size::Small),
-    ("do-not-disturb", Size::Small),
     ("display", Size::Wide),
     ("sound", Size::Wide),
 ];
@@ -35,9 +36,8 @@ pub struct Item {
     pub icon: String,
     /// The sizes it can take, the one it takes when kept at another first.
     pub sizes: &'static [Size],
-    pub widget: gtk::Widget,
     /// It takes its place while this is visible.
-    pub present: gtk::Widget,
+    pub widget: gtk::Widget,
     pub resize: Box<dyn Fn(Size)>,
 }
 
@@ -55,15 +55,8 @@ impl Item {
             icon: icon.to_owned(),
             sizes,
             widget: widget.clone().upcast(),
-            present: widget.clone().upcast(),
             resize: Box::new(resize),
         }
-    }
-
-    /// Present while `present` is visible rather than its own widget.
-    pub fn present_with(mut self, present: &impl IsA<gtk::Widget>) -> Self {
-        self.present = present.clone().upcast();
-        self
     }
 
     fn size_for(&self, kept: Size) -> Size {
@@ -77,7 +70,7 @@ impl Item {
 
 struct Slot {
     item: Item,
-    widget: gtk::Overlay,
+    widget: Slide,
     shield: gtk::Box,
     badge: gtk::Button,
 }
@@ -85,6 +78,8 @@ struct Slot {
 struct Moving {
     id: String,
     start: (f64, f64),
+    from: (f64, f64),
+    went: (f64, f64),
     layout: Vec<(String, Size)>,
     moved: bool,
 }
@@ -150,9 +145,11 @@ impl Grid {
             .valign(gtk::Align::Start)
             .visible(false)
             .build();
-        let widget = gtk::Overlay::builder().child(&item.widget).build();
-        widget.add_overlay(&shield);
-        widget.add_overlay(&badge);
+        let overlay = gtk::Overlay::builder().child(&item.widget).build();
+        overlay.add_overlay(&shield);
+        overlay.add_overlay(&badge);
+        let widget = Slide::new(&overlay);
+        widget.set_glides();
         let id = item.id.clone();
         let weak = Rc::downgrade(self);
         badge.connect_clicked(move |_| {
@@ -161,7 +158,7 @@ impl Grid {
             }
         });
         let weak = Rc::downgrade(self);
-        item.present.connect_visible_notify(move |_| {
+        item.widget.connect_visible_notify(move |_| {
             if let Some(grid) = weak.upgrade() {
                 grid.arrange();
             }
@@ -186,13 +183,16 @@ impl Grid {
         super::parts::set_class(&self.widget, "editing", editing);
     }
 
-    /// The controls not on the card: each one's id, title and icon.
+    /// The controls not on the card that it could show: each one's id,
+    /// title and icon.
     pub fn left_out(&self) -> Vec<(String, String, String)> {
         let layout = self.layout();
         self.slots
             .borrow()
             .iter()
-            .filter(|slot| !layout.iter().any(|(id, _)| *id == slot.item.id))
+            .filter(|slot| {
+                slot.item.widget.get_visible() && !layout.iter().any(|(id, _)| *id == slot.item.id)
+            })
             .map(|slot| {
                 (
                     slot.item.id.clone(),
@@ -271,7 +271,7 @@ impl Grid {
             .filter_map(|(id, size)| {
                 let slot = slots.iter().find(|slot| slot.item.id == id)?;
                 slot.item
-                    .present
+                    .widget
                     .get_visible()
                     .then(|| (slot, slot.item.size_for(size)))
             })
@@ -309,8 +309,48 @@ impl Grid {
                 );
             }
         }
+        // Moved alone, a control is not allocated again, and would not see
+        // that it is to glide.
+        for (slot, _) in &shown {
+            slot.widget.queue_allocate();
+        }
         self.widget.set_visible(!shown.is_empty());
         (self.arranged)(self.widget.upcast_ref());
+    }
+
+    fn slot(&self, id: &str) -> Option<Rc<Slot>> {
+        self.slots
+            .borrow()
+            .iter()
+            .find(|slot| slot.item.id == id)
+            .cloned()
+    }
+
+    fn slot_placed_at(&self, x: f64, y: f64) -> Option<Rc<Slot>> {
+        let point = gtk::graphene::Point::new(x as f32, y as f32);
+        self.slots
+            .borrow()
+            .iter()
+            .find(|slot| {
+                slot.widget.parent().is_some()
+                    && slot
+                        .widget
+                        .compute_bounds(&self.widget)
+                        .is_some_and(|bounds| bounds.contains_point(&point))
+            })
+            .cloned()
+    }
+
+    fn let_go(&self) {
+        let id = self
+            .moving
+            .borrow()
+            .as_ref()
+            .map(|moving| moving.id.clone());
+        if let Some(dragged) = id.and_then(|id| self.slot(&id)) {
+            dragged.widget.set_can_target(true);
+            dragged.widget.hold_at(None);
+        }
     }
 
     fn slot_at(&self, x: f64, y: f64) -> Option<Rc<Slot>> {
@@ -337,9 +377,12 @@ impl Grid {
                 return;
             };
             gesture.set_state(gtk::EventSequenceState::Claimed);
+            let from = slot.widget.drawn_at().unwrap_or_default();
             grid.moving.replace(Some(Moving {
                 id: slot.item.id.clone(),
                 start: (x, y),
+                from,
+                went: (0.0, 0.0),
                 layout: grid.layout(),
                 moved: false,
             }));
@@ -359,6 +402,7 @@ impl Grid {
         let weak = Rc::downgrade(self);
         drag.connect_cancel(move |_, _| {
             if let Some(grid) = weak.upgrade() {
+                grid.let_go();
                 grid.moving.take();
                 grid.arrange();
             }
@@ -367,19 +411,34 @@ impl Grid {
     }
 
     fn drag_to(&self, dx: f64, dy: f64) {
-        let (start, id) = {
+        let (start, from, id, lifted) = {
             let mut moving = self.moving.borrow_mut();
             let Some(moving) = moving.as_mut() else {
                 return;
             };
             let threshold = f64::from(self.widget.settings().gtk_dnd_drag_threshold());
-            moving.moved |= dx.hypot(dy) >= threshold;
-            if !moving.moved {
+            let lifted = !moving.moved && dx.hypot(dy) >= threshold;
+            moving.moved |= lifted;
+            // Laid out again, GTK tells of the pointer as if it moved: only
+            // a move of its own takes the control elsewhere.
+            if !moving.moved || moving.went == (dx, dy) {
                 return;
             }
-            (moving.start, moving.id.clone())
+            moving.went = (dx, dy);
+            (moving.start, moving.from, moving.id.clone(), lifted)
         };
-        let Some(under) = self.slot_at(start.0 + dx, start.1 + dy) else {
+        if let Some(dragged) = self.slot(&id) {
+            if lifted {
+                // Over the others, and out of the way of finding what is
+                // under the pointer.
+                dragged
+                    .widget
+                    .insert_before(&self.widget, None::<&gtk::Widget>);
+                dragged.widget.set_can_target(false);
+            }
+            dragged.widget.hold_at(Some((from.0 + dx, from.1 + dy)));
+        }
+        let Some(under) = self.slot_placed_at(start.0 + dx, start.1 + dy) else {
             return;
         };
         if under.item.id == id {
@@ -400,6 +459,7 @@ impl Grid {
     }
 
     fn drop_moving(&self) {
+        self.let_go();
         let Some(moving) = self.moving.take() else {
             return;
         };

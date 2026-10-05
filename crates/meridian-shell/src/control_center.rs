@@ -94,18 +94,6 @@ const PROFILES: &[(&str, &str, &str)] = &[
 const POWER_MODE_ICON: &str = "power-profile-balanced-symbolic";
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
 
-fn corner_toggle(icon: &str, tooltip: &str) -> gtk::ToggleButton {
-    gtk::ToggleButton::builder()
-        .icon_name(icon)
-        .css_classes(["slider-button"])
-        .tooltip_text(tooltip)
-        .halign(gtk::Align::End)
-        .valign(gtk::Align::Start)
-        .margin_top(6)
-        .margin_end(10)
-        .build()
-}
-
 fn volume_icon(level: f64, silent: bool) -> &'static str {
     if silent {
         "audio-volume-muted-symbolic"
@@ -162,6 +150,7 @@ pub struct ControlCenter {
     power_mode: gtk::Button,
     power_mode_icon: gtk::Stack,
     do_not_disturb: gtk::ToggleButton,
+    microphone: gtk::ToggleButton,
     display: gtk::Box,
     brightness: gtk::Scale,
     brightness_row: gtk::Box,
@@ -206,12 +195,6 @@ impl ControlCenter {
         let (display, brightness_row) = slider_card(&gettext("Display"));
         let (sound, sound_row) = slider_card(&gettext("Sound"));
         let (card, uncovering, pages, unfold) = card_parts();
-        let glass = Rc::clone(&shell.glass);
-        let grid = Grid::new(move |grid| {
-            if grid.native().is_some() {
-                inset_tiles(&glass, grid);
-            }
-        });
         let center = Rc::new(Self {
             shell: Rc::clone(shell),
             application: application.clone(),
@@ -240,7 +223,7 @@ impl ControlCenter {
                 .visible(false)
                 .build(),
             volume_indicator: symbol::new(None),
-            grid,
+            grid: controls(&shell.glass),
             edit: gtk::ToggleButton::builder()
                 .icon_name("document-edit-symbolic")
                 .css_classes(["circle", "sinks"])
@@ -259,6 +242,7 @@ impl ControlCenter {
             power_mode: gtk::Button::builder().visible(false).build(),
             power_mode_icon: symbol::new(Some(POWER_MODE_ICON)),
             do_not_disturb: gtk::ToggleButton::new(),
+            microphone: gtk::ToggleButton::new(),
             display,
             brightness: slider(&gettext("Brightness")),
             brightness_row: brightness_row.clone(),
@@ -377,21 +361,14 @@ impl ControlCenter {
         self.build_editing();
         self.build_toggles();
         self.build_brightness(brightness_row);
-        let display = gtk::Overlay::builder().child(&self.display).build();
-        if let Some(settings) = &self.display_settings {
-            let night_light = corner_toggle("night-light-symbolic", &gettext("Night Light"));
-            settings.bind("night-light", &night_light, "active").build();
-            display.add_overlay(&night_light);
-        }
         self.add_item(
             Item::new(
                 "display",
                 (&gettext("Display"), "display-brightness-symbolic"),
                 &[Size::Wide],
-                &display,
+                &self.display,
                 |_| (),
-            )
-            .present_with(&self.display),
+            ),
             Some("displays"),
         );
         self.build_sound(sound_row);
@@ -546,6 +523,86 @@ impl ControlCenter {
         }
     }
 
+    fn build_switches(self: &Rc<Self>) {
+        let interface = motion::settings_if_installed("org.gnome.desktop.interface");
+        for (id, settings, key, icon, title, settings_page) in [
+            (
+                "night-light",
+                self.display_settings.clone(),
+                "night-light",
+                "night-light-symbolic",
+                gettext("Night Light"),
+                "displays",
+            ),
+            (
+                "glass",
+                motion::appearance(),
+                "glass",
+                "weather-fog-symbolic",
+                gettext("Glass"),
+                "appearance",
+            ),
+            (
+                "animations",
+                interface,
+                "enable-animations",
+                "view-reveal-symbolic",
+                gettext("Animations"),
+                "appearance",
+            ),
+            (
+                "performance-overlay",
+                motion::settings_if_installed("org.meridian.behaviour"),
+                "performance-overlay",
+                "system-run-symbolic",
+                gettext("Performance Overlay"),
+                "behaviour",
+            ),
+        ] {
+            let Some(settings) = settings.filter(|settings| motion::has_key(settings, key)) else {
+                continue;
+            };
+            let toggle = gtk::ToggleButton::new();
+            settings.bind(key, &toggle, "active").build();
+            let (sized, _) = plain_tile(&toggle, &symbol::new(Some(icon)), &title);
+            self.add_item(
+                Item::new(id, (&title, icon), BUTTON_SIZES, &toggle, sized),
+                Some(settings_page),
+            );
+        }
+        let microphone = &self.microphone;
+        // Shown once the sound service tells of an input.
+        microphone.set_visible(false);
+        let (sized, _) = plain_tile(
+            microphone,
+            &symbol::new(Some("microphone-disabled-symbolic")),
+            &gettext("Mute Microphone"),
+        );
+        self.add_item(
+            Item::new(
+                "microphone",
+                (&gettext("Mute Microphone"), "microphone-disabled-symbolic"),
+                BUTTON_SIZES,
+                microphone,
+                sized,
+            ),
+            Some("sound"),
+        );
+        let weak = Rc::downgrade(self);
+        microphone.connect_toggled(move |toggle| {
+            if let Some(center) = weak.upgrade()
+                && !center.following.get()
+                && let Some(audio) = center.services.borrow().audio.as_ref()
+            {
+                bus::call(
+                    audio,
+                    "SetInputMuted",
+                    Some((toggle.is_active(),).to_variant()),
+                );
+            }
+        });
+    }
+
     fn build_toggles(self: &Rc<Self>) {
         for (id, button, icon, title, settings_page) in [
             (
@@ -588,6 +645,7 @@ impl ControlCenter {
                 Some(settings_page),
             );
         }
+        self.build_switches();
         let weak = Rc::downgrade(self);
         self.dark_style.connect_toggled(move |toggle| {
             if let Some(center) = weak.upgrade()
@@ -1086,9 +1144,7 @@ impl ControlCenter {
                 bus::owned(backlight) && bus::flag(backlight, "Available") && level.is_some();
             (shown, level, displays)
         };
-        // Night light has its toggle there whatever else it shows.
-        self.display
-            .set_visible(shown || self.display_settings.is_some());
+        self.display.set_visible(shown);
         let apart = shown && displays.len() > 1 && !self.same_brightness();
         self.brightness_row.set_visible(shown && !apart);
         self.each_display.set_visible(apart);
@@ -1124,6 +1180,14 @@ impl ControlCenter {
             }));
             self.following.set(true);
             self.volume.set_value(if silent { 0.0 } else { volume });
+            self.following.set(false);
+        }
+        let input = shown && bus::flag(audio, "HasInput");
+        self.microphone.set_visible(input);
+        let input_muted = bus::flag(audio, "InputMuted");
+        if input && self.microphone.is_active() != input_muted {
+            self.following.set(true);
+            self.microphone.set_active(input_muted);
             self.following.set(false);
         }
         drop(services);
@@ -1543,6 +1607,15 @@ fn folded(page: &Slide, from: (f64, f64)) -> Pose {
         .map_or_else(|| page.width(), |pages| pages.width());
     let height = page.measure(gtk::Orientation::Vertical, width).1;
     Pose::scaled_about(PAGE_FOLDED, from, (f64::from(width), f64::from(height)))
+}
+
+fn controls(glass: &Rc<Glass>) -> Rc<Grid> {
+    let glass = Rc::clone(glass);
+    Grid::new(move |grid| {
+        if grid.native().is_some() {
+            inset_tiles(&glass, grid);
+        }
+    })
 }
 
 fn card_parts() -> (gtk::Box, Uncovering, gtk::Stack, motion::Unfold) {

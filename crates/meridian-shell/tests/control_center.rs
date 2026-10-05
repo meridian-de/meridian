@@ -628,19 +628,19 @@ const SONG: (i32, i32) = (800, 166);
 const PREVIOUS: (i32, i32) = (791, 216);
 const PLAY_PAUSE: (i32, i32) = (841, 216);
 const NEXT: (i32, i32) = (892, 216);
-const DARK_STYLE: (i32, i32) = (605, 279);
-const POWER_MODE: (i32, i32) = (795, 279);
-const DO_NOT_DISTURB: (i32, i32) = (890, 279);
-const NIGHT_LIGHT: (i32, i32) = (904, 341);
+const DO_NOT_DISTURB: (i32, i32) = (594, 279);
+const NIGHT_LIGHT: (i32, i32) = (784, 279);
+const DARK_STYLE: (i32, i32) = (594, 351);
+const POWER_MODE: (i32, i32) = (890, 351);
 const SLIDER_LEFT: i32 = 620;
 const SLIDER_RIGHT: i32 = 875;
-const BRIGHTNESS_Y: i32 = 367;
-const VOLUME_Y: i32 = 450;
-const OUTPUTS: (i32, i32) = (900, 450);
+const BRIGHTNESS_Y: i32 = 439;
+const VOLUME_Y: i32 = 522;
+const OUTPUTS: (i32, i32) = (900, 522);
 const BACK: (i32, i32) = (581, 74);
 const PAGE_SWITCH: (i32, i32) = (908, 74);
-const OSD: (i32, i32) = (592, 519);
-const LEVEL_Y: i32 = 515;
+const OSD: (i32, i32) = (592, 639);
+const LEVEL_Y: i32 = 635;
 
 const fn choice(row: i32) -> (i32, i32) {
     (640, 120 + 40 * row)
@@ -694,6 +694,9 @@ impl Center {
             .fold(
                 Session::builder()
                     .system_bus()
+                    // Tall enough for the card with every control there and
+                    // notifications under it.
+                    .size(960, 760)
                     // The clock as wide whatever the day, so the rest stays
                     // put.
                     .setting("org/gnome/desktop/interface", "clock-show-date", "false")
@@ -1321,7 +1324,7 @@ fn a_long_network_name_leaves_the_menu_its_width() {
 fn a_click_under_the_menu_closes_it() {
     let center = Center::start();
     center.open_menu();
-    center.click((MENU.0, 560));
+    center.click((MENU.0, 748));
     wait_until("the menu to close", || !center.menu_shown());
 }
 
@@ -1546,11 +1549,10 @@ fn the_power_menu_suspends() {
 fn without_bluetooth_the_tiles_after_it_take_its_place() {
     let center = Center::start_without(&["org.bluez"]);
     center.open_menu();
-    let scheme = center.setting("org.gnome.desktop.interface", "color-scheme");
-    // Dark Style, small, where Bluetooth would start.
-    center.click((DARK_STYLE.0, BLUETOOTH_TOGGLE.1));
-    wait_until("the dark style switched", || {
-        center.setting("org.gnome.desktop.interface", "color-scheme") != scheme
+    // Do Not Disturb, where Bluetooth would be.
+    center.click(BLUETOOTH_TOGGLE);
+    wait_until("banners to be hidden", || {
+        center.setting("org.gnome.desktop.notifications", "show-banners") == "false"
     });
 }
 
@@ -1667,8 +1669,8 @@ fn a_slider_held_still_opens_nothing() {
 
 /// The button that lays the controls out, before Settings.
 const EDIT: (i32, i32) = (781, 74);
-const DARK_STYLE_BADGE: (i32, i32) = (575, 260);
-const ADD_CONTROLS: (i32, i32) = (748, 512);
+const DARK_STYLE_BADGE: (i32, i32) = (575, 329);
+const ADD_CONTROLS: (i32, i32) = (748, 584);
 
 fn layout(center: &Center) -> String {
     center.setting("org.meridian.control-center", "layout")
@@ -1681,8 +1683,8 @@ fn a_control_clicked_while_laying_out_takes_its_next_size() {
     let scheme = center.setting("org.gnome.desktop.interface", "color-scheme");
     center.click_and_settle(EDIT);
     center.click(DARK_STYLE);
-    wait_until("Dark Style medium", || {
-        layout(&center).contains("('dark-style', 'medium')")
+    wait_until("Dark Style small", || {
+        layout(&center).contains("('dark-style', 'small')")
     });
     assert_eq!(
         center.setting("org.gnome.desktop.interface", "color-scheme"),
@@ -1796,6 +1798,64 @@ fn a_toggle_of_one_s_own_follows_what_its_check_tells() {
     wait_until("the menu to close", || !center.menu_shown());
     center.open_menu();
     wait_until("the toggle off", || !center.shows(fill, ACCENT));
+}
+
+#[test]
+fn glass_and_the_microphone_are_switched_from_their_controls() {
+    let center = Center::start();
+    set_control_center(
+        &center,
+        "layout",
+        "[('glass', 'medium'), ('microphone', 'medium')]",
+    );
+    center.open_menu();
+    let glass = center.setting("org.meridian.appearance", "glass");
+    center.click(NETWORK_TOGGLE);
+    wait_until("glass switched", || {
+        center.setting("org.meridian.appearance", "glass") != glass
+    });
+    center.click((784, NETWORK_TOGGLE.1));
+    let muted = wait_called(&center.daemon, "SetInputMuted");
+    assert_eq!(muted.parameters.get::<(bool,)>(), Some((true,)));
+}
+
+fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
+    let image = center.screenshot();
+    let lit: Vec<i32> = (560..760)
+        .filter(|&x| close_to(image.pixel(x, y), ACCENT, 8))
+        .collect();
+    Some((lit.first()? + lit.last()?) / 2)
+}
+
+#[test]
+fn a_control_dragged_follows_the_pointer_and_glides_back_to_its_place() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        (
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "'prefer-dark'",
+        ),
+        // Slow enough to be seen between screenshots of a busy machine.
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    let compositor = center.session.compositor();
+    // Within its own place, which it keeps.
+    let held = (DARK_STYLE.0 + 50, DARK_STYLE.1);
+    compositor.hold_dragged(DARK_STYLE, held);
+    wait_until("the control under the pointer", || {
+        dark_style_at(&center, DARK_STYLE.1).is_some_and(|x| (x - held.0).abs() <= 3)
+    });
+    compositor.release();
+    let mut between = false;
+    wait_until("the control back in its place", || {
+        let x = dark_style_at(&center, DARK_STYLE.1);
+        between |= x.is_some_and(|x| x > DARK_STYLE.0 + 5 && x < held.0 - 5);
+        x.is_some_and(|x| (x - DARK_STYLE.0).abs() <= 3)
+    });
+    assert!(between, "it jumped back");
 }
 
 #[test]
@@ -2044,7 +2104,7 @@ fn a_turn_of_the_wheel_over_the_brightness_is_a_step() {
 #[test]
 fn each_display_has_a_slider_while_they_are_not_the_same() {
     // Each display's slider under its name.
-    const SECOND_DISPLAY_Y: i32 = 437;
+    const SECOND_DISPLAY_Y: i32 = 509;
     let center = Center::start();
     center.daemon.properties(BRIGHTNESS_PATH).set(
         "Displays",
@@ -2131,8 +2191,8 @@ fn the_brightness_keys_step_it() {
 const BANNER: (i32, i32) = (850, 150);
 const BANNER_CLICK: (i32, i32) = (850, 120);
 const BANNER_REPLY: (i32, i32) = (663, 141);
-const CLEAR_ALL: (i32, i32) = (892, 500);
-const LISTED_DISMISS: (i32, i32) = (908, 547);
+const CLEAR_ALL: (i32, i32) = (892, 572);
+const LISTED_DISMISS: (i32, i32) = (908, 619);
 const DISMISSED: &str = "Closed 2";
 
 impl Center {
@@ -2281,7 +2341,7 @@ fn clear_all_closes_the_card_up_to_the_end() {
     });
     let listed = last.expect("a card");
     // Clear All, beside the heading over the list.
-    compositor.click(892, 310);
+    compositor.click(892, 333);
     let mut seen = Vec::new();
     wait_until("the card closed up", || {
         let now = card_bottom().expect("a card");
@@ -2601,9 +2661,8 @@ fn the_lock_screen_is_told_how_many_wait_from_the_apps_it_may_show() {
 
 #[test]
 fn an_app_s_notifications_go_together_until_all_are_asked_for() {
-    // Under the newest of three from Tester, below one from Other and the
-    // Display card, there for night light alone.
-    const MORE: (i32, i32) = (746, 604);
+    // Under the newest of three from Tester, below one from Other.
+    const MORE: (i32, i32) = (746, 627);
     let session = Session::builder()
         .system_bus()
         .dark()
@@ -2694,7 +2753,7 @@ fn the_dark_style_comes_on_for_its_hours_and_goes_as_they_end() {
 #[test]
 fn a_notification_dismissed_from_the_list_slides_aside_and_closes_up() {
     // Across the listed card, from the menu at its left.
-    const ROW: i32 = 545;
+    const ROW: i32 = 617;
     const BACKDROP: [u8; 3] = [0xD0, 0xD0, 0xD0];
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),
@@ -2883,8 +2942,8 @@ fn the_symbol_of_a_network_being_joined_pulses() {
     );
 }
 
-const SONG_OSD: (i32, i32) = (520, 522);
-const SONG_COVER: (i32, i32) = (400, 503);
+const SONG_OSD: (i32, i32) = (520, 642);
+const SONG_COVER: (i32, i32) = (400, 623);
 
 impl Center {
     fn next_song(&self) {
