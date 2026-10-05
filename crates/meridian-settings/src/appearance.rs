@@ -820,10 +820,11 @@ impl Background {
             else {
                 return false;
             };
-            let Some(picture) = files.files().into_iter().find(is_picture) else {
+            let pictures: Vec<gio::File> = files.files().into_iter().filter(is_picture).collect();
+            if pictures.is_empty() {
                 return false;
-            };
-            background.add(&picture);
+            }
+            background.add(&pictures);
             true
         });
         self.grid.add_controller(drop);
@@ -836,7 +837,7 @@ impl Background {
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&pictures);
         let dialog = gtk::FileDialog::builder()
-            .title(gettext("Add a Picture"))
+            .title(gettext("Add Pictures"))
             .filters(&filters)
             .default_filter(&pictures)
             .build();
@@ -845,52 +846,58 @@ impl Background {
         }
         let window = parent.root().and_downcast::<gtk::Window>();
         let this = Rc::downgrade(self);
-        dialog.open(window.as_ref(), gio::Cancellable::NONE, move |chosen| {
-            if let (Ok(file), Some(background)) = (chosen, this.upgrade()) {
-                background.add(&file);
+        dialog.open_multiple(window.as_ref(), gio::Cancellable::NONE, move |chosen| {
+            if let (Ok(chosen), Some(background)) = (chosen, this.upgrade()) {
+                let chosen: Vec<gio::File> = chosen.iter::<gio::File>().flatten().collect();
+                background.add(&chosen);
             }
         });
     }
 
-    /// Copies a picture among those added, so that it stays when the one
-    /// chosen is moved or deleted, and sets it.
-    fn add(self: &Rc<Self>, file: &gio::File) {
-        let Some(path) = file.path() else {
-            return;
-        };
+    /// Copies pictures among those added, so that they stay when those
+    /// chosen are moved or deleted, and sets the first.
+    fn add(self: &Rc<Self>, files: &[gio::File]) {
+        let paths: Vec<_> = files.iter().filter_map(gio::File::path).collect();
         let this = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let copied = gio::spawn_blocking(move || {
                 let folder = wallpapers::added_folder();
-                if path.parent() == Some(folder.as_path()) {
-                    return Ok(path);
-                }
-                std::fs::create_dir_all(&folder)?;
-                let copy = wallpapers::copy_name(&path);
-                std::fs::copy(&path, &copy).map(|_| copy)
+                paths
+                    .into_iter()
+                    .map(|path| {
+                        if path.parent() == Some(folder.as_path()) {
+                            return Ok(path);
+                        }
+                        std::fs::create_dir_all(&folder)?;
+                        let copy = wallpapers::copy_name(&path);
+                        std::fs::copy(&path, &copy).map(|_| copy)
+                    })
+                    .collect::<Vec<std::io::Result<_>>>()
             })
             .await;
-            let Some(background) = this.upgrade() else {
+            let (Some(background), Ok(copied)) = (this.upgrade(), copied) else {
                 return;
             };
-            match copied {
-                Ok(Ok(copy)) => {
-                    let uri = gio::File::for_path(copy).uri();
-                    let added = Wallpaper::single(&uri, true);
-                    {
+            let mut first = None;
+            for copy in copied {
+                match copy {
+                    Ok(copy) => {
+                        let uri = gio::File::for_path(copy).uri().to_string();
+                        let added = Wallpaper::single(&uri, true);
                         let mut listed = background.listed.borrow_mut();
                         if !listed.contains(&added) {
                             listed.push(added);
                         }
+                        first.get_or_insert(uri);
                     }
-                    background.show_listed();
-                    background.set_picture(&uri, &uri);
+                    Err(error) => tracing::warn!("cannot add a picture: {error}"),
                 }
-                Ok(Err(error)) => {
-                    tracing::warn!("cannot add the picture: {error}");
-                }
-                Err(_) => {}
             }
+            let Some(first) = first else {
+                return;
+            };
+            background.show_listed();
+            background.set_picture(&first, &first);
         });
     }
 

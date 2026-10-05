@@ -164,6 +164,22 @@ impl Settings {
     fn pixel(&self, x: i32, y: i32) -> [u8; 3] {
         self.session.compositor().screenshot().pixel(x, y)
     }
+
+    fn wait_still(&self) {
+        const CARET: usize = 100;
+        let compositor = self.session.compositor();
+        let mut before = compositor.screenshot();
+        wait_until("the screen to keep still", || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let now = compositor.screenshot();
+            let changed = (before.pixels.chunks(4))
+                .zip(now.pixels.chunks(4))
+                .filter(|(was, is)| was != is)
+                .count();
+            before = now;
+            changed < CARET
+        });
+    }
 }
 
 fn system_data(session: &Session) -> String {
@@ -454,6 +470,53 @@ mod appearance {
         assert!(copy.exists());
         wait_until("its tile", || {
             close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
+        });
+    }
+
+    /// In the file chooser, from its top-left corner: on the first row's
+    /// name, and on the empty middle of the second row.
+    const CHOOSER_FIRST: (i32, i32) = (257, 139);
+    const CHOOSER_SECOND: (i32, i32) = (477, 174);
+
+    #[test]
+    fn several_pictures_are_added_at_once() {
+        let settings = settings();
+        let folder = settings.session.directory().join("picks");
+        picture(&folder.join("first.png"), YELLOW);
+        picture(&folder.join("second.png"), GREEN);
+        settings.click_to_open(TILE_X[0], TILES_Y);
+        let compositor = settings.session.compositor();
+        // Into the folder, then all of it chosen from the list: where the
+        // keys go once the folder is open depends on how soon it is listed,
+        // so the first picture is clicked, and the second waited for to
+        // show chosen too.
+        compositor.type_text(&format!("{}/", folder.display()));
+        settings.wait_still();
+        settings.keys(&["Return"]);
+        settings.wait_still();
+        let chooser = compositor.wait_window("Add Pictures");
+        let row = |(x, y): (i32, i32)| (chooser.x + x, chooser.y + y);
+        let (first, second) = (row(CHOOSER_FIRST), row(CHOOSER_SECOND));
+        compositor.click(first.0, first.1);
+        settings.wait_still();
+        compositor.chord(&["Control_L", "a"]);
+        wait_until("both pictures chosen", || {
+            settings
+                .pixel(second.0, second.1)
+                .iter()
+                .all(|&level| level < 245)
+        });
+        settings.keys(&["Return"]);
+        let added = settings.session.directory().join("data/backgrounds");
+        settings.wait_value(
+            BACKGROUND,
+            "picture-uri",
+            &format!("'file://{}'", added.join("first.png").display()),
+        );
+        assert!(added.join("second.png").exists());
+        wait_until("their tiles", || {
+            close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
+                && close_to(settings.pixel(TILE_X[1], TILES_Y), GREEN)
         });
     }
 
