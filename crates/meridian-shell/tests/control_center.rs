@@ -1670,7 +1670,8 @@ fn a_slider_held_still_opens_nothing() {
 /// The button that lays the controls out, before Settings.
 const EDIT: (i32, i32) = (781, 74);
 const DARK_STYLE_BADGE: (i32, i32) = (575, 329);
-const ADD_CONTROLS: (i32, i32) = (748, 584);
+const ADD_CONTROLS: (i32, i32) = (712, 572);
+const RESET: (i32, i32) = (806, 572);
 
 fn layout(center: &Center) -> String {
     center.setting("org.meridian.control-center", "layout")
@@ -1976,6 +1977,82 @@ fn a_control_dragged_off_the_card_stays_at_its_edge() {
     compositor.release();
     // Its place is at the left edge already.
     assert_eq!(held, Some(at_rest));
+}
+
+#[test]
+fn reset_asks_once_more_then_puts_the_default_layout_back() {
+    let center = Center::start();
+    center.open_menu();
+    let default = layout(&center);
+    center.click_and_settle(EDIT);
+    center.click(DARK_STYLE_BADGE);
+    wait_until("Dark Style off", || !layout(&center).contains("dark-style"));
+    let taken_off = layout(&center);
+    center.click(RESET);
+    center.session.compositor().settle();
+    assert_eq!(layout(&center), taken_off, "reset without asking");
+    center.click(RESET);
+    wait_until("the default layout", || layout(&center) == default);
+}
+
+#[test]
+fn reset_disarms_after_a_while_or_on_a_click_elsewhere() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    center.click(DARK_STYLE_BADGE);
+    wait_until("Dark Style off", || !layout(&center).contains("dark-style"));
+    let taken_off = layout(&center);
+    let compositor = center.session.compositor();
+    // Each time armed again by the first click, and disarmed before the
+    // second.
+    center.click(RESET);
+    compositor.settle();
+    // Nothing there, in the top row.
+    center.click((700, 74));
+    compositor.settle();
+    center.click(RESET);
+    compositor.settle();
+    thread::sleep(Duration::from_millis(3500));
+    center.click(RESET);
+    compositor.settle();
+    assert_eq!(layout(&center), taken_off);
+    assert!(center.menu_shown(), "the card closed");
+}
+
+#[test]
+fn add_controls_and_reset_split_from_the_seam_between_them() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    center.open_menu();
+    // The left end of Add Controls, along the middle of the two, once the
+    // card has grown to take that in.
+    let left = |center: &Center| {
+        let image = center.screenshot();
+        let card = |x| close_to(image.pixel(x, RESET.1), MENU_COLOR, 8);
+        card(620).then(|| (620..760).find(|&x| !card(x))).flatten()
+    };
+    center.click(EDIT);
+    let mut seen = Vec::new();
+    wait_until("Add Controls in its place", || {
+        if let Some(x) = left(&center) {
+            seen.push(x);
+        }
+        seen.len() > 3
+            && seen[seen.len() - 3..]
+                .iter()
+                .all(|&x| x == seen[seen.len() - 1])
+    });
+    // From the seam, out to its place, through several on the way.
+    let placed = seen[seen.len() - 1];
+    let mut on_the_way: Vec<i32> = seen.iter().copied().filter(|&x| x > placed).collect();
+    on_the_way.dedup();
+    assert!(
+        on_the_way.len() >= 3 && seen[0] > placed + 5,
+        "it was in its place at once: {seen:?}"
+    );
 }
 
 #[test]

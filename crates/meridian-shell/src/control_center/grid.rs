@@ -242,6 +242,13 @@ impl Grid {
         }
     }
 
+    /// Puts the default layout back: its controls, order and sizes.
+    pub fn reset(&self) {
+        if let Some(settings) = &self.settings {
+            settings.reset("layout");
+        }
+    }
+
     /// Takes the control `id` off the card.
     pub fn take_off(&self, id: &str) {
         let mut layout = self.layout();

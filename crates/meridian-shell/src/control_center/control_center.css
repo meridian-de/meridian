@@ -211,7 +211,7 @@ popover.shell-menu > contents {
     border-radius: 99px;
     background-color: var(--control-hover);
 }
-.control-center button.add-controls {
+.control-center button.edit-pill {
     min-height: 28px;
     padding: 0 14px;
     border-radius: 99px;
@@ -219,6 +219,16 @@ popover.shell-menu > contents {
     font-weight: 500;
     background-color: var(--control-fill);
 }
-.control-center button.add-controls:hover {
+.control-center button.edit-pill:hover {
     background-color: var(--control-hover);
+}
+.control-center button.edit-pill.reset {
+    padding: 0;
+}
+.control-center .armed-fill {
+    border-radius: 99px;
+    background-color: var(--glass-destructive, var(--destructive-bg-color));
+}
+.control-center .armed {
+    color: var(--destructive-fg-color);
 }

@@ -14,6 +14,7 @@ pub(crate) mod alerts;
 mod bluetooth;
 pub(crate) mod bus;
 mod custom;
+mod edit_buttons;
 mod grid;
 mod layout;
 mod media;
@@ -35,6 +36,7 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::Zwp
 use self::{
     bluetooth::Bluetooth,
     custom::Custom,
+    edit_buttons::EditButtons,
     grid::{Grid, Item},
     layout::Size,
     media::{Media, Song},
@@ -143,7 +145,7 @@ pub struct ControlCenter {
     volume_indicator: symbol::Symbol,
     grid: Rc<Grid>,
     edit: gtk::ToggleButton,
-    add_controls: gtk::Button,
+    edit_buttons: Rc<EditButtons>,
     gallery: Page,
     dark_style: gtk::ToggleButton,
     keep_awake: gtk::ToggleButton,
@@ -230,12 +232,7 @@ impl ControlCenter {
                 .tooltip_text(gettext("Edit Controls"))
                 .valign(gtk::Align::Center)
                 .build(),
-            add_controls: gtk::Button::builder()
-                .label(gettext("Add Controls"))
-                .css_classes(["add-controls", "sinks"])
-                .halign(gtk::Align::Center)
-                .margin_top(12)
-                .build(),
+            edit_buttons: EditButtons::new(),
             gallery: Page::new(&gettext("Add Controls"), false),
             dark_style: gtk::ToggleButton::new(),
             keep_awake: gtk::ToggleButton::new(),
@@ -357,10 +354,7 @@ impl ControlCenter {
         };
         content.append(&self.build_top());
         spaced(self.grid.widget.upcast_ref());
-        let add_controls = Slide::new(&self.add_controls);
-        add_controls.set_makes_room();
-        add_controls.set_visible(false);
-        content.append(&add_controls);
+        content.append(&self.edit_buttons.widget);
         self.build_editing();
         self.build_toggles();
         self.build_brightness(brightness_row);
@@ -489,10 +483,7 @@ impl ControlCenter {
             };
             let editing = edit.is_active();
             center.grid.set_editing(editing);
-            if let Some(shown) = center.add_controls.parent().and_downcast::<Slide>() {
-                // On the card's spring, as the card makes room for it.
-                shown.reveal(editing, Pose::scaled(0.8), Spring::SWIFT);
-            }
+            center.edit_buttons.show(editing);
             symbol::replace_on(
                 edit.upcast_ref(),
                 if editing {
@@ -508,14 +499,21 @@ impl ControlCenter {
             }));
         });
         self.add_page(&self.gallery);
-        let weak = Rc::downgrade(self);
-        self.add_controls.connect_clicked(move |button| {
-            // Not while it fades out.
-            if let Some(center) = weak.upgrade().filter(|center| center.edit.is_active()) {
-                center.show_left_out();
-                center.open_page(&center.gallery, button);
-            }
-        });
+        let (reset, add) = (Rc::downgrade(self), Rc::downgrade(self));
+        self.edit_buttons.connect(
+            &self.card,
+            move || {
+                if let Some(center) = reset.upgrade() {
+                    center.grid.reset();
+                }
+            },
+            move |button| {
+                if let Some(center) = add.upgrade() {
+                    center.show_left_out();
+                    center.open_page(&center.gallery, button);
+                }
+            },
+        );
     }
 
     fn show_left_out(self: &Rc<Self>) {
@@ -1576,7 +1574,7 @@ fn inset_tiles(glass: &Rc<Glass>, widget: &gtk::Widget) {
         "circle",
         "tile-icon",
         "badge",
-        "add-controls",
+        "edit-pill",
     ]
     .iter()
     .any(|class| widget.has_css_class(class))
