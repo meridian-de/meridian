@@ -15,6 +15,7 @@ use gio::DBusSignalFlags;
 use gtk4_session_lock::Instance;
 use meridian_dm::protocol::{self, Reply, Request, Session, User};
 use meridian_i18n::gettext;
+use meridian_motion::{Crossfade, Spring};
 
 use meridian_face::{Battery, Face, Keyboard, Power, look};
 
@@ -94,7 +95,7 @@ struct Greeter {
 
 struct Monitor {
     face: Face,
-    login: gtk::Stack,
+    login: Crossfade,
     people: gtk::Box,
     curtain: gtk::Box,
 }
@@ -441,7 +442,7 @@ impl Greeter {
     fn pick_user(self: &Rc<Self>, index: usize) {
         if index == self.user.get() {
             for monitor in self.monitors.borrow().iter() {
-                monitor.login.set_visible_child_name("you");
+                monitor.login.show(&monitor.face.prompt, Spring::QUICK);
                 monitor.face.entry.grab_focus();
             }
             return;
@@ -465,13 +466,10 @@ impl Greeter {
             .width_request(280)
             .css_classes(["lock-menu"])
             .build();
-        let login = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .vhomogeneous(false)
-            .build();
+        let login = Crossfade::default();
         face.set_bottom(&login);
-        login.add_named(&face.prompt, Some("you"));
-        login.add_named(&people, Some("people"));
+        login.add(&face.prompt);
+        login.add(&people);
         let curtain = gtk::Box::builder()
             .css_classes(["lock-curtain"])
             .can_target(false)
@@ -487,9 +485,9 @@ impl Greeter {
                 greeter.answer();
             }
         });
-        let shown = login.clone();
+        let (shown, listed) = (login.clone(), people.clone());
         face.person
-            .connect_clicked(move |_| shown.set_visible_child_name("people"));
+            .connect_clicked(move |_| shown.show(&listed, Spring::QUICK));
         face.window.add_controller(self.escape());
         let weak = Rc::downgrade(self);
         face.window.connect_destroy(move |window| {
@@ -559,8 +557,8 @@ impl Greeter {
             return;
         };
         if monitor.face.close_menu() {
-        } else if monitor.login.visible_child_name().as_deref() == Some("people") {
-            monitor.login.set_visible_child_name("you");
+        } else if monitor.login.shown().as_ref() == Some(monitor.people.upcast_ref()) {
+            monitor.login.show(&monitor.face.prompt, Spring::QUICK);
             monitor.face.entry.grab_focus();
         } else {
             self.answer.delete_text(0, None);
@@ -580,7 +578,7 @@ impl Greeter {
             face.avatar.set_custom_image(picture(user).as_ref());
             face.person.set_can_target(users.len() > 1);
             face.person.set_focusable(users.len() > 1);
-            monitor.login.set_visible_child_name("you");
+            monitor.login.show(&monitor.face.prompt, Spring::QUICK);
             while let Some(row) = monitor.people.first_child() {
                 monitor.people.remove(&row);
             }

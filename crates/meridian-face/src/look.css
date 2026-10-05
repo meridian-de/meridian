@@ -10,7 +10,7 @@ window.lock-screen {
     filter: blur(48px) brightness(0.72) saturate(1.3);
     transform: scale(1.1);
     opacity: 0;
-    transition: opacity 400ms ease;
+    transition: opacity var(--slow);
 }
 .lock-wallpaper.loaded {
     opacity: 1;
@@ -61,25 +61,6 @@ window.lock-screen {
 .lock-battery {
     font-feature-settings: "tnum";
 }
-/* A password refused shakes as a head does, a counted number of times; the
-   line under it says so in words. */
-@keyframes refused {
-    0% { transform: translateX(0); }
-    15% { transform: translateX(-12px); }
-    35% { transform: translateX(10px); }
-    55% { transform: translateX(-7px); }
-    75% { transform: translateX(4px); }
-    90% { transform: translateX(-2px); }
-    100% { transform: translateX(0); }
-}
-.lock-entry.refused {
-    animation: refused 450ms ease-in-out;
-}
-@media (prefers-reduced-motion: reduce) {
-    .lock-entry.refused {
-        animation: none;
-    }
-}
 .lock-media, .lock-notifications {
     margin-top: 24px;
     padding: 10px 12px;
@@ -91,7 +72,7 @@ window.lock-screen {
 .lock-curtain {
     background: black;
     opacity: 0;
-    transition: opacity 450ms ease-in-out;
+    transition: opacity var(--smooth);
 }
 .lock-curtain.drawn {
     opacity: 1;

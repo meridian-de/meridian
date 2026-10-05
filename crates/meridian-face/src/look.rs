@@ -11,27 +11,7 @@ const STYLE: &str = include_str!("look.css");
 
 /// Styles every window of the display as the lock screen is.
 pub fn add_style() {
-    let style = gtk::CssProvider::new();
-    style.load_from_string(STYLE);
-    // A provider made by hand does not know by itself that less motion is
-    // asked for.
-    if let Some(settings) = gtk::Settings::default() {
-        let reduced = |settings: &gtk::Settings, style: &gtk::CssProvider| {
-            style.set_prefers_reduced_motion(settings.gtk_interface_reduced_motion());
-        };
-        reduced(&settings, &style);
-        let style = style.clone();
-        settings.connect_gtk_interface_reduced_motion_notify(move |settings| {
-            reduced(settings, &style);
-        });
-    }
-    if let Some(display) = gtk::gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &style,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-    }
+    meridian_motion::add_timed_style(STYLE);
 }
 
 /// The time and the date now, the clock as `interface` says, where it is
@@ -53,6 +33,7 @@ pub fn password_entry(buffer: &gtk::PasswordEntryBuffer) -> gtk::PasswordEntry {
     entry.set_show_peek_icon(true);
     entry.set_property("placeholder-text", gettext("Password"));
     entry.add_css_class("lock-entry");
+    entry.add_css_class("shakes");
     entry.set_halign(gtk::Align::Center);
     if let Some(text) = entry.delegate().and_downcast::<gtk::Text>() {
         text.set_buffer(buffer);

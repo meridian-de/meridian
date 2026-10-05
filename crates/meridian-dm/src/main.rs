@@ -28,6 +28,7 @@ use meridian_dm::{
     users, vt,
     worker::{self, Seat, Session, WorkerLogin},
 };
+use meridian_motion::Spring;
 use zeroize::Zeroizing;
 
 const GREETER: &str = "meridian-greeter";
@@ -41,8 +42,9 @@ const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
 const TRIES: u32 = 3;
 const LASTING: Duration = Duration::from_secs(10);
 /// How long the login screen takes to fade to black once told a session
-/// started, as its style says, before the session is shown.
-const FADING: Duration = Duration::from_millis(450);
+/// started, on the spring its style has it on, before the session is
+/// shown.
+const FADING: Duration = Duration::from_millis(Spring::SMOOTH.css_millis());
 
 #[derive(Debug, thiserror::Error)]
 enum ManageError {

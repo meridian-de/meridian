@@ -11,7 +11,7 @@ pub mod look;
 
 use adw::prelude::*;
 use meridian_i18n::gettext;
-use meridian_motion::Spring;
+use meridian_motion::{Fade, Spring};
 
 use crate::look::{Feedback, column, label};
 pub use crate::{battery::Battery, keyboard::Keyboard};
@@ -20,7 +20,6 @@ const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 const MENU_GAP: f32 = 8.0;
-const MENU_FADE: Spring = Spring::SWIFT;
 
 /// What the power button offers. The login screen offers it all, logind
 /// asking for a password where it must. The lock offers only Suspend, and
@@ -92,7 +91,7 @@ impl Face {
             .build();
         layers.set_child(Some(&gtk::Box::new(gtk::Orientation::Vertical, 0)));
         layers.add_overlay(&content);
-        layers.add_overlay(&layout.menu);
+        layers.add_overlay(&layout.list);
         let corner = Corner::new(power, &feedback);
         layers.add_overlay(&corner.widget);
         window.set_child(Some(&layers));
@@ -136,18 +135,18 @@ impl Face {
                         }
                     }
                     match index {
-                        0 => show_menu(&layout_menu, true),
+                        0 => layout_menu.show(true),
                         1 => pages.set_visible_child_name("desktops"),
                         _ => pages.set_visible_child_name("power"),
                     }
                     if index > 0 {
-                        show_menu(&corner_menu, true);
+                        corner_menu.show(true);
                     }
                 } else {
                     if index == 0 {
-                        show_menu(&layout_menu, false);
+                        layout_menu.show(false);
                     } else if !toggles[1].is_active() && !toggles[2].is_active() {
-                        show_menu(&corner_menu, false);
+                        corner_menu.show(false);
                     }
                     if toggles.iter().all(|toggle| !toggle.is_active()) {
                         entry.grab_focus();
@@ -240,7 +239,7 @@ struct LayoutSwitch {
     button: gtk::ToggleButton,
     name: gtk::Label,
     list: gtk::Box,
-    menu: gtk::Revealer,
+    menu: Menu,
 }
 
 impl LayoutSwitch {
@@ -257,11 +256,8 @@ impl LayoutSwitch {
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["lock-menu"])
             .build();
-        let menu = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::Crossfade)
-            .child(&list)
-            .build();
-        let (above, under) = (menu.clone(), button.clone());
+        let menu = Menu::new(&list);
+        let (above, under) = (list.clone(), button.clone());
         layers.connect_get_child_position(move |layers, child| {
             if child != above.upcast_ref::<gtk::Widget>() {
                 return None;
@@ -291,7 +287,7 @@ impl LayoutSwitch {
 /// menu the last two open above them.
 pub struct Corner {
     widget: gtk::Box,
-    menu: gtk::Revealer,
+    menu: Menu,
     pages: gtk::Stack,
     battery: gtk::Box,
     battery_icon: gtk::Image,
@@ -337,15 +333,12 @@ impl Corner {
         let pages = gtk::Stack::builder()
             .vhomogeneous(false)
             .hhomogeneous(false)
+            .halign(gtk::Align::End)
             .css_classes(["lock-menu"])
             .build();
         pages.add_named(&desktops, Some("desktops"));
         pages.add_named(&power_menu(power, feedback, &power_button), Some("power"));
-        let menu = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::Crossfade)
-            .child(&pages)
-            .halign(gtk::Align::End)
-            .build();
+        let menu = Menu::new(&pages);
         let buttons = gtk::Box::builder()
             .spacing(8)
             .halign(gtk::Align::End)
@@ -361,7 +354,7 @@ impl Corner {
             .margin_end(24)
             .margin_bottom(24)
             .build();
-        widget.append(&menu);
+        widget.append(&pages);
         widget.append(&buttons);
         Self {
             widget,
@@ -378,10 +371,34 @@ impl Corner {
     }
 }
 
-fn show_menu(menu: &gtk::Revealer, shown: bool) {
-    let fade = if shown { 0.0 } else { MENU_FADE.response };
-    menu.set_transition_duration((fade * 1000.0) as u32);
-    menu.set_reveal_child(shown);
+#[derive(Clone)]
+struct Menu {
+    widget: gtk::Widget,
+    fade: Fade,
+}
+
+impl Menu {
+    fn new(widget: &impl IsA<gtk::Widget>) -> Self {
+        widget.set_visible(false);
+        Self {
+            widget: widget.clone().upcast(),
+            fade: Fade::new(widget),
+        }
+    }
+
+    fn show(&self, shown: bool) {
+        if shown {
+            self.widget.set_visible(true);
+            self.fade.set(true);
+            return;
+        }
+        let widget = self.widget.downgrade();
+        self.fade.to(false, Spring::SWIFT, move || {
+            if let Some(widget) = widget.upgrade() {
+                widget.set_visible(false);
+            }
+        });
+    }
 }
 
 fn power_menu(power: Power, feedback: &Feedback, opened: &gtk::ToggleButton) -> gtk::Box {

@@ -17,6 +17,7 @@ gtk4-session-lock = { version = "0.4", features = ["v1_2"] }
 meridian-dm = { path = "../meridian-dm" }
 meridian-face.workspace = true
 meridian-i18n.workspace = true
+meridian-motion = { workspace = true, features = ["gtk"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
