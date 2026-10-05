@@ -109,6 +109,14 @@ pub fn read(kept: Vec<(String, String)>) -> Vec<(String, Size)> {
     layout
 }
 
+/// The layout as it is kept.
+pub fn written(layout: &[(String, Size)]) -> Vec<(String, String)> {
+    layout
+        .iter()
+        .map(|(id, size)| (id.clone(), size.name().to_owned()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Cell, Size, pack, read};

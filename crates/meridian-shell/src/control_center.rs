@@ -89,6 +89,7 @@ const PROFILES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+const POWER_MODE_ICON: &str = "power-profile-balanced-symbolic";
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
 
 fn corner_toggle(icon: &str, tooltip: &str) -> gtk::ToggleButton {
@@ -151,6 +152,9 @@ pub struct ControlCenter {
     battery_pill: gtk::Label,
     volume_indicator: gtk::Stack,
     grid: Rc<Grid>,
+    edit: gtk::ToggleButton,
+    add_controls: gtk::Button,
+    gallery: Page,
     dark_style: gtk::ToggleButton,
     keep_awake: gtk::ToggleButton,
     power_mode: gtk::Button,
@@ -234,10 +238,23 @@ impl ControlCenter {
                 .build(),
             volume_indicator: symbol::new(None),
             grid,
+            edit: gtk::ToggleButton::builder()
+                .icon_name("document-edit-symbolic")
+                .css_classes(["circle", "sinks"])
+                .tooltip_text(gettext("Edit Controls"))
+                .valign(gtk::Align::Center)
+                .build(),
+            add_controls: gtk::Button::builder()
+                .label(gettext("Add Controls"))
+                .css_classes(["add-controls", "sinks"])
+                .margin_top(12)
+                .visible(false)
+                .build(),
+            gallery: Page::new(&gettext("Add Controls"), false),
             dark_style: gtk::ToggleButton::new(),
             keep_awake: gtk::ToggleButton::new(),
             power_mode: gtk::Button::builder().visible(false).build(),
-            power_mode_icon: symbol::new(Some("power-profile-balanced-symbolic")),
+            power_mode_icon: symbol::new(Some(POWER_MODE_ICON)),
             do_not_disturb: gtk::ToggleButton::new(),
             display,
             brightness: slider(&gettext("Brightness")),
@@ -311,6 +328,7 @@ impl ControlCenter {
         self.add_item(
             Item::new(
                 "media",
+                (&gettext("Media"), "audio-x-generic-symbolic"),
                 &[Size::Large, Size::Wide],
                 &self.media_tile,
                 move |size| {
@@ -350,6 +368,8 @@ impl ControlCenter {
         };
         content.append(&self.build_top());
         spaced(self.grid.widget.upcast_ref());
+        content.append(&self.add_controls);
+        self.build_editing();
         self.build_toggles();
         self.build_brightness(brightness_row);
         let display = gtk::Overlay::builder().child(&self.display).build();
@@ -359,12 +379,25 @@ impl ControlCenter {
             display.add_overlay(&night_light);
         }
         self.add_item(
-            Item::new("display", &[Size::Wide], &display, |_| ()).present_with(&self.display),
+            Item::new(
+                "display",
+                (&gettext("Display"), "display-brightness-symbolic"),
+                &[Size::Wide],
+                &display,
+                |_| (),
+            )
+            .present_with(&self.display),
             Some("displays"),
         );
         self.build_sound(sound_row);
         self.add_item(
-            Item::new("sound", &[Size::Wide], &self.sound, |_| ()),
+            Item::new(
+                "sound",
+                (&gettext("Sound"), "audio-volume-high-symbolic"),
+                &[Size::Wide],
+                &self.sound,
+                |_| (),
+            ),
             Some("sound"),
         );
         content.append(&self.notification_section);
@@ -420,6 +453,9 @@ impl ControlCenter {
         top.append(&screenshot);
         top.append(&self.battery_pill);
         top.append(&gtk::Box::builder().hexpand(true).build());
+        if self.grid.editable() {
+            top.append(&self.edit);
+        }
         for (icon, tooltip, action) in [
             (
                 "emblem-system-symbolic",
@@ -460,40 +496,94 @@ impl ControlCenter {
         top
     }
 
+    fn build_editing(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.edit.connect_toggled(move |edit| {
+            let Some(center) = weak.upgrade() else {
+                return;
+            };
+            let editing = edit.is_active();
+            center.grid.set_editing(editing);
+            center.add_controls.set_visible(editing);
+            edit.set_icon_name(if editing {
+                "object-select-symbolic"
+            } else {
+                "document-edit-symbolic"
+            });
+            edit.set_tooltip_text(Some(&if editing {
+                gettext("Done")
+            } else {
+                gettext("Edit Controls")
+            }));
+        });
+        self.add_page(&self.gallery);
+        let weak = Rc::downgrade(self);
+        self.add_controls.connect_clicked(move |button| {
+            if let Some(center) = weak.upgrade() {
+                center.show_left_out();
+                center.open_page(&center.gallery, button);
+            }
+        });
+    }
+
+    fn show_left_out(self: &Rc<Self>) {
+        let page = &self.gallery;
+        page.clear_choices();
+        let left_out = self.grid.left_out();
+        if left_out.is_empty() {
+            page.add_heading(&gettext("Every control is on the card"));
+        }
+        for (id, title, icon) in left_out {
+            let choice = page.add_choice(Some(&icon), &title, false);
+            let weak = Rc::downgrade(self);
+            choice.connect_clicked(move |_| {
+                if let Some(center) = weak.upgrade() {
+                    center.grid.put_back(&id);
+                    center.show_card(true);
+                }
+            });
+        }
+    }
+
     fn build_toggles(self: &Rc<Self>) {
         for (id, button, icon, title, settings_page) in [
             (
                 "dark-style",
                 self.dark_style.upcast_ref::<gtk::Button>(),
-                symbol::new(Some("weather-clear-night-symbolic")),
+                "weather-clear-night-symbolic",
                 gettext("Dark Style"),
                 "appearance",
             ),
             (
                 "keep-awake",
                 self.keep_awake.upcast_ref(),
-                symbol::new(Some("preferences-desktop-screensaver-symbolic")),
+                "preferences-desktop-screensaver-symbolic",
                 gettext("Keep the Screen On"),
                 "power",
             ),
             (
                 "power-mode",
                 &self.power_mode,
-                self.power_mode_icon.clone(),
+                POWER_MODE_ICON,
                 gettext("Power Mode"),
                 "power",
             ),
             (
                 "do-not-disturb",
                 self.do_not_disturb.upcast_ref(),
-                symbol::new(Some("notifications-disabled-symbolic")),
+                "notifications-disabled-symbolic",
                 gettext("Do Not Disturb"),
                 "notifications",
             ),
         ] {
-            let sized = plain_tile(button, &icon, &title);
+            let symbol = if button == self.power_mode.upcast_ref::<gtk::Button>() {
+                self.power_mode_icon.clone()
+            } else {
+                symbol::new(Some(icon))
+            };
+            let sized = plain_tile(button, &symbol, &title);
             self.add_item(
-                Item::new(id, BUTTON_SIZES, button, sized),
+                Item::new(id, (&title, icon), BUTTON_SIZES, button, sized),
                 Some(settings_page),
             );
         }
@@ -714,6 +804,7 @@ impl ControlCenter {
         self.add_item(
             Item::new(
                 id,
+                (name, icon),
                 &[Size::Medium, Size::Small],
                 &tile.widget,
                 move |size| {
@@ -846,6 +937,7 @@ impl ControlCenter {
             };
             center.unfold.stop();
             center.show_card(false);
+            center.edit.set_active(false);
             if let Some(notifications) = center.notifications.borrow().as_ref() {
                 notifications.hide_banners(false);
             }
@@ -1399,9 +1491,17 @@ impl Drop for ControlCenter {
 }
 
 fn inset_tiles(glass: &Rc<Glass>, widget: &gtk::Widget) {
-    let corners = if ["tile", "wide-tile", "small-tile", "circle", "tile-icon"]
-        .iter()
-        .any(|class| widget.has_css_class(class))
+    let corners = if [
+        "tile",
+        "wide-tile",
+        "small-tile",
+        "circle",
+        "tile-icon",
+        "badge",
+        "add-controls",
+    ]
+    .iter()
+    .any(|class| widget.has_css_class(class))
     {
         Some(Corners::Pill)
     } else if widget.has_css_class("media") {

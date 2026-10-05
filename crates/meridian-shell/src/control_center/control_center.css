@@ -200,3 +200,18 @@ popover.shell-menu > contents {
 .control-center button.choice:hover {
     background-color: var(--control-fill);
 }
+.control-center button.badge {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border-radius: 99px;
+    background-color: var(--control-hover);
+}
+.control-center button.add-controls {
+    min-height: 44px;
+    border-radius: 99px;
+    background-color: var(--control-fill);
+}
+.control-center button.add-controls:hover {
+    background-color: var(--control-hover);
+}

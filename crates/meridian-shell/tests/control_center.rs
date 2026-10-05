@@ -1665,6 +1665,77 @@ fn a_slider_held_still_opens_nothing() {
     assert!(center.menu_shown(), "the menu closed");
 }
 
+/// The button that lays the controls out, before Settings.
+const EDIT: (i32, i32) = (781, 74);
+const DARK_STYLE_BADGE: (i32, i32) = (575, 260);
+const ADD_CONTROLS: (i32, i32) = (748, 512);
+
+fn layout(center: &Center) -> String {
+    center.setting("org.meridian.control-center", "layout")
+}
+
+#[test]
+fn a_control_clicked_while_laying_out_takes_its_next_size() {
+    let center = Center::start();
+    center.open_menu();
+    let scheme = center.setting("org.gnome.desktop.interface", "color-scheme");
+    center.click_and_settle(EDIT);
+    center.click(DARK_STYLE);
+    wait_until("Dark Style medium", || {
+        layout(&center).contains("('dark-style', 'medium')")
+    });
+    assert_eq!(
+        center.setting("org.gnome.desktop.interface", "color-scheme"),
+        scheme,
+        "the dark style switched too"
+    );
+}
+
+#[test]
+fn a_control_is_taken_off_by_its_badge_and_put_back_from_the_list() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    center.click_and_settle(DARK_STYLE_BADGE);
+    wait_until("Dark Style taken off", || {
+        !layout(&center).contains("dark-style")
+    });
+    center.click_and_settle(ADD_CONTROLS);
+    center.click(choice(0));
+    wait_until("Dark Style put back at the end", || {
+        layout(&center).ends_with("('dark-style', 'small')]")
+    });
+}
+
+#[test]
+fn a_control_dragged_takes_the_place_of_another() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    center.session.compositor().drag(
+        (i32::midpoint(SLIDER_LEFT, SLIDER_RIGHT), VOLUME_Y),
+        NETWORK_PAGE,
+    );
+    wait_until("the sound first", || {
+        layout(&center).starts_with("[('sound', 'wide'), ('network', 'medium')")
+    });
+}
+
+#[test]
+fn closing_the_card_ends_laying_out() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    center.key("Escape");
+    wait_until("the menu to close", || !center.menu_shown());
+    center.open_menu();
+    let scheme = center.setting("org.gnome.desktop.interface", "color-scheme");
+    center.click(DARK_STYLE);
+    wait_until("the dark style switched", || {
+        center.setting("org.gnome.desktop.interface", "color-scheme") != scheme
+    });
+}
+
 #[test]
 fn the_media_keeps_its_size_with_nothing_playing() {
     let bottom = |missing: &[&str]| {

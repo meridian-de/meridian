@@ -29,7 +29,7 @@ msgid "Power Off, Restart or Suspend"
 msgstr ""
 
 #: crates/meridian-face/src/lib.rs:342 crates/meridian-face/src/lib.rs:400
-#: crates/meridian-shell/src/control_center.rs:484
+#: crates/meridian-shell/src/control_center.rs:522
 #: crates/meridian-shell/src/search.rs:178
 msgid "Suspend"
 msgstr ""
@@ -573,6 +573,7 @@ msgstr ""
 #: crates/meridian-settings/src/shortcuts.rs:527
 #: crates/meridian-settings/src/shortcuts.rs:575
 #: crates/meridian-settings/src/window_rules.rs:262
+#: crates/meridian-shell/src/control_center/grid.rs:152
 #: crates/meridian-shell/src/dock/items.rs:356
 msgid "Remove"
 msgstr ""
@@ -949,7 +950,8 @@ msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:19
 #: crates/meridian-settings/src/window.rs:53
-#: crates/meridian-shell/src/control_center.rs:227
+#: crates/meridian-shell/src/control_center.rs:233
+#: crates/meridian-shell/src/control_center.rs:427
 #: crates/meridian-shell/src/search.rs:40
 msgid "Sound"
 msgstr ""
@@ -1237,7 +1239,7 @@ msgid "Open Home Folder"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:170
-#: crates/meridian-shell/src/control_center.rs:464
+#: crates/meridian-shell/src/control_center.rs:502
 #: crates/meridian-shell/src/search.rs:172
 msgid "Lock Screen"
 msgstr ""
@@ -1279,7 +1281,7 @@ msgid "Search"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:188
-#: crates/meridian-shell/src/control_center.rs:446
+#: crates/meridian-shell/src/control_center.rs:481
 msgid "Take a Screenshot"
 msgstr ""
 
@@ -1319,8 +1321,8 @@ msgstr ""
 #: crates/meridian-settings/src/sound.rs:380
 #: crates/meridian-settings/ui/sound.blp:34
 #: crates/meridian-settings/ui/sound.blp:78
-#: crates/meridian-shell/src/control_center.rs:279
-#: crates/meridian-shell/src/control_center.rs:1073
+#: crates/meridian-shell/src/control_center.rs:298
+#: crates/meridian-shell/src/control_center.rs:1170
 msgid "Mute"
 msgstr ""
 
@@ -1393,7 +1395,7 @@ msgid "Network & Bluetooth"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:59
-#: crates/meridian-shell/src/control_center.rs:282
+#: crates/meridian-shell/src/control_center.rs:301
 #: crates/meridian-shell/src/search.rs:46
 msgid "Power"
 msgstr ""
@@ -2047,8 +2049,8 @@ msgid "Where panels and notifications open"
 msgstr ""
 
 #: crates/meridian-settings/ui/displays.blp:29
-#: crates/meridian-shell/src/control_center.rs:270
-#: crates/meridian-shell/src/control_center.rs:636
+#: crates/meridian-shell/src/control_center.rs:289
+#: crates/meridian-shell/src/control_center.rs:731
 msgid "Brightness"
 msgstr ""
 
@@ -2078,7 +2080,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/displays.blp:56
 #: crates/meridian-settings/ui/displays.blp:60
-#: crates/meridian-shell/src/control_center.rs:386
+#: crates/meridian-shell/src/control_center.rs:408
 msgid "Night Light"
 msgstr ""
 
@@ -2454,7 +2456,7 @@ msgid "Looked for while this page is open"
 msgstr ""
 
 #: crates/meridian-settings/ui/notifications.blp:7
-#: crates/meridian-shell/src/control_center.rs:524
+#: crates/meridian-shell/src/control_center.rs:614
 msgid "Do Not Disturb"
 msgstr ""
 
@@ -2471,7 +2473,7 @@ msgid "Each app that has sent a notification"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:6
-#: crates/meridian-shell/src/control_center.rs:517
+#: crates/meridian-shell/src/control_center.rs:607
 msgid "Power Mode"
 msgstr ""
 
@@ -2678,7 +2680,7 @@ msgstr ""
 #: crates/meridian-settings/ui/window.blp:5
 #: crates/meridian-settings/ui/window.blp:22
 #: crates/meridian-shell/src/apps.rs:185
-#: crates/meridian-shell/src/control_center.rs:459
+#: crates/meridian-shell/src/control_center.rs:497
 #: crates/meridian-shell/src/search_card.rs:688
 #: data/org.meridian.Settings.desktop.in:3
 msgid "Settings"
@@ -2726,7 +2728,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/sound.blp:16
 #: crates/meridian-settings/ui/sound.blp:60
-#: crates/meridian-shell/src/control_center.rs:280
+#: crates/meridian-shell/src/control_center.rs:299
 msgid "Volume"
 msgstr ""
 
@@ -3031,6 +3033,7 @@ msgid "Internet"
 msgstr ""
 
 #: crates/meridian-shell/src/app_grid/folders.rs:21
+#: crates/meridian-shell/src/control_center.rs:362
 msgid "Media"
 msgstr ""
 
@@ -3108,48 +3111,67 @@ msgstr ""
 msgid "Colour Picked"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:226
+#: crates/meridian-shell/src/control_center.rs:232
+#: crates/meridian-shell/src/control_center.rs:415
 msgid "Display"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:241
+#: crates/meridian-shell/src/control_center.rs:247
 msgid "Control Center"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:281
-#: crates/meridian-shell/src/control_center.rs:283
+#: crates/meridian-shell/src/control_center.rs:273
+#: crates/meridian-shell/src/control_center.rs:553
+msgid "Edit Controls"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:277
+#: crates/meridian-shell/src/control_center.rs:282
+msgid "Add Controls"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:300
+#: crates/meridian-shell/src/control_center.rs:302
 msgid "Sound Output"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:473
+#: crates/meridian-shell/src/control_center.rs:511
 msgid "Power Off or Log Out"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:485
+#: crates/meridian-shell/src/control_center.rs:523
 msgid "Restart…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:486
+#: crates/meridian-shell/src/control_center.rs:524
 msgid "Power Off…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:487
+#: crates/meridian-shell/src/control_center.rs:525
 msgid "Log Out…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:503
+#: crates/meridian-shell/src/control_center.rs:551
+msgid "Done"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:572
+msgid "Every control is on the card"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:593
 msgid "Dark Style"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:510
+#: crates/meridian-shell/src/control_center.rs:600
 msgid "Keep the Screen On"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:1071
+#: crates/meridian-shell/src/control_center.rs:1168
 msgid "Unmute"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:1138
+#: crates/meridian-shell/src/control_center.rs:1235
 #, rust-format
 msgid "Power Mode: {mode}"
 msgstr ""
