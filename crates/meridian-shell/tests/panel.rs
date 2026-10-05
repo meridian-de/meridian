@@ -872,6 +872,59 @@ fn the_bar_s_tooltips_are_glass() {
     );
 }
 
+#[test]
+fn a_button_hovered_on_glass_lights_up_as_much_as_without() {
+    let panel = glass_panel();
+    let width = panel.session.compositor().outputs()[0].width;
+    let lighter = hovered_lighter(&panel, width - 30, width - 120..width);
+    assert!(lighter > 0.085, "the button lights up by only {lighter}");
+}
+
+#[test]
+fn the_workspace_dots_hovered_on_glass_light_up_as_much_as_without() {
+    let panel = glass_panel();
+    wait_until("workspaces on the bar", || !panel.dots().is_empty());
+    let first = panel.dots()[0];
+    let lighter = hovered_lighter(&panel, first.0.midpoint(first.1), 20..220);
+    assert!(lighter > 0.085, "the dots light up by only {lighter}");
+}
+
+fn glass_panel() -> Panel {
+    Panel::start_with(&[
+        ("org/meridian/appearance", "glass", "true"),
+        ("org/meridian/panel", "style", "'floating'"),
+        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
+    ])
+}
+
+fn hovered_lighter(panel: &Panel, x: i32, across: std::ops::Range<i32>) -> f64 {
+    let compositor = panel.session.compositor();
+    let y = panel.usable_top() / 2;
+    compositor.move_pointer(x, 300);
+    compositor.settle();
+    let before = panel.screenshot();
+    // Into it, then along it: the bar sets in what the pointer moves over.
+    compositor.move_pointer(x - 1, y);
+    compositor.move_pointer(x, y);
+    compositor.settle();
+    let mut lit = Vec::new();
+    wait_until("it to light up", || {
+        let after = panel.screenshot();
+        lit = across
+            .clone()
+            .map(|x| luminance(after.pixel(x, y)) - luminance(before.pixel(x, y)))
+            .filter(|&lighter| lighter > 0.02)
+            .collect();
+        lit.len() > 10
+    });
+    lit.sort_by(f64::total_cmp);
+    lit[lit.len() / 2]
+}
+
+fn luminance([red, green, blue]: [u8; 3]) -> f64 {
+    (0.2126 * f64::from(red) + 0.7152 * f64::from(green) + 0.0722 * f64::from(blue)) / 255.0
+}
+
 fn tooltip_text(image: &Image, top: i32, width: i32) -> Option<(i32, i32)> {
     let white: Vec<(i32, i32)> = (top + 2..top + 60)
         .flat_map(|y| (width - 240..width).map(move |x| (x, y)))

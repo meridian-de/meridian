@@ -226,6 +226,7 @@ impl Panel {
         }) else {
             return;
         };
+        hovered.add_css_class(meridian_glass::TRANSIENT);
         glass.make(&hovered, Corners::Pill, Tier::Inset);
         let weak = Rc::downgrade(self);
         let handler = hovered.connect_state_flags_changed(move |_, _| {

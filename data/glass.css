@@ -16,7 +16,9 @@
      glass-dialog    4   a card body text goes over
      glass-backdrop  6   all of the screen
      glass-inset     1   a control set into another's glass, sent after it,
-                         keeping its own fill (no "glass" class)
+                         keeping its own fill (no "glass" class);
+                         "glass-transient" too while it is set in only while
+                         hovered or chosen
 
    and "light" too in the light style, with the contrast set light, or dark
    otherwise. The shapes sent are rounded as the parts' border-radius. A
@@ -33,9 +35,12 @@
     --backdrop-text-shadow: none;
     --backdrop-tile: alpha(white, 0.55);
     --backdrop-tile-shine: inset 0 1px alpha(white, 0.5), 0 1px 3px alpha(black, 0.08);
-    --control-fill: alpha(currentColor, 0.1);
-    --control-hover: alpha(currentColor, 0.16);
-    --control-pressed: alpha(currentColor, 0.22);
+    --plain-control-fill: alpha(currentColor, 0.1);
+    --plain-control-hover: alpha(currentColor, 0.16);
+    --plain-control-pressed: alpha(currentColor, 0.22);
+    --control-fill: var(--plain-control-fill);
+    --control-hover: var(--plain-control-hover);
+    --control-pressed: var(--plain-control-pressed);
     --row-hover: alpha(currentColor, 0.06);
 }
 @media (prefers-color-scheme: dark) {
@@ -75,6 +80,19 @@
 /* A control set into glass catches the light as the glass does. */
 .glass-inset {
     box-shadow: inset 0 0 0 1px alpha(white, 0.12), inset 0 1px alpha(white, 0.2);
+}
+/* One filled at rest is filled lightly enough for the glass to show
+   through it. One set in only while hovered or chosen keeps its fill, which
+   is all that marks it out, and what is inside either keeps its fill too. */
+.glass-inset:not(.glass-transient) {
+    --control-fill: alpha(currentColor, 0.04);
+    --control-hover: alpha(currentColor, 0.1);
+    --control-pressed: alpha(currentColor, 0.16);
+}
+.glass-inset * {
+    --control-fill: var(--plain-control-fill);
+    --control-hover: var(--plain-control-hover);
+    --control-pressed: var(--plain-control-pressed);
 }
 .glass-inset.light {
     box-shadow: inset 0 0 0 1px alpha(black, 0.05), inset 0 1px alpha(white, 0.35);

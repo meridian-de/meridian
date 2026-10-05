@@ -25,6 +25,8 @@ use self::protocol::{
 };
 
 const STYLE: &str = include_str!("../../../data/glass.css");
+/// A part set in only while hovered or chosen, which keeps its fill.
+pub const TRANSIENT: &str = "glass-transient";
 const LIST_RADIUS: i32 = 20;
 
 mod protocol {
@@ -375,8 +377,8 @@ impl Glass {
 
     /// Sets `widget` into the glass it is on, as [`Tier::Inset`], while
     /// `shows` holds for it: for a control with a fill of its own only
-    /// while it is hovered, chosen or being edited. A widget followed
-    /// already is left as it is.
+    /// while it is hovered, chosen or being edited, which keeps that fill
+    /// ([`TRANSIENT`]). A widget followed already is left as it is.
     pub fn make_while(
         self: &Rc<Self>,
         widget: &impl IsA<gtk::Widget>,
@@ -410,6 +412,7 @@ impl Glass {
             }
         });
         let widget = widget.as_ref();
+        widget.add_css_class(TRANSIENT);
         let changed = Rc::clone(&follow);
         widget.connect_state_flags_changed(move |widget, _| changed(widget));
         let changed = Rc::clone(&follow);

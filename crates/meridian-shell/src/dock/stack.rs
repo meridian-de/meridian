@@ -6,7 +6,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use adw::prelude::*;
 use gtk::gdk;
-use meridian_glass::Corners;
+use meridian_glass::{Corners, Tier};
 use meridian_i18n::gettext;
 
 use super::{
@@ -264,7 +264,7 @@ impl Dock {
             .build();
         self.show_popover(item, &popover);
         let glass = &self.shell.glass;
-        glass.make_while(&open, Corners::Pill, |_| true);
+        glass.make(&open, Corners::Pill, Tier::Inset);
         for cell in &cells {
             glass.make_while(cell, Corners::Radius(10), meridian_glass::lit);
         }

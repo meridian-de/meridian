@@ -2634,6 +2634,46 @@ fn one_is_dismissed_from_the_list() {
     notifier.wait_heard(DISMISSED);
 }
 
+#[test]
+fn a_notification_s_dismiss_hovered_on_glass_lights_up_as_much_as_without() {
+    let center =
+        Center::start_with(&[("org/gnome/desktop/interface", "color-scheme", "prefer-dark")]);
+    let _notifier = Notifier::send(&center.session, true);
+    wait_until("a banner", || center.banner_shown());
+    center.open_menu();
+    // Found by its color without glass.
+    let mut command = center.session.command("gsettings");
+    command.args(["set", "org.meridian.appearance", "glass", "true"]);
+    assert!(command.status().expect("gsettings runs").success());
+    thread::sleep(Duration::from_millis(700));
+    let compositor = center.session.compositor();
+    let (x, y) = LISTED_DISMISS;
+    compositor.move_pointer(x, y + 60);
+    compositor.settle();
+    let before = center.screenshot();
+    compositor.move_pointer(x - 1, y);
+    compositor.move_pointer(x, y);
+    compositor.settle();
+    let luminance = |[red, green, blue]: [u8; 3]| {
+        (0.2126 * f64::from(red) + 0.7152 * f64::from(green) + 0.0722 * f64::from(blue)) / 255.0
+    };
+    let mut lit = Vec::new();
+    wait_until("the dismiss button to light up", || {
+        let after = center.screenshot();
+        lit = (x - 14..=x + 14)
+            .map(|x| luminance(after.pixel(x, y - 10)) - luminance(before.pixel(x, y - 10)))
+            .filter(|&lighter| lighter > 0.015)
+            .collect();
+        lit.len() > 6
+    });
+    lit.sort_by(f64::total_cmp);
+    let lighter = lit[lit.len() / 2];
+    assert!(
+        lighter > 0.045,
+        "the dismiss button lights up by only {lighter}"
+    );
+}
+
 fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
     let session = Session::builder()
         .system_bus()
