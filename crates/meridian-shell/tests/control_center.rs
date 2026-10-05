@@ -1842,8 +1842,8 @@ fn a_control_dragged_follows_the_pointer_and_glides_back_to_its_place() {
     center.open_menu();
     center.click_and_settle(EDIT);
     let compositor = center.session.compositor();
-    // Within its own place, which it keeps.
-    let held = (DARK_STYLE.0 + 50, DARK_STYLE.1);
+    // Less than half a column on, it keeps its own place.
+    let held = (DARK_STYLE.0 + 30, DARK_STYLE.1);
     compositor.hold_dragged(DARK_STYLE, held);
     wait_until("the control under the pointer", || {
         dark_style_at(&center, DARK_STYLE.1).is_some_and(|x| (x - held.0).abs() <= 3)
@@ -1856,6 +1856,126 @@ fn a_control_dragged_follows_the_pointer_and_glides_back_to_its_place() {
         x.is_some_and(|x| (x - DARK_STYLE.0).abs() <= 3)
     });
     assert!(between, "it jumped back");
+}
+
+fn lit_across(center: &Center, y: i32) -> Option<(i32, i32)> {
+    let image = center.screenshot();
+    let lit: Vec<i32> = (540..940)
+        .filter(|&x| close_to(image.pixel(x, y), ACCENT, 8))
+        .collect();
+    Some((*lit.first()?, *lit.last()?))
+}
+
+#[test]
+fn a_control_put_at_another_size_shrinks_to_it() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        (
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "'prefer-dark'",
+        ),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    let icon = lit_across(&center, DARK_STYLE.1).map(|(from, to)| to - from);
+    assert!(
+        icon.is_some_and(|icon| icon < 45),
+        "Dark Style on: {icon:?}"
+    );
+    // Compact tiles light the full pill instead of only the round icon, once its color
+    // has faded in: wider than that at first, and narrower as it goes.
+    center.click(DARK_STYLE);
+    let mut widths = Vec::new();
+    wait_until("Dark Style small", || {
+        if let Some(width) = lit_across(&center, DARK_STYLE.1)
+            .map(|(from, to)| to - from)
+            .filter(|&width| width > 45)
+        {
+            widths.push(width);
+        }
+        widths.len() > 3
+            && widths[widths.len() - 3..]
+                .iter()
+                .all(|&width| width == widths[widths.len() - 1])
+    });
+    let small = widths[widths.len() - 1];
+    assert!(
+        widths.iter().any(|&width| width > small + 8),
+        "it was small at once: {widths:?}"
+    );
+}
+
+#[test]
+fn a_control_dragged_over_the_sliders_leaves_the_others_where_they_are() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    let kept = layout(&center);
+    let compositor = center.session.compositor();
+    // Put after a slider, it would only go back up into the room it
+    // left, the small ones beside it moved for nothing.
+    compositor.hold_dragged(DARK_STYLE, (DARK_STYLE.0, BRIGHTNESS_Y));
+    for x in (DARK_STYLE.0..DARK_STYLE.0 + 40).step_by(8) {
+        compositor.move_pointer(x, VOLUME_Y);
+        compositor.settle();
+    }
+    compositor.release();
+    compositor.settle();
+    assert_eq!(layout(&center), kept);
+}
+
+#[test]
+fn the_badges_fade_in_as_the_controls_are_laid_out_and_out_after() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    center.open_menu();
+    let under = center
+        .screenshot()
+        .pixel(DARK_STYLE_BADGE.0, DARK_STYLE_BADGE.1);
+    let mut seen = Vec::new();
+    let mut fades = |center: &Center| {
+        center.click(EDIT);
+        seen.clear();
+        wait_until("the badge to settle", || {
+            seen.push(
+                center
+                    .screenshot()
+                    .pixel(DARK_STYLE_BADGE.0, DARK_STYLE_BADGE.1),
+            );
+            seen.len() > 3
+                && seen[seen.len() - 3..]
+                    .iter()
+                    .all(|&pixel| pixel == seen[seen.len() - 1])
+        });
+        let last = seen[seen.len() - 1];
+        seen.iter()
+            .any(|&pixel| !close_to(pixel, under, 3) && !close_to(pixel, last, 3))
+    };
+    assert!(fades(&center), "the badge showed at once");
+    assert!(fades(&center), "the badge went at once");
+    assert!(close_to(seen[seen.len() - 1], under, 3), "the badge stayed");
+}
+
+#[test]
+fn a_control_dragged_off_the_card_stays_at_its_edge() {
+    let center = Center::start_with(&[(
+        "org/gnome/desktop/interface",
+        "color-scheme",
+        "'prefer-dark'",
+    )]);
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    let compositor = center.session.compositor();
+    let at_rest = dark_style_at(&center, DARK_STYLE.1).expect("Dark Style on");
+    compositor.hold_dragged(DARK_STYLE, (DARK_STYLE.0 - 300, DARK_STYLE.1));
+    let held = dark_style_at(&center, DARK_STYLE.1);
+    compositor.release();
+    // Its place is at the left edge already.
+    assert_eq!(held, Some(at_rest));
 }
 
 #[test]
@@ -3116,4 +3236,32 @@ fn a_level_shown_over_a_song_takes_its_own_size() {
     wait_until("the level as large as by itself", || {
         pill_bounds(&center) == level
     });
+}
+
+#[test]
+fn the_notifications_move_down_for_add_controls_rather_than_jump() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/notifications", "show-banners", "false"),
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    let _notifier = Notifier::send(&center.session, false);
+    center.open_menu();
+    // The top of what is listed, down the side Clear All is on.
+    let list_top = |center: &Center| {
+        let image = center.screenshot();
+        (555..760).find(|&y| !close_to(image.pixel(CLEAR_ALL.0, y), MENU_COLOR, 8))
+    };
+    let mut seen = vec![list_top(&center).expect("the list")];
+    center.click(EDIT);
+    wait_until("the list moved down", || {
+        let top = list_top(&center).expect("the list");
+        seen.push(top);
+        top > seen[0] + 30 && seen[seen.len() - 2] == top
+    });
+    let last = seen[seen.len() - 1];
+    assert!(
+        seen.iter().any(|&top| top > seen[0] + 5 && top < last - 5),
+        "it jumped: {seen:?}"
+    );
 }

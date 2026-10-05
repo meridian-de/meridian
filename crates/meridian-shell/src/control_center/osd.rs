@@ -39,7 +39,7 @@ const DOCK_ICON_SIZE: i32 = 48;
 pub struct Osd {
     window: gtk::Window,
     setting: gtk::Box,
-    icon: gtk::Stack,
+    icon: symbol::Symbol,
     level: gtk::LevelBar,
     song: gtk::Box,
     cover: gtk::Image,

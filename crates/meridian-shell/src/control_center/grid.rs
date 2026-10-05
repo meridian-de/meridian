@@ -11,8 +11,11 @@ use std::{
 use adw::prelude::*;
 use meridian_i18n::gettext;
 
-use super::layout::{self, COLUMNS, Size};
-use crate::{motion, slide::Slide};
+use super::layout::{self, COLUMNS, SPACING, Size};
+use crate::{
+    motion::{self, Spring},
+    slide::{Pose, Slide},
+};
 
 const SCHEMA: &str = "org.meridian.control-center";
 const DEFAULT_LAYOUT: &[(&str, Size)] = &[
@@ -73,11 +76,11 @@ struct Slot {
     widget: Slide,
     shield: gtk::Box,
     badge: gtk::Button,
+    badge_shown: Slide,
 }
 
 struct Moving {
     id: String,
-    start: (f64, f64),
     from: (f64, f64),
     went: (f64, f64),
     layout: Vec<(String, Size)>,
@@ -97,8 +100,8 @@ impl Grid {
     pub fn new(arranged: impl Fn(&gtk::Widget) + 'static) -> Rc<Self> {
         let grid = Rc::new(Self {
             widget: gtk::Grid::builder()
-                .column_spacing(12)
-                .row_spacing(12)
+                .column_spacing(SPACING)
+                .row_spacing(SPACING)
                 .column_homogeneous(true)
                 .build(),
             slots: RefCell::default(),
@@ -141,19 +144,24 @@ impl Grid {
             .icon_name("list-remove-symbolic")
             .tooltip_text(gettext("Remove"))
             .css_classes(["badge"])
-            .halign(gtk::Align::Start)
-            .valign(gtk::Align::Start)
-            .visible(false)
             .build();
+        let badge_shown = Slide::new(&badge);
+        badge_shown.set_halign(gtk::Align::Start);
+        badge_shown.set_valign(gtk::Align::Start);
+        // Kept laid out and faded, so that editing begins without every
+        // badge to lay out in one frame.
+        badge_shown.set_shown(false);
+        badge_shown.set_can_target(false);
         let overlay = gtk::Overlay::builder().child(&item.widget).build();
         overlay.add_overlay(&shield);
-        overlay.add_overlay(&badge);
+        overlay.add_overlay(&badge_shown);
         let widget = Slide::new(&overlay);
         widget.set_glides();
         let id = item.id.clone();
         let weak = Rc::downgrade(self);
         badge.connect_clicked(move |_| {
-            if let Some(grid) = weak.upgrade() {
+            // Not while it fades out.
+            if let Some(grid) = weak.upgrade().filter(|grid| grid.editing.get()) {
                 grid.take_off(&id);
             }
         });
@@ -168,6 +176,7 @@ impl Grid {
             widget,
             shield,
             badge,
+            badge_shown,
         }));
         self.arrange();
     }
@@ -178,9 +187,10 @@ impl Grid {
         self.editing.set(editing);
         for slot in self.slots.borrow().iter() {
             slot.shield.set_visible(editing);
-            slot.badge.set_visible(editing);
+            slot.badge_shown.set_can_target(editing);
+            slot.badge_shown
+                .show(editing, Pose::scaled(0.5), Spring::QUICK, || ());
         }
-        super::parts::set_class(&self.widget, "editing", editing);
     }
 
     /// The controls not on the card that it could show: each one's id,
@@ -265,18 +275,8 @@ impl Grid {
             .borrow()
             .as_ref()
             .map_or_else(|| self.layout(), |moving| moving.layout.clone());
-        let slots = self.slots.borrow();
-        let shown: Vec<(&Rc<Slot>, Size)> = layout
-            .into_iter()
-            .filter_map(|(id, size)| {
-                let slot = slots.iter().find(|slot| slot.item.id == id)?;
-                slot.item
-                    .widget
-                    .get_visible()
-                    .then(|| (slot, slot.item.size_for(size)))
-            })
-            .collect();
-        for slot in slots.iter() {
+        let shown = self.shown(&layout);
+        for slot in self.slots.borrow().iter() {
             if slot.widget.parent().is_some()
                 && !shown.iter().any(|(kept, _)| Rc::ptr_eq(kept, slot))
             {
@@ -284,8 +284,14 @@ impl Grid {
             }
         }
         let sizes: Vec<Size> = shown.iter().map(|&(_, size)| size).collect();
-        for (&(slot, size), cell) in shown.iter().zip(layout::pack(&sizes)) {
-            (slot.item.resize)(size);
+        for ((slot, size), cell) in shown.iter().zip(layout::pack(&sizes)) {
+            (slot.item.resize)(*size);
+            // Small, a control is round, in the middle of its column.
+            slot.widget.set_halign(if *size == Size::Small {
+                gtk::Align::Center
+            } else {
+                gtk::Align::Fill
+            });
             // Taken out and put back, a control would lose a drag of it.
             if slot.widget.parent().is_some() {
                 let place = self
@@ -323,21 +329,6 @@ impl Grid {
             .borrow()
             .iter()
             .find(|slot| slot.item.id == id)
-            .cloned()
-    }
-
-    fn slot_placed_at(&self, x: f64, y: f64) -> Option<Rc<Slot>> {
-        let point = gtk::graphene::Point::new(x as f32, y as f32);
-        self.slots
-            .borrow()
-            .iter()
-            .find(|slot| {
-                slot.widget.parent().is_some()
-                    && slot
-                        .widget
-                        .compute_bounds(&self.widget)
-                        .is_some_and(|bounds| bounds.contains_point(&point))
-            })
             .cloned()
     }
 
@@ -380,7 +371,6 @@ impl Grid {
             let from = slot.widget.drawn_at().unwrap_or_default();
             grid.moving.replace(Some(Moving {
                 id: slot.item.id.clone(),
-                start: (x, y),
                 from,
                 went: (0.0, 0.0),
                 layout: grid.layout(),
@@ -411,7 +401,7 @@ impl Grid {
     }
 
     fn drag_to(&self, dx: f64, dy: f64) {
-        let (start, from, id, lifted) = {
+        let (from, id, lifted) = {
             let mut moving = self.moving.borrow_mut();
             let Some(moving) = moving.as_mut() else {
                 return;
@@ -425,37 +415,96 @@ impl Grid {
                 return;
             }
             moving.went = (dx, dy);
-            (moving.start, moving.from, moving.id.clone(), lifted)
+            (moving.from, moving.id.clone(), lifted)
         };
-        if let Some(dragged) = self.slot(&id) {
-            if lifted {
-                // Over the others, and out of the way of finding what is
-                // under the pointer.
-                dragged
+        let Some(dragged) = self.slot(&id) else {
+            return;
+        };
+        if lifted {
+            // Over the others, and out of the way of their clicks.
+            dragged
+                .widget
+                .insert_before(&self.widget, None::<&gtk::Widget>);
+            dragged.widget.set_can_target(false);
+        }
+        // Kept within the grid, however far the pointer goes.
+        let (width, height) = (
+            f64::from(dragged.widget.width()),
+            f64::from(dragged.widget.height()),
+        );
+        let at = (
+            (from.0 + dx).clamp(0.0, (f64::from(self.widget.width()) - width).max(0.0)),
+            (from.1 + dy).clamp(0.0, (f64::from(self.widget.height()) - height).max(0.0)),
+        );
+        dragged.widget.hold_at(Some(at));
+        let middle = (at.0 + width / 2.0, at.1 + height / 2.0);
+        if self.move_nearest(&id, middle) {
+            self.arrange();
+        }
+    }
+
+    fn move_nearest(&self, id: &str, middle: (f64, f64)) -> bool {
+        let mut moving = self.moving.borrow_mut();
+        let Some(layout) = moving.as_mut().map(|moving| &mut moving.layout) else {
+            return false;
+        };
+        let width = f64::from(self.widget.width());
+        let shown = self.shown(layout);
+        let Some(from) = shown.iter().position(|(slot, _)| slot.item.id == id) else {
+            return false;
+        };
+        let sizes: Vec<Size> = shown.iter().map(|&(_, size)| size).collect();
+        let heights: Vec<f64> = shown
+            .iter()
+            .map(|(slot, size)| {
+                let across = size.across(width).round() as i32;
+                f64::from(slot.widget.measure(gtk::Orientation::Vertical, across).1)
+            })
+            .collect();
+        let to = layout::nearest_place(&sizes, &heights, from, middle, width);
+        if to == from {
+            return false;
+        }
+        let others: Vec<String> = shown
+            .iter()
+            .filter(|(slot, _)| slot.item.id != id)
+            .map(|(slot, _)| slot.item.id.clone())
+            .collect();
+        let Some(at) = layout.iter().position(|(kept, _)| kept == id) else {
+            return false;
+        };
+        let dragged = layout.remove(at);
+        // Before the one shown that it takes the place of, or after the last.
+        let before = others.get(to).map_or_else(
+            || {
+                others
+                    .last()
+                    .and_then(|last| layout.iter().position(|(kept, _)| kept == last))
+                    .map_or(layout.len(), |last| last + 1)
+            },
+            |next| {
+                layout
+                    .iter()
+                    .position(|(kept, _)| kept == next)
+                    .unwrap_or(layout.len())
+            },
+        );
+        layout.insert(before, dragged);
+        true
+    }
+
+    fn shown(&self, layout: &[(String, Size)]) -> Vec<(Rc<Slot>, Size)> {
+        let slots = self.slots.borrow();
+        layout
+            .iter()
+            .filter_map(|(id, size)| {
+                let slot = slots.iter().find(|slot| slot.item.id == *id)?;
+                slot.item
                     .widget
-                    .insert_before(&self.widget, None::<&gtk::Widget>);
-                dragged.widget.set_can_target(false);
-            }
-            dragged.widget.hold_at(Some((from.0 + dx, from.1 + dy)));
-        }
-        let Some(under) = self.slot_placed_at(start.0 + dx, start.1 + dy) else {
-            return;
-        };
-        if under.item.id == id {
-            return;
-        }
-        if let Some(moving) = self.moving.borrow_mut().as_mut() {
-            let layout = &mut moving.layout;
-            let (Some(from), Some(to)) = (
-                layout.iter().position(|(kept, _)| *kept == id),
-                layout.iter().position(|(kept, _)| *kept == under.item.id),
-            ) else {
-                return;
-            };
-            let dragged = layout.remove(from);
-            layout.insert(to, dragged);
-        }
-        self.arrange();
+                    .get_visible()
+                    .then(|| (Rc::clone(slot), slot.item.size_for(*size)))
+            })
+            .collect()
     }
 
     fn drop_moving(&self) {

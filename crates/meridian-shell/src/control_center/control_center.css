@@ -94,6 +94,10 @@ popover.shell-menu > contents {
     border-radius: 99px;
     background-color: var(--control-fill);
 }
+.control-center .small-icon {
+    min-width: 40px;
+    margin-left: 10px;
+}
 .control-center button.small-tile:hover {
     background-color: var(--control-hover);
 }
@@ -208,8 +212,11 @@ popover.shell-menu > contents {
     background-color: var(--control-hover);
 }
 .control-center button.add-controls {
-    min-height: 44px;
+    min-height: 28px;
+    padding: 0 14px;
     border-radius: 99px;
+    font-size: 13px;
+    font-weight: 500;
     background-color: var(--control-fill);
 }
 .control-center button.add-controls:hover {

@@ -137,10 +137,10 @@ pub struct ControlCenter {
     indicators: gtk::Box,
     last_indicator: RefCell<Option<gtk::Widget>>,
     battery_indicator: gtk::Box,
-    battery_icon: gtk::Stack,
+    battery_icon: symbol::Symbol,
     battery_level: gtk::Label,
     battery_pill: gtk::Label,
-    volume_indicator: gtk::Stack,
+    volume_indicator: symbol::Symbol,
     grid: Rc<Grid>,
     edit: gtk::ToggleButton,
     add_controls: gtk::Button,
@@ -148,7 +148,7 @@ pub struct ControlCenter {
     dark_style: gtk::ToggleButton,
     keep_awake: gtk::ToggleButton,
     power_mode: gtk::Button,
-    power_mode_icon: gtk::Stack,
+    power_mode_icon: symbol::Symbol,
     do_not_disturb: gtk::ToggleButton,
     microphone: gtk::ToggleButton,
     display: gtk::Box,
@@ -233,8 +233,8 @@ impl ControlCenter {
             add_controls: gtk::Button::builder()
                 .label(gettext("Add Controls"))
                 .css_classes(["add-controls", "sinks"])
+                .halign(gtk::Align::Center)
                 .margin_top(12)
-                .visible(false)
                 .build(),
             gallery: Page::new(&gettext("Add Controls"), false),
             dark_style: gtk::ToggleButton::new(),
@@ -357,7 +357,10 @@ impl ControlCenter {
         };
         content.append(&self.build_top());
         spaced(self.grid.widget.upcast_ref());
-        content.append(&self.add_controls);
+        let add_controls = Slide::new(&self.add_controls);
+        add_controls.set_makes_room();
+        add_controls.set_visible(false);
+        content.append(&add_controls);
         self.build_editing();
         self.build_toggles();
         self.build_brightness(brightness_row);
@@ -486,12 +489,18 @@ impl ControlCenter {
             };
             let editing = edit.is_active();
             center.grid.set_editing(editing);
-            center.add_controls.set_visible(editing);
-            edit.set_icon_name(if editing {
-                "object-select-symbolic"
-            } else {
-                "document-edit-symbolic"
-            });
+            if let Some(shown) = center.add_controls.parent().and_downcast::<Slide>() {
+                // On the card's spring, as the card makes room for it.
+                shown.reveal(editing, Pose::scaled(0.8), Spring::SWIFT);
+            }
+            symbol::replace_on(
+                edit.upcast_ref(),
+                if editing {
+                    "object-select-symbolic"
+                } else {
+                    "document-edit-symbolic"
+                },
+            );
             edit.set_tooltip_text(Some(&if editing {
                 gettext("Done")
             } else {
@@ -501,7 +510,8 @@ impl ControlCenter {
         self.add_page(&self.gallery);
         let weak = Rc::downgrade(self);
         self.add_controls.connect_clicked(move |button| {
-            if let Some(center) = weak.upgrade() {
+            // Not while it fades out.
+            if let Some(center) = weak.upgrade().filter(|center| center.edit.is_active()) {
                 center.show_left_out();
                 center.open_page(&center.gallery, button);
             }
@@ -884,7 +894,7 @@ impl ControlCenter {
 
     /// An icon in the bar, after the ones added before it and before the
     /// volume.
-    pub fn add_indicator(&self) -> gtk::Stack {
+    pub fn add_indicator(&self) -> symbol::Symbol {
         let image = symbol::new(None);
         image.set_visible(false);
         self.indicators

@@ -119,7 +119,7 @@ impl Page {
 pub struct Tile {
     pub widget: gtk::Box,
     pub toggle: gtk::ToggleButton,
-    pub icon: gtk::Stack,
+    pub icon: symbol::Symbol,
     pub title: gtk::Label,
     pub subtitle: gtk::Label,
     pub opener: gtk::Button,
@@ -187,11 +187,6 @@ impl Tile {
         let small = size == Size::Small;
         self.opener.set_visible(!small);
         set_class(&self.widget, "small", small);
-        self.widget.set_halign(if small {
-            gtk::Align::Center
-        } else {
-            gtk::Align::Fill
-        });
     }
 
     /// Shows it on or off, which is not the user switching it.
@@ -212,7 +207,7 @@ impl Tile {
 /// subtitle.
 pub fn plain_tile(
     button: &impl IsA<gtk::Button>,
-    symbol: &gtk::Stack,
+    symbol: &symbol::Symbol,
     title: &str,
 ) -> (impl Fn(Size) + 'static, gtk::Label) {
     let button = button.as_ref();
@@ -231,21 +226,13 @@ pub fn plain_tile(
     let sized = move |size: Size| {
         let small = size == Size::Small;
         labels.set_visible(!small);
-        inside.set_halign(if small {
-            gtk::Align::Center
-        } else {
-            gtk::Align::Fill
-        });
         set_class(&button, "small-tile", small);
         set_class(&button, "wide-tile", !small);
         button.set_hexpand(!small);
-        button.set_halign(if small {
-            gtk::Align::Center
-        } else {
-            gtk::Align::Fill
-        });
-        // Small, the whole tile lights up rather than a round icon in it.
+        // Small, the whole tile lights up rather than a round icon in it,
+        // which stays where it was for the tile to shrink around it.
         set_class(&icon, "tile-icon", !small);
+        set_class(&icon, "small-icon", small);
         if small {
             Glass::shared().unmake(&icon);
         }

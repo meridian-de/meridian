@@ -141,7 +141,7 @@ pub struct Sprung {
 
 struct Inner {
     value: Cell<Animated>,
-    time: Cell<(Instant, Instant)>,
+    time: Cell<(Instant, Instant, Option<i64>)>,
     at: Cell<f64>,
     moved: Box<dyn Fn(f64)>,
     moving: RefCell<Option<(gtk::TickCallbackId, glib::SignalHandlerId)>>,
@@ -154,11 +154,14 @@ impl Inner {
         (self.moved)(value);
     }
 
-    fn step(&self) -> Instant {
-        let (time, told) = self.time.get();
-        let now = Instant::now();
-        let time = time + now.saturating_duration_since(told).min(MOST_STEP);
-        self.time.set((time, now));
+    fn step(&self, frame: i64) -> Instant {
+        let (time, sent, last) = self.time.get();
+        let took = last.map_or_else(
+            || sent.elapsed(),
+            |last| Duration::from_micros(u64::try_from(frame - last).unwrap_or(0)),
+        );
+        let time = time + took.min(MOST_STEP);
+        self.time.set((time, sent, Some(frame)));
         time
     }
 
@@ -187,7 +190,7 @@ impl Sprung {
             widget: widget.upcast_ref().downgrade(),
             inner: Rc::new(Inner {
                 value: Cell::new(Animated::at(value)),
-                time: Cell::new((Instant::now(), Instant::now())),
+                time: Cell::new((Instant::now(), Instant::now(), None)),
                 at: Cell::new(value),
                 moved: Box::new(moved),
                 moving: RefCell::default(),
@@ -199,6 +202,11 @@ impl Sprung {
     /// Where it is as of the last frame, the same all through one.
     pub fn value(&self) -> f64 {
         self.inner.at.get()
+    }
+
+    /// Where it was last sent, or put.
+    pub fn target(&self) -> f64 {
+        self.inner.value.get().target()
     }
 
     /// Puts it at `value` at once.
@@ -221,32 +229,68 @@ impl Sprung {
     /// then runs `done`: at once without animations, or while the widget is
     /// not shown. Sent elsewhere first, `done` is not run.
     pub fn to(&self, to: f64, spring: Spring, done: impl FnOnce() + 'static) {
+        self.send(
+            spring,
+            |value, spring, now| value.toward(to, spring, now),
+            Some(Box::new(done)),
+        );
+    }
+
+    /// Moves it `by` at once, keeping its speed, and sends it on from there
+    /// to where it was going on `spring` without going past; what waits for
+    /// it to arrive still does.
+    pub fn shift(&self, by: f64, spring: Spring) {
+        self.send(
+            spring,
+            |value, spring, now| {
+                Animated::landing(
+                    value.value(now) + by,
+                    value.velocity(now),
+                    value.target(),
+                    spring,
+                    now,
+                )
+            },
+            None,
+        );
+    }
+
+    fn send(
+        &self,
+        spring: Spring,
+        sent: impl FnOnce(Animated, Spring, Instant) -> Animated,
+        done: Option<Box<dyn FnOnce()>>,
+    ) {
         if self.inner.moving.borrow().is_none() {
             let now = Instant::now();
-            self.inner.time.set((now, now));
+            self.inner.time.set((now, now, None));
         }
         let now = self.inner.time.get().0;
-        let sent = self
-            .inner
-            .value
-            .get()
-            .toward(to, spring.at_speed(speed()), now);
+        let sent = sent(self.inner.value.get(), spring.at_speed(speed()), now);
+        let to = sent.target();
         let widget = self.widget.upgrade().filter(WidgetExt::is_mapped);
         let Some(widget) = widget.filter(|_| enabled() && !sent.done(now)) else {
+            let done = done.or_else(|| self.inner.done.take());
             self.set(to);
-            done();
+            if let Some(done) = done {
+                done();
+            }
             return;
         };
         self.inner.value.set(sent);
-        self.inner.done.replace(Some(Box::new(done)));
+        // Shifted, it is somewhere else at once.
+        self.inner.at.set(sent.value(now));
+        if let Some(done) = done {
+            self.inner.done.replace(Some(done));
+        }
         if self.inner.moving.borrow().is_some() {
             return;
         }
         // Held by its frames, so that it arrives though nothing else keeps
         // it.
         let inner = Rc::clone(&self.inner);
-        let tick = widget.add_tick_callback(move |widget, _| {
-            let now = inner.step();
+        let tick = widget.add_tick_callback(move |widget, clock| {
+            let now = inner.step(clock.frame_time());
             let value = inner.value.get();
             if value.near(now, NEAR) {
                 inner.arrive(widget);

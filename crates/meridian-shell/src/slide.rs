@@ -1,7 +1,8 @@
 //! A widget holding one child, drawn moved and scaled from where it is
 //! laid out: moving it is only allocating it again, never measuring it, and
 //! it can move by less than a pixel. One told to glide goes to a new place
-//! in its parent from where it was seen, rather than jumping there.
+//! in its parent, and grows or shrinks to a new size, from where and as it
+//! was seen, rather than jumping there.
 
 use std::cell::{Cell, OnceCell};
 
@@ -69,13 +70,19 @@ mod imp {
         /// it does not.
         pub shown: OnceCell<Sprung>,
         pub aside: Cell<Pose>,
-        /// Whether it glides to a new place, and its way there: from 1,
-        /// `glide_from` away from it, to 0.
-        pub glides: Cell<bool>,
-        pub glide: OnceCell<Sprung>,
-        pub glide_from: Cell<(f64, f64)>,
-        /// Where in its parent it was last laid out, while it is shown.
-        pub placed: Cell<Option<(f64, f64)>>,
+        /// While it glides: how far right and down of its place the child
+        /// is drawn, and how much wider and taller than it; each going to
+        /// none.
+        pub glide: OnceCell<[Sprung; 4]>,
+        /// Where in its parent it was last laid out, and its size, while it
+        /// is shown.
+        pub placed: Cell<Option<[f64; 4]>>,
+        /// While it is laid out, when its springs moving need not lay it
+        /// out again.
+        pub allocating: Cell<bool>,
+        /// Whether it takes only as much room down as its child shows, for
+        /// what is under it to move up and down with its coming and going.
+        pub makes_room: Cell<bool>,
         /// Where in its parent it is drawn whatever its place, while held.
         pub held: Cell<Option<(f64, f64)>>,
     }
@@ -107,63 +114,98 @@ mod imp {
         }
 
         fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
-            self.obj()
-                .first_child()
-                .map_or((0, 0, -1, -1), |child| child.measure(orientation, for_size))
+            let Some(child) = self.obj().first_child() else {
+                return (0, 0, -1, -1);
+            };
+            let measured = child.measure(orientation, for_size);
+            let Some(shown) = self
+                .shown
+                .get()
+                .filter(|_| self.makes_room.get() && orientation == gtk::Orientation::Vertical)
+            else {
+                return measured;
+            };
+            let room =
+                |height: i32| (f64::from(height) * shown.value().clamp(0.0, 1.0)).round() as i32;
+            (room(measured.0), room(measured.1), -1, -1)
         }
 
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
-            if self.glides.get() {
-                self.follow_place();
-            }
-            if let Some(child) = self.obj().first_child() {
-                let pose = self.pose.get();
-                let middle = graphene::Point::new(width as f32 / 2.0, height as f32 / 2.0);
-                let drawn = gsk::Transform::new()
-                    .translate(&graphene::Point::new(
-                        pose.x as f32 + middle.x(),
-                        pose.y as f32 + middle.y(),
-                    ))
-                    .scale(pose.scale as f32, pose.scale as f32)
-                    .translate(&graphene::Point::new(-middle.x(), -middle.y()));
-                child.allocate(width, height, baseline, Some(drawn));
-            }
+            self.allocating.set(true);
+            self.follow_place(width, height);
+            self.allocating.set(false);
+            let Some(child) = self.obj().first_child() else {
+                return;
+            };
+            let [x, y, wider, taller] = self.glided();
+            let width = (f64::from(width) + wider).round() as i32;
+            let width = width.max(child.measure(gtk::Orientation::Horizontal, -1).0);
+            let height = (f64::from(height) + taller).round() as i32;
+            let height = height.max(child.measure(gtk::Orientation::Vertical, width).0);
+            let pose = self.pose.get();
+            let middle = graphene::Point::new(width as f32 / 2.0, height as f32 / 2.0);
+            let drawn = gsk::Transform::new()
+                .translate(&graphene::Point::new(
+                    (pose.x + x) as f32 + middle.x(),
+                    (pose.y + y) as f32 + middle.y(),
+                ))
+                .scale(pose.scale as f32, pose.scale as f32)
+                .translate(&graphene::Point::new(-middle.x(), -middle.y()));
+            child.allocate(width, height, baseline, Some(drawn));
         }
     }
 }
 
 impl imp::Slide {
-    fn follow_place(&self) {
+    fn glided(&self) -> [f64; 4] {
+        self.glide
+            .get()
+            .map_or([0.0; 4], |glide| glide.each_ref().map(Sprung::value))
+    }
+
+    fn follow_place(&self, width: i32, height: i32) {
+        let Some(glide) = self.glide.get() else {
+            return;
+        };
         let slide = self.obj();
         let Some(origin) = slide
             .parent()
             .and_then(|parent| slide.compute_point(&parent, &graphene::Point::zero()))
-            .map(|origin| (f64::from(origin.x()), f64::from(origin.y())))
         else {
             return;
         };
-        let before = self.placed.replace(Some(origin));
+        let placed = [
+            f64::from(origin.x()),
+            f64::from(origin.y()),
+            f64::from(width),
+            f64::from(height),
+        ];
+        let before = self.placed.replace(Some(placed));
         if crate::motion::reduced() {
             return;
         }
-        if let Some((x, y)) = self.held.get() {
-            self.pose.set(Pose::moved(x - origin.0, y - origin.1));
-            return;
+        let held = self.held.get();
+        if let Some((x, y)) = held {
+            glide[0].set(x - placed[0]);
+            glide[1].set(y - placed[1]);
         }
-        let Some(before) = before.filter(|&before| before != origin) else {
+        let moved = |before: &[f64; 4]| {
+            before
+                .iter()
+                .zip(placed)
+                .any(|(before, placed)| (before - placed).abs() > f64::EPSILON)
+        };
+        let Some(before) = before.filter(moved) else {
             return;
         };
-        let pose = self.pose.get();
-        let from = (before.0 + pose.x - origin.0, before.1 + pose.y - origin.1);
-        self.glide_from.set(from);
-        self.pose.set(Pose::moved(from.0, from.1));
-        // Sent on once allocated, as moving it allocates it again.
-        let slide = slide.downgrade();
-        glib::idle_add_local_once(move || {
-            if let Some(slide) = slide.upgrade() {
-                slide.glide_home();
+        for (along, (glide, (before, placed))) in
+            glide.iter().zip(before.into_iter().zip(placed)).enumerate()
+        {
+            // Held, it is drawn where it is held, and only its size glides.
+            if held.is_none() || along >= 2 {
+                glide.shift(before - placed, Spring::QUICK);
             }
-        });
+        }
     }
 }
 
@@ -209,9 +251,50 @@ impl Slide {
         self.shown().to(if shown { 1.0 } else { 0.0 }, spring, done);
     }
 
-    /// Has it glide to a new place in its parent, rather than jump there.
+    /// Has it take only as much room down as its child shows, clipped to
+    /// it: what is under it moves along as it comes and goes.
+    pub fn set_makes_room(&self) {
+        self.imp().makes_room.set(true);
+        self.set_overflow(gtk::Overflow::Hidden);
+    }
+
+    /// Shows it, fading in from how `aside` has it; or fades it out that
+    /// way, then hides it.
+    pub fn reveal(&self, shown: bool, aside: Pose, spring: Spring) {
+        if shown {
+            if !self.is_visible() {
+                self.set_shown(false);
+                self.set_visible(true);
+            }
+            self.show(true, aside, spring, || ());
+        } else {
+            let slide = self.downgrade();
+            self.show(false, aside, spring, move || {
+                if let Some(slide) = slide.upgrade() {
+                    slide.set_visible(false);
+                }
+            });
+        }
+    }
+
+    /// Has it glide to a new place in its parent and grow or shrink to a
+    /// new size, rather than jump there.
     pub fn set_glides(&self) {
-        self.imp().glides.set(true);
+        let imp = self.imp();
+        if imp.glide.get().is_some() {
+            return;
+        }
+        let glide = [(); 4].map(|()| {
+            let slide = self.downgrade();
+            Sprung::new(self, 0.0, move |_| {
+                if let Some(slide) = slide.upgrade()
+                    && !slide.imp().allocating.get()
+                {
+                    slide.queue_allocate();
+                }
+            })
+        });
+        let _ = imp.glide.set(glide);
         let slide = self.downgrade();
         self.connect_unmap(move |_| {
             if let Some(slide) = slide.upgrade() {
@@ -226,13 +309,13 @@ impl Slide {
         let imp = self.imp();
         // Laid out again, GTK tells of the pointer as if it moved, and a
         // drag holding it here would do so again, each frame.
-        if imp.held.get() == at {
+        if imp.held.replace(at) == at {
             return;
         }
-        if imp.held.replace(at).is_some() && at.is_none() {
-            let pose = imp.pose.get();
-            imp.glide_from.set((pose.x, pose.y));
-            self.glide_home();
+        if let (Some(glide), None) = (imp.glide.get(), at) {
+            for glide in &glide[..2] {
+                glide.to(0.0, Spring::QUICK, || ());
+            }
         }
         self.queue_allocate();
     }
@@ -240,25 +323,10 @@ impl Slide {
     /// Where its top left corner is drawn in its parent.
     pub fn drawn_at(&self) -> Option<(f64, f64)> {
         let imp = self.imp();
-        let (x, y) = imp.placed.get()?;
+        let [x, y, ..] = imp.placed.get()?;
         let pose = imp.pose.get();
-        Some((x + pose.x, y + pose.y))
-    }
-
-    fn glide_home(&self) {
-        let glide = self.imp().glide.get_or_init(|| {
-            let slide = self.downgrade();
-            Sprung::new(self, 0.0, move |along| {
-                if let Some(slide) = slide.upgrade()
-                    && slide.imp().held.get().is_none()
-                {
-                    let (x, y) = slide.imp().glide_from.get();
-                    slide.set_pose(Pose::moved(x * along, y * along));
-                }
-            })
-        });
-        glide.set(1.0);
-        glide.to(0.0, Spring::QUICK, || ());
+        let [right, down, ..] = imp.glided();
+        Some((x + pose.x + right, y + pose.y + down))
     }
 
     fn shown(&self) -> &Sprung {
@@ -268,6 +336,9 @@ impl Slide {
                 if let Some(slide) = slide.upgrade() {
                     slide.set_pose(slide.imp().aside.get().by(1.0 - shown));
                     slide.set_opacity(shown.clamp(0.0, 1.0));
+                    if slide.imp().makes_room.get() {
+                        slide.queue_resize();
+                    }
                 }
             })
         })

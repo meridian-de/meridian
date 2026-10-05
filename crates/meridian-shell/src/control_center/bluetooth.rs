@@ -24,7 +24,7 @@ struct Device {
 
 pub struct Bluetooth {
     tile: Tile,
-    indicator: gtk::Stack,
+    indicator: symbol::Symbol,
     objects: RefCell<Option<gio::DBusObjectManagerClient>>,
     adapter: RefCell<Option<gio::DBusProxy>>,
     starting: RefCell<Option<glib::JoinHandle<()>>>,

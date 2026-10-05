@@ -168,8 +168,8 @@ type Properties = HashMap<String, glib::Variant>;
 pub struct Network {
     center: Weak<ControlCenter>,
     tile: Tile,
-    indicator: gtk::Stack,
-    vpn_indicator: gtk::Stack,
+    indicator: symbol::Symbol,
+    vpn_indicator: symbol::Symbol,
     connection: RefCell<Option<gio::DBusConnection>>,
     snapshot: RefCell<Snapshot>,
     vpn_asked: Cell<(bool, bool)>,
