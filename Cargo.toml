@@ -12,6 +12,7 @@ repository = "https://github.com/sachesi/meridian"
 [workspace.dependencies]
 adw = { package = "libadwaita", version = "0.9" }
 bitflags = "2.13"
+chrono = { version = "0.4", default-features = false }
 drm = "0.14"
 futures-util = { version = "0.3", default-features = false }
 gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
@@ -41,6 +42,7 @@ meridian-watchdog = { path = "crates/meridian-watchdog" }
 pipewire = "0.10"
 png = "0.18"
 reis = "0.7"
+rrule = "0.14"
 rustix = "1.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

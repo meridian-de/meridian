@@ -73,55 +73,98 @@ window.panel.floating-bar .panel-bar {
     font-weight: 800;
     margin: 0 6px 10px;
 }
-calendar.panel-calendar {
-    padding: 0;
-    border: none;
-    background: none;
-    color: inherit;
+.panel-calendar-heading {
+    margin: 0 0 6px 6px;
 }
-calendar.panel-calendar > header {
-    padding: 0 0 6px;
-    border: none;
-    background: none;
+.panel-calendar-title {
     font-weight: bold;
 }
-calendar.panel-calendar > header > button {
-    min-width: 28px;
+button.panel-calendar-control {
     min-height: 28px;
+    min-width: 28px;
+    padding: 0 12px;
+    border-radius: 99px;
+    background-color: var(--control-fill);
+    box-shadow: none;
+    color: inherit;
+}
+button.panel-calendar-control.circular {
+    padding: 0;
+}
+button.panel-calendar-control:hover {
+    background-color: var(--control-hover);
+}
+button.panel-calendar-control:active {
+    background-color: var(--control-pressed);
+}
+.panel-calendar-name,
+.panel-calendar-week {
+    font-size: 80%;
+    font-weight: bold;
+    opacity: 0.55;
+}
+.panel-calendar-name {
+    padding-bottom: 4px;
+}
+.panel-calendar-week {
+    min-width: 24px;
+    font-feature-settings: "tnum";
+}
+button.panel-calendar-day {
+    min-width: 36px;
+    min-height: 36px;
+    margin: 1px;
     padding: 0;
     border-radius: 99px;
     background: none;
     box-shadow: none;
     color: inherit;
-}
-calendar.panel-calendar > header > button:hover {
-    background-color: var(--control-fill);
-}
-calendar.panel-calendar > grid > label.day-name {
-    font-size: 80%;
-    font-weight: bold;
-    opacity: 0.55;
-    padding-bottom: 4px;
-}
-calendar.panel-calendar > grid > label.day-number {
-    min-width: 32px;
-    min-height: 32px;
-    margin: 1px;
-    padding: 0;
-    border-radius: 99px;
+    font-weight: normal;
     font-feature-settings: "tnum";
 }
-calendar.panel-calendar > grid > label.day-number.other-month {
-    opacity: 0.35;
+button.panel-calendar-day.other-month {
+    color: alpha(currentColor, 0.35);
 }
-calendar.panel-calendar > grid > label.day-number:selected {
+button.panel-calendar-day:hover {
     background-color: var(--control-fill);
-    color: inherit;
 }
-calendar.panel-calendar > grid > label.day-number.today {
+button.panel-calendar-day:checked {
+    background-color: var(--control-hover);
+}
+button.panel-calendar-day.today {
     background-color: var(--accent-bg-color);
     color: var(--accent-fg-color);
     font-weight: bold;
+}
+.panel-calendar-dot {
+    min-width: 4px;
+    min-height: 4px;
+    margin-bottom: 3px;
+    border-radius: 99px;
+    background-color: currentColor;
+}
+.panel-calendar-block {
+    margin-top: 12px;
+    padding: 6px 0;
+    border-radius: 24px;
+    background-color: var(--control-fill);
+}
+.panel-calendar-row {
+    padding: 6px 16px;
+}
+.panel-calendar-summary,
+.panel-calendar-city {
+    font-weight: bold;
+}
+.panel-calendar-when {
+    font-size: 90%;
+    opacity: 0.65;
+    font-feature-settings: "tnum";
+}
+.panel-calendar-city-time {
+    font-size: 150%;
+    font-weight: 300;
+    font-feature-settings: "tnum";
 }
 button.tray-item,
 button.panel-search {

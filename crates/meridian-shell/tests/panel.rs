@@ -2,7 +2,7 @@
 //! a system bus of the session's own; its menus' actions are run over
 //! D-Bus, as the shell exports them.
 
-use std::fs;
+use std::{collections::HashMap, fs, time::Duration};
 
 use glib::variant::ToVariant;
 use meridian_testing::{
@@ -37,6 +37,27 @@ const ITEM_XML: &str = r#"<node><interface name="org.kde.StatusNotifierItem">
   <property name="ItemIsMenu" type="b" access="read"/>
 </interface></node>"#;
 const MENU_PATH: &str = "/Menu";
+/// Of a day in the calendar, and as far from the next.
+const DAY_WIDTH: i32 = 38;
+const SOURCES: &str = "org.gnome.evolution.dataserver.Sources5";
+const SOURCES_PATH: &str = "/org/gnome/evolution/dataserver/SourceManager";
+const SOURCES_XML: &str = r#"<node><interface name="org.freedesktop.DBus.ObjectManager">
+  <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
+</interface></node>"#;
+const CALENDARS: &str = "org.gnome.evolution.dataserver.Calendar8";
+const FACTORY_PATH: &str = "/org/gnome/evolution/dataserver/CalendarFactory";
+const FACTORY_XML: &str = r#"<node><interface name="org.gnome.evolution.dataserver.CalendarFactory">
+  <method name="OpenCalendar">
+    <arg type="s" direction="in"/><arg type="s" direction="out"/><arg type="s" direction="out"/>
+  </method>
+</interface></node>"#;
+const CALENDAR_PATH: &str = "/org/gnome/evolution/dataserver/Calendar/work";
+const CALENDAR_XML: &str = r#"<node><interface name="org.gnome.evolution.dataserver.Calendar">
+  <method name="Open"><arg type="as" direction="out"/></method>
+  <method name="GetObjectList">
+    <arg type="s" direction="in"/><arg type="as" direction="out"/>
+  </method>
+</interface></node>"#;
 const TRAY_MENU_WIDTH: i32 = 260;
 const MENU_XML: &str = r#"<node><interface name="com.canonical.dbusmenu">
   <method name="AboutToShow">
@@ -82,6 +103,10 @@ impl Panel {
     }
 
     fn start_in(builder: SessionBuilder) -> Self {
+        Self::start_beside(builder, |_| ()).0
+    }
+
+    fn start_beside<T>(builder: SessionBuilder, before: impl FnOnce(&Session) -> T) -> (Self, T) {
         let session = builder.start();
         let applications = session.directory().join("data/applications");
         fs::create_dir_all(&applications).expect("the applications directory");
@@ -102,6 +127,7 @@ impl Panel {
             })
             .object(SESSION_PATH, SESSION_XML, |_| Ok(None))
             .start(session.system_bus().address());
+        let started = before(&session);
         let shell = session.client(session.command(SHELL));
         let panel = Self {
             session,
@@ -115,7 +141,7 @@ impl Panel {
             bus.has_owner(&connection, "org.meridian.Shell")
         });
         panel.session.compositor().settle();
-        panel
+        (panel, started)
     }
 
     fn usable_top(&self) -> i32 {
@@ -248,6 +274,104 @@ impl Panel {
             .collect();
         (on_card[0], on_card[on_card.len() - 1])
     }
+
+    fn click_clock(&self) {
+        let compositor = self.session.compositor();
+        compositor.click(compositor.outputs()[0].width / 2, 16);
+        compositor.settle();
+    }
+
+    fn calendar_bottom(&self) -> i32 {
+        let x = self.session.compositor().outputs()[0].width / 2;
+        let mut top = None;
+        wait_until("the calendar to open", || {
+            top = self.menu_top(x);
+            top.is_some()
+        });
+        let top = top.expect("a top") + 60;
+        let (left, _) = self.card_ends(top);
+        let image = self.screenshot();
+        (top..i32::try_from(image.height).expect("a height"))
+            .find(|&y| !Self::on_card(&image, left + 8, y))
+            .expect("the card to end")
+    }
+
+    fn today_and_tomorrow(&self) -> ((i32, i32), (i32, i32)) {
+        let image = self.screenshot();
+        let x = self.session.compositor().outputs()[0].width / 2;
+        let top = self.menu_top(x).expect("the calendar open");
+        let accent: Vec<(i32, i32)> = (top..top + 400)
+            .flat_map(|y| (x - 200..x + 200).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [red, _, blue] = image.pixel(x, y);
+                blue > 150 && u16::from(blue) > u16::from(red) + 80
+            })
+            .collect();
+        let middle = |pick: fn(&(i32, i32)) -> i32| {
+            let shown = || accent.iter().map(pick);
+            i32::midpoint(
+                shown().min().expect("today drawn"),
+                shown().max().expect("today drawn"),
+            )
+        };
+        let today = (middle(|&(x, _)| x), middle(|&(_, y)| y));
+        let (_, right) = self.card_ends(today.1);
+        let tomorrow = if today.0 + DAY_WIDTH < right - 16 {
+            (today.0 + DAY_WIDTH, today.1)
+        } else {
+            (today.0 - 6 * DAY_WIDTH, today.1 + DAY_WIDTH)
+        };
+        (today, tomorrow)
+    }
+}
+
+fn calendar_service(session: &Session, summary: &str, days: i32) -> (Service, Service) {
+    slow_calendar_service(session, summary, days, Duration::ZERO)
+}
+
+fn slow_calendar_service(
+    session: &Session,
+    summary: &str,
+    days: i32,
+    slow: Duration,
+) -> (Service, Service) {
+    let address = session.session_bus().address();
+    let sources = Service::builder(SOURCES)
+        .object(SOURCES_PATH, SOURCES_XML, |_| {
+            let data = "[Data Source]\nDisplayName=Work\nEnabled=true\nParent=\n\n\
+                        [Calendar]\nBackendName=local\nColor=#e01b24\nSelected=true\n";
+            let source = HashMap::from([
+                ("UID".to_owned(), "work".to_variant()),
+                ("Data".to_owned(), data.to_variant()),
+            ]);
+            let interfaces =
+                HashMap::from([("org.gnome.evolution.dataserver.Source".to_owned(), source)]);
+            let path = glib::variant::ObjectPath::try_from("/Source_1").expect("a path");
+            Ok(Some((HashMap::from([(path, interfaces)]),).to_variant()))
+        })
+        .start(address);
+    let day = glib::DateTime::now_local()
+        .and_then(|now| now.add_days(days))
+        .and_then(|day| day.format("%Y%m%d"))
+        .expect("the day");
+    let event = format!(
+        "BEGIN:VEVENT\r\nUID:{summary}\r\nDTSTART:{day}T120000\r\nDTEND:{day}T130000\r\n\
+         SUMMARY:{summary}\r\nEND:VEVENT\r\n"
+    );
+    let calendars = Service::builder(CALENDARS)
+        .object(FACTORY_PATH, FACTORY_XML, |_| {
+            Ok(Some((CALENDAR_PATH, CALENDARS).to_variant()))
+        })
+        .object(CALENDAR_PATH, CALENDAR_XML, move |call| {
+            Ok(Some(if call.method == "Open" {
+                (Vec::<String>::new(),).to_variant()
+            } else {
+                std::thread::sleep(slow);
+                (vec![event.clone()],).to_variant()
+            }))
+        })
+        .start(address);
+    (sources, calendars)
 }
 
 fn tray_app(panel: &Panel, labels: &[&str]) -> Service {
@@ -1406,4 +1530,140 @@ fn a_microphone_alone_opens_no_menu() {
     panel.session.compositor().click(x, 16);
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(panel.menu_top(x).is_none());
+}
+
+#[test]
+fn today_s_events_are_listed_under_the_month_and_none_without_the_service() {
+    let panel = Panel::start();
+    panel.click_clock();
+    let bare = panel.calendar_bottom();
+    panel.click_clock();
+    let _service = calendar_service(&panel.session, "Standup", 0);
+    panel.click_clock();
+    wait_until("today's event to be listed", || {
+        panel.calendar_bottom() > bare + 30
+    });
+}
+
+#[test]
+fn a_day_chosen_has_its_events_listed_and_a_day_without_none() {
+    let panel = Panel::start();
+    let _service = calendar_service(&panel.session, "Dentist", 1);
+    panel.click_clock();
+    let bare = panel.calendar_bottom();
+    let (today, tomorrow) = panel.today_and_tomorrow();
+    let compositor = panel.session.compositor();
+    compositor.click(tomorrow.0, tomorrow.1);
+    wait_until("tomorrow's event to be listed", || {
+        panel.calendar_bottom() > bare + 30
+    });
+    compositor.click(today.0, today.1);
+    wait_until("nothing listed for today", || {
+        panel.calendar_bottom() == bare
+    });
+}
+
+#[test]
+fn a_city_kept_has_its_time_under_the_month() {
+    let panel = Panel::start();
+    panel.click_clock();
+    let bare = panel.calendar_bottom();
+    panel.click_clock();
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "world-clocks",
+        "['Asia/Tokyo']",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    panel.click_clock();
+    wait_until("Tokyo's time to show", || {
+        panel.calendar_bottom() > bare + 30
+    });
+}
+
+#[test]
+fn the_calendar_keeps_its_size_from_month_to_month() {
+    let panel = Panel::start();
+    let compositor = panel.session.compositor();
+    panel.click_clock();
+    let size = || {
+        let bottom = panel.calendar_bottom();
+        (panel.card_ends(bottom - 100), bottom)
+    };
+    let first = size();
+    let top = panel
+        .menu_top(compositor.outputs()[0].width / 2)
+        .expect("the calendar open");
+    // The arrow on to the next month, at the end of the month's title.
+    let next = (first.0.1 - 29, top + 86);
+    for _ in 0..12 {
+        compositor.click(next.0, next.1);
+        compositor.settle();
+        assert_eq!(size(), first);
+    }
+}
+
+#[test]
+fn the_calendar_opens_with_today_s_events_listed_already() {
+    let (panel, _service) = Panel::start_beside(Panel::builder(), |session| {
+        slow_calendar_service(session, "Standup", 0, Duration::from_secs(2))
+    });
+    // Time for the shell to read them, as it would long before a click.
+    std::thread::sleep(Duration::from_secs(3));
+    panel.click_clock();
+    let first = panel.calendar_bottom();
+    std::thread::sleep(Duration::from_secs(3));
+    panel.session.compositor().settle();
+    assert_eq!(panel.calendar_bottom(), first);
+}
+
+fn today_rim(panel: &Panel) -> ((i32, i32), f64) {
+    let image = panel.screenshot();
+    let accent: Vec<(i32, i32)> = (0..400)
+        .flat_map(|y| (0..image.width.cast_signed()).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let [red, _, blue] = image.pixel(x, y);
+            blue > 150 && u16::from(blue) > u16::from(red) + 80
+        })
+        .collect();
+    let left = accent.iter().map(|&(x, _)| x).min().expect("today drawn");
+    let edge: Vec<i32> = accent
+        .iter()
+        .filter(|&&(x, _)| x == left)
+        .map(|&(_, y)| y)
+        .collect();
+    let y = edge[edge.len() / 2];
+    (
+        (left, y),
+        luminance(image.pixel(left, y)) - luminance(image.pixel(left + 5, y)),
+    )
+}
+
+#[test]
+fn today_is_set_into_the_calendar_s_glass_chosen_or_not() {
+    let panel = glass_panel();
+    panel.click_clock();
+    std::thread::sleep(Duration::from_millis(300));
+    panel.session.compositor().settle();
+    let ((left, y), rim) = today_rim(&panel);
+    assert!(rim > 0.02, "today's rim {rim:.3} lighter than its fill");
+    // A day a week away, in the grid whatever the day.
+    let day = glib::DateTime::now_local().expect("now").day_of_month();
+    let other = if day > 7 {
+        y - DAY_WIDTH
+    } else {
+        y + DAY_WIDTH
+    };
+    let compositor = panel.session.compositor();
+    compositor.click(left + DAY_WIDTH / 2, other);
+    compositor.move_pointer(10, 500);
+    std::thread::sleep(Duration::from_millis(300));
+    compositor.settle();
+    let (_, rim) = today_rim(&panel);
+    assert!(
+        rim > 0.02,
+        "today's rim {rim:.3} lighter than its fill, another day chosen"
+    );
 }

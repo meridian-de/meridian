@@ -36,5 +36,10 @@
       <summary>Tray icons kept behind the chevron</summary>
       <description>The ids the apps give their icons. Icons an app says are passive go there too.</description>
     </key>
+    <key name="world-clocks" type="as">
+      <default>[]</default>
+      <summary>Cities whose time the calendar shows</summary>
+      <description>Time zone names such as "Asia/Tokyo", each a row under the month with the city's time.</description>
+    </key>
   </schema>
 </schemalist>

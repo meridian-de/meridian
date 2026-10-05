@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 adw = { workspace = true, features = ["v1_9"] }
+chrono.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 gdk-wayland = { workspace = true, features = ["wayland_crate"] }
 gio.workspace = true
@@ -18,6 +19,7 @@ glib = { workspace = true, features = ["v2_72"] }
 glib-unix.workspace = true
 gtk = { workspace = true, features = ["v4_22"] }
 gtk4-layer-shell.workspace = true
+libc.workspace = true
 meridian-accent = { workspace = true, features = ["gtk"] }
 meridian-apps.workspace = true
 meridian-capture.workspace = true
@@ -27,6 +29,7 @@ meridian-media.workspace = true
 meridian-motion.workspace = true
 meridian-watchdog.workspace = true
 png.workspace = true
+rrule.workspace = true
 rustix = { workspace = true, features = ["event", "fs"] }
 serde_json.workspace = true
 thiserror.workspace = true

@@ -3,6 +3,7 @@
 //! middle, and beside it what apps listen to or watch; the tray, the
 //! keyboard layout and the Control Center on the right.
 
+mod calendar;
 mod layout;
 mod privacy;
 mod tray;
@@ -14,7 +15,9 @@ use adw::prelude::*;
 use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use self::{layout::KeyboardLayout, privacy::Privacy, tray::Tray, workspaces::Dots};
+use self::{
+    calendar::Calendar, layout::KeyboardLayout, privacy::Privacy, tray::Tray, workspaces::Dots,
+};
 use crate::{
     Shell, apps,
     control_center::ControlCenter,
@@ -57,6 +60,7 @@ pub struct Panel {
     app_name: gtk::Label,
     dots: Rc<Dots>,
     time: gtk::Label,
+    calendar: Rc<Calendar>,
     tick: RefCell<Option<glib::SourceId>>,
     focused: RefCell<Option<Window>>,
     hovered: RefCell<Option<gtk::Widget>>,
@@ -106,11 +110,12 @@ impl Panel {
         let start = start_island(&dots.widget, &app);
 
         let time = gtk::Label::new(None);
-        let calendar_popover = calendar_popover();
+        let settings = settings_if_installed("org.meridian.panel");
+        let calendar = Calendar::new(shell, settings.as_ref());
         let clock = gtk::MenuButton::builder()
             .has_frame(false)
             .child(&time)
-            .popover(&calendar_popover)
+            .popover(&calendar.popover)
             .build();
         let control_center = ControlCenter::new(shell, application, &window);
         let middle = gtk::Box::builder().css_classes(["panel-island"]).build();
@@ -137,7 +142,7 @@ impl Panel {
         let panel = Rc::new(Self {
             shell: Rc::clone(shell),
             application: application.clone(),
-            settings: settings_if_installed("org.meridian.panel"),
+            settings,
             interface: settings_if_installed("org.gnome.desktop.interface"),
             window,
             bar,
@@ -149,6 +154,7 @@ impl Panel {
             app_name,
             dots,
             time,
+            calendar,
             tick: RefCell::default(),
             focused: RefCell::default(),
             hovered: RefCell::default(),
@@ -160,9 +166,6 @@ impl Panel {
             tray,
             _control_center: control_center,
         });
-        if let Some(card) = menu::dress(shell, &calendar_popover, Opens::Downward) {
-            card.add_css_class("panel-calendar-card");
-        }
         panel.add_actions();
         panel.follow();
         panel.tick_clock();
@@ -487,6 +490,7 @@ impl Panel {
             return;
         };
         self.show_clock(&now);
+        self.calendar.tick(&now);
         let into_second = u64::try_from(now.microsecond() / 1000).unwrap_or(0);
         let left = if self.clock_flag("clock-show-seconds", false) {
             1000 - into_second
@@ -592,39 +596,6 @@ fn start_island(workspaces: &impl IsA<gtk::Widget>, app: &gtk::MenuButton) -> gt
     start.append(workspaces);
     start.append(app);
     start
-}
-
-fn calendar_popover() -> gtk::Popover {
-    let weekday = gtk::Label::builder()
-        .xalign(0.0)
-        .css_classes(["panel-calendar-weekday"])
-        .build();
-    let date = gtk::Label::builder()
-        .xalign(0.0)
-        .css_classes(["panel-calendar-date"])
-        .build();
-    let calendar = gtk::Calendar::builder()
-        .css_classes(["panel-calendar"])
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.append(&weekday);
-    content.append(&date);
-    content.append(&calendar);
-    let popover = gtk::Popover::builder().child(&content).build();
-    popover.connect_show(move |_| {
-        let Ok(today) = glib::DateTime::now_local() else {
-            return;
-        };
-        calendar.set_date(&today);
-        if let Ok(text) = today.format("%A") {
-            weekday.set_text(&text);
-        }
-        // Translators: the date, as strftime writes it.
-        if let Ok(text) = today.format(&gettext("%B %-d %Y")) {
-            date.set_text(&text);
-        }
-    });
-    popover
 }
 
 impl Drop for Panel {
