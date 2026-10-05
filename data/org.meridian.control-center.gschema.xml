@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="meridian">
+  <schema id="org.meridian.control-center" path="/org/meridian/control-center/">
+    <key name="layout" type="a(ss)">
+      <default>[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), ('dark-style', 'small'), ('keep-awake', 'small'), ('power-mode', 'small'), ('do-not-disturb', 'small'), ('display', 'wide'), ('sound', 'wide')]</default>
+      <summary>The controls on the Control Center, in order</summary>
+      <description>Each control's id and size: "small" takes one of the card's four columns, "medium" two, "large" two across and two down, "wide" all four. They go in this order, each into the first room it fits in. Custom tiles are named "custom:" and their id.</description>
+    </key>
+    <key name="custom-tiles" type="a(sssssss)">
+      <default>[]</default>
+      <summary>Tiles that run commands</summary>
+      <description>Each tile's id, title, icon name, kind ("button" or "toggle"), command, the command that switches a toggle off, and the command that tells whether it is on: it is on while that exits with 0, and the first line it prints shows under the title.</description>
+    </key>
+  </schema>
+</schemalist>

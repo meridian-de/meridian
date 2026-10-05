@@ -69,6 +69,9 @@ popover.shell-menu > contents {
 .control-center .wide-tile .tile-icon {
     margin: 0;
 }
+.control-center .tile.small .tile-icon {
+    margin: 10px;
+}
 .control-center .tile-icon:hover {
     background-color: var(--control-hover);
 }
@@ -106,6 +109,9 @@ popover.shell-menu > contents {
     padding: 12px 12px 6px;
     border-radius: 30px;
     background-color: var(--control-fill);
+}
+.control-center .media.wide {
+    padding: 12px;
 }
 .control-center .cover {
     min-width: 36px;

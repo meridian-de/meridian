@@ -37,7 +37,11 @@ fn interface(object: &gio::DBusObject, name: &str) -> Option<gio::DBusProxy> {
 impl Bluetooth {
     pub fn new(center: &Rc<ControlCenter>) -> Rc<Self> {
         let bluetooth = Rc::new(Self {
-            tile: center.add_tile("bluetooth-active-symbolic", &gettext("Bluetooth")),
+            tile: center.add_tile(
+                "bluetooth",
+                "bluetooth-active-symbolic",
+                &gettext("Bluetooth"),
+            ),
             indicator: center.add_indicator(),
             objects: RefCell::default(),
             adapter: RefCell::default(),

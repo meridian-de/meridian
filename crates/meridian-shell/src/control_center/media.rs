@@ -37,6 +37,9 @@ const NO_COVER: &str = "audio-x-generic-symbolic";
 const NO_COVER_SIZE: i32 = 18;
 
 pub struct Media {
+    tile: gtk::Box,
+    about: gtk::Box,
+    controls: gtk::Box,
     cover: gtk::Image,
     title: gtk::Label,
     artist: gtk::Label,
@@ -72,13 +75,19 @@ impl Media {
             .halign(gtk::Align::Start)
             .build();
         about.append(&cover);
+        let labels = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .valign(gtk::Align::Center)
+            .build();
         let heading = gtk::Label::builder().css_classes(["title"]).build();
         let artist = gtk::Label::builder().css_classes(["subtitle"]).build();
         for label in [&heading, &artist] {
             label.set_xalign(0.0);
             super::parts::shorten(label);
-            about.append(label);
+            labels.append(label);
         }
+        about.append(&labels);
         tile.append(&about);
         let controls = gtk::Box::builder().homogeneous(true).build();
         let button = |icon: &str, tooltip: &str| {
@@ -98,6 +107,9 @@ impl Media {
         let media = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
             let changed = weak.clone();
             Self {
+                tile: tile.clone(),
+                about: about.clone(),
+                controls: controls.clone(),
                 cover,
                 title: heading,
                 artist,
@@ -142,6 +154,26 @@ impl Media {
         about.add_controller(click);
         media.show();
         media
+    }
+
+    /// Across the card, all on one row; else the cover over the song, over
+    /// the buttons.
+    pub fn set_wide(&self, wide: bool) {
+        let (orientation, spacing) = if wide {
+            (gtk::Orientation::Horizontal, 10)
+        } else {
+            (gtk::Orientation::Vertical, 4)
+        };
+        self.tile.set_orientation(orientation);
+        self.about.set_orientation(orientation);
+        self.about.set_spacing(spacing);
+        self.about.set_hexpand(wide);
+        self.controls.set_valign(if wide {
+            gtk::Align::Center
+        } else {
+            gtk::Align::Fill
+        });
+        super::parts::set_class(&self.tile, "wide", wide);
     }
 
     pub fn play_pause(&self) {

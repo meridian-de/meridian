@@ -184,7 +184,7 @@ impl Network {
     pub fn new(center: &Rc<ControlCenter>) -> Rc<Self> {
         let network = Rc::new(Self {
             center: Rc::downgrade(center),
-            tile: center.add_tile("network-wireless-symbolic", &gettext("Wi-Fi")),
+            tile: center.add_tile("network", "network-wireless-symbolic", &gettext("Wi-Fi")),
             indicator: center.add_indicator(),
             vpn_indicator: center.add_indicator(),
             connection: RefCell::default(),

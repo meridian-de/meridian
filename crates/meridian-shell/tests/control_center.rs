@@ -623,14 +623,14 @@ const NETWORK_PAGE: (i32, i32) = (650, 135);
 const BLUETOOTH_TOGGLE: (i32, i32) = (593, 207);
 const BLUETOOTH_PAGE: (i32, i32) = (650, 207);
 const COVER: (i32, i32) = (783, 133);
-const COVER_ACROSS: (i32, i32) = (592, 135);
+const COVER_LEFT: (i32, i32) = (592, 135);
 const SONG: (i32, i32) = (800, 166);
 const PREVIOUS: (i32, i32) = (791, 216);
 const PLAY_PAUSE: (i32, i32) = (841, 216);
 const NEXT: (i32, i32) = (892, 216);
-const DARK_STYLE: (i32, i32) = (593, 279);
-const POWER_MODE: (i32, i32) = (737, 279);
-const DO_NOT_DISTURB: (i32, i32) = (850, 279);
+const DARK_STYLE: (i32, i32) = (605, 279);
+const POWER_MODE: (i32, i32) = (795, 279);
+const DO_NOT_DISTURB: (i32, i32) = (890, 279);
 const NIGHT_LIGHT: (i32, i32) = (904, 341);
 const SLIDER_LEFT: i32 = 620;
 const SLIDER_RIGHT: i32 = 875;
@@ -1542,23 +1542,53 @@ fn the_power_menu_suspends() {
 }
 
 #[test]
-fn without_bluetooth_do_not_disturb_takes_its_place() {
+fn without_bluetooth_the_tiles_after_it_take_its_place() {
     let center = Center::start_without(&["org.bluez"]);
     center.open_menu();
-    center.click(BLUETOOTH_TOGGLE);
-    wait_until("banners to be hidden", || {
-        center.setting("org.gnome.desktop.notifications", "show-banners") == "false"
+    let scheme = center.setting("org.gnome.desktop.interface", "color-scheme");
+    // Dark Style, small, where Bluetooth would start.
+    center.click((DARK_STYLE.0, BLUETOOTH_TOGGLE.1));
+    wait_until("the dark style switched", || {
+        center.setting("org.gnome.desktop.interface", "color-scheme") != scheme
     });
 }
 
 #[test]
-fn without_connections_the_media_goes_across() {
+fn without_connections_the_media_takes_their_place() {
     let center = Center::start_without(&["org.bluez", "org.freedesktop.NetworkManager"]);
     center.open_menu();
     assert!(
-        center.shows(COVER_ACROSS, [255, 0, 0]),
+        center.shows(COVER_LEFT, [255, 0, 0]),
         "the cover is not on the left"
     );
+}
+
+#[test]
+fn the_controls_go_where_the_layout_puts_them() {
+    let center =
+        Center::start_with(&[("org/gnome/desktop/interface", "color-scheme", "'default'")]);
+    let mut command = center.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.control-center",
+        "layout",
+        "[('dark-style', 'medium'), ('media', 'wide')]",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    center.click(STATUS);
+    wait_until("the menu to open, light", || {
+        center.shows(MENU, [0xFF, 0xFF, 0xFF])
+    });
+    center.session.compositor().settle();
+    // The media across the card, under Dark Style, its cover on the left.
+    assert!(
+        center.shows((582, 192), [255, 0, 0]),
+        "the cover is not under Dark Style"
+    );
+    center.click(NETWORK_TOGGLE);
+    wait_until("the dark style", || {
+        center.setting("org.gnome.desktop.interface", "color-scheme") == "'prefer-dark'"
+    });
 }
 
 #[test]
@@ -2044,7 +2074,7 @@ fn clear_all_closes_the_card_up_to_the_end() {
     });
     let listed = last.expect("a card");
     // Clear All, beside the heading over the list.
-    compositor.click(892, 375);
+    compositor.click(892, 310);
     let mut seen = Vec::new();
     wait_until("the card closed up", || {
         let now = card_bottom().expect("a card");
@@ -2366,7 +2396,7 @@ fn the_lock_screen_is_told_how_many_wait_from_the_apps_it_may_show() {
 fn an_app_s_notifications_go_together_until_all_are_asked_for() {
     // Under the newest of three from Tester, below one from Other and the
     // Display card, there for night light alone.
-    const MORE: (i32, i32) = (746, 669);
+    const MORE: (i32, i32) = (746, 604);
     let session = Session::builder()
         .system_bus()
         .dark()

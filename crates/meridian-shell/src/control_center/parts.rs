@@ -8,6 +8,7 @@ use adw::prelude::*;
 use meridian_glass::{Corners, Glass};
 use meridian_i18n::gettext;
 
+use super::layout::Size;
 use crate::symbol;
 
 /// A turn of the wheel takes a slider this far, and so does a key the
@@ -180,6 +181,19 @@ impl Tile {
         });
     }
 
+    /// Small, the round icon alone; else its title beside it, and the way
+    /// to its page.
+    pub fn set_size(&self, size: Size) {
+        let small = size == Size::Small;
+        self.opener.set_visible(!small);
+        set_class(&self.widget, "small", small);
+        self.widget.set_halign(if small {
+            gtk::Align::Center
+        } else {
+            gtk::Align::Fill
+        });
+    }
+
     /// Shows it on or off, which is not the user switching it.
     pub fn set_active(&self, active: bool) {
         self.shown.set(active);
@@ -189,6 +203,50 @@ impl Tile {
             && switch.is_active() != active
         {
             switch.set_active(active);
+        }
+    }
+}
+
+/// Fills `button` as a tile that is one button: `symbol`, and its title
+/// beside it unless it is small. Gives what sizes it.
+pub fn plain_tile(
+    button: &impl IsA<gtk::Button>,
+    symbol: &gtk::Stack,
+    title: &str,
+) -> impl Fn(Size) + 'static {
+    let button = button.as_ref();
+    symbol.set_valign(gtk::Align::Center);
+    let (labels, _, _) = titled(title);
+    let inside = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    inside.append(symbol);
+    inside.append(&labels);
+    button.set_child(Some(&inside));
+    button.set_tooltip_text(Some(title));
+    button.add_css_class("sinks");
+    if let Some(toggle) = button.downcast_ref::<gtk::ToggleButton>() {
+        toggle.connect_toggled(|toggle| set_class(toggle, "on", toggle.is_active()));
+    }
+    let (button, icon) = (button.clone(), symbol.clone());
+    move |size: Size| {
+        let small = size == Size::Small;
+        labels.set_visible(!small);
+        inside.set_halign(if small {
+            gtk::Align::Center
+        } else {
+            gtk::Align::Fill
+        });
+        set_class(&button, "small-tile", small);
+        set_class(&button, "wide-tile", !small);
+        button.set_hexpand(!small);
+        button.set_halign(if small {
+            gtk::Align::Center
+        } else {
+            gtk::Align::Fill
+        });
+        // Small, the whole tile lights up rather than a round icon in it.
+        set_class(&icon, "tile-icon", !small);
+        if small {
+            Glass::shared().unmake(&icon);
         }
     }
 }

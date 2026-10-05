@@ -1,8 +1,9 @@
 //! The status icons at the end of the top bar and the card they open: the
-//! battery and the power menu, tiles for the connections, what is playing,
-//! small tiles for the dark style, keeping the screen on and the power
-//! mode, night light and the displays' brightness, one slider for all or
-//! one each, the volume and the notifications. The
+//! battery and the power menu, then the controls, put as the user lays them
+//! out: tiles for the connections, what is playing, the dark style, keeping
+//! the screen on, the power mode and Do Not Disturb, night light and the
+//! displays' brightness, one slider for all or one each, and the volume;
+//! the notifications last. The
 //! brightness and the volume come from meridian-daemon, the power mode from
 //! power-profiles-daemon and the battery from `UPower`, all over D-Bus; each
 //! part is left out while its service is missing. A tile or a button can
@@ -12,6 +13,8 @@
 pub(crate) mod alerts;
 mod bluetooth;
 pub(crate) mod bus;
+mod grid;
+mod layout;
 mod media;
 mod network;
 mod notifications;
@@ -30,12 +33,14 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::Zwp
 
 use self::{
     bluetooth::Bluetooth,
+    grid::{Grid, Item},
+    layout::Size,
     media::{Media, Song},
     network::Network,
     notifications::Notifications,
     osd::Osd,
     parts::{
-        Page, STEP, Tile, circle_button, set_class, slider, slider_button, slider_card, titled,
+        Page, STEP, Tile, circle_button, plain_tile, set_class, slider, slider_button, slider_card,
     },
 };
 use crate::{
@@ -45,7 +50,7 @@ use crate::{
     symbol,
     uncovering::Uncovering,
 };
-use meridian_glass::{Corners, Tier};
+use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 
 const STYLE: &str = include_str!("control_center/control_center.css");
@@ -83,13 +88,17 @@ const PROFILES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-fn small_tile(icon: &str, tooltip: &str) -> gtk::ToggleButton {
-    gtk::ToggleButton::builder()
-        .icon_name(icon)
-        .css_classes(["small-tile", "sinks"])
-        .tooltip_text(tooltip)
-        .halign(gtk::Align::Center)
-        .build()
+const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
+
+fn add_button_item(
+    grid: &Rc<Grid>,
+    id: &str,
+    button: &impl IsA<gtk::Button>,
+    symbol: &gtk::Stack,
+    title: &str,
+) {
+    let sized = plain_tile(button, symbol, title);
+    grid.add(Item::new(id, BUTTON_SIZES, button.as_ref(), sized));
 }
 
 fn corner_toggle(icon: &str, tooltip: &str) -> gtk::ToggleButton {
@@ -151,11 +160,11 @@ pub struct ControlCenter {
     battery_level: gtk::Label,
     battery_pill: gtk::Label,
     volume_indicator: gtk::Stack,
-    tiles: gtk::Box,
-    small_tiles: gtk::Box,
+    grid: Rc<Grid>,
     dark_style: gtk::ToggleButton,
     keep_awake: gtk::ToggleButton,
     power_mode: gtk::Button,
+    power_mode_icon: gtk::Stack,
     do_not_disturb: gtk::ToggleButton,
     display: gtk::Box,
     brightness: gtk::Scale,
@@ -200,6 +209,12 @@ impl ControlCenter {
         let (display, brightness_row) = slider_card(&gettext("Display"));
         let (sound, sound_row) = slider_card(&gettext("Sound"));
         let (card, uncovering, pages, unfold) = card_parts();
+        let glass = Rc::clone(&shell.glass);
+        let grid = Grid::new(move |grid| {
+            if grid.native().is_some() {
+                inset_tiles(&glass, grid);
+            }
+        });
         let center = Rc::new(Self {
             shell: Rc::clone(shell),
             application: application.clone(),
@@ -228,24 +243,12 @@ impl ControlCenter {
                 .visible(false)
                 .build(),
             volume_indicator: symbol::new(None),
-            tiles: gtk::Box::new(gtk::Orientation::Vertical, 12),
-            small_tiles: gtk::Box::new(gtk::Orientation::Horizontal, 12),
-            dark_style: small_tile("weather-clear-night-symbolic", &gettext("Dark Style")),
-            keep_awake: small_tile(
-                "preferences-desktop-screensaver-symbolic",
-                &gettext("Keep the Screen On"),
-            ),
-            power_mode: gtk::Button::builder()
-                .icon_name("power-profile-balanced-symbolic")
-                .css_classes(["small-tile", "sinks"])
-                .tooltip_text(gettext("Power Mode"))
-                .halign(gtk::Align::Center)
-                .visible(false)
-                .build(),
-            do_not_disturb: gtk::ToggleButton::builder()
-                .css_classes(["wide-tile", "sinks"])
-                .hexpand(true)
-                .build(),
+            grid,
+            dark_style: gtk::ToggleButton::new(),
+            keep_awake: gtk::ToggleButton::new(),
+            power_mode: gtk::Button::builder().visible(false).build(),
+            power_mode_icon: symbol::new(Some("power-profile-balanced-symbolic")),
+            do_not_disturb: gtk::ToggleButton::new(),
             display,
             brightness: slider(&gettext("Brightness")),
             brightness_row: brightness_row.clone(),
@@ -314,6 +317,19 @@ impl ControlCenter {
                 }
             },
         )));
+        let weak = Rc::downgrade(self);
+        self.grid.add(Item::new(
+            "media",
+            &[Size::Large, Size::Wide],
+            &self.media_tile,
+            move |size| {
+                if let Some(center) = weak.upgrade()
+                    && let Some(media) = center.media.borrow().as_ref()
+                {
+                    media.set_wide(size == Size::Wide);
+                }
+            },
+        ));
         self.osd
             .replace(Some(Osd::new(&self.application, &self.shell.glass)));
         self.notifications.replace(Some(Notifications::new(
@@ -340,14 +356,8 @@ impl ControlCenter {
             content.append(part);
         };
         content.append(&self.build_top());
-        // The connections down the left, the media on the right.
-        let grid = gtk::Box::builder().spacing(12).homogeneous(true).build();
-        grid.append(&self.tiles);
-        grid.append(&self.media_tile);
-        spaced(grid.upcast_ref());
-        self.build_small_tiles();
-        spaced(self.small_tiles.upcast_ref());
-        self.arrange_tiles();
+        spaced(self.grid.widget.upcast_ref());
+        self.build_toggles();
         self.build_brightness(brightness_row);
         let display = gtk::Overlay::builder().child(&self.display).build();
         if let Some(settings) = &self.display_settings {
@@ -355,39 +365,16 @@ impl ControlCenter {
             settings.bind("night-light", &night_light, "active").build();
             display.add_overlay(&night_light);
         }
-        spaced(display.upcast_ref());
+        self.grid
+            .add(Item::new("display", &[Size::Wide], &display, |_| ()).present_with(&self.display));
         self.build_sound(sound_row);
-        spaced(self.sound.upcast_ref());
+        self.grid
+            .add(Item::new("sound", &[Size::Wide], &self.sound, |_| ()));
         content.append(&self.notification_section);
         self.shell
             .glass
             .make(&self.card, Corners::Radius(36), Tier::Card);
-        self.inset_tiles(content.upcast_ref());
-    }
-
-    fn inset_tiles(&self, widget: &gtk::Widget) {
-        let corners = if ["tile", "wide-tile", "small-tile", "circle", "tile-icon"]
-            .iter()
-            .any(|class| widget.has_css_class(class))
-        {
-            Some(Corners::Pill)
-        } else if widget.has_css_class("media") {
-            Some(Corners::Radius(30))
-        } else if widget.has_css_class("slider-card") {
-            Some(Corners::Radius(24))
-        } else if widget.has_css_class("cover") {
-            Some(Corners::Radius(10))
-        } else {
-            None
-        };
-        if let Some(corners) = corners {
-            self.shell.glass.make(widget, corners, Tier::Inset);
-        }
-        let mut child = widget.first_child();
-        while let Some(part) = child {
-            self.inset_tiles(&part);
-            child = part.next_sibling();
-        }
+        inset_tiles(&self.shell.glass, content.upcast_ref());
     }
 
     fn closer(self: &Rc<Self>) -> impl Fn() + 'static {
@@ -476,8 +463,35 @@ impl ControlCenter {
         top
     }
 
-    fn build_small_tiles(self: &Rc<Self>) {
-        let row = &self.small_tiles;
+    fn build_toggles(self: &Rc<Self>) {
+        for (id, button, icon, title) in [
+            (
+                "dark-style",
+                self.dark_style.upcast_ref::<gtk::Button>(),
+                symbol::new(Some("weather-clear-night-symbolic")),
+                gettext("Dark Style"),
+            ),
+            (
+                "keep-awake",
+                self.keep_awake.upcast_ref(),
+                symbol::new(Some("preferences-desktop-screensaver-symbolic")),
+                gettext("Keep the Screen On"),
+            ),
+            (
+                "power-mode",
+                &self.power_mode,
+                self.power_mode_icon.clone(),
+                gettext("Power Mode"),
+            ),
+            (
+                "do-not-disturb",
+                self.do_not_disturb.upcast_ref(),
+                symbol::new(Some("notifications-disabled-symbolic")),
+                gettext("Do Not Disturb"),
+            ),
+        ] {
+            add_button_item(&self.grid, id, button, &icon, &title);
+        }
         let weak = Rc::downgrade(self);
         self.dark_style.connect_toggled(move |toggle| {
             if let Some(center) = weak.upgrade()
@@ -493,7 +507,6 @@ impl ControlCenter {
                 }
             }
         });
-        row.append(&self.dark_style);
         let weak = Rc::downgrade(self);
         self.keep_awake.connect_toggled(move |toggle| {
             if let Some(center) = weak.upgrade() {
@@ -502,28 +515,12 @@ impl ControlCenter {
         });
         self.keep_awake
             .set_visible(self.shell.wayland.can_inhibit_idle());
-        row.append(&self.keep_awake);
         let weak = Rc::downgrade(self);
         self.power_mode.connect_clicked(move |_| {
             if let Some(center) = weak.upgrade() {
                 center.next_power_mode();
             }
         });
-        row.append(&self.power_mode);
-        let inside = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        inside.append(
-            &gtk::Image::builder()
-                .icon_name("notifications-disabled-symbolic")
-                .css_classes(["tile-icon"])
-                .valign(gtk::Align::Center)
-                .build(),
-        );
-        let (labels, title, _) = titled(&gettext("Do Not Disturb"));
-        // Two lines rather than cut short, beside three small tiles.
-        title.set_ellipsize(gtk::pango::EllipsizeMode::None);
-        title.set_wrap(true);
-        inside.append(&labels);
-        self.do_not_disturb.set_child(Some(&inside));
         let weak = Rc::downgrade(self);
         self.do_not_disturb.connect_toggled(move |toggle| {
             if let Some(center) = weak.upgrade()
@@ -533,28 +530,6 @@ impl ControlCenter {
                 let _ = settings.set_boolean("show-banners", !toggle.is_active());
             }
         });
-        row.append(&self.do_not_disturb);
-    }
-
-    fn arrange_tiles(&self) {
-        let connections =
-            std::iter::successors(self.tiles.first_child(), gtk::Widget::next_sibling)
-                .filter(|tile| {
-                    tile.get_visible() && tile != self.do_not_disturb.upcast_ref::<gtk::Widget>()
-                })
-                .count();
-        let (among_tiles, row): (&gtk::Box, &gtk::Box) = if connections == 1 {
-            (&self.tiles, &self.small_tiles)
-        } else {
-            (&self.small_tiles, &self.tiles)
-        };
-        if self.do_not_disturb.parent().as_ref() == Some(row.upcast_ref()) {
-            row.remove(&self.do_not_disturb);
-            among_tiles.append(&self.do_not_disturb);
-        }
-        self.tiles.set_visible(connections > 0);
-        // Alone in their row, the small tiles spread across it.
-        self.small_tiles.set_homogeneous(connections == 1);
     }
 
     fn build_brightness(self: &Rc<Self>, row: &gtk::Box) {
@@ -704,7 +679,7 @@ impl ControlCenter {
 
     fn add_page(self: &Rc<Self>, page: &Page) {
         self.pages.add_child(&Slide::new(&page.widget));
-        self.inset_tiles(page.back.upcast_ref());
+        inset_tiles(&self.shell.glass, page.back.upcast_ref());
         let weak = Rc::downgrade(self);
         page.back.connect_clicked(move |_| {
             if let Some(center) = weak.upgrade() {
@@ -713,23 +688,16 @@ impl ControlCenter {
         });
     }
 
-    /// A tile in the column on the left, after the ones added before it.
-    pub fn add_tile(self: &Rc<Self>, icon: &str, name: &str) -> Tile {
+    /// A tile among the controls, as `id` in their layout.
+    pub fn add_tile(self: &Rc<Self>, id: &str, icon: &str, name: &str) -> Tile {
         let tile = Tile::new(icon, name);
-        // Before Do Not Disturb when it is among the tiles.
-        let after = if self.do_not_disturb.parent().as_ref() == Some(self.tiles.upcast_ref()) {
-            self.do_not_disturb.prev_sibling()
-        } else {
-            self.tiles.last_child()
-        };
-        self.tiles.insert_child_after(&tile.widget, after.as_ref());
-        self.inset_tiles(tile.widget.upcast_ref());
-        let weak = Rc::downgrade(self);
-        tile.widget.connect_visible_notify(move |_| {
-            if let Some(center) = weak.upgrade() {
-                center.arrange_tiles();
-            }
-        });
+        let sized = tile.clone();
+        self.grid.add(Item::new(
+            id,
+            &[Size::Medium, Size::Small],
+            &tile.widget,
+            move |size| sized.set_size(size),
+        ));
         self.add_page(&tile.page);
         let (weak, page) = (Rc::downgrade(self), tile.page.clone());
         tile.opener.connect_clicked(move |opener| {
@@ -1094,7 +1062,7 @@ impl ControlCenter {
         }
         let (_, active) = self.power_modes();
         if let Some((_, label, icon)) = PROFILES.iter().find(|(name, _, _)| *name == active) {
-            symbol::replace_on(&self.power_mode, icon);
+            symbol::replace(&self.power_mode_icon, icon);
             self.power_mode.set_tooltip_text(Some(&gettext_f(
                 "Power Mode: {mode}",
                 &[("mode", &gettext(*label))],
@@ -1403,6 +1371,31 @@ impl Drop for ControlCenter {
         if let Some(inhibitor) = self.inhibitor.take() {
             inhibitor.destroy();
         }
+    }
+}
+
+fn inset_tiles(glass: &Rc<Glass>, widget: &gtk::Widget) {
+    let corners = if ["tile", "wide-tile", "small-tile", "circle", "tile-icon"]
+        .iter()
+        .any(|class| widget.has_css_class(class))
+    {
+        Some(Corners::Pill)
+    } else if widget.has_css_class("media") {
+        Some(Corners::Radius(30))
+    } else if widget.has_css_class("slider-card") {
+        Some(Corners::Radius(24))
+    } else if widget.has_css_class("cover") {
+        Some(Corners::Radius(10))
+    } else {
+        None
+    };
+    if let Some(corners) = corners {
+        glass.make(widget, corners, Tier::Inset);
+    }
+    let mut child = widget.first_child();
+    while let Some(part) = child {
+        inset_tiles(glass, &part);
+        child = part.next_sibling();
     }
 }
 
