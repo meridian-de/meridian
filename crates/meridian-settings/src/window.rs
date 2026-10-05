@@ -5,9 +5,9 @@ use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 
 use crate::{
-    appearance, autostart, behaviour, date_time, default_apps, displays, dock, fonts, keyboard,
-    mouse, multitasking, network, notifications, power, privacy, rows::builder, rows::object,
-    screen_time, search, shortcuts, sound, themes, topbar, window_rules,
+    appearance, autostart, behaviour, control_center, date_time, default_apps, displays, dock,
+    fonts, keyboard, mouse, multitasking, network, notifications, power, privacy, rows::builder,
+    rows::object, screen_time, search, shortcuts, sound, themes, topbar, window_rules,
 };
 
 struct Page {
@@ -110,6 +110,12 @@ const SECTIONS: [(&str, &[Page]); 5] = [
                 gettext_noop("Panel"),
                 "go-top-symbolic",
                 topbar::page,
+            ),
+            page(
+                "control-center",
+                gettext_noop("Control Center"),
+                "view-grid-symbolic",
+                control_center::page,
             ),
             page(
                 "dock",

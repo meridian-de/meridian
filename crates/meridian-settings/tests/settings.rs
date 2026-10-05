@@ -26,6 +26,7 @@ enum Page {
     Sound,
     Notifications,
     Panel,
+    ControlCenter,
     Dock,
     Search,
     Keyboard,
@@ -53,6 +54,7 @@ impl Page {
             Self::Sound => "sound",
             Self::Notifications => "notifications",
             Self::Panel => "panel",
+            Self::ControlCenter => "control-center",
             Self::Dock => "dock",
             Self::Search => "search",
             Self::Keyboard => "keyboard",
@@ -3604,5 +3606,80 @@ mod passwords {
         settings.session.compositor().settle();
         settings.click(CLOSE.0, CLOSE.1);
         wait_until("the failure closed", || !dimmed());
+    }
+}
+
+mod control_center {
+    use super::*;
+
+    const SCHEMA: &str = "org.meridian.control-center";
+    const ADD: (i32, i32) = (859, 163);
+    const FIRST_TILE: i32 = 234;
+    const EDIT_X: i32 = 803;
+    const REMOVE_X: i32 = 845;
+    const LAMP: &str =
+        "('t', 'Lamp', 'weather-clear-symbolic', 'toggle', 'touch on', 'rm on', 'test -e on')";
+
+    fn with_lamp() -> Settings {
+        Settings::start(
+            Session::builder()
+                .size(1600, 900)
+                .setting(
+                    "org/meridian/control-center",
+                    "custom-tiles",
+                    &format!("[{LAMP}]"),
+                )
+                .setting(
+                    "org/meridian/control-center",
+                    "layout",
+                    "[('network', 'medium'), ('custom:t', 'small')]",
+                ),
+        )
+        .at(Page::ControlCenter)
+    }
+
+    #[test]
+    fn a_tile_added_goes_at_the_end_of_the_card() {
+        let settings = with_lamp();
+        settings.click_to_open(ADD.0, ADD.1);
+        let compositor = settings.session.compositor();
+        compositor.type_text("Fan");
+        settings.keys(&["Tab"]);
+        compositor.type_text("fan on");
+        settings.keys(&["Return"]);
+        wait_until("the tile kept", || {
+            settings
+                .get(SCHEMA, "custom-tiles")
+                .contains("', 'Fan', '', 'button', 'fan on', '', '')]")
+        });
+        let layout = settings.get(SCHEMA, "layout");
+        assert!(
+            layout.starts_with("[('network', 'medium'), ('custom:t', 'small'), ('custom:")
+                && layout.ends_with("', 'small')]"),
+            "not put at the end: {layout}"
+        );
+    }
+
+    #[test]
+    fn a_tile_edited_keeps_its_id_and_its_other_commands() {
+        let settings = with_lamp();
+        settings.click_to_open(EDIT_X, FIRST_TILE);
+        // Its title is chosen, and goes as it is typed over.
+        settings.session.compositor().type_text("Desk Lamp");
+        settings.keys(&["Return"]);
+        settings.wait_value(
+            SCHEMA,
+            "custom-tiles",
+            "[('t', 'Desk Lamp', 'weather-clear-symbolic', 'toggle', 'touch on', 'rm on', \
+             'test -e on')]",
+        );
+    }
+
+    #[test]
+    fn a_tile_removed_leaves_the_card() {
+        let settings = with_lamp();
+        settings.click(REMOVE_X, FIRST_TILE);
+        settings.wait_value(SCHEMA, "custom-tiles", "@a(sssssss) []");
+        settings.wait_value(SCHEMA, "layout", "[('network', 'medium')]");
     }
 }

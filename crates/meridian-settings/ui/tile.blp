@@ -1,0 +1,86 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.Dialog dialog {
+  title: _("Add Tile");
+  focus-widget: title;
+  content-width: 460;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Button cancel {
+        label: _("Cancel");
+      }
+
+      [end]
+      Button save {
+        label: _("Add");
+        sensitive: false;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+
+    content: Adw.PreferencesPage {
+      Adw.PreferencesGroup {
+        Adw.EntryRow title {
+          title: _("Title");
+        }
+
+        Adw.EntryRow command {
+          title: _("Command");
+        }
+
+        Adw.EntryRow icon {
+          title: _("Icon Name");
+
+          [suffix]
+          Image preview {
+            icon-name: "utilities-terminal-symbolic";
+          }
+        }
+      }
+
+      Adw.PreferencesGroup {
+        Adw.SwitchRow toggle {
+          title: _("Switches On and Off");
+          subtitle: _("The command turns it on");
+        }
+
+        Adw.EntryRow off_command {
+          title: _("Command to Turn It Off");
+          visible: bind toggle.active;
+        }
+
+        Adw.EntryRow check {
+          title: _("Command Telling Whether It Is On");
+          visible: bind toggle.active;
+        }
+      }
+
+      Adw.PreferencesGroup {
+        visible: bind toggle.active;
+
+        Label {
+          label: _(
+            "It shows as on while that command exits with 0, and the first line it prints shows under the title."
+          );
+          wrap: true;
+          xalign: 0;
+
+          styles [
+            "dim-label",
+            "caption",
+          ]
+        }
+      }
+    };
+  };
+}

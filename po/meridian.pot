@@ -304,6 +304,7 @@ msgstr ""
 #: crates/meridian-portal/src/screencast.rs:502
 #: crates/meridian-portal/src/screenshot.rs:175
 #: crates/meridian-settings/ui/custom-shortcut.blp:17
+#: crates/meridian-settings/ui/tile.blp:17
 #: crates/meridian-settings/ui/window-rule.blp:17
 msgid "Cancel"
 msgstr ""
@@ -567,6 +568,7 @@ msgid "Nothing of yours starts at login"
 msgstr ""
 
 #: crates/meridian-settings/src/autostart.rs:187
+#: crates/meridian-settings/src/control_center.rs:105
 #: crates/meridian-settings/src/dock.rs:180
 #: crates/meridian-settings/src/keyboard.rs:142
 #: crates/meridian-settings/src/network.rs:268
@@ -626,6 +628,21 @@ msgstr ""
 msgid "Pairing…"
 msgstr ""
 
+#: crates/meridian-settings/src/control_center.rs:104
+#: crates/meridian-settings/src/shortcuts.rs:526
+msgid "Edit"
+msgstr ""
+
+#: crates/meridian-settings/src/control_center.rs:191
+msgid "Edit Tile"
+msgstr ""
+
+#: crates/meridian-settings/src/control_center.rs:192
+#: crates/meridian-settings/src/shortcuts.rs:834
+#: crates/meridian-settings/src/window_rules.rs:293
+msgid "Save"
+msgstr ""
+
 #: crates/meridian-settings/src/date_time.rs:155
 msgid "Search for a city or region"
 msgstr ""
@@ -640,7 +657,7 @@ msgid "Set"
 msgstr ""
 
 #: crates/meridian-settings/src/date_time.rs:295
-#: crates/meridian-settings/src/window.rs:175
+#: crates/meridian-settings/src/window.rs:181
 #: crates/meridian-settings/ui/date-time.blp:14
 #: crates/meridian-shell/src/search.rs:142
 msgid "Date & Time"
@@ -937,7 +954,7 @@ msgid "_Close"
 msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:17
-#: crates/meridian-settings/src/window.rs:123
+#: crates/meridian-settings/src/window.rs:129
 #: crates/meridian-shell/src/control_center/notifications.rs:225
 #: crates/meridian-shell/src/control_center/notifications.rs:1135
 #: crates/meridian-shell/src/search.rs:100
@@ -1269,7 +1286,7 @@ msgid "Show the Apps"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:187
-#: crates/meridian-settings/src/window.rs:152
+#: crates/meridian-settings/src/window.rs:158
 #: crates/meridian-settings/ui/search.blp:6
 #: crates/meridian-shell/src/app_grid.rs:175
 #: crates/meridian-shell/src/panel.rs:607
@@ -1350,10 +1367,6 @@ msgstr ""
 msgid "Brightness Down"
 msgstr ""
 
-#: crates/meridian-settings/src/shortcuts.rs:526
-msgid "Edit"
-msgstr ""
-
 #: crates/meridian-settings/src/shortcuts.rs:647
 #, rust-format
 msgid ""
@@ -1362,11 +1375,6 @@ msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:833
 msgid "Edit Shortcut"
-msgstr ""
-
-#: crates/meridian-settings/src/shortcuts.rs:834
-#: crates/meridian-settings/src/window_rules.rs:293
-msgid "Save"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:952
@@ -1441,28 +1449,33 @@ msgid "Panel"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:117
+#: crates/meridian-shell/src/control_center.rs:250
+msgid "Control Center"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:123
 #: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:301
 #: crates/meridian-shell/src/search.rs:94
 msgid "Dock"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:129
+#: crates/meridian-settings/src/window.rs:135
 #: crates/meridian-shell/src/search.rs:106
 msgid "Behaviour"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:135
+#: crates/meridian-settings/src/window.rs:141
 #: crates/meridian-shell/src/search.rs:112
 msgid "Multitasking"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:141
+#: crates/meridian-settings/src/window.rs:147
 #: crates/meridian-settings/ui/window-rules.blp:6
 #: crates/meridian-shell/src/search.rs:118
 msgid "Window Rules"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:148
+#: crates/meridian-settings/src/window.rs:154
 #: crates/meridian-settings/ui/notifications.blp:95
 #: crates/meridian-settings/ui/shortcuts.blp:41
 #: crates/meridian-settings/ui/sound.blp:89
@@ -1470,29 +1483,29 @@ msgstr ""
 msgid "Apps"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:158
+#: crates/meridian-settings/src/window.rs:164
 #: crates/meridian-settings/ui/default-apps.blp:6
 #: crates/meridian-shell/src/search.rs:130
 msgid "Default Apps"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:164
+#: crates/meridian-settings/src/window.rs:170
 #: crates/meridian-shell/src/search.rs:136
 msgid "Autostart"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:171
+#: crates/meridian-settings/src/window.rs:177
 #: crates/meridian-settings/ui/shortcuts.blp:18
 #: crates/meridian-shell/src/app_grid/folders.rs:27
 msgid "System"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:181
+#: crates/meridian-settings/src/window.rs:187
 #: crates/meridian-shell/src/search.rs:148
 msgid "Screen Time"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:187
+#: crates/meridian-settings/src/window.rs:193
 #: crates/meridian-shell/src/search.rs:154
 msgid "Privacy & Security"
 msgstr ""
@@ -1826,6 +1839,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/autostart.blp:15
 #: crates/meridian-settings/ui/custom-shortcut.blp:22
+#: crates/meridian-settings/ui/tile.blp:22
 #: crates/meridian-settings/ui/window-rule.blp:22
 msgid "Add"
 msgstr ""
@@ -1999,6 +2013,27 @@ msgstr ""
 msgid "The desktop's icons stay on the workspaces while the overview is open"
 msgstr ""
 
+#: crates/meridian-settings/ui/control-center.blp:6
+msgid ""
+"The Control Center's own pencil button lays its controls out: their order, "
+"their sizes and which are on it."
+msgstr ""
+
+#: crates/meridian-settings/ui/control-center.blp:10
+msgid "Tiles of Your Own"
+msgstr ""
+
+#: crates/meridian-settings/ui/control-center.blp:11
+msgid ""
+"Buttons that run a command, and switches that run one to turn on and another "
+"to turn off"
+msgstr ""
+
+#: crates/meridian-settings/ui/control-center.blp:15
+#: crates/meridian-settings/ui/tile.blp:5
+msgid "Add Tile"
+msgstr ""
+
 #: crates/meridian-settings/ui/custom-shortcut.blp:5
 #: crates/meridian-settings/ui/shortcuts.blp:31
 msgid "Add Shortcut"
@@ -2009,6 +2044,7 @@ msgid "Name"
 msgstr ""
 
 #: crates/meridian-settings/ui/custom-shortcut.blp:38
+#: crates/meridian-settings/ui/tile.blp:38
 msgid "Command"
 msgstr ""
 
@@ -2836,6 +2872,36 @@ msgstr ""
 msgid "Largest"
 msgstr ""
 
+#: crates/meridian-settings/ui/tile.blp:34
+msgid "Title"
+msgstr ""
+
+#: crates/meridian-settings/ui/tile.blp:42
+msgid "Icon Name"
+msgstr ""
+
+#: crates/meridian-settings/ui/tile.blp:53
+msgid "Switches On and Off"
+msgstr ""
+
+#: crates/meridian-settings/ui/tile.blp:54
+msgid "The command turns it on"
+msgstr ""
+
+#: crates/meridian-settings/ui/tile.blp:58
+msgid "Command to Turn It Off"
+msgstr ""
+
+#: crates/meridian-settings/ui/tile.blp:63
+msgid "Command Telling Whether It Is On"
+msgstr ""
+
+#: crates/meridian-settings/ui/tile.blp:73
+msgid ""
+"It shows as on while that command exits with 0, and the first line it prints "
+"shows under the title."
+msgstr ""
+
 #: crates/meridian-settings/ui/top-bar.blp:13
 #: crates/meridian-shell/src/screenshot/marks.rs:17
 msgid "Black"
@@ -3114,10 +3180,6 @@ msgstr ""
 #: crates/meridian-shell/src/control_center.rs:235
 #: crates/meridian-shell/src/control_center.rs:420
 msgid "Display"
-msgstr ""
-
-#: crates/meridian-shell/src/control_center.rs:250
-msgid "Control Center"
 msgstr ""
 
 #: crates/meridian-shell/src/control_center.rs:276
