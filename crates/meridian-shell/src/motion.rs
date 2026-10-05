@@ -4,7 +4,7 @@
 
 use adw::prelude::*;
 pub use meridian_motion::{
-    Fade, Spring, Sprung, add_timed_style, lingers, reduced, speed, travelling,
+    Crossfade, Fade, Spring, Sprung, add_timed_style, lingers, reduced, speed, travelling,
 };
 
 /// A schema's settings, or none when it is not installed.
@@ -254,6 +254,30 @@ mod tests {
             spin_until("it there", || {
                 probe.measure(gtk::Orientation::Horizontal, -1).0 == 200
             });
+        });
+    }
+
+    #[test]
+    fn a_crossfade_fades_one_in_as_the_other_fades_out() {
+        in_session(|| {
+            let (first, second) = (
+                gtk::Label::new(Some("first")),
+                gtk::Label::new(Some("second")),
+            );
+            let crossfade = Crossfade::default();
+            crossfade.add(&first);
+            crossfade.add(&second);
+            let _window = show(&crossfade);
+            assert!(!second.is_child_visible());
+            crossfade.show(&second, Spring::new(2.0));
+            spin_until("both on their way", || {
+                first.opacity() < 0.9 && second.opacity() > 0.1
+            });
+            assert!(first.is_child_visible() && second.is_child_visible());
+            assert!(!first.can_target() && second.can_target());
+            crossfade.show(&first, Spring::QUICK);
+            spin_until("the first back alone", || !second.is_child_visible());
+            assert!((first.opacity() - 1.0).abs() < 1e-9);
         });
     }
 

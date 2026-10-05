@@ -5,8 +5,12 @@
 //! shell, the lock screen and the polkit agent their driver too.
 
 #[cfg(feature = "gtk")]
+mod crossfade;
+#[cfg(feature = "gtk")]
 mod widget;
 
+#[cfg(feature = "gtk")]
+pub use crossfade::Crossfade;
 #[cfg(feature = "gtk")]
 pub use widget::{Fade, Sprung, add_timed_style, lingers, reduced, speed, travelling};
 

@@ -27,7 +27,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use self::{drags::Carried, folders::Folder, page::TilePage};
 use crate::{
     Shell, apps,
-    motion::{self, Spring, Sprung, Unfold},
+    motion::{self, Crossfade, Spring, Sprung, Unfold},
     overlays,
     search::{Searchable, remember_started},
     slide::{Pose, Slide},
@@ -77,7 +77,7 @@ pub struct AppGrid {
     window: gtk::Window,
     root: gtk::Overlay,
     search: gtk::SearchEntry,
-    shown_part: gtk::Stack,
+    shown_part: Crossfade,
     carousel: adw::Carousel,
     dots: adw::CarouselIndicatorDots,
     found_page: gtk::Box,
@@ -156,12 +156,10 @@ impl AppGrid {
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .build();
-        let shown_part = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .vexpand(true)
-            .build();
-        shown_part.add_named(&carousel, Some("pages"));
-        shown_part.add_named(&found_page, Some("found"));
+        let shown_part = Crossfade::default();
+        shown_part.set_vexpand(true);
+        shown_part.add(&carousel);
+        shown_part.add(&found_page);
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["app-grid-content"])
@@ -428,7 +426,7 @@ impl AppGrid {
         self.window.set_monitor(monitor);
         self.folder_window.set_monitor(monitor);
         self.search.set_text("");
-        self.shown_part.set_visible_child_name("pages");
+        self.shown_part.set_shown(&self.carousel);
         self.show_page(0, false);
         self.close_folder_now();
         self.window.present();
@@ -957,7 +955,7 @@ impl AppGrid {
         self.choose(None);
         if text.trim().is_empty() {
             self.found.borrow_mut().clear();
-            self.shown_part.set_visible_child_name("pages");
+            self.shown_part.show(&self.carousel, Spring::QUICK);
             return;
         }
         let (columns, rows) = self.size.get();
@@ -988,7 +986,7 @@ impl AppGrid {
         // What Enter starts.
         self.choose(found.first().map(|placed| &placed.button));
         self.found.replace(found);
-        self.shown_part.set_visible_child_name("found");
+        self.shown_part.show(&self.found_page, Spring::QUICK);
     }
 
     fn start(self: &Rc<Self>, app: &gio_unix::DesktopAppInfo) {
