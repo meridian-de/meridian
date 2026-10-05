@@ -658,6 +658,27 @@ fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
         .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
 }
 
+fn own_icons(session: &Session, icons: &[(&str, &str)]) {
+    let theme = session.directory().join("data/icons/Own");
+    fs::create_dir_all(theme.join("symbolic")).expect("the theme's folder");
+    fs::write(
+        theme.join("index.theme"),
+        "[Icon Theme]\nName=Own\nInherits=hicolor\nDirectories=symbolic\n\n\
+         [symbolic]\nSize=16\nMinSize=8\nMaxSize=512\nType=Scalable\n",
+    )
+    .expect("the theme");
+    for (name, drawing) in icons {
+        fs::write(theme.join(format!("symbolic/{name}.svg")), drawing).expect("an icon");
+    }
+    let gtk = session.directory().join("config/gtk-4.0");
+    fs::create_dir_all(&gtk).expect("GTK's settings folder");
+    fs::write(
+        gtk.join("settings.ini"),
+        "[Settings]\ngtk-icon-theme-name=Own\n",
+    )
+    .expect("GTK's settings");
+}
+
 struct Center {
     session: Session,
     daemon: Service,
@@ -676,18 +697,27 @@ impl Center {
     }
 
     fn start_with(settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false)
+        Self::started(settings, &[], false, None)
     }
 
     fn start_without(missing: &[&str]) -> Self {
-        Self::started(&[], missing, false)
+        Self::started(&[], missing, false, None)
     }
 
     fn start_with_vpn() -> Self {
-        Self::started(&[], &[], true)
+        Self::started(&[], &[], true, None)
     }
 
-    fn started(settings: &[(&str, &str, &str)], missing: &[&str], vpn: bool) -> Self {
+    fn start_with_icons(icons: &[(&str, &str)]) -> Self {
+        Self::started(&[], &[], false, Some(icons))
+    }
+
+    fn started(
+        settings: &[(&str, &str, &str)],
+        missing: &[&str],
+        vpn: bool,
+        icons: Option<&[(&str, &str)]>,
+    ) -> Self {
         let wanted = |name: &str| !missing.contains(&name);
         let session = settings
             .iter()
@@ -712,6 +742,9 @@ impl Center {
             ),
         )
         .expect("the user's folders");
+        if let Some(icons) = icons {
+            own_icons(&session, icons);
+        }
         let cover = session.directory().join("cover.png");
         Image {
             width: 8,
@@ -2052,6 +2085,38 @@ fn add_controls_and_reset_split_from_the_seam_between_them() {
     assert!(
         on_the_way.len() >= 3 && seen[0] > placed + 5,
         "it was in its place at once: {seen:?}"
+    );
+}
+
+#[test]
+fn a_symbol_the_icon_theme_draws_off_its_picture_is_adwaita_s() {
+    // Drawn off its picture but for a group's transform, which GTK's
+    // symbolic icons leave out, as Papirus draws Night Light.
+    let center = Center::start_with_icons(&[(
+        "night-light-symbolic",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
+             <g transform="translate(-100,-100)">
+               <rect style="fill:currentColor" x="102" y="102" width="12" height="12"/>
+             </g>
+           </svg>"#,
+    )]);
+    center.open_menu();
+    let image = center.screenshot();
+    // Within the round icon, what is not its fill.
+    let fill = image.pixel(NIGHT_LIGHT.0 + 15, NIGHT_LIGHT.1);
+    let drawn = (-8..8)
+        .flat_map(|dx| (-8..8).map(move |dy| (dx, dy)))
+        .filter(|&(dx, dy)| {
+            !close_to(
+                image.pixel(NIGHT_LIGHT.0 + dx, NIGHT_LIGHT.1 + dy),
+                fill,
+                24,
+            )
+        })
+        .count();
+    assert!(
+        drawn > 10,
+        "Night Light has no symbol: {drawn} pixels drawn"
     );
 }
 
