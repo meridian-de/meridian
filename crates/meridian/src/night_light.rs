@@ -1,20 +1,23 @@
 //! Night light: the displays shown warmer, all the time or from one hour of
 //! the day to another, fading in and out over half an hour, through each
 //! display's gamma ramp so that it costs no drawing. A change moves to the
-//! new warmth over a moment rather than at once.
+//! new warmth on a spring instead of snapping immediately, like the wallpaper.
 
 use std::time::{Duration, Instant};
 
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 
-use crate::{settings::NightLight, state::State};
+use crate::{
+    animation::{Animated, Spring},
+    settings::NightLight,
+    state::State,
+};
 
 /// The warmth displays show as they are, in kelvin.
 pub const NEUTRAL: u32 = 6500;
 /// How often the warmth the hour asks for is looked at again.
 pub const EVERY: Duration = Duration::from_mins(1);
 const FADE_HOURS: f64 = 0.5;
-const CHANGE: Duration = Duration::from_millis(1500);
 const STEP: Duration = Duration::from_millis(33);
 
 /// How far into the night `hour`, 0 to 24 with fractions, is as the
@@ -85,9 +88,7 @@ pub fn ramps(kelvin: f64, size: usize) -> [Vec<u16>; 3] {
 #[derive(Debug)]
 pub struct Warmth {
     pub shown: f64,
-    from: f64,
-    target: f64,
-    since: Instant,
+    going: Animated,
     moving: bool,
 }
 
@@ -96,9 +97,7 @@ impl Default for Warmth {
         let neutral = f64::from(NEUTRAL);
         Self {
             shown: neutral,
-            from: neutral,
-            target: neutral,
-            since: Instant::now(),
+            going: Animated::at(neutral),
             moving: false,
         }
     }
@@ -111,13 +110,12 @@ impl State {
         });
         let settings = self.shell.desktop.night_light;
         let target = warmth(&settings, nightness(&settings, hour));
+        let spring = self.shell.desktop.animations.spring(Spring::SLOW);
         let warmth = &mut self.shell.warmth;
-        if (target - warmth.target).abs() < 1.0 {
+        if (target - warmth.going.target()).abs() < 1.0 {
             return;
         }
-        warmth.from = warmth.shown;
-        warmth.target = target;
-        warmth.since = Instant::now();
+        warmth.going = warmth.going.toward(target, spring, Instant::now());
         if warmth.moving {
             return;
         }
@@ -139,10 +137,9 @@ impl State {
 
     fn step_night_light(&mut self) -> bool {
         let warmth = &mut self.shell.warmth;
-        let along = (warmth.since.elapsed().as_secs_f64() / CHANGE.as_secs_f64()).min(1.0);
-        let eased = along * along * (3.0 - 2.0 * along);
-        warmth.shown = warmth.from + (warmth.target - warmth.from) * eased;
-        warmth.moving = along < 1.0;
+        let now = Instant::now();
+        warmth.shown = warmth.going.value(now);
+        warmth.moving = !warmth.going.done(now);
         let (shown, moving) = (warmth.shown, warmth.moving);
         self.backend.set_warmth(shown);
         moving

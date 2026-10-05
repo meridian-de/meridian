@@ -40,11 +40,22 @@ fn turned_on_the_displays_warm_and_turned_off_come_back() {
 #[test]
 fn a_new_warmth_is_reached_over_a_moment() {
     let session = Session::start();
-    session.change_settings(|desktop| desktop.night_light = all_night(2500));
-    thread::sleep(Duration::from_millis(500));
+    session.change_settings(|desktop| {
+        desktop.animations.enabled = true;
+        desktop.night_light = all_night(2500);
+    });
+    thread::sleep(Duration::from_millis(150));
     let midway = warmth(&session);
     assert!(2500 < midway && midway < 6500, "{midway} K");
     wait_until(|| warmth(&session) == 2500, "night light at 2500 K");
+}
+
+#[test]
+fn without_animations_a_new_warmth_is_there_at_once() {
+    let session = Session::start();
+    session.change_settings(|desktop| desktop.night_light = all_night(2500));
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(warmth(&session), 2500);
 }
 
 fn app_gamma(session: &Session) -> bool {
