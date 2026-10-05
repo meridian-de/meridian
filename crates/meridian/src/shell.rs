@@ -689,7 +689,7 @@ impl State {
         if let Some(window) = self.shell.window_mut(id) {
             let in_use = f64::from(u8::from(activated));
             window.in_use = if window.drawn() && animations.enabled {
-                let spring = Spring::QUICK.at_speed(animations.speed);
+                let spring = animations.spring(Spring::QUICK);
                 window.in_use.toward(in_use, spring, Instant::now())
             } else {
                 Animated::at(in_use)

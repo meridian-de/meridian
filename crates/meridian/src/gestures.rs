@@ -275,12 +275,7 @@ impl State {
     }
 
     fn swipe_desktop_let_go(&mut self, hold: &Hold, cancelled: bool, now: Instant) {
-        let animations = self.shell.desktop.animations;
-        let speed = if animations.enabled {
-            animations.speed
-        } else {
-            f64::INFINITY
-        };
+        let speed = self.shell.desktop.animations.pace();
         let name = hold.output.name();
         let Some(row) = self.shell.workspaces.row_mut(&name) else {
             return;

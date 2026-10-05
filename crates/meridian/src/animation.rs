@@ -398,7 +398,7 @@ pub(crate) fn mix(from: f64, to: f64, along: f64) -> f64 {
     from + (to - from) * along
 }
 
-fn smoothstep(from: f64, to: f64, value: f64) -> f64 {
+pub(crate) fn smoothstep(from: f64, to: f64, value: f64) -> f64 {
     let t = ((value - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }

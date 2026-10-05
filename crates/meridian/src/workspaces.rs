@@ -595,7 +595,7 @@ impl State {
         self.close_overview(None);
         let animations = self.shell.desktop.animations;
         let going = animations.enabled.then(|| Going {
-            spring: Spring::SMOOTH.at_speed(animations.speed),
+            spring: animations.spring(Spring::SMOOTH),
             reduced: animations.reduced,
             now: Instant::now(),
         });

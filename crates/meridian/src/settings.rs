@@ -292,14 +292,19 @@ pub struct Animations {
 }
 
 impl Animations {
-    /// `spring` as it plays: at the speed set, and there at once when
-    /// animations are off.
-    pub fn spring(&self, spring: Spring) -> Spring {
-        spring.at_speed(if self.enabled {
+    /// How many times faster than usual they play: at the speed set, and
+    /// infinitely, there at once, when animations are off.
+    pub fn pace(&self) -> f64 {
+        if self.enabled {
             self.speed
         } else {
             f64::INFINITY
-        })
+        }
+    }
+
+    /// `spring` as it plays, at [`Self::pace`].
+    pub fn spring(&self, spring: Spring) -> Spring {
+        spring.at_speed(self.pace())
     }
 
     /// As [`Self::spring`], for what moves: there at once too when less

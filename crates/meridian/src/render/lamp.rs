@@ -17,7 +17,7 @@ use smithay::{
 };
 
 use super::{Place, snapshot::Snapshot, spliced};
-use crate::animation::{AnimatedRect, Spring};
+use crate::animation::{AnimatedRect, Spring, smoothstep};
 
 /// The program windows are bent with, compiled once per renderer.
 #[derive(Debug, Clone)]
@@ -121,11 +121,6 @@ impl Lamp {
             alpha: 1.0 - smoothstep(0.85, 1.0, along) as f32,
         }
     }
-}
-
-fn smoothstep(from: f64, to: f64, value: f64) -> f64 {
-    let t = ((value - from) / (to - from)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// The picture of a window bent as far as it is.

@@ -1262,12 +1262,7 @@ impl State {
     }
 
     fn overview_speed(&self) -> f64 {
-        let animations = self.shell.desktop.animations;
-        if animations.enabled {
-            animations.speed
-        } else {
-            f64::INFINITY
-        }
+        self.shell.desktop.animations.pace()
     }
 
     fn card_of(&self, output: &Output, strip: bool) -> Rectangle<f64, Logical> {

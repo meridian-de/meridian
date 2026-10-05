@@ -120,7 +120,7 @@ impl SessionLockHandler for State {
             cover: Id::new(),
             asked: now,
             shown: at_once.then(|| Animated::at(1.0)),
-            spring: Spring::SMOOTH.at_speed(animations.speed),
+            spring: animations.spring(Spring::SMOOTH),
         });
         self.pressed_button = None;
         self.give_input_back(None);

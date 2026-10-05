@@ -73,7 +73,7 @@ impl Fade {
     /// A fade starting at `now`; none when animations are off.
     pub fn new(now: Instant, animations: Animations) -> Option<Self> {
         animations.enabled.then(|| Self {
-            left: Animated::at(1.0).toward(0.0, Spring::SLOW.at_speed(animations.speed), now),
+            left: Animated::at(1.0).toward(0.0, animations.spring(Spring::SLOW), now),
         })
     }
 
