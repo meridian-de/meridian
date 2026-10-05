@@ -29,6 +29,12 @@ pub fn appearance() -> Option<gio::Settings> {
     APPEARANCE.with(Clone::clone)
 }
 
+/// What libadwaita's own springs are given to move as `spring` does, at
+/// the speed of meridian's animations.
+pub fn spring_params(spring: Spring) -> adw::SpringParams {
+    adw::SpringParams::new(1.0, 1.0, spring.at_speed(speed()).stiffness())
+}
+
 /// `msec` at the speed of meridian's animations.
 pub fn at_speed(msec: u32) -> u32 {
     (f64::from(msec) / speed().max(0.01)).round() as u32

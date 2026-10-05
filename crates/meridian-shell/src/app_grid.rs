@@ -426,6 +426,10 @@ impl AppGrid {
         self.window.set_monitor(monitor);
         self.folder_window.set_monitor(monitor);
         self.search.set_text("");
+        // Pages turn as the workspaces do, at the speed set now.
+        for pages in [&self.carousel, &self.folder_pages] {
+            pages.set_scroll_params(&motion::spring_params(Spring::SMOOTH));
+        }
         self.shown_part.set_shown(&self.carousel);
         self.show_page(0, false);
         self.close_folder_now();

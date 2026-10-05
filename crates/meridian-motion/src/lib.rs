@@ -53,6 +53,12 @@ impl Spring {
         Self { response }
     }
 
+    /// How stiff it is with a mass of 1, critically damped: what a toolkit's
+    /// own springs are given to move as this does.
+    pub fn stiffness(self) -> f64 {
+        (TAU / self.response).powi(2)
+    }
+
     /// How long a CSS transition on [`CSS_CURVE`] runs to move as this
     /// does, in milliseconds: from rest, it is 99% of the way there then.
     pub const fn css_millis(self) -> u64 {
