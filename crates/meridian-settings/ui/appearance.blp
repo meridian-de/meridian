@@ -328,26 +328,20 @@ ScrolledWindow page {
           Adw.PreferencesGroup background_group {
             title: _("Background");
 
-            header-suffix: Adw.ToggleGroup wallpaper_time {
+            header-suffix: Adw.ToggleGroup wallpaper_style {
               valign: center;
-              active-name: "both";
+              visible: false;
 
               Adw.Toggle {
-                name: "both";
-                label: _("Both");
-                tooltip: _("A picture chosen is shown day and night");
+                name: "light";
+                label: _("Light");
+                tooltip: _("The picture of the light style");
               }
 
               Adw.Toggle {
-                name: "day";
-                label: _("Day");
-                tooltip: _("A picture chosen is shown in the light style");
-              }
-
-              Adw.Toggle {
-                name: "night";
-                label: _("Night");
-                tooltip: _("A picture chosen is shown in the dark style");
+                name: "dark";
+                label: _("Dark");
+                tooltip: _("The picture of the dark style");
               }
             };
 
@@ -367,6 +361,10 @@ ScrolledWindow page {
           }
 
           Adw.PreferencesGroup {
+            Adw.SwitchRow wallpaper_differs {
+              title: _("Different in Dark Style");
+            }
+
             Adw.ComboRow picture_position {
               title: _("Picture Position");
 

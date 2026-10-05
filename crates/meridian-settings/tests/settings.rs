@@ -264,23 +264,25 @@ mod appearance {
     const UPPER_LEFT: (i32, i32) = (340, 530);
     const LOWER_RIGHT: (i32, i32) = (480, 620);
     const REMOVE_PICTURE: (i32, i32) = (476, 542);
-    const GLASS_SWITCH: (i32, i32) = (840, 843);
-    const CLARITY_END: (i32, i32) = (849, 898);
-    const TINT_SWITCH: (i32, i32) = (840, 953);
-    const TINT_END: (i32, i32) = (849, 1008);
-    const SHELL_DARK_SWITCH: (i32, i32) = (840, 1063);
-    const TITLEBAR_BUTTONS: i32 = 1180;
-    const BUTTON_PLACEMENT: i32 = 1235;
-    const ANIMATIONS_SWITCH: (i32, i32) = (839, 1354);
-    const SPEED_END: (i32, i32) = (850, 1408);
-    const MINIMIZE_EFFECT: i32 = 1463;
+    const PICTURE_DIFFERS: (i32, i32) = (840, 669);
+    // In the Background group's header while the switch is on.
+    const DARK_PICTURE: (i32, i32) = (849, 495);
+    const GLASS_SWITCH: (i32, i32) = (840, 898);
+    const CLARITY_END: (i32, i32) = (849, 953);
+    const TINT_SWITCH: (i32, i32) = (840, 1008);
+    const TINT_END: (i32, i32) = (849, 1063);
+    const SHELL_DARK_SWITCH: (i32, i32) = (840, 1118);
+    const TITLEBAR_BUTTONS: i32 = 1235;
+    const BUTTON_PLACEMENT: i32 = 1290;
+    const ANIMATIONS_SWITCH: (i32, i32) = (839, 1409);
+    const SPEED_END: (i32, i32) = (850, 1463);
+    const MINIMIZE_EFFECT: i32 = 1518;
     // On the Themes and Fonts pages.
     const ICONS: i32 = 96;
     const GTK_3: i32 = 151;
-    const CURSOR_BOTH: (i32, i32) = (747, 219);
-    const CURSOR_DAY: (i32, i32) = (795, 219);
     const FIRST_CURSOR: (i32, i32) = (410, 280);
-    const CURSOR_SIZE: i32 = 382;
+    const CURSOR_DIFFERS: (i32, i32) = (840, 382);
+    const CURSOR_SIZE: i32 = 437;
     const HINTING: i32 = 339;
     const ANTIALIASING: i32 = 394;
     const MORE_SCALING: (i32, i32) = (846, 449);
@@ -443,24 +445,27 @@ mod appearance {
     }
 
     #[test]
-    fn the_night_gets_a_picture_of_its_own() {
-        const NIGHT: (i32, i32) = (847, 495);
+    fn the_dark_style_gets_a_picture_of_its_own_until_the_switch_is_off() {
         let wallpapers = std::cell::OnceCell::new();
         let settings = Settings::prepared(builder(), |session| {
             let _ = wallpapers.set(install_wallpapers(session));
         })
         .tall(TALL_HEIGHT)
         .at(Page::Appearance);
-        let (day, _, plain) = wallpapers.get().unwrap();
+        let (day, night, plain) = wallpapers.get().unwrap();
         wait_until("the tile to show the pair", || {
             close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
         });
         settings.click(TILE_X[0], TILES_Y);
         settings.wait_value(BACKGROUND, "picture-uri", &quoted(day));
-        settings.click(NIGHT.0, NIGHT.1);
+        settings.click(PICTURE_DIFFERS.0, PICTURE_DIFFERS.1);
+        settings.click(DARK_PICTURE.0, DARK_PICTURE.1);
         settings.click(TILE_X[1], TILES_Y);
         settings.wait_value(BACKGROUND, "picture-uri-dark", &quoted(plain));
         assert_eq!(settings.get(BACKGROUND, "picture-uri"), quoted(day));
+        // The light style is in use, and its picture is half of the pair.
+        settings.click(PICTURE_DIFFERS.0, PICTURE_DIFFERS.1);
+        settings.wait_value(BACKGROUND, "picture-uri-dark", &quoted(night));
     }
 
     #[test]
@@ -647,13 +652,37 @@ mod appearance {
         })
         .tall(TALL_HEIGHT)
         .at(Page::Appearance);
+        // Each picture has its own tile, the day's first.
         wait_until("the night's tile", || {
-            close_to(settings.pixel(TILE_X[2], TILES_Y), GREEN)
+            close_to(settings.pixel(TILE_X[1], TILES_Y), GREEN)
         });
-        settings.click(TILE_X[2] + REMOVE_PICTURE.0 - TILE_X[0], REMOVE_PICTURE.1);
+        // Set elsewhere, the pictures differ, and the switch says so.
+        let [red, _, blue] = settings.pixel(PICTURE_DIFFERS.0 - 12, PICTURE_DIFFERS.1);
+        assert!(blue > 180 && red < 120, "the switch is off");
+        settings.click(TILE_X[1] + REMOVE_PICTURE.0 - TILE_X[0], REMOVE_PICTURE.1);
         let day = quoted(pictures.get().unwrap());
         settings.wait_value(BACKGROUND, "picture-uri-dark", &day);
         assert_eq!(settings.get(BACKGROUND, "picture-uri"), day);
+    }
+
+    #[test]
+    fn pictures_set_elsewhere_with_none_listed_differ() {
+        let settings = Settings::prepared(builder(), |session| {
+            let folder = session.directory().join("elsewhere");
+            let day = picture(&folder.join("day.png"), YELLOW);
+            let night = picture(&folder.join("night.png"), GREEN);
+            for (key, uri) in [("picture-uri", &day), ("picture-uri-dark", &night)] {
+                let mut command = session.command("gsettings");
+                command.args(["set", BACKGROUND, key, uri]);
+                assert!(command.status().unwrap().success());
+            }
+        })
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
+        wait_until("the switch on", || {
+            let [red, _, blue] = settings.pixel(PICTURE_DIFFERS.0 - 12, PICTURE_DIFFERS.1);
+            blue > 180 && red < 120
+        });
     }
 
     #[test]
@@ -803,18 +832,18 @@ mod appearance {
     }
 
     #[test]
-    fn a_cursor_for_the_day_and_the_one_in_use_for_the_night() {
+    fn a_cursor_for_the_light_style_alone_until_the_switch_is_off() {
         let settings = with_themes();
-        settings.click(CURSOR_DAY.0, CURSOR_DAY.1);
+        // The light style is in use, so its cursor is the one shown.
+        settings.click(CURSOR_DIFFERS.0, CURSOR_DIFFERS.1);
         pick_last_cursor(&settings);
         settings.wait_value(APPEARANCE, "cursor-theme-light", "'zz-cursor'");
         settings.wait_value(APPEARANCE, "cursor-theme-dark", "'Adwaita'");
-        // One theme day and night is only the one in use.
-        settings.click(CURSOR_BOTH.0, CURSOR_BOTH.1);
-        settings.click(FIRST_CURSOR.0, FIRST_CURSOR.1);
+        // Off, the cursor of the style in use is the only one.
+        settings.click(CURSOR_DIFFERS.0, CURSOR_DIFFERS.1);
         settings.wait_value(APPEARANCE, "cursor-theme-light", "''");
         settings.wait_value(APPEARANCE, "cursor-theme-dark", "''");
-        settings.wait_value(INTERFACE, "cursor-theme", "'Adwaita'");
+        settings.wait_value(INTERFACE, "cursor-theme", "'zz-cursor'");
     }
 
     #[test]

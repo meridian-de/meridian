@@ -13,6 +13,7 @@ use gtk::gdk;
 use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
+    dark_choice::DarkChoice,
     rows::{bind_choices, bind_time, builder, installed_settings, object, write},
     wallpapers::{self, Thumb, Wallpaper},
 };
@@ -376,10 +377,11 @@ struct Background {
     grid: gtk::FlowBox,
     add: gtk::FlowBoxChild,
     position: adw::ComboRow,
-    time: adw::ToggleGroup,
+    dark: Rc<DarkChoice>,
     light_preview: Thumb,
     dark_preview: Thumb,
     listed: RefCell<Vec<Wallpaper>>,
+    listed_yet: Cell<bool>,
     tiles: RefCell<Vec<Tile>>,
     /// Counts the listings asked for, so that an older one is dropped.
     listing: Cell<u64>,
@@ -400,15 +402,30 @@ impl Background {
         let grid: gtk::FlowBox = object(builder, "wallpapers");
         let add = add_tile();
         grid.append(&add);
-        let background = Rc::new(Self {
+        let background = Rc::new_cyclic(|this: &std::rc::Weak<Self>| Self {
             settings,
             grid,
             add,
             position: object(builder, "picture_position"),
-            time: object(builder, "wallpaper_time"),
+            dark: {
+                let (merging, showing) = (this.clone(), this.clone());
+                DarkChoice::new(
+                    object(builder, "wallpaper_differs"),
+                    object(builder, "wallpaper_style"),
+                    move |dark| {
+                        merging
+                            .upgrade()
+                            .inspect(|background| background.merge(dark));
+                    },
+                    move || {
+                        showing.upgrade().inspect(Background::show_chosen);
+                    },
+                )
+            },
             light_preview: object(builder, "light_preview"),
             dark_preview: object(builder, "dark_preview"),
             listed: RefCell::default(),
+            listed_yet: Cell::new(false),
             tiles: RefCell::default(),
             listing: Cell::new(0),
             thumbnails: RefCell::default(),
@@ -439,10 +456,6 @@ impl Background {
         });
         background.accept_drops();
         let this = Rc::downgrade(&background);
-        background.time.connect_active_name_notify(move |_| {
-            this.upgrade().inspect(Background::show_chosen);
-        });
-        let this = Rc::downgrade(&background);
         background.settings.connect_changed(None, move |_, key| {
             let Some(background) = this.upgrade() else {
                 return;
@@ -464,11 +477,43 @@ impl Background {
 
     fn set_wallpaper(&self, wallpaper: &Wallpaper) {
         let (light, dark) = self.set();
-        match self.time.active_name().as_deref() {
-            Some("day") => self.set_picture(&wallpaper.light, &dark),
-            Some("night") => self.set_picture(&light, &wallpaper.dark),
-            _ => self.set_picture(&wallpaper.light, &wallpaper.dark),
+        match self.dark.editing_dark() {
+            Some(false) => self.set_picture(&wallpaper.light, &dark),
+            Some(true) => self.set_picture(&light, &wallpaper.dark),
+            None => self.set_picture(&wallpaper.light, &wallpaper.dark),
         }
+    }
+
+    fn merge(&self, dark: bool) {
+        let (light, dark_picture) = self.set();
+        let kept = if dark { dark_picture } else { light };
+        let wallpaper = self
+            .listed
+            .borrow()
+            .iter()
+            .find(|wallpaper| {
+                let half = if dark {
+                    &wallpaper.dark
+                } else {
+                    &wallpaper.light
+                };
+                *half == kept
+            })
+            .cloned();
+        match wallpaper {
+            Some(wallpaper) => self.set_picture(&wallpaper.light, &wallpaper.dark),
+            None => self.set_picture(&kept, &kept),
+        }
+    }
+
+    fn differ(&self) -> bool {
+        let (light, dark) = self.set();
+        let listed = self.listed.borrow();
+        light != dark
+            && self.listed_yet.get()
+            && !listed
+                .iter()
+                .any(|wallpaper| wallpaper.light == light && wallpaper.dark == dark)
     }
 
     fn set(&self) -> (String, String) {
@@ -484,11 +529,16 @@ impl Background {
 
     fn is_listed(&self) -> bool {
         self.settings.string("picture-uri").is_empty()
-            || self
-                .tiles
-                .borrow()
-                .iter()
-                .any(|tile| self.is_set(&tile.wallpaper))
+            || self.covered_by(self.tiles.borrow().iter().map(|tile| &tile.wallpaper))
+    }
+
+    fn covered_by<'a>(&self, wallpapers: impl Iterator<Item = &'a Wallpaper> + Clone) -> bool {
+        let (light, dark) = self.set();
+        wallpapers.clone().any(|wallpaper| self.is_set(wallpaper))
+            || (wallpapers.clone().any(|wallpaper| wallpaper.light == light)
+                && wallpapers
+                    .into_iter()
+                    .any(|wallpaper| wallpaper.dark == dark))
     }
 
     fn list(self: &Rc<Self>) {
@@ -507,6 +557,7 @@ impl Background {
             };
             if background.listing.get() == listing {
                 background.listed.replace(listed);
+                background.listed_yet.set(true);
                 background.show_listed();
             }
         });
@@ -518,8 +569,7 @@ impl Background {
         }
         let mut listed = self.listed.borrow().clone();
         let (light, dark) = self.set();
-        let set_elsewhere =
-            !light.is_empty() && !listed.iter().any(|wallpaper| self.is_set(wallpaper));
+        let set_elsewhere = !light.is_empty() && !self.covered_by(listed.iter());
         self.set_elsewhere.set(set_elsewhere);
         if set_elsewhere {
             listed.insert(
@@ -579,6 +629,7 @@ impl Background {
     }
 
     fn show_chosen(self: &Rc<Self>) {
+        self.dark.show(self.differ());
         let (light, dark) = self.set();
         self.position.set_sensitive(!light.is_empty());
         let fill = gdk::RGBA::parse(self.settings.string("primary-color").as_str()).ok();
@@ -591,12 +642,12 @@ impl Background {
             .filter(|uri| !uri.is_empty())
             .collect();
         let set = self.set();
-        let time = self.time.active_name();
+        let editing_dark = self.dark.editing_dark();
         for tile in self.tiles.borrow().iter() {
-            let chosen = match time.as_deref() {
-                Some("day") => tile.wallpaper.light == set.0,
-                Some("night") => tile.wallpaper.dark == set.1,
-                _ => self.is_set(&tile.wallpaper),
+            let chosen = match editing_dark {
+                Some(false) => tile.wallpaper.light == set.0,
+                Some(true) => tile.wallpaper.dark == set.1,
+                None => self.is_set(&tile.wallpaper),
             };
             if chosen {
                 tile.child.add_css_class("chosen");

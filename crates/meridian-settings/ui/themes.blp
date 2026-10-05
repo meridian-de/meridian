@@ -22,26 +22,20 @@ Adw.PreferencesPage page {
   Adw.PreferencesGroup cursor_group {
     title: _("Cursor");
 
-    header-suffix: Adw.ToggleGroup cursor_time {
+    header-suffix: Adw.ToggleGroup cursor_style {
       valign: center;
-      active-name: "both";
+      visible: false;
 
       Adw.Toggle {
-        name: "both";
-        label: _("Both");
-        tooltip: _("A cursor chosen is used day and night");
+        name: "light";
+        label: _("Light");
+        tooltip: _("The cursor of the light style");
       }
 
       Adw.Toggle {
-        name: "day";
-        label: _("Day");
-        tooltip: _("A cursor chosen is used in the light style");
-      }
-
-      Adw.Toggle {
-        name: "night";
-        label: _("Night");
-        tooltip: _("A cursor chosen is used in the dark style");
+        name: "dark";
+        label: _("Dark");
+        tooltip: _("The cursor of the dark style");
       }
     };
 
@@ -61,6 +55,10 @@ Adw.PreferencesPage page {
   }
 
   Adw.PreferencesGroup cursor_size_group {
+    Adw.SwitchRow cursor_differs {
+      title: _("Different in Dark Style");
+    }
+
     Adw.ComboRow cursor_size {
       title: _("Cursor Size");
 

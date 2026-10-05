@@ -7,6 +7,7 @@ mod behaviour;
 mod bluetooth;
 mod bus;
 mod cursors;
+mod dark_choice;
 mod date_time;
 mod default_apps;
 mod displays;

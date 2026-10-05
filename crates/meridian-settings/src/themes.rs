@@ -14,6 +14,7 @@ use meridian_i18n::ngettext_f;
 
 use crate::{
     cursors,
+    dark_choice::DarkChoice,
     rows::{bind_choices, builder, installed_settings, object, write},
 };
 
@@ -33,8 +34,8 @@ pub struct Theme {
 }
 
 /// A row each for the themes of icons and GTK 3 apps, and the cursor themes
-/// as previews to pick from, by day, by night or both; all listed away from
-/// the main loop.
+/// as previews to pick from, the dark style's its own if it differs; all
+/// listed away from the main loop.
 pub fn page() -> gtk::Widget {
     let builder = builder("themes");
     let page: gtk::Widget = object(&builder, "page");
@@ -109,7 +110,7 @@ struct Cursors {
     interface: gio::Settings,
     appearance: Option<gio::Settings>,
     grid: gtk::FlowBox,
-    time: adw::ToggleGroup,
+    dark: Rc<DarkChoice>,
     tiles: RefCell<Vec<(String, gtk::FlowBoxChild)>>,
 }
 
@@ -120,14 +121,30 @@ impl Cursors {
                 .settings_schema()
                 .is_some_and(|schema| schema.has_key("cursor-theme-dark"))
         });
-        let cursors = Rc::new(Self {
+        let differs: adw::SwitchRow = object(builder, "cursor_differs");
+        differs.set_visible(appearance.is_some());
+        let cursors = Rc::new_cyclic(|this: &std::rc::Weak<Self>| Self {
             interface,
             appearance,
             grid: object(builder, "cursors"),
-            time: object(builder, "cursor_time"),
+            dark: {
+                let (merging, showing) = (this.clone(), this.clone());
+                DarkChoice::new(
+                    differs,
+                    object(builder, "cursor_style"),
+                    move |dark| {
+                        if let Some(cursors) = merging.upgrade() {
+                            let (light, dark_theme) = cursors.kept();
+                            cursors.keep(if dark { dark_theme } else { light });
+                        }
+                    },
+                    move || {
+                        showing.upgrade().inspect(|cursors| cursors.show_chosen());
+                    },
+                )
+            },
             tiles: RefCell::default(),
         });
-        cursors.time.set_visible(cursors.appearance.is_some());
         // The grid keeps it for as long as the page is there.
         let kept = Rc::clone(&cursors);
         cursors.grid.connect_child_activated(move |_, child| {
@@ -159,12 +176,6 @@ impl Cursors {
                 }
             });
         }
-        let weak = Rc::downgrade(&cursors);
-        cursors.time.connect_active_name_notify(move |_| {
-            if let Some(cursors) = weak.upgrade() {
-                cursors.show_chosen();
-            }
-        });
         cursors
     }
 
@@ -197,12 +208,13 @@ impl Cursors {
 
     fn show_chosen(&self) {
         let (light, dark) = self.kept();
-        let time = self.time.active_name();
+        self.dark.show(light != dark);
+        let editing_dark = self.dark.editing_dark();
         for (id, tile) in self.tiles.borrow().iter() {
-            let chosen = match time.as_deref() {
-                Some("day") => *id == light,
-                Some("night") => *id == dark,
-                _ => *id == light && *id == dark,
+            let chosen = if editing_dark == Some(true) {
+                *id == dark
+            } else {
+                *id == light
             };
             if chosen {
                 tile.add_css_class("chosen");
@@ -213,12 +225,19 @@ impl Cursors {
     }
 
     fn choose(&self, id: &str) {
-        let (kept_light, kept_dark) = self.kept();
-        let (light, dark) = match self.time.active_name().as_deref() {
-            Some("day") => (id.to_owned(), kept_dark),
-            Some("night") => (kept_light, id.to_owned()),
-            _ => (id.to_owned(), id.to_owned()),
-        };
+        let (light, dark) = self.kept();
+        match self.dark.editing_dark() {
+            Some(false) => self.set_themes(id.to_owned(), dark),
+            Some(true) => self.set_themes(light, id.to_owned()),
+            None => self.keep(id.to_owned()),
+        }
+    }
+
+    fn keep(&self, theme: String) {
+        self.set_themes(theme.clone(), theme);
+    }
+
+    fn set_themes(&self, light: String, dark: String) {
         if self.appearance.is_none() {
             write(&self.interface, "cursor-theme", &light.to_variant());
             return;
