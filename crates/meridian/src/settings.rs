@@ -61,7 +61,7 @@ impl Default for NightLight {
         Self {
             enabled: false,
             temperature: 4000,
-            scheduled: true,
+            scheduled: false,
             from: 20,
             to: 6,
         }

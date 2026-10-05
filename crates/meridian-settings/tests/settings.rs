@@ -2415,15 +2415,16 @@ mod night_light {
     }
 
     #[test]
-    fn night_light_all_the_time() {
+    fn night_light_only_at_night_is_chosen() {
         let settings = settings();
+        // All the time unless chosen, and not to be chosen while off.
         settings.click(SWITCH_X, ONLY_AT_NIGHT);
         settings.session.compositor().settle();
-        assert_eq!(settings.get(DISPLAYS, "night-light-scheduled"), "true");
+        assert_eq!(settings.get(DISPLAYS, "night-light-scheduled"), "false");
         settings.click(SWITCH_X, NIGHT_LIGHT);
         settings.wait_value(DISPLAYS, "night-light", "true");
         settings.click(SWITCH_X, ONLY_AT_NIGHT);
-        settings.wait_value(DISPLAYS, "night-light-scheduled", "false");
+        settings.wait_value(DISPLAYS, "night-light-scheduled", "true");
     }
 }
 

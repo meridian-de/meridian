@@ -24,7 +24,7 @@
       <description>In kelvin: 6500 is the displays as they are, lower is warmer.</description>
     </key>
     <key name="night-light-scheduled" type="b">
-      <default>true</default>
+      <default>false</default>
       <summary>Night light only at night</summary>
       <description>From night-light-from to night-light-to, fading in and out over half an hour; otherwise all the time.</description>
     </key>
