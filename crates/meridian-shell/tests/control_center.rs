@@ -1367,7 +1367,8 @@ fn a_tile_sinks_while_it_is_pressed() {
     compositor.move_pointer(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
     compositor.settle();
     let (left, right) = tile_ends(&center, DO_NOT_DISTURB);
-    compositor.hold_dragged(DO_NOT_DISTURB, DO_NOT_DISTURB);
+    // Let go before a long press, which opens Settings.
+    compositor.press(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
     wait_until("the tile smaller under the press", || {
         let (pressed_left, pressed_right) = tile_ends(&center, DO_NOT_DISTURB);
         pressed_left > left && pressed_right < right
@@ -1589,6 +1590,79 @@ fn the_controls_go_where_the_layout_puts_them() {
     wait_until("the dark style", || {
         center.setting("org.gnome.desktop.interface", "color-scheme") == "'prefer-dark'"
     });
+}
+
+fn settings_writing_down(session: &Session) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let opened = session.directory().join("settings-opened");
+    let program = session.directory().join("settings");
+    fs::write(
+        &program,
+        format!("#!/bin/sh\necho \"$1\" >> {}\n", opened.display()),
+    )
+    .expect("the stand-in written");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("it runs");
+    let applications = session.directory().join("data/applications");
+    fs::create_dir_all(&applications).expect("a place for apps");
+    fs::write(
+        applications.join("org.meridian.Settings.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Settings\nExec={}\n",
+            program.display()
+        ),
+    )
+    .expect("Settings installed");
+    opened
+}
+
+#[test]
+fn a_control_held_opens_its_page_of_settings() {
+    let center = Center::start();
+    let opened = settings_writing_down(&center.session);
+    center.open_menu();
+    let compositor = center.session.compositor();
+    compositor.hold_dragged(BLUETOOTH_PAGE, BLUETOOTH_PAGE);
+    thread::sleep(Duration::from_secs(1));
+    compositor.release();
+    wait_until("Settings at the network's page", || {
+        fs::read_to_string(&opened).is_ok_and(|pages| pages == "network\n")
+    });
+    wait_until("the menu to close", || !center.menu_shown());
+}
+
+#[test]
+fn a_right_click_on_a_control_opens_its_page_of_settings() {
+    let center = Center::start();
+    let opened = settings_writing_down(&center.session);
+    center.open_menu();
+    let scheme = center.setting("org.gnome.desktop.interface", "color-scheme");
+    center
+        .session
+        .compositor()
+        .right_click(DARK_STYLE.0, DARK_STYLE.1);
+    wait_until("Settings at the appearance page", || {
+        fs::read_to_string(&opened).is_ok_and(|pages| pages == "appearance\n")
+    });
+    assert_eq!(
+        center.setting("org.gnome.desktop.interface", "color-scheme"),
+        scheme,
+        "the dark style switched too"
+    );
+}
+
+#[test]
+fn a_slider_held_still_opens_nothing() {
+    let center = Center::start();
+    let opened = settings_writing_down(&center.session);
+    center.open_menu();
+    let compositor = center.session.compositor();
+    let middle = (i32::midpoint(SLIDER_LEFT, SLIDER_RIGHT), VOLUME_Y);
+    compositor.hold_dragged(middle, middle);
+    thread::sleep(Duration::from_secs(1));
+    compositor.release();
+    thread::sleep(Duration::from_millis(500));
+    assert!(!opened.exists(), "Settings opened");
+    assert!(center.menu_shown(), "the menu closed");
 }
 
 #[test]

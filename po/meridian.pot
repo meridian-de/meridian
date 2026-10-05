@@ -29,7 +29,7 @@ msgid "Power Off, Restart or Suspend"
 msgstr ""
 
 #: crates/meridian-face/src/lib.rs:342 crates/meridian-face/src/lib.rs:400
-#: crates/meridian-shell/src/control_center.rs:488
+#: crates/meridian-shell/src/control_center.rs:484
 #: crates/meridian-shell/src/search.rs:178
 msgid "Suspend"
 msgstr ""
@@ -949,7 +949,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:19
 #: crates/meridian-settings/src/window.rs:53
-#: crates/meridian-shell/src/control_center.rs:238
+#: crates/meridian-shell/src/control_center.rs:227
 #: crates/meridian-shell/src/search.rs:40
 msgid "Sound"
 msgstr ""
@@ -1237,7 +1237,7 @@ msgid "Open Home Folder"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:170
-#: crates/meridian-shell/src/control_center.rs:468
+#: crates/meridian-shell/src/control_center.rs:464
 #: crates/meridian-shell/src/search.rs:172
 msgid "Lock Screen"
 msgstr ""
@@ -1279,7 +1279,7 @@ msgid "Search"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:188
-#: crates/meridian-shell/src/control_center.rs:450
+#: crates/meridian-shell/src/control_center.rs:446
 msgid "Take a Screenshot"
 msgstr ""
 
@@ -1319,8 +1319,8 @@ msgstr ""
 #: crates/meridian-settings/src/sound.rs:380
 #: crates/meridian-settings/ui/sound.blp:34
 #: crates/meridian-settings/ui/sound.blp:78
-#: crates/meridian-shell/src/control_center.rs:290
-#: crates/meridian-shell/src/control_center.rs:1048
+#: crates/meridian-shell/src/control_center.rs:279
+#: crates/meridian-shell/src/control_center.rs:1073
 msgid "Mute"
 msgstr ""
 
@@ -1393,7 +1393,7 @@ msgid "Network & Bluetooth"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:59
-#: crates/meridian-shell/src/control_center.rs:293
+#: crates/meridian-shell/src/control_center.rs:282
 #: crates/meridian-shell/src/search.rs:46
 msgid "Power"
 msgstr ""
@@ -1952,7 +1952,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/behaviour.blp:110
 #: crates/meridian-settings/ui/power.blp:10
-#: crates/meridian-shell/src/control_center.rs:93
+#: crates/meridian-shell/src/control_center.rs:94
 msgid "Performance"
 msgstr ""
 
@@ -2047,8 +2047,8 @@ msgid "Where panels and notifications open"
 msgstr ""
 
 #: crates/meridian-settings/ui/displays.blp:29
-#: crates/meridian-shell/src/control_center.rs:281
-#: crates/meridian-shell/src/control_center.rs:632
+#: crates/meridian-shell/src/control_center.rs:270
+#: crates/meridian-shell/src/control_center.rs:636
 msgid "Brightness"
 msgstr ""
 
@@ -2078,7 +2078,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/displays.blp:56
 #: crates/meridian-settings/ui/displays.blp:60
-#: crates/meridian-shell/src/control_center.rs:394
+#: crates/meridian-shell/src/control_center.rs:386
 msgid "Night Light"
 msgstr ""
 
@@ -2454,7 +2454,7 @@ msgid "Looked for while this page is open"
 msgstr ""
 
 #: crates/meridian-settings/ui/notifications.blp:7
-#: crates/meridian-shell/src/control_center.rs:525
+#: crates/meridian-shell/src/control_center.rs:524
 msgid "Do Not Disturb"
 msgstr ""
 
@@ -2471,7 +2471,7 @@ msgid "Each app that has sent a notification"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:6
-#: crates/meridian-shell/src/control_center.rs:519
+#: crates/meridian-shell/src/control_center.rs:517
 msgid "Power Mode"
 msgstr ""
 
@@ -2480,7 +2480,7 @@ msgid "Fastest, using the most power"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:21
-#: crates/meridian-shell/src/control_center.rs:88
+#: crates/meridian-shell/src/control_center.rs:89
 msgid "Balanced"
 msgstr ""
 
@@ -2489,7 +2489,7 @@ msgid "Fast when needed, saving power otherwise"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:33
-#: crates/meridian-shell/src/control_center.rs:83
+#: crates/meridian-shell/src/control_center.rs:84
 msgid "Power Saver"
 msgstr ""
 
@@ -2678,7 +2678,7 @@ msgstr ""
 #: crates/meridian-settings/ui/window.blp:5
 #: crates/meridian-settings/ui/window.blp:22
 #: crates/meridian-shell/src/apps.rs:185
-#: crates/meridian-shell/src/control_center.rs:463
+#: crates/meridian-shell/src/control_center.rs:459
 #: crates/meridian-shell/src/search_card.rs:688
 #: data/org.meridian.Settings.desktop.in:3
 msgid "Settings"
@@ -2726,7 +2726,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/sound.blp:16
 #: crates/meridian-settings/ui/sound.blp:60
-#: crates/meridian-shell/src/control_center.rs:291
+#: crates/meridian-shell/src/control_center.rs:280
 msgid "Volume"
 msgstr ""
 
@@ -3108,48 +3108,48 @@ msgstr ""
 msgid "Colour Picked"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:237
+#: crates/meridian-shell/src/control_center.rs:226
 msgid "Display"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:252
+#: crates/meridian-shell/src/control_center.rs:241
 msgid "Control Center"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:292
-#: crates/meridian-shell/src/control_center.rs:294
+#: crates/meridian-shell/src/control_center.rs:281
+#: crates/meridian-shell/src/control_center.rs:283
 msgid "Sound Output"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:477
+#: crates/meridian-shell/src/control_center.rs:473
 msgid "Power Off or Log Out"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:489
+#: crates/meridian-shell/src/control_center.rs:485
 msgid "Restart…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:490
+#: crates/meridian-shell/src/control_center.rs:486
 msgid "Power Off…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:491
+#: crates/meridian-shell/src/control_center.rs:487
 msgid "Log Out…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:507
+#: crates/meridian-shell/src/control_center.rs:503
 msgid "Dark Style"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:513
+#: crates/meridian-shell/src/control_center.rs:510
 msgid "Keep the Screen On"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:1046
+#: crates/meridian-shell/src/control_center.rs:1071
 msgid "Unmute"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:1113
+#: crates/meridian-shell/src/control_center.rs:1138
 #, rust-format
 msgid "Power Mode: {mode}"
 msgstr ""

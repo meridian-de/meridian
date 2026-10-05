@@ -251,6 +251,27 @@ pub fn plain_tile(
     }
 }
 
+/// Runs `held` on a long press or a right-click on `widget`, which then does
+/// nothing else.
+pub fn connect_held(widget: &impl IsA<gtk::Widget>, held: impl Fn() + 'static) {
+    let held = Rc::new(held);
+    let long = gtk::GestureLongPress::new();
+    let on_long = Rc::clone(&held);
+    long.connect_pressed(move |gesture, _, _| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        on_long();
+    });
+    widget.add_controller(long);
+    let right = gtk::GestureClick::builder()
+        .button(gtk::gdk::BUTTON_SECONDARY)
+        .build();
+    right.connect_pressed(move |gesture, _, _, _| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        held();
+    });
+    widget.add_controller(right);
+}
+
 /// A label asks for no more than a character, so a long name is cut short
 /// instead of widening the card.
 pub fn shorten(label: &gtk::Label) {

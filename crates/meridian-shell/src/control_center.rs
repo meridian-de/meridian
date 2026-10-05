@@ -40,11 +40,12 @@ use self::{
     notifications::Notifications,
     osd::Osd,
     parts::{
-        Page, STEP, Tile, circle_button, plain_tile, set_class, slider, slider_button, slider_card,
+        Page, STEP, Tile, circle_button, connect_held, plain_tile, set_class, slider,
+        slider_button, slider_card,
     },
 };
 use crate::{
-    Shell, menu,
+    Shell, apps, menu,
     motion::{self, Spring},
     slide::{Pose, Slide},
     symbol,
@@ -89,17 +90,6 @@ const PROFILES: &[(&str, &str, &str)] = &[
 ];
 
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
-
-fn add_button_item(
-    grid: &Rc<Grid>,
-    id: &str,
-    button: &impl IsA<gtk::Button>,
-    symbol: &gtk::Stack,
-    title: &str,
-) {
-    let sized = plain_tile(button, symbol, title);
-    grid.add(Item::new(id, BUTTON_SIZES, button.as_ref(), sized));
-}
 
 fn corner_toggle(icon: &str, tooltip: &str) -> gtk::ToggleButton {
     gtk::ToggleButton::builder()
@@ -318,18 +308,21 @@ impl ControlCenter {
             },
         )));
         let weak = Rc::downgrade(self);
-        self.grid.add(Item::new(
-            "media",
-            &[Size::Large, Size::Wide],
-            &self.media_tile,
-            move |size| {
-                if let Some(center) = weak.upgrade()
-                    && let Some(media) = center.media.borrow().as_ref()
-                {
-                    media.set_wide(size == Size::Wide);
-                }
-            },
-        ));
+        self.add_item(
+            Item::new(
+                "media",
+                &[Size::Large, Size::Wide],
+                &self.media_tile,
+                move |size| {
+                    if let Some(center) = weak.upgrade()
+                        && let Some(media) = center.media.borrow().as_ref()
+                    {
+                        media.set_wide(size == Size::Wide);
+                    }
+                },
+            ),
+            None,
+        );
         self.osd
             .replace(Some(Osd::new(&self.application, &self.shell.glass)));
         self.notifications.replace(Some(Notifications::new(
@@ -365,11 +358,15 @@ impl ControlCenter {
             settings.bind("night-light", &night_light, "active").build();
             display.add_overlay(&night_light);
         }
-        self.grid
-            .add(Item::new("display", &[Size::Wide], &display, |_| ()).present_with(&self.display));
+        self.add_item(
+            Item::new("display", &[Size::Wide], &display, |_| ()).present_with(&self.display),
+            Some("displays"),
+        );
         self.build_sound(sound_row);
-        self.grid
-            .add(Item::new("sound", &[Size::Wide], &self.sound, |_| ()));
+        self.add_item(
+            Item::new("sound", &[Size::Wide], &self.sound, |_| ()),
+            Some("sound"),
+        );
         content.append(&self.notification_section);
         self.shell
             .glass
@@ -464,33 +461,41 @@ impl ControlCenter {
     }
 
     fn build_toggles(self: &Rc<Self>) {
-        for (id, button, icon, title) in [
+        for (id, button, icon, title, settings_page) in [
             (
                 "dark-style",
                 self.dark_style.upcast_ref::<gtk::Button>(),
                 symbol::new(Some("weather-clear-night-symbolic")),
                 gettext("Dark Style"),
+                "appearance",
             ),
             (
                 "keep-awake",
                 self.keep_awake.upcast_ref(),
                 symbol::new(Some("preferences-desktop-screensaver-symbolic")),
                 gettext("Keep the Screen On"),
+                "power",
             ),
             (
                 "power-mode",
                 &self.power_mode,
                 self.power_mode_icon.clone(),
                 gettext("Power Mode"),
+                "power",
             ),
             (
                 "do-not-disturb",
                 self.do_not_disturb.upcast_ref(),
                 symbol::new(Some("notifications-disabled-symbolic")),
                 gettext("Do Not Disturb"),
+                "notifications",
             ),
         ] {
-            add_button_item(&self.grid, id, button, &icon, &title);
+            let sized = plain_tile(button, &icon, &title);
+            self.add_item(
+                Item::new(id, BUTTON_SIZES, button, sized),
+                Some(settings_page),
+            );
         }
         let weak = Rc::downgrade(self);
         self.dark_style.connect_toggled(move |toggle| {
@@ -688,16 +693,35 @@ impl ControlCenter {
         });
     }
 
-    /// A tile among the controls, as `id` in their layout.
+    fn add_item(self: &Rc<Self>, item: Item, settings_page: Option<&'static str>) {
+        if let Some(page) = settings_page {
+            let weak = Rc::downgrade(self);
+            connect_held(&item.widget, move || {
+                if let Some(center) = weak.upgrade() {
+                    let display = WidgetExt::display(&center.bar);
+                    center.close_then(move || apps::open_settings_page(page, &display));
+                }
+            });
+        }
+        self.grid.add(item);
+    }
+
+    /// A tile among the controls, as `id` in their layout; a long press on
+    /// it opens the network's page of Settings.
     pub fn add_tile(self: &Rc<Self>, id: &str, icon: &str, name: &str) -> Tile {
         let tile = Tile::new(icon, name);
         let sized = tile.clone();
-        self.grid.add(Item::new(
-            id,
-            &[Size::Medium, Size::Small],
-            &tile.widget,
-            move |size| sized.set_size(size),
-        ));
+        self.add_item(
+            Item::new(
+                id,
+                &[Size::Medium, Size::Small],
+                &tile.widget,
+                move |size| {
+                    sized.set_size(size);
+                },
+            ),
+            Some("network"),
+        );
         self.add_page(&tile.page);
         let (weak, page) = (Rc::downgrade(self), tile.page.clone());
         tile.opener.connect_clicked(move |opener| {
