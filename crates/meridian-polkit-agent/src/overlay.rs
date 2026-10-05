@@ -1,14 +1,12 @@
 //! What the agent asks on: a card over everything, the screen dimmed
 //! around it, rather than a window among the others.
 
-use std::f64::consts::TAU;
-
 use adw::prelude::*;
 use gtk::Justification;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use meridian_glass::{Corners, Glass, Tier};
-use meridian_motion::Spring;
+use meridian_motion::{Fade, Spring};
 
 const CARD_RADIUS: i32 = 28;
 /// The card's width as the style sets it, padding and all; long text wraps
@@ -17,8 +15,7 @@ const CARD_WIDTH: i32 = 380;
 
 pub struct Overlay {
     pub window: gtk::Window,
-    dim: adw::Bin,
-    coming: adw::SpringAnimation,
+    dim: Fade,
     pub card: gtk::Box,
 }
 
@@ -51,11 +48,14 @@ impl Overlay {
         window.set_exclusive_zone(-1);
         window.set_keyboard_mode(KeyboardMode::Exclusive);
         Glass::shared().make(&card, Corners::Radius(CARD_RADIUS), Tier::Dialog);
-        let coming = fading(&dim, 1.0);
+        card.add_css_class("shakes");
+        let fade = Fade::new(&dim);
+        // Not shown until it is on the screen, it fades in once it is.
+        let coming = fade.clone();
+        dim.connect_map(move |_| coming.to(true, Spring::SWIFT, || ()));
         Self {
             window,
-            dim,
-            coming,
+            dim: fade,
             card,
         }
     }
@@ -63,7 +63,6 @@ impl Overlay {
     /// Shows it, fading in.
     pub fn present(&self) {
         self.window.present();
-        self.coming.play();
     }
 
     /// Fades it out, from however far in it is, and takes it down. It lets
@@ -74,34 +73,9 @@ impl Overlay {
         if let Some(surface) = self.window.surface() {
             surface.set_input_region(Some(&gtk::cairo::Region::create()));
         }
-        self.coming.pause();
-        let going = fading(&self.dim, 0.0);
-        going.set_initial_velocity(self.coming.velocity());
         let window = self.window;
-        going.connect_done(move |_| window.destroy());
-        going.play();
+        self.dim.to(false, Spring::SWIFT, move || window.destroy());
     }
-}
-
-fn fading(dim: &adw::Bin, opacity: f64) -> adw::SpringAnimation {
-    let response = Spring::SWIFT.at_speed(speed()).response;
-    adw::SpringAnimation::builder()
-        .widget(dim)
-        .target(&adw::PropertyAnimationTarget::new(dim, "opacity"))
-        .value_from(dim.opacity())
-        .value_to(opacity)
-        .spring_params(&adw::SpringParams::new(1.0, 1.0, (TAU / response).powi(2)))
-        .build()
-}
-
-fn speed() -> f64 {
-    const APPEARANCE: &str = "org.meridian.appearance";
-    gio::SettingsSchemaSource::default()
-        .and_then(|schemas| schemas.lookup(APPEARANCE, true))
-        .filter(|schema| schema.has_key("animation-speed"))
-        .map_or(1.0, |_| {
-            gio::Settings::new(APPEARANCE).double("animation-speed")
-        })
 }
 
 pub fn label(text: &str, style: &str) -> gtk::Label {

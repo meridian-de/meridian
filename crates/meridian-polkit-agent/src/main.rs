@@ -28,27 +28,7 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::FAILURE;
     }
     adw::init().expect("libadwaita starts once GTK has");
-    if let Some(display) = gtk::gdk::Display::default() {
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(include_str!("style.css"));
-        // A provider made by hand does not know by itself that less motion
-        // is asked for.
-        if let Some(settings) = gtk::Settings::default() {
-            let reduced = |settings: &gtk::Settings, provider: &gtk::CssProvider| {
-                provider.set_prefers_reduced_motion(settings.gtk_interface_reduced_motion());
-            };
-            reduced(&settings, &provider);
-            let provider = provider.clone();
-            settings.connect_gtk_interface_reduced_motion_notify(move |settings| {
-                reduced(settings, &provider);
-            });
-        }
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-    }
+    meridian_motion::add_timed_style(include_str!("style.css"));
     let main_loop = glib::MainLoop::new(None, false);
     for signal in [nix::libc::SIGTERM, nix::libc::SIGINT] {
         let main_loop = main_loop.clone();

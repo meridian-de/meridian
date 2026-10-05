@@ -18,7 +18,7 @@ gtk4-layer-shell.workspace = true
 meridian-glass.workspace = true
 meridian-i18n.workspace = true
 meridian-keyring = { path = "../meridian-keyring" }
-meridian-motion.workspace = true
+meridian-motion = { workspace = true, features = ["gtk"] }
 meridian-watchdog.workspace = true
 nix = { version = "0.31", features = ["user"] }
 thiserror.workspace = true
