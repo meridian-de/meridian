@@ -46,7 +46,7 @@ popover.shell-menu > contents {
     background-color: var(--control-fill);
 }
 .control-center .tile {
-    transition: background-color 150ms ease;
+    transition: background-color var(--quick);
 }
 .control-center .tile > button.opener {
     min-height: 0;

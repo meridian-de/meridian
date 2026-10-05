@@ -1935,10 +1935,13 @@ fn a_control_put_at_another_size_shrinks_to_it() {
                 .all(|&width| width == widths[widths.len() - 1])
     });
     let small = widths[widths.len() - 1];
-    assert!(
-        widths.iter().any(|&width| width > small + 8),
-        "it was small at once: {widths:?}"
-    );
+    let mut on_the_way: Vec<i32> = widths
+        .iter()
+        .copied()
+        .filter(|&width| width > small)
+        .collect();
+    on_the_way.dedup();
+    assert!(on_the_way.len() >= 2, "it was small at once: {widths:?}");
 }
 
 #[test]

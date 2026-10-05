@@ -44,7 +44,7 @@ window.panel.floating-bar .panel-bar {
     color: inherit;
     background: none;
     box-shadow: none;
-    transition: background-color 150ms ease;
+    transition: background-color var(--quick);
 }
 .panel-bar .panel-keyboard-layout > button {
     padding: 2px 8px;
@@ -176,7 +176,7 @@ button.panel-search {
     color: inherit;
     background: none;
     box-shadow: none;
-    transition: background-color 150ms ease;
+    transition: background-color var(--quick);
 }
 button.tray-item:hover,
 button.panel-search:hover {

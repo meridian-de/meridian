@@ -14,7 +14,7 @@ window.screenshot-tool {
     border-radius: 99px;
     background: none;
     color: inherit;
-    transition: background-color 150ms;
+    transition: background-color var(--quick);
 }
 .screenshot-bar button:hover {
     background-color: var(--control-fill);
