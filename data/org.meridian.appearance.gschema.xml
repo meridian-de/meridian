@@ -65,6 +65,16 @@
       <summary>The wallpaper's accent colours</summary>
       <description>As #rrggbb, taken from the light picture and from the dark one. The shell keeps them while accent-from-wallpaper is on; either is empty when its picture has next to no colour.</description>
     </key>
+    <key name="cursor-theme-light" type="s">
+      <default>''</default>
+      <summary>The cursor theme of the light style</summary>
+      <description>While it and cursor-theme-dark are both set, the shell keeps org.gnome.desktop.interface cursor-theme at the one of the style in use.</description>
+    </key>
+    <key name="cursor-theme-dark" type="s">
+      <default>''</default>
+      <summary>The cursor theme of the dark style</summary>
+      <description>See cursor-theme-light.</description>
+    </key>
     <key name="shell-dark" type="b">
       <default>false</default>
       <summary>Whether the shell is always dark</summary>

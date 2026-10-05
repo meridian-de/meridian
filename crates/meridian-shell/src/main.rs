@@ -7,6 +7,7 @@ mod calculator;
 mod clipboard_history;
 mod color_picker;
 mod control_center;
+mod cursor;
 mod dock;
 mod emoji_picker;
 mod menu;
@@ -125,6 +126,7 @@ struct Started {
     _search: Rc<SearchCard>,
     _dark_style_hours: Option<Rc<Schedule>>,
     _accent: Option<Rc<Accent>>,
+    _cursor: Option<Rc<cursor::Cursor>>,
     _sounds: Rc<sounds::Changes>,
 }
 
@@ -177,6 +179,7 @@ fn main() -> glib::ExitCode {
             _search: SearchCard::install(&shell, application),
             _dark_style_hours: dark_style_hours(),
             _accent: shell.glass.accent().and_then(Accent::follow),
+            _cursor: cursor::Cursor::follow(),
             _sounds: sounds::Changes::follow(),
         }));
         let bell = gio::SimpleAction::new("bell", None);

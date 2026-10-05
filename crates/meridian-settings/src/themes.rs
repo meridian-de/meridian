@@ -2,19 +2,27 @@
 //! the toolkits look for them, and the page that picks them.
 
 use std::{
+    cell::RefCell,
     collections::HashSet,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use adw::prelude::*;
+use gtk::gdk;
 use meridian_i18n::ngettext_f;
 
-use crate::rows::{bind_choices, builder, installed_settings, object};
+use crate::{
+    cursors,
+    rows::{bind_choices, builder, installed_settings, object, write},
+};
 
 const BUILT_IN: &str = "Adwaita";
 const FALLBACKS: [&str; 2] = ["hicolor", "locolor"];
 const ALIAS: &str = "default";
 const CURSOR_SIZES: [i32; 5] = [24, 32, 48, 64, 96];
+/// How large a cursor shows in its theme's tile, in logical pixels.
+const PREVIEW_SIZE: i32 = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
@@ -24,13 +32,16 @@ pub struct Theme {
     pub name: String,
 }
 
-/// A row each for the themes of icons, the pointer and GTK 3 apps, listed
-/// away from the main loop, and the pointer's size.
+/// A row each for the themes of icons and GTK 3 apps, and the cursor themes
+/// as previews to pick from, by day, by night or both; all listed away from
+/// the main loop.
 pub fn page() -> gtk::Widget {
     let builder = builder("themes");
     let page: gtk::Widget = object(&builder, "page");
     let Some(interface) = installed_settings("org.gnome.desktop.interface") else {
-        object::<gtk::Widget>(&builder, "themes_group").set_visible(false);
+        for hidden in ["themes_group", "cursor_group", "cursor_size_group"] {
+            object::<gtk::Widget>(&builder, hidden).set_visible(false);
+        }
         return page;
     };
     bind_choices(
@@ -48,22 +59,30 @@ pub fn page() -> gtk::Widget {
             )
         }),
     );
-    let rows: [(adw::ComboRow, &'static str); 3] = [
+    let rows: [(adw::ComboRow, &'static str); 2] = [
         (object(&builder, "icon_theme"), "icon-theme"),
-        (object(&builder, "cursor_theme"), "cursor-theme"),
         (object(&builder, "gtk_theme"), "gtk-theme"),
     ];
+    let cursors = Cursors::new(&builder, interface.clone());
     glib::spawn_future_local(async move {
         let found = gio::spawn_blocking(|| {
             let icons = folders("icons");
-            [
-                icon_themes(&icons),
-                cursor_themes(&icons),
-                gtk_themes(&folders("themes")),
-            ]
+            let cursors: Vec<(Theme, Vec<cursors::Picture>)> = cursor_themes(&icons)
+                .into_iter()
+                .map(|theme| {
+                    let pictures = cursors::folder(&icons, &theme.id)
+                        .map(|folder| cursors::pictures(&folder, PREVIEW_SIZE.unsigned_abs() * 2))
+                        .unwrap_or_default();
+                    (theme, pictures)
+                })
+                .collect();
+            (
+                [icon_themes(&icons), gtk_themes(&folders("themes"))],
+                cursors,
+            )
         })
         .await;
-        let Ok(found) = found else {
+        let Ok((found, cursor_themes)) = found else {
             return;
         };
         for ((row, key), found) in rows.into_iter().zip(found) {
@@ -81,8 +100,187 @@ pub fn page() -> gtk::Widget {
             bind_choices(&row, &interface, key, values, None);
             row.set_sensitive(true);
         }
+        cursors.show_themes(cursor_themes);
     });
     page
+}
+
+struct Cursors {
+    interface: gio::Settings,
+    appearance: Option<gio::Settings>,
+    grid: gtk::FlowBox,
+    time: adw::ToggleGroup,
+    tiles: RefCell<Vec<(String, gtk::FlowBoxChild)>>,
+}
+
+impl Cursors {
+    fn new(builder: &gtk::Builder, interface: gio::Settings) -> Rc<Self> {
+        let appearance = installed_settings("org.meridian.appearance").filter(|appearance| {
+            appearance
+                .settings_schema()
+                .is_some_and(|schema| schema.has_key("cursor-theme-dark"))
+        });
+        let cursors = Rc::new(Self {
+            interface,
+            appearance,
+            grid: object(builder, "cursors"),
+            time: object(builder, "cursor_time"),
+            tiles: RefCell::default(),
+        });
+        cursors.time.set_visible(cursors.appearance.is_some());
+        // The grid keeps it for as long as the page is there.
+        let kept = Rc::clone(&cursors);
+        cursors.grid.connect_child_activated(move |_, child| {
+            let id = kept
+                .tiles
+                .borrow()
+                .iter()
+                .find(|(_, tile)| tile == child)
+                .map(|(id, _)| id.clone());
+            if let Some(id) = id {
+                kept.choose(&id);
+            }
+        });
+        let weak = Rc::downgrade(&cursors);
+        cursors
+            .interface
+            .connect_changed(Some("cursor-theme"), move |_, _| {
+                if let Some(cursors) = weak.upgrade() {
+                    cursors.show_chosen();
+                }
+            });
+        if let Some(appearance) = &cursors.appearance {
+            let weak = Rc::downgrade(&cursors);
+            appearance.connect_changed(None, move |_, key| {
+                if matches!(key, "cursor-theme-light" | "cursor-theme-dark")
+                    && let Some(cursors) = weak.upgrade()
+                {
+                    cursors.show_chosen();
+                }
+            });
+        }
+        let weak = Rc::downgrade(&cursors);
+        cursors.time.connect_active_name_notify(move |_| {
+            if let Some(cursors) = weak.upgrade() {
+                cursors.show_chosen();
+            }
+        });
+        cursors
+    }
+
+    fn show_themes(&self, themes: Vec<(Theme, Vec<cursors::Picture>)>) {
+        let tiles = themes
+            .into_iter()
+            .map(|(theme, pictures)| {
+                let tile = tile(&theme.name, pictures);
+                self.grid.append(&tile);
+                (theme.id, tile)
+            })
+            .collect();
+        self.tiles.replace(tiles);
+        self.show_chosen();
+    }
+
+    fn kept(&self) -> (String, String) {
+        let shown = self.interface.string("cursor-theme").to_string();
+        let kept = |key| {
+            self.appearance
+                .as_ref()
+                .map(|appearance| appearance.string(key).to_string())
+                .filter(|kept| !kept.is_empty())
+        };
+        (
+            kept("cursor-theme-light").unwrap_or_else(|| shown.clone()),
+            kept("cursor-theme-dark").unwrap_or(shown),
+        )
+    }
+
+    fn show_chosen(&self) {
+        let (light, dark) = self.kept();
+        let time = self.time.active_name();
+        for (id, tile) in self.tiles.borrow().iter() {
+            let chosen = match time.as_deref() {
+                Some("day") => *id == light,
+                Some("night") => *id == dark,
+                _ => *id == light && *id == dark,
+            };
+            if chosen {
+                tile.add_css_class("chosen");
+            } else {
+                tile.remove_css_class("chosen");
+            }
+        }
+    }
+
+    fn choose(&self, id: &str) {
+        let (kept_light, kept_dark) = self.kept();
+        let (light, dark) = match self.time.active_name().as_deref() {
+            Some("day") => (id.to_owned(), kept_dark),
+            Some("night") => (kept_light, id.to_owned()),
+            _ => (id.to_owned(), id.to_owned()),
+        };
+        if self.appearance.is_none() {
+            write(&self.interface, "cursor-theme", &light.to_variant());
+            return;
+        }
+        let (day, night) = if light == dark {
+            write(&self.interface, "cursor-theme", &light.to_variant());
+            (String::new(), String::new())
+        } else {
+            (light, dark)
+        };
+        // Both at once, for the shell never to see one without the other.
+        let delayed = gio::Settings::new("org.meridian.appearance");
+        delayed.delay();
+        write(&delayed, "cursor-theme-light", &day.to_variant());
+        write(&delayed, "cursor-theme-dark", &night.to_variant());
+        delayed.apply();
+    }
+}
+
+fn tile(name: &str, pictures: Vec<cursors::Picture>) -> gtk::FlowBoxChild {
+    let preview = gtk::Box::builder()
+        .spacing(12)
+        .halign(gtk::Align::Fill)
+        .height_request(PREVIEW_SIZE * 2)
+        .css_classes(["cursor-preview"])
+        .build();
+    let shown = gtk::Box::builder()
+        .spacing(12)
+        .halign(gtk::Align::Center)
+        .hexpand(true)
+        .build();
+    for picture in pictures {
+        let (width, height) = (picture.width, picture.height);
+        let texture = gdk::MemoryTexture::new(
+            i32::try_from(width).unwrap_or_default(),
+            i32::try_from(height).unwrap_or_default(),
+            gdk::MemoryFormat::B8g8r8a8Premultiplied,
+            &glib::Bytes::from_owned(picture.pixels),
+            width as usize * 4,
+        );
+        shown.append(
+            &gtk::Image::builder()
+                .paintable(&texture)
+                .pixel_size(PREVIEW_SIZE)
+                .build(),
+        );
+    }
+    preview.append(&shown);
+    let label = gtk::Label::builder()
+        .label(name)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .build();
+    content.append(&preview);
+    content.append(&label);
+    gtk::FlowBoxChild::builder()
+        .child(&content)
+        .tooltip_text(name)
+        .build()
 }
 
 /// Themes for GTK 3 apps: those with a gtk-3.0 folder.

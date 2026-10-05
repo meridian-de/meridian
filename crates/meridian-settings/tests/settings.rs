@@ -276,9 +276,11 @@ mod appearance {
     const MINIMIZE_EFFECT: i32 = 1463;
     // On the Themes and Fonts pages.
     const ICONS: i32 = 96;
-    const CURSOR: i32 = 151;
-    const CURSOR_SIZE: i32 = 206;
-    const GTK_3: i32 = 261;
+    const GTK_3: i32 = 151;
+    const CURSOR_BOTH: (i32, i32) = (747, 219);
+    const CURSOR_DAY: (i32, i32) = (795, 219);
+    const FIRST_CURSOR: (i32, i32) = (410, 280);
+    const CURSOR_SIZE: i32 = 382;
     const HINTING: i32 = 339;
     const ANTIALIASING: i32 = 394;
     const MORE_SCALING: (i32, i32) = (846, 449);
@@ -760,8 +762,7 @@ mod appearance {
         });
     }
 
-    #[test]
-    fn themes_installed_are_offered() {
+    fn with_themes() -> Settings {
         let settings = Settings::prepared(builder(), |session| {
             let data = session.directory().join("data");
             let file = |path: &str, content: &str| {
@@ -780,15 +781,40 @@ mod appearance {
             file("icons/zz-cursor/cursors/left_ptr", "");
             file("themes/Zz/gtk-3.0/gtk.css", "");
         })
-        .tall(TALL_HEIGHT)
-        .at(Page::Appearance);
+        .tall(TALL_HEIGHT);
         open_themes(&settings);
+        settings
+    }
+
+    fn pick_last_cursor(settings: &Settings) {
+        settings.click(FIRST_CURSOR.0, FIRST_CURSOR.1);
+        settings.keys(&["End", "Return"]);
+    }
+
+    #[test]
+    fn themes_installed_are_offered() {
+        let settings = with_themes();
         settings.pick(ICONS, &["End"]);
         settings.wait_value(INTERFACE, "icon-theme", "'zz-icons'");
-        settings.pick(CURSOR, &["End"]);
+        pick_last_cursor(&settings);
         settings.wait_value(INTERFACE, "cursor-theme", "'zz-cursor'");
         settings.pick(GTK_3, &["End"]);
         settings.wait_value(INTERFACE, "gtk-theme", "'Zz'");
+    }
+
+    #[test]
+    fn a_cursor_for_the_day_and_the_one_in_use_for_the_night() {
+        let settings = with_themes();
+        settings.click(CURSOR_DAY.0, CURSOR_DAY.1);
+        pick_last_cursor(&settings);
+        settings.wait_value(APPEARANCE, "cursor-theme-light", "'zz-cursor'");
+        settings.wait_value(APPEARANCE, "cursor-theme-dark", "'Adwaita'");
+        // One theme day and night is only the one in use.
+        settings.click(CURSOR_BOTH.0, CURSOR_BOTH.1);
+        settings.click(FIRST_CURSOR.0, FIRST_CURSOR.1);
+        settings.wait_value(APPEARANCE, "cursor-theme-light", "''");
+        settings.wait_value(APPEARANCE, "cursor-theme-dark", "''");
+        settings.wait_value(INTERFACE, "cursor-theme", "'Adwaita'");
     }
 
     #[test]

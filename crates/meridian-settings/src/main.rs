@@ -6,6 +6,7 @@ mod autostart;
 mod behaviour;
 mod bluetooth;
 mod bus;
+mod cursors;
 mod date_time;
 mod default_apps;
 mod displays;

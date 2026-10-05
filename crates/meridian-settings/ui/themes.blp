@@ -10,13 +10,57 @@ Adw.PreferencesPage page {
       model: StringList {};
     }
 
-    Adw.ComboRow cursor_theme {
-      title: _("Cursor");
+    Adw.ComboRow gtk_theme {
+      title: _("GTK 3 Apps");
+      subtitle: _("Newer apps keep their own look");
       sensitive: false;
 
       model: StringList {};
     }
+  }
 
+  Adw.PreferencesGroup cursor_group {
+    title: _("Cursor");
+
+    header-suffix: Adw.ToggleGroup cursor_time {
+      valign: center;
+      active-name: "both";
+
+      Adw.Toggle {
+        name: "both";
+        label: _("Both");
+        tooltip: _("A cursor chosen is used day and night");
+      }
+
+      Adw.Toggle {
+        name: "day";
+        label: _("Day");
+        tooltip: _("A cursor chosen is used in the light style");
+      }
+
+      Adw.Toggle {
+        name: "night";
+        label: _("Night");
+        tooltip: _("A cursor chosen is used in the dark style");
+      }
+    };
+
+    FlowBox cursors {
+      homogeneous: true;
+      selection-mode: none;
+      activate-on-single-click: true;
+      min-children-per-line: 2;
+      max-children-per-line: 8;
+      column-spacing: 12;
+      row-spacing: 12;
+
+      styles [
+        "cursors",
+      ]
+    }
+  }
+
+  Adw.PreferencesGroup cursor_size_group {
     Adw.ComboRow cursor_size {
       title: _("Cursor Size");
 
@@ -29,14 +73,6 @@ Adw.PreferencesPage page {
           _("Largest"),
         ]
       };
-    }
-
-    Adw.ComboRow gtk_theme {
-      title: _("GTK 3 Apps");
-      subtitle: _("Newer apps keep their own look");
-      sensitive: false;
-
-      model: StringList {};
     }
   }
 }

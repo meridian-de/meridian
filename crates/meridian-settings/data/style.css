@@ -83,6 +83,22 @@ flowbox.wallpapers > flowboxchild.chosen {
   outline-offset: 2px;
 }
 
+flowbox.cursors > flowboxchild {
+  padding: 0;
+  border-radius: 8px;
+}
+
+flowbox.cursors > flowboxchild.chosen {
+  outline: 3px solid var(--accent-bg-color);
+  outline-offset: 2px;
+}
+
+.cursor-preview {
+  padding: 12px;
+  border-radius: 8px;
+  background: alpha(currentColor, 0.06);
+}
+
 flowbox.wallpapers thumbnail.add {
   background: none;
   border: 2px dashed alpha(currentColor, 0.25);

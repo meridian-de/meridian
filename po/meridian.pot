@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-05 11:52+0300\n"
+"POT-Creation-Date: 2026-10-05 12:02+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1371,7 +1371,7 @@ msgstr ""
 msgid "Disabled"
 msgstr ""
 
-#: crates/meridian-settings/src/themes.rs:49
+#: crates/meridian-settings/src/themes.rs:60
 #, rust-format
 msgid "{size} Pixel"
 msgid_plural "{size} Pixels"
@@ -1665,6 +1665,7 @@ msgid "Background"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:337
+#: crates/meridian-settings/ui/themes.blp:31
 msgid "Both"
 msgstr ""
 
@@ -1673,6 +1674,7 @@ msgid "A picture chosen is shown day and night"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:343
+#: crates/meridian-settings/ui/themes.blp:37
 msgid "Day"
 msgstr ""
 
@@ -1681,6 +1683,7 @@ msgid "A picture chosen is shown in the light style"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:349
+#: crates/meridian-settings/ui/themes.blp:43
 msgid "Night"
 msgstr ""
 
@@ -2268,7 +2271,7 @@ msgid "Slight"
 msgstr ""
 
 #: crates/meridian-settings/ui/fonts.blp:67
-#: crates/meridian-settings/ui/themes.blp:26
+#: crates/meridian-settings/ui/themes.blp:70
 #: crates/meridian-shell/src/screenshot/bars.rs:215
 msgid "Medium"
 msgstr ""
@@ -2802,35 +2805,47 @@ msgid "Icons"
 msgstr ""
 
 #: crates/meridian-settings/ui/themes.blp:14
-msgid "Cursor"
-msgstr ""
-
-#: crates/meridian-settings/ui/themes.blp:21
-msgid "Cursor Size"
-msgstr ""
-
-#: crates/meridian-settings/ui/themes.blp:25
-msgid "Default"
-msgstr ""
-
-#: crates/meridian-settings/ui/themes.blp:27
-msgid "Large"
-msgstr ""
-
-#: crates/meridian-settings/ui/themes.blp:28
-msgid "Larger"
-msgstr ""
-
-#: crates/meridian-settings/ui/themes.blp:29
-msgid "Largest"
-msgstr ""
-
-#: crates/meridian-settings/ui/themes.blp:35
 msgid "GTK 3 Apps"
 msgstr ""
 
-#: crates/meridian-settings/ui/themes.blp:36
+#: crates/meridian-settings/ui/themes.blp:15
 msgid "Newer apps keep their own look"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:23
+msgid "Cursor"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:32
+msgid "A cursor chosen is used day and night"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:38
+msgid "A cursor chosen is used in the light style"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:44
+msgid "A cursor chosen is used in the dark style"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:65
+msgid "Cursor Size"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:69
+msgid "Default"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:71
+msgid "Large"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:72
+msgid "Larger"
+msgstr ""
+
+#: crates/meridian-settings/ui/themes.blp:73
+msgid "Largest"
 msgstr ""
 
 #: crates/meridian-settings/ui/top-bar.blp:13
@@ -3679,10 +3694,28 @@ msgid ""
 msgstr ""
 
 #: data/org.meridian.appearance.gschema.xml:70
-msgid "Whether the shell is always dark"
+msgid "The cursor theme of the light style"
 msgstr ""
 
 #: data/org.meridian.appearance.gschema.xml:71
+msgid ""
+"While it and cursor-theme-dark are both set, the shell keeps "
+"org.gnome.desktop.interface cursor-theme at the one of the style in use."
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:75
+msgid "The cursor theme of the dark style"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:76
+msgid "See cursor-theme-light."
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:80
+msgid "Whether the shell is always dark"
+msgstr ""
+
+#: data/org.meridian.appearance.gschema.xml:81
 msgid ""
 "The dock, the top bar, its menus and the Control Center stay dark in the "
 "light style too."
