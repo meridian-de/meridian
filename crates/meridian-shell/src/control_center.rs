@@ -13,6 +13,7 @@
 pub(crate) mod alerts;
 mod bluetooth;
 pub(crate) mod bus;
+mod custom;
 mod grid;
 mod layout;
 mod media;
@@ -33,6 +34,7 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::Zwp
 
 use self::{
     bluetooth::Bluetooth,
+    custom::Custom,
     grid::{Grid, Item},
     layout::Size,
     media::{Media, Song},
@@ -192,6 +194,7 @@ pub struct ControlCenter {
     notifications: RefCell<Option<Rc<Notifications>>>,
     network: RefCell<Option<Rc<Network>>>,
     bluetooth: RefCell<Option<Rc<Bluetooth>>>,
+    custom: RefCell<Option<Rc<Custom>>>,
 }
 
 impl ControlCenter {
@@ -296,6 +299,7 @@ impl ControlCenter {
             notifications: RefCell::default(),
             network: RefCell::default(),
             bluetooth: RefCell::default(),
+            custom: RefCell::default(),
         });
         center.build(&brightness_row, &sound_row);
         center.start();
@@ -351,6 +355,7 @@ impl ControlCenter {
         )));
         self.network.replace(Some(Network::new(self)));
         self.bluetooth.replace(Some(Bluetooth::new(self)));
+        self.custom.replace(Some(Custom::new(self)));
         self.connect_services();
         menu::glass_tooltips(&self.shell.glass, self.frame.upcast_ref());
     }
@@ -529,11 +534,7 @@ impl ControlCenter {
     fn show_left_out(self: &Rc<Self>) {
         let page = &self.gallery;
         page.clear_choices();
-        let left_out = self.grid.left_out();
-        if left_out.is_empty() {
-            page.add_heading(&gettext("Every control is on the card"));
-        }
-        for (id, title, icon) in left_out {
+        for (id, title, icon) in self.grid.left_out() {
             let choice = page.add_choice(Some(&icon), &title, false);
             let weak = Rc::downgrade(self);
             choice.connect_clicked(move |_| {
@@ -581,7 +582,7 @@ impl ControlCenter {
             } else {
                 symbol::new(Some(icon))
             };
-            let sized = plain_tile(button, &symbol, &title);
+            let (sized, _) = plain_tile(button, &symbol, &title);
             self.add_item(
                 Item::new(id, (&title, icon), BUTTON_SIZES, button, sized),
                 Some(settings_page),
@@ -925,6 +926,9 @@ impl ControlCenter {
             if let Some(notifications) = center.notifications.borrow().as_ref() {
                 notifications.refresh_times();
                 notifications.hide_banners(true);
+            }
+            if let Some(custom) = center.custom.borrow().as_ref() {
+                custom.check_all();
             }
             // As a menu of the bar's, there at once.
             center.unfold.set(true);

@@ -157,7 +157,7 @@ impl Grid {
         let weak = Rc::downgrade(self);
         badge.connect_clicked(move |_| {
             if let Some(grid) = weak.upgrade() {
-                grid.remove_item(&id);
+                grid.take_off(&id);
             }
         });
         let weak = Rc::downgrade(self);
@@ -218,7 +218,22 @@ impl Grid {
         }
     }
 
-    fn remove_item(&self, id: &str) {
+    /// Takes the control `id` off the card, and forgets it.
+    pub fn forget(&self, id: &str) {
+        let slot = {
+            let mut slots = self.slots.borrow_mut();
+            let at = slots.iter().position(|slot| slot.item.id == id);
+            at.map(|at| slots.remove(at))
+        };
+        if let Some(slot) = slot
+            && slot.widget.parent().is_some()
+        {
+            self.widget.remove(&slot.widget);
+        }
+    }
+
+    /// Takes the control `id` off the card.
+    pub fn take_off(&self, id: &str) {
         let mut layout = self.layout();
         layout.retain(|(kept, _)| kept != id);
         self.keep(&layout);

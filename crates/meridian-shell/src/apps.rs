@@ -211,7 +211,9 @@ pub fn launch_context(display: &gdk::Display) -> gdk::AppLaunchContext {
     context
 }
 
-async fn put_in_scope(id: String, pid: u32) {
+/// Moves the process an app started as into a scope named as systemd's
+/// conventions for desktops have it: app-LAUNCHER-APPID-RANDOM.scope.
+pub async fn put_in_scope(id: String, pid: u32) {
     let name = format!("app-meridian-{}-{pid}.scope", unit_escape(&id));
     let properties = vec![
         ("PIDs", vec![pid].to_variant()),

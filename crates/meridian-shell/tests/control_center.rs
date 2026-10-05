@@ -1736,6 +1736,68 @@ fn closing_the_card_ends_laying_out() {
     });
 }
 
+fn set_control_center(center: &Center, key: &str, value: &str) {
+    let mut command = center.session.command("gsettings");
+    command.args(["set", "org.meridian.control-center", key, value]);
+    assert!(command.status().expect("gsettings runs").success());
+}
+
+#[test]
+fn a_button_of_one_s_own_runs_its_command_and_held_opens_its_settings() {
+    let center = Center::start();
+    let opened = settings_writing_down(&center.session);
+    let ran = center.session.directory().join("ran");
+    set_control_center(
+        &center,
+        "custom-tiles",
+        &format!(
+            "[('b', 'Run', '', 'button', 'touch {}', '', '')]",
+            ran.display()
+        ),
+    );
+    set_control_center(&center, "layout", "[('custom:b', 'medium')]");
+    center.open_menu();
+    center.click(NETWORK_TOGGLE);
+    wait_until("the command run", || ran.exists());
+    wait_until("the menu to close", || !center.menu_shown());
+    // Gone once it has faded out.
+    thread::sleep(Duration::from_millis(450));
+    center.open_menu();
+    center
+        .session
+        .compositor()
+        .right_click(NETWORK_TOGGLE.0, NETWORK_TOGGLE.1);
+    wait_until("Settings at the Control Center page", || {
+        fs::read_to_string(&opened).is_ok_and(|pages| pages == "control-center\n")
+    });
+}
+
+#[test]
+fn a_toggle_of_one_s_own_follows_what_its_check_tells() {
+    let center = Center::start();
+    let on = center.session.directory().join("on");
+    let on = on.display();
+    set_control_center(
+        &center,
+        "custom-tiles",
+        &format!("[('t', 'Lamp', '', 'toggle', 'touch {on}', 'rm {on}', 'test -e {on}')]"),
+    );
+    set_control_center(&center, "layout", "[('custom:t', 'medium')]");
+    // The round icon's fill, clear of its glyph.
+    let fill = (NETWORK_TOGGLE.0 - 14, NETWORK_TOGGLE.1);
+    center.open_menu();
+    center.click(NETWORK_TOGGLE);
+    wait_until("switched on", || {
+        center.session.directory().join("on").exists()
+    });
+    wait_until("the toggle lit", || center.shows(fill, ACCENT));
+    fs::remove_file(center.session.directory().join("on")).expect("switched off elsewhere");
+    center.key("Escape");
+    wait_until("the menu to close", || !center.menu_shown());
+    center.open_menu();
+    wait_until("the toggle off", || !center.shows(fill, ACCENT));
+}
+
 #[test]
 fn the_media_keeps_its_size_with_nothing_playing() {
     let bottom = |missing: &[&str]| {

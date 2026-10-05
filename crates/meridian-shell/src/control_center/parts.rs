@@ -207,16 +207,17 @@ impl Tile {
     }
 }
 
-/// Fills `button` as a tile that is one button: `symbol`, and its title
-/// beside it unless it is small. Gives what sizes it.
+/// Fills `button` as a tile that is one button: `symbol`, and its title and
+/// subtitle beside it unless it is small. Gives what sizes it, and the
+/// subtitle.
 pub fn plain_tile(
     button: &impl IsA<gtk::Button>,
     symbol: &gtk::Stack,
     title: &str,
-) -> impl Fn(Size) + 'static {
+) -> (impl Fn(Size) + 'static, gtk::Label) {
     let button = button.as_ref();
     symbol.set_valign(gtk::Align::Center);
-    let (labels, _, _) = titled(title);
+    let (labels, _, subtitle) = titled(title);
     let inside = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     inside.append(symbol);
     inside.append(&labels);
@@ -227,7 +228,7 @@ pub fn plain_tile(
         toggle.connect_toggled(|toggle| set_class(toggle, "on", toggle.is_active()));
     }
     let (button, icon) = (button.clone(), symbol.clone());
-    move |size: Size| {
+    let sized = move |size: Size| {
         let small = size == Size::Small;
         labels.set_visible(!small);
         inside.set_halign(if small {
@@ -248,7 +249,8 @@ pub fn plain_tile(
         if small {
             Glass::shared().unmake(&icon);
         }
-    }
+    };
+    (sized, subtitle)
 }
 
 /// Runs `held` on a long press or a right-click on `widget`, which then does
