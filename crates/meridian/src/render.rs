@@ -1127,8 +1127,15 @@ impl Painter<'_> {
         }
         let size = output_area(output).size;
         let frosted = backing.and_then(|backing| backing.frosted);
+        // The middle card grows out of the output, so the blur under it
+        // needs no fade of its own; with reduced motion the card only fades.
+        let blurred = if shell.desktop.animations.reduced {
+            shown
+        } else {
+            1.0
+        };
         let (color, alpha) = if frosted.is_some() {
-            (overview::DIM_COLOR, shown)
+            (overview::DIM_COLOR, blurred)
         } else {
             (overview::BACKDROP_COLOR, shown)
         };
@@ -1149,7 +1156,7 @@ impl Painter<'_> {
                     texture.clone(),
                     1,
                     Transform::Normal,
-                    Some(shown),
+                    Some(blurred),
                     Some(whole(&texture)),
                     Some(size),
                     None,

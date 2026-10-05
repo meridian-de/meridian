@@ -1182,6 +1182,23 @@ fn glass_shows_the_wallpaper_blurred_and_dimmed_behind_the_card() {
 }
 
 #[test]
+fn the_blur_behind_the_card_is_whole_while_it_opens() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations.enabled = false;
+        config.desktop.glass = true;
+    });
+    swiping(&overview, 0.0, -150.0);
+    let dimmed = f64::from(support::BACKGROUND[0]) * 0.6;
+    let frosted = overview.session.screenshot().pixel(5, 635);
+    assert!(
+        frosted
+            .iter()
+            .all(|&channel| (f64::from(channel) - dimmed).abs() <= 4.0),
+        "{frosted:02x?} is not the wallpaper dimmed to {dimmed}"
+    );
+}
+
+#[test]
 fn the_desktop_shrinks_into_the_card_as_it_opens() {
     let overview = Overview::configured(|config| {
         config.desktop.animations = Animations {
