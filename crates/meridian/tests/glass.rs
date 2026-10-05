@@ -211,6 +211,33 @@ fn light_glass_over_a_dark_window_still_reads_light() {
 }
 
 #[test]
+fn light_glass_keeps_the_color_of_what_is_behind() {
+    let session = Session::configured(|config| config.output_size = Some(Size::from((800, 500))));
+    // A dim blue, as a dusk wallpaper has, with room to be brightened.
+    let (_dusk, window) = session.open_window(
+        Solid::new("dusk", 0x28_3070)
+            .decorations(Decorations::Client)
+            .size(800, 500),
+    );
+    session.move_window(window.id, 0, 0);
+    let (_glass, pane) = session.open_window(
+        Solid::new("glass", 0)
+            .tint(0)
+            .glass(30)
+            .contrast(Contrast::Light)
+            .decorations(Decorations::Client)
+            .size(300, 200),
+    );
+    session.move_window(pane.id, 250, 150);
+    session.settle();
+    let color = session.screenshot().pixel(400, 250);
+    assert!(
+        color[2] > color[0].max(color[1]) + 0x30,
+        "{color:02x?} is washed out"
+    );
+}
+
+#[test]
 fn dark_glass_keeps_the_color_of_what_is_behind() {
     let behind = Behind::start();
     // All blue under it.

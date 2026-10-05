@@ -31,6 +31,11 @@ const float CLEAR_SATURATION = 1.3;
 const float BRIGHTEST_UNDER_DARK = 0.4;
 const float BRIGHTEST_UNDER_CLEAR_DARK = 0.46;
 const float DARKEST_UNDER_LIGHT = 0.6;
+// How many times brighter light glass makes what shows through it before
+// it lets in white: brightened, a colour keeps its hue and how colourful it
+// is, where white turns it milky. Past this, a dark window's faint cast
+// would come out garish.
+const float MOST_BRIGHTENED = 2.5;
 
 vec4 at(vec2 pixel) {
     vec2 texel = 1.0 / blur_size;
@@ -46,8 +51,8 @@ float rolled_off(float value, float brightest) {
 
 // More colourful, and within what the contrast lets through. Dark glass
 // scales each colour as a whole, so that it keeps its hue; light glass
-// lets in white, as frosting lit from the front does, as much as each
-// colour needs.
+// brightens it as far as it can, then lets in white, as frosting lit from
+// the front does, as much as each colour still needs.
 vec3 through_glass(vec3 color, bool light) {
     color = max(color, 0.0);
     float grey = dot(color, LUMINANCE);
@@ -55,6 +60,11 @@ vec3 through_glass(vec3 color, bool light) {
     float luminance = clamp(dot(color, LUMINANCE), 0.0, 1.0);
     if (light) {
         float lifted = 1.0 - rolled_off(1.0 - luminance, 1.0 - pow(DARKEST_UNDER_LIGHT, 2.2));
+        float brightest = max(max(color.r, color.g), color.b);
+        if (luminance > 1e-6 && brightest > 1e-6) {
+            color *= clamp(lifted / luminance, 1.0, max(1.0, min(MOST_BRIGHTENED, 1.0 / brightest)));
+            luminance = clamp(dot(color, LUMINANCE), 0.0, 1.0);
+        }
         float white = luminance < 1.0 ? max(0.0, (lifted - luminance) / (1.0 - luminance)) : 0.0;
         color = mix(color, vec3(1.0), white);
     } else {
