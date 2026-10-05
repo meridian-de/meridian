@@ -892,7 +892,7 @@ fn the_overview_keeps_its_card_above_the_dock_that_comes_out_for_it() {
         let shot = dock.screenshot();
         (0..dock.height)
             .rev()
-            .find(|&y| !close_to(shot.pixel(dock.width / 2 - 100, y), 0x0d_0d_0f, 4))
+            .find(|&y| !close_to(shot.pixel(dock.width / 2 - 100, y), 0x1e_1e_24, 4))
             .map_or(0, |y| y + 1)
     };
     wait_until("the card to keep above the dock", || {

@@ -1076,7 +1076,7 @@ fn with_reduced_motion_the_windows_fade_in_at_their_places_in_the_overview() {
     );
 }
 
-const BACKDROP: [u8; 3] = [13, 13, 15];
+const BACKDROP: [u8; 3] = [0x1e, 0x1e, 0x24];
 
 fn card_of(shot: &meridian::control::Image) -> (i32, i32, i32, i32) {
     let (width, height) = (shot.width.cast_signed(), shot.height.cast_signed());
@@ -1821,6 +1821,14 @@ fn swiping(overview: &Overview, dx: f64, dy: f64) {
 
 fn let_go(overview: &Overview) {
     swipe(overview, PointerAction::SwipeEnd { cancelled: false });
+}
+
+#[test]
+fn the_colour_behind_the_card_is_whole_while_it_opens() {
+    let overview = Overview::start(false);
+    swiping(&overview, 0.0, -150.0);
+    let shown = overview.session.screenshot().pixel(5, 635);
+    assert!(close_to(shown, BACKDROP), "{shown:02x?}");
 }
 
 #[test]

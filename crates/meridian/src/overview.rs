@@ -47,8 +47,6 @@ pub const HIGHLIGHT: f64 = 5.0;
 pub const HIGHLIGHT_COLOR: [f32; 4] = [0.3, 0.3, 0.3, 0.3];
 /// Premultiplied black over the wallpaper blurred behind the cards.
 pub const DIM_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.4];
-/// Behind the cards, when the wallpaper is not shown there.
-pub const BACKDROP_COLOR: [f32; 4] = [0.05, 0.05, 0.06, 1.0];
 /// How far the ring reaches out around the workspace shown, and the one a
 /// window would be dropped on.
 pub const WORKSPACE_RING: f64 = 3.0;

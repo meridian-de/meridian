@@ -59,7 +59,7 @@ use crate::{
     lock::Locked,
     overview::{self, CardShown, Overview, WorkspaceThumbnail},
     performance,
-    settings::Look,
+    settings::{BACKDROP, Look},
     shell::output_area,
     snap_layouts::{self, SnapLayouts},
     state::{Closing, DragIcon, Shell},
@@ -1127,17 +1127,17 @@ impl Painter<'_> {
         }
         let size = output_area(output).size;
         let frosted = backing.and_then(|backing| backing.frosted);
-        // The middle card grows out of the output, so the blur under it
+        // The middle card grows out of the output, so what is under it
         // needs no fade of its own; with reduced motion the card only fades.
-        let blurred = if shell.desktop.animations.reduced {
+        let alpha = if shell.desktop.animations.reduced {
             shown
         } else {
             1.0
         };
-        let (color, alpha) = if frosted.is_some() {
-            (overview::DIM_COLOR, blurred)
+        let color = if frosted.is_some() {
+            overview::DIM_COLOR
         } else {
-            (overview::BACKDROP_COLOR, shown)
+            BACKDROP
         };
         self.elements.push(OutputElement::Shape(RoundedRect::new(
             overview.dim.clone(),
@@ -1156,7 +1156,7 @@ impl Painter<'_> {
                     texture.clone(),
                     1,
                     Transform::Normal,
-                    Some(blurred),
+                    Some(alpha),
                     Some(whole(&texture)),
                     Some(size),
                     None,

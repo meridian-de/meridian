@@ -15,7 +15,7 @@ use meridian::{
     Config,
     config::{BackendKind, SettingsSource},
     control::{EVENT_KINDS, WindowChange},
-    settings::{KeyboardLayout, Wallpaper},
+    settings::{BACKDROP, KeyboardLayout, Wallpaper},
 };
 use smithay::utils::{Physical, Size};
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
@@ -598,10 +598,9 @@ fn log() {
 }
 
 fn login_wallpaper() -> Wallpaper {
-    let backdrop = [30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, 1.0];
     Wallpaper {
-        primary: backdrop,
-        secondary: backdrop,
+        primary: BACKDROP,
+        secondary: BACKDROP,
         ..Wallpaper::default()
     }
 }
