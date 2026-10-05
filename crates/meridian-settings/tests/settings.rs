@@ -2567,6 +2567,7 @@ mod date_time {
     const AUTOMATIC: (i32, i32) = (840, 97);
     const NOW: (i32, i32) = (600, 152);
     const TIME_ZONE: (i32, i32) = (600, 207);
+    const ADD_CLOCK: (i32, i32) = (859, 280);
     const HOUR_UP: (i32, i32) = (455, 535);
     const SET: (i32, i32) = (479, 658);
 
@@ -2634,6 +2635,18 @@ mod date_time {
             wait_call(&timedated, "SetTimezone").get::<(String, bool)>(),
             Some(("Europe/Kyiv".to_owned(), true))
         );
+    }
+
+    #[test]
+    fn a_city_found_by_typing_is_kept_for_the_calendar() {
+        let (settings, _timedated) = with_timedated(true);
+        settings.click_to_open(ADD_CLOCK.0, ADD_CLOCK.1);
+        settings.session.compositor().type_text("kyiv");
+        settings.session.compositor().settle();
+        settings.keys(&["Return"]);
+        wait_until("Kyiv kept", || {
+            settings.get("org.meridian.panel", "world-clocks") == "['Europe/Kyiv']"
+        });
     }
 
     #[test]

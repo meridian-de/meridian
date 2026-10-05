@@ -64,5 +64,12 @@ pub fn page() -> gtk::Widget {
         }
         None => object::<gtk::Widget>(&builder, "clock_group").set_visible(false),
     }
+    let week_numbers = object::<adw::SwitchRow>(&builder, "week_numbers");
+    match installed_settings("org.gnome.desktop.calendar") {
+        Some(calendar) => calendar
+            .bind("show-weekdate", &week_numbers, "active")
+            .build(),
+        None => week_numbers.set_visible(false),
+    }
     object(&builder, "page")
 }

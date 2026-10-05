@@ -1,14 +1,17 @@
 //! The system's clock, as timedated keeps it: set from the network or by
 //! hand, and the time zone, chosen from those it lists.
 
+use std::{cell::RefCell, rc::Rc};
+
 use adw::prelude::*;
 use meridian_i18n::gettext;
 
-use crate::rows::{builder, follow, installed_settings, object};
+use crate::rows::{builder, follow, installed_settings, object, write};
 
 const TIMEDATED: &str = "org.freedesktop.timedate1";
 const TIMEDATED_PATH: &str = "/org/freedesktop/timedate1";
 const ZONES_HEIGHT: i32 = 480;
+const WORLD_CLOCKS: &str = "world-clocks";
 
 pub fn page() -> gtk::Widget {
     let builder = builder("date-time");
@@ -16,6 +19,12 @@ pub fn page() -> gtk::Widget {
     let automatic: adw::SwitchRow = object(&builder, "automatic");
     let now_row: adw::ActionRow = object(&builder, "now_row");
     let zone_row: adw::ActionRow = object(&builder, "zone_row");
+    let add_clock: gtk::Button = object(&builder, "add_clock");
+    let panel = installed_settings("org.meridian.panel");
+    match &panel {
+        Some(panel) => show_clocks(&object(&builder, "clocks_group"), panel),
+        None => object::<gtk::Widget>(&builder, "clocks_group").set_visible(false),
+    }
     show_time(&now_row);
     glib::spawn_future_local(async move {
         let Ok(proxy) = gio::DBusProxy::for_bus_future(
@@ -45,10 +54,45 @@ pub fn page() -> gtk::Widget {
         });
         zone_row.connect_activated({
             let proxy = proxy.clone();
-            move |row| time_zone_dialog(row, &proxy)
+            move |row| {
+                let setter = proxy.clone();
+                time_zone_dialog(
+                    row.upcast_ref(),
+                    &proxy,
+                    &gettext("Time Zone"),
+                    move |zone| {
+                        call(&setter, "SetTimezone", &(zone, true).to_variant());
+                    },
+                );
+            }
         });
+        if let Some(panel) = panel {
+            add_clock.connect_clicked({
+                let proxy = proxy.clone();
+                move |button| {
+                    let panel = panel.clone();
+                    time_zone_dialog(
+                        button.upcast_ref(),
+                        &proxy,
+                        &gettext("Add City"),
+                        move |zone| {
+                            let mut zones: Vec<String> = panel
+                                .strv(WORLD_CLOCKS)
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect();
+                            if !zones.iter().any(|kept| kept == zone) {
+                                zones.push(zone.to_owned());
+                                write(&panel, WORLD_CLOCKS, &zones.to_variant());
+                            }
+                        },
+                    );
+                }
+            });
+        }
         follow(&proxy, move |proxy| {
             group.set_visible(proxy.name_owner().is_some());
+            add_clock.set_sensitive(proxy.name_owner().is_some());
             automatic.set_visible(flag(proxy, "CanNTP"));
             let ntp = flag(proxy, "NTP");
             if automatic.is_active() != ntp {
@@ -125,9 +169,55 @@ fn describe_zone(zone: &str) -> String {
     }
 }
 
-fn time_zone_dialog(parent: &adw::ActionRow, proxy: &gio::DBusProxy) {
+fn show_clocks(group: &adw::PreferencesGroup, panel: &gio::Settings) {
+    let rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
+    let show = {
+        let group = group.clone();
+        move |panel: &gio::Settings| {
+            for row in rows.take() {
+                group.remove(&row);
+            }
+            for zone in &panel.strv(WORLD_CLOCKS) {
+                let zone = zone.to_string();
+                let row = adw::ActionRow::builder()
+                    .use_markup(false)
+                    .title(describe_zone(&zone))
+                    .build();
+                let remove = gtk::Button::builder()
+                    .icon_name("list-remove-symbolic")
+                    .tooltip_text(gettext("Remove"))
+                    .valign(gtk::Align::Center)
+                    .css_classes(["flat"])
+                    .build();
+                let panel = panel.clone();
+                remove.connect_clicked(move |_| {
+                    let kept: Vec<String> = panel
+                        .strv(WORLD_CLOCKS)
+                        .iter()
+                        .filter(|kept| kept.as_str() != zone)
+                        .map(ToString::to_string)
+                        .collect();
+                    write(&panel, WORLD_CLOCKS, &kept.to_variant());
+                });
+                row.add_suffix(&remove);
+                group.add(&row);
+                rows.borrow_mut().push(row);
+            }
+        }
+    };
+    show(panel);
+    panel.connect_changed(Some(WORLD_CLOCKS), move |panel, _| show(panel));
+}
+
+fn time_zone_dialog(
+    parent: &gtk::Widget,
+    proxy: &gio::DBusProxy,
+    title: &str,
+    choose: impl Fn(&str) + 'static,
+) {
     let proxy = proxy.clone();
     let parent = parent.clone();
+    let title = title.to_owned();
     glib::spawn_future_local(async move {
         let zones: Vec<String> = match proxy
             .call_future("ListTimezones", None, gio::DBusCallFlags::NONE, -1)
@@ -200,20 +290,17 @@ fn time_zone_dialog(parent: &adw::ActionRow, proxy: &gio::DBusProxy) {
         view_toolbar.add_top_bar(&adw::HeaderBar::new());
         view_toolbar.set_content(Some(&content));
         let dialog = adw::Dialog::builder()
-            .title(gettext("Time Zone"))
+            .title(title)
             .content_width(420)
             .content_height(ZONES_HEIGHT)
             .child(&view_toolbar)
             .build();
+        let choose = Rc::new(choose);
         let choose = {
-            let (dialog, proxy) = (dialog.downgrade(), proxy.clone());
+            let dialog = dialog.downgrade();
             move |position: u32| {
                 if let Some(zone) = found.item(position).and_downcast::<gtk::StringObject>() {
-                    call(
-                        &proxy,
-                        "SetTimezone",
-                        &(zone.string().as_str(), true).to_variant(),
-                    );
+                    choose(zone.string().as_str());
                 }
                 if let Some(dialog) = dialog.upgrade() {
                     dialog.close();

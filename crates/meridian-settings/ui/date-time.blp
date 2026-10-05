@@ -32,6 +32,22 @@ Adw.PreferencesPage page {
     }
   }
 
+  Adw.PreferencesGroup clocks_group {
+    title: _("World Clocks");
+    description: _("Cities whose time the calendar shows under the month");
+
+    header-suffix: Button add_clock {
+      icon-name: "list-add-symbolic";
+      tooltip-text: _("Add City");
+      valign: center;
+      sensitive: false;
+
+      styles [
+        "flat",
+      ]
+    };
+  }
+
   Adw.PreferencesGroup {
     description: _("How the clock shows the time is on the Panel page.");
   }
