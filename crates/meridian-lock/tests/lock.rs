@@ -789,6 +789,33 @@ fn idling_suspends_once_asked_to() {
 }
 
 #[test]
+fn escape_turns_the_displays_off_once_nothing_is_typed() {
+    let Some(daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    daemon.emit_to_session("Lock");
+    daemon.wait_screen(Screen::Locked);
+    let compositor = daemon.session.compositor();
+    compositor.settle();
+    compositor.type_text("x");
+    compositor.tap("Escape");
+    thread::sleep(Duration::from_millis(500));
+    assert!(
+        !daemon.powered().contains(&false),
+        "the first Escape only clears the password"
+    );
+    compositor.tap("Escape");
+    wait_until("the displays off", || !daemon.powered().contains(&true));
+    compositor.move_pointer(310, 310);
+    wait_until("the displays on", || !daemon.powered().contains(&false));
+    // Lit by input, they go off again on the next Escape.
+    compositor.tap("Escape");
+    wait_until("the displays off again", || {
+        !daemon.powered().contains(&true)
+    });
+}
+
+#[test]
 fn input_wakes_the_displays_after_the_daemon_dies() {
     let Some(mut daemon) = Daemon::start(1, 2) else {
         return;

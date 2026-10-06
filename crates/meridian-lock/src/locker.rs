@@ -56,13 +56,18 @@ impl Locker {
             sleep_waiting: Cell::new(false),
             exit_status: Cell::new(0),
         });
-        let (on_locked, on_ended) = (Rc::downgrade(&locker), Rc::downgrade(&locker));
+        let (on_locked, on_ended, on_blank) = (
+            Rc::downgrade(&locker),
+            Rc::downgrade(&locker),
+            Rc::downgrade(&locker),
+        );
         let screen = LockScreen::new(
             settings_if_installed("org.gnome.desktop.interface"),
             settings_if_installed("org.gnome.desktop.background"),
             screen::Handlers {
                 locked: Box::new(move || with(&on_locked, Self::on_locked)),
                 ended: Box::new(move |failed| with(&on_ended, |locker| locker.on_ended(failed))),
+                blank: Box::new(move || with(&on_blank, Self::blank)),
             },
         );
         locker.screen.replace(Some(screen));
@@ -176,6 +181,18 @@ impl Locker {
         // that crashed does and systemd starts again: the lock goes on.
         if self.logind().is_some_and(|logind| logind.locked_hint()) {
             self.lock();
+        }
+    }
+
+    fn blank(&self) {
+        if let Some(idle) = self
+            .daemon
+            .borrow()
+            .as_ref()
+            .and_then(|daemon| daemon.idle.as_ref())
+        {
+            idle.turn_on();
+            idle.turn_off();
         }
     }
 

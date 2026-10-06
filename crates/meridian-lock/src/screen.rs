@@ -35,6 +35,8 @@ pub struct Handlers {
     pub locked: Box<dyn Fn()>,
     /// The lock is gone, or never came about; true when it failed.
     pub ended: Box<dyn Fn(bool)>,
+    /// Escape was let go with nothing typed and no menu open.
+    pub blank: Box<dyn Fn()>,
 }
 
 pub struct LockScreen {
@@ -388,7 +390,11 @@ impl LockScreen {
             }
         });
         let keys = gtk::EventControllerKey::new();
+        // The displays go off as Escape is let go: input, its release
+        // among it, lights them again.
+        let blank_on_release = Rc::new(Cell::new(false));
         let weak = Rc::downgrade(self);
+        let blanking = Rc::clone(&blank_on_release);
         keys.connect_key_pressed(move |controller, key, _, _| {
             let Some(screen) = weak.upgrade() else {
                 return glib::Propagation::Proceed;
@@ -405,9 +411,19 @@ impl LockScreen {
                     .is_some_and(|monitor| monitor.face.close_menu())
             });
             if !closed {
+                blanking.set(screen.password.text().is_empty());
                 screen.password.delete_text(0, None);
             }
             glib::Propagation::Stop
+        });
+        let weak = Rc::downgrade(self);
+        keys.connect_key_released(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape
+                && blank_on_release.replace(false)
+                && let Some(screen) = weak.upgrade()
+            {
+                (screen.handlers.blank)();
+            }
         });
         face.window.add_controller(keys);
         let weak: Weak<Self> = Rc::downgrade(self);
