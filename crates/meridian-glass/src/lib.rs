@@ -7,6 +7,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashSet,
     rc::{Rc, Weak},
 };
 
@@ -201,7 +202,7 @@ pub struct Glass {
     tint: Option<gtk::CssProvider>,
     appearance: Option<gio::Settings>,
     panes: RefCell<Vec<Rc<RefCell<Pane>>>>,
-    following: RefCell<Vec<glib::WeakRef<gtk::Widget>>>,
+    following: RefCell<HashSet<usize>>,
     styling: Cell<bool>,
 }
 
@@ -385,17 +386,16 @@ impl Glass {
         corners: Corners,
         shows: impl Fn(&gtk::Widget) -> bool + 'static,
     ) {
-        {
-            let mut following = self.following.borrow_mut();
-            following.retain(|kept| kept.upgrade().is_some());
-            if following
-                .iter()
-                .any(|kept| kept.upgrade().as_ref() == Some(widget.as_ref()))
-            {
-                return;
-            }
-            following.push(widget.as_ref().downgrade());
+        let address = widget.as_ptr() as usize;
+        if !self.following.borrow_mut().insert(address) {
+            return;
         }
+        let glass = Rc::downgrade(self);
+        widget.add_weak_ref_notify_local(move || {
+            if let Some(glass) = glass.upgrade() {
+                glass.following.borrow_mut().remove(&address);
+            }
+        });
         let glass = Rc::downgrade(self);
         let follow = Rc::new(move |widget: &gtk::Widget| {
             let Some(glass) = glass.upgrade() else {
