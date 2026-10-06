@@ -286,17 +286,24 @@ impl State {
     /// a steady rate. A window that says it shows still pictures is left
     /// at the steady rate too: drawn seldom, some panels flicker as their
     /// refresh rate drops.
+    ///
+    /// Only the window in front counts, and not under the overview or the
+    /// lock: the desktop drawn on demand under VRR swings between the panel's
+    /// lowest rate and its highest, which flickers.
     pub(crate) fn follow_refresh_rates(&mut self) {
         let always = self.shell.desktop.variable_refresh_rate_always;
+        let desktop = self.shell.overview.is_none() && self.shell.locked.is_none();
         for index in 0..self.heads.len() {
             let head = &self.heads[index];
             let output = head.output.clone();
             let on = head.variable_refresh_rate
                 && self.enabled(&output)
                 && (always
-                    || self.shell.windows.iter().any(|window| {
-                        window.covers(&output) && content_of(window.wl_surface()) != Type::Photo
-                    }));
+                    || desktop
+                        && self
+                            .shell
+                            .covering_in_front(&output)
+                            .is_some_and(|window| content_of(window.wl_surface()) != Type::Photo));
             if on != self.heads[index].refresh_following
                 && self.backend.use_variable_refresh_rate(&output, on)
             {

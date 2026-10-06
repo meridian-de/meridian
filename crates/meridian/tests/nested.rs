@@ -20,7 +20,7 @@ use std::{
 };
 
 use rustix::io::{FdFlags, fcntl_setfd};
-use support::{RED, Session, Solid, assert_color, close_to, wait_until};
+use support::{RED, Session, Solid, assert_color, close_to, locker::Locker, wait_until};
 use wayland_protocols::wp::content_type::v1::client::wp_content_type_v1::Type;
 
 const TITLEBAR: i32 = 40;
@@ -271,4 +271,41 @@ fn a_fullscreen_window_of_still_pictures_keeps_the_refresh_rate_steady() {
         nested.ask(&["window", "fullscreen", &id, "off"]);
         wait_until(|| !following(), &format!("{app_id} back in its frame"));
     }
+}
+
+#[test]
+fn the_refresh_rate_follows_a_fullscreen_window_only_while_it_is_in_sight() {
+    let host = Session::start();
+    let nested = Nested::start(&host, "500x400");
+    host.wait_window("meridian");
+    let following = || nested.ask(&["output"])["outputs"][0]["adaptive_sync"] == true;
+    let _game = Solid::new("game", 0x0000FF)
+        .content(Type::Game)
+        .playing()
+        .run(nested.connect());
+    let id = nested.ask(&["test", "wait", "window", "game"])["window"]["id"].to_string();
+    nested.ask(&["window", "fullscreen", &id, "on"]);
+    wait_until(following, "game fullscreen");
+
+    nested.ask(&["window", "minimize", &id, "on"]);
+    wait_until(|| !following(), "game minimized");
+    nested.ask(&["window", "minimize", &id, "off"]);
+    wait_until(following, "game back");
+
+    nested.ask(&["window", "workspace", &id, "2"]);
+    nested.ask(&["workspace", "go", "1"]);
+    wait_until(|| !following(), "game on another workspace");
+    nested.ask(&["workspace", "go", "2"]);
+    wait_until(following, "game shown again");
+
+    nested.ask(&["overview", "on"]);
+    wait_until(|| !following(), "game in the overview");
+    nested.ask(&["overview", "off"]);
+    wait_until(following, "overview closed");
+
+    let locker = Locker::lock(nested.connect(), 0x000000);
+    locker.wait_locked();
+    wait_until(|| !following(), "game under the lock");
+    locker.unlock();
+    wait_until(following, "unlocked");
 }
