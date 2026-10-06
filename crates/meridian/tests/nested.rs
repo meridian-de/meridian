@@ -20,7 +20,7 @@ use std::{
 };
 
 use rustix::io::{FdFlags, fcntl_setfd};
-use support::{RED, Session, Solid, assert_color, close_to, locker::Locker, wait_until};
+use support::{Heard, RED, Session, Solid, assert_color, close_to, locker::Locker, wait_until};
 use wayland_protocols::wp::content_type::v1::client::wp_content_type_v1::Type;
 
 const TITLEBAR: i32 = 40;
@@ -252,6 +252,8 @@ fn a_fullscreen_window_of_still_pictures_keeps_the_refresh_rate_steady() {
         clients.push(
             Solid::new(app_id, 0x0000FF)
                 .content(content)
+                .playing()
+                .with_input()
                 .run(nested.connect()),
         );
         let id = nested.ask(&["test", "wait", "window", app_id])["window"]["id"].to_string();
@@ -266,8 +268,17 @@ fn a_fullscreen_window_of_still_pictures_keeps_the_refresh_rate_steady() {
             },
             &format!("{app_id} fullscreen"),
         );
-        nested.ask(&["test", "wait", "idle"]);
-        assert_eq!(following(), follows, "{app_id} fullscreen");
+        if follows {
+            wait_until(following, &format!("{app_id} followed"));
+        } else {
+            let heard = clients.last().unwrap().heard();
+            for _ in 0..5 {
+                heard.wait_since(heard.mark(), "a frame", |heard| {
+                    matches!(heard, Heard::Framed)
+                });
+            }
+            assert!(!following(), "{app_id} followed");
+        }
         nested.ask(&["window", "fullscreen", &id, "off"]);
         wait_until(|| !following(), &format!("{app_id} back in its frame"));
     }
@@ -308,4 +319,35 @@ fn the_refresh_rate_follows_a_fullscreen_window_only_while_it_is_in_sight() {
     wait_until(|| !following(), "game under the lock");
     locker.unlock();
     wait_until(following, "unlocked");
+}
+
+#[test]
+fn a_fullscreen_window_that_stops_drawing_lets_the_refresh_rate_go() {
+    let host = Session::start();
+    let nested = Nested::start(&host, "500x400");
+    host.wait_window("meridian");
+    let following = || nested.ask(&["output"])["outputs"][0]["adaptive_sync"] == true;
+    let _still = Solid::new("still", 0x0000FF)
+        .content(Type::Game)
+        .run(nested.connect());
+    let id = nested.ask(&["test", "wait", "window", "still"])["window"]["id"].to_string();
+    nested.ask(&["window", "fullscreen", &id, "on"]);
+    wait_until(following, "still fullscreen");
+    let drawn = Instant::now();
+    wait_until(|| !following(), "still let go");
+    let took = drawn.elapsed();
+    assert!(took >= Duration::from_millis(500), "let go after {took:?}");
+    // Taking a new state, it draws again.
+    nested.ask(&["window", "maximize", &id, "on"]);
+    wait_until(following, "still drawing again");
+
+    let _game = Solid::new("game", 0x00FF00)
+        .content(Type::Game)
+        .playing()
+        .run(nested.connect());
+    let id = nested.ask(&["test", "wait", "window", "game"])["window"]["id"].to_string();
+    nested.ask(&["window", "fullscreen", &id, "on"]);
+    wait_until(following, "game fullscreen");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(following(), "game drawing let go");
 }

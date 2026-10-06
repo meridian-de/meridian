@@ -413,6 +413,19 @@ impl Tty {
             .is_ok()
     }
 
+    /// Flips a display at its next frame even if nothing in it changed:
+    /// smithay applies a VRR change with the next flip only.
+    pub fn flip_next_frame(&mut self, output: &Output) {
+        if !self.session.is_active() {
+            return;
+        }
+        if let Some(screen) = self.screens.iter().find(|screen| screen.output == *output)
+            && let Err(error) = screen.drm.with_compositor(DrmCompositor::reset_state)
+        {
+            warn!("{} cannot be flipped: {error}", output.name());
+        }
+    }
+
     pub fn showing(&self) -> bool {
         self.session.is_active()
     }

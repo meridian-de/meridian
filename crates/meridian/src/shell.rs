@@ -216,6 +216,7 @@ impl State {
         let was_mapped = window.mapped;
         if let Some(window) = self.shell.window_mut(id) {
             window.commits += 1;
+            window.committed = Instant::now();
         }
         if !toplevel.is_initial_configure_sent() {
             // The client picks its own size to start with, unless a rule

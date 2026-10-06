@@ -1,6 +1,6 @@
 //! A client's toplevel window, as Meridian manages it.
 
-use std::{fmt, sync::Arc};
+use std::{fmt, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
 use smithay::{
@@ -143,6 +143,8 @@ pub struct Window {
     /// How many times its surfaces committed, which tells a capture of it
     /// whether there is anything new.
     pub commits: u64,
+    /// When its surfaces last committed.
+    pub committed: Instant,
     /// How many times it was minimized, and a picture of it as it was the
     /// last time.
     pub minimizations: u64,
@@ -225,6 +227,7 @@ impl Window {
             dimmed: Animated::at(0.0),
             buttons: [Animated::at(0.0); 3],
             commits: 0,
+            committed: Instant::now(),
             minimizations: 0,
             preview: None,
             icon: None,

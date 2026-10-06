@@ -196,6 +196,14 @@ impl Backend {
         }
     }
 
+    /// Flips an output's display at its next frame even if nothing in it
+    /// changed.
+    pub fn flip_next_frame(&mut self, output: &Output) {
+        if let Self::Tty(tty) = self {
+            tty.flip_next_frame(output);
+        }
+    }
+
     /// Switches to another virtual terminal, where there are any.
     pub fn change_vt(&mut self, vt: i32) {
         if let Self::Tty(tty) = self {

@@ -5,7 +5,7 @@ pub mod gamma;
 pub mod management;
 pub mod power;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use smithay::{
     desktop::layer_map_for_output,
@@ -31,6 +31,10 @@ use crate::{
 const DEFAULT_REFRESH: i32 = 60_000;
 
 const GLOBAL_LINGER: Duration = Duration::from_secs(10);
+
+/// How long a window filling its display may go without drawing before its
+/// display stops following it with VRR.
+const STILL: Duration = Duration::from_secs(1);
 
 /// A display the backend drives, in the layout or not.
 #[derive(Debug)]
@@ -289,28 +293,44 @@ impl State {
     ///
     /// Only the window in front counts, and not under the overview or the
     /// lock: the desktop drawn on demand under VRR swings between the panel's
-    /// lowest rate and its highest, which flickers.
-    pub(crate) fn follow_refresh_rates(&mut self) {
+    /// lowest rate and its highest, which flickers. For the same reason a
+    /// window that has not drawn for [`STILL`] is not followed until it
+    /// draws again. Answers when to look again.
+    pub(crate) fn follow_refresh_rates(&mut self, now: Instant) -> Option<Instant> {
         let always = self.shell.desktop.variable_refresh_rate_always;
         let desktop = self.shell.overview.is_none() && self.shell.locked.is_none();
+        let mut again: Option<Instant> = None;
         for index in 0..self.heads.len() {
             let head = &self.heads[index];
             let output = head.output.clone();
-            let on = head.variable_refresh_rate
-                && self.enabled(&output)
-                && (always
-                    || desktop
-                        && self
-                            .shell
-                            .covering_in_front(&output)
-                            .is_some_and(|window| content_of(window.wl_surface()) != Type::Photo));
+            let still_at = desktop
+                .then(|| self.shell.covering_in_front(&output))
+                .flatten()
+                .filter(|window| content_of(window.wl_surface()) != Type::Photo)
+                .map(|window| window.committed + STILL);
+            let drawing = still_at.filter(|&at| now < at);
+            let wanted = head.variable_refresh_rate && self.enabled(&output);
+            let on = wanted && (always || drawing.is_some());
+            if wanted
+                && !always
+                && let Some(at) = drawing
+            {
+                again = Some(again.map_or(at, |again| again.min(at)));
+            }
             if on != self.heads[index].refresh_following
                 && self.backend.use_variable_refresh_rate(&output, on)
             {
                 self.heads[index].refresh_following = on;
                 info!(name = output.name(), following = on, "refresh rate");
+                // Nothing on screen changes as a window goes still, and VRR
+                // only changes with a flip.
+                if !on && still_at.is_some() {
+                    self.backend.flip_next_frame(&output);
+                    self.queue_frame();
+                }
             }
         }
+        again
     }
 
     fn home_of(&self, window: &Window) -> Option<Output> {

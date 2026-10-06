@@ -1078,7 +1078,9 @@ impl State {
             .map(|output| output.current_scale().fractional_scale())
             .fold(1.0, f64::max);
         self.shell.cursor.set_scale(scale);
-        self.follow_refresh_rates();
+        if let Some(again) = self.follow_refresh_rates(now) {
+            self.frame_at(again);
+        }
         self.attach_dialogs();
         self.shell.dim_blocked(now);
         self.answer_titlebar_buttons(now);
