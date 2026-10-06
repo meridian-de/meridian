@@ -1,5 +1,6 @@
 //! When the pointer may refresh a display whose VRR follows a fullscreen
-//! window: evenly spaced between the window's frames, never delaying one.
+//! window: with the window's frames while it draws above the display's lowest
+//! VRR rate, evenly spaced between them below it, never delaying one.
 
 use std::time::{Duration, Instant};
 
@@ -42,13 +43,16 @@ impl Rhythm {
         let Some(last) = self.last.filter(|_| self.counted >= KEPT) else {
             return false;
         };
-        let total: Duration = self.intervals.iter().sum();
-        total / KEPT as u32 <= STEADY && now.saturating_duration_since(last) < STOPPED
+        self.mean() <= STEADY && now.saturating_duration_since(last) < STOPPED
+    }
+
+    fn mean(&self) -> Duration {
+        self.intervals.iter().sum::<Duration>() / KEPT as u32
     }
 
     /// When a pointer move at `now` may be shown, if not at once. `refreshed`
-    /// is the display's last refresh, `period` its shortest, `longest` the
-    /// most the pointer waits for the window.
+    /// is the display's last refresh, `period` its shortest, `longest` its
+    /// longest under VRR and the most the pointer waits for the window.
     pub fn pointer_held(
         &self,
         now: Instant,
@@ -79,7 +83,10 @@ impl Rhythm {
             return now;
         }
         let gaps = shortest.as_nanos() / period.as_nanos().max(1);
-        if gaps >= 2 {
+        // Above the lowest VRR rate the window alone sets a steady rate;
+        // pointer refreshes of its own would raise it while the pointer
+        // moves, and many panels flicker as the rate changes.
+        if gaps >= 2 && self.mean() > longest {
             let gap = shortest / gaps as u32;
             let from = now
                 .max(refreshed + period)
@@ -162,6 +169,16 @@ mod tests {
         let refreshed = last + interval / 4 * 3;
         let held = rhythm.pointer_held(refreshed + 2 * MS, refreshed, PERIOD, LONGEST);
         assert_eq!(held, Some(refreshed + LONGEST));
+    }
+
+    #[test]
+    fn at_60_frames_the_pointer_waits_for_them() {
+        let start = Instant::now();
+        let interval = Duration::from_nanos(16_666_667);
+        let rhythm = paced(start, interval);
+        let last = start + interval * KEPT as u32;
+        let held = rhythm.pointer_held(last + MS, last, PERIOD, LONGEST);
+        assert_eq!(held, Some(last + interval + PERIOD));
     }
 
     #[test]
