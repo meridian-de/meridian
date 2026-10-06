@@ -776,6 +776,29 @@ fn super_and_the_wheel_go_between_workspaces_and_the_overview_stays() {
 }
 
 #[test]
+fn super_and_the_wheel_as_the_overview_closes_slide_the_desktop_alone() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.25;
+    });
+    overview.open();
+    overview.shown(Some(Switch::Off));
+    overview.session.key("Super_L", KeyAction::Press);
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Scroll { dx: 0.0, dy: 1.0 }));
+    overview.session.key("Super_L", KeyAction::Release);
+    assert_eq!(workspaces(&overview.session), (2, 2));
+    // Blue slides away whole, not shrunk into a card going with the row.
+    let shot = overview.session.screenshot();
+    let blue = rgb(WINDOWS[2].1);
+    let rows = (0..shot.height.cast_signed())
+        .filter(|&y| (0..shot.width.cast_signed()).any(|x| close_to(shot.pixel(x, y), blue)))
+        .count();
+    assert_eq!(rows, 250, "blue drawn {rows} rows high");
+}
+
+#[test]
 fn a_window_dropped_on_a_workspace_goes_there() {
     let overview = Overview::start(false);
     overview.open();

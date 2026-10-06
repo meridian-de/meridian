@@ -592,6 +592,9 @@ impl State {
         if id == row.active() {
             return;
         }
+        // An overview still closing would be laid out again around the
+        // workspace coming, its cards sliding over the desktop's own slide.
+        self.shell.overview.take_if(|overview| !overview.active);
         self.close_overview(None);
         let animations = self.shell.desktop.animations;
         let going = animations.enabled.then(|| Going {
