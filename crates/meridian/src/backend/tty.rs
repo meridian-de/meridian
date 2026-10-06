@@ -522,9 +522,16 @@ impl Tty {
                 continue;
             }
             let clear: Color32F = shell.desktop.look.wallpaper.primary.into();
+            let period = refresh_period(&screen.output).unwrap_or(FRAME);
+            let following = screen
+                .drm
+                .with_compositor(|compositor| compositor.vrr_enabled());
+            // Drawn as it will be when shown, so motion keeps an even pace
+            // however late after a refresh drawing starts.
+            let at = shown_at(now, screen.refreshed, period, following);
             let elements =
                 self.gpu
-                    .output_elements(&screen.output, shell, now, true, &mut screen.panes);
+                    .output_elements(&screen.output, shell, at, true, &mut screen.panes);
             if screen.dark {
                 screen.dark = false;
                 screen.forget_queued();
@@ -533,16 +540,12 @@ impl Tty {
             let game = shell
                 .covering_in_front(&screen.output)
                 .map(|window| (window.id, window.commits));
-            let following = screen
-                .drm
-                .with_compositor(|compositor| compositor.vrr_enabled());
             let scale = Scale::from(screen.output.current_scale().fractional_scale());
             let picture = Picture::of(&elements, scale);
             // Meridian's own animations are never held.
             let held = if following && game.is_some() && game == screen.game && !animating {
                 if picture.rest == screen.picture.rest && picture.pointer != screen.picture.pointer
                 {
-                    let period = refresh_period(&screen.output).unwrap_or(FRAME);
                     screen
                         .rhythm
                         .pointer_held(now, screen.refreshed, period, screen.longest)
@@ -570,7 +573,7 @@ impl Tty {
                 &mut screen.captures,
                 &screen.output,
                 shell,
-                now,
+                at,
                 &elements,
                 true,
                 &mut screen.panes,
@@ -578,6 +581,19 @@ impl Tty {
         }
         changed
     }
+}
+
+fn shown_at(now: Instant, refreshed: Instant, period: Duration, variable: bool) -> Instant {
+    let next = refreshed + period;
+    if now <= next {
+        return next;
+    }
+    if variable || period.is_zero() {
+        return now;
+    }
+    let periods = (now - refreshed).as_nanos().div_ceil(period.as_nanos());
+    u64::try_from(periods * period.as_nanos())
+        .map_or(now, |since| refreshed + Duration::from_nanos(since))
 }
 
 impl Drop for Tty {
@@ -1319,4 +1335,47 @@ fn configure(device: &mut libinput::Device, input: &Input) {
         _ => SendEventsMode::ENABLED,
     };
     let _ = device.config_send_events_set_mode(mode);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+    /// 144 Hz.
+    const PERIOD: Duration = Duration::from_nanos(6_944_444);
+
+    #[test]
+    fn a_frame_drawn_right_after_a_refresh_is_shown_at_the_next() {
+        let refreshed = Instant::now();
+        assert_eq!(
+            shown_at(refreshed + MS, refreshed, PERIOD, false),
+            refreshed + PERIOD
+        );
+    }
+
+    #[test]
+    fn after_a_rest_a_frame_is_shown_at_the_next_refresh_on_the_grid() {
+        let refreshed = Instant::now();
+        let now = refreshed + PERIOD * 10 + 3 * MS;
+        assert_eq!(
+            shown_at(now, refreshed, PERIOD, false),
+            refreshed + PERIOD * 11
+        );
+        assert_eq!(
+            shown_at(refreshed + PERIOD * 10, refreshed, PERIOD, false),
+            refreshed + PERIOD * 10
+        );
+    }
+
+    #[test]
+    fn under_vrr_a_frame_is_shown_as_soon_as_the_display_may_refresh() {
+        let refreshed = Instant::now();
+        let now = refreshed + 15 * MS;
+        assert_eq!(shown_at(now, refreshed, PERIOD, true), now);
+        assert_eq!(
+            shown_at(refreshed + 2 * MS, refreshed, PERIOD, true),
+            refreshed + PERIOD
+        );
+    }
 }
