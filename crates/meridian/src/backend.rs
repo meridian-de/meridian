@@ -147,7 +147,8 @@ impl Backend {
     /// Whether a frame waits for an output's display to show it.
     pub fn awaits_frame_on(&self, output: &Output) -> bool {
         match self {
-            Self::Headless(_) | Self::Nested(_) => false,
+            Self::Headless(_) => false,
+            Self::Nested(nested) => nested.awaits_frame_on(output),
             Self::Tty(tty) => tty.awaits_frame_on(output),
         }
     }

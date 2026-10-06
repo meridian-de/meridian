@@ -317,6 +317,13 @@ impl Nested {
         Ok(())
     }
 
+    /// Whether a frame waits for the host to show an output's window.
+    pub fn awaits_frame_on(&self, output: &Output) -> bool {
+        self.screens
+            .iter()
+            .any(|screen| screen.output == *output && screen.queued)
+    }
+
     pub fn capture(&mut self, output: &Output, capture: Capture) {
         match self
             .screens

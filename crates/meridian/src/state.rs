@@ -1107,13 +1107,22 @@ impl State {
         self.shell.finish_animations(now);
         let live = self.draw_live_pictures();
         self.tell_outputs();
-        let hidden = self.tell_drawn(live, &changed);
+        // A display still to show an earlier frame lets its clients draw
+        // once it has, at its own pace.
+        let taking: Vec<Output> = self
+            .shell
+            .outputs
+            .iter()
+            .filter(|output| changed.contains(output) || !self.backend.awaits_frame_on(output))
+            .cloned()
+            .collect();
+        let hidden = self.tell_drawn(live, &taking);
         if let Some(next) = self.tell_hidden(&hidden) {
             self.frame_at(next);
         }
         self.tell_buffer_preferences();
         let period = self.refresh();
-        let (released, timed) = self.release_due_updates(period);
+        let (released, timed) = self.release_due_updates(&taking, period);
         if released {
             self.queue_frame();
         }
@@ -1157,7 +1166,7 @@ impl State {
         });
     }
 
-    fn tell_drawn(&mut self, live: bool, changed: &[Output]) -> Vec<WindowId> {
+    fn tell_drawn(&mut self, live: bool, taking: &[Output]) -> Vec<WindowId> {
         let time = self.started.elapsed();
         let shown = Clock::<Monotonic>::new().now();
         let sequence = u64::try_from(time.as_nanos() / FRAME.as_nanos()).unwrap_or(u64::MAX);
@@ -1190,6 +1199,11 @@ impl State {
                     || self.captured(window.id)
             });
         let hidden = hidden.iter().map(|window| window.id).collect();
+        let first = self.shell.outputs.first();
+        let told: Vec<(&Window, Option<Output>)> = told
+            .into_iter()
+            .map(|window| (window, self.home_of(window).or_else(|| first.cloned())))
+            .collect();
         let mut feedbacks = Vec::new();
         for output in &self.shell.outputs {
             let mut feedback = OutputPresentationFeedback::new(output);
@@ -1198,28 +1212,26 @@ impl State {
             let flags = |surface: &WlSurface, _: &SurfaceData| zero_copy(surface, states);
             // Commits since a frame still waiting to be shown go with the
             // next one drawn there.
-            let taking = !self.backend.awaits_frame_on(output) || changed.contains(output);
-            for window in &told {
+            let taking = taking.contains(output);
+            let homed = |(_, home): &&(&Window, Option<Output>)| home.as_ref() == Some(output);
+            for (window, _) in told.iter().filter(homed).filter(|_| taking) {
                 window
                     .surface
                     .send_frame(output, time, Some(Duration::ZERO), on_output);
-                if taking {
-                    window
-                        .surface
-                        .take_presentation_feedback(&mut feedback, on_output, flags);
-                }
+                window
+                    .surface
+                    .take_presentation_feedback(&mut feedback, on_output, flags);
             }
-            for layer in layer_map_for_output(output).layers() {
+            for layer in layer_map_for_output(output).layers().filter(|_| taking) {
                 layer.send_frame(output, time, Some(Duration::ZERO), on_output);
-                if taking {
-                    layer.take_presentation_feedback(&mut feedback, on_output, flags);
-                }
+                layer.take_presentation_feedback(&mut feedback, on_output, flags);
             }
             let lock = self
                 .shell
                 .locked
                 .as_ref()
-                .and_then(|locked| locked.surface_on(output));
+                .and_then(|locked| locked.surface_on(output))
+                .filter(|_| taking);
             let icon = self.shell.drag_icon.as_ref().map(|icon| &icon.surface);
             let cursor = match &self.shell.cursor.status {
                 CursorImageStatus::Surface(surface) => Some(surface),

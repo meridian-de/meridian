@@ -20,7 +20,9 @@ use std::{
 };
 
 use rustix::io::{FdFlags, fcntl_setfd};
-use support::{Heard, RED, Session, Solid, assert_color, close_to, locker::Locker, wait_until};
+use support::{
+    Heard, RED, Session, Solid, assert_color, close_to, locker::Locker, solid::Running, wait_until,
+};
 use wayland_protocols::wp::content_type::v1::client::wp_content_type_v1::Type;
 
 const TITLEBAR: i32 = 40;
@@ -350,4 +352,60 @@ fn a_fullscreen_window_that_stops_drawing_lets_the_refresh_rate_go() {
     wait_until(following, "game fullscreen");
     std::thread::sleep(Duration::from_millis(1500));
     assert!(following(), "game drawing let go");
+}
+
+fn two_paces(host: &Session) -> (Nested, [Running; 2]) {
+    let directory = tempfile::tempdir().unwrap();
+    let nested = Nested::start_with(
+        host,
+        &["--output-size", "400x300", "--outputs", "2"],
+        directory,
+    );
+    host.wait_count(2);
+    let second = host.wait_window("WL-2");
+    let clients = [("first", "WL-1"), ("second", "WL-2")].map(|(app_id, output)| {
+        let client = Solid::new(app_id, 0x0000FF)
+            .fullscreen_on(output)
+            .playing()
+            .with_input()
+            .run(nested.connect());
+        nested.ask(&["test", "wait", "window", app_id]);
+        client
+    });
+    host.minimize(second.id, meridian::control::Switch::On);
+    std::thread::sleep(Duration::from_millis(500));
+    (nested, clients)
+}
+
+#[test]
+fn a_window_draws_at_the_pace_of_its_own_display() {
+    let host = Session::start();
+    let (_nested, clients) = two_paces(&host);
+    let marks = clients.each_ref().map(|client| client.heard().mark());
+    std::thread::sleep(Duration::from_secs(2));
+    let [first, second] = [0, 1].map(|index| {
+        clients[index].heard().heard()[marks[index]..]
+            .iter()
+            .filter(|heard| matches!(heard, Heard::Framed))
+            .count()
+    });
+    assert!(first >= 30, "the window on WL-1 drew {first} frames");
+    assert!(second <= 8, "the window on WL-2 drew {second} frames");
+}
+
+#[test]
+fn fifo_updates_wait_for_their_own_display() {
+    let host = Session::start();
+    let (_nested, clients) = two_paces(&host);
+    let Heard::Opened { surface, .. } = clients[1]
+        .heard()
+        .wait_for("a window", |heard| matches!(heard, Heard::Opened { .. }))
+    else {
+        unreachable!()
+    };
+    let started = Instant::now();
+    let shown = support::pacing::fifo_commits(&surface, 3);
+    assert_eq!((shown.presented, shown.discarded), (3, 0), "{shown:?}");
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(1500), "shown within {took:?}");
 }

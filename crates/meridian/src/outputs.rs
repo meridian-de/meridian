@@ -333,7 +333,7 @@ impl State {
         again
     }
 
-    fn home_of(&self, window: &Window) -> Option<Output> {
+    pub(crate) fn home_of(&self, window: &Window) -> Option<Output> {
         window
             .filling()
             .cloned()

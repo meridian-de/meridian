@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use smithay::{
     desktop::{PopupManager, layer_map_for_output, utils::OutputPresentationFeedback},
     input::pointer::CursorImageStatus,
+    output::Output,
     reexports::{
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
         wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
@@ -30,26 +31,31 @@ use crate::{
 const HIDDEN_PACE: Duration = Duration::from_secs(1);
 
 impl State {
-    pub(crate) fn release_due_updates(&mut self, period: Duration) -> (bool, Option<Instant>) {
+    pub(crate) fn release_due_updates(
+        &mut self,
+        taking: &[Output],
+        period: Duration,
+    ) -> (bool, Option<Instant>) {
         let now = Clock::<Monotonic>::new().now();
         let due = now + period;
         let mut released: Vec<Client> = Vec::new();
         let mut next: Option<Timestamp> = None;
-        for root in self.client_roots() {
+        for (root, output) in self.client_roots() {
+            let fifo = output.is_none_or(|output| taking.contains(&output));
             with_surface_tree_downward(
                 &root,
                 (),
                 |_, _, ()| TraversalAction::DoChildren(()),
                 |surface, states, ()| {
-                    let barrier = states
-                        .cached_state
-                        .get::<FifoBarrierCachedState>()
-                        .current()
-                        .barrier
-                        .take();
-                    let mut signalled = barrier
-                        .inspect(smithay::wayland::compositor::Barrier::signal)
-                        .is_some();
+                    let mut signalled = fifo
+                        && states
+                            .cached_state
+                            .get::<FifoBarrierCachedState>()
+                            .current()
+                            .barrier
+                            .take()
+                            .inspect(smithay::wayland::compositor::Barrier::signal)
+                            .is_some();
                     if let Some(timers) = states.data_map.get::<CommitTimerBarrierStateUserData>()
                         && let Ok(mut timers) = timers.lock()
                     {
@@ -113,47 +119,49 @@ impl State {
             .then_some(self.hidden_told + HIDDEN_PACE)
     }
 
-    fn client_roots(&self) -> Vec<WlSurface> {
-        let mut roots: Vec<WlSurface> = self
+    fn client_roots(&self) -> Vec<(WlSurface, Option<Output>)> {
+        let mut roots: Vec<(WlSurface, Option<Output>)> = self
             .shell
             .windows
             .iter()
-            .map(|window| window.wl_surface().clone())
+            .map(|window| (window.wl_surface().clone(), self.home_of(window)))
             .collect();
         for output in &self.shell.outputs {
             roots.extend(
                 layer_map_for_output(output)
                     .layers()
-                    .map(|layer| layer.wl_surface().clone()),
+                    .map(|layer| (layer.wl_surface().clone(), Some(output.clone()))),
             );
             roots.extend(
                 self.shell
                     .locked
                     .as_ref()
                     .and_then(|locked| locked.surface_on(output))
-                    .cloned(),
+                    .map(|surface| (surface.clone(), Some(output.clone()))),
             );
         }
         roots.extend(
             self.shell
                 .drag_icon
                 .as_ref()
-                .map(|icon| icon.surface.clone()),
+                .map(|icon| (icon.surface.clone(), None)),
         );
         if let CursorImageStatus::Surface(surface) = &self.shell.cursor.status {
-            roots.push(surface.clone());
+            roots.push((surface.clone(), None));
         }
         roots.extend(
             self.shell
                 .text_input
                 .popups()
                 .iter()
-                .map(|popup| popup.surface.clone()),
+                .map(|popup| (popup.surface.clone(), None)),
         );
-        let popups: Vec<WlSurface> = roots
+        let popups: Vec<(WlSurface, Option<Output>)> = roots
             .iter()
-            .flat_map(PopupManager::popups_for_surface)
-            .map(|(popup, _)| popup.wl_surface().clone())
+            .flat_map(|(root, output)| {
+                PopupManager::popups_for_surface(root)
+                    .map(move |(popup, _)| (popup.wl_surface().clone(), output.clone()))
+            })
             .collect();
         roots.extend(popups);
         roots
