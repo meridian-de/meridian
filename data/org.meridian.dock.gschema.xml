@@ -2,9 +2,9 @@
 <schemalist gettext-domain="meridian">
   <schema id="org.meridian.dock" path="/org/meridian/dock/">
     <key name="favorite-apps" type="as">
-      <default>['io.github.sachesi.spiral.desktop', 'org.meridian.Settings.desktop']</default>
+      <default>['default:browser', 'io.github.sachesi.spiral.desktop', 'default:terminal']</default>
       <summary>Apps pinned to the dock</summary>
-      <description>Desktop file ids, in the order the dock shows them.</description>
+      <description>Desktop file ids, in the order the dock shows them. "default:browser" and "default:terminal" stand for whichever app is the default browser or terminal at the time.</description>
     </key>
     <key name="visibility" type="s">
       <choices>

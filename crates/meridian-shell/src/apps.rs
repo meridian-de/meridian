@@ -293,22 +293,118 @@ pub fn app_menu(
     crate::menu::sections(&[lead, &doing, &keeping])
 }
 
+const DEFAULT_BROWSER: &str = "default:browser";
+const DEFAULT_TERMINAL: &str = "default:terminal";
+
+const TERMINALS: [&str; 7] = [
+    "org.gnome.Ptyxis.desktop",
+    "org.gnome.Console.desktop",
+    "foot.desktop",
+    "Alacritty.desktop",
+    "kitty.desktop",
+    "org.kde.konsole.desktop",
+    "xterm.desktop",
+];
+
+/// The desktop file ids of the apps pinned to the dock, in order, the
+/// default browser and terminal as the apps they are now.
+pub fn pinned(settings: &gio::Settings) -> Vec<String> {
+    settings
+        .strv("favorite-apps")
+        .iter()
+        .filter_map(|id| match id.as_str() {
+            DEFAULT_BROWSER | DEFAULT_TERMINAL => default_app(id),
+            id => Some(id.to_owned()),
+        })
+        .collect()
+}
+
+/// Pins `ids`, in order. The default browser or terminal stays pinned as
+/// whichever is the default while it was pinned as such.
+pub fn set_pinned(settings: &gio::Settings, ids: &[String]) {
+    let mut kept: Vec<String> = ids.to_vec();
+    for default in [DEFAULT_BROWSER, DEFAULT_TERMINAL] {
+        if settings
+            .strv("favorite-apps")
+            .iter()
+            .any(|id| id == default)
+            && let Some(app) = default_app(default)
+            && let Some(place) = kept.iter().position(|id| *id == app)
+        {
+            default.clone_into(&mut kept[place]);
+        }
+    }
+    let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+    if let Err(error) = settings.set_strv("favorite-apps", kept) {
+        tracing::warn!("cannot pin {ids:?}: {error}");
+    }
+}
+
+fn default_app(default: &str) -> Option<String> {
+    if default == DEFAULT_BROWSER {
+        gio::AppInfo::default_for_uri_scheme("https")
+            .and_then(|app| app.id())
+            .map(Into::into)
+    } else {
+        default_terminal()
+    }
+}
+
+fn default_terminal() -> Option<String> {
+    let installed = |id: &str| gio_unix::DesktopAppInfo::new(id).is_some();
+    let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|desktop| !desktop.is_empty())
+        .map(|desktop| format!("{}-xdg-terminals.list", desktop.to_lowercase()))
+        .chain(["xdg-terminals.list".to_owned()])
+        .collect();
+    let listed = std::iter::once(glib::user_config_dir())
+        .chain(glib::system_config_dirs())
+        .flat_map(|folder| desktops.iter().map(move |list| folder.join(list)))
+        .filter_map(|list| std::fs::read_to_string(list).ok())
+        .find_map(|text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with(['#', '-']))
+                .map(|line| line.trim_start_matches('+'))
+                .map(|line| line.split_once(':').map_or(line, |(id, _)| id))
+                .find(|id| installed(id))
+                .map(str::to_owned)
+        });
+    listed
+        .or_else(|| {
+            TERMINALS
+                .into_iter()
+                .find(|id| installed(id))
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            gio::AppInfo::all()
+                .into_iter()
+                .filter_map(|app| app.downcast::<gio_unix::DesktopAppInfo>().ok())
+                .filter(gio::prelude::AppInfoExt::should_show)
+                .find(|app| {
+                    app.categories().is_some_and(|categories| {
+                        categories
+                            .split(';')
+                            .any(|category| category == "TerminalEmulator")
+                    })
+                })
+                .and_then(|app| app.id())
+                .map(Into::into)
+        })
+}
+
 /// Pins the app whose desktop file is `id` to the dock, at its end, or
 /// unpins it, in `org.meridian.dock`.
 pub fn pin_to_dock(settings: &gio::Settings, id: &str, pinned: bool) {
-    let mut ids: Vec<String> = settings
-        .strv("favorite-apps")
-        .iter()
-        .map(ToString::to_string)
-        .filter(|kept| kept != id)
-        .collect();
+    let mut ids = self::pinned(settings);
+    ids.retain(|kept| kept != id);
     if pinned {
         ids.push(id.to_owned());
     }
-    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    if let Err(error) = settings.set_strv("favorite-apps", ids) {
-        tracing::warn!("cannot pin {id}: {error}");
-    }
+    set_pinned(settings, &ids);
 }
 
 /// Starts `app` on `files`.

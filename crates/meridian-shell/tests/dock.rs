@@ -905,25 +905,35 @@ fn the_overview_keeps_its_card_above_the_dock_that_comes_out_for_it() {
     );
 }
 
-const SETTINGS: &str = "org.meridian.Settings";
 const SPIRAL: &str = "io.github.sachesi.spiral";
 
-/// How wide the dock is with only `installed` of the apps pinned by
-/// default; the others are hidden over any the system has.
-fn width_of_default_pins(installed: &[&str]) -> i32 {
-    let builder = Session::builder()
+/// How wide the plate is with `pinned`, or the pins the schema gives, Alpha
+/// being the default browser and Beta the default terminal; Spiral is
+/// hidden over any the system has unless `spiral`.
+fn width_of_pins(pinned: Option<&str>, spiral: bool) -> i32 {
+    let mut builder = Session::builder()
         .size(1280, 800)
         .dark()
         .setting("org/meridian/dock", "magnification", "false")
         .setting("org/meridian/dock", "show-launcher", "false")
         .setting("org/meridian/dock", "show-downloads", "false")
         .setting("org/meridian/dock", "show-trash", "false");
-    let dock = Dock::start_installed(builder, installed, |session| {
-        for app in [SETTINGS, SPIRAL] {
-            if !installed.contains(&app) {
-                install(session, app, "true", "Hidden=true\n");
-            }
-        }
+    if let Some(pinned) = pinned {
+        builder = builder.setting("org/meridian/dock", "favorite-apps", pinned);
+    }
+    let dock = Dock::start_installed(builder, &[ALPHA, BETA], |session| {
+        handle(session, "x-scheme-handler/https", ALPHA);
+        fs::write(
+            session.directory().join("config/xdg-terminals.list"),
+            format!("{BETA}.desktop\n"),
+        )
+        .expect("the terminal listed");
+        install(
+            session,
+            SPIRAL,
+            "true",
+            if spiral { "" } else { "Hidden=true\n" },
+        );
         session.command(SHELL)
     });
     let (left, right) = dock.plate_ends();
@@ -931,14 +941,21 @@ fn width_of_default_pins(installed: &[&str]) -> i32 {
 }
 
 #[test]
-fn spiral_and_settings_are_pinned_by_default_and_a_missing_one_leaves_no_gap() {
-    let neither = width_of_default_pins(&[]);
-    let one = width_of_default_pins(&[SETTINGS]);
-    let both = width_of_default_pins(&[SETTINGS, SPIRAL]);
-    let spiral_alone = width_of_default_pins(&[SPIRAL]);
-    assert!(one > neither, "Settings is pinned: {neither} then {one}");
-    assert!(both > one, "Spiral is pinned too: {one} then {both}");
-    assert_eq!(spiral_alone, one, "one app, whichever, and no empty slot");
+fn the_browser_spiral_and_the_terminal_are_pinned_by_default_and_a_missing_one_leaves_no_gap() {
+    let all = width_of_pins(None, true);
+    let without_spiral = width_of_pins(None, false);
+    let two = width_of_pins(
+        Some(&format!("['{ALPHA}.desktop', '{BETA}.desktop']")),
+        false,
+    );
+    assert!(
+        all > without_spiral,
+        "Spiral is pinned: {without_spiral} then {all}"
+    );
+    assert_eq!(
+        without_spiral, two,
+        "the browser and the terminal, and no empty slot"
+    );
 }
 
 #[test]
@@ -1203,6 +1220,50 @@ fn icons_are_dragged_into_order_and_off_the_dock() {
     });
     wait_until("the running app to stay on the dock", || {
         dock.icon_of(beta.id).x > dock.icon_of(alpha.id).x
+    });
+}
+
+#[test]
+fn the_default_browser_and_terminal_stay_pinned_as_such() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/meridian/dock",
+        "favorite-apps",
+        "['default:browser', 'default:terminal']",
+    ));
+    let compositor = dock.session.compositor();
+    handle(&dock.session, "x-scheme-handler/https", ALPHA);
+    fs::write(
+        dock.session.directory().join("config/xdg-terminals.list"),
+        format!("{BETA}.desktop\n"),
+    )
+    .expect("the terminal listed");
+    // Opened last, the browser still comes first, where it is pinned.
+    let (_beta, beta) = dock.open(BETA);
+    let (_alpha, alpha) = dock.open(ALPHA);
+    wait_until("the browser before the terminal", || {
+        dock.icon_of(alpha.id).x < dock.icon_of(beta.id).x
+    });
+    compositor.move_window(alpha.id, 0, 0);
+    compositor.move_window(beta.id, 0, 0);
+    dock.settle();
+
+    let beta_icon = dock.icon_of(beta.id);
+    compositor.drag(
+        centre(dock.icon_of(alpha.id)),
+        (beta_icon.x + beta_icon.width - 4, centre(beta_icon).1),
+    );
+    let favorites = || dock.setting("org.meridian.dock", "favorite-apps");
+    wait_until("the defaults to change order", || {
+        favorites() == "['default:terminal', 'default:browser']"
+    });
+
+    dock.settle();
+    compositor.drag(
+        centre(dock.icon_of(alpha.id)),
+        (dock.width / 2, dock.height / 3),
+    );
+    wait_until("the browser to be unpinned", || {
+        favorites() == "['default:terminal']"
     });
 }
 

@@ -789,12 +789,10 @@ impl SearchCard {
             };
             click.set_state(gtk::EventSequenceState::Claimed);
             search.select(index);
-            let pinned = search.settings.as_ref().map(|settings| {
-                settings
-                    .strv("favorite-apps")
-                    .iter()
-                    .any(|pinned| *pinned == id)
-            });
+            let pinned = search
+                .settings
+                .as_ref()
+                .map(|settings| apps::pinned(settings).contains(&id.to_string()));
             let open = gio::MenuItem::new(Some(&gettext("Open")), None);
             open.set_action_and_target_value(Some("search.open"), Some(&id.to_variant()));
             let model = apps::app_menu(&app, &id, "search", &[open], pinned, &[]);

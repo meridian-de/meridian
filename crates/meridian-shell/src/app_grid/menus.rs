@@ -16,9 +16,6 @@ use crate::{
     search::remember_started,
 };
 
-/// Where the dock keeps its pinned apps, in `org.meridian.dock`.
-const PINNED: &str = "favorite-apps";
-
 impl AppGrid {
     pub(super) fn add_actions(self: &Rc<Self>) {
         let actions = gio::SimpleActionGroup::new();
@@ -109,13 +106,7 @@ impl AppGrid {
     }
 
     pub(super) fn pinned(&self) -> Vec<String> {
-        self.settings.as_ref().map_or_else(Vec::new, |settings| {
-            settings
-                .strv(PINNED)
-                .iter()
-                .map(ToString::to_string)
-                .collect()
-        })
+        self.settings.as_ref().map_or_else(Vec::new, apps::pinned)
     }
 
     fn started(self: &Rc<Self>, app: &gio_unix::DesktopAppInfo) {

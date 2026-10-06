@@ -472,21 +472,12 @@ impl Dock {
     }
 
     fn pinned(&self) -> Vec<String> {
-        self.settings.as_ref().map_or_else(Vec::new, |settings| {
-            settings
-                .strv("favorite-apps")
-                .iter()
-                .map(ToString::to_string)
-                .collect()
-        })
+        self.settings.as_ref().map_or_else(Vec::new, apps::pinned)
     }
 
     fn set_pinned(&self, ids: &[String]) {
         if let Some(settings) = &self.settings {
-            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-            if let Err(error) = settings.set_strv("favorite-apps", ids) {
-                tracing::warn!("cannot pin: {error}");
-            }
+            apps::set_pinned(settings, ids);
         }
     }
 
