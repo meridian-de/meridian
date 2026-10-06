@@ -2,3 +2,8 @@
 # It is packaged on its own; without it, the freedesktop theme plays.
 [org.gnome.desktop.sound:meridian]
 theme-name='Meridian'
+
+# Minimize and maximize beside close, the maximize button being where snap
+# layouts open.
+[org.gnome.desktop.wm.preferences:meridian]
+button-layout='appmenu:minimize,maximize,close'
