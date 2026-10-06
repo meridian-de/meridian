@@ -849,6 +849,36 @@ fn a_floating_bar_runs_whole_between_its_round_ends() {
 }
 
 #[test]
+fn a_button_lit_at_an_island_s_end_keeps_clear_of_its_edge() {
+    let panel = Panel::start_with(&[("org/meridian/panel", "style", "'floating'")]);
+    let compositor = panel.session.compositor();
+    let y = panel.usable_top() / 2;
+    compositor.move_pointer(400, 300);
+    compositor.settle();
+    let before = panel.screenshot();
+    let wallpaper = before.pixel(0, y);
+    let apart = |pixel: [u8; 3], from: [u8; 3], by: u8| {
+        pixel
+            .iter()
+            .zip(from)
+            .any(|(&channel, from)| channel.abs_diff(from) > by)
+    };
+    let edge = (0..100)
+        .find(|&x| apart(before.pixel(x, y), wallpaper, 40))
+        .expect("the island");
+    compositor.move_pointer(edge + 11, y);
+    compositor.move_pointer(edge + 12, y);
+    let mut lit = None;
+    wait_until("the magnifier to light up", || {
+        let after = panel.screenshot();
+        lit = (edge..edge + 40).find(|&x| apart(after.pixel(x, y), before.pixel(x, y), 4));
+        lit.is_some()
+    });
+    let gap = lit.expect("lit") - edge;
+    assert!(gap >= 3, "lit {gap} px in from the island's edge");
+}
+
+#[test]
 fn a_bar_floating_no_more_is_as_tall_as_before() {
     let panel = Panel::start();
     let solid = panel.usable_top();

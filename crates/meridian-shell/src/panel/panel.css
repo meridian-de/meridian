@@ -19,6 +19,11 @@ window.panel.floating-bar {
 window.panel.floating .panel-bar {
     padding: 4px 6px;
 }
+/* As far in from an island's round ends as from its top and bottom, so
+   that a button lit up at an end keeps clear of the island's edge. */
+window.panel.floating .panel-island {
+    padding: 0 3px;
+}
 /* A floating bar is as tall as the islands, and as far from the edges. */
 window.panel.floating-bar .panel-bar {
     margin: 4px 6px;
