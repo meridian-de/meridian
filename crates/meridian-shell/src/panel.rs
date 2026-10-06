@@ -33,6 +33,8 @@ use meridian_i18n::{gettext, gettext_f};
 const STYLE: &str = include_str!("panel/panel.css");
 const FLOATING_PADDING: i32 = 4;
 const FLOATING: [&str; 2] = ["floating", "floating-bar"];
+const GLASS: [&str; 4] = ["scheme", "floating", "floating-bar", "attached"];
+const ATTACHED_RADIUS: i32 = 12;
 
 const ACTIONS: &[&str] = &[
     "new-window",
@@ -52,6 +54,8 @@ pub struct Panel {
     interface: Option<gio::Settings>,
     window: gtk::Window,
     bar: gtk::CenterBox,
+    body: gtk::Overlay,
+    solid: gtk::CssProvider,
     start: gtk::Box,
     middle: gtk::Box,
     end: gtk::Box,
@@ -136,7 +140,6 @@ impl Panel {
             .center_widget(&middle)
             .end_widget(&end)
             .build();
-        window.set_child(Some(&bar));
         menu::glass_tooltips(&shell.glass, bar.upcast_ref());
 
         let panel = Rc::new(Self {
@@ -144,6 +147,8 @@ impl Panel {
             application: application.clone(),
             settings,
             interface: settings_if_installed("org.gnome.desktop.interface"),
+            solid: style_provider(&window),
+            body: framed(&window, &bar),
             window,
             bar,
             start,
@@ -207,7 +212,7 @@ impl Panel {
 
     fn lens(self: &Rc<Self>) {
         let glass = &self.shell.glass;
-        let has_glass = self.string("style", "solid") != "solid";
+        let has_glass = GLASS.contains(&self.string("style", "scheme").as_str());
         let hovered = self.hovered.borrow().clone();
         let wanted = |applet: &gtk::Widget| {
             has_glass
@@ -420,15 +425,20 @@ impl Panel {
     }
 
     fn apply_settings(&self) {
-        let style = self.string("style", "solid");
-        for name in ["scheme", "floating", "floating-bar"] {
+        let style = self.string("style", "scheme");
+        for name in ["scheme", "solid", "floating", "floating-bar", "attached"] {
             if style == name {
                 self.window.add_css_class(name);
             } else {
                 self.window.remove_css_class(name);
             }
         }
-        // A black bar stays black.
+        let color = gdk::RGBA::parse(self.string("solid-color", "#000000").as_str())
+            .unwrap_or(gdk::RGBA::BLACK);
+        self.solid.load_from_string(&format!(
+            "window.panel.solid {{ background-color: {color}; color: {}; }}",
+            text_on(&color)
+        ));
         for island in [&self.start, &self.middle, &self.end] {
             if style == "floating" {
                 self.shell.glass.make(island, Corners::Pill, Tier::Bar);
@@ -440,6 +450,16 @@ impl Panel {
             self.shell.glass.make(&self.bar, Corners::Pill, Tier::Bar);
         } else {
             self.shell.glass.unmake(&self.bar);
+        }
+        if style == "attached" {
+            let (flare, round) = (-ATTACHED_RADIUS, ATTACHED_RADIUS);
+            self.shell.glass.make(
+                &self.body,
+                Corners::Each([flare, flare, round, round]),
+                Tier::Bar,
+            );
+        } else {
+            self.shell.glass.unmake(&self.body);
         }
         if style == "scheme" {
             self.shell
@@ -582,6 +602,64 @@ impl Panel {
             }
         });
     }
+}
+
+fn style_provider(window: &gtk::Window) -> gtk::CssProvider {
+    let provider = gtk::CssProvider::new();
+    gtk::style_context_add_provider_for_display(
+        &WidgetExt::display(window),
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+    provider
+}
+
+fn text_on(background: &gdk::RGBA) -> &'static str {
+    let linear = |channel: f32| {
+        if channel <= 0.040_45 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = 0.2126 * linear(background.red())
+        + 0.7152 * linear(background.green())
+        + 0.0722 * linear(background.blue());
+    if 1.05 / (luminance + 0.05) >= (luminance + 0.05) / 0.05 {
+        "white"
+    } else {
+        "black"
+    }
+}
+
+/// `bar` in the child of `window`, with the curves an attached bar meets the
+/// edge with past its ends, empty in the other styles. They are in it, so
+/// that they take its color, glass or not.
+fn framed(window: &gtk::Window, bar: &gtk::CenterBox) -> gtk::Overlay {
+    let body = gtk::Overlay::builder()
+        .child(bar)
+        .overflow(gtk::Overflow::Visible)
+        .css_classes(["panel-body"])
+        .build();
+    for side in ["start", "end"] {
+        body.add_overlay(
+            &gtk::Box::builder()
+                .css_classes(["panel-flare", side])
+                .can_target(false)
+                .build(),
+        );
+    }
+    body.connect_get_child_position(|body, flare| {
+        let (_, size, _, _) = flare.measure(gtk::Orientation::Horizontal, -1);
+        let x = if flare.has_css_class("start") {
+            -size
+        } else {
+            body.width()
+        };
+        Some(gdk::Rectangle::new(x, 0, size, size))
+    });
+    window.set_child(Some(&body));
+    body
 }
 
 fn start_island(workspaces: &impl IsA<gtk::Widget>, app: &gtk::MenuButton) -> gtk::Box {

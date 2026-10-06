@@ -2,7 +2,7 @@
 
 use adw::prelude::*;
 
-use crate::rows::{bind_choices, builder, installed_settings, object};
+use crate::rows::{bind_choices, bind_color, builder, installed_settings, object};
 
 pub fn page() -> gtk::Widget {
     let builder = builder("top-bar");
@@ -12,11 +12,18 @@ pub fn page() -> gtk::Widget {
                 &object(&builder, "style"),
                 &panel,
                 "style",
-                ["solid", "scheme", "floating", "floating-bar"]
+                ["scheme", "solid", "floating", "floating-bar", "attached"]
                     .map(ToVariant::to_variant)
                     .into(),
                 None,
             );
+            bind_color(&panel, "solid-color", &object(&builder, "solid_color"));
+            let solid_color_row = object::<gtk::Widget>(&builder, "solid_color_row");
+            let show_color = move |panel: &gio::Settings| {
+                solid_color_row.set_visible(panel.string("style") == "solid");
+            };
+            show_color(&panel);
+            panel.connect_changed(Some("style"), move |panel, _| show_color(panel));
             panel
                 .bind(
                     "show-workspaces",

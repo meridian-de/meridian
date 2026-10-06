@@ -10,12 +10,27 @@ Adw.PreferencesPage page {
 
       model: StringList {
         strings [
-          _("Black"),
-          _("Follow Light or Dark Style"),
+          _("Default"),
+          _("Solid"),
           _("Floating Islands"),
           _("Floating Bar"),
+          _("Attached"),
         ]
       };
+    }
+
+    Adw.ActionRow solid_color_row {
+      title: _("Color");
+      activatable-widget: solid_color;
+
+      [suffix]
+      ColorDialogButton solid_color {
+        valign: center;
+
+        dialog: ColorDialog {
+          with-alpha: false;
+        };
+      }
     }
 
     Adw.SwitchRow workspaces {

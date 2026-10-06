@@ -900,25 +900,80 @@ fn a_bar_floating_no_more_is_as_tall_as_before() {
 }
 
 #[test]
-fn the_bar_is_black_or_follows_the_style() {
+fn the_bar_follows_the_style_or_is_the_colour_chosen() {
     let panel = Panel::start_with(&[("org/gnome/desktop/interface", "color-scheme", "'default'")]);
     let (x, y) = (
         panel.session.compositor().outputs()[0].width / 3,
         panel.usable_top() / 2,
     );
-    assert_eq!(panel.screenshot().pixel(x, y), [0, 0, 0]);
-    let mut command = panel.session.command("gsettings");
-    command.args(["set", "org.meridian.panel", "style", "scheme"]);
-    assert!(command.status().expect("gsettings runs").success());
-    wait_until("the bar to follow the style", || {
-        panel
-            .screenshot()
-            .pixel(x, y)
-            .iter()
-            .map(|&channel| u32::from(channel))
-            .sum::<u32>()
-            > 3 * 200
+    let light = panel.screenshot().pixel(x, y);
+    assert!(light.iter().all(|&channel| channel > 200), "{light:?}");
+    let set = |key: &str, value: &str| {
+        let mut command = panel.session.command("gsettings");
+        command.args(["set", "org.meridian.panel", key, value]);
+        assert!(command.status().expect("gsettings runs").success());
+    };
+    set("style", "solid");
+    wait_until("the bar to turn black", || {
+        panel.screenshot().pixel(x, y) == [0, 0, 0]
     });
+    set("solid-color", "#f6d32d");
+    wait_until("the bar to turn yellow", || {
+        panel.screenshot().pixel(x, y) == [0xf6, 0xd3, 0x2d]
+    });
+}
+
+/// Short of the display's sides, its top corners curving out into the
+/// edge it hangs from.
+#[test]
+fn an_attached_bar_hangs_from_the_edge_short_of_the_sides() {
+    let panel = Panel::start_with(&[
+        ("org/meridian/panel", "style", "'attached'"),
+        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    ]);
+    let width = panel.session.compositor().outputs()[0].width;
+    let (top, image) = (panel.usable_top(), panel.screenshot());
+    let wallpaper = image.pixel(width / 2, top + 20);
+    let bar = |x: i32, y: i32| image.pixel(x, y).iter().all(|&channel| channel > 235);
+    assert!(bar(width / 3, top / 2), "the bar runs on between its items");
+    for x in [50, width - 50] {
+        assert_eq!(image.pixel(x, top / 2), wallpaper, "at {x}");
+    }
+    // Across the edge beside the bar's ends, down none of the way beside.
+    for (outside, inside) in [(95, 103), (width - 96, width - 104)] {
+        assert!(bar(outside, 0), "at {outside}, along the edge");
+        assert!(!bar(outside, top - 4), "at {outside}, down the side");
+        assert!(bar(inside, top / 2), "at {inside}");
+    }
+}
+
+#[test]
+fn an_attached_bar_is_glass_flares_and_all() {
+    let panel = Panel::start_with(&[
+        ("org/meridian/appearance", "glass", "true"),
+        ("org/meridian/panel", "style", "'attached'"),
+        ("org/meridian/behaviour", "edge-tiling", "false"),
+    ]);
+    let compositor = panel.session.compositor();
+    let red_window = Window::open(compositor, "red");
+    let red = compositor.wait_window("red");
+    red_window.paint(0xe0_20_20);
+    compositor.resize_window(red.id, 300, 200);
+    compositor.move_window(red.id, 0, 0);
+    compositor.settle();
+    let image = panel.screenshot();
+    let (bar, flare) = (image.pixel(150, 1), image.pixel(95, 1));
+    let [red, green, _] = bar;
+    assert!(
+        red > 100 && i32::from(red) - i32::from(green) > 50,
+        "the bar is {bar:?}"
+    );
+    assert!(
+        bar.iter()
+            .zip(flare)
+            .all(|(&bar, flare)| bar.abs_diff(flare) <= 12),
+        "the flare is {flare:?} beside the bar's {bar:?}"
+    );
 }
 
 #[test]
@@ -1320,11 +1375,14 @@ fn layout_name(panel: &Panel) -> Vec<(i32, i32)> {
 }
 
 fn with_two_layouts() -> Panel {
-    let panel = Panel::start_with(&[(
-        "org/gnome/desktop/input-sources",
-        "sources",
-        "[('xkb', 'us'), ('xkb', 'ru')]",
-    )]);
+    let panel = Panel::start_with(&[
+        (
+            "org/gnome/desktop/input-sources",
+            "sources",
+            "[('xkb', 'us'), ('xkb', 'ru')]",
+        ),
+        ("org/meridian/panel", "style", "'solid'"),
+    ]);
     wait_until("the keyboard layout on the bar", || {
         !layout_name(&panel).is_empty()
     });

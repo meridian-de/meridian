@@ -14,7 +14,7 @@ use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
     dark_choice::DarkChoice,
-    rows::{bind_choices, bind_time, builder, installed_settings, object, write},
+    rows::{bind_choices, bind_color, bind_time, builder, installed_settings, object, write},
     wallpapers::{self, Thumb, Wallpaper},
 };
 
@@ -848,31 +848,11 @@ fn bind_placement(builder: &gtk::Builder, position: &adw::ComboRow, settings: &g
         Some(|_| gettext("None")),
     );
     // The compositor reads the color as #rrggbb and nothing else.
-    settings
-        .bind(
-            "primary-color",
-            &object::<gtk::ColorDialogButton>(builder, "background_color"),
-            "rgba",
-        )
-        .mapping(|color, _| {
-            gdk::RGBA::parse(color.str()?)
-                .ok()
-                .map(|rgba| rgba.to_value())
-        })
-        .set_mapping(|rgba, _| {
-            let rgba = rgba.get::<gdk::RGBA>().ok()?;
-            let channel = |value: f32| (value * 255.0).round() as u8;
-            Some(
-                format!(
-                    "#{:02x}{:02x}{:02x}",
-                    channel(rgba.red()),
-                    channel(rgba.green()),
-                    channel(rgba.blue())
-                )
-                .to_variant(),
-            )
-        })
-        .build();
+    bind_color(
+        settings,
+        "primary-color",
+        &object::<gtk::ColorDialogButton>(builder, "background_color"),
+    );
 }
 
 fn is_picture(file: &gio::File) -> bool {

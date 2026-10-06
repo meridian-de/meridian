@@ -7,6 +7,7 @@ use std::{
 
 use adw::prelude::*;
 use glib::Variant;
+use gtk::gdk;
 use meridian_i18n::ngettext_f;
 
 /// None when the schema is not installed, where making it would abort.
@@ -19,6 +20,31 @@ pub fn installed_settings(schema: &str) -> Option<gio::Settings> {
         return None;
     }
     Some(gio::Settings::new(schema))
+}
+
+/// Binds a color button to a key holding a color as "#rrggbb".
+pub fn bind_color(settings: &gio::Settings, key: &str, button: &gtk::ColorDialogButton) {
+    settings
+        .bind(key, button, "rgba")
+        .mapping(|color, _| {
+            gdk::RGBA::parse(color.str()?)
+                .ok()
+                .map(|rgba| rgba.to_value())
+        })
+        .set_mapping(|rgba, _| {
+            let rgba = rgba.get::<gdk::RGBA>().ok()?;
+            let channel = |value: f32| (value * 255.0).round() as u8;
+            Some(
+                format!(
+                    "#{:02x}{:02x}{:02x}",
+                    channel(rgba.red()),
+                    channel(rgba.green()),
+                    channel(rgba.blue())
+                )
+                .to_variant(),
+            )
+        })
+        .build();
 }
 
 /// Binds a combo row to a key that takes one of a few values, given in the

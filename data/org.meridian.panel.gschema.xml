@@ -3,14 +3,20 @@
   <schema id="org.meridian.panel" path="/org/meridian/panel/">
     <key name="style" type="s">
       <choices>
-        <choice value="solid"/>
         <choice value="scheme"/>
+        <choice value="solid"/>
         <choice value="floating"/>
         <choice value="floating-bar"/>
+        <choice value="attached"/>
       </choices>
-      <default>'solid'</default>
+      <default>'scheme'</default>
       <summary>How the top bar looks</summary>
-      <description>"solid" is a black bar whatever the style; "scheme" follows the light or dark style; "floating" leaves the bar clear, with its items on islands of their own; "floating-bar" rounds the whole bar and floats it clear of the edges.</description>
+      <description>"scheme" follows the light or dark style; "solid" is a bar of the colour in solid-color whatever the style; "floating" leaves the bar clear, with its items on islands of their own; "floating-bar" rounds the whole bar and floats it clear of the edges; "attached" hangs the bar from the top edge, short of the display's sides, its upper corners curving out into the edge.</description>
+    </key>
+    <key name="solid-color" type="s">
+      <default>'#000000'</default>
+      <summary>The colour of a solid bar</summary>
+      <description>As "#rrggbb". The bar's text is white or black, whichever reads better on it.</description>
     </key>
     <key name="show-workspaces" type="b">
       <default>true</default>
