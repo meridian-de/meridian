@@ -162,10 +162,14 @@ fn an_emoji_is_typed_into_an_x11_window_too() {
 fn a_group_s_button_goes_to_its_group_from_a_search_too() {
     let picker = Picker::open();
     let compositor = picker.session.compositor();
+    // Found emoji fill the top line, with no title above it, leaving the
+    // place of the first under a title empty.
+    let first_empty = || close_to(compositor.screenshot().pixel(FIRST.0, FIRST.1), CARD, 8);
     compositor.type_text("food");
-    compositor.settle();
+    wait_until("the search to show what it found", first_empty);
     // The places, the fifth of nine.
     compositor.click(BAR.0 + BAR_WIDTH / 2, BAR.1);
+    wait_until("the places shown", || !first_empty());
     compositor.settle();
     compositor.click(FIRST.0, FIRST.1);
     picker.wait_typed("\u{1F30D}");
