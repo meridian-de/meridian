@@ -84,9 +84,14 @@ impl State {
             return;
         }
         let wallpaper = self.shell.picture_uri.is_none() || self.shell.picture.is_some();
+        // The desktop's icons are no sign of the shell: shown before its panels, they
+        // would be seen moving out of their way.
         let desktop = self.shell.outputs.iter().any(|output| {
             layer_map_for_output(output).layers().any(|layer| {
-                with_renderer_surface_state(layer.wl_surface(), |state| state.buffer().is_some())
+                layer.namespace() != crate::desktop_icons::NAMESPACE
+                    && with_renderer_surface_state(layer.wl_surface(), |state| {
+                        state.buffer().is_some()
+                    })
                     .unwrap_or(false)
             })
         });
