@@ -2,7 +2,9 @@
 //! unlocked; with --daemon it stays, turns the displays off when the
 //! session has been idle for as long as the session settings say, and locks
 //! a while after that, before the machine sleeps, as another terminal is
-//! switched to, and when logind asks.
+//! switched to, and when logind asks. It suspends the machine once the
+//! session has been idle as long as Meridian's behavior settings say for
+//! the battery or the plug it runs on.
 //! Either way a second invocation hands its request to the first and waits
 //! for the unlock.
 
@@ -20,6 +22,8 @@ use crate::{
 };
 
 const REFUSED: &str = "the compositor refused to lock the session";
+const SUSPEND_ON_BATTERY: &str = "idle-suspend-on-battery";
+const SUSPEND_PLUGGED_IN: &str = "idle-suspend-plugged-in";
 
 pub struct Locker {
     application: gio::Application,
@@ -36,6 +40,7 @@ struct Daemon {
     screensaver: Option<gio::Settings>,
     session: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
+    upower: Option<gio::DBusProxy>,
     idle: Option<Rc<Idle>>,
     logind: Option<Rc<Logind>>,
 }
@@ -103,6 +108,37 @@ impl Locker {
             let weak = Rc::downgrade(self);
             settings.connect_changed(None, move |_, _| with(&weak, Self::update_idle_timeout));
         }
+        let behaviour = settings_if_installed("org.meridian.behaviour");
+        if let Some(behaviour) = &behaviour {
+            for key in [SUSPEND_ON_BATTERY, SUSPEND_PLUGGED_IN] {
+                let weak = Rc::downgrade(self);
+                behaviour.connect_changed(Some(key), move |_, _| {
+                    with(&weak, Self::update_suspend_timeout);
+                });
+            }
+        }
+        let upower = gio::DBusProxy::for_bus_sync(
+            gio::BusType::System,
+            gio::DBusProxyFlags::NONE,
+            None,
+            "org.freedesktop.UPower",
+            "/org/freedesktop/UPower",
+            "org.freedesktop.UPower",
+            gio::Cancellable::NONE,
+        )
+        .inspect_err(|error| tracing::warn!("no UPower to tell battery from plug: {error}"))
+        .ok();
+        if let Some(upower) = &upower {
+            let weak = Rc::downgrade(self);
+            upower.connect_local("g-properties-changed", false, move |values| {
+                if values[1].get::<glib::Variant>().is_ok_and(|changed| {
+                    glib::VariantDict::new(Some(&changed)).contains("OnBattery")
+                }) {
+                    with(&weak, Self::update_suspend_timeout);
+                }
+                None
+            });
+        }
         let weak = Rc::downgrade(self);
         let idle = Idle::connect(move |notice| with(&weak, |locker| locker.on_idle(notice)));
         if !idle.as_ref().is_some_and(|idle| idle.notifies()) {
@@ -129,11 +165,13 @@ impl Locker {
             _hold: self.application.hold(),
             screensaver,
             session,
-            behaviour: settings_if_installed("org.meridian.behaviour"),
+            behaviour,
+            upower,
             idle,
             logind,
         }));
         self.update_idle_timeout();
+        self.update_suspend_timeout();
         // The daemon before this one ended with the session locked, as one
         // that crashed does and systemd starts again: the lock goes on.
         if self.logind().is_some_and(|logind| logind.locked_hint()) {
@@ -159,7 +197,34 @@ impl Locker {
                     idle.turn_on();
                 }
             }
-            Notice::Resumed(Watch::Lock) => {}
+            Notice::Idle(Watch::Suspend) => {
+                if let Some(logind) = self.logind() {
+                    logind.suspend();
+                }
+            }
+            Notice::Resumed(Watch::Lock | Watch::Suspend) => {}
+        }
+    }
+
+    fn update_suspend_timeout(&self) {
+        let daemon = self.daemon.borrow();
+        let Some(daemon) = daemon.as_ref() else {
+            return;
+        };
+        let on_battery = daemon
+            .upower
+            .as_ref()
+            .and_then(|upower| upower.cached_property("OnBattery")?.get::<bool>())
+            .unwrap_or(false);
+        let delay = daemon.behaviour.as_ref().map_or(0, |behaviour| {
+            behaviour.uint(if on_battery {
+                SUSPEND_ON_BATTERY
+            } else {
+                SUSPEND_PLUGGED_IN
+            })
+        });
+        if let Some(idle) = &daemon.idle {
+            idle.watch(Watch::Suspend, delay.saturating_mul(1000));
         }
     }
 

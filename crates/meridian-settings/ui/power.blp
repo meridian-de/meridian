@@ -75,4 +75,44 @@ Adw.PreferencesPage page {
       };
     }
   }
+
+  Adw.PreferencesGroup suspend_group {
+    title: _("Automatic Suspend");
+    description: _("How long without input before the computer suspends");
+
+    Adw.ComboRow suspend_on_battery {
+      title: _("On Battery");
+      visible: false;
+
+      model: StringList {
+        strings [
+          _("5 minutes"),
+          _("10 minutes"),
+          _("15 minutes"),
+          _("20 minutes"),
+          _("30 minutes"),
+          _("45 minutes"),
+          _("1 hour"),
+          _("Never"),
+        ]
+      };
+    }
+
+    Adw.ComboRow suspend_plugged_in {
+      title: _("Plugged In");
+
+      model: StringList {
+        strings [
+          _("5 minutes"),
+          _("10 minutes"),
+          _("15 minutes"),
+          _("20 minutes"),
+          _("30 minutes"),
+          _("45 minutes"),
+          _("1 hour"),
+          _("Never"),
+        ]
+      };
+    }
+  }
 }

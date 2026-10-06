@@ -2104,6 +2104,8 @@ mod power {
     use super::*;
 
     const BLANK_DELAY: i32 = 137;
+    const SUSPEND_PLUGGED_IN: i32 = 270;
+    const BEHAVIOUR: &str = "org.meridian.behaviour";
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -2126,6 +2128,17 @@ mod power {
         // Seven minutes is an item of its own after Never.
         settings.pick(BLANK_DELAY, &["End", "Up"]);
         settings.wait_value("org.gnome.desktop.session", "idle-delay", "uint32 0");
+    }
+
+    #[test]
+    fn suspending_while_plugged_in() {
+        let settings = settings();
+        assert_eq!(
+            settings.get(BEHAVIOUR, "idle-suspend-plugged-in"),
+            "uint32 0"
+        );
+        settings.pick(SUSPEND_PLUGGED_IN, &["Down", "Down"]);
+        settings.wait_value(BEHAVIOUR, "idle-suspend-plugged-in", "uint32 600");
     }
 
     const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
@@ -2178,6 +2191,7 @@ mod power {
     const BALANCED: i32 = 191;
     const POWER_SAVER: i32 = 246;
     const BATTERY_PERCENTAGE: i32 = 364;
+    const SUSPEND_ON_BATTERY: i32 = 616;
     const CHECK_X: i32 = 342;
     const CHECKED: [u8; 3] = [0x35, 0x84, 0xE4];
 
@@ -2220,6 +2234,18 @@ mod power {
             "show-battery-percentage",
             "true",
         );
+    }
+
+    #[test]
+    fn suspending_on_battery() {
+        let mut services = Vec::new();
+        let settings = with_services(&mut services);
+        assert_eq!(
+            settings.get(BEHAVIOUR, "idle-suspend-on-battery"),
+            "uint32 900"
+        );
+        settings.pick(SUSPEND_ON_BATTERY, &["Down"]);
+        settings.wait_value(BEHAVIOUR, "idle-suspend-on-battery", "uint32 300");
     }
 }
 

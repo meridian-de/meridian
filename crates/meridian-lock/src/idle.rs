@@ -25,11 +25,12 @@ use wayland_protocols_wlr::output_power_management::v1::client::{
     zwlr_output_power_v1::{self, ZwlrOutputPowerV1},
 };
 
-/// One of the two things idleness is watched for.
+/// One of the things idleness is watched for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Watch {
     Lock,
     Blank,
+    Suspend,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

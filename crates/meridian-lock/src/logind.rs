@@ -213,4 +213,44 @@ impl Logind {
             |_| {},
         );
     }
+
+    /// Suspends the machine, unless something holds idleness off through
+    /// logind, as `systemd-inhibit --what=idle` does.
+    pub fn suspend(&self) {
+        let inhibited = self
+            .bus
+            .call_sync(
+                Some(SERVICE),
+                MANAGER_PATH,
+                PROPERTIES,
+                "Get",
+                Some(&(MANAGER, "BlockInhibited").to_variant()),
+                Some(VariantTy::new("(v)").expect("a valid type")),
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .ok()
+            .and_then(|reply| reply.child_value(0).as_variant()?.get::<String>())
+            .is_some_and(|what| what.split(':').any(|what| what == "idle"));
+        if inhibited {
+            return;
+        }
+        self.bus.call(
+            Some(SERVICE),
+            MANAGER_PATH,
+            MANAGER,
+            "Suspend",
+            Some(&(false,).to_variant()),
+            None,
+            DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            |reply| {
+                if let Err(error) = reply {
+                    tracing::warn!("the machine did not suspend when idle: {error}");
+                }
+            },
+        );
+    }
 }

@@ -1,5 +1,6 @@
 //! The power mode power-profiles-daemon keeps, the battery's percentage in
-//! the top bar while `UPower` tells of a battery, and when the screen blanks.
+//! the top bar while `UPower` tells of a battery, when the computer suspends
+//! and when the screen blanks.
 
 use std::collections::HashMap;
 
@@ -30,6 +31,25 @@ pub fn page() -> gtk::Widget {
             Some(describe_seconds),
         ),
         None => object::<gtk::Widget>(&builder, "blank_group").set_visible(false),
+    }
+    match installed_settings("org.meridian.behaviour") {
+        Some(behaviour) => {
+            for (key, row) in [
+                ("idle-suspend-on-battery", "suspend_on_battery"),
+                ("idle-suspend-plugged-in", "suspend_plugged_in"),
+            ] {
+                bind_choices(
+                    &object(&builder, row),
+                    &behaviour,
+                    key,
+                    [300u32, 600, 900, 1200, 1800, 2700, 3600, 0]
+                        .map(|seconds| seconds.to_variant())
+                        .into(),
+                    Some(describe_seconds),
+                );
+            }
+        }
+        None => object::<gtk::Widget>(&builder, "suspend_group").set_visible(false),
     }
     object(&builder, "page")
 }
@@ -107,17 +127,18 @@ fn set_mode(proxy: &gio::DBusProxy, mode: &'static str) {
 }
 
 fn follow_battery(builder: &gtk::Builder) {
-    let Some(interface) = installed_settings("org.gnome.desktop.interface") else {
-        return;
-    };
-    interface
-        .bind(
-            "show-battery-percentage",
-            &object::<adw::SwitchRow>(builder, "battery_percentage"),
-            "active",
-        )
-        .build();
-    let group: adw::PreferencesGroup = object(builder, "battery_group");
+    let group: gtk::Widget = object(builder, "battery_group");
+    match installed_settings("org.gnome.desktop.interface") {
+        Some(interface) => interface
+            .bind(
+                "show-battery-percentage",
+                &object::<adw::SwitchRow>(builder, "battery_percentage"),
+                "active",
+            )
+            .build(),
+        None => group.set_sensitive(false),
+    }
+    let suspend: gtk::Widget = object(builder, "suspend_on_battery");
     glib::spawn_future_local(async move {
         let Ok(proxy) = gio::DBusProxy::for_bus_future(
             gio::BusType::System,
@@ -136,7 +157,9 @@ fn follow_battery(builder: &gtk::Builder) {
                 .cached_property("IsPresent")
                 .and_then(|present| present.get())
                 .unwrap_or(false);
-            group.set_visible(proxy.name_owner().is_some() && present);
+            let shown = proxy.name_owner().is_some() && present;
+            group.set_visible(shown);
+            suspend.set_visible(shown);
         });
     });
 }

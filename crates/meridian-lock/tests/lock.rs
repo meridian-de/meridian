@@ -40,6 +40,7 @@ const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manag
     <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
     <arg type="s" direction="in"/><arg type="h" direction="out"/>
   </method>
+  <method name="Suspend"><arg type="b" direction="in"/></method>
   <signal name="PrepareForSleep"><arg type="b"/></signal>
 </interface></node>"#;
 const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.login1.Session">
@@ -394,10 +395,19 @@ struct Daemon {
     logind: Service,
     inhibitors: Arc<Mutex<Vec<OwnedFd>>>,
     daemon: Client,
+    services: Vec<Service>,
 }
 
 impl Daemon {
     fn start(idle_delay: u32, lock_delay: u32) -> Option<Self> {
+        Self::start_with(idle_delay, lock_delay, |_| Vec::new())
+    }
+
+    fn start_with(
+        idle_delay: u32,
+        lock_delay: u32,
+        services: impl FnOnce(&str) -> Vec<Service>,
+    ) -> Option<Self> {
         let locking = Setup::start(
             Session::builder()
                 .system_bus()
@@ -423,6 +433,12 @@ impl Daemon {
                         fds: Vec::new(),
                     });
                 }
+                if call.method == "Suspend" {
+                    return Ok(Reply {
+                        value: None,
+                        fds: Vec::new(),
+                    });
+                }
                 let (reader, writer) = rustix::pipe::pipe().unwrap();
                 handed.lock().unwrap().push(reader);
                 Ok(Reply {
@@ -442,12 +458,14 @@ impl Daemon {
                 },
             )
             .start(locking.session.system_bus().address());
+        let services = services(locking.session.system_bus().address());
         let daemon = locking.lock(&["--daemon"]);
         let daemon = Self {
             locking,
             logind,
             inhibitors,
             daemon,
+            services,
         };
         wait_until("the daemon holding sleep off", || daemon.inhibits() == 1);
         wait_until("the daemon asking for its session", || {
@@ -701,6 +719,73 @@ fn a_visible_inhibitor_keeps_the_displays_on() {
     wait_until("the displays off once let go", || {
         !daemon.powered().contains(&true)
     });
+}
+
+#[test]
+fn the_battery_s_delay_takes_over_once_unplugged() {
+    const UPOWER_PATH: &str = "/org/freedesktop/UPower";
+    const UPOWER_XML: &str = r#"<node><interface name="org.freedesktop.UPower">
+  <property name="OnBattery" type="b" access="read"/>
+</interface></node>"#;
+    let Some(daemon) = Daemon::start_with(60, 0, |bus| {
+        vec![
+            Service::builder("org.freedesktop.UPower")
+                .properties(
+                    UPOWER_PATH,
+                    UPOWER_XML,
+                    &[("OnBattery", false.to_variant())],
+                )
+                .start(bus),
+        ]
+    }) else {
+        return;
+    };
+    let status = daemon
+        .session
+        .command("gsettings")
+        .args([
+            "set",
+            "org.meridian.behaviour",
+            "idle-suspend-on-battery",
+            "1",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let suspends = || daemon.logind.calls_to("Suspend").len();
+    daemon.session.compositor().move_pointer(200, 200);
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(suspends(), 0, "plugged in, it never suspends");
+    daemon.services[0]
+        .properties(UPOWER_PATH)
+        .set("OnBattery", true.to_variant());
+    wait_until("the machine suspended on battery", || suspends() == 1);
+}
+
+#[test]
+fn idling_suspends_once_asked_to() {
+    let Some(daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    let suspends = || daemon.logind.calls_to("Suspend").len();
+    daemon.session.compositor().move_pointer(200, 200);
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(suspends(), 0, "plugged in, it never suspends by default");
+    let status = daemon
+        .session
+        .command("gsettings")
+        .args([
+            "set",
+            "org.meridian.behaviour",
+            "idle-suspend-plugged-in",
+            "1",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    daemon.keep_busy(Duration::from_millis(1500));
+    assert_eq!(suspends(), 0, "input keeps it awake");
+    wait_until("the machine suspended", || suspends() == 1);
 }
 
 #[test]
