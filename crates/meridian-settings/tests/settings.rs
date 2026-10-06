@@ -1391,11 +1391,12 @@ mod dock {
     const REMOVE_FOLDER: (i32, i32) = (845, 971);
 
     fn settings() -> Settings {
-        let settings = Settings::start(Session::builder().size(1600, 900).setting(
-            "org/meridian/dock",
-            "icon-size",
-            "40",
-        ));
+        let settings = Settings::start(
+            Session::builder()
+                .size(1600, 900)
+                .setting("org/meridian/dock", "icon-size", "40")
+                .setting("org/meridian/dock", "magnification", "true"),
+        );
         settings.open(Page::Dock);
         settings
     }

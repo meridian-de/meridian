@@ -92,7 +92,7 @@
       <description>Otherwise the dock shows each as it was minimized. Windows drawing while minimized use more power.</description>
     </key>
     <key name="magnification" type="b">
-      <default>true</default>
+      <default>false</default>
       <summary>Whether icons grow under the pointer</summary>
     </key>
     <key name="magnification-scale" type="d">
