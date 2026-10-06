@@ -176,6 +176,36 @@ fn a_group_s_button_goes_to_its_group_from_a_search_too() {
 }
 
 #[test]
+fn the_field_is_one_piece_of_glass() {
+    let session = Session::builder()
+        .dark()
+        .setting("org/meridian/appearance", "glass", "true")
+        .start();
+    let shell = session.client(session.command(SHELL));
+    let picker = Picker::on_bus(session, shell);
+    let compositor = picker.session.compositor();
+    compositor.move_pointer(POINTER.0, POINTER.1);
+    // Under the magnifier, and along the same line across where the text
+    // begins, below its letters.
+    let (beside, y) = (POINTER.0 + 38, POINTER.1 + 54);
+    let desktop = compositor.screenshot().pixel(beside, y);
+    compositor.chord(&["Super_L", "period"]);
+    wait_until("the field shown", || {
+        compositor.screenshot().pixel(beside, y) != desktop
+    });
+    compositor.settle();
+    let shot = compositor.screenshot();
+    let field = shot.pixel(beside, y);
+    for x in POINTER.0 + 56..POINTER.0 + 70 {
+        assert!(
+            close_to(shot.pixel(x, y), field, 4),
+            "a rim of the text's own at {x}: {:?} in {field:?}",
+            shot.pixel(x, y)
+        );
+    }
+}
+
+#[test]
 fn escape_closes_it() {
     let picker = Picker::open();
     picker.keys(&["Escape"]);

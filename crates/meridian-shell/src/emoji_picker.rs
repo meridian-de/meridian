@@ -126,7 +126,7 @@ impl EmojiPicker {
         shell.glass.make(&card, Corners::Radius(24), Tier::Card);
         shell
             .glass
-            .make(&field, Corners::Radius(FIELD_RADIUS), Tier::Inset);
+            .make(&search, Corners::Radius(FIELD_RADIUS), Tier::Inset);
 
         let picker = Rc::new(Self {
             shell: Rc::clone(shell),
