@@ -409,6 +409,26 @@ impl Session {
             .collect()
     }
 
+    fn linked(&self, id: u32) -> Vec<String> {
+        let dump: Vec<serde_json::Value> = serde_json::from_str(&self.run("pw-dump", &[])).unwrap();
+        let mut names: Vec<String> = dump
+            .iter()
+            .filter(|object| {
+                object["type"] == "PipeWire:Interface:Link"
+                    && object["info"]["output-node-id"] == id
+            })
+            .filter_map(|link| {
+                let to = &link["info"]["input-node-id"];
+                dump.iter().find(|object| object["id"] == *to)?["info"]["props"]["node.name"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     fn channel_volumes(&self, name: &str) -> Vec<f64> {
         let dump: Vec<serde_json::Value> = serde_json::from_str(&self.run("pw-dump", &[])).unwrap();
         let node = dump
@@ -429,6 +449,8 @@ impl Session {
             .any(|(state, props)| state == "running" && props["application.name"] == app)
     }
 }
+
+type Streams = Vec<(u32, String, String, f64, bool, String)>;
 
 fn loudest_recorded(pid: u32, file: &std::path::Path) -> Vec<f32> {
     let stopped = Command::new("kill")
@@ -463,7 +485,7 @@ fn loudest_recorded(pid: u32, file: &std::path::Path) -> Vec<f32> {
     loudest
 }
 
-fn streams(session: &Session) -> Vec<(u32, String, String, f64, bool)> {
+fn streams(session: &Session) -> Streams {
     session.get("Streams").get().unwrap()
 }
 
@@ -614,6 +636,58 @@ fn an_app_playing_is_listed_and_its_volume_set() {
     });
     session.processes.pop();
     wait_until("the app gone", || streams(&session).is_empty());
+}
+
+#[test]
+fn an_app_sent_to_another_output_plays_there_until_sent_back() {
+    let mut session = Session::with_sound();
+    session.play("Player");
+    let mut id = 0;
+    wait_until("the app playing", || {
+        streams(&session)
+            .into_iter()
+            .find(|stream| stream.1 == "Player")
+            .is_some_and(|stream| {
+                id = stream.0;
+                true
+            })
+    });
+    let target = |session: &Session| streams(session)[0].5.clone();
+    assert_eq!(target(&session), "");
+    session.call("SetStreamTarget", &(id, "two").to_variant());
+    wait_until("the app sent", || target(&session) == "two");
+    wait_until("the app playing there", || session.linked(id) == ["two"]);
+    session.processes.pop();
+    wait_until("the app gone", || streams(&session).is_empty());
+    session.play("Player");
+    wait_until("the app back", || {
+        streams(&session).first().is_some_and(|stream| {
+            id = stream.0;
+            true
+        })
+    });
+    wait_until("the app playing there again", || {
+        session.linked(id) == ["two"]
+    });
+    session.call("SetStreamTarget", &(id, "").to_variant());
+    wait_until("the app sent back", || target(&session).is_empty());
+    wait_until("the app playing on the default", || {
+        session.linked(id) == ["one"]
+    });
+}
+
+#[test]
+fn an_app_recording_is_listed_and_its_volume_set() {
+    let mut session = Session::with_sound();
+    session.record("Recorder", "microphone");
+    let recording = || -> Streams { session.get("RecordingStreams").get().unwrap() };
+    wait_until("the app recording", || {
+        recording().iter().any(|stream| stream.1 == "Recorder")
+    });
+    let id = recording()[0].0;
+    session.call("SetStreamVolume", &(id, 0.4).to_variant());
+    wait_until("the app's volume set", || close(recording()[0].3, 0.4));
+    assert!(streams(&session).is_empty(), "{:?}", streams(&session));
 }
 
 #[test]

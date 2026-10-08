@@ -40,6 +40,7 @@ const DEFAULT_SINK: &str = "default.audio.sink";
 const DEFAULT_SOURCE: &str = "default.audio.source";
 const CONFIGURED_SINK: &str = "default.configured.audio.sink";
 const CONFIGURED_SOURCE: &str = "default.configured.audio.source";
+const TARGET: &str = "target.object";
 const PLAYING: &str = "Stream/Output/Audio";
 const RECORDING: &str = "Stream/Input/Audio";
 const VIDEO_SOURCE: &str = "Video/Source";
@@ -52,7 +53,7 @@ pub struct Output {
     pub description: String,
 }
 
-/// An app playing sound.
+/// An app playing or recording sound.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stream {
     /// Its node's.
@@ -63,6 +64,9 @@ pub struct Stream {
     /// On the cubic scale.
     pub volume: f64,
     pub muted: bool,
+    /// The output or input it was sent to, by name, or none to follow the
+    /// default one.
+    pub target: String,
 }
 
 /// What the top bar and Settings show of the sound.
@@ -85,8 +89,10 @@ pub struct Sound {
     pub input_volume: f64,
     /// Whether the default input is muted, when there is one.
     pub input_muted: Option<bool>,
-    /// By app.
+    /// Playing, by app.
     pub streams: Vec<Stream>,
+    /// Recording what an input hears, by app.
+    pub recording_streams: Vec<Stream>,
 }
 
 /// What the top bar shows of apps watching and listening.
@@ -213,12 +219,32 @@ impl Mixer {
     /// muted, leaving the volume be for none.
     pub fn set_stream_volume(&self, id: u32, volume: Option<f64>, muted: bool) {
         let graph = self.graph.borrow();
-        if graph
-            .nodes
-            .get(&id)
-            .is_some_and(|node| node.facts.media_class == PLAYING)
-        {
+        if graph.stream_class(id).is_some() {
             graph.set_volume(id, volume, muted);
+        }
+    }
+
+    /// Sends the stream with the node `id` to the output or input named
+    /// `name`, or back to following the default one for none. WirePlumber
+    /// keeps the choice for the app, as other mixers' choices.
+    pub fn set_stream_target(&self, id: u32, name: &str) {
+        let graph = self.graph.borrow();
+        let Some((metadata, _)) = &graph.metadata else {
+            return;
+        };
+        let Some(class) = graph.stream_class(id) else {
+            return;
+        };
+        if name.is_empty() {
+            metadata.set_property(id, TARGET, None, None);
+            return;
+        }
+        let endpoint = if class == PLAYING { SINK } else { SOURCE };
+        if let Some(serial) = graph
+            .named(name, endpoint)
+            .and_then(|target| graph.nodes[&target].facts.serial.as_deref())
+        {
+            metadata.set_property(id, TARGET, Some("Spa:Id"), Some(serial));
         }
     }
 
@@ -448,6 +474,7 @@ impl Route {
 #[derive(Debug, Default)]
 struct NodeFacts {
     name: Option<String>,
+    serial: Option<String>,
     description: Option<String>,
     media_class: String,
     device: Option<u32>,
@@ -480,6 +507,7 @@ struct Graph {
     metadata_id: Option<u32>,
     default_sink: Option<String>,
     default_source: Option<String>,
+    targets: HashMap<u32, String>,
     changed: Notice,
 }
 
@@ -496,6 +524,7 @@ impl Graph {
             self.metadata_id = None;
             self.default_sink = None;
             self.default_source = None;
+            self.targets.clear();
         } else if !known {
             return;
         }
@@ -561,11 +590,30 @@ impl Graph {
         endpoints
     }
 
-    fn streams(&self) -> Vec<Stream> {
+    fn stream_class(&self, id: u32) -> Option<&'static str> {
+        let node = self.nodes.get(&id)?;
+        match node.facts.media_class.as_str() {
+            PLAYING if !own(node) => Some(PLAYING),
+            RECORDING if !node.facts.monitor => Some(RECORDING),
+            _ => None,
+        }
+    }
+
+    fn target_name(&self, value: &str) -> Option<String> {
+        self.nodes
+            .values()
+            .find(|node| {
+                node.facts.serial.as_deref() == Some(value)
+                    || node.facts.name.as_deref() == Some(value)
+            })
+            .and_then(|node| node.facts.name.clone())
+    }
+
+    fn streams(&self, class: &str) -> Vec<Stream> {
         let mut streams: Vec<Stream> = self
             .nodes
             .iter()
-            .filter(|(_, node)| node.facts.media_class == PLAYING && !own(node))
+            .filter(|&(&id, _)| self.stream_class(id) == Some(class))
             .filter_map(|(&id, node)| {
                 let (_, volume) = self.volume(id)?;
                 Some(Stream {
@@ -579,6 +627,11 @@ impl Graph {
                     icon: node.facts.app_icon.clone().unwrap_or_default(),
                     volume: volume.level(),
                     muted: volume.muted,
+                    target: self
+                        .targets
+                        .get(&id)
+                        .and_then(|value| self.target_name(value))
+                        .unwrap_or_default(),
                 })
             })
             .collect();
@@ -590,7 +643,8 @@ impl Graph {
         let mut sound = Sound {
             outputs: self.endpoints(SINK),
             inputs: self.endpoints(SOURCE),
-            streams: self.streams(),
+            streams: self.streams(PLAYING),
+            recording_streams: self.streams(RECORDING),
             ..Sound::default()
         };
         if let Some(id) = self.default_node(SINK) {
@@ -821,6 +875,7 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
             let set = |key| prop(props, key) == Some("true");
             let facts = NodeFacts {
                 name: prop(props, "node.name").map(str::to_owned),
+                serial: prop(props, "object.serial").map(str::to_owned),
                 description: prop(props, "node.description").map(str::to_owned),
                 media_class: prop(props, "media.class").unwrap_or_default().to_owned(),
                 device: prop(props, "device.id").and_then(|id| id.parse().ok()),
@@ -901,6 +956,17 @@ fn follow_defaults(proxy: &Metadata, graph: Weak<RefCell<Graph>>) -> MetadataLis
                 return 0;
             };
             if subject != 0 {
+                let mut graph = graph.borrow_mut();
+                match (key, value) {
+                    (Some(TARGET), Some(value)) => {
+                        graph.targets.insert(subject, value.to_owned());
+                    }
+                    (Some(TARGET) | None, _) => {
+                        graph.targets.remove(&subject);
+                    }
+                    _ => return 0,
+                }
+                graph.changed.post();
                 return 0;
             }
             let name = value.and_then(|value| {

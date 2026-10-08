@@ -30,7 +30,7 @@ const HELD: Duration = Duration::from_millis(500);
 const PREVIEW_AFTER: Duration = Duration::from_millis(300);
 const PREVIEW_SOUND: &str = "message-new-instant";
 
-type Playing = (u32, String, String, f64, bool);
+type Playing = (u32, String, String, f64, bool, String);
 
 struct Kind {
     there: &'static str,
@@ -339,7 +339,7 @@ impl Sound {
             self.app_rows.replace(rows);
         }
         self.showing.set(true);
-        for (app, (_, _, _, volume, muted)) in self.app_rows.borrow().iter().zip(playing) {
+        for (app, (_, _, _, volume, muted, _)) in self.app_rows.borrow().iter().zip(playing) {
             if !held(&app.moved) {
                 app.volume.set_value(*volume);
             }

@@ -18,7 +18,7 @@ use pipewire::{context::ContextRc, loop_::LoopRc, loop_::Timeout};
 
 use crate::{
     bus,
-    mixer::{Mixer, POSITIONS, Sound, Watched},
+    mixer::{Mixer, POSITIONS, Sound, Stream, Watched},
     sounds::Sounds,
 };
 
@@ -40,6 +40,9 @@ const INTROSPECTION: &str = r#"
     <method name="SetStreamMuted">
       <arg name="id" type="u" direction="in"/><arg name="muted" type="b" direction="in"/>
     </method>
+    <method name="SetStreamTarget">
+      <arg name="id" type="u" direction="in"/><arg name="name" type="s" direction="in"/>
+    </method>
     <method name="Play"><arg name="name" type="s" direction="in"/></method>
     <method name="PlayIfQuiet"><arg name="name" type="s" direction="in"/></method>
     <method name="PlayFile"><arg name="path" type="s" direction="in"/></method>
@@ -56,11 +59,12 @@ const INTROSPECTION: &str = r#"
     <property name="Inputs" type="a(ss)" access="read"/>
     <property name="DefaultInput" type="s" access="read"/>
     <property name="InputVolume" type="d" access="read"/>
-    <property name="Streams" type="a(ussdb)" access="read"/>
+    <property name="Streams" type="a(ussdbs)" access="read"/>
+    <property name="RecordingStreams" type="a(ussdbs)" access="read"/>
   </interface>
 </node>
 "#;
-const PROPERTY_NAMES: [&str; 13] = [
+const PROPERTY_NAMES: [&str; 14] = [
     "Available",
     "Volume",
     "Muted",
@@ -74,6 +78,7 @@ const PROPERTY_NAMES: [&str; 13] = [
     "DefaultInput",
     "InputVolume",
     "Streams",
+    "RecordingStreams",
 ];
 const PRIVACY_PATH: &str = "/org/meridian/Privacy";
 const PRIVACY: &str = "org.meridian.Privacy";
@@ -101,6 +106,7 @@ enum Set {
     InputVolume(f64),
     StreamVolume(u32, f64),
     StreamMuted(u32, bool),
+    StreamTarget(u32, String),
     Play(String),
     /// A sound of the theme, unless something else plays, an app's or
     /// another of the desktop's; the same sound still playing gives way to
@@ -131,6 +137,9 @@ impl DBusMethodCall for Set {
             "SetStreamMuted" => parameters
                 .get()
                 .map(|(id, muted)| Self::StreamMuted(id, muted)),
+            "SetStreamTarget" => parameters
+                .get()
+                .map(|(id, name)| Self::StreamTarget(id, name)),
             "Play" => parameters.get().map(|(name,)| Self::Play(name)),
             "PlayIfQuiet" => parameters.get().map(|(name,)| Self::PlayIfQuiet(name)),
             "PlayFile" => parameters
@@ -250,6 +259,7 @@ impl Shared {
                 let muted = sound
                     .streams
                     .iter()
+                    .chain(&sound.recording_streams)
                     .find(|stream| stream.id == id)
                     .is_some_and(|stream| stream.muted);
                 mixer.set_stream_volume(
@@ -259,6 +269,7 @@ impl Shared {
                 );
             }
             Set::StreamMuted(id, muted) => mixer.set_stream_volume(id, None, muted),
+            Set::StreamTarget(id, name) => mixer.set_stream_target(id, &name),
             Set::Play(name) => self.sounds.play(mixer.core(), &name),
             Set::PlayIfQuiet(name) => {
                 if !mixer.playing() && !self.sounds.busy_but(&name) {
@@ -393,22 +404,27 @@ fn value_of(sound: &Sound, name: &str) -> Variant {
             .to_variant(),
         "DefaultInput" => sound.default_input.as_deref().unwrap_or("").to_variant(),
         "InputVolume" => sound.input_volume.to_variant(),
-        "Streams" => sound
-            .streams
-            .iter()
-            .map(|stream| {
-                (
-                    stream.id,
-                    stream.app.as_str(),
-                    stream.icon.as_str(),
-                    stream.volume,
-                    stream.muted,
-                )
-            })
-            .collect::<Vec<_>>()
-            .to_variant(),
+        "Streams" => streams_value(&sound.streams),
+        "RecordingStreams" => streams_value(&sound.recording_streams),
         _ => unreachable!("gio only asks for {INTERFACE}'s own properties, not {name}"),
     }
+}
+
+fn streams_value(streams: &[Stream]) -> Variant {
+    streams
+        .iter()
+        .map(|stream| {
+            (
+                stream.id,
+                stream.app.as_str(),
+                stream.icon.as_str(),
+                stream.volume,
+                stream.muted,
+                stream.target.as_str(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .to_variant()
 }
 
 fn privacy_value_of(watched: &Watched, name: &str) -> Variant {

@@ -1893,7 +1893,7 @@ mod sound {
   <property name="Inputs" type="a(ss)" access="read"/>
   <property name="DefaultInput" type="s" access="read"/>
   <property name="InputVolume" type="d" access="read"/>
-  <property name="Streams" type="a(ussdb)" access="read"/>
+  <property name="Streams" type="a(ussdbs)" access="read"/>
 </interface></node>"#;
 
     fn daemon(session: &Session) -> Service {
@@ -1920,7 +1920,7 @@ mod sound {
                     ("InputVolume", 0.5.to_variant()),
                     (
                         "Streams",
-                        vec![(42u32, "Player", "", 0.5, false)].to_variant(),
+                        vec![(42u32, "Player", "", 0.5, false, "")].to_variant(),
                     ),
                 ],
                 |_, _| Ok(None),
