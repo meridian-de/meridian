@@ -1935,7 +1935,7 @@ mod sound {
                     ("InputVolume", 0.5.to_variant()),
                     (
                         "Streams",
-                        vec![(42u32, "Player", "", "", 0.5, false, "")].to_variant(),
+                        vec![(42u32, "Player", "", "zz-player", 0.5, false, "")].to_variant(),
                     ),
                     (
                         "RecordingStreams",
@@ -1960,6 +1960,26 @@ mod sound {
         let mut started = None;
         let settings = Settings::prepared(Session::builder().size(1600, 1700), |session| {
             started = Some(daemon(session));
+            // The player's entry, with a red icon; GIO leaves out an entry
+            // whose program is not there.
+            let applications = session.directory().join("share/applications");
+            std::fs::create_dir_all(&applications).unwrap();
+            let icon = applications.join("zz-player.png");
+            meridian_testing::Image {
+                width: 64,
+                height: 64,
+                pixels: [0xE0, 0x20, 0x20, 0xFF].repeat(64 * 64),
+            }
+            .write_png(&icon)
+            .unwrap();
+            std::fs::write(
+                applications.join("zz-player.desktop"),
+                format!(
+                    "[Desktop Entry]\nType=Application\nName=Player\nExec=true\nIcon={}\n",
+                    icon.display()
+                ),
+            )
+            .unwrap();
             let theme = session.directory().join("data/sounds/zz-sounds");
             std::fs::create_dir_all(&theme).unwrap();
             std::fs::write(
@@ -1979,21 +1999,23 @@ Directories=stereo
 
     const OUTPUT_DEVICE: i32 = 136;
     const OUTPUT_PROFILE: i32 = 191;
-    const OUTPUT_VOLUME: (i32, i32) = (780, 242);
-    const OUTPUT_LEVEL: (i32, i32) = (800, 265);
+    const OUTPUT_VOLUME: (i32, i32) = (780, 246);
+    const OUTPUT_LEVEL: (i32, i32) = (580, 246);
+    const OUTPUT_TRACK: (i32, i32) = (555, 811);
     const OUTPUT_MUTE: (i32, i32) = (848, 246);
     const BALANCE: (i32, i32) = (640, 301);
     const TEST: (i32, i32) = (835, 356);
     const FRONT_LEFT: (i32, i32) = (370, 866);
     const LOUDER: (i32, i32) = (843, 412);
     const INPUT_DEVICE: i32 = 529;
-    const RECORDER_VOLUME: (i32, i32) = (600, 718);
-    const PLAYER_VOLUME: (i32, i32) = (600, 852);
-    const PLAYER_MUTE: (i32, i32) = (808, 852);
-    const PLAYER_DEVICE: (i32, i32) = (849, 852);
-    const SPEAKERS_TWO: (i32, i32) = (850, 968);
-    const SOUND_THEME: i32 = 1025;
-    const ALERT_VOLUME: (i32, i32) = (610, 1080);
+    const APPS: (i32, i32) = (600, 662);
+    const PLAYER_VOLUME: (i32, i32) = (390, 726);
+    const PLAYER_MUTE: (i32, i32) = (561, 726);
+    const PLAYER_DEVICE: (i32, i32) = (660, 726);
+    const SPEAKERS_TWO: (i32, i32) = (660, 842);
+    const RECORDER_VOLUME: (i32, i32) = (390, 844);
+    const SOUND_THEME: i32 = 835;
+    const ALERT_VOLUME: (i32, i32) = (610, 890);
 
     #[track_caller]
     fn called(daemon: &Service, method: &str) -> Variant {
@@ -2053,6 +2075,25 @@ Directories=stereo
         settings.wait_value("org.meridian.sound", "louder", "true");
     }
 
+    fn along(level: f64) -> i32 {
+        OUTPUT_TRACK.0 + (f64::from(OUTPUT_TRACK.1 - OUTPUT_TRACK.0) * level) as i32
+    }
+
+    #[test]
+    fn a_muted_output_shows_its_icon_in_full() {
+        let (settings, daemon) = open();
+        let darkest = || {
+            (OUTPUT_MUTE.0 - 8..OUTPUT_MUTE.0 + 8)
+                .flat_map(|x| (OUTPUT_MUTE.1 - 8..OUTPUT_MUTE.1 + 8).map(move |y| (x, y)))
+                .map(|(x, y)| settings.pixel(x, y)[0])
+                .min()
+                .unwrap_or(u8::MAX)
+        };
+        assert!(darkest() > 0x60, "dim at {}", darkest());
+        daemon.properties(AUDIO_PATH).set("Muted", true.to_variant());
+        wait_until("the icon in full", || darkest() < 0x50);
+    }
+
     #[test]
     fn an_input_picked() {
         let (settings, daemon) = open();
@@ -2090,9 +2131,10 @@ Directories=stereo
     fn the_level_is_watched_and_shown() {
         let (settings, daemon) = open();
         called(&daemon, "WatchLevels");
+        // Lighter than the filled track, which is the accent color.
         let lit = |settings: &Settings| {
             let [r, g, b] = settings.pixel(OUTPUT_LEVEL.0, OUTPUT_LEVEL.1);
-            b > 200 && r < 100 && g < 160
+            b > 200 && r > 120 && g > 170
         };
         assert!(!lit(&settings));
         wait_until("the level shown", || {
@@ -2107,8 +2149,29 @@ Directories=stereo
     }
 
     #[test]
+    fn the_level_goes_as_far_as_the_volume_lets_it() {
+        let (settings, daemon) = open();
+        called(&daemon, "WatchLevels");
+        let lit = |level: f64| {
+            let [r, g, b] = settings.pixel(along(level), OUTPUT_LEVEL.1);
+            b > 200 && r > 120 && g > 170
+        };
+        // At half the volume, half of full scale lights a quarter.
+        wait_until("the level shown", || {
+            daemon.emit(
+                AUDIO_PATH,
+                "org.meridian.Audio",
+                "Levels",
+                Some(&(0.5, 0.0).to_variant()),
+            );
+            lit(0.15) && !lit(0.35)
+        });
+    }
+
+    #[test]
     fn an_app_sent_to_another_output() {
         let (settings, daemon) = open();
+        settings.click_to_open(APPS.0, APPS.1);
         settings.click_to_open(PLAYER_DEVICE.0, PLAYER_DEVICE.1);
         settings.click(SPEAKERS_TWO.0, SPEAKERS_TWO.1);
         assert_eq!(
@@ -2118,8 +2181,16 @@ Directories=stereo
     }
 
     #[test]
+    fn an_app_is_shown_with_its_entry_s_icon() {
+        let (settings, _daemon) = open();
+        settings.click_to_open(APPS.0, APPS.1);
+        settings.wait_kept_icon(205..255, PLAYER_VOLUME.1 - 20..PLAYER_VOLUME.1 + 20);
+    }
+
+    #[test]
     fn an_app_recording_turned_down() {
         let (settings, daemon) = open();
+        settings.click_to_open(APPS.0, APPS.1);
         settings.click(RECORDER_VOLUME.0, RECORDER_VOLUME.1);
         let (id, volume): (u32, f64) = called(&daemon, "SetStreamVolume").get().unwrap();
         assert_eq!(id, 43);
@@ -2129,6 +2200,7 @@ Directories=stereo
     #[test]
     fn an_app_turned_down_and_muted() {
         let (settings, daemon) = open();
+        settings.click_to_open(APPS.0, APPS.1);
         settings.click(PLAYER_VOLUME.0, PLAYER_VOLUME.1);
         let (id, volume): (u32, f64) = called(&daemon, "SetStreamVolume").get().unwrap();
         assert_eq!(id, 42);

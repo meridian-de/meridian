@@ -23,9 +23,7 @@ Adw.PreferencesPage page {
       title: _("Volume");
 
       [suffix]
-      Box {
-        orientation: vertical;
-        spacing: 4;
+      Overlay {
         valign: center;
 
         Scale output_volume {
@@ -39,14 +37,13 @@ Adw.PreferencesPage page {
           };
         }
 
+        [overlay]
         LevelBar output_level {
           mode: continuous;
-          max-value: 1;
-          margin-start: 10;
-          margin-end: 10;
+          can-target: false;
 
           styles [
-            "sound-level",
+            "slider-level",
           ]
         }
       }
@@ -59,6 +56,7 @@ Adw.PreferencesPage page {
 
         styles [
           "flat",
+          "mute",
         ]
       }
     }
@@ -68,18 +66,40 @@ Adw.PreferencesPage page {
       visible: false;
 
       [suffix]
-      Scale balance {
-        width-request: 280;
+      Box {
+        spacing: 6;
         valign: center;
-        draw-value: false;
-        has-origin: false;
 
-        adjustment: Adjustment {
-          lower: -1;
-          upper: 1;
-          step-increment: 0.05;
-          page-increment: 0.1;
-        };
+        Label {
+          label: _("Left");
+
+          styles [
+            "caption",
+            "dim-label",
+          ]
+        }
+
+        Scale balance {
+          width-request: 220;
+          draw-value: false;
+          has-origin: false;
+
+          adjustment: Adjustment {
+            lower: -1;
+            upper: 1;
+            step-increment: 0.05;
+            page-increment: 0.1;
+          };
+        }
+
+        Label {
+          label: _("Right");
+
+          styles [
+            "caption",
+            "dim-label",
+          ]
+        }
       }
     }
 
@@ -123,9 +143,7 @@ Adw.PreferencesPage page {
       title: _("Volume");
 
       [suffix]
-      Box {
-        orientation: vertical;
-        spacing: 4;
+      Overlay {
         valign: center;
 
         Scale input_volume {
@@ -139,14 +157,13 @@ Adw.PreferencesPage page {
           };
         }
 
+        [overlay]
         LevelBar input_level {
           mode: continuous;
-          max-value: 1;
-          margin-start: 10;
-          margin-end: 10;
+          can-target: false;
 
           styles [
-            "sound-level",
+            "slider-level",
           ]
         }
       }
@@ -159,36 +176,23 @@ Adw.PreferencesPage page {
 
         styles [
           "flat",
+          "mute",
         ]
       }
     }
   }
 
-  Adw.PreferencesGroup recording_apps_group {
-    title: _("Apps Recording");
-    description: _("Each app recording sound, at its own volume");
-    visible: false;
-
-    ListBox recording_apps {
-      selection-mode: none;
-
-      styles [
-        "boxed-list",
-      ]
-    }
-  }
-
   Adw.PreferencesGroup apps_group {
-    title: _("Apps");
-    description: _("Each app playing sound, at its own volume");
     visible: false;
 
-    ListBox apps {
-      selection-mode: none;
+    Adw.ActionRow apps_row {
+      title: _("Apps");
+      activatable: true;
 
-      styles [
-        "boxed-list",
-      ]
+      [suffix]
+      Image {
+        icon-name: "go-next-symbolic";
+      }
     }
   }
 

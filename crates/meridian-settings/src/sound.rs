@@ -12,7 +12,7 @@ use std::{
 };
 
 use adw::prelude::*;
-use meridian_i18n::gettext;
+use meridian_i18n::{gettext, ngettext_f};
 
 use crate::{
     rows::{bind_choices, builder, follow, installed_settings, object},
@@ -33,11 +33,13 @@ const PREVIEW_AFTER: Duration = Duration::from_millis(300);
 const PREVIEW_SOUND: &str = "message-new-instant";
 
 type Playing = (u32, String, String, String, f64, bool, String);
-/// How much of the level shown before is kept each time it is told, so
-/// that a meter falls back smoothly.
-const LEVEL_KEPT: f64 = 0.8;
+/// How fast a meter rises to a level told, and falls back from it, in
+/// seconds to get most of the way.
+const LEVEL_RISE: f64 = 0.03;
+const LEVEL_FALL: f64 = 0.25;
 
 struct Kind {
+    output: bool,
     there: &'static str,
     list: &'static str,
     default: &'static str,
@@ -53,6 +55,7 @@ struct Kind {
 }
 
 const OUTPUT: Kind = Kind {
+    output: true,
     there: "Available",
     list: "Outputs",
     default: "DefaultOutput",
@@ -68,6 +71,7 @@ const OUTPUT: Kind = Kind {
 };
 
 const INPUT: Kind = Kind {
+    output: false,
     there: "HasInput",
     list: "Inputs",
     default: "DefaultInput",
@@ -114,26 +118,47 @@ struct Endpoint {
     device: adw::ComboRow,
     profile: adw::ComboRow,
     volume: gtk::Scale,
-    level: gtk::LevelBar,
+    level: Rc<Meter>,
     mute: gtk::ToggleButton,
     devices: RefCell<Vec<(String, String)>>,
     profiles: RefCell<Vec<i32>>,
     moved: Cell<Option<Instant>>,
-    apps: Apps,
+    apps: AppList,
+}
+
+struct Meter {
+    bar: gtk::LevelBar,
+    volume: gtk::Scale,
+    mute: gtk::ToggleButton,
+    /// Whether the level told is heard after the volume, so is not made
+    /// quieter by it again.
+    after_volume: bool,
+    heard: Cell<f64>,
+    shown: Cell<f64>,
+    ticking: Cell<bool>,
+    frame: Cell<i64>,
 }
 
 struct Apps {
     group: adw::PreferencesGroup,
-    list: gtk::ListBox,
+    row: adw::ActionRow,
+    dialog: adw::Dialog,
+    shown: gtk::Stack,
+}
+
+struct AppList {
+    group: adw::PreferencesGroup,
     rows: RefCell<Vec<App>>,
 }
 
 struct App {
     id: u32,
+    row: adw::ActionRow,
     volume: gtk::Scale,
     mute: gtk::ToggleButton,
     target: gio::SimpleAction,
     devices: gio::Menu,
+    device: gtk::Label,
     moved: Rc<Cell<Option<Instant>>>,
 }
 
@@ -142,6 +167,7 @@ struct Sound {
     proxy: RefCell<Option<gio::DBusProxy>>,
     output: Endpoint,
     input: Endpoint,
+    apps: Apps,
     balance_row: adw::ActionRow,
     balance: gtk::Scale,
     balance_moved: Cell<Option<Instant>>,
@@ -154,20 +180,19 @@ struct Sound {
 
 pub fn page() -> gtk::Widget {
     let builder = builder("sound");
-    let endpoint = |kind, prefix: &str, apps: &str| Endpoint {
+    let endpoint = |kind, prefix: &str, title: String| Endpoint {
         kind,
         group: object(&builder, &format!("{prefix}_group")),
         device: object(&builder, &format!("{prefix}_device")),
         profile: object(&builder, &format!("{prefix}_profile")),
         volume: object(&builder, &format!("{prefix}_volume")),
-        level: level(&builder, &format!("{prefix}_level")),
+        level: level(&builder, prefix, kind.output),
         mute: object(&builder, &format!("{prefix}_mute")),
         devices: RefCell::default(),
         profiles: RefCell::default(),
         moved: Cell::new(None),
-        apps: Apps {
-            group: object(&builder, &format!("{apps}_group")),
-            list: object(&builder, apps),
+        apps: AppList {
+            group: adw::PreferencesGroup::builder().title(title).build(),
             rows: RefCell::default(),
         },
     };
@@ -176,8 +201,18 @@ pub fn page() -> gtk::Widget {
     let sound = Rc::new(Sound {
         page: object(&builder, "page"),
         proxy: RefCell::default(),
-        output: endpoint(&OUTPUT, "output", "apps"),
-        input: endpoint(&INPUT, "input", "recording_apps"),
+        output: endpoint(&OUTPUT, "output", gettext("Playing")),
+        input: endpoint(&INPUT, "input", gettext("Recording")),
+        apps: Apps {
+            group: object(&builder, "apps_group"),
+            row: object(&builder, "apps_row"),
+            dialog: adw::Dialog::builder()
+                .title(gettext("Apps"))
+                .content_width(640)
+                .content_height(520)
+                .build(),
+            shown: gtk::Stack::new(),
+        },
         balance_row: object(&builder, "balance_row"),
         balance,
         balance_moved: Cell::new(None),
@@ -191,6 +226,7 @@ pub fn page() -> gtk::Widget {
         sound.connect(endpoint);
     }
     sound.connect_balance();
+    sound.build_apps();
     let weak = Rc::downgrade(&sound);
     object::<gtk::Button>(&builder, "test").connect_clicked(move |_| {
         if let Some(sound) = weak.upgrade() {
@@ -388,8 +424,8 @@ impl Sound {
                     && let Ok(levels) = values[3].get::<glib::Variant>()
                     && let Some((output, input)) = levels.get::<(f64, f64)>()
                 {
-                    show_level(&sound.output, output);
-                    show_level(&sound.input, input);
+                    sound.output.level.hear(output);
+                    sound.input.level.hear(input);
                 }
                 None
             });
@@ -427,7 +463,9 @@ impl Sound {
             if let Some(sound) = weak.upgrade() {
                 sound.call("UnwatchLevels", ().to_variant());
                 for endpoint in [&sound.output, &sound.input] {
-                    endpoint.level.set_value(0.0);
+                    endpoint.level.heard.set(0.0);
+                    endpoint.level.shown.set(0.0);
+                    endpoint.level.bar.set_value(0.0);
                 }
             }
         });
@@ -484,7 +522,7 @@ impl Sound {
     }
 
     fn endpoint(&self, kind: &Kind) -> &Endpoint {
-        if std::ptr::eq(kind, &OUTPUT) {
+        if kind.output {
             &self.output
         } else {
             &self.input
@@ -496,10 +534,8 @@ impl Sound {
         self.top.set(top);
         self.showing.set(true);
         self.output.volume.adjustment().set_upper(top);
-        for endpoint in [&self.output, &self.input] {
-            for app in endpoint.apps.rows.borrow().iter() {
-                app.volume.adjustment().set_upper(top);
-            }
+        for app in self.output.apps.rows.borrow().iter() {
+            app.volume.adjustment().set_upper(top);
         }
         self.showing.set(false);
     }
@@ -525,10 +561,73 @@ impl Sound {
         );
         self.channels.replace(channels);
         self.showing.set(false);
-        for endpoint in [&self.output, &self.input] {
+        let mut counts = [0; 2];
+        for (endpoint, count) in [&self.output, &self.input].into_iter().zip(&mut counts) {
             let playing: Vec<Playing> = cached(proxy, endpoint.kind.streams).unwrap_or_default();
-            self.show_apps(endpoint, if there { &playing } else { &[] });
+            let playing = if there { &playing[..] } else { &[] };
+            self.show_apps(endpoint, playing);
+            *count = playing.len();
         }
+        self.show_app_counts(there, counts);
+    }
+
+    fn build_apps(self: &Rc<Self>) {
+        let apps = &self.apps;
+        let lists = adw::PreferencesPage::new();
+        for endpoint in [&self.output, &self.input] {
+            endpoint.apps.group.set_visible(false);
+            lists.add(&endpoint.apps.group);
+        }
+        let none = adw::StatusPage::builder()
+            .icon_name("audio-x-generic-symbolic")
+            .title(gettext("No Apps Playing or Recording"))
+            .build();
+        apps.shown.add_named(&lists, Some("lists"));
+        apps.shown.add_named(&none, Some("none"));
+        let view = adw::ToolbarView::new();
+        view.add_top_bar(&adw::HeaderBar::new());
+        view.set_content(Some(&apps.shown));
+        apps.dialog.set_child(Some(&view));
+        let weak = Rc::downgrade(self);
+        apps.row.connect_activated(move |_| {
+            if let Some(sound) = weak.upgrade() {
+                sound.apps.dialog.present(Some(&sound.page));
+            }
+        });
+    }
+
+    fn show_app_counts(&self, there: bool, [playing, recording]: [usize; 2]) {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let parts: Vec<String> = [
+            (playing > 0).then(|| {
+                ngettext_f(
+                    "{count} playing",
+                    "{count} playing",
+                    count(playing),
+                    &[("count", &playing.to_string())],
+                )
+            }),
+            (recording > 0).then(|| {
+                ngettext_f(
+                    "{count} recording",
+                    "{count} recording",
+                    count(recording),
+                    &[("count", &recording.to_string())],
+                )
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let apps = &self.apps;
+        apps.group.set_visible(there);
+        apps.row.set_subtitle(&if parts.is_empty() {
+            gettext("Nothing playing or recording")
+        } else {
+            parts.join(", ")
+        });
+        apps.shown
+            .set_visible_child_name(if parts.is_empty() { "none" } else { "lists" });
     }
 
     fn show_apps(self: &Rc<Self>, endpoint: &Endpoint, playing: &[Playing]) {
@@ -542,49 +641,52 @@ impl Sound {
                     .all(|(app, (id, ..))| app.id == *id)
         };
         if !same {
-            apps.list.remove_all();
+            for app in apps.rows.take() {
+                apps.group.remove(&app.row);
+            }
             let rows = playing
                 .iter()
-                .map(|(id, name, icon, ..)| self.app_row(endpoint, *id, name, icon))
+                .map(|(id, name, icon, app_id, ..)| {
+                    self.app_row(endpoint, *id, name, &app_icon(icon, app_id, name))
+                })
                 .collect();
             apps.rows.replace(rows);
         }
         self.showing.set(true);
+        let devices = endpoint.devices.borrow();
         for (app, (_, _, _, _, volume, muted, target)) in apps.rows.borrow().iter().zip(playing) {
             if !held(&app.moved) {
                 app.volume.set_value(*volume);
             }
             app.mute.set_active(*muted);
-            fill_devices(&app.devices, &endpoint.devices.borrow());
+            fill_devices(&app.devices, &devices);
             app.target.set_state(&target.to_variant());
+            app.device.set_label(&device_label(&devices, target));
         }
         self.showing.set(false);
         apps.group.set_visible(!playing.is_empty());
     }
 
-    fn app_row(self: &Rc<Self>, endpoint: &Endpoint, id: u32, name: &str, icon: &str) -> App {
+    fn app_row(self: &Rc<Self>, endpoint: &Endpoint, id: u32, name: &str, icon: &gio::Icon) -> App {
+        let output = endpoint.kind.output;
         let volume = gtk::Scale::builder()
             .adjustment(&gtk::Adjustment::new(
                 0.0,
                 0.0,
-                if std::ptr::eq(endpoint.kind, &OUTPUT) {
-                    self.top.get()
-                } else {
-                    1.0
-                },
+                if output { self.top.get() } else { 1.0 },
                 0.05,
                 0.1,
                 0.0,
             ))
             .draw_value(false)
-            .width_request(240)
+            .width_request(180)
             .valign(gtk::Align::Center)
             .build();
         let mute = gtk::ToggleButton::builder()
             .icon_name(endpoint.mute.icon_name().unwrap_or_default())
             .tooltip_text(gettext("Mute"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
+            .css_classes(["flat", "mute"])
             .build();
         let target = gio::SimpleAction::new_stateful(
             "target",
@@ -604,36 +706,36 @@ impl Sound {
         let actions = gio::SimpleActionGroup::new();
         actions.add_action(&target);
         let devices = gio::Menu::new();
-        let device = gtk::MenuButton::builder()
-            .icon_name(if std::ptr::eq(endpoint.kind, &OUTPUT) {
-                "audio-speakers-symbolic"
-            } else {
-                "audio-input-microphone-symbolic"
-            })
-            .tooltip_text(if std::ptr::eq(endpoint.kind, &OUTPUT) {
+        let device = gtk::Label::builder()
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        let face = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        face.append(&device);
+        face.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
+        let chooser = gtk::MenuButton::builder()
+            .child(&face)
+            .tooltip_text(if output {
                 gettext("Output")
             } else {
                 gettext("Input")
             })
             .menu_model(&devices)
             .valign(gtk::Align::Center)
+            // The same for every app, which keeps their sliders in line.
+            .width_request(160)
             .css_classes(["flat"])
             .build();
-        device.insert_action_group("app-sound", Some(&actions));
+        chooser.insert_action_group("app-sound", Some(&actions));
         let row = adw::ActionRow::builder()
             .title(glib::markup_escape_text(name))
             .build();
-        let image = gtk::Image::builder().pixel_size(24).build();
-        if icon.is_empty() {
-            image.set_icon_name(Some("audio-x-generic-symbolic"));
-        } else {
-            image.set_icon_name(Some(icon));
-        }
-        row.add_prefix(&image);
+        row.add_prefix(&gtk::Image::builder().gicon(icon).pixel_size(32).build());
         row.add_suffix(&volume);
         row.add_suffix(&mute);
-        row.add_suffix(&device);
-        endpoint.apps.list.append(&row);
+        row.add_suffix(&chooser);
+        endpoint.apps.group.add(&row);
         let moved = Rc::new(Cell::new(None));
         let (weak, held) = (Rc::downgrade(self), Rc::clone(&moved));
         volume.connect_value_changed(move |scale| {
@@ -654,10 +756,12 @@ impl Sound {
         });
         App {
             id,
+            row,
             volume,
             mute,
             target,
             devices,
+            device,
             moved,
         }
     }
@@ -730,9 +834,56 @@ fn show_endpoint(endpoint: &Endpoint, proxy: &gio::DBusProxy, there: bool) {
         .set_active(cached(proxy, kind.muted).unwrap_or(false));
 }
 
-fn show_level(endpoint: &Endpoint, level: f64) {
-    let shown = endpoint.level.value() * LEVEL_KEPT;
-    endpoint.level.set_value(level.clamp(0.0, 1.0).max(shown));
+fn device_label(devices: &[(String, String)], target: &str) -> String {
+    devices.iter().find(|(name, _)| name == target).map_or_else(
+        || gettext("Default"),
+        |(_, description)| description.clone(),
+    )
+}
+
+fn app_icon(icon: &str, app_id: &str, name: &str) -> gio::Icon {
+    let themed = gtk::gdk::Display::default()
+        .map(|display| gtk::IconTheme::for_display(&display))
+        .is_some_and(|theme| !icon.is_empty() && theme.has_icon(icon));
+    if themed {
+        return gio::ThemedIcon::new(icon).upcast();
+    }
+    let app_id = app_id.to_lowercase();
+    let entries = gio::AppInfo::all();
+    let named = |matches: &dyn Fn(&gio::AppInfo) -> bool| {
+        entries
+            .iter()
+            .filter(|entry| matches(entry))
+            .find_map(gio::prelude::AppInfoExt::icon)
+    };
+    let id_of = |entry: &gio::AppInfo| {
+        entry
+            .id()
+            .map(|id| id.trim_end_matches(".desktop").to_lowercase())
+            .unwrap_or_default()
+    };
+    let by_app_id = (!app_id.is_empty())
+        .then(|| {
+            named(&|entry| {
+                let id = id_of(entry);
+                id == app_id || id.ends_with(&format!(".{app_id}"))
+            })
+            .or_else(|| {
+                named(&|entry| {
+                    let command = entry.commandline().unwrap_or_default();
+                    let program = command.to_string_lossy();
+                    program
+                        .split_whitespace()
+                        .next()
+                        .and_then(|program| program.rsplit('/').next())
+                        .is_some_and(|program| program.eq_ignore_ascii_case(&app_id))
+                })
+            })
+        })
+        .flatten();
+    by_app_id
+        .or_else(|| named(&|entry| entry.name().eq_ignore_ascii_case(name)))
+        .unwrap_or_else(|| gio::ThemedIcon::new("audio-x-generic-symbolic").upcast())
 }
 
 fn position(index: Option<usize>) -> u32 {
@@ -766,17 +917,104 @@ fn fill_devices(menu: &gio::Menu, devices: &[(String, String)]) {
     }
 }
 
-fn level(builder: &gtk::Builder, id: &str) -> gtk::LevelBar {
-    let level: gtk::LevelBar = object(builder, id);
+impl Meter {
+    fn hear(self: &Rc<Self>, level: f64) {
+        self.heard.set(level.clamp(0.0, 1.0));
+        if self.ticking.replace(true) {
+            return;
+        }
+        self.frame.set(0);
+        let meter = Rc::clone(self);
+        self.bar.add_tick_callback(move |_, clock| meter.glide(clock));
+    }
+
+    fn glide(&self, clock: &gtk::gdk::FrameClock) -> glib::ControlFlow {
+        let now = clock.frame_time();
+        let last = self.frame.replace(now);
+        let seconds = if last == 0 {
+            0.0
+        } else {
+            (now - last) as f64 / 1e6
+        };
+        let (heard, shown) = (self.heard.get(), self.shown.get());
+        let pace = if heard > shown { LEVEL_RISE } else { LEVEL_FALL };
+        let shown = shown + (heard - shown) * (1.0 - (-seconds * 3.0 / pace).exp());
+        if heard <= 0.0 && shown < 1e-3 {
+            self.shown.set(0.0);
+            self.bar.set_value(0.0);
+            self.ticking.set(false);
+            return glib::ControlFlow::Break;
+        }
+        self.shown.set(shown);
+        let volume = self.volume.value();
+        self.bar.set_max_value(self.volume.adjustment().upper());
+        self.bar.set_value(if self.mute.is_active() {
+            0.0
+        } else if self.after_volume {
+            shown.min(volume)
+        } else {
+            shown * volume
+        });
+        glib::ControlFlow::Continue
+    }
+}
+
+fn track_of(
+    slider: &gtk::Scale,
+    overlay: &gtk::Overlay,
+) -> Option<(gtk::graphene::Rect, Option<gtk::graphene::Rect>)> {
+    let track = std::iter::successors(slider.first_child(), gtk::Widget::next_sibling)
+        .find(|child| child.css_name() == "trough")?;
+    let knob = std::iter::successors(track.first_child(), gtk::Widget::next_sibling)
+        .find(|child| child.css_name() == "slider")
+        .and_then(|knob| knob.compute_bounds(overlay));
+    Some((track.compute_bounds(overlay)?, knob))
+}
+
+fn rectangle(x: f32, y: f32, width: f32, height: f32) -> gtk::gdk::Rectangle {
+    gtk::gdk::Rectangle::new(
+        x.round() as i32,
+        y.round() as i32,
+        width.round() as i32,
+        height.round() as i32,
+    )
+}
+
+fn level(builder: &gtk::Builder, prefix: &str, output: bool) -> Rc<Meter> {
+    let bar: gtk::LevelBar = object(builder, &format!("{prefix}_level"));
+    let overlay = bar
+        .parent()
+        .and_downcast::<gtk::Overlay>()
+        .expect("a level in an overlay");
+    let slider = overlay
+        .child()
+        .and_downcast::<gtk::Scale>()
+        .expect("a slider under the level");
+    let at = slider.clone();
+    overlay.connect_get_child_position(move |overlay, _| {
+        let (track, _) = track_of(&at, overlay)?;
+        Some(rectangle(track.x(), track.y(), track.width(), track.height()))
+    });
     // One color all along, as the slider over it has.
     for offset in [
         gtk::LEVEL_BAR_OFFSET_LOW,
         gtk::LEVEL_BAR_OFFSET_HIGH,
         gtk::LEVEL_BAR_OFFSET_FULL,
     ] {
-        level.remove_offset_value(Some(offset));
+        bar.remove_offset_value(Some(offset));
     }
-    level
+    Rc::new(Meter {
+        bar,
+        volume: object(builder, &format!("{prefix}_volume")),
+        mute: object(builder, &format!("{prefix}_mute")),
+        // A sink's monitor carries what it plays before its volume, a
+        // source what it hears after.
+        after_volume: !output,
+        heard: Cell::new(0.0),
+        shown: Cell::new(0.0),
+        ticking: Cell::new(false),
+        frame: Cell::new(0),
+    })
 }
 
 fn held(moved: &Cell<Option<Instant>>) -> bool {
