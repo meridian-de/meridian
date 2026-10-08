@@ -409,6 +409,20 @@ impl Session {
             .collect()
     }
 
+    fn channel_volumes(&self, name: &str) -> Vec<f64> {
+        let dump: Vec<serde_json::Value> = serde_json::from_str(&self.run("pw-dump", &[])).unwrap();
+        let node = dump
+            .iter()
+            .find(|object| object["info"]["props"]["node.name"] == name)
+            .unwrap_or_else(|| panic!("no node {name}"));
+        node["info"]["params"]["Props"][0]["channelVolumes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|volume| volume.as_f64().unwrap())
+            .collect()
+    }
+
     fn app_running(&self, app: &str) -> bool {
         self.nodes()
             .iter()
@@ -462,6 +476,23 @@ fn muting_keeps_the_volume_and_turning_it_up_unmutes() {
     session.call("SetVolume", &(0.6,).to_variant());
     wait_until("unmuted", || session.get("Muted") == false.to_variant());
     assert!(close(session.volume(), 0.6));
+}
+
+#[test]
+fn the_balance_leans_to_one_side_and_holds_as_the_volume_changes() {
+    let session = Session::with_sound();
+    assert_eq!(session.get("Channels"), vec!["FL", "FR"].to_variant());
+    session.call("SetBalance", &(-0.5,).to_variant());
+    let balance = || session.get("Balance").get::<f64>().unwrap();
+    wait_until("the balance set", || close(balance(), -0.5));
+    let channels = session.channel_volumes("one");
+    assert!(
+        close(channels[0], 1.0) && close(channels[1], 0.5_f64.powi(3)),
+        "{channels:?}"
+    );
+    session.call("SetVolume", &(0.4,).to_variant());
+    wait_until("the volume set", || close(session.volume(), 0.4));
+    assert!(close(balance(), -0.5), "{}", balance());
 }
 
 #[test]

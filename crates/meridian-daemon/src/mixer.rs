@@ -74,6 +74,10 @@ pub struct Sound {
     /// Of the default output, on the cubic scale.
     pub volume: f64,
     pub muted: bool,
+    /// Of the default output, when it has a left and a right.
+    pub balance: Option<f64>,
+    /// The speakers of the default output, by [`POSITIONS`] name.
+    pub channels: Vec<String>,
     /// By description.
     pub inputs: Vec<Output>,
     pub default_input: Option<String>,
@@ -183,6 +187,13 @@ impl Mixer {
         }
     }
 
+    pub fn set_balance(&self, balance: f64) {
+        let graph = self.graph.borrow();
+        if let Some(id) = graph.default_node(SINK) {
+            graph.set_balance(id, balance);
+        }
+    }
+
     pub fn set_input_muted(&self, muted: bool) {
         let graph = self.graph.borrow();
         if let Some(id) = graph.default_node(SOURCE) {
@@ -263,17 +274,22 @@ impl Default for Notice {
 struct Volume {
     muted: bool,
     channels: Vec<f32>,
+    positions: Vec<u32>,
 }
 
 impl Volume {
     fn from_props(object: &Object) -> Option<Self> {
         let mut muted = None;
         let mut channels = None;
+        let mut positions = Vec::new();
         for property in &object.properties {
             match (property.key, &property.value) {
                 (spa::SPA_PROP_mute, Value::Bool(value)) => muted = Some(*value),
                 (spa::SPA_PROP_channelVolumes, Value::ValueArray(ValueArray::Float(values))) => {
                     channels = Some(values.clone());
+                }
+                (spa::SPA_PROP_channelMap, Value::ValueArray(ValueArray::Id(ids))) => {
+                    positions = ids.iter().map(|id| id.0).collect();
                 }
                 _ => {}
             }
@@ -281,15 +297,123 @@ impl Volume {
         Some(Self {
             muted: muted?,
             channels: channels?,
+            positions,
         })
     }
 
-    fn level(&self) -> f64 {
+    fn levels(&self) -> impl Iterator<Item = f64> + '_ {
         self.channels
-            .first()
-            .map_or(0.0, |&linear| f64::from(linear.max(0.0)).cbrt())
+            .iter()
+            .map(|&linear| f64::from(linear.max(0.0)).cbrt())
+    }
+
+    fn level(&self) -> f64 {
+        self.levels().fold(0.0, f64::max)
+    }
+
+    fn side_level(&self, side: Side) -> Option<f64> {
+        self.levels()
+            .zip(&self.positions)
+            .filter(|&(_, &position)| Side::of(position) == Some(side))
+            .map(|(level, _)| level)
+            .reduce(f64::max)
+    }
+
+    fn balance(&self) -> Option<f64> {
+        let left = self.side_level(Side::Left)?;
+        let right = self.side_level(Side::Right)?;
+        Some(if left.max(right) <= 0.0 {
+            0.0
+        } else if left >= right {
+            right / left - 1.0
+        } else {
+            1.0 - left / right
+        })
+    }
+
+    fn at_level(&self, level: f64) -> Vec<f32> {
+        let loudest = self.level();
+        self.levels()
+            .map(|channel| {
+                let scaled = if loudest > 0.0 {
+                    channel / loudest * level
+                } else {
+                    level
+                };
+                scaled.max(0.0).powi(3) as f32
+            })
+            .collect()
+    }
+
+    fn balanced(&self, balance: f64) -> Vec<f32> {
+        let balance = balance.clamp(-1.0, 1.0);
+        let loudest = self.level();
+        let wanted = |side| match side {
+            Side::Left => loudest * (1.0 - balance.max(0.0)),
+            Side::Right => loudest * (1.0 + balance.min(0.0)),
+        };
+        let mut levels: Vec<f64> = self.levels().collect();
+        for side in [Side::Left, Side::Right] {
+            let had = self.side_level(side).unwrap_or_default();
+            for (level, &position) in levels.iter_mut().zip(&self.positions) {
+                if Side::of(position) == Some(side) {
+                    *level = if had > 0.0 {
+                        *level / had * wanted(side)
+                    } else {
+                        wanted(side)
+                    };
+                }
+            }
+        }
+        levels
+            .into_iter()
+            .map(|level| level.max(0.0).powi(3) as f32)
+            .collect()
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    fn of(position: u32) -> Option<Self> {
+        match position {
+            spa::SPA_AUDIO_CHANNEL_FL
+            | spa::SPA_AUDIO_CHANNEL_RL
+            | spa::SPA_AUDIO_CHANNEL_SL
+            | spa::SPA_AUDIO_CHANNEL_FLC
+            | spa::SPA_AUDIO_CHANNEL_RLC
+            | spa::SPA_AUDIO_CHANNEL_FLW
+            | spa::SPA_AUDIO_CHANNEL_TFL
+            | spa::SPA_AUDIO_CHANNEL_TRL => Some(Self::Left),
+            spa::SPA_AUDIO_CHANNEL_FR
+            | spa::SPA_AUDIO_CHANNEL_RR
+            | spa::SPA_AUDIO_CHANNEL_SR
+            | spa::SPA_AUDIO_CHANNEL_FRC
+            | spa::SPA_AUDIO_CHANNEL_RRC
+            | spa::SPA_AUDIO_CHANNEL_FRW
+            | spa::SPA_AUDIO_CHANNEL_TFR
+            | spa::SPA_AUDIO_CHANNEL_TRR => Some(Self::Right),
+            _ => None,
+        }
+    }
+}
+
+/// The speakers a channel can be named after, as PipeWire names them.
+pub const POSITIONS: [(&str, u32); 9] = [
+    ("FL", spa::SPA_AUDIO_CHANNEL_FL),
+    ("FR", spa::SPA_AUDIO_CHANNEL_FR),
+    ("FC", spa::SPA_AUDIO_CHANNEL_FC),
+    ("LFE", spa::SPA_AUDIO_CHANNEL_LFE),
+    ("RL", spa::SPA_AUDIO_CHANNEL_RL),
+    ("RR", spa::SPA_AUDIO_CHANNEL_RR),
+    ("RC", spa::SPA_AUDIO_CHANNEL_RC),
+    ("SL", spa::SPA_AUDIO_CHANNEL_SL),
+    ("SR", spa::SPA_AUDIO_CHANNEL_SR),
+];
 
 #[derive(Debug)]
 struct Route {
@@ -396,7 +520,7 @@ impl Graph {
         self.named(name, class)
     }
 
-    fn volume(&self, id: u32) -> Option<(Target<'_>, &Volume)> {
+    fn volume(&self, id: u32) -> Option<(Target<'_>, Volume)> {
         let node = self.nodes.get(&id)?;
         let route = node.facts.device.zip(node.facts.profile_device).and_then(
             |(device, profile_device)| {
@@ -405,10 +529,17 @@ impl Graph {
                     .routes
                     .iter()
                     .find(|route| route.device == profile_device)?;
-                Some((Target::Route(&device.proxy, route), &route.volume))
+                Some((Target::Route(&device.proxy, route), route.volume.clone()))
             },
         );
-        route.or_else(|| Some((Target::Node(&node.proxy), node.volume.as_ref()?)))
+        let (target, mut volume) =
+            route.or_else(|| Some((Target::Node(&node.proxy), node.volume.clone()?)))?;
+        if volume.positions.is_empty()
+            && let Some(own) = &node.volume
+        {
+            volume.positions.clone_from(&own.positions);
+        }
+        Some((target, volume))
     }
 
     fn endpoints(&self, class: &str) -> Vec<Output> {
@@ -467,6 +598,17 @@ impl Graph {
             if let Some((_, volume)) = self.volume(id) {
                 sound.volume = volume.level();
                 sound.muted = volume.muted;
+                sound.balance = volume.balance();
+                sound.channels = volume
+                    .positions
+                    .iter()
+                    .filter_map(|&position| {
+                        POSITIONS
+                            .iter()
+                            .find(|(_, known)| *known == position)
+                            .map(|(name, _)| (*name).to_owned())
+                    })
+                    .collect();
             }
         }
         if let Some(id) = self.default_node(SOURCE) {
@@ -496,15 +638,36 @@ impl Graph {
     }
 
     fn set_volume(&self, id: u32, level: Option<f64>, muted: bool) {
+        self.set_channels(
+            id,
+            |volume| level.map(|level| volume.at_level(level)),
+            muted,
+        );
+    }
+
+    fn set_balance(&self, id: u32, balance: f64) {
+        let Some((_, volume)) = self.volume(id) else {
+            return;
+        };
+        if volume.balance().is_some() {
+            self.set_channels(id, |volume| Some(volume.balanced(balance)), volume.muted);
+        }
+    }
+
+    fn set_channels(
+        &self,
+        id: u32,
+        channels: impl FnOnce(&Volume) -> Option<Vec<f32>>,
+        muted: bool,
+    ) {
         let Some((target, volume)) = self.volume(id) else {
             return;
         };
         let mut properties = vec![property(spa::SPA_PROP_mute, Value::Bool(muted))];
-        if let Some(level) = level {
-            let linear = level.max(0.0).powi(3) as f32;
+        if let Some(channels) = channels(&volume) {
             properties.push(property(
                 spa::SPA_PROP_channelVolumes,
-                Value::ValueArray(ValueArray::Float(vec![linear; volume.channels.len()])),
+                Value::ValueArray(ValueArray::Float(channels)),
             ));
         }
         let props = Object {

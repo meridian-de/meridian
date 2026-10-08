@@ -30,6 +30,7 @@ const INTROSPECTION: &str = r#"
     <method name="SetVolume"><arg name="volume" type="d" direction="in"/></method>
     <method name="SetMuted"><arg name="muted" type="b" direction="in"/></method>
     <method name="SetDefaultOutput"><arg name="name" type="s" direction="in"/></method>
+    <method name="SetBalance"><arg name="balance" type="d" direction="in"/></method>
     <method name="SetInputMuted"><arg name="muted" type="b" direction="in"/></method>
     <method name="SetDefaultInput"><arg name="name" type="s" direction="in"/></method>
     <method name="SetInputVolume"><arg name="volume" type="d" direction="in"/></method>
@@ -47,6 +48,8 @@ const INTROSPECTION: &str = r#"
     <property name="Muted" type="b" access="read"/>
     <property name="Outputs" type="a(ss)" access="read"/>
     <property name="DefaultOutput" type="s" access="read"/>
+    <property name="Balance" type="d" access="read"/>
+    <property name="Channels" type="as" access="read"/>
     <property name="HasInput" type="b" access="read"/>
     <property name="InputMuted" type="b" access="read"/>
     <property name="Inputs" type="a(ss)" access="read"/>
@@ -56,12 +59,14 @@ const INTROSPECTION: &str = r#"
   </interface>
 </node>
 "#;
-const PROPERTY_NAMES: [&str; 11] = [
+const PROPERTY_NAMES: [&str; 13] = [
     "Available",
     "Volume",
     "Muted",
     "Outputs",
     "DefaultOutput",
+    "Balance",
+    "Channels",
     "HasInput",
     "InputMuted",
     "Inputs",
@@ -89,6 +94,7 @@ enum Set {
     Volume(f64),
     Muted(bool),
     DefaultOutput(String),
+    Balance(f64),
     InputMuted(bool),
     DefaultInput(String),
     InputVolume(f64),
@@ -113,6 +119,7 @@ impl DBusMethodCall for Set {
             "SetVolume" => parameters.get().map(|(volume,)| Self::Volume(volume)),
             "SetMuted" => parameters.get().map(|(muted,)| Self::Muted(muted)),
             "SetDefaultOutput" => parameters.get().map(|(name,)| Self::DefaultOutput(name)),
+            "SetBalance" => parameters.get().map(|(balance,)| Self::Balance(balance)),
             "SetInputMuted" => parameters.get().map(|(muted,)| Self::InputMuted(muted)),
             "SetDefaultInput" => parameters.get().map(|(name,)| Self::DefaultInput(name)),
             "SetInputVolume" => parameters.get().map(|(volume,)| Self::InputVolume(volume)),
@@ -226,6 +233,7 @@ impl Shared {
                 mixer.set_volume(volume.clamp(0.0, MAX_VOLUME), sound.muted && volume <= 0.0);
             }
             Set::Muted(muted) => mixer.set_volume(sound.volume, muted),
+            Set::Balance(balance) => mixer.set_balance(balance),
             Set::InputMuted(muted) => mixer.set_input_muted(muted),
             Set::DefaultOutput(name) => mixer.set_default_output(&name),
             Set::DefaultInput(name) => mixer.set_default_input(&name),
@@ -362,6 +370,9 @@ fn value_of(sound: &Sound, name: &str) -> Variant {
             .collect::<Vec<_>>()
             .to_variant(),
         "DefaultOutput" => sound.default_output.as_deref().unwrap_or("").to_variant(),
+        // Centered when there is no left and right to be between.
+        "Balance" => sound.balance.unwrap_or(0.0).to_variant(),
+        "Channels" => sound.channels.to_variant(),
         "HasInput" => sound.input_muted.is_some().to_variant(),
         "InputMuted" => sound.input_muted.unwrap_or(false).to_variant(),
         "Inputs" => sound
