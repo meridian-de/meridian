@@ -1,271 +1,871 @@
-//! X11 apps, through xwayland-satellite: Meridian holds a free X11 display
-//! and, once an X11 client first connects to it, starts the satellite on
-//! its sockets. The satellite runs Xwayland and puts up each X11 window as
-//! a window of its own. Ended, it is started again by the next client.
+//! X11 apps, through Xwayland, which Meridian runs and is the window manager
+//! of. It is started with the session, as it can only be made a client of
+//! Meridian's by starting it, and again whenever it ends. X11 windows are
+//! Meridian's windows; their menus and tooltips are drawn over them where
+//! they put themselves.
+//!
+//! X11 apps scale themselves: Xwayland draws at the largest output's scale,
+//! told to them as Xft/DPI, and Meridian shows its buffers pixel for pixel.
 
 use std::{
-    fs, io,
-    os::{
-        fd::OwnedFd,
-        linux::net::SocketAddrExt,
-        unix::{
-            fs::PermissionsExt,
-            net::{SocketAddr, UnixListener},
-        },
-    },
-    path::{Path, PathBuf},
-    sync::Arc,
+    collections::HashMap,
+    fs,
+    os::{fd::OwnedFd, unix::fs::PermissionsExt, unix::net::UnixStream},
+    path::Path,
+    process::Stdio,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
 };
 
-use smithay::reexports::{
-    calloop::{
-        Interest, LoopHandle, Mode, PostAction, RegistrationToken, channel, generic::Generic,
+use smithay::{
+    desktop::{WindowSurfaceType, utils::send_frames_surface_tree},
+    input::pointer::CursorIcon,
+    output::Output,
+    reexports::{
+        calloop::{RegistrationToken, channel},
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     },
-    wayland_server::Client,
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
+    wayland::{
+        compositor::SurfaceData,
+        selection::{
+            SelectionTarget,
+            data_device::{
+                clear_data_device_selection, current_data_device_selection_userdata,
+                request_data_device_client_selection, set_data_device_selection,
+            },
+            primary_selection::{
+                clear_primary_selection, current_primary_selection_userdata,
+                request_primary_client_selection, set_primary_selection,
+            },
+        },
+        xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
+    },
+    xwayland::{
+        X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylandEvent, XwmHandler,
+        xwm::{Reorder, ResizeEdge, WmInputModel, WmWindowProperty, XwmId},
+    },
 };
 use tracing::{info, warn};
-
-use crate::{
-    control::Image,
-    spawner::{self, Program, Spawner},
-    state::State,
+use x11rb::{
+    connection::Connection,
+    protocol::xproto::{
+        AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, InputFocus, Window as XWindow,
+    },
+    rust_connection::RustConnection,
 };
 
-const SATELLITE: &str = "xwayland-satellite";
+use crate::{
+    control::{Image, WindowChange},
+    render::SurfaceHit,
+    shell::output_area,
+    state::{Shell, State},
+    window::{Window, WindowId},
+};
+
 const SOCKETS: &str = "/tmp/.X11-unix";
-/// Displays tried, from :0, before giving up.
-const DISPLAYS: u32 = 64;
 /// The largest of the icons an X11 window sets that is taken.
 const LARGEST_ICON: u32 = 256;
+const DPI: f64 = 96.0;
+/// How long Xwayland runs for before it is started again when it ends.
+const RESTARTED_AFTER: Duration = Duration::from_secs(10);
 
-/// The icon an X11 window set itself, as Wine gives a program's windows
-/// the one in its executable, which the satellite does not pass on.
-#[derive(Debug, Clone)]
-pub struct ProgramIcon {
-    /// The class of its `WM_CLASS`, which the satellite makes its app ID.
-    pub class: String,
-    pub title: String,
-    /// Premultiplied.
-    pub image: Arc<Image>,
+pub struct Xwayland {
+    display: u32,
+    client: Client,
+    starting: RegistrationToken,
+    wm: Option<X11Wm>,
+    own: Option<Own>,
+    focused: Option<XWindow>,
+    scale: f64,
+    started: Instant,
+    /// The icon each X11 window set itself, as Wine gives a program's
+    /// windows the one in its executable.
+    pub icons: HashMap<XWindow, Arc<Image>>,
+}
+
+struct Own {
+    connection: Arc<RustConnection>,
+    atoms: Atoms,
+    reading: mpsc::Sender<XWindow>,
+}
+
+#[derive(Clone, Copy)]
+struct Atoms {
+    protocols: u32,
+    take_focus: u32,
+    icon: u32,
 }
 
 enum Heard {
-    Active(Option<u32>),
-    Icons(Vec<ProgramIcon>),
+    Connected(Arc<RustConnection>, Atoms, mpsc::Sender<XWindow>),
+    Icon(XWindow, Option<Image>),
 }
 
-pub struct X11Display {
-    number: u32,
-    listeners: [UnixListener; 2],
-    lock: PathBuf,
-    socket: PathBuf,
-    watching: [Option<RegistrationToken>; 2],
-    ended: Option<channel::Sender<()>>,
-    satellite_pid: Option<u32>,
-    /// The satellite's connection, once it has made it.
-    pub satellite: Option<Client>,
-    active: Option<channel::Sender<Heard>>,
-    /// The process with the X11 window in front, as the satellite last
-    /// named it: every X11 window comes through the satellite's one
-    /// connection, which tells nothing of whose it is.
-    pub active_pid: Option<u32>,
-    pub icons: Vec<ProgramIcon>,
-}
-
-impl X11Display {
-    /// The first free display, when the satellite is installed.
-    pub fn open() -> Option<Self> {
-        if !installed(SATELLITE) {
-            info!("no {SATELLITE}, so no X11 apps");
-            return None;
-        }
-        let taken = (0..DISPLAYS).find_map(|number| Self::take(number).ok());
-        if taken.is_none() {
-            warn!("no X11 display free up to :{}", DISPLAYS - 1);
-        }
-        taken
-    }
-
-    fn take(number: u32) -> io::Result<Self> {
-        let lock = PathBuf::from(format!("/tmp/.X{number}-lock"));
-        lock_display(&lock)?;
-        let socket = PathBuf::from(format!("{SOCKETS}/X{number}"));
-        let bound = bind(&socket).and_then(|listener| {
-            let name = format!("{SOCKETS}/X{number}");
-            let hidden = UnixListener::bind_addr(&SocketAddr::from_abstract_name(name)?)?;
-            Ok([listener, hidden])
-        });
-        match bound {
-            Ok(listeners) => Ok(Self {
-                number,
-                listeners,
-                lock,
-                socket,
-                watching: [None, None],
-                ended: None,
-                satellite_pid: None,
-                satellite: None,
-                active: None,
-                active_pid: None,
-                icons: Vec::new(),
-            }),
-            Err(error) => {
-                let _ = fs::remove_file(&socket);
-                let _ = fs::remove_file(&lock);
-                Err(error)
-            }
-        }
-    }
-
+impl Xwayland {
     /// The display's name, as `DISPLAY` has it.
     pub fn name(&self) -> String {
-        format!(":{}", self.number)
+        format!(":{}", self.display)
+    }
+}
+
+impl State {
+    /// Starts Xwayland on a free display, named in the environment of what
+    /// is started from now on.
+    pub fn open_x11(&mut self) {
+        self.start_xwayland(None);
+        if let Some(x11) = &self.x11 {
+            self.environment.push(("DISPLAY".into(), x11.name().into()));
+        }
     }
 
-    /// Waits for the first X11 client, as the satellite ending does again.
-    pub fn watch(&mut self, handle: &LoopHandle<'static, State>) {
-        let (ended, endings) = channel::channel();
-        let inserted = handle.insert_source(endings, |_, (), state: &mut State| {
-            let handle = state.loop_handle.clone();
-            if let Some(x11) = &mut state.x11 {
-                x11.satellite_pid = None;
-                x11.satellite = None;
-                x11.active_pid = None;
-                x11.icons.clear();
-                x11.wait_for_clients(&handle);
-            }
-        });
-        if let Err(error) = inserted {
-            warn!("cannot follow {SATELLITE}: {error}");
+    fn start_xwayland(&mut self, display: Option<u32>) {
+        if let Err(error) = make_sockets_directory() {
+            warn!("no X11 apps: {SOCKETS}: {error}");
             return;
         }
-        let (active, named) = channel::channel();
-        let inserted = handle.insert_source(named, |event, (), state: &mut State| {
+        let spawned = XWayland::spawn(
+            &self.display,
+            display,
+            std::iter::empty::<(&str, &str)>(),
+            std::iter::empty::<&str>(),
+            true,
+            Stdio::null(),
+            Stdio::null(),
+            |_| (),
+        );
+        let (xwayland, client) = match spawned {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                warn!("no X11 apps: Xwayland does not start: {error}");
+                return;
+            }
+        };
+        let display = xwayland.display_number();
+        let starting = self
+            .loop_handle
+            .insert_source(xwayland, |event, (), state| match event {
+                XWaylandEvent::Ready { x11_socket, .. } => state.xwayland_ready(x11_socket),
+                XWaylandEvent::Error => {
+                    warn!("no X11 apps: Xwayland ended as it started");
+                    if let Some(x11) = state.x11.take() {
+                        state.loop_handle.remove(x11.starting);
+                    }
+                }
+            });
+        let starting = match starting {
+            Ok(token) => token,
+            Err(error) => {
+                warn!("no X11 apps: {error}");
+                return;
+            }
+        };
+        self.x11 = Some(Xwayland {
+            display,
+            client,
+            starting,
+            wm: None,
+            own: None,
+            focused: None,
+            scale: 1.0,
+            started: Instant::now(),
+            icons: HashMap::new(),
+        });
+        self.scale_x11();
+    }
+
+    fn xwayland_ready(&mut self, socket: UnixStream) {
+        let handle = self.loop_handle.clone();
+        let (theme, size) = self.shell.cursor.theme();
+        let (theme, size) = (theme.to_owned(), size);
+        let Some(x11) = &mut self.x11 else {
+            return;
+        };
+        let wm = match X11Wm::start_wm(handle.clone(), &self.display, socket, x11.client.clone()) {
+            Ok(wm) => wm,
+            Err(error) => {
+                warn!("no X11 apps: cannot manage Xwayland's windows: {error}");
+                return;
+            }
+        };
+        info!("X11 apps on {}", x11.name());
+        let wm = x11.wm.insert(wm);
+        set_cursor(wm, &theme, size, x11.scale);
+        set_xsettings(wm, x11.scale);
+        let (told, heard) = channel::channel();
+        let inserted = handle.insert_source(heard, |event, (), state: &mut State| {
             let (channel::Event::Msg(heard), Some(x11)) = (event, &mut state.x11) else {
                 return;
             };
             match heard {
-                Heard::Active(pid) => {
-                    x11.active_pid = pid;
-                    state.prioritize(state.focused());
+                Heard::Connected(connection, atoms, reading) => {
+                    x11.own = Some(Own {
+                        connection,
+                        atoms,
+                        reading,
+                    });
+                    for window in state.shell.windows.iter().filter_map(Window::x11) {
+                        x11.read_icon(window);
+                    }
+                    let focused = state
+                        .seat
+                        .get_keyboard()
+                        .and_then(|keyboard| keyboard.current_focus());
+                    state.focus_x11(focused.as_ref());
                 }
-                Heard::Icons(icons) => x11.icons = icons,
+                Heard::Icon(window, image) => {
+                    match image {
+                        Some(image) => x11.icons.insert(window, Arc::new(image)),
+                        None => x11.icons.remove(&window),
+                    };
+                }
             }
         });
-        match inserted {
-            Ok(_) => self.active = Some(active),
-            Err(error) => warn!("X11 apps are not prioritized: {error}"),
+        if let Err(error) = inserted {
+            warn!("X11 windows are not given the keyboard: {error}");
+            return;
         }
-        self.ended = Some(ended);
-        self.wait_for_clients(handle);
-    }
-
-    fn wait_for_clients(&mut self, handle: &LoopHandle<'static, State>) {
-        for (index, listener) in self.listeners.iter().enumerate() {
-            let source = match listener.try_clone() {
-                Ok(listener) => Generic::new(listener, Interest::READ, Mode::Level),
-                Err(error) => {
-                    warn!("cannot wait for X11 clients: {error}");
-                    continue;
+        let name = x11.name();
+        let read = std::thread::Builder::new()
+            .name("x11-reader".to_owned())
+            .spawn(move || {
+                // Ends with the X server, or with Meridian's end of it.
+                if let Err(error) = read(&name, &told) {
+                    info!("stopped reading from the X11 server: {error}");
                 }
-            };
-            let inserted = handle.insert_source(source, move |_, _, state: &mut State| {
-                let handle = state.loop_handle.clone();
-                if let Some(x11) = &mut state.x11 {
-                    x11.watching[index] = None;
-                    if let Some(other) = x11.watching[1 - index].take() {
-                        handle.remove(other);
-                    }
-                    x11.start_satellite(state.spawner.as_ref(), &state.environment);
-                }
-                Ok(PostAction::Remove)
             });
-            match inserted {
-                Ok(token) => self.watching[index] = Some(token),
-                Err(error) => warn!("cannot wait for X11 clients: {error}"),
+        if let Err(error) = read {
+            warn!("X11 windows are not given the keyboard: {error}");
+        }
+    }
+
+    pub(crate) fn tell_x11(&mut self) {
+        self.scale_x11();
+        for window in &self.shell.windows {
+            window.tell_place();
+        }
+    }
+
+    fn scale_x11(&mut self) {
+        let scale = self
+            .shell
+            .outputs
+            .iter()
+            .map(|output| output.current_scale().fractional_scale())
+            .fold(1.0, f64::max);
+        let Some(x11) = &mut self.x11 else {
+            return;
+        };
+        if x11.scale.total_cmp(&scale).is_eq() {
+            return;
+        }
+        x11.scale = scale;
+        if let Some(data) = x11.client.get_data::<XWaylandClientData>() {
+            data.compositor_state.set_client_scale(scale);
+        }
+        // Outputs are told anew at the scale their X11 server sees them.
+        for output in &self.shell.outputs {
+            output.change_current_state(None, None, None, None);
+        }
+        if let Some(wm) = &mut x11.wm {
+            let (theme, size) = self.shell.cursor.theme();
+            set_cursor(wm, theme, size, scale);
+            set_xsettings(wm, scale);
+        }
+        for window in &self.shell.windows {
+            if window.x11().is_some() {
+                window.configure_anyway();
             }
         }
     }
 
-    fn start_satellite(
-        &mut self,
-        spawner: Option<&Spawner>,
-        environment: &[(std::ffi::OsString, std::ffi::OsString)],
-    ) {
-        let fds = match self
-            .listeners
-            .iter()
-            .map(|listener| listener.try_clone().map(OwnedFd::from))
-            .collect::<io::Result<Vec<_>>>()
-        {
-            Ok(fds) => fds,
-            Err(error) => {
-                warn!("cannot start {SATELLITE}: {error}");
-                return;
-            }
+    pub(crate) fn focus_x11(&mut self, focused: Option<&WlSurface>) {
+        let window = focused
+            .and_then(|surface| self.shell.window_by_surface(surface))
+            .and_then(Window::x11)
+            .cloned();
+        let Some(x11) = &mut self.x11 else {
+            return;
         };
-        // Handed the sockets from 3 on.
-        let mut args = vec![self.name().into()];
-        for fd in 3..3 + fds.len() {
-            args.extend(["-listenfd".into(), fd.to_string().into()]);
+        let Some(own) = &x11.own else {
+            return;
+        };
+        let connection = &own.connection;
+        match window {
+            Some(window) => {
+                let model = window.input_model();
+                if matches!(model, WmInputModel::Passive | WmInputModel::LocallyActive) {
+                    let _ = connection
+                        .set_input_focus(InputFocus::NONE, window.window_id(), x11rb::CURRENT_TIME)
+                        .map(x11rb::cookie::VoidCookie::ignore_error);
+                }
+                if matches!(
+                    model,
+                    WmInputModel::LocallyActive | WmInputModel::GloballyActive
+                ) {
+                    let event = ClientMessageEvent::new(
+                        32,
+                        window.window_id(),
+                        own.atoms.protocols,
+                        [own.atoms.take_focus, x11rb::CURRENT_TIME, 0, 0, 0],
+                    );
+                    let _ = connection
+                        .send_event(false, window.window_id(), EventMask::NO_EVENT, event)
+                        .map(x11rb::cookie::VoidCookie::ignore_error);
+                }
+                x11.focused = Some(window.window_id());
+                // Above the others on X11 too, which X11 apps placing their
+                // own windows go by.
+                if let Some(wm) = &mut x11.wm {
+                    let _ = wm.raise_window(&window);
+                }
+            }
+            None if x11.focused.take().is_some() => {
+                let _ = connection
+                    .set_input_focus(InputFocus::NONE, x11rb::NONE, x11rb::CURRENT_TIME)
+                    .map(x11rb::cookie::VoidCookie::ignore_error);
+            }
+            None => {}
         }
-        let program = Program {
-            program: SATELLITE.into(),
-            args,
-            environment: environment.to_vec(),
-            fds,
-        };
-        let ended = self.ended.clone();
-        match spawner::run(spawner, program) {
-            Ok(started) => {
-                info!("started {SATELLITE} for X11 apps on {}", self.name());
-                self.satellite_pid = Some(started.pid);
-                std::thread::spawn(move || {
-                    started.wait();
-                    if let Some(ended) = ended {
-                        let _ = ended.send(());
-                    }
-                });
+        let _ = connection.flush();
+    }
+
+    pub(crate) fn app_pid(&self, window: &Window) -> Option<i32> {
+        if window.x11().is_some() {
+            return window.x11_pid;
+        }
+        let client = window.wl_surface().client()?;
+        Some(client.get_credentials(&self.display).ok()?.pid)
+    }
+
+    pub(crate) fn tell_x11_menus_drawn(&self) {
+        let time = self.started.elapsed();
+        for output in &self.shell.outputs {
+            let area = output_area(output);
+            let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
+            let menus = self
+                .shell
+                .x11_menus
+                .iter()
+                .filter(|menu| area.contains(menu.last_configure().loc))
+                .filter_map(X11Surface::wl_surface);
+            for menu in menus {
+                send_frames_surface_tree(&menu, output, time, Some(Duration::ZERO), on_output);
             }
-            Err(error) => warn!("cannot start {SATELLITE}: {error}"),
+        }
+    }
+
+    fn add_x11_window(&mut self, x11: X11Surface, surface: &WlSurface) {
+        if self.shell.window_by_surface(surface).is_some() {
+            return;
+        }
+        let id = self.shell.next_window_id();
+        Self::watch_window(id, surface);
+        if let Some(xwayland) = &self.x11 {
+            xwayland.read_icon(&x11);
+        }
+        self.shell.x11_menus.retain(|menu| *menu != x11);
+        let filled = self.x11_filled_output(&x11);
+        let (fullscreen, maximized) = (x11.is_fullscreen(), x11.is_maximized());
+        let parent = self.x11_parent(&x11);
+        let wants_frame = !x11.is_decorated() && !x11.is_override_redirect();
+        // Asked once: the X11 server answers on the loop.
+        let pid = x11.get_client_pid().ok().filter(|&pid| pid != 0);
+        let pid = pid
+            .or_else(|| x11.pid())
+            .and_then(|pid| i32::try_from(pid).ok());
+        let workspace = self.current_workspace();
+        let mut window = Window::new_x11(id, x11, surface.clone(), workspace);
+        window.x11_parent = parent;
+        window.wants_frame = wants_frame;
+        window.x11_pid = pid;
+        self.shell.windows.push(window);
+        // States it set itself before it was shown, as a game opening
+        // fullscreen does, are preserved on map.
+        if let Some(output) = filled {
+            self.set_fullscreen_on(id, true, Some(&output));
+        } else if fullscreen {
+            self.set_fullscreen(id, true);
+        } else if maximized {
+            self.set_maximized(id, true);
+        }
+        self.open(id);
+        // What it drew before it had a window of Meridian's.
+        self.toplevel_committed(surface);
+    }
+
+    fn x11_filled_output(&self, x11: &X11Surface) -> Option<Output> {
+        if !x11.is_override_redirect() {
+            return None;
+        }
+        let place = x11.last_configure();
+        self.shell
+            .outputs
+            .iter()
+            .find(|output| output_area(output) == place)
+            .cloned()
+    }
+
+    fn x11_window(&self, x11: &X11Surface) -> Option<WindowId> {
+        self.shell
+            .windows
+            .iter()
+            .find(|window| window.x11() == Some(x11))
+            .map(|window| window.id)
+    }
+
+    fn x11_parent(&self, x11: &X11Surface) -> Option<WlSurface> {
+        let parent = x11.is_transient_for()?;
+        self.shell
+            .windows
+            .iter()
+            .find(|window| window.x11().is_some_and(|x11| x11.window_id() == parent))
+            .map(|window| window.wl_surface().clone())
+    }
+
+    fn x11_grab(&self, x11: &X11Surface) -> Option<(WindowId, u32)> {
+        let pointer = self.seat.get_pointer()?;
+        if !pointer.is_grabbed() {
+            return None;
+        }
+        let button = pointer.grab_start_data()?.button;
+        Some((self.x11_window(x11)?, button))
+    }
+
+    fn restart_xwayland(&mut self) {
+        let Some(x11) = self.x11.take() else {
+            return;
+        };
+        let display = x11.display;
+        let soon = x11.started.elapsed() < RESTARTED_AFTER;
+        self.loop_handle.remove(x11.starting);
+        self.shell.x11_menus.clear();
+        drop(x11);
+        if soon {
+            warn!("no X11 apps: Xwayland ended soon after it started");
+            return;
+        }
+        warn!("Xwayland ended; starting it again");
+        self.start_xwayland(Some(display));
+    }
+}
+
+impl Shell {
+    /// The X11 menu or tooltip at `point`, topmost first.
+    pub fn x11_menu_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
+        self.x11_menus.iter().rev().find_map(|menu| {
+            let at = menu.last_configure().loc;
+            let (surface, origin) =
+                menu.surface_under(point - at.to_f64(), at, WindowSurfaceType::ALL)?;
+            Some((surface, origin.to_f64()))
+        })
+    }
+}
+
+impl Xwayland {
+    fn read_icon(&self, window: &X11Surface) {
+        if let Some(own) = &self.own {
+            let _ = own.reading.send(window.window_id());
         }
     }
 }
 
-impl X11Display {
-    /// Keeps `client` as the satellite's connection when it is the
-    /// satellite's, as `pid` tells.
-    pub fn connected(&mut self, client: &Client, pid: i32) {
-        if self
-            .satellite_pid
-            .is_some_and(|satellite| i32::try_from(satellite) == Ok(pid))
-        {
-            self.satellite = Some(client.clone());
-            self.follow_active();
+impl XWaylandShellHandler for State {
+    fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
+        &mut self.xwayland_shell_state
+    }
+
+    fn surface_associated(&mut self, _xwm: XwmId, surface: WlSurface, window: X11Surface) {
+        // Menus and tooltips are drawn as they are; one filling a display,
+        // as a game's fullscreen window placed by itself is, is a window.
+        if !window.is_override_redirect() || self.x11_filled_output(&window).is_some() {
+            self.add_x11_window(window, &surface);
+        }
+    }
+}
+
+impl XwmHandler for State {
+    fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
+        self.x11
+            .as_mut()
+            .and_then(|x11| x11.wm.as_mut())
+            .expect("X11 events come while the window manager runs")
+    }
+
+    fn new_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
+
+    fn new_override_redirect_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
+
+    fn map_window_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        if let Err(error) = window.set_mapped(true) {
+            warn!("an X11 window not shown: {error}");
         }
     }
 
-    fn follow_active(&self) {
-        let Some(told) = self.active.clone() else {
-            return;
-        };
-        let name = self.name();
-        let followed = std::thread::Builder::new()
-            .name("x11-active".to_owned())
-            .spawn(move || {
-                // Ends with the X server, as the satellite ending takes it.
-                if let Err(error) = follow(&name, &told) {
-                    info!("stopped following the X11 window in front: {error}");
-                }
-            });
-        if let Err(error) = followed {
-            warn!("X11 apps are not prioritized: {error}");
+    fn mapped_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        if self.x11_window(&window).is_none() {
+            self.shell.x11_menus.push(window);
         }
     }
+
+    fn unmapped_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.shell.x11_menus.retain(|menu| *menu != window);
+        let surface = self
+            .x11_window(&window)
+            .and_then(|id| self.shell.window(id))
+            .map(|shown| shown.wl_surface().clone());
+        if let Some(surface) = surface {
+            self.remove_window(&surface);
+        }
+        if !window.is_override_redirect() {
+            let _ = window.set_mapped(false);
+        }
+    }
+
+    fn destroyed_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.shell.x11_menus.retain(|menu| *menu != window);
+        if let Some(x11) = &mut self.x11 {
+            x11.icons.remove(&window.window_id());
+        }
+    }
+
+    fn configure_request(
+        &mut self,
+        _xwm: XwmId,
+        window: X11Surface,
+        x: Option<i32>,
+        y: Option<i32>,
+        w: Option<u32>,
+        h: Option<u32>,
+        _reorder: Option<Reorder>,
+    ) {
+        let asked = |given: Option<u32>, had: i32| given.map_or(had, u32::cast_signed);
+        let Some(id) = self.x11_window(&window) else {
+            // Not shown yet: it starts as it asks.
+            let mut geometry = window.last_configure();
+            geometry.loc = Point::from((x.unwrap_or(geometry.loc.x), y.unwrap_or(geometry.loc.y)));
+            geometry.size = Size::from((asked(w, geometry.size.w), asked(h, geometry.size.h)));
+            let _ = window.configure(geometry);
+            return;
+        };
+        // A floating window takes the size it asks for; where windows go,
+        // and the size of any other, is Meridian's to say.
+        let floating = self
+            .shell
+            .window(id)
+            .is_some_and(|window| !window.fitted() && !window.fullscreen());
+        if let Some(window) = self.shell.window(id) {
+            if floating && (w.is_some() || h.is_some()) {
+                let had = window
+                    .asked_size()
+                    .unwrap_or(window.surface.geometry().size);
+                window.ask_size(Some(Size::from((asked(w, had.w), asked(h, had.h)))));
+            }
+            window.configure_anyway();
+        }
+    }
+
+    fn configure_notify(
+        &mut self,
+        _xwm: XwmId,
+        window: X11Surface,
+        _geometry: Rectangle<i32, Logical>,
+        _above: Option<XWindow>,
+    ) {
+        if !window.is_override_redirect() {
+            return;
+        }
+        let filled = self.x11_filled_output(&window);
+        match (self.x11_window(&window), filled) {
+            (None, Some(_)) => {
+                if let Some(surface) = window.wl_surface() {
+                    self.add_x11_window(window, &surface);
+                }
+            }
+            (Some(id), None) => {
+                let surface = self
+                    .shell
+                    .window(id)
+                    .map(|shown| shown.wl_surface().clone());
+                if let Some(surface) = surface {
+                    self.remove_window(&surface);
+                }
+                self.shell.x11_menus.push(window);
+            }
+            (Some(id), Some(output)) => {
+                let moved = self
+                    .shell
+                    .window(id)
+                    .is_some_and(|shown| shown.fullscreen_on.as_ref() != Some(&output));
+                if moved {
+                    self.set_fullscreen_on(id, true, Some(&output));
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    fn property_notify(&mut self, _xwm: XwmId, window: X11Surface, property: WmWindowProperty) {
+        match property {
+            WmWindowProperty::Title => {
+                if let Some(id) = self.x11_window(&window)
+                    && self.shell.window(id).is_some_and(|window| window.mapped)
+                {
+                    self.notify(WindowChange::Title, id);
+                }
+            }
+            WmWindowProperty::MotifHints => {
+                if let Some(id) = self.x11_window(&window)
+                    && let Some(shown) = self.shell.window_mut(id)
+                {
+                    shown.wants_frame = !window.is_decorated();
+                    self.apply_titlebar_rule(id);
+                }
+            }
+            WmWindowProperty::TransientFor => {
+                let parent = self.x11_parent(&window);
+                if let Some(id) = self.x11_window(&window)
+                    && let Some(window) = self.shell.window_mut(id)
+                {
+                    window.x11_parent = parent;
+                }
+            }
+            WmWindowProperty::Other(atom)
+                if self
+                    .x11
+                    .as_ref()
+                    .and_then(|x11| x11.own.as_ref())
+                    .is_some_and(|own| own.atoms.icon == atom) =>
+            {
+                if let Some(x11) = &self.x11 {
+                    x11.read_icon(&window);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn maximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_window(&window) {
+            self.set_maximized(id, true);
+        }
+    }
+
+    fn unmaximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_window(&window) {
+            self.set_maximized(id, false);
+        }
+    }
+
+    fn fullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_window(&window) {
+            self.set_fullscreen(id, true);
+        }
+    }
+
+    fn unfullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_window(&window) {
+            self.set_fullscreen(id, false);
+        }
+    }
+
+    fn minimize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_window(&window) {
+            self.set_minimized(id, true);
+        }
+    }
+
+    fn resize_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32, edge: ResizeEdge) {
+        if let Some((id, button)) = self.x11_grab(&window) {
+            let edge = match edge {
+                ResizeEdge::Top => xdg_toplevel::ResizeEdge::Top,
+                ResizeEdge::Bottom => xdg_toplevel::ResizeEdge::Bottom,
+                ResizeEdge::Left => xdg_toplevel::ResizeEdge::Left,
+                ResizeEdge::TopLeft => xdg_toplevel::ResizeEdge::TopLeft,
+                ResizeEdge::BottomLeft => xdg_toplevel::ResizeEdge::BottomLeft,
+                ResizeEdge::Right => xdg_toplevel::ResizeEdge::Right,
+                ResizeEdge::TopRight => xdg_toplevel::ResizeEdge::TopRight,
+                ResizeEdge::BottomRight => xdg_toplevel::ResizeEdge::BottomRight,
+            };
+            self.start_resize(id, edge.into(), button, SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    fn move_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32) {
+        if let Some((id, button)) = self.x11_grab(&window) {
+            self.start_move(id, button, SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    fn active_window_request(
+        &mut self,
+        _xwm: XwmId,
+        window: X11Surface,
+        _timestamp: u32,
+        currently_active: Option<X11Surface>,
+    ) {
+        let Some(id) = self.x11_window(&window) else {
+            return;
+        };
+        let focused = self.focused().and_then(|id| self.shell.window(id));
+        let from_focused = currently_active
+            .is_some_and(|active| focused.is_some_and(|focused| focused.x11() == Some(&active)));
+        if from_focused {
+            self.focus(Some(id));
+        } else {
+            self.want_attention(id);
+        }
+    }
+
+    // X11 apps read the clipboard whatever has the keyboard, as they would
+    // on X11, where nothing stops them.
+    fn allow_selection_access(&mut self, _xwm: XwmId, _selection: SelectionTarget) -> bool {
+        true
+    }
+
+    fn send_selection(
+        &mut self,
+        _xwm: XwmId,
+        selection: SelectionTarget,
+        mime_type: String,
+        fd: OwnedFd,
+    ) {
+        let sent = match selection {
+            SelectionTarget::Clipboard => {
+                request_data_device_client_selection(&self.seat, mime_type, fd)
+                    .map_err(|error| error.to_string())
+            }
+            SelectionTarget::Primary => request_primary_client_selection(&self.seat, mime_type, fd)
+                .map_err(|error| error.to_string()),
+        };
+        if let Err(error) = sent {
+            warn!("cannot hand an X11 app what is copied: {error}");
+        }
+    }
+
+    fn new_selection(&mut self, _xwm: XwmId, selection: SelectionTarget, mime_types: Vec<String>) {
+        match selection {
+            SelectionTarget::Clipboard => {
+                set_data_device_selection(&self.display, &self.seat, mime_types, ());
+            }
+            SelectionTarget::Primary => {
+                set_primary_selection(&self.display, &self.seat, mime_types, ());
+            }
+        }
+    }
+
+    fn cleared_selection(&mut self, _xwm: XwmId, selection: SelectionTarget) {
+        match selection {
+            SelectionTarget::Clipboard => {
+                if current_data_device_selection_userdata(&self.seat).is_some() {
+                    clear_data_device_selection(&self.display, &self.seat);
+                }
+            }
+            SelectionTarget::Primary => {
+                if current_primary_selection_userdata(&self.seat).is_some() {
+                    clear_primary_selection(&self.display, &self.seat);
+                }
+            }
+        }
+    }
+
+    fn disconnected(&mut self, _xwm: XwmId) {
+        // Not from within its own window manager's events.
+        self.loop_handle.insert_idle(State::restart_xwayland);
+    }
+}
+
+impl State {
+    pub(crate) fn offer_selection_to_x11(
+        &mut self,
+        target: SelectionTarget,
+        mime_types: Option<Vec<String>>,
+    ) {
+        let Some(wm) = self.x11.as_mut().and_then(|x11| x11.wm.as_mut()) else {
+            return;
+        };
+        if let Err(error) = wm.new_selection(target, mime_types) {
+            warn!("X11 apps are not offered what is copied: {error}");
+        }
+    }
+
+    pub(crate) fn read_x11_selection(
+        &mut self,
+        target: SelectionTarget,
+        mime_type: String,
+        fd: OwnedFd,
+    ) {
+        let Some(wm) = self.x11.as_mut().and_then(|x11| x11.wm.as_mut()) else {
+            return;
+        };
+        if let Err(error) = wm.send_selection(target, mime_type, fd) {
+            warn!("cannot read what an X11 app copied: {error}");
+        }
+    }
+}
+
+fn set_cursor(wm: &mut X11Wm, theme: &str, size: u32, scale: f64) {
+    let pixels = (f64::from(size) * scale).round() as u32;
+    let theme = xcursor::CursorTheme::load(theme);
+    let image = std::iter::once(CursorIcon::Default.name())
+        .chain(CursorIcon::Default.alt_names().iter().copied())
+        .find_map(|name| theme.load_icon(name))
+        .and_then(|path| fs::read(path).ok())
+        .and_then(|content| xcursor::parser::parse_xcursor(&content))
+        .and_then(|images| {
+            images
+                .into_iter()
+                .min_by_key(|image| image.size.abs_diff(pixels))
+        });
+    let Some(image) = image else {
+        return;
+    };
+    let (Ok(width), Ok(height), Ok(x), Ok(y)) = (
+        u16::try_from(image.width),
+        u16::try_from(image.height),
+        u16::try_from(image.xhot),
+        u16::try_from(image.yhot),
+    ) else {
+        return;
+    };
+    if let Err(error) = wm.set_cursor(
+        &image.pixels_rgba,
+        Size::from((width, height)),
+        Point::from((x, y)),
+    ) {
+        warn!("X11 windows have no cursor of their own: {error}");
+    }
+}
+
+fn set_xsettings(wm: &mut X11Wm, scale: f64) {
+    // GTK scales its windows by a whole number only, and its text by the
+    // rest.
+    let whole = scale.floor().max(1.0);
+    let dpi = |dpi: f64| (dpi * 1024.0).round() as i32;
+    let settings = [
+        ("Xft/DPI", dpi(DPI * scale)),
+        ("Gdk/WindowScalingFactor", whole as i32),
+        ("Gdk/UnscaledDPI", dpi(DPI * scale / whole)),
+    ];
+    let settings = settings
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value.into()));
+    if let Err(error) = wm.set_xsettings(settings) {
+        warn!("X11 apps are not told their scale: {error}");
+    }
+}
+
+fn make_sockets_directory() -> std::io::Result<()> {
+    if !Path::new(SOCKETS).is_dir() {
+        fs::create_dir_all(SOCKETS)?;
+        fs::set_permissions(SOCKETS, fs::Permissions::from_mode(0o1777))?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, thiserror::Error)]
-enum FollowError {
+enum ReadError {
     #[error(transparent)]
     Connect(#[from] x11rb::errors::ConnectError),
     #[error(transparent)]
@@ -274,147 +874,42 @@ enum FollowError {
     Reply(#[from] x11rb::errors::ReplyError),
 }
 
-fn follow(name: &str, told: &channel::Sender<Heard>) -> Result<(), FollowError> {
-    use x11rb::{
-        connection::Connection,
-        protocol::{
-            Event,
-            xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask},
-        },
-    };
-    let (connection, screen) = x11rb::connect(Some(name))?;
-    let root = connection.setup().roots[screen].root;
-    let atom = |name: &[u8]| -> Result<u32, FollowError> {
+fn read(name: &str, told: &channel::Sender<Heard>) -> Result<(), ReadError> {
+    let (connection, _) = x11rb::connect(Some(name))?;
+    let connection = Arc::new(connection);
+    let atom = |name: &[u8]| -> Result<u32, ReadError> {
         Ok(connection.intern_atom(false, name)?.reply()?.atom)
     };
     let atoms = Atoms {
-        active: atom(b"_NET_ACTIVE_WINDOW")?,
+        protocols: atom(b"WM_PROTOCOLS")?,
+        take_focus: atom(b"WM_TAKE_FOCUS")?,
         icon: atom(b"_NET_WM_ICON")?,
-        name: atom(b"_NET_WM_NAME")?,
-        utf8: atom(b"UTF8_STRING")?,
     };
-    // Windows coming and going are heard of too, beside the satellite,
-    // which as the window manager is the one to place them.
-    let watched = ChangeWindowAttributesAux::new()
-        .event_mask(EventMask::PROPERTY_CHANGE | EventMask::SUBSTRUCTURE_NOTIFY);
-    connection
-        .change_window_attributes(root, &watched)?
-        .check()?;
-    let (mut active, mut icons) = (true, true);
-    loop {
-        if active
-            && told
-                .send(Heard::Active(active_pid(&connection, root, atoms.active)))
-                .is_err()
-        {
-            return Ok(());
-        }
-        if icons
-            && told
-                .send(Heard::Icons(program_icons(&connection, root, &atoms)))
-                .is_err()
-        {
-            return Ok(());
-        }
-        (active, icons) = (false, false);
-        while !(active || icons) {
-            match connection.wait_for_event()? {
-                Event::PropertyNotify(changed) => {
-                    active = changed.atom == atoms.active;
-                    icons = [
-                        atoms.icon,
-                        atoms.name,
-                        AtomEnum::WM_NAME.into(),
-                        AtomEnum::WM_CLASS.into(),
-                    ]
-                    .contains(&changed.atom);
-                }
-                Event::MapNotify(_) | Event::UnmapNotify(_) | Event::DestroyNotify(_) => {
-                    icons = true;
-                }
-                _ => {}
-            }
-        }
+    let (reading, asked) = mpsc::channel();
+    if told
+        .send(Heard::Connected(Arc::clone(&connection), atoms, reading))
+        .is_err()
+    {
+        return Ok(());
     }
-}
-
-struct Atoms {
-    active: u32,
-    icon: u32,
-    name: u32,
-    utf8: u32,
-}
-
-fn program_icons(
-    connection: &x11rb::rust_connection::RustConnection,
-    root: u32,
-    atoms: &Atoms,
-) -> Vec<ProgramIcon> {
-    use x11rb::protocol::xproto::{
-        AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask, MapState,
-    };
-    let property = |window: u32, property: u32, kind: u32, longest: u32| {
-        connection
-            .get_property(false, window, property, kind, 0, longest)
-            .ok()?
+    for window in asked {
+        let icon = connection
+            .get_property(
+                false,
+                window,
+                atoms.icon,
+                AtomEnum::CARDINAL,
+                0,
+                u32::MAX / 4,
+            )?
             .reply()
             .ok()
-    };
-    let Some(tree) = connection
-        .query_tree(root)
-        .ok()
-        .and_then(|tree| tree.reply().ok())
-    else {
-        return Vec::new();
-    };
-    let shown = |window: u32| {
-        connection
-            .get_window_attributes(window)
-            .ok()
-            .and_then(|attributes| attributes.reply().ok())
-            .is_some_and(|attributes| attributes.map_state == MapState::VIEWABLE)
-    };
-    let watched = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
-    tree.children
-        .into_iter()
-        .filter(|&window| shown(window))
-        .filter_map(|window| {
-            let _ = connection.change_window_attributes(window, &watched);
-            let icon = property(window, atoms.icon, AtomEnum::CARDINAL.into(), u32::MAX / 4)?;
-            let image = largest_icon(&icon.value32()?.collect::<Vec<u32>>())?;
-            let class = property(
-                window,
-                AtomEnum::WM_CLASS.into(),
-                AtomEnum::STRING.into(),
-                1024,
-            )
-            .and_then(|class| {
-                // The instance, then the class, each ended by a nul.
-                let mut parts = class.value.split(|&byte| byte == 0);
-                parts
-                    .nth(1)
-                    .map(|class| String::from_utf8_lossy(class).into_owned())
-            })
-            .unwrap_or_default();
-            let title = property(window, atoms.name, atoms.utf8, 1024)
-                .filter(|name| !name.value.is_empty())
-                .or_else(|| {
-                    property(
-                        window,
-                        AtomEnum::WM_NAME.into(),
-                        AtomEnum::STRING.into(),
-                        1024,
-                    )
-                })
-                .map(|name| String::from_utf8_lossy(&name.value).into_owned())
-                .unwrap_or_default();
-            Some(ProgramIcon {
-                class,
-                title,
-                image: Arc::new(image),
-            })
-        })
-        .collect()
+            .and_then(|icon| largest_icon(&icon.value32()?.collect::<Vec<u32>>()));
+        if told.send(Heard::Icon(window, icon)).is_err() {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 fn largest_icon(numbers: &[u32]) -> Option<Image> {
@@ -443,82 +938,4 @@ fn largest_icon(numbers: &[u32]) -> Option<Image> {
         height,
         pixels,
     })
-}
-
-fn active_pid(
-    connection: &x11rb::rust_connection::RustConnection,
-    root: u32,
-    active: u32,
-) -> Option<u32> {
-    use x11rb::protocol::{
-        res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
-        xproto::{AtomEnum, ConnectionExt as _},
-    };
-    let window = connection
-        .get_property(false, root, active, AtomEnum::WINDOW, 0, 1)
-        .ok()?
-        .reply()
-        .ok()?
-        .value32()?
-        .next()
-        .filter(|&window| window != 0)?;
-    let spec = ClientIdSpec {
-        client: window,
-        mask: ClientIdMask::LOCAL_CLIENT_PID,
-    };
-    let ids = connection
-        .res_query_client_ids(&[spec])
-        .ok()?
-        .reply()
-        .ok()?;
-    ids.ids.first()?.value.first().copied()
-}
-
-impl Drop for X11Display {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.socket);
-        let _ = fs::remove_file(&self.lock);
-    }
-}
-
-fn installed(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|directory| directory.join(program).is_file())
-    })
-}
-
-fn lock_display(lock: &Path) -> io::Result<()> {
-    let written = |lock: &Path| {
-        fs::File::create_new(lock).and_then(|mut file| {
-            io::Write::write_all(
-                &mut file,
-                format!("{:>10}\n", std::process::id()).as_bytes(),
-            )
-        })
-    };
-    match written(lock) {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            let holder = fs::read_to_string(lock)?;
-            let running = holder
-                .trim()
-                .parse::<u32>()
-                .is_ok_and(|pid| Path::new(&format!("/proc/{pid}")).exists());
-            if running {
-                return Err(error);
-            }
-            fs::remove_file(lock)?;
-            written(lock)
-        }
-        other => other,
-    }
-}
-
-fn bind(socket: &Path) -> io::Result<UnixListener> {
-    if !Path::new(SOCKETS).is_dir() {
-        fs::create_dir_all(SOCKETS)?;
-        fs::set_permissions(SOCKETS, fs::Permissions::from_mode(0o1777))?;
-    }
-    // Left by a display whose lock is gone.
-    let _ = fs::remove_file(socket);
-    UnixListener::bind(socket)
 }

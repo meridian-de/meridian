@@ -1,16 +1,26 @@
-//! X11 apps, run by xwayland-satellite once the first connects.
+//! X11 apps, through the Xwayland Meridian runs.
 
 #![expect(
     clippy::unwrap_used,
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 mod support;
 
 use meridian_testing::{Copier, Session, Window, wait_until};
-use support::toplevels::{Dock, Told};
+use support::{
+    displays::{self, Ask, Outcome},
+    toplevels::{Dock, Told},
+};
 
 #[test]
 fn an_x11_app_opens_a_window_of_its_own() {
@@ -82,8 +92,7 @@ fn the_x11_app_in_front_keeps_most_of_the_graphics_memory() {
         kept("app-wayland.scope") == "drm/card/vram0 900"
     });
 
-    // Its window comes through the satellite's connection, as every X11
-    // app's does.
+    // Its window's surface is Xwayland's, as every X11 app's is.
     let gears = session.client(session.command("glxgears"));
     put_in(gears.id(), "app-gears.scope");
     compositor.wait_window("glxgears");
@@ -102,6 +111,10 @@ struct X11Window {
     frameless: bool,
     class: Option<&'static str>,
     icon: Option<u32>,
+    menu_at: Option<(i16, i16)>,
+    keys: Option<Arc<AtomicUsize>>,
+    size: Option<(u16, u16)>,
+    states: &'static [&'static str],
 }
 
 impl X11Window {
@@ -120,7 +133,7 @@ impl X11Window {
         std::thread::spawn(move || {
             let (connection, screen) = x11rb::connect(Some(&display)).expect("the X11 display");
             let screen = connection.setup().roots[screen].clone();
-            let (width, height) = (240u16, 160u16);
+            let (width, height) = self.size.unwrap_or((240, 160));
             let (depth, visual) = if self.argb {
                 let visual = screen
                     .allowed_depths
@@ -138,13 +151,14 @@ impl X11Window {
                 .create_colormap(ColormapAlloc::NONE, colormap, screen.root, visual)
                 .unwrap();
             let window = connection.generate_id().unwrap();
+            let (x, y) = self.menu_at.unwrap_or_default();
             connection
                 .create_window(
                     depth,
                     window,
                     screen.root,
-                    0,
-                    0,
+                    x,
+                    y,
                     width,
                     height,
                     0,
@@ -154,7 +168,8 @@ impl X11Window {
                         .background_pixel(0)
                         .border_pixel(0)
                         .colormap(colormap)
-                        .event_mask(EventMask::EXPOSURE),
+                        .override_redirect(u32::from(self.menu_at.is_some()))
+                        .event_mask(EventMask::EXPOSURE | EventMask::KEY_PRESS),
                 )
                 .unwrap();
             connection
@@ -177,7 +192,11 @@ impl X11Window {
             let pixels: Vec<u8> =
                 [0xC0u8, 0x60, 0x30, 0xFF].repeat(usize::from(width) * usize::from(height));
             loop {
-                if let Ok(Event::Expose(_)) = connection.wait_for_event() {
+                let event = connection.wait_for_event();
+                if let (Ok(Event::KeyPress(_)), Some(keys)) = (&event, &self.keys) {
+                    keys.fetch_add(1, Ordering::Relaxed);
+                }
+                if let Ok(Event::Expose(_)) = event {
                     connection
                         .put_image(
                             ImageFormat::Z_PIXMAP,
@@ -211,6 +230,18 @@ impl X11Window {
                 .unwrap()
                 .atom
         };
+        if !self.states.is_empty() {
+            let states: Vec<u32> = self.states.iter().map(|name| atom(name)).collect();
+            connection
+                .change_property32(
+                    PropMode::REPLACE,
+                    window,
+                    atom("_NET_WM_STATE"),
+                    AtomEnum::ATOM,
+                    &states,
+                )
+                .unwrap();
+        }
         if self.frameless {
             let motif = atom("_MOTIF_WM_HINTS");
             // Decorations named in the flags, and none of them.
@@ -251,6 +282,202 @@ fn close(color: [u8; 3], expected: [u8; 3]) -> bool {
         .iter()
         .zip(expected)
         .all(|(&channel, expected)| channel.abs_diff(expected) <= 6)
+}
+
+#[test]
+fn keys_typed_reach_the_x11_window_in_front() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let open = |title| {
+        let keys = Arc::new(AtomicUsize::new(0));
+        X11Window {
+            title,
+            keys: Some(Arc::clone(&keys)),
+            ..X11Window::default()
+        }
+        .open(&session);
+        (compositor.wait_window(title), keys)
+    };
+    let (first, first_keys) = open("first");
+    let (second, second_keys) = open("second");
+    for (window, keys, other) in [
+        (&first, &first_keys, &second_keys),
+        (&second, &second_keys, &first_keys),
+        (&first, &first_keys, &second_keys),
+    ] {
+        compositor.focus(window.id);
+        compositor.settle();
+        let (had, other_had) = (keys.load(Ordering::Relaxed), other.load(Ordering::Relaxed));
+        compositor.type_text("x");
+        wait_until("the key in the window in front", || {
+            keys.load(Ordering::Relaxed) > had
+        });
+        assert_eq!(
+            other.load(Ordering::Relaxed),
+            other_had,
+            "a key went behind"
+        );
+    }
+}
+
+#[test]
+fn an_x11_menu_shows_where_it_put_itself() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let _window = Window::open(compositor, "wayland");
+    compositor.wait_window("wayland");
+    X11Window {
+        title: "menu",
+        menu_at: Some((300, 200)),
+        ..X11Window::default()
+    }
+    .open(&session);
+    let blue = [0x30, 0x60, 0xC0];
+    wait_until("the menu drawn", || {
+        close(compositor.screenshot().pixel(300 + 120, 200 + 80), blue)
+    });
+    assert!(
+        compositor
+            .windows()
+            .iter()
+            .all(|window| window.title != "menu"),
+        "a menu made a window"
+    );
+}
+
+#[test]
+fn x11_apps_draw_at_the_scale_of_the_display() {
+    use x11rb::connection::Connection;
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let output = compositor.outputs().remove(0);
+    let ask = Ask {
+        scale: Some(2.0),
+        ..Ask::default()
+    };
+    let outcome = displays::configure(compositor.connect(), &output.name, &ask, false);
+    assert_eq!(outcome, Outcome::Succeeded);
+    wait_until("the scale taken", || {
+        compositor.output(&output.name).width == output.width / 2
+    });
+    X11Window {
+        title: "scaled",
+        frameless: true,
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("scaled");
+    compositor.settle();
+    // Shown pixel for pixel: half as large in the layout.
+    let window = compositor.window(window.id);
+    assert_eq!((window.width, window.height), (120, 80));
+    let display = session
+        .environment()
+        .into_iter()
+        .find(|(name, _)| *name == "DISPLAY")
+        .map(|(_, display)| display)
+        .unwrap();
+    let (connection, screen) = x11rb::connect(Some(&display)).unwrap();
+    let root = &connection.setup().roots[screen];
+    assert_eq!(i32::from(root.width_in_pixels), output.width);
+}
+
+#[test]
+fn an_x11_window_shown_fullscreen_opens_fullscreen() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    X11Window {
+        title: "game",
+        states: &["_NET_WM_STATE_FULLSCREEN"],
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("game");
+    compositor.settle();
+    let window = compositor.window(window.id);
+    let output = compositor.outputs().remove(0);
+    assert!(window.fullscreen, "not fullscreen");
+    assert_eq!(
+        (window.x, window.y, window.width, window.height),
+        (output.x, output.y, output.width, output.height)
+    );
+}
+
+#[test]
+fn an_x11_window_shown_maximized_opens_maximized() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    X11Window {
+        title: "editor",
+        states: &[
+            "_NET_WM_STATE_MAXIMIZED_VERT",
+            "_NET_WM_STATE_MAXIMIZED_HORZ",
+        ],
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("editor");
+    compositor.settle();
+    assert!(compositor.window(window.id).maximized, "not maximized");
+}
+
+#[test]
+fn an_x11_window_placed_by_itself_over_a_display_is_a_fullscreen_window() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let output = compositor.outputs().remove(0);
+    let size = (
+        u16::try_from(output.width).unwrap(),
+        u16::try_from(output.height).unwrap(),
+    );
+    let keys = Arc::new(AtomicUsize::new(0));
+    X11Window {
+        title: "game",
+        menu_at: Some((0, 0)),
+        size: Some(size),
+        keys: Some(Arc::clone(&keys)),
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("game");
+    compositor.focus(window.id);
+    compositor.settle();
+    assert!(compositor.window(window.id).fullscreen, "not fullscreen");
+    compositor.type_text("x");
+    wait_until("the key in the game", || keys.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn an_x11_window_is_of_its_app_s_process() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    X11Window {
+        title: "client",
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("client");
+    assert_eq!(
+        u32::try_from(window.pid).unwrap(),
+        std::process::id(),
+        "the X11 window's process, not Xwayland's"
+    );
+}
+
+#[test]
+fn an_x11_window_that_draws_no_frame_gets_a_titlebar() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    X11Window {
+        title: "client",
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("client");
+    compositor.settle();
+    let window = compositor.window(window.id);
+    assert_eq!(window.width, 240);
+    assert!(window.height > 160, "no titlebar: {}", window.height);
 }
 
 #[test]

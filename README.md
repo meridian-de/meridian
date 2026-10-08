@@ -5,8 +5,8 @@ The compositor draws and arranges the windows, with workspaces, an overview, til
 glass on the GPU. Around it are a top bar and dock, a lock screen, a login screen that
 starts the session, a settings app, an xdg-desktop-portal backend for screenshots,
 screen sharing and remote input, a polkit agent, and small daemons for sound,
-brightness and how much video memory the focused app keeps. X11 apps run through
-xwayland-satellite.
+brightness and how much video memory the focused app keeps. X11 apps run in Xwayland,
+which the compositor starts and manages.
 
 ## Building and installing
 

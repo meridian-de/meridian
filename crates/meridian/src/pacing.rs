@@ -28,10 +28,7 @@ use smithay::{
     },
 };
 
-use crate::{
-    state::{ClientState, State},
-    window::WindowId,
-};
+use crate::{state::State, window::WindowId};
 
 const HIDDEN_PACE: Duration = Duration::from_secs(1);
 
@@ -68,9 +65,8 @@ impl State {
         let display = self.display.clone();
         let any = !released.is_empty();
         for client in released {
-            if let Some(data) = client.get_data::<ClientState>() {
-                data.compositor_state.blocker_cleared(self, &display);
-            }
+            self.client_compositor_state(&client)
+                .blocker_cleared(self, &display);
         }
         any
     }

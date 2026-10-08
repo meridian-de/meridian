@@ -4,8 +4,6 @@
 
 use std::{ffi::OsString, path::PathBuf};
 
-use smithay::reexports::wayland_server::Resource;
-
 use crate::{
     state::State,
     window::{Window, WindowId},
@@ -19,7 +17,7 @@ impl State {
         if !self.shell.desktop.behaviour.swallow_terminals || window.parent().is_some() {
             return None;
         }
-        let mut pid = parent_pid(self.client_pid(window)?)?;
+        let mut pid = parent_pid(self.app_pid(window)?)?;
         for _ in 0..ANCESTORS {
             if pid <= 1 {
                 return None;
@@ -29,9 +27,7 @@ impl State {
                 .windows
                 .iter()
                 .filter(|other| {
-                    other.id != id
-                        && other.parent().is_none()
-                        && self.client_pid(other) == Some(pid)
+                    other.id != id && other.parent().is_none() && self.app_pid(other) == Some(pid)
                 })
                 .collect();
             if !theirs.is_empty() {
@@ -135,11 +131,6 @@ impl State {
             }
         }
         id
-    }
-
-    fn client_pid(&self, window: &Window) -> Option<i32> {
-        let client = window.wl_surface().client()?;
-        Some(client.get_credentials(&self.display).ok()?.pid)
     }
 
     fn is_terminal(&self, app_id: &str) -> bool {

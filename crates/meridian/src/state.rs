@@ -76,7 +76,9 @@ use smithay::{
         xdg_system_bell::XdgSystemBellState,
         xdg_toplevel_icon::XdgToplevelIconManager,
         xdg_toplevel_tag::XdgToplevelTagManager,
+        xwayland_shell::XWaylandShellState,
     },
+    xwayland::X11Surface,
 };
 
 use crate::{
@@ -124,7 +126,7 @@ use crate::{
     window::{Window, WindowId},
     window_sizes::WindowSizes,
     workspaces::{WorkspaceList, Workspaces},
-    x11::X11Display,
+    x11::Xwayland,
 };
 
 /// The frame clock's tick while no output has a refresh rate.
@@ -175,7 +177,8 @@ pub struct State {
     pub session: Option<DesktopSession>,
     /// Whether the session's start and end are heard.
     pub sounds: bool,
-    pub x11: Option<X11Display>,
+    /// Running X11 apps, unless the config leaves them out.
+    pub x11: Option<Xwayland>,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
     pub waits: Waits,
@@ -204,6 +207,7 @@ pub struct State {
 
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
+    pub xwayland_shell_state: XWaylandShellState,
     pub _xdg_decoration_state: XdgDecorationState,
     pub _xdg_dialog_state: XdgDialogState,
     pub shm_state: ShmState,
@@ -276,6 +280,9 @@ pub struct Shell {
     pub pointer: Point<f64, Logical>,
     /// What a client drags, drawn at the pointer.
     pub drag_icon: Option<DragIcon>,
+    /// X11 menus and tooltips shown, bottom to top, drawn over the windows
+    /// where they put themselves.
+    pub x11_menus: Vec<X11Surface>,
     /// Apps' text fields and the input method typing into them.
     pub text_input: TextInput,
     /// The wallpaper's picture: the one shown, and the URI of the one
@@ -598,6 +605,7 @@ impl State {
             backend,
             compositor_state: CompositorState::new_v6::<Self>(&dh),
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
+            xwayland_shell_state: XWaylandShellState::new::<Self>(&dh),
             _xdg_decoration_state: XdgDecorationState::new::<Self>(&dh),
             _xdg_dialog_state: XdgDialogState::new::<Self>(&dh),
             shm_state: ShmState::new::<Self>(&dh, Vec::new()),
@@ -876,17 +884,6 @@ impl State {
         }
     }
 
-    /// Holds an X11 display for X11 apps, named in the environment of what
-    /// is started from now on.
-    pub fn open_x11(&mut self) {
-        let Some(mut x11) = X11Display::open() else {
-            return;
-        };
-        self.environment.push(("DISPLAY".into(), x11.name().into()));
-        x11.watch(&self.loop_handle);
-        self.x11 = Some(x11);
-    }
-
     /// Runs a shell command in the session, reaped once it ends.
     pub fn spawn(&self, command: &str) {
         self.run_command(command);
@@ -943,27 +940,11 @@ impl State {
     }
 
     pub fn add_client(&mut self, stream: UnixStream) {
-        match self
+        if let Err(error) = self
             .display
             .insert_client(stream, Arc::new(ClientState::default()))
         {
-            Ok(client) => {
-                if let (Some(x11), Ok(credentials)) =
-                    (&mut self.x11, client.get_credentials(&self.display))
-                {
-                    x11.connected(&client, credentials.pid);
-                    // It takes the clipboard's device a moment after it
-                    // connects, and nothing tells when.
-                    for msec in [100, 500, 2000] {
-                        let timer = Timer::from_duration(Duration::from_millis(msec));
-                        let _ = self.loop_handle.insert_source(timer, |_, (), state| {
-                            state.show_selection_to_x11();
-                            TimeoutAction::Drop
-                        });
-                    }
-                }
-            }
-            Err(error) => tracing::warn!("client refused: {error}"),
+            tracing::warn!("client refused: {error}");
         }
     }
 
@@ -1107,6 +1088,7 @@ impl State {
         self.shell.finish_animations(now);
         let live = self.draw_live_pictures();
         self.tell_outputs();
+        self.tell_x11();
         // A display still to show an earlier frame lets its clients draw
         // once it has, at its own pace.
         let taking: Vec<Output> = self
@@ -1117,6 +1099,7 @@ impl State {
             .cloned()
             .collect();
         let hidden = self.tell_drawn(live, &taking);
+        self.tell_x11_menus_drawn();
         if let Some(next) = self.tell_hidden(&hidden) {
             self.frame_at(next);
         }

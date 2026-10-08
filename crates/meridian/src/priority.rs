@@ -3,7 +3,6 @@
 //! each as the settings ask and where the system lets it.
 
 use meridian_dmem::Places;
-use smithay::reexports::wayland_server::Resource;
 
 use crate::{
     control::{Prioritized, Response},
@@ -83,18 +82,9 @@ impl State {
         );
         let window = focused.and_then(|id| self.shell.window(id));
         let app = window.map(crate::window::Window::app_id);
-        let client =
-            window.and_then(|window| self.display.get_client(window.wl_surface().id()).ok());
-        let x11 = self
-            .x11
-            .as_ref()
-            .filter(|x11| client.is_some() && x11.satellite == client);
-        let pid = match x11 {
-            Some(x11) => x11.active_pid,
-            None => client
-                .and_then(|client| client.get_credentials(&self.display).ok())
-                .and_then(|credentials| u32::try_from(credentials.pid).ok()),
-        };
+        let pid = window
+            .and_then(|window| self.app_pid(window))
+            .and_then(|pid| u32::try_from(pid).ok());
         let Some(priority) = &mut self.priority else {
             return;
         };

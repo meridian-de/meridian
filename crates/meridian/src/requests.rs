@@ -438,11 +438,7 @@ impl State {
     }
 
     fn pid_of(&self, window: &Window) -> i32 {
-        self.display
-            .get_client(window.wl_surface().id())
-            .ok()
-            .and_then(|client| client.get_credentials(&self.display).ok())
-            .map_or(0, |credentials| credentials.pid)
+        self.app_pid(window).unwrap_or(0)
     }
 
     pub(crate) fn windows_info(&self, matching: Option<&WindowMatch>) -> Vec<WindowInfo> {

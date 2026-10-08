@@ -1,6 +1,6 @@
 //! A client's toplevel window, as Meridian manages it.
 
-use std::{fmt, sync::Arc, time::Instant};
+use std::{cell::Cell, fmt, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
 use smithay::{
@@ -19,6 +19,7 @@ use smithay::{
         },
         xdg_toplevel_tag::XdgToplevelTagSurfaceData,
     },
+    xwayland::X11Surface,
 };
 
 use crate::{
@@ -72,6 +73,12 @@ pub enum Anchor {
 pub struct Window {
     pub id: WindowId,
     pub surface: SurfaceWindow,
+    root: WlSurface,
+    x11_asked: Cell<X11Asked>,
+    /// The surface of the window an X11 dialog is transient for.
+    pub x11_parent: Option<WlSurface>,
+    /// The process of an X11 window's app, as the X11 server knew it.
+    pub x11_pid: Option<i32>,
     /// Top left of the frame, titlebar included, in the layout.
     pub location: Point<i32, Logical>,
     pub mapped: bool,
@@ -102,8 +109,6 @@ pub struct Window {
     pub decorated: bool,
     /// The client asked for server-side decorations.
     pub wants_frame: bool,
-    /// Made by an X11 app, through the satellite.
-    pub x11: bool,
     /// A rule's word on Meridian's shadow and corners for it.
     pub shadow: Option<bool>,
     /// A rule keeps the titlebar off its frame.
@@ -188,11 +193,39 @@ impl Default for ElementIds {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct X11Asked {
+    size: Option<Size<i32, Logical>>,
+    maximized: bool,
+    fullscreen: bool,
+    activated: bool,
+    resizing: bool,
+}
+
 impl Window {
     pub fn new(id: WindowId, toplevel: ToplevelSurface, workspace: WorkspaceId) -> Self {
+        let root = toplevel.wl_surface().clone();
+        Self::of(
+            id,
+            SurfaceWindow::new_wayland_window(toplevel),
+            root,
+            workspace,
+        )
+    }
+
+    /// An X11 app's window, drawn on `root`.
+    pub fn new_x11(id: WindowId, x11: X11Surface, root: WlSurface, workspace: WorkspaceId) -> Self {
+        Self::of(id, SurfaceWindow::new_x11_window(x11), root, workspace)
+    }
+
+    fn of(id: WindowId, surface: SurfaceWindow, root: WlSurface, workspace: WorkspaceId) -> Self {
         Self {
             id,
-            surface: SurfaceWindow::new_wayland_window(toplevel),
+            surface,
+            root,
+            x11_asked: Cell::default(),
+            x11_parent: None,
+            x11_pid: None,
             location: Point::default(),
             mapped: false,
             minimized: false,
@@ -209,7 +242,6 @@ impl Window {
             activated: false,
             decorated: false,
             wants_frame: false,
-            x11: false,
             shadow: None,
             titlebar_off: false,
             placed: false,
@@ -236,12 +268,187 @@ impl Window {
         }
     }
 
-    pub fn toplevel(&self) -> &ToplevelSurface {
-        self.surface.toplevel().expect("only Wayland windows")
+    /// The xdg toplevel of a Wayland app's window.
+    pub fn toplevel(&self) -> Option<&ToplevelSurface> {
+        self.surface.toplevel()
+    }
+
+    /// The X11 window of an X11 app's window.
+    pub fn x11(&self) -> Option<&X11Surface> {
+        self.surface.x11_surface()
     }
 
     pub fn wl_surface(&self) -> &WlSurface {
-        self.toplevel().wl_surface()
+        &self.root
+    }
+
+    /// The size the client was last asked to take, if any.
+    pub fn asked_size(&self) -> Option<Size<i32, Logical>> {
+        match self.toplevel() {
+            Some(toplevel) => toplevel.with_pending_state(|state| state.size),
+            None => self.x11_asked.get().size,
+        }
+    }
+
+    /// Asks the client to take `size`, or a size of its own, at the next
+    /// configure.
+    pub fn ask_size(&self, size: Option<Size<i32, Logical>>) {
+        match self.toplevel() {
+            Some(toplevel) => toplevel.with_pending_state(|state| state.size = size),
+            None => self.x11_asked.set(X11Asked {
+                size,
+                ..self.x11_asked.get()
+            }),
+        }
+    }
+
+    fn taken_size(&self) -> Option<Size<i32, Logical>> {
+        match (self.toplevel(), self.x11()) {
+            (Some(toplevel), _) => {
+                toplevel.with_committed_state(|state| state.and_then(|state| state.size))
+            }
+            (None, Some(x11)) => {
+                let extents = x11.frame_extents();
+                let shadows =
+                    Size::from((extents.left + extents.right, extents.top + extents.bottom));
+                Some(x11.last_configure().size - shadows)
+            }
+            (None, None) => None,
+        }
+    }
+
+    /// Sets or clears a state the client is told at the next configure:
+    /// whether that changed it.
+    pub fn ask_state(&self, asked: XdgState, on: bool) -> bool {
+        if let Some(toplevel) = self.toplevel() {
+            return toplevel.with_pending_state(|state| {
+                let changed = state.states.contains(asked) != on;
+                if on {
+                    state.states.set(asked);
+                } else {
+                    state.states.unset(asked);
+                }
+                changed
+            });
+        }
+        let mut x11 = self.x11_asked.get();
+        let flag = match asked {
+            XdgState::Maximized => &mut x11.maximized,
+            XdgState::Fullscreen => &mut x11.fullscreen,
+            XdgState::Activated => &mut x11.activated,
+            XdgState::Resizing => &mut x11.resizing,
+            _ => return false,
+        };
+        let changed = *flag != on;
+        *flag = on;
+        self.x11_asked.set(x11);
+        changed
+    }
+
+    fn has_state(&self, asked: XdgState) -> bool {
+        if let Some(toplevel) = self.toplevel() {
+            return toplevel.with_pending_state(|pending| pending.states.contains(asked));
+        }
+        let x11 = self.x11_asked.get();
+        match asked {
+            XdgState::Maximized => x11.maximized,
+            XdgState::Fullscreen => x11.fullscreen,
+            XdgState::Activated => x11.activated,
+            XdgState::Resizing => x11.resizing,
+            _ => false,
+        }
+    }
+
+    /// Whether the client was told anything yet; an X11 window always was.
+    pub fn configured(&self) -> bool {
+        self.toplevel()
+            .is_none_or(ToplevelSurface::is_initial_configure_sent)
+    }
+
+    /// Tells the client what changed since it was last told: its size and
+    /// states and, for an X11 window, where it is in the layout.
+    pub fn configure(&self) {
+        match (self.toplevel(), self.x11()) {
+            (Some(toplevel), _) => {
+                toplevel.send_pending_configure();
+            }
+            (None, Some(_)) => self.configure_x11(),
+            (None, None) => {}
+        }
+    }
+
+    /// Tells the client its size and states even when nothing changed, as
+    /// toolkits asking for what a window already is wait to hear.
+    pub fn configure_anyway(&self) {
+        match (self.toplevel(), self.x11()) {
+            (Some(toplevel), _) => {
+                toplevel.send_configure();
+            }
+            (None, Some(_)) => self.configure_x11(),
+            (None, None) => {}
+        }
+    }
+
+    fn configure_x11(&self) {
+        // A window placed by itself is not configured.
+        let Some(x11) = self.x11().filter(|x11| !x11.is_override_redirect()) else {
+            return;
+        };
+        let asked = self.x11_asked.get();
+        let _ = x11.set_maximized(asked.maximized);
+        let _ = x11.set_fullscreen(asked.fullscreen);
+        let _ = x11.set_activated(asked.activated);
+        let _ = x11.configure(self.x11_place(x11));
+    }
+
+    fn x11_place(&self, x11: &X11Surface) -> Rectangle<i32, Logical> {
+        let extents = x11.frame_extents();
+        let shadows = Size::from((extents.left + extents.right, extents.top + extents.bottom));
+        let size = self
+            .x11_asked
+            .get()
+            .size
+            .map_or_else(|| x11.last_configure().size, |size| size + shadows);
+        let origin = self.content_origin() - Point::from((extents.left, extents.top));
+        Rectangle::new(origin, size)
+    }
+
+    /// Whether a resize by hand is over and the client has drawn its end:
+    /// the size last asked, no longer resizing. A commit for a configure
+    /// sent before the last one, as a client drawing on while it catches
+    /// up, is not the size that ends it.
+    pub fn resize_settled(&self) -> bool {
+        let Some(toplevel) = self.toplevel() else {
+            return !self.has_state(XdgState::Resizing) && self.caught_up();
+        };
+        let asked = toplevel
+            .with_pending_state(|state| (state.size, state.states.contains(XdgState::Resizing)));
+        let taken = toplevel.with_committed_state(|state| {
+            state.map(|state| (state.size, state.states.contains(XdgState::Resizing)))
+        });
+        taken == Some(asked) && !asked.1
+    }
+
+    /// Tells an X11 window where it now is, when that moved: X11 apps
+    /// place their menus by it.
+    pub fn tell_place(&self) {
+        if let Some(x11) = self.x11().filter(|x11| !x11.is_override_redirect()) {
+            let place = self.x11_place(x11);
+            if x11.last_configure().loc != place.loc {
+                let _ = x11.configure(place);
+            }
+        }
+    }
+
+    /// Asks the client to close the window.
+    pub fn close(&self) {
+        match (self.toplevel(), self.x11()) {
+            (Some(toplevel), _) => toplevel.send_close(),
+            (None, Some(x11)) => {
+                let _ = x11.close();
+            }
+            (None, None) => {}
+        }
     }
 
     /// Mapped and neither minimized nor aside: on screen, and taking input,
@@ -289,18 +496,19 @@ impl Window {
 
     /// Whether the client has taken the size last asked of it.
     pub fn caught_up(&self) -> bool {
-        let toplevel = self.toplevel();
-        let asked = toplevel.with_pending_state(|state| state.size);
-        let taken = toplevel.with_committed_state(|state| state.and_then(|state| state.size));
-        asked == taken
+        let asked = self.asked_size();
+        // An X11 window asked no size keeps its own.
+        if self.x11().is_some() && asked.is_none() {
+            return true;
+        }
+        asked == self.taken_size()
     }
 
     /// Where the frame goes once the client has taken the size last asked of
     /// it.
     pub fn target_frame(&self) -> Rectangle<i32, Logical> {
-        let toplevel = self.toplevel();
-        let asked = toplevel.with_pending_state(|state| state.size);
-        let taken = toplevel.with_committed_state(|state| state.and_then(|state| state.size));
+        let asked = self.asked_size();
+        let taken = self.taken_size();
         let size = match asked {
             Some(size) if asked != taken => size,
             _ => self.surface.geometry().size,
@@ -314,7 +522,7 @@ impl Window {
     /// Where the frame goes resized by hand, once the client takes the size
     /// last asked of it.
     pub fn asked_frame(&self) -> Rectangle<i32, Logical> {
-        let asked = self.toplevel().with_pending_state(|state| state.size);
+        let asked = self.asked_size();
         match (self.resize_anchor, asked) {
             (Some((edges, grabbed)), Some(size)) => {
                 let size = Size::from((size.w, size.h + self.titlebar_height()));
@@ -327,7 +535,7 @@ impl Window {
     /// Where the client's window is asked to be while it fills a tile.
     pub fn asked_content(&self) -> Option<Rectangle<i32, Logical>> {
         self.tile()?;
-        let size = self.toplevel().with_pending_state(|state| state.size)?;
+        let size = self.asked_size()?;
         Some(Rectangle::new(self.content_origin(), size))
     }
 
@@ -414,29 +622,17 @@ impl Window {
         ]
         .into_iter()
         .chain(TILED.map(|edge| (edge, tiled)));
-        self.toplevel().with_pending_state(|state| {
-            let mut changed = false;
-            for (told, on) in told {
-                changed |= state.states.contains(told) != on;
-                if on {
-                    state.states.set(told);
-                } else {
-                    state.states.unset(told);
-                }
-            }
-            changed
-        })
+        let mut changed = false;
+        for (told, on) in told {
+            changed |= self.ask_state(told, on);
+        }
+        changed
     }
 
     /// Square, without a shadow: fullscreen or covering an output, or
     /// fitted to one without room around it.
     pub fn square(&self) -> bool {
         self.fullscreen() || self.covering.is_some() || (self.fit != Fit::Floating && !self.gapped)
-    }
-
-    fn has_state(&self, state: XdgState) -> bool {
-        self.toplevel()
-            .with_pending_state(|pending| pending.states.contains(state))
     }
 
     pub fn titlebar_height(&self) -> i32 {
@@ -472,11 +668,19 @@ impl Window {
     }
 
     pub fn title(&self) -> String {
+        if let Some(x11) = self.x11() {
+            return x11.title();
+        }
         self.role_attribute(|data| data.title.clone())
             .unwrap_or_default()
     }
 
+    /// The app id, or an X11 window's class, which desktop entries name in
+    /// `StartupWMClass`.
     pub fn app_id(&self) -> String {
+        if let Some(x11) = self.x11() {
+            return x11.class();
+        }
         self.role_attribute(|data| data.app_id.clone())
             .unwrap_or_default()
     }
@@ -506,14 +710,21 @@ impl Window {
         })
     }
 
+    /// The surface of the window it belongs to.
     pub fn parent(&self) -> Option<WlSurface> {
-        self.toplevel().parent()
+        match self.toplevel() {
+            Some(toplevel) => toplevel.parent(),
+            None => self.x11_parent.clone(),
+        }
     }
 
     /// A dialog its parent cannot be used past: one that says so, or one
     /// another app made the parent of, as a portal's dialog is, which can
     /// only have been through xdg-foreign.
     pub fn modal(&self) -> bool {
+        if let Some(x11) = self.x11() {
+            return x11.is_modal();
+        }
         self.role_attribute(|data| Some(data.dialog_hint)) == Some(ToplevelDialogHint::Modal)
             || self
                 .parent()
@@ -521,6 +732,12 @@ impl Window {
     }
 
     fn size_limits(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {
+        if let Some(x11) = self.x11() {
+            return (
+                x11.min_size().unwrap_or_default(),
+                x11.max_size().unwrap_or_default(),
+            );
+        }
         with_states(self.wl_surface(), |states| {
             let mut cached = states.cached_state.get::<SurfaceCachedState>();
             let current = cached.current();

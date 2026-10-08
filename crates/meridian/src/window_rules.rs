@@ -54,15 +54,13 @@ impl State {
         } else {
             DecorationMode::ClientSide
         };
-        let toplevel = window.toplevel().clone();
-        let fitted = window.fitted();
-        toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
-        match fitted {
+        if let Some(toplevel) = window.toplevel() {
+            toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
+        }
+        match window.fitted() {
             // What the client is asked to fill gains or loses the titlebar.
             true => self.refit(id),
-            false if toplevel.is_initial_configure_sent() => {
-                toplevel.send_pending_configure();
-            }
+            false if window.configured() => window.configure(),
             false => {}
         }
     }

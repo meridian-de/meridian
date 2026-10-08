@@ -16,7 +16,7 @@ use crate::{
     control::{self, ControlSocket, Reply, Request, Response, Subscriber},
     settings::Desktop,
     state::State,
-    x11::X11Display,
+    x11::Xwayland,
 };
 
 enum Message {
@@ -82,7 +82,7 @@ impl Instance {
                 };
                 match setup() {
                     Ok((mut event_loop, mut state, sender)) => {
-                        let x11 = state.x11.as_ref().map(X11Display::name);
+                        let x11 = state.x11.as_ref().map(Xwayland::name);
                         let _ = started.send(Ok((sender, x11)));
                         let ran = state.run(&mut event_loop);
                         state.remember_window_sizes();

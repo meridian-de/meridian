@@ -89,7 +89,7 @@ fn read(file: &Path) -> HashMap<String, Kept> {
 
 fn kept_app(window: &Window) -> Option<String> {
     let app = window.app_id();
-    (!window.x11
+    (window.x11().is_none()
         && window.parent().is_none()
         && !window.modal()
         && !window.picture_in_picture

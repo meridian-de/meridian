@@ -35,8 +35,7 @@ pub struct Config {
     /// Be the desktop session: name it to D-Bus and systemd, and start the
     /// autostart programs.
     pub desktop_session: bool,
-    /// Hold an X11 display for X11 apps, run by xwayland-satellite once one
-    /// connects.
+    /// Run Xwayland for X11 apps.
     pub x11: bool,
     /// The file each app's last window size is kept in for the next start;
     /// with none, it lasts while Meridian runs.

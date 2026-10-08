@@ -1,6 +1,6 @@
 //! Smithay's protocol callbacks, handed on to the shell.
 
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{os::fd::OwnedFd, sync::atomic::Ordering, time::Duration};
 
 use smithay::{
     backend::{input::InputTime, renderer::utils::on_commit_buffer_handler},
@@ -66,6 +66,7 @@ use smithay::{
         },
         xdg_foreign::{XdgForeignHandler, XdgForeignState},
     },
+    xwayland::XWaylandClientData,
 };
 
 use crate::{
@@ -85,6 +86,9 @@ impl CompositorHandler for State {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        if let Some(xwayland) = client.get_data::<XWaylandClientData>() {
+            return &xwayland.compositor_state;
+        }
         &client
             .get_data::<ClientState>()
             .expect("every client has its state")
@@ -166,7 +170,9 @@ impl SeatHandler for State {
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
         self.text_input_focus(focused);
         let client = focused.and_then(|surface| self.display.get_client(surface.id()).ok());
-        self.show_selection_to_x11_beside(client);
+        set_data_device_focus(&self.display, seat, client.clone());
+        set_primary_focus(&self.display, seat, client);
+        self.focus_x11(focused);
         // A window given the shortcuts back has them to itself again once it
         // has the keyboard again.
         if let Some(inhibitor) =
@@ -180,37 +186,24 @@ impl SeatHandler for State {
 impl SelectionHandler for State {
     type SelectionUserData = ();
 
-    fn new_selection(&mut self, _: SelectionTarget, _: Option<SelectionSource>, _: Seat<Self>) {
-        // Taken once this returns.
-        self.loop_handle.insert_idle(State::show_selection_to_x11);
-    }
-}
-
-impl State {
-    /// Offers what is copied to X11 apps too: only a client with the
-    /// keyboard is offered it, and the satellite puts it on the X11
-    /// clipboard only once offered, so it is given the keyboard's place
-    /// for as long as that takes. Otherwise a program reading the X11
-    /// clipboard, as terminal programs may, finds nothing there while
-    /// no X11 window has the keyboard.
-    pub(crate) fn show_selection_to_x11(&mut self) {
-        let focused = self
-            .seat
-            .get_keyboard()
-            .and_then(|keyboard| keyboard.current_focus())
-            .and_then(|surface| self.display.get_client(surface.id()).ok());
-        self.show_selection_to_x11_beside(focused);
+    fn new_selection(
+        &mut self,
+        target: SelectionTarget,
+        source: Option<SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
+        self.offer_selection_to_x11(target, source.map(|source| source.mime_types()));
     }
 
-    fn show_selection_to_x11_beside(&mut self, focused: Option<Client>) {
-        let seat = self.seat.clone();
-        let satellite = self.x11.as_ref().and_then(|x11| x11.satellite.clone());
-        if let Some(satellite) = satellite.filter(|satellite| focused.as_ref() != Some(satellite)) {
-            set_data_device_focus(&self.display, &seat, Some(satellite.clone()));
-            set_primary_focus(&self.display, &seat, Some(satellite));
-        }
-        set_data_device_focus(&self.display, &seat, focused.clone());
-        set_primary_focus(&self.display, &seat, focused);
+    fn send_selection(
+        &mut self,
+        target: SelectionTarget,
+        mime_type: String,
+        fd: OwnedFd,
+        _seat: Seat<Self>,
+        _user_data: &(),
+    ) {
+        self.read_x11_selection(target, mime_type, fd);
     }
 }
 
@@ -524,7 +517,7 @@ impl State {
             .shell
             .windows
             .iter_mut()
-            .find(|window| window.toplevel() == toplevel);
+            .find(|window| window.toplevel() == Some(toplevel));
         if let Some(window) = window {
             window.wants_frame = asked == DecorationMode::ServerSide;
             let id = window.id;

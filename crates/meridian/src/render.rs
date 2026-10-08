@@ -211,6 +211,13 @@ pub fn output_elements(
     for placed in shell.method_popups() {
         painter.method_popup(&placed.popup.surface, placed.place.loc);
     }
+    if shell.overview.is_none() {
+        for menu in shell.x11_menus.iter().rev() {
+            if let Some(surface) = menu.wl_surface() {
+                painter.method_popup(&surface, menu.last_configure().loc);
+            }
+        }
+    }
     // A window's menu goes right over it, under what is over the window.
     let leaving = &shell.leaving;
     let leaving_over = |painter: &mut Painter, window: Option<WindowId>| {

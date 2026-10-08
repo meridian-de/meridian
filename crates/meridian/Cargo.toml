@@ -54,6 +54,7 @@ features = [
     "desktop",
     "renderer_gl",
     "wayland_frontend",
+    "xwayland",
 ]
 
 [dev-dependencies]

@@ -47,11 +47,12 @@ impl State {
             .lock()
             .expect("the window dragged")
             .clone()?;
-        let window = self
-            .shell
-            .windows
-            .iter()
-            .find(|window| window.mapped && window.toplevel().xdg_toplevel() == &toplevel)?;
+        let window = self.shell.windows.iter().find(|window| {
+            window.mapped
+                && window
+                    .toplevel()
+                    .is_some_and(|window| window.xdg_toplevel() == &toplevel)
+        })?;
         Some((window.id, offset))
     }
 
@@ -152,13 +153,15 @@ impl Dispatch2<XdgToplevelDragV1, State> for Dragging {
                 y_offset,
             } => {
                 let mut attached = self.attached.lock().expect("the window dragged");
-                let held =
-                    attached.as_ref().is_some_and(|(held, _)| {
-                        held.is_alive()
-                            && state.shell.windows.iter().any(|window| {
-                                window.mapped && window.toplevel().xdg_toplevel() == held
-                            })
-                    });
+                let held = attached.as_ref().is_some_and(|(held, _)| {
+                    held.is_alive()
+                        && state.shell.windows.iter().any(|window| {
+                            window.mapped
+                                && window
+                                    .toplevel()
+                                    .is_some_and(|window| window.xdg_toplevel() == held)
+                        })
+                });
                 if held {
                     resource.post_error(
                         xdg_toplevel_drag_v1::Error::ToplevelAttached,

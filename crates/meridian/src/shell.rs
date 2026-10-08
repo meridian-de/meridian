@@ -80,9 +80,21 @@ pub fn output_area(output: &Output) -> Rectangle<i32, Logical> {
 impl State {
     pub(crate) fn add_window(&mut self, toplevel: ToplevelSurface) {
         let id = self.shell.next_window_id();
+        Self::watch_window(id, toplevel.wl_surface());
+        let workspace = self.current_workspace();
+        let prompt = toplevel
+            .wl_surface()
+            .client()
+            .is_some_and(|client| self.is_prompt(&client));
+        let mut window = Window::new(id, toplevel, workspace);
+        window.prompt = prompt;
+        self.shell.windows.push(window);
+    }
+
+    pub(crate) fn watch_window(id: WindowId, surface: &WlSurface) {
         // Once a commit takes the buffer away, what the window showed is
         // gone: it is drawn for the way out before.
-        add_pre_commit_hook::<Self, _>(toplevel.wl_surface(), move |state, _, surface| {
+        add_pre_commit_hook::<Self, _>(surface, move |state, _, surface| {
             let unmapping = with_states(surface, |states| {
                 matches!(
                     states
@@ -99,20 +111,9 @@ impl State {
         });
         // A client that quits takes its surfaces with it, and Smithay forgets
         // what they showed in a hook of its own, run after this one.
-        add_destruction_hook::<Self, _>(toplevel.wl_surface(), |state, surface| {
+        add_destruction_hook::<Self, _>(surface, |state, surface| {
             state.remove_window(surface);
         });
-        let workspace = self.current_workspace();
-        let prompt = toplevel
-            .wl_surface()
-            .client()
-            .is_some_and(|client| self.is_prompt(&client));
-        let x11 = self.x11.as_ref().and_then(|x11| x11.satellite.as_ref());
-        let from_x11 = x11.is_some() && toplevel.wl_surface().client().as_ref() == x11;
-        let mut window = Window::new(id, toplevel, workspace);
-        window.prompt = prompt;
-        window.x11 = from_x11;
-        self.shell.windows.push(window);
     }
 
     fn play_closing(&mut self, id: WindowId) {
@@ -211,55 +212,20 @@ impl State {
             return;
         };
         window.surface.on_commit();
-        let toplevel = window.toplevel().clone();
         let id = window.id;
         let was_mapped = window.mapped;
+        let configured = window.configured();
         if let Some(window) = self.shell.window_mut(id) {
             window.commits += 1;
             window.committed = Instant::now();
         }
-        if !toplevel.is_initial_configure_sent() {
-            // The client picks its own size to start with, unless a rule
-            // does, or it opens in a terminal's place.
-            self.apply_titlebar_rule(id);
-            let in_place_of = self.terminal_to_swallow(id);
-            if let Some(window) = self.shell.window_mut(id) {
-                window.in_place_of = in_place_of;
-            }
-            // Before its first buffer, so that it draws maximized from the
-            // start; one taking a terminal's place takes it as it lies.
-            if in_place_of.is_none() {
-                self.maximize_as_opening(id);
-            }
-            let (titlebar, fitted) = self.shell.window(id).map_or((0, false), |window| {
-                (window.titlebar_height(), window.fitted())
-            });
-            let size = in_place_of
-                .and_then(|terminal| self.shell.window(terminal))
-                .map(Window::frame)
-                .map(|place| Size::from((place.size.w, place.size.h - titlebar)))
-                .or_else(|| self.opening_size(id));
-            // What a client picking its own size keeps within.
-            let bounds = self
-                .output_at(self.shell.pointer)
-                .map(|output| usable_area(&output).size - Size::from((0, titlebar)));
-            // Fitted to an output since before this, it was given the size
-            // of its place there.
-            toplevel.with_pending_state(|state| {
-                if !fitted {
-                    state.size = size;
-                }
-                state.bounds = bounds;
-            });
-            if let Some(window) = self.shell.window(id) {
-                window.tell_states();
-            }
-            toplevel.send_configure();
+        if !configured {
+            self.open(id);
             return;
         }
         // Glass a window takes on after it opened gives it its own shape.
-        if self.shell.window(id).is_some_and(Window::tell_states) {
-            toplevel.send_pending_configure();
+        if let Some(window) = self.shell.window(id).filter(|window| window.tell_states()) {
+            window.configure();
         }
         self.forget_floating(id);
         self.keep_resize_anchor(id);
@@ -288,6 +254,44 @@ impl State {
         }
     }
 
+    pub(crate) fn open(&mut self, id: WindowId) {
+        self.apply_titlebar_rule(id);
+        let in_place_of = self.terminal_to_swallow(id);
+        if let Some(window) = self.shell.window_mut(id) {
+            window.in_place_of = in_place_of;
+        }
+        // Before its first buffer, so that it draws maximized from the
+        // start; one taking a terminal's place takes it as it lies.
+        if in_place_of.is_none() {
+            self.maximize_as_opening(id);
+        }
+        let (titlebar, fitted) = self.shell.window(id).map_or((0, false), |window| {
+            (window.titlebar_height(), window.fitted())
+        });
+        let size = in_place_of
+            .and_then(|terminal| self.shell.window(terminal))
+            .map(Window::frame)
+            .map(|place| Size::from((place.size.w, place.size.h - titlebar)))
+            .or_else(|| self.opening_size(id));
+        // What a client picking its own size keeps within.
+        let bounds = self
+            .output_at(self.shell.pointer)
+            .map(|output| usable_area(&output).size - Size::from((0, titlebar)));
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        // Fitted to an output since before this, it was given the size
+        // of its place there.
+        if !fitted {
+            window.ask_size(size);
+        }
+        if let Some(toplevel) = window.toplevel() {
+            toplevel.with_pending_state(|state| state.bounds = bounds);
+        }
+        window.tell_states();
+        window.configure_anyway();
+    }
+
     fn forget_floating(&mut self, id: WindowId) {
         if let Some(window) = self
             .shell
@@ -306,15 +310,7 @@ impl State {
             return;
         };
         window.location = edges.anchored(grabbed, window.frame().size);
-        let toplevel = window.toplevel();
-        let asked = toplevel
-            .with_pending_state(|state| (state.size, state.states.contains(XdgState::Resizing)));
-        // A commit for a configure sent before the last one, as a client
-        // drawing on while it catches up, is not the size that ends it.
-        let taken = toplevel.with_committed_state(|state| {
-            state.map(|state| (state.size, state.states.contains(XdgState::Resizing)))
-        });
-        if taken == Some(asked) && !asked.1 {
+        if window.resize_settled() {
             window.resize_anchor = None;
         }
     }
@@ -371,9 +367,8 @@ impl State {
 
     fn ask_size(&self, id: WindowId, size: Size<i32, Logical>) {
         if let Some(window) = self.shell.window(id) {
-            let toplevel = window.toplevel().clone();
-            toplevel.with_pending_state(|state| state.size = Some(size));
-            toplevel.send_pending_configure();
+            window.ask_size(Some(size));
+            window.configure();
         }
     }
 
@@ -703,14 +698,8 @@ impl State {
                 Animated::at(in_use)
             };
             window.activated = activated;
-            window.toplevel().with_pending_state(|state| {
-                if activated {
-                    state.states.set(XdgState::Activated);
-                } else {
-                    state.states.unset(XdgState::Activated);
-                }
-            });
-            window.toplevel().send_pending_configure();
+            window.ask_state(XdgState::Activated, activated);
+            window.configure();
         }
     }
 
@@ -761,7 +750,7 @@ impl State {
 
     pub fn close(&self, id: WindowId) {
         if let Some(window) = self.shell.window(id) {
-            window.toplevel().send_close();
+            window.close();
         }
     }
 
@@ -798,10 +787,8 @@ impl State {
                 (size.w, (size.h - window.titlebar_height()).max(1)).into(),
                 narrowest,
             );
-            window
-                .toplevel()
-                .with_pending_state(|state| state.size = Some(size));
-            window.toplevel().send_pending_configure();
+            window.ask_size(Some(size));
+            window.configure();
         }
     }
 
@@ -1047,10 +1034,9 @@ impl State {
         let Some(window) = self.shell.window(id) else {
             return;
         };
-        let toplevel = window.toplevel().clone();
         if window.fit == fit && window.fullscreen_on == fullscreen {
-            if toplevel.is_initial_configure_sent() {
-                toplevel.send_configure();
+            if window.configured() {
+                window.configure_anyway();
             }
             return;
         }
@@ -1109,11 +1095,10 @@ impl State {
         window.resize_anchor = None;
         let titlebar = window.titlebar_height();
         let size = size.map(|size| Size::from((size.w, size.h - titlebar)));
-        let toplevel = window.toplevel().clone();
-        toplevel.with_pending_state(|state| state.size = size);
+        window.ask_size(size);
         // Before its first configure, which carries all of this.
-        if toplevel.is_initial_configure_sent() {
-            toplevel.send_pending_configure();
+        if window.configured() {
+            window.configure();
         }
     }
 

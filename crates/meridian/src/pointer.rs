@@ -426,6 +426,13 @@ impl State {
         if let Some(hit) = self.shell.method_popup_under(point) {
             return Some(hit);
         }
+        if let Some(hit) = self
+            .shell
+            .x11_menu_under(point)
+            .filter(|_| !self.overview_active())
+        {
+            return Some(hit);
+        }
         if self.switcher_shown() || self.snap_layouts_under(point) {
             return None;
         }
@@ -449,6 +456,9 @@ impl State {
             return false;
         }
         if self.shell.method_popup_under(point).is_some() {
+            return false;
+        }
+        if !self.overview_active() && self.shell.x11_menu_under(point).is_some() {
             return false;
         }
         if self.snap_layouts_press(point) {
@@ -631,9 +641,7 @@ impl State {
         for &(neighbour, edges, grabbed) in &neighbours {
             if let Some(window) = self.shell.window_mut(neighbour) {
                 window.resize_anchor = Some((edges, grabbed));
-                window
-                    .toplevel()
-                    .with_pending_state(|state| state.states.set(XdgState::Resizing));
+                window.ask_state(XdgState::Resizing, true);
             }
         }
         let Some(window) = self.shell.window_mut(id) else {
@@ -648,9 +656,7 @@ impl State {
         window.opened.take_if(|opened| opened.at != window.location);
         let grabbed = window.frame();
         window.resize_anchor = Some((edges, grabbed));
-        window
-            .toplevel()
-            .with_pending_state(|state| state.states.set(XdgState::Resizing));
+        window.ask_state(XdgState::Resizing, true);
         self.shell.cursor.hold(Some(edges.cursor()));
         let grab = ResizeGrab {
             start: self.grab_start(button),
@@ -694,10 +700,8 @@ impl State {
             .collect();
         for &id in &resized {
             if let Some(window) = self.shell.window(id) {
-                window
-                    .toplevel()
-                    .with_pending_state(|state| state.states.unset(XdgState::Resizing));
-                window.toplevel().send_pending_configure();
+                window.ask_state(XdgState::Resizing, false);
+                window.configure();
             }
         }
         self.keep_tiles(&resized);

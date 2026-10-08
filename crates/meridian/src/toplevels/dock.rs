@@ -4,6 +4,7 @@
 //! minimized windows live, drawn anew into buffers on the GPU as it changes.
 
 use std::{
+    collections::HashMap,
     fs::File,
     io::{self, Write},
     os::fd::{AsFd, OwnedFd},
@@ -43,7 +44,6 @@ use crate::{
     state::State,
     tiling::Fit,
     window::{CORNER_RADIUS, Window, WindowId},
-    x11::ProgramIcon,
 };
 
 const BOXES_VERSION: u32 = 3;
@@ -338,7 +338,7 @@ fn give_buffer(resource: &MeridianWindowIconV1, index: u32, dmabuf: &Dmabuf) {
     );
 }
 
-fn icon_of(window: &Window, programs: &[ProgramIcon]) -> Icon {
+fn icon_of(window: &Window, programs: &HashMap<u32, Arc<Image>>) -> Icon {
     let (name, buffers) = with_states(window.wl_surface(), |states| {
         let mut cached = states.cached_state.get::<ToplevelIconCachedState>();
         let current = cached.current();
@@ -347,24 +347,15 @@ fn icon_of(window: &Window, programs: &[ProgramIcon]) -> Icon {
             current.buffers().to_vec(),
         )
     });
-    let program = (window.x11 && name.is_none() && buffers.is_empty())
-        .then(|| program_icon(window, programs))
-        .flatten();
+    let program = window
+        .x11()
+        .and_then(|x11| programs.get(&x11.window_id()))
+        .cloned();
     Icon {
         name,
         buffers,
         program,
     }
-}
-
-fn program_icon(window: &Window, programs: &[ProgramIcon]) -> Option<Arc<Image>> {
-    let app_id = window.app_id();
-    let title = window.title();
-    let of_class = || programs.iter().filter(|program| program.class == app_id);
-    of_class()
-        .find(|program| program.title == title)
-        .or_else(|| of_class().next())
-        .map(|program| Arc::clone(&program.image))
 }
 
 fn send_image(image: &Image, send: impl FnOnce(std::os::fd::BorrowedFd<'_>, u32, u32, u32)) {
