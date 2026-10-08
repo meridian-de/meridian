@@ -15,6 +15,7 @@ use std::{
 };
 
 use pipewire::{
+    client::{Client, ClientChangeMask, ClientListener},
     context::ContextRc,
     core::{CoreRc, PW_ID_CORE},
     device::{Device, DeviceChangeMask, DeviceListener},
@@ -61,6 +62,9 @@ pub struct Stream {
     pub app: String,
     /// An icon name, or none.
     pub icon: String,
+    /// What its desktop entry may be named by: the sandbox's app id, the
+    /// one it gives itself, or its program's name; or none.
+    pub app_id: String,
     /// On the cubic scale.
     pub volume: f64,
     pub muted: bool,
@@ -502,6 +506,8 @@ struct NodeFacts {
     profile_device: Option<i32>,
     app: Option<String>,
     app_icon: Option<String>,
+    app_id: Option<String>,
+    client: Option<u32>,
     device_api: Option<String>,
     monitor: bool,
 }
@@ -565,6 +571,12 @@ impl Profile {
     }
 }
 
+struct ClientEntry {
+    _proxy: Client,
+    _listener: ClientListener,
+    app_id: Option<String>,
+}
+
 struct DeviceEntry {
     proxy: Device,
     _listener: DeviceListener,
@@ -600,6 +612,7 @@ fn offered(profiles: &[Profile], current: Option<i32>) -> Profiles {
 struct Graph {
     nodes: HashMap<u32, NodeEntry>,
     devices: HashMap<u32, DeviceEntry>,
+    clients: HashMap<u32, ClientEntry>,
     metadata: Option<(Metadata, MetadataListener)>,
     metadata_id: Option<u32>,
     default_sink: Option<String>,
@@ -615,7 +628,9 @@ enum Target<'a> {
 
 impl Graph {
     fn forget(&mut self, id: u32) {
-        let known = self.nodes.remove(&id).is_some() || self.devices.remove(&id).is_some();
+        let known = self.nodes.remove(&id).is_some()
+            || self.devices.remove(&id).is_some()
+            || self.clients.remove(&id).is_some();
         if self.metadata_id == Some(id) {
             self.metadata = None;
             self.metadata_id = None;
@@ -722,6 +737,12 @@ impl Graph {
                         .or_else(|| node.facts.description.clone())
                         .or_else(|| node.facts.name.clone())?,
                     icon: node.facts.app_icon.clone().unwrap_or_default(),
+                    app_id: node
+                        .facts
+                        .app_id
+                        .clone()
+                        .or_else(|| self.clients.get(&node.facts.client?)?.app_id.clone())
+                        .unwrap_or_default(),
                     volume: volume.level(),
                     muted: volume.muted,
                     target: self
@@ -906,6 +927,17 @@ fn own(node: &NodeEntry) -> bool {
     node.facts.name.as_deref() == Some(crate::sounds::NODE_NAME)
 }
 
+fn app_id(props: Option<&DictRef>) -> Option<String> {
+    [
+        "pipewire.access.portal.app_id",
+        "application.id",
+        "application.process.binary",
+    ]
+    .into_iter()
+    .find_map(|key| prop(props, key))
+    .map(str::to_owned)
+}
+
 fn prop<'a>(props: Option<&'a DictRef>, key: &str) -> Option<&'a str> {
     props?.get(key)
 }
@@ -945,6 +977,20 @@ fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObjec
                     routes: Vec::new(),
                     profiles: Vec::new(),
                     profile: None,
+                },
+            );
+        }
+        ObjectType::Client => {
+            let Ok(proxy) = registry.bind::<Client, _>(global) else {
+                return;
+            };
+            let listener = follow_client(&proxy, global.id, Rc::downgrade(graph));
+            graph.borrow_mut().clients.insert(
+                global.id,
+                ClientEntry {
+                    _proxy: proxy,
+                    _listener: listener,
+                    app_id: None,
                 },
             );
         }
@@ -1011,6 +1057,8 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
                 profile_device: prop(props, "card.profile.device").and_then(|id| id.parse().ok()),
                 app: prop(props, "application.name").map(str::to_owned),
                 app_icon: prop(props, "application.icon-name").map(str::to_owned),
+                app_id: app_id(props),
+                client: prop(props, "client.id").and_then(|id| id.parse().ok()),
                 device_api: prop(props, "device.api").map(str::to_owned),
                 monitor: set("stream.monitor") || set("stream.capture.sink"),
             };
@@ -1032,6 +1080,25 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
                 && node.volume.as_ref() != Some(&volume)
             {
                 node.volume = Some(volume);
+                graph.changed.post();
+            }
+        })
+        .register()
+}
+
+fn follow_client(proxy: &Client, id: u32, graph: Weak<RefCell<Graph>>) -> ClientListener {
+    proxy
+        .add_listener_local()
+        .info(move |info| {
+            if !info.change_mask().contains(ClientChangeMask::PROPS) {
+                return;
+            }
+            let Some(graph) = graph.upgrade() else {
+                return;
+            };
+            let mut graph = graph.borrow_mut();
+            if let Some(client) = graph.clients.get_mut(&id) {
+                client.app_id = app_id(info.props());
                 graph.changed.post();
             }
         })

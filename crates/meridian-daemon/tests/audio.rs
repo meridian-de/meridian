@@ -457,7 +457,7 @@ impl Session {
     }
 }
 
-type Streams = Vec<(u32, String, String, f64, bool, String)>;
+type Streams = Vec<(u32, String, String, String, f64, bool, String)>;
 
 fn loudest_recorded(pid: u32, file: &std::path::Path) -> Vec<f32> {
     let stopped = Command::new("kill")
@@ -629,17 +629,20 @@ fn an_app_playing_is_listed_and_its_volume_set() {
                 true
             })
     });
+    // Named by its program, which pw-play is a link to, as it gives no id
+    // of its own.
+    wait_until("the app named", || streams(&session)[0].3 == "pw-cat");
     session.call("SetStreamVolume", &(id, 0.4).to_variant());
     wait_until("the app's volume set", || {
         streams(&session)
             .iter()
-            .any(|stream| stream.0 == id && close(stream.3, 0.4))
+            .any(|stream| stream.0 == id && close(stream.4, 0.4))
     });
     session.call("SetStreamMuted", &(id, true).to_variant());
     wait_until("the app muted", || {
         streams(&session)
             .iter()
-            .any(|stream| stream.0 == id && stream.4)
+            .any(|stream| stream.0 == id && stream.5)
     });
     session.processes.pop();
     wait_until("the app gone", || streams(&session).is_empty());
@@ -659,7 +662,7 @@ fn an_app_sent_to_another_output_plays_there_until_sent_back() {
                 true
             })
     });
-    let target = |session: &Session| streams(session)[0].5.clone();
+    let target = |session: &Session| streams(session)[0].6.clone();
     assert_eq!(target(&session), "");
     session.call("SetStreamTarget", &(id, "two").to_variant());
     wait_until("the app sent", || target(&session) == "two");
@@ -693,7 +696,7 @@ fn an_app_recording_is_listed_and_its_volume_set() {
     });
     let id = recording()[0].0;
     session.call("SetStreamVolume", &(id, 0.4).to_variant());
-    wait_until("the app's volume set", || close(recording()[0].3, 0.4));
+    wait_until("the app's volume set", || close(recording()[0].4, 0.4));
     assert!(streams(&session).is_empty(), "{:?}", streams(&session));
 }
 
@@ -920,10 +923,7 @@ fn the_levels_are_told_while_watched_without_counting_as_recording() {
         session.privacy("Recording"),
         Vec::<String>::new().to_variant()
     );
-    assert_eq!(
-        session.get("RecordingStreams"),
-        Vec::<(u32, String, String, f64, bool, String)>::new().to_variant()
-    );
+    assert_eq!(session.get("RecordingStreams"), Streams::new().to_variant());
     session.call("UnwatchLevels", &().to_variant());
     wait_until("the meters gone", || session.meters() == 0);
 }

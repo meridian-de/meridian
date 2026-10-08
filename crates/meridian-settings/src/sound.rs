@@ -32,7 +32,7 @@ const HELD: Duration = Duration::from_millis(500);
 const PREVIEW_AFTER: Duration = Duration::from_millis(300);
 const PREVIEW_SOUND: &str = "message-new-instant";
 
-type Playing = (u32, String, String, f64, bool, String);
+type Playing = (u32, String, String, String, f64, bool, String);
 /// How much of the level shown before is kept each time it is told, so
 /// that a meter falls back smoothly.
 const LEVEL_KEPT: f64 = 0.8;
@@ -550,7 +550,7 @@ impl Sound {
             apps.rows.replace(rows);
         }
         self.showing.set(true);
-        for (app, (_, _, _, volume, muted, target)) in apps.rows.borrow().iter().zip(playing) {
+        for (app, (_, _, _, _, volume, muted, target)) in apps.rows.borrow().iter().zip(playing) {
             if !held(&app.moved) {
                 app.volume.set_value(*volume);
             }

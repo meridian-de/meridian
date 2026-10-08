@@ -1901,8 +1901,8 @@ mod sound {
   <property name="Inputs" type="a(ss)" access="read"/>
   <property name="DefaultInput" type="s" access="read"/>
   <property name="InputVolume" type="d" access="read"/>
-  <property name="Streams" type="a(ussdbs)" access="read"/>
-  <property name="RecordingStreams" type="a(ussdbs)" access="read"/>
+  <property name="Streams" type="a(usssdbs)" access="read"/>
+  <property name="RecordingStreams" type="a(usssdbs)" access="read"/>
   <property name="Balance" type="d" access="read"/>
   <property name="Channels" type="as" access="read"/>
   <property name="OutputProfiles" type="a(is)" access="read"/>
@@ -1935,11 +1935,11 @@ mod sound {
                     ("InputVolume", 0.5.to_variant()),
                     (
                         "Streams",
-                        vec![(42u32, "Player", "", 0.5, false, "")].to_variant(),
+                        vec![(42u32, "Player", "", "", 0.5, false, "")].to_variant(),
                     ),
                     (
                         "RecordingStreams",
-                        vec![(43u32, "Recorder", "", 0.5, false, "")].to_variant(),
+                        vec![(43u32, "Recorder", "", "", 0.5, false, "")].to_variant(),
                     ),
                     ("Balance", 0.0.to_variant()),
                     ("Channels", vec!["FL", "FR"].to_variant()),

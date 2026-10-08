@@ -70,8 +70,8 @@ const INTROSPECTION: &str = r#"
     <property name="Inputs" type="a(ss)" access="read"/>
     <property name="DefaultInput" type="s" access="read"/>
     <property name="InputVolume" type="d" access="read"/>
-    <property name="Streams" type="a(ussdbs)" access="read"/>
-    <property name="RecordingStreams" type="a(ussdbs)" access="read"/>
+    <property name="Streams" type="a(usssdbs)" access="read"/>
+    <property name="RecordingStreams" type="a(usssdbs)" access="read"/>
     <property name="OutputProfiles" type="a(is)" access="read"/>
     <property name="OutputProfile" type="i" access="read"/>
     <property name="InputProfiles" type="a(is)" access="read"/>
@@ -552,6 +552,7 @@ fn streams_value(streams: &[Stream]) -> Variant {
                 stream.id,
                 stream.app.as_str(),
                 stream.icon.as_str(),
+                stream.app_id.as_str(),
                 stream.volume,
                 stream.muted,
                 stream.target.as_str(),
