@@ -148,6 +148,9 @@ pub struct Window {
     /// How many times its surfaces committed, which tells a capture of it
     /// whether there is anything new.
     pub commits: u64,
+    /// How many of those commits brought a new buffer. Empty commits, as
+    /// Vulkan's FIFO mode makes one after each frame, do not count.
+    pub frames: u64,
     /// When its surfaces last committed.
     pub committed: Instant,
     /// How many times it was minimized, and a picture of it as it was the
@@ -259,6 +262,7 @@ impl Window {
             dimmed: Animated::at(0.0),
             buttons: [Animated::at(0.0); 3],
             commits: 0,
+            frames: 0,
             committed: Instant::now(),
             minimizations: 0,
             preview: None,

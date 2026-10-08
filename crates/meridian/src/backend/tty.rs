@@ -539,7 +539,7 @@ impl Tty {
             }
             let game = shell
                 .covering_in_front(&screen.output)
-                .map(|window| (window.id, window.commits));
+                .map(|window| (window.id, window.frames));
             let scale = Scale::from(screen.output.current_scale().fractional_scale());
             let picture = Picture::of(&elements, scale);
             // Meridian's own animations are never held.

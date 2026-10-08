@@ -31,8 +31,9 @@ use smithay::{
     wayland::{
         buffer::BufferHandler,
         compositor::{
-            CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
-            get_parent, is_sync_subsurface, with_states,
+            BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
+            SurfaceAttributes, TraversalAction, get_parent, is_sync_subsurface, with_states,
+            with_surface_tree_downward,
         },
         keyboard_shortcuts_inhibit::{
             KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState,
@@ -102,6 +103,7 @@ impl CompositorHandler for State {
 
     fn commit(&mut self, surface: &WlSurface) {
         self.buffers.keep_replaced(surface);
+        let drew = brings_buffer(surface);
         on_commit_buffer_handler::<Self>(surface);
         if let Some(icon) = self
             .shell
@@ -125,6 +127,15 @@ impl CompositorHandler for State {
             let mut root = surface.clone();
             while let Some(parent) = get_parent(&root) {
                 root = parent;
+            }
+            if drew
+                && let Some(window) = self
+                    .shell
+                    .windows
+                    .iter_mut()
+                    .find(|window| window.wl_surface() == &root)
+            {
+                window.frames += 1;
             }
             if !self.layer_committed(&root) {
                 self.toplevel_committed(&root);
@@ -695,3 +706,24 @@ smithay::delegate_dispatch2!(State);
 impl smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler for State {}
 
 impl smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler for State {}
+
+fn brings_buffer(surface: &WlSurface) -> bool {
+    let mut brings = false;
+    with_surface_tree_downward(
+        surface,
+        (),
+        |_, _, ()| TraversalAction::DoChildren(()),
+        |_, states, ()| {
+            brings |= matches!(
+                states
+                    .cached_state
+                    .get::<SurfaceAttributes>()
+                    .current()
+                    .buffer,
+                Some(BufferAssignment::NewBuffer(_))
+            );
+        },
+        |_, _, ()| true,
+    );
+    brings
+}
