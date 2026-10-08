@@ -400,6 +400,8 @@ impl Displays {
             &[gettext("Fullscreen Windows"), gettext("Everything")],
             Some(0),
         );
+        rows.variable_refresh_rate_for
+            .set_subtitle(&gettext("Everything can make some displays flicker"));
         if let Some(settings) = &self.settings {
             bind_choices(
                 &rows.variable_refresh_rate_for,
