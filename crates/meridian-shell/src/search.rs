@@ -37,7 +37,7 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
         name: "sound",
         title: gettext_noop("Sound"),
         icon: "audio-speakers-symbolic",
-        keywords: "volume audio speakers headphones microphone output input apps alerts bell louder",
+        keywords: "volume audio speakers headphones microphone output input apps alerts bell louder balance profile level test recording",
     },
     SettingsPage {
         name: "power",

@@ -30,6 +30,8 @@ const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
   <method name="SetMuted"><arg type="b" direction="in"/></method>
   <method name="SetDefaultOutput"><arg type="s" direction="in"/></method>
   <method name="SetInputMuted"><arg type="b" direction="in"/></method>
+  <method name="SetInputVolume"><arg type="d" direction="in"/></method>
+  <method name="SetDefaultInput"><arg type="s" direction="in"/></method>
   <method name="Play"><arg type="s" direction="in"/></method>
   <method name="PlayIfQuiet"><arg type="s" direction="in"/></method>
   <method name="PlayFile"><arg type="s" direction="in"/></method>
@@ -40,6 +42,15 @@ const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
   <property name="DefaultOutput" type="s" access="read"/>
   <property name="HasInput" type="b" access="read"/>
   <property name="InputMuted" type="b" access="read"/>
+  <property name="InputVolume" type="d" access="read"/>
+  <property name="Inputs" type="a(ss)" access="read"/>
+  <property name="DefaultInput" type="s" access="read"/>
+</interface></node>"#;
+const PRIVACY_PATH: &str = "/org/meridian/Privacy";
+const PRIVACY_XML: &str = r#"<node><interface name="org.meridian.Privacy">
+  <property name="Recording" type="as" access="read"/>
+  <property name="Filming" type="b" access="read"/>
+  <property name="SharingScreen" type="b" access="read"/>
 </interface></node>"#;
 const BRIGHTNESS_PATH: &str = "/org/meridian/Brightness";
 const BRIGHTNESS_XML: &str = r#"<node><interface name="org.meridian.Brightness">
@@ -206,6 +217,12 @@ fn daemon(session: &Session) -> Service {
                 ("DefaultOutput", "one".to_variant()),
                 ("HasInput", true.to_variant()),
                 ("InputMuted", false.to_variant()),
+                ("InputVolume", 0.5.to_variant()),
+                (
+                    "Inputs",
+                    vec![("microphone", "Microphone"), ("headset", "Headset")].to_variant(),
+                ),
+                ("DefaultInput", "microphone".to_variant()),
             ],
             |call, properties| {
                 let name = match call.method.as_str() {
@@ -213,11 +230,23 @@ fn daemon(session: &Session) -> Service {
                     "SetVolume" => "Volume",
                     "SetMuted" => "Muted",
                     "SetDefaultOutput" => "DefaultOutput",
+                    "SetInputVolume" => "InputVolume",
+                    "SetDefaultInput" => "DefaultInput",
                     _ => "InputMuted",
                 };
                 properties.set(name, call.parameters.child_value(0));
                 Ok(None)
             },
+        )
+        .object_with_properties(
+            PRIVACY_PATH,
+            PRIVACY_XML,
+            &[
+                ("Recording", Vec::<String>::new().to_variant()),
+                ("Filming", false.to_variant()),
+                ("SharingScreen", false.to_variant()),
+            ],
+            |_, _| Ok(None),
         )
         .object_with_properties(
             BRIGHTNESS_PATH,
@@ -637,6 +666,8 @@ const SLIDER_RIGHT: i32 = 875;
 const BRIGHTNESS_Y: i32 = 439;
 const VOLUME_Y: i32 = 522;
 const OUTPUTS: (i32, i32) = (900, 522);
+const INPUT_Y: i32 = 558;
+const INPUTS: (i32, i32) = (900, 558);
 const BACK: (i32, i32) = (581, 74);
 const PAGE_SWITCH: (i32, i32) = (908, 74);
 const OSD: (i32, i32) = (592, 639);
@@ -944,6 +975,52 @@ fn the_slider_follows_the_volume() {
     };
     wait_until("the slider a quarter of the way", || {
         filled(0.15) && !filled(0.4)
+    });
+}
+
+#[test]
+fn the_microphone_comes_under_the_volume_while_an_app_records() {
+    // Under the microphone's row, in the card only while it is there.
+    const UNDER: (i32, i32) = (700, INPUT_Y + 30);
+    let center = Center::start();
+    center.open_menu();
+    assert!(!center.shows(UNDER, MENU_COLOR));
+    let recording = |apps: Vec<&str>| {
+        center
+            .daemon
+            .properties(PRIVACY_PATH)
+            .set("Recording", apps.to_variant());
+    };
+    recording(vec!["Recorder"]);
+    wait_until("the card grown", || center.shows(UNDER, MENU_COLOR));
+    let filled = |fraction: f64| {
+        let x = SLIDER_LEFT + (f64::from(SLIDER_RIGHT - SLIDER_LEFT) * fraction) as i32;
+        close_to(center.screenshot().pixel(x, INPUT_Y), ACCENT, 30)
+    };
+    wait_until("the microphone at half", || filled(0.4) && !filled(0.6));
+    recording(Vec::new());
+    wait_until("the card back", || !center.shows(UNDER, MENU_COLOR));
+}
+
+#[test]
+fn the_microphone_is_turned_down_and_the_input_chosen() {
+    let center = Center::start();
+    center
+        .daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", vec!["Recorder"].to_variant());
+    center.open_menu();
+    center.click((SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4, INPUT_Y));
+    wait_until("the microphone at a quarter", || {
+        center
+            .audio("InputVolume")
+            .get::<f64>()
+            .is_some_and(|volume| (volume - 0.25).abs() < 0.06)
+    });
+    center.click_and_settle(INPUTS);
+    center.click(choice(1));
+    wait_until("the second input to be the default", || {
+        center.audio("DefaultInput").get::<String>().as_deref() == Some("headset")
     });
 }
 

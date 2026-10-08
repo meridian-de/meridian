@@ -114,6 +114,7 @@ fn volume_icon(level: f64, silent: bool) -> &'static str {
 #[derive(Default)]
 struct Services {
     audio: Option<gio::DBusProxy>,
+    privacy: Option<gio::DBusProxy>,
     backlight: Option<gio::DBusProxy>,
     power: Option<gio::DBusProxy>,
     profiles: Option<gio::DBusProxy>,
@@ -163,8 +164,13 @@ pub struct ControlCenter {
     mute: gtk::Button,
     volume: gtk::Scale,
     outputs_button: gtk::Button,
+    input_row: Reveal,
+    input_mute: gtk::Button,
+    input_volume: gtk::Scale,
+    inputs_button: gtk::Button,
     power_page: Page,
     outputs: Page,
+    inputs: Page,
     notification_section: Reveal,
     media_tile: gtk::Box,
     services: RefCell<Services>,
@@ -254,8 +260,16 @@ impl ControlCenter {
             mute: slider_button("audio-volume-high-symbolic", &gettext("Mute")),
             volume: slider(&gettext("Volume")),
             outputs_button: slider_button("audio-speakers-symbolic", &gettext("Sound Output")),
+            input_row: Reveal::new(gtk::Orientation::Vertical),
+            input_mute: slider_button("audio-input-microphone-symbolic", &gettext("Mute")),
+            input_volume: slider(&gettext("Microphone")),
+            inputs_button: slider_button(
+                "audio-input-microphone-symbolic",
+                &gettext("Sound Input"),
+            ),
             power_page: Page::new(&gettext("Power"), false),
             outputs: Page::new(&gettext("Sound Output"), false),
+            inputs: Page::new(&gettext("Sound Input"), false),
             notification_section: Reveal::new(gtk::Orientation::Vertical),
             media_tile: gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
@@ -833,6 +847,41 @@ impl ControlCenter {
         });
         row.append(&self.outputs_button);
         self.add_page(&self.outputs);
+        self.build_input();
+    }
+
+    fn build_input(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.input_mute.connect_clicked(move |_| {
+            if let Some(center) = weak.upgrade()
+                && let Some(audio) = center.services.borrow().audio.as_ref()
+            {
+                let muted = bus::flag(Some(audio), "InputMuted");
+                bus::call(audio, "SetInputMuted", Some((!muted,).to_variant()));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.input_volume.connect_value_changed(move |scale| {
+            if let Some(center) = weak.upgrade()
+                && !center.following.get()
+                && let Some(audio) = center.services.borrow().audio.as_ref()
+            {
+                bus::call(audio, "SetInputVolume", Some((scale.value(),).to_variant()));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.inputs_button.connect_clicked(move |button| {
+            if let Some(center) = weak.upgrade() {
+                center.open_page(&center.inputs, button);
+            }
+        });
+        let row = gtk::Box::builder().spacing(6).margin_top(2).build();
+        row.append(&self.input_mute);
+        row.append(&self.input_volume);
+        row.append(&self.inputs_button);
+        self.input_row.set_child(&row);
+        self.sound.append(&self.input_row);
+        self.add_page(&self.inputs);
     }
 
     fn close_on_click(self: &Rc<Self>, button: &gtk::Button) {
@@ -1054,7 +1103,7 @@ impl ControlCenter {
     fn connect_services(self: &Rc<Self>) {
         type Show = fn(&Rc<ControlCenter>);
         type Keep = fn(&mut Services) -> &mut Option<gio::DBusProxy>;
-        let wanted: [(gio::BusType, &str, &str, &str, bool, Keep, Show); 4] = [
+        let wanted: [(gio::BusType, &str, &str, &str, bool, Keep, Show); 5] = [
             (
                 gio::BusType::Session,
                 "org.meridian.Daemon",
@@ -1062,6 +1111,15 @@ impl ControlCenter {
                 "org.meridian.Audio",
                 true,
                 |services| &mut services.audio,
+                |center| center.show_audio(),
+            ),
+            (
+                gio::BusType::Session,
+                "org.meridian.Daemon",
+                "/org/meridian/Privacy",
+                "org.meridian.Privacy",
+                true,
+                |services| &mut services.privacy,
                 |center| center.show_audio(),
             ),
             (
@@ -1199,8 +1257,66 @@ impl ControlCenter {
             self.microphone.set_active(input_muted);
             self.following.set(false);
         }
+        let recording: Vec<String> =
+            bus::cached(services.privacy.as_ref(), "Recording").unwrap_or_default();
+        let input_shown = input && !recording.is_empty();
+        if input_shown {
+            let volume: f64 = bus::cached(audio, "InputVolume").unwrap_or_default();
+            let silent = input_muted || volume <= 0.0;
+            symbol::replace_on(
+                &self.input_mute,
+                if silent {
+                    "microphone-disabled-symbolic"
+                } else {
+                    "audio-input-microphone-symbolic"
+                },
+            );
+            self.input_mute.set_tooltip_text(Some(&if silent {
+                gettext("Unmute")
+            } else {
+                gettext("Mute")
+            }));
+            self.following.set(true);
+            self.input_volume
+                .set_value(if silent { 0.0 } else { volume });
+            self.following.set(false);
+        }
+        if self.input_row.opens() != input_shown {
+            if self.sound.is_mapped() {
+                self.input_row.open_to(input_shown, || {});
+            } else {
+                self.input_row.set_open(input_shown);
+            }
+        }
         drop(services);
         self.show_outputs();
+        self.show_inputs();
+    }
+
+    fn show_inputs(&self) {
+        self.inputs.clear_choices();
+        let services = self.services.borrow();
+        let audio = services.audio.as_ref();
+        let inputs: Vec<(String, String)> = bus::cached(audio, "Inputs").unwrap_or_default();
+        let chosen: String = bus::cached(audio, "DefaultInput").unwrap_or_default();
+        for (name, description) in &inputs {
+            let choice = self.inputs.add_choice(
+                Some("audio-input-microphone-symbolic"),
+                description,
+                *name == chosen,
+            );
+            if let Some(audio) = audio {
+                let (audio, name) = (audio.clone(), name.clone());
+                choice.connect_clicked(move |_| {
+                    bus::call(
+                        &audio,
+                        "SetDefaultInput",
+                        Some((name.as_str(),).to_variant()),
+                    );
+                });
+            }
+        }
+        self.inputs_button.set_visible(inputs.len() > 1);
     }
 
     fn show_outputs(&self) {
