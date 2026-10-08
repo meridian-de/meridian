@@ -430,6 +430,39 @@ impl Session {
     }
 }
 
+fn loudest_recorded(pid: u32, file: &std::path::Path) -> Vec<f32> {
+    let stopped = Command::new("kill")
+        .args(["-INT", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(stopped.success());
+    wait_until("the recording kept", || {
+        hound::WavReader::open(file).is_ok_and(|reader| reader.duration() > 0)
+    });
+    let mut reader = hound::WavReader::open(file).unwrap();
+    let spec = reader.spec();
+    let samples: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => reader
+            .samples::<f32>()
+            .map(|sample| sample.unwrap_or_default().abs())
+            .collect(),
+        hound::SampleFormat::Int => {
+            let full = (1_i64 << (spec.bits_per_sample - 1)) as f32;
+            reader
+                .samples::<i32>()
+                .map(|sample| sample.unwrap_or_default().unsigned_abs() as f32 / full)
+                .collect()
+        }
+    };
+    let mut loudest = vec![0.0_f32; usize::from(spec.channels)];
+    for frame in samples.chunks_exact(loudest.len()) {
+        for (channel, sample) in loudest.iter_mut().zip(frame) {
+            *channel = channel.max(*sample);
+        }
+    }
+    loudest
+}
+
 fn streams(session: &Session) -> Vec<(u32, String, String, f64, bool)> {
     session.get("Streams").get().unwrap()
 }
@@ -750,28 +783,23 @@ fn a_sound_is_heard_as_loud_as_the_alert_volume_says() {
     session.call("Play", &("meridian-tone",).to_variant());
     wait_until("the tone playing", || !session.sounds_playing().is_empty());
     wait_until("the tone over", || session.sounds_playing().is_empty());
-    let stopped = Command::new("kill")
-        .args(["-INT", &recording.to_string()])
-        .status()
-        .unwrap();
-    assert!(stopped.success());
-    wait_until("the recording kept", || {
-        hound::WavReader::open(&recorded).is_ok_and(|reader| reader.duration() > 0)
-    });
-    let mut reader = hound::WavReader::open(&recorded).unwrap();
-    let loudest = match reader.spec().sample_format {
-        hound::SampleFormat::Float => reader
-            .samples::<f32>()
-            .map(|sample| sample.unwrap_or_default().abs())
-            .fold(0.0, f32::max),
-        hound::SampleFormat::Int => {
-            let full = (1_i64 << (reader.spec().bits_per_sample - 1)) as f32;
-            reader
-                .samples::<i32>()
-                .map(|sample| sample.unwrap_or_default().unsigned_abs() as f32 / full)
-                .fold(0.0, f32::max)
-        }
-    };
+    let loudest = loudest_recorded(recording, &recorded)
+        .into_iter()
+        .fold(0.0, f32::max);
     // Half on the cubic scale is an eighth, of a tone at half the loudest.
     assert!((0.05..0.08).contains(&loudest), "loudest {loudest}");
+}
+
+#[test]
+fn a_speaker_tested_is_heard_from_that_speaker_alone() {
+    let mut session = Session::with_sound();
+    session.add_tone("audio-channel-front-left", 1);
+    let recorded = session.directory.path().join("recorded.wav");
+    let recording = session.record_output("one", &recorded);
+    wait_until("the recorder", || session.app_running("pw-record"));
+    session.call("TestChannel", &("FL",).to_variant());
+    wait_until("the tone playing", || !session.sounds_playing().is_empty());
+    wait_until("the tone over", || session.sounds_playing().is_empty());
+    let loudest = loudest_recorded(recording, &recorded);
+    assert!(loudest[0] > 0.4 && loudest[1] < 0.01, "{loudest:?}");
 }

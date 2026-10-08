@@ -53,6 +53,44 @@ struct Clip {
     samples: Vec<f32>,
 }
 
+impl Clip {
+    fn mono(&self) -> Self {
+        Self {
+            rate: self.rate,
+            channels: 1,
+            samples: self
+                .samples
+                .chunks_exact(self.channels)
+                .map(|frame| frame.iter().sum::<f32>() / self.channels as f32)
+                .collect(),
+        }
+    }
+}
+
+const CHANNEL_SOUNDS: [(u32, &[&str]); 9] = [
+    (spa_sys::SPA_AUDIO_CHANNEL_FL, &["audio-channel-front-left"]),
+    (
+        spa_sys::SPA_AUDIO_CHANNEL_FR,
+        &["audio-channel-front-right"],
+    ),
+    (
+        spa_sys::SPA_AUDIO_CHANNEL_FC,
+        &["audio-channel-front-center"],
+    ),
+    (
+        spa_sys::SPA_AUDIO_CHANNEL_LFE,
+        &["audio-channel-lfe", "audio-channel-front-center"],
+    ),
+    (spa_sys::SPA_AUDIO_CHANNEL_RL, &["audio-channel-rear-left"]),
+    (spa_sys::SPA_AUDIO_CHANNEL_RR, &["audio-channel-rear-right"]),
+    (
+        spa_sys::SPA_AUDIO_CHANNEL_RC,
+        &["audio-channel-rear-center"],
+    ),
+    (spa_sys::SPA_AUDIO_CHANNEL_SL, &["audio-channel-side-left"]),
+    (spa_sys::SPA_AUDIO_CHANNEL_SR, &["audio-channel-side-right"]),
+];
+
 struct Decoded {
     changed: Option<SystemTime>,
     clip: Rc<Clip>,
@@ -119,11 +157,7 @@ impl Sounds {
         if !self.enabled() {
             return;
         }
-        let theme = self
-            .settings
-            .as_ref()
-            .map(|settings| settings.string("theme-name").to_string())
-            .unwrap_or_default();
+        let theme = self.theme();
         let Some(file) = find(&bases(), &theme, name) else {
             tracing::debug!("no sound {name} in the theme {theme}");
             return;
@@ -131,6 +165,30 @@ impl Sounds {
         if let Some(clip) = self.decoded(file) {
             self.start(core, name, clip);
         }
+    }
+
+    /// Plays the theme's sound naming the speaker at `position` from that
+    /// speaker alone, whether or not event sounds are on and however loud
+    /// alerts are, since it was asked for.
+    pub fn play_on(&self, core: &CoreRc, position: u32) {
+        let Some(&(_, names)) = CHANNEL_SOUNDS.iter().find(|(known, _)| *known == position) else {
+            return;
+        };
+        let theme = self.theme();
+        let Some(file) = names.iter().find_map(|name| find(&bases(), &theme, name)) else {
+            tracing::debug!("no sound for channel {position} in the theme {theme}");
+            return;
+        };
+        if let Some(clip) = self.decoded(file) {
+            self.start_with(core, names[0], Rc::new(clip.mono()), 1.0, Some(position));
+        }
+    }
+
+    fn theme(&self) -> String {
+        self.settings
+            .as_ref()
+            .map(|settings| settings.string("theme-name").to_string())
+            .unwrap_or_default()
     }
 
     fn decoded(&self, file: PathBuf) -> Option<Rc<Clip>> {
@@ -184,19 +242,37 @@ impl Sounds {
     }
 
     fn start(&self, core: &CoreRc, name: &str, clip: Rc<Clip>) {
+        self.start_with(core, name, clip, self.gain(), None);
+    }
+
+    fn start_with(
+        &self,
+        core: &CoreRc,
+        name: &str,
+        clip: Rc<Clip>,
+        gain: f32,
+        position: Option<u32>,
+    ) {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let cut = Rc::new(Cell::new(false));
         let place = Place {
             end: clip.samples.len(),
             clip,
-            gain: self.gain(),
+            gain,
             at: 0,
             cut,
             fading_from: None,
             draining: false,
         };
-        match stream(core, name, place, id, Rc::downgrade(&self.playing)) {
+        match stream(
+            core,
+            name,
+            place,
+            position,
+            id,
+            Rc::downgrade(&self.playing),
+        ) {
             Ok(playing) => self.playing.borrow_mut().push(playing),
             Err(error) => tracing::warn!("could not play {name}: {error}"),
         }
@@ -235,22 +311,24 @@ fn stream(
     core: &CoreRc,
     name: &str,
     place: Place,
+    position: Option<u32>,
     id: u64,
     playing: Weak<RefCell<Vec<Playing>>>,
 ) -> Result<Playing, pipewire::Error> {
     let cut = Rc::clone(&place.cut);
-    let stream = StreamRc::new(
-        core.clone(),
-        NODE_NAME,
-        properties! {
-            *keys::MEDIA_TYPE => "Audio",
-            *keys::MEDIA_CATEGORY => "Playback",
-            *keys::MEDIA_ROLE => "Notification",
-            *keys::MEDIA_NAME => name,
-            *keys::APP_NAME => "Meridian",
-            *keys::NODE_NAME => NODE_NAME,
-        },
-    )?;
+    let mut properties = properties! {
+        *keys::MEDIA_TYPE => "Audio",
+        *keys::MEDIA_CATEGORY => "Playback",
+        *keys::MEDIA_ROLE => "Notification",
+        *keys::MEDIA_NAME => name,
+        *keys::APP_NAME => "Meridian",
+        *keys::NODE_NAME => NODE_NAME,
+    };
+    if position.is_some() {
+        // Or a front speaker's sound is spread to the center and the back.
+        properties.insert("channelmix.upmix", "false");
+    }
+    let stream = StreamRc::new(core.clone(), NODE_NAME, properties)?;
     let finish = move || {
         let playing = playing.clone();
         // Not from within the stream's own callbacks, which dropping it
@@ -262,7 +340,7 @@ fn stream(
         });
     };
     let drained = finish.clone();
-    let format = format(&place.clip);
+    let format = format(&place.clip, position);
     let listener = stream
         .add_local_listener_with_user_data(place)
         .process(|stream, place| {
@@ -306,14 +384,14 @@ fn stream(
     })
 }
 
-fn format(clip: &Clip) -> Vec<u8> {
+fn format(clip: &Clip, speaker: Option<u32>) -> Vec<u8> {
     let mut info = AudioInfoRaw::new();
     info.set_format(AudioFormat::F32LE);
     info.set_rate(clip.rate);
     info.set_channels(clip.channels as u32);
     let mut position = [0; MAX_CHANNELS];
     if clip.channels == 1 {
-        position[0] = spa_sys::SPA_AUDIO_CHANNEL_MONO;
+        position[0] = speaker.unwrap_or(spa_sys::SPA_AUDIO_CHANNEL_MONO);
     } else {
         position[0] = spa_sys::SPA_AUDIO_CHANNEL_FL;
         position[1] = spa_sys::SPA_AUDIO_CHANNEL_FR;

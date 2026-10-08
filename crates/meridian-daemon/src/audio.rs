@@ -18,7 +18,7 @@ use pipewire::{context::ContextRc, loop_::LoopRc, loop_::Timeout};
 
 use crate::{
     bus,
-    mixer::{Mixer, Sound, Watched},
+    mixer::{Mixer, POSITIONS, Sound, Watched},
     sounds::Sounds,
 };
 
@@ -43,6 +43,7 @@ const INTROSPECTION: &str = r#"
     <method name="Play"><arg name="name" type="s" direction="in"/></method>
     <method name="PlayIfQuiet"><arg name="name" type="s" direction="in"/></method>
     <method name="PlayFile"><arg name="path" type="s" direction="in"/></method>
+    <method name="TestChannel"><arg name="channel" type="s" direction="in"/></method>
     <property name="Available" type="b" access="read"/>
     <property name="Volume" type="d" access="read"/>
     <property name="Muted" type="b" access="read"/>
@@ -106,6 +107,7 @@ enum Set {
     /// it, so that each volume step is heard.
     PlayIfQuiet(String),
     PlayFile(PathBuf),
+    TestChannel(String),
 }
 
 impl DBusMethodCall for Set {
@@ -134,6 +136,9 @@ impl DBusMethodCall for Set {
             "PlayFile" => parameters
                 .get::<(String,)>()
                 .map(|(path,)| Self::PlayFile(path.into())),
+            "TestChannel" => parameters
+                .get()
+                .map(|(channel,)| Self::TestChannel(channel)),
             _ => None,
         };
         call.ok_or_else(|| bus::invalid_call(method, &parameters))
@@ -261,6 +266,11 @@ impl Shared {
                 }
             }
             Set::PlayFile(path) => self.sounds.play_file(mixer.core(), &path),
+            Set::TestChannel(channel) => {
+                if let Some(&(_, position)) = POSITIONS.iter().find(|(name, _)| *name == channel) {
+                    self.sounds.play_on(mixer.core(), position);
+                }
+            }
         }
     }
 
