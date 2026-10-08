@@ -1141,12 +1141,6 @@ impl State {
         }
     }
 
-    /// Draws the next frame at once rather than at the next tick of the
-    /// frame clock, which runs out of step with the displays while nothing
-    /// moves: on displays that show what is queued at their next refresh,
-    /// once none waits to show a frame. For input, once the last drawn is
-    /// half a refresh old too; for a frame a window covering its display
-    /// committed, whenever, so a variable refresh rate follows a game.
     pub(crate) fn frame_early(&mut self, half_a_refresh_on: bool) {
         if self.early_frame || !matches!(self.backend, Backend::Tty(_)) {
             return;

@@ -276,7 +276,14 @@ impl State {
                 .covering_in_front(output)
                 .is_some_and(|window| window.id == id)
         });
-        if in_front {
+        // Under VRR a frame shows as soon as it is drawn, so any window's
+        // commit is drawn immediately instead of waiting for the frame clock grid.
+        let following = self
+            .shell
+            .window(id)
+            .and_then(|window| self.home_of(window))
+            .is_some_and(|output| self.follows_refresh(&output));
+        if in_front || following {
             self.frame_early(false);
         }
     }
