@@ -1,9 +1,10 @@
 //! Content updates held back until they are due: until the update before
 //! is shown (fifo), as games presenting in FIFO mode ask, or until a time
-//! (commit-timing), as video players ask. What is due is let through as
-//! each frame is drawn, for windows not shown too, whose apps would
-//! otherwise stall. Windows out of sight are let to draw too, only about
-//! once a second.
+//! (commit-timing), as video players and Vulkan's FIFO mode ask. Fifo
+//! updates are let through as each frame is drawn, for windows not shown
+//! too, whose apps would otherwise stall; timed ones on a timer of their
+//! own, so they never wait for a frame to come. Windows out of sight are
+//! let to draw too, only about once a second.
 
 use std::time::{Duration, Instant};
 
@@ -12,13 +13,17 @@ use smithay::{
     input::pointer::CursorImageStatus,
     output::Output,
     reexports::{
+        calloop::timer::{TimeoutAction, Timer},
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
         wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Clock, Monotonic, Time},
     wayland::{
-        commit_timing::{CommitTimerBarrierStateUserData, Timestamp},
-        compositor::{SurfaceAttributes, SurfaceData, TraversalAction, with_surface_tree_downward},
+        commit_timing::CommitTimerStateUserData,
+        compositor::{
+            Barrier, CompositorHandler, SurfaceAttributes, SurfaceData, TraversalAction,
+            add_blocker, add_pre_commit_hook, get_parent, with_states, with_surface_tree_downward,
+        },
         fifo::FifoBarrierCachedState,
     },
 };
@@ -31,39 +36,25 @@ use crate::{
 const HIDDEN_PACE: Duration = Duration::from_secs(1);
 
 impl State {
-    pub(crate) fn release_due_updates(
-        &mut self,
-        taking: &[Output],
-        period: Duration,
-    ) -> (bool, Option<Instant>) {
-        let now = Clock::<Monotonic>::new().now();
-        let due = now + period;
+    pub(crate) fn release_due_updates(&mut self, taking: &[Output]) -> bool {
         let mut released: Vec<Client> = Vec::new();
-        let mut next: Option<Timestamp> = None;
         for (root, output) in self.client_roots() {
-            let fifo = output.is_none_or(|output| taking.contains(&output));
+            if output.is_some_and(|output| !taking.contains(&output)) {
+                continue;
+            }
             with_surface_tree_downward(
                 &root,
                 (),
                 |_, _, ()| TraversalAction::DoChildren(()),
                 |surface, states, ()| {
-                    let mut signalled = fifo
-                        && states
-                            .cached_state
-                            .get::<FifoBarrierCachedState>()
-                            .current()
-                            .barrier
-                            .take()
-                            .inspect(smithay::wayland::compositor::Barrier::signal)
-                            .is_some();
-                    if let Some(timers) = states.data_map.get::<CommitTimerBarrierStateUserData>()
-                        && let Ok(mut timers) = timers.lock()
-                    {
-                        signalled |= timers.signal_until(due);
-                        if let Some(deadline) = timers.next_deadline() {
-                            next = Some(next.map_or(deadline, |next| next.min(deadline)));
-                        }
-                    }
+                    let signalled = states
+                        .cached_state
+                        .get::<FifoBarrierCachedState>()
+                        .current()
+                        .barrier
+                        .take()
+                        .inspect(Barrier::signal)
+                        .is_some();
                     if signalled
                         && let Some(client) = surface.client()
                         && !released.iter().any(|seen| seen.id() == client.id())
@@ -81,12 +72,65 @@ impl State {
                 data.compositor_state.blocker_cleared(self, &display);
             }
         }
-        let next = next.map(|next| {
-            let left =
-                Duration::from(Time::<Monotonic>::from(next)).saturating_sub(Duration::from(now));
-            Instant::now() + left
+        any
+    }
+
+    pub(crate) fn time_commits(surface: &WlSurface) {
+        add_pre_commit_hook::<Self, _>(surface, |state, _, surface| {
+            let Some(timestamp) = with_states(surface, |states| {
+                states
+                    .data_map
+                    .get::<CommitTimerStateUserData>()
+                    .and_then(|timer| timer.borrow_mut().timestamp.take())
+            }) else {
+                return;
+            };
+            let lead = if state.shown_at_once(surface) {
+                Duration::ZERO
+            } else {
+                state.refresh()
+            };
+            let left = due_in(
+                Time::<Monotonic>::from(timestamp).into(),
+                Clock::<Monotonic>::new().now().into(),
+                lead,
+            );
+            let Some(left) = left else {
+                return;
+            };
+            let Some(client) = surface.client() else {
+                return;
+            };
+            let barrier = Barrier::new(false);
+            let signalled = barrier.clone();
+            let waiting =
+                state
+                    .loop_handle
+                    .insert_source(Timer::from_duration(left), move |_, (), state| {
+                        signalled.signal();
+                        let display = state.display.clone();
+                        state
+                            .client_compositor_state(&client)
+                            .blocker_cleared(state, &display);
+                        TimeoutAction::Drop
+                    });
+            if waiting.is_ok() {
+                add_blocker(surface, barrier);
+            }
         });
-        (any, next)
+    }
+
+    fn shown_at_once(&self, surface: &WlSurface) -> bool {
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        self.shell
+            .windows
+            .iter()
+            .find(|window| window.wl_surface() == &root)
+            .and_then(|window| self.home_of(window))
+            .is_some_and(|output| self.follows_refresh(&output))
     }
 
     pub(crate) fn tell_hidden(&mut self, hidden: &[WindowId]) -> Option<Instant> {
@@ -185,4 +229,28 @@ fn awaits_frame(surface: &WlSurface) -> bool {
         |_, _, ()| true,
     );
     waits
+}
+
+fn due_in(timestamp: Duration, now: Duration, lead: Duration) -> Option<Duration> {
+    Some(timestamp.checked_sub(now)?.checked_sub(lead)?).filter(|left| !left.is_zero())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn a_commit_timed_in_the_past_goes_at_once() {
+        assert_eq!(due_in(10 * MS, 15 * MS, Duration::ZERO), None);
+        assert_eq!(due_in(15 * MS, 15 * MS, Duration::ZERO), None);
+    }
+
+    #[test]
+    fn a_commit_timed_later_waits_until_its_time_less_the_lead() {
+        assert_eq!(due_in(25 * MS, 15 * MS, Duration::ZERO), Some(10 * MS));
+        assert_eq!(due_in(25 * MS, 15 * MS, 7 * MS), Some(3 * MS));
+        assert_eq!(due_in(20 * MS, 15 * MS, 7 * MS), None);
+    }
 }

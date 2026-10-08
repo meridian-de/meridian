@@ -409,3 +409,30 @@ fn fifo_updates_wait_for_their_own_display() {
     let took = started.elapsed();
     assert!(took >= Duration::from_millis(1500), "shown within {took:?}");
 }
+
+#[test]
+fn under_vrr_a_timed_update_is_shown_no_sooner_than_asked() {
+    let host = Session::start();
+    let nested = Nested::start(&host, "500x400");
+    host.wait_window("meridian");
+    let following = || nested.ask(&["output"])["outputs"][0]["adaptive_sync"] == true;
+    let game = Solid::new("game", 0x0000FF)
+        .content(Type::Game)
+        .playing()
+        .with_input()
+        .run(nested.connect());
+    let id = nested.ask(&["test", "wait", "window", "game"])["window"]["id"].to_string();
+    nested.ask(&["window", "fullscreen", &id, "on"]);
+    wait_until(following, "game fullscreen");
+    let Heard::Opened { surface, .. } = game
+        .heard()
+        .wait_for("a window", |heard| matches!(heard, Heard::Opened { .. }))
+    else {
+        unreachable!()
+    };
+    let started = Instant::now();
+    let shown = support::pacing::timed_commit(&surface, Duration::from_millis(300));
+    assert_eq!(shown.presented, 1, "{shown:?}");
+    let took = shown.last.expect("shown") - started;
+    assert!(took >= Duration::from_millis(300), "shown after {took:?}");
+}

@@ -333,6 +333,12 @@ impl State {
         again
     }
 
+    pub(crate) fn follows_refresh(&self, output: &Output) -> bool {
+        self.heads
+            .iter()
+            .any(|head| head.output == *output && head.refresh_following)
+    }
+
     pub(crate) fn home_of(&self, window: &Window) -> Option<Output> {
         window
             .filling()

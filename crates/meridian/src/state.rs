@@ -585,7 +585,7 @@ impl State {
         AlphaModifierState::new::<Self>(&dh);
         XdgSystemBellState::new::<Self>(&dh);
         BackgroundEffectState::new::<Self>(&dh);
-        CommitTimingManagerState::new::<Self>(&dh);
+        CommitTimingManagerState::unmanaged::<Self>(&dh);
         ContentTypeState::new::<Self>(&dh);
         TabletManagerState::new::<Self>(&dh);
         let backend = match config.backend {
@@ -1044,7 +1044,7 @@ impl State {
         self.next_frame.is_some()
     }
 
-    fn refresh(&self) -> Duration {
+    pub(crate) fn refresh(&self) -> Duration {
         self.shell
             .outputs
             .iter()
@@ -1121,13 +1121,8 @@ impl State {
             self.frame_at(next);
         }
         self.tell_buffer_preferences();
-        let period = self.refresh();
-        let (released, timed) = self.release_due_updates(&taking, period);
-        if released {
+        if self.release_due_updates(&taking) {
             self.queue_frame();
-        }
-        if let Some(timed) = timed {
-            self.frame_at(timed.checked_sub(period).unwrap_or(timed));
         }
         self.popups.cleanup();
         // Before the toplevels, so a dock has the picture of a window

@@ -93,6 +93,7 @@ impl CompositorHandler for State {
 
     fn new_surface(&mut self, surface: &WlSurface) {
         Self::wait_for_buffers_drawn(surface);
+        Self::time_commits(surface);
     }
 
     fn commit(&mut self, surface: &WlSurface) {
