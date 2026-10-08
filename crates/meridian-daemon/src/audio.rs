@@ -1,23 +1,27 @@
 //! org.meridian.Audio: the sound outputs and inputs, the default ones'
 //! volumes, and the apps playing sound with theirs, for the top bar, the
 //! volume keys and Settings; and the desktop's sounds, played as asked.
+//! How loud both are, told in `Levels` every moment to those who asked.
 //! org.meridian.Privacy: which apps record sound, and whether a camera films
 //! or the screen is shared, for the top bar to show. What changes is
 //! announced by `PropertiesChanged`.
 
 use std::{
     cell::RefCell,
+    collections::HashMap,
     os::fd::AsRawFd,
     path::PathBuf,
     rc::{Rc, Weak},
+    time::Duration,
 };
 
-use gio::{DBusConnection, RegistrationId, prelude::*};
+use gio::{BusNameWatcherFlags, DBusConnection, RegistrationId, prelude::*};
 use glib::{ControlFlow, IOCondition, SourceId, Variant, VariantDict};
 use pipewire::{context::ContextRc, loop_::LoopRc, loop_::Timeout};
 
 use crate::{
     bus,
+    levels::Meters,
     mixer::{Mixer, POSITIONS, Sound, Stream, Watched},
     sounds::Sounds,
 };
@@ -49,6 +53,11 @@ const INTROSPECTION: &str = r#"
     <method name="PlayIfQuiet"><arg name="name" type="s" direction="in"/></method>
     <method name="PlayFile"><arg name="path" type="s" direction="in"/></method>
     <method name="TestChannel"><arg name="channel" type="s" direction="in"/></method>
+    <method name="WatchLevels"/>
+    <method name="UnwatchLevels"/>
+    <signal name="Levels">
+      <arg name="output" type="d"/><arg name="input" type="d"/>
+    </signal>
     <property name="Available" type="b" access="read"/>
     <property name="Volume" type="d" access="read"/>
     <property name="Muted" type="b" access="read"/>
@@ -103,6 +112,7 @@ const PRIVACY_INTROSPECTION: &str = r#"
 "#;
 const PRIVACY_PROPERTY_NAMES: [&str; 3] = ["Recording", "Filming", "SharingScreen"];
 const MAX_VOLUME: f64 = 1.5;
+const LEVELS_EVERY: Duration = Duration::from_millis(50);
 /// How long to wait before trying PipeWire again.
 const RETRY_SECONDS: u32 = 2;
 
@@ -126,6 +136,8 @@ enum Set {
     PlayIfQuiet(String),
     PlayFile(PathBuf),
     TestChannel(String),
+    WatchLevels,
+    UnwatchLevels,
 }
 
 impl DBusMethodCall for Set {
@@ -162,9 +174,27 @@ impl DBusMethodCall for Set {
             "TestChannel" => parameters
                 .get()
                 .map(|(channel,)| Self::TestChannel(channel)),
+            "WatchLevels" => Some(Self::WatchLevels),
+            "UnwatchLevels" => Some(Self::UnwatchLevels),
             _ => None,
         };
         call.ok_or_else(|| bus::invalid_call(method, &parameters))
+    }
+}
+
+#[derive(Default)]
+struct Levels {
+    watchers: HashMap<String, Box<dyn FnOnce()>>,
+    meters: Option<Meters>,
+    tick: Option<SourceId>,
+}
+
+impl Levels {
+    fn stop(&mut self) {
+        self.meters = None;
+        if let Some(tick) = self.tick.take() {
+            tick.remove();
+        }
     }
 }
 
@@ -180,6 +210,7 @@ struct Shared {
     watched: RefCell<Watched>,
     mixer: RefCell<Option<Mixer>>,
     sounds: Sounds,
+    levels: RefCell<Levels>,
     context: ContextRc,
     _loop: LoopRc,
     watch: RefCell<Option<SourceId>>,
@@ -207,6 +238,7 @@ impl Audio {
             watched: RefCell::default(),
             mixer: RefCell::default(),
             sounds: Sounds::new(),
+            levels: RefCell::default(),
             context,
             _loop: pipewire_loop,
             watch: RefCell::new(Some(watch)),
@@ -217,9 +249,13 @@ impl Audio {
         let registration = connection
             .register_object(PATH, &interface)
             .typed_method_call::<Set>()
-            .invoke_and_return(move |_, _, call| {
+            .invoke_and_return(move |_, sender, call| {
                 if let Some(shared) = called.upgrade() {
-                    shared.call(call);
+                    match (call, sender) {
+                        (Set::WatchLevels, Some(sender)) => shared.watch_levels(sender),
+                        (Set::UnwatchLevels, Some(sender)) => shared.unwatch_levels(sender),
+                        (call, _) => shared.call(call),
+                    }
                 }
                 Ok(None)
             })
@@ -293,12 +329,82 @@ impl Shared {
                 }
             }
             Set::PlayFile(path) => self.sounds.play_file(mixer.core(), &path),
+            Set::WatchLevels | Set::UnwatchLevels => {}
             Set::TestChannel(channel) => {
                 if let Some(&(_, position)) = POSITIONS.iter().find(|(name, _)| *name == channel) {
                     self.sounds.play_on(mixer.core(), position);
                 }
             }
         }
+    }
+
+    fn watch_levels(self: &Rc<Self>, sender: &str) {
+        if self.levels.borrow().watchers.contains_key(sender) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let watcher = gio::bus_watch_name_on_connection(
+            &self.connection,
+            sender,
+            BusNameWatcherFlags::NONE,
+            |_, _, _| {},
+            move |_, name| {
+                if let Some(shared) = weak.upgrade() {
+                    shared.unwatch_levels(name);
+                }
+            },
+        );
+        self.levels.borrow_mut().watchers.insert(
+            sender.to_owned(),
+            Box::new(move || gio::bus_unwatch_name(watcher)),
+        );
+        self.start_meters();
+    }
+
+    fn unwatch_levels(&self, sender: &str) {
+        let mut levels = self.levels.borrow_mut();
+        if let Some(unwatch) = levels.watchers.remove(sender) {
+            unwatch();
+        }
+        if levels.watchers.is_empty() {
+            levels.stop();
+        }
+    }
+
+    fn start_meters(self: &Rc<Self>) {
+        let mut levels = self.levels.borrow_mut();
+        if levels.meters.is_some() || levels.watchers.is_empty() {
+            return;
+        }
+        let Some(mixer) = self.mixer.borrow().as_ref().map(Mixer::core).cloned() else {
+            return;
+        };
+        match Meters::new(&mixer) {
+            Ok(meters) => levels.meters = Some(meters),
+            Err(error) => {
+                tracing::warn!("no level meters: {error}");
+                return;
+            }
+        }
+        let weak = Rc::downgrade(self);
+        levels.tick = Some(glib::timeout_add_local(LEVELS_EVERY, move || {
+            let Some(shared) = weak.upgrade() else {
+                return ControlFlow::Break;
+            };
+            let told = shared.levels.borrow().meters.as_ref().map(Meters::take);
+            if let Some(told) = told
+                && let Err(error) = shared.connection.emit_signal(
+                    None,
+                    PATH,
+                    INTERFACE,
+                    "Levels",
+                    Some(&told.to_variant()),
+                )
+            {
+                tracing::warn!("could not tell the levels: {error}");
+            }
+            ControlFlow::Continue
+        }));
     }
 
     fn apply(&self, sound: Sound, watched: Watched) {
@@ -342,6 +448,11 @@ impl Shared {
 
 impl Drop for Shared {
     fn drop(&mut self) {
+        let mut levels = self.levels.borrow_mut();
+        levels.stop();
+        for (_, unwatch) in levels.watchers.drain() {
+            unwatch();
+        }
         if let Some(watch) = self.watch.take() {
             watch.remove();
         }
@@ -369,6 +480,7 @@ fn connect(shared: &Rc<Shared>) {
         },
         move || {
             if let Some(shared) = lost.upgrade() {
+                shared.levels.borrow_mut().stop();
                 shared.mixer.replace(None);
                 // Gone with PipeWire, as far as anyone watching can tell.
                 shared.apply(Sound::default(), Watched::default());
@@ -379,6 +491,7 @@ fn connect(shared: &Rc<Shared>) {
     match mixer {
         Ok(mixer) => {
             shared.mixer.replace(Some(mixer));
+            shared.start_meters();
         }
         Err(error) => {
             tracing::debug!("no PipeWire yet: {error}");

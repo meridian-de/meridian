@@ -7,6 +7,7 @@ mod brightness;
 mod bus;
 mod ddc;
 mod external;
+mod levels;
 mod mixer;
 mod sounds;
 

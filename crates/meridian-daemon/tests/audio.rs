@@ -443,6 +443,13 @@ impl Session {
             .collect()
     }
 
+    fn meters(&self) -> usize {
+        self.nodes()
+            .iter()
+            .filter(|(_, props)| props["node.name"] == "meridian-level")
+            .count()
+    }
+
     fn app_running(&self, app: &str) -> bool {
         self.nodes()
             .iter()
@@ -876,4 +883,121 @@ fn a_speaker_tested_is_heard_from_that_speaker_alone() {
     wait_until("the tone over", || session.sounds_playing().is_empty());
     let loudest = loudest_recorded(recording, &recorded);
     assert!(loudest[0] > 0.4 && loudest[1] < 0.01, "{loudest:?}");
+}
+
+#[test]
+fn the_levels_are_told_while_watched_without_counting_as_recording() {
+    let session = Session::with_sound();
+    session.add_tone("meridian-tone", 2);
+    let context = glib::MainContext::new();
+    let heard = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
+    let told = std::rc::Rc::clone(&heard);
+    let _subscription = context
+        .with_thread_default(|| {
+            session.bus.subscribe_to_signal(
+                Some(NAME),
+                Some(INTERFACE),
+                Some("Levels"),
+                Some(PATH),
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |signal| {
+                    let (output, input): (f64, f64) = signal.parameters.get().unwrap();
+                    let (loudest, _) = told.get();
+                    told.set((f64::max(loudest, output), input));
+                },
+            )
+        })
+        .unwrap();
+    session.call("WatchLevels", &().to_variant());
+    wait_until("the meters", || session.meters() == 2);
+    session.call("Play", &("meridian-tone",).to_variant());
+    wait_until("the tone heard", || {
+        while context.iteration(false) {}
+        heard.get().0 > 0.7
+    });
+    assert_eq!(
+        session.privacy("Recording"),
+        Vec::<String>::new().to_variant()
+    );
+    assert_eq!(
+        session.get("RecordingStreams"),
+        Vec::<(u32, String, String, f64, bool, String)>::new().to_variant()
+    );
+    session.call("UnwatchLevels", &().to_variant());
+    wait_until("the meters gone", || session.meters() == 0);
+}
+
+#[test]
+fn the_levels_stop_once_whoever_watched_them_goes() {
+    let session = Session::with_sound();
+    let watcher = DBusConnection::for_address_sync(
+        &session.address,
+        DBusConnectionFlags::AUTHENTICATION_CLIENT | DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+        None,
+        gio::Cancellable::NONE,
+    )
+    .unwrap();
+    watcher
+        .call_sync(
+            Some(NAME),
+            PATH,
+            INTERFACE,
+            "WatchLevels",
+            None,
+            None,
+            DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .unwrap();
+    wait_until("the meters", || session.meters() == 2);
+    watcher.close_sync(gio::Cancellable::NONE).unwrap();
+    wait_until("the meters gone", || session.meters() == 0);
+}
+
+#[test]
+fn the_input_level_follows_what_the_microphone_hears() {
+    let mut session = Session::with_sound();
+    session.add_tone("meridian-tone", 5);
+    let tone = session
+        .directory
+        .path()
+        .join("data/sounds/freedesktop/stereo/meridian-tone.wav");
+    let mut command = session.command("pw-play");
+    command
+        .args(["-P", "{ node.autoconnect=false node.name=talker }"])
+        .arg(&tone);
+    session.processes.push(Killed(command.spawn().unwrap()));
+    wait_until("talking into the microphone", || {
+        session
+            .command("pw-link")
+            .args(["talker:output_MONO", "microphone:input_MONO"])
+            .status()
+            .is_ok_and(|status| status.success())
+    });
+    let context = glib::MainContext::new();
+    let heard = std::rc::Rc::new(std::cell::Cell::new(0.0));
+    let told = std::rc::Rc::clone(&heard);
+    let _subscription = context
+        .with_thread_default(|| {
+            session.bus.subscribe_to_signal(
+                Some(NAME),
+                Some(INTERFACE),
+                Some("Levels"),
+                Some(PATH),
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |signal| {
+                    let (_, input): (f64, f64) = signal.parameters.get().unwrap();
+                    told.set(f64::max(told.get(), input));
+                },
+            )
+        })
+        .unwrap();
+    session.call("WatchLevels", &().to_variant());
+    wait_until("the microphone heard", || {
+        while context.iteration(false) {}
+        heard.get() > 0.7
+    });
 }
