@@ -12,20 +12,43 @@ Adw.PreferencesPage page {
       model: StringList {};
     }
 
+    Adw.ComboRow output_profile {
+      title: _("Profile");
+      visible: false;
+
+      model: StringList {};
+    }
+
     Adw.ActionRow {
       title: _("Volume");
 
       [suffix]
-      Scale output_volume {
-        width-request: 280;
+      Box {
+        orientation: vertical;
+        spacing: 4;
         valign: center;
-        draw-value: false;
 
-        adjustment: Adjustment {
-          upper: 1;
-          step-increment: 0.05;
-          page-increment: 0.1;
-        };
+        Scale output_volume {
+          width-request: 280;
+          draw-value: false;
+
+          adjustment: Adjustment {
+            upper: 1;
+            step-increment: 0.05;
+            page-increment: 0.1;
+          };
+        }
+
+        LevelBar output_level {
+          mode: continuous;
+          max-value: 1;
+          margin-start: 10;
+          margin-end: 10;
+
+          styles [
+            "sound-level",
+          ]
+        }
       }
 
       [suffix]
@@ -37,6 +60,39 @@ Adw.PreferencesPage page {
         styles [
           "flat",
         ]
+      }
+    }
+
+    Adw.ActionRow balance_row {
+      title: _("Balance");
+      visible: false;
+
+      [suffix]
+      Scale balance {
+        width-request: 280;
+        valign: center;
+        draw-value: false;
+        has-origin: false;
+
+        adjustment: Adjustment {
+          lower: -1;
+          upper: 1;
+          step-increment: 0.05;
+          page-increment: 0.1;
+        };
+      }
+    }
+
+    Adw.ActionRow test_row {
+      title: _("Test Speakers");
+      subtitle: _("Hear each speaker say where it is");
+      activatable-widget: test;
+      visible: false;
+
+      [suffix]
+      Button test {
+        label: _("Test");
+        valign: center;
       }
     }
 
@@ -56,20 +112,43 @@ Adw.PreferencesPage page {
       model: StringList {};
     }
 
+    Adw.ComboRow input_profile {
+      title: _("Profile");
+      visible: false;
+
+      model: StringList {};
+    }
+
     Adw.ActionRow {
       title: _("Volume");
 
       [suffix]
-      Scale input_volume {
-        width-request: 280;
+      Box {
+        orientation: vertical;
+        spacing: 4;
         valign: center;
-        draw-value: false;
 
-        adjustment: Adjustment {
-          upper: 1;
-          step-increment: 0.05;
-          page-increment: 0.1;
-        };
+        Scale input_volume {
+          width-request: 280;
+          draw-value: false;
+
+          adjustment: Adjustment {
+            upper: 1;
+            step-increment: 0.05;
+            page-increment: 0.1;
+          };
+        }
+
+        LevelBar input_level {
+          mode: continuous;
+          max-value: 1;
+          margin-start: 10;
+          margin-end: 10;
+
+          styles [
+            "sound-level",
+          ]
+        }
       }
 
       [suffix]
@@ -82,6 +161,20 @@ Adw.PreferencesPage page {
           "flat",
         ]
       }
+    }
+  }
+
+  Adw.PreferencesGroup recording_apps_group {
+    title: _("Apps Recording");
+    description: _("Each app recording sound, at its own volume");
+    visible: false;
+
+    ListBox recording_apps {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
     }
   }
 

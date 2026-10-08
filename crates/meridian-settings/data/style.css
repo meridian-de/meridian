@@ -122,3 +122,9 @@ flowbox.wallpapers thumbnail.add {
 .screen-time-day.chosen .screen-time-bar {
   background: var(--accent-bg-color);
 }
+
+/* A meter under a volume slider, as thin as its trough. */
+levelbar.sound-level > trough,
+levelbar.sound-level > trough > block {
+  min-height: 4px;
+}

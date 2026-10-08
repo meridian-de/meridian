@@ -1882,7 +1882,15 @@ mod sound {
   <method name="SetInputVolume"><arg type="d" direction="in"/></method>
   <method name="SetStreamVolume"><arg type="u" direction="in"/><arg type="d" direction="in"/></method>
   <method name="SetStreamMuted"><arg type="u" direction="in"/><arg type="b" direction="in"/></method>
+  <method name="SetStreamTarget"><arg type="u" direction="in"/><arg type="s" direction="in"/></method>
+  <method name="SetBalance"><arg type="d" direction="in"/></method>
+  <method name="SetOutputProfile"><arg type="i" direction="in"/></method>
+  <method name="SetInputProfile"><arg type="i" direction="in"/></method>
   <method name="Play"><arg type="s" direction="in"/></method>
+  <method name="TestChannel"><arg type="s" direction="in"/></method>
+  <method name="WatchLevels"/>
+  <method name="UnwatchLevels"/>
+  <signal name="Levels"><arg type="d"/><arg type="d"/></signal>
   <property name="Available" type="b" access="read"/>
   <property name="Volume" type="d" access="read"/>
   <property name="Muted" type="b" access="read"/>
@@ -1894,6 +1902,13 @@ mod sound {
   <property name="DefaultInput" type="s" access="read"/>
   <property name="InputVolume" type="d" access="read"/>
   <property name="Streams" type="a(ussdbs)" access="read"/>
+  <property name="RecordingStreams" type="a(ussdbs)" access="read"/>
+  <property name="Balance" type="d" access="read"/>
+  <property name="Channels" type="as" access="read"/>
+  <property name="OutputProfiles" type="a(is)" access="read"/>
+  <property name="OutputProfile" type="i" access="read"/>
+  <property name="InputProfiles" type="a(is)" access="read"/>
+  <property name="InputProfile" type="i" access="read"/>
 </interface></node>"#;
 
     fn daemon(session: &Session) -> Service {
@@ -1922,6 +1937,19 @@ mod sound {
                         "Streams",
                         vec![(42u32, "Player", "", 0.5, false, "")].to_variant(),
                     ),
+                    (
+                        "RecordingStreams",
+                        vec![(43u32, "Recorder", "", 0.5, false, "")].to_variant(),
+                    ),
+                    ("Balance", 0.0.to_variant()),
+                    ("Channels", vec!["FL", "FR"].to_variant()),
+                    (
+                        "OutputProfiles",
+                        vec![(2, "Digital Stereo"), (1, "Analog Stereo")].to_variant(),
+                    ),
+                    ("OutputProfile", 1.to_variant()),
+                    ("InputProfiles", Vec::<(i32, String)>::new().to_variant()),
+                    ("InputProfile", (-1).to_variant()),
                 ],
                 |_, _| Ok(None),
             )
@@ -1930,7 +1958,7 @@ mod sound {
 
     fn open() -> (Settings, Service) {
         let mut started = None;
-        let settings = Settings::prepared(Session::builder().size(1600, 1100), |session| {
+        let settings = Settings::prepared(Session::builder().size(1600, 1700), |session| {
             started = Some(daemon(session));
             let theme = session.directory().join("data/sounds/zz-sounds");
             std::fs::create_dir_all(&theme).unwrap();
@@ -1943,21 +1971,29 @@ Directories=stereo
             )
             .unwrap();
         })
-        .tall(1100);
+        .tall(1700);
         settings.open(Page::Sound);
         settings.session.compositor().settle();
         (settings, started.expect("the daemon"))
     }
 
     const OUTPUT_DEVICE: i32 = 136;
-    const OUTPUT_VOLUME: (i32, i32) = (780, 191);
-    const OUTPUT_MUTE: (i32, i32) = (848, 191);
-    const LOUDER: (i32, i32) = (843, 247);
-    const INPUT_DEVICE: i32 = 364;
-    const PLAYER_VOLUME: (i32, i32) = (600, 553);
-    const PLAYER_MUTE: (i32, i32) = (848, 553);
-    const SOUND_THEME: i32 = 726;
-    const ALERT_VOLUME: (i32, i32) = (610, 781);
+    const OUTPUT_PROFILE: i32 = 191;
+    const OUTPUT_VOLUME: (i32, i32) = (780, 242);
+    const OUTPUT_LEVEL: (i32, i32) = (800, 265);
+    const OUTPUT_MUTE: (i32, i32) = (848, 246);
+    const BALANCE: (i32, i32) = (640, 301);
+    const TEST: (i32, i32) = (835, 356);
+    const FRONT_LEFT: (i32, i32) = (370, 866);
+    const LOUDER: (i32, i32) = (843, 412);
+    const INPUT_DEVICE: i32 = 529;
+    const RECORDER_VOLUME: (i32, i32) = (600, 718);
+    const PLAYER_VOLUME: (i32, i32) = (600, 852);
+    const PLAYER_MUTE: (i32, i32) = (808, 852);
+    const PLAYER_DEVICE: (i32, i32) = (849, 852);
+    const SPEAKERS_TWO: (i32, i32) = (850, 968);
+    const SOUND_THEME: i32 = 1025;
+    const ALERT_VOLUME: (i32, i32) = (610, 1080);
 
     #[track_caller]
     fn called(daemon: &Service, method: &str) -> Variant {
@@ -2025,6 +2061,69 @@ Directories=stereo
             called(&daemon, "SetDefaultInput"),
             ("headset",).to_variant()
         );
+    }
+
+    #[test]
+    fn a_profile_picked() {
+        let (settings, daemon) = open();
+        settings.pick(OUTPUT_PROFILE, &["Up"]);
+        assert_eq!(called(&daemon, "SetOutputProfile"), (2,).to_variant());
+    }
+
+    #[test]
+    fn the_balance_leant_left() {
+        let (settings, daemon) = open();
+        settings.click(BALANCE.0, BALANCE.1);
+        let (balance,): (f64,) = called(&daemon, "SetBalance").get().unwrap();
+        assert!(balance < 0.0, "leant to {balance}");
+    }
+
+    #[test]
+    fn a_speaker_tested() {
+        let (settings, daemon) = open();
+        settings.click_to_open(TEST.0, TEST.1);
+        settings.click(FRONT_LEFT.0, FRONT_LEFT.1);
+        assert_eq!(called(&daemon, "TestChannel"), ("FL",).to_variant());
+    }
+
+    #[test]
+    fn the_level_is_watched_and_shown() {
+        let (settings, daemon) = open();
+        called(&daemon, "WatchLevels");
+        let lit = |settings: &Settings| {
+            let [r, g, b] = settings.pixel(OUTPUT_LEVEL.0, OUTPUT_LEVEL.1);
+            b > 200 && r < 100 && g < 160
+        };
+        assert!(!lit(&settings));
+        wait_until("the level shown", || {
+            daemon.emit(
+                AUDIO_PATH,
+                "org.meridian.Audio",
+                "Levels",
+                Some(&(1.0, 0.0).to_variant()),
+            );
+            lit(&settings)
+        });
+    }
+
+    #[test]
+    fn an_app_sent_to_another_output() {
+        let (settings, daemon) = open();
+        settings.click_to_open(PLAYER_DEVICE.0, PLAYER_DEVICE.1);
+        settings.click(SPEAKERS_TWO.0, SPEAKERS_TWO.1);
+        assert_eq!(
+            called(&daemon, "SetStreamTarget"),
+            (42u32, "two").to_variant()
+        );
+    }
+
+    #[test]
+    fn an_app_recording_turned_down() {
+        let (settings, daemon) = open();
+        settings.click(RECORDER_VOLUME.0, RECORDER_VOLUME.1);
+        let (id, volume): (u32, f64) = called(&daemon, "SetStreamVolume").get().unwrap();
+        assert_eq!(id, 43);
+        assert!(volume < 0.5, "turned to {volume}");
     }
 
     #[test]
