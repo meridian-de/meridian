@@ -17,11 +17,24 @@ use crate::glass::Contrast;
 pub struct Placed {
     /// In the output's pixels.
     pub rect: Rectangle<f64, Physical>,
-    pub radius: f64,
+    /// Top left, top right, bottom right, bottom left. A negative one
+    /// flares out past the side along the edge above or below it.
+    pub radii: [f64; 4],
     pub opacity: f32,
 }
 
-impl Placed {}
+impl Placed {
+    /// The rectangle with the flares of its corners beside it.
+    pub fn extent(&self) -> Rectangle<f64, Physical> {
+        let [top_left, top_right, bottom_right, bottom_left] = self.radii;
+        let left = (-top_left).max(-bottom_left).max(0.0);
+        let right = (-top_right).max(-bottom_right).max(0.0);
+        Rectangle::new(
+            (self.rect.loc.x - left, self.rect.loc.y).into(),
+            (self.rect.size.w + left + right, self.rect.size.h).into(),
+        )
+    }
+}
 
 /// The blur behind one shape of glass.
 #[derive(Debug, Clone)]
@@ -61,7 +74,7 @@ impl Element for GlassElement {
     }
 
     fn geometry(&self, _scale: Scale<f64>) -> Rectangle<i32, Physical> {
-        self.shape.rect.to_i32_up()
+        self.shape.extent().to_i32_up()
     }
 
     fn alpha(&self) -> f32 {
@@ -98,7 +111,7 @@ impl RenderElement<GlesRenderer> for GlassElement {
                 self.area.size.to_f64(),
                 (origin.x, origin.y),
                 (size.w, size.h),
-                self.shape.radius,
+                self.shape.radii,
                 self.contrast,
                 self.clarity,
             ),
@@ -111,12 +124,12 @@ impl RenderElement<GlesRenderer> for GlassElement {
 }
 
 /// What glass.frag takes, all in the blur's pixels: its size, where the
-/// shape is on it and how round, and how clear it is.
+/// shape is on it and how its corners round, and how clear it is.
 pub fn pane_uniforms(
     blur: smithay::utils::Size<f64, Physical>,
     origin: (f64, f64),
     size: (f64, f64),
-    radius: f64,
+    radii: [f64; 4],
     contrast: Contrast,
     clarity: f32,
 ) -> Vec<Uniform<'static>> {
@@ -129,8 +142,38 @@ pub fn pane_uniforms(
         Uniform::new("blur_size", (blur.w as f32, blur.h as f32)),
         Uniform::new("shape_origin", (origin.0 as f32, origin.1 as f32)),
         Uniform::new("shape_size", (size.0 as f32, size.1 as f32)),
-        Uniform::new("radius", radius as f32),
+        Uniform::new("radii", radii.map(|radius| radius as f32)),
         Uniform::new("contrast", contrast),
         Uniform::new("clarity", clarity),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn placed(size: f64, radius: f64, opacity: f32) -> Placed {
+        Placed {
+            rect: Rectangle::new((0.0, 0.0).into(), (size, size).into()),
+            radii: [radius; 4],
+            opacity,
+        }
+    }
+
+    #[test]
+    fn flared_corners_reach_out_past_the_sides_and_round_none() {
+        let flared = Placed {
+            rect: Rectangle::new((100.0, 0.0).into(), (400.0, 32.0).into()),
+            radii: [-12.0, -12.0, 12.0, 12.0],
+            opacity: 1.0,
+        };
+        assert_eq!(
+            flared.extent(),
+            Rectangle::new((88.0, 0.0).into(), (424.0, 32.0).into())
+        );
+        assert_eq!(
+            placed(400.0, 16.0, 1.0).extent(),
+            placed(400.0, 16.0, 1.0).rect
+        );
+    }
 }

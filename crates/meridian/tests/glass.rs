@@ -157,6 +157,30 @@ fn the_corners_are_round() {
 }
 
 #[test]
+fn a_flared_corner_reaches_past_the_side_along_its_edge() {
+    let behind = Behind::start();
+    let (_glass, window) = behind.session.open_window(
+        Solid::new("glass", 0)
+            .tint(0)
+            .glass_corners([-30, -30, 30, 30])
+            .decorations(Decorations::Client)
+            .size(300, 200),
+    );
+    behind.session.move_window(window.id, 410, 150);
+    behind.session.settle();
+    let shot = behind.session.screenshot();
+    let flare = shot.pixel(398, 151);
+    assert!(
+        mixed(flare),
+        "red and blue do not run into each other under the flare: {flare:02x?}"
+    );
+    assert!(
+        !mixed(shot.pixel(398, 190)),
+        "the flare reaches down the side"
+    );
+}
+
+#[test]
 fn the_blur_follows_what_moves_behind() {
     let behind = Behind::start();
     let _glass = behind.glass_at(300, Contrast::None);

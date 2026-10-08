@@ -21,7 +21,8 @@
                          hovered or chosen
 
    and "light" too in the light style, with the contrast set light, or dark
-   otherwise. The shapes sent are rounded as the parts' border-radius. A
+   otherwise; "glass-flared-top" on a part whose top corners flare into the
+   edge it hangs from. The shapes sent are rounded as the parts' border-radius. A
    part's rim is drawn inside it, so it has no border of its own. A dialog's
    boxed lists take the class "dialog-list", with glass or without. */
 
@@ -64,9 +65,11 @@
     /* A chosen control tints the glass it is set into, rather than hiding it. */
     --glass-accent: alpha(var(--accent-bg-color), 0.75);
     --glass-destructive: alpha(var(--destructive-bg-color), 0.75);
-    /* With the accent over it where Meridian tints glass. */
-    background-color: color-mix(in srgb, var(--glass-background),
-                                var(--glass-tint, transparent) var(--glass-tint-amount, 0%));
+    /* With the accent over it where Meridian tints glass; what goes on
+       beside a part in its colour, as a flare, takes it from here. */
+    --glass-fill: color-mix(in srgb, var(--glass-background),
+                            var(--glass-tint, transparent) var(--glass-tint-amount, 0%));
+    background-color: var(--glass-fill);
     color: var(--glass-foreground);
     box-shadow: inset 0 0 0 1px var(--glass-rim), var(--glass-shine), var(--glass-depth);
 }
@@ -99,6 +102,11 @@
 }
 .glass.glass-bar {
     --glass-depth: 0 2px 8px alpha(black, 0.2);
+}
+/* Hung from an edge, its rim runs along its free edge alone: along the
+   others it meets the edge and its flares. */
+.glass.glass-flared-top {
+    box-shadow: inset 0 -1px var(--glass-rim), var(--glass-depth);
 }
 .glass.glass-card {
     --glass-depth: 0 4px 16px alpha(black, 0.2);

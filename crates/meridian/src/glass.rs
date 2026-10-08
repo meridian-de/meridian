@@ -26,7 +26,7 @@ use crate::{
     state::State,
 };
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// How many times what is behind is halved at most: the blur reaches about
 /// twice as many pixels as it ends up smaller.
 pub const MOST_FROST: u32 = 6;
@@ -110,7 +110,7 @@ impl CardGlass {
         Glass {
             shapes: vec![Shape {
                 rect: Rectangle::from_size(size),
-                radius,
+                radii: [radius; 4],
                 opacity: 1.0,
             }],
             contrast: self.contrast,
@@ -139,7 +139,9 @@ pub enum Contrast {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape {
     pub rect: Rectangle<i32, Logical>,
-    pub radius: i32,
+    /// Top left, top right, bottom right, bottom left. A negative one
+    /// flares out past the side along the edge above or below it.
+    pub radii: [i32; 4],
     /// Below 1, what is behind shows through the blur too.
     pub opacity: f32,
 }
@@ -210,7 +212,7 @@ fn blurred(region: &RegionAttributes) -> Vec<Shape> {
         .filter(|rect| !rect.is_empty())
         .map(|rect| Shape {
             rect,
-            radius: 0,
+            radii: [0; 4],
             opacity: 1.0,
         })
         .collect()
@@ -235,6 +237,26 @@ fn change_pending(surface: &WlSurface, change: impl FnOnce(&mut Glass)) {
             change(states.cached_state.get::<Glass>().pending());
         });
     }
+}
+
+fn add(
+    surface: &WlSurface,
+    (x, y, width, height): (i32, i32, i32, i32),
+    radii: [i32; 4],
+    opacity: f64,
+) {
+    let opacity = opacity.clamp(0.0, 1.0) as f32;
+    if width <= 0 || height <= 0 || opacity <= 0.0 {
+        return;
+    }
+    let radii = radii.map(|radius| radius.clamp(-height / 2, width.min(height) / 2));
+    change_pending(surface, |glass| {
+        glass.shapes.push(Shape {
+            rect: Rectangle::new((x, y).into(), (width, height).into()),
+            radii,
+            opacity,
+        });
+    });
 }
 
 #[derive(Debug)]
@@ -308,18 +330,23 @@ impl Dispatch2<MeridianGlassV1, State> for Pane {
                 height,
                 radius,
                 opacity,
-            } => {
-                let opacity = opacity.clamp(0.0, 1.0) as f32;
-                if width > 0 && height > 0 && opacity > 0.0 {
-                    change_pending(&self.0, |glass| {
-                        glass.shapes.push(Shape {
-                            rect: Rectangle::new((x, y).into(), (width, height).into()),
-                            radius: radius.clamp(0, width.min(height) / 2),
-                            opacity,
-                        });
-                    });
-                }
-            }
+            } => add(&self.0, (x, y, width, height), [radius.max(0); 4], opacity),
+            meridian_glass_v1::Request::AddCorners {
+                x,
+                y,
+                width,
+                height,
+                top_left,
+                top_right,
+                bottom_right,
+                bottom_left,
+                opacity,
+            } => add(
+                &self.0,
+                (x, y, width, height),
+                [top_left, top_right, bottom_right, bottom_left],
+                opacity,
+            ),
             meridian_glass_v1::Request::SetContrast { contrast } => {
                 let contrast = match contrast {
                     WEnum::Value(meridian_glass_v1::Contrast::Dark) => Contrast::Dark,

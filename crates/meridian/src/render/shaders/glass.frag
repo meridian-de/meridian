@@ -10,7 +10,9 @@
 uniform vec2 blur_size;
 uniform vec2 shape_origin;
 uniform vec2 shape_size;
-uniform float radius;
+// Top left, top right, bottom right, bottom left. A negative one flares out
+// past the side along the edge above or below it.
+uniform vec4 radii;
 // 0 for none, 1 for dark, 2 for light.
 uniform float contrast;
 // How clear the glass is, from 0 for frosted to 1 for as clear as it gets.
@@ -75,13 +77,36 @@ vec3 through_glass(vec3 color, bool light) {
     return clamp(color, 0.0, 1.0);
 }
 
+// Coverage of the flare at corner, for a negative radius: outward points
+// away from the side, inward into the shape from its top or bottom edge.
+float flare(vec2 p, float radius, vec2 corner, vec2 outward, vec2 inward) {
+    float reach = -radius;
+    if (reach <= 0.0)
+        return 0.0;
+    vec2 local = vec2(dot(p - corner, outward), dot(p - corner, inward));
+    if (local.x < 0.0 || local.y < 0.0 || local.x > reach || local.y > reach)
+        return 0.0;
+    return clamp(length(local - reach) - reach + 0.5, 0.0, 1.0);
+}
+
+// How much of the pixel centred on p is glass: the rectangle with its
+// corners rounded, and the flares beside it.
+float shape_coverage(vec2 p) {
+    vec2 size = shape_size;
+    return max(coverage(p, size, max(radii, 0.0)),
+               max(max(flare(p, radii.x, vec2(0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0)),
+                       flare(p, radii.y, vec2(size.x, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0))),
+                   max(flare(p, radii.z, size, vec2(1.0, 0.0), vec2(0.0, -1.0)),
+                       flare(p, radii.w, vec2(0.0, size.y), vec2(-1.0, 0.0), vec2(0.0, -1.0)))));
+}
+
 void main() {
     vec2 pixel = v_coords * blur_size;
     vec2 p = pixel - shape_origin;
     vec4 color = at(pixel);
     if (contrast > 0.5 && color.a > 0.0)
         color = vec4(through_glass(color.rgb / color.a, contrast > 1.5) * color.a, color.a);
-    color = to_encoded(color) * alpha * coverage(p, shape_size, vec4(radius));
+    color = to_encoded(color) * alpha * shape_coverage(p);
 
     gl_FragColor = dithered(debug_tinted(color));
 }

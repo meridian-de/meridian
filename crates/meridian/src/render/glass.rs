@@ -76,7 +76,7 @@ impl GlassShaders {
                     UniformName::new("blur_size", UniformType::_2f),
                     UniformName::new("shape_origin", UniformType::_2f),
                     UniformName::new("shape_size", UniformType::_2f),
-                    UniformName::new("radius", UniformType::_1f),
+                    UniformName::new("radii", UniformType::_4f),
                     UniformName::new("contrast", UniformType::_1f),
                     UniformName::new("clarity", UniformType::_1f),
                 ],
@@ -286,7 +286,7 @@ fn glaze(
     let key = elements[index].id().clone();
     let Some(bounds) = placed
         .iter()
-        .map(|shape| shape.rect.to_i32_up::<i32>())
+        .map(|shape| shape.extent().to_i32_up::<i32>())
         .reduce(Rectangle::merge)
     else {
         return 0;
@@ -450,7 +450,9 @@ fn place(
                         .into(),
                     (rect.size.w * stretch.0, rect.size.h * stretch.1).into(),
                 ),
-                radius: f64::from(shape.radius) * stretch.0.min(stretch.1),
+                radii: shape
+                    .radii
+                    .map(|radius| f64::from(radius) * stretch.0.min(stretch.1)),
                 opacity: shape.opacity * alpha,
             }
         })
@@ -503,7 +505,7 @@ pub fn frosted(
             whole.size.to_f64(),
             (0.0, 0.0),
             flat,
-            0.0,
+            [0.0; 4],
             Contrast::None,
             0.0,
         ),

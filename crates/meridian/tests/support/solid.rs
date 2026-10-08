@@ -271,8 +271,35 @@ pub const TEXT_CURSOR: (i32, i32, i32, i32) = (40, 30, 2, 18);
 /// Glass across all of a window.
 #[derive(Debug, Clone, Copy)]
 pub struct Pane {
-    pub radius: i32,
+    /// Top left, top right, bottom right, bottom left.
+    pub radii: [i32; 4],
     pub contrast: meridian_glass_v1::Contrast,
+}
+
+impl Pane {
+    fn send(
+        &self,
+        glass: &meridian_glass_v1::MeridianGlassV1,
+        (x, y, width, height): (i32, i32, i32, i32),
+    ) {
+        glass.clear();
+        let [top_left, top_right, bottom_right, bottom_left] = self.radii;
+        if self.radii.iter().all(|&radius| radius == top_left) {
+            glass.add(x, y, width, height, top_left, 1.0);
+        } else {
+            glass.add_corners(
+                x,
+                y,
+                width,
+                height,
+                top_left,
+                top_right,
+                bottom_right,
+                bottom_left,
+                1.0,
+            );
+        }
+    }
 }
 
 /// Where a layer surface goes, and what it takes.
@@ -450,9 +477,14 @@ impl Solid {
         self
     }
 
-    pub fn glass(mut self, radius: i32) -> Self {
+    pub fn glass(self, radius: i32) -> Self {
+        self.glass_corners([radius; 4])
+    }
+
+    /// Glass rounded corner by corner, a negative radius flaring out.
+    pub fn glass_corners(mut self, radii: [i32; 4]) -> Self {
         self.glass = Some(Pane {
-            radius,
+            radii,
             contrast: meridian_glass_v1::Contrast::None,
         });
         self
@@ -797,7 +829,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         idle_inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         icons: globals.bind(&handle, 1..=1, ()).ok(),
         tags: globals.bind(&handle, 1..=1, ()).ok(),
-        glass: globals.bind(&handle, 1..=1, ()).ok(),
+        glass: globals.bind(&handle, 1..=2, ()).ok(),
         dmabufs: None,
         single_pixel: None,
         presentation: None,
@@ -1494,8 +1526,7 @@ impl Client {
         }
         opaque.destroy();
         if let (Some(glass), Some(pane)) = (&window.glass, pane) {
-            glass.clear();
-            glass.add(margin, margin, width, height, pane.radius, 1.0);
+            pane.send(glass, (margin, margin, width, height));
         }
         window.surface.attach(Some(&buffer), 0, 0);
         window

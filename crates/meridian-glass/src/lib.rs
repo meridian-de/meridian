@@ -28,6 +28,8 @@ use self::protocol::{
 const STYLE: &str = include_str!("../../../data/glass.css");
 /// A part set in only while hovered or chosen, which keeps its fill.
 pub const TRANSIENT: &str = "glass-transient";
+/// Of a part whose top corners flare into the edge it hangs from.
+const FLARED_TOP: &str = "glass-flared-top";
 const LIST_RADIUS: i32 = 20;
 
 mod protocol {
@@ -54,6 +56,10 @@ pub enum Corners {
     Radius(i32),
     /// Rounded by half its height.
     Pill,
+    /// Top left, top right, bottom right, bottom left. A negative one
+    /// flares out past the side along the edge above or below it, as where
+    /// a bar meets the edge it hangs from.
+    Each([i32; 4]),
 }
 
 /// What a part is, which sets how far what is behind is blurred and how the
@@ -106,7 +112,7 @@ const TIER_CLASSES: [&str; 6] = [
     "glass-inset",
 ];
 
-type Shape = (i32, i32, i32, i32, i32, f64);
+type Shape = (i32, i32, i32, i32, [i32; 4], f64);
 
 struct Part {
     widget: glib::WeakRef<gtk::Widget>,
@@ -174,7 +180,7 @@ impl Compositor {
                 tracing::warn!("cannot list the compositor's globals: {error}");
             })
             .ok()?;
-        let manager = globals.bind(&queue.handle(), 1..=1, ()).ok()?;
+        let manager = globals.bind(&queue.handle(), 1..=2, ()).ok()?;
         Some(Self {
             connection,
             queue: RefCell::new(queue),
@@ -499,6 +505,8 @@ impl Glass {
                 // A part set into glass keeps its own colors.
                 set_class(&widget, "glass", on && part.tier != Tier::Inset);
                 set_class(&widget, "light", light);
+                let hung = matches!(part.corners, Corners::Each([left, right, _, _]) if left < 0 || right < 0);
+                set_class(&widget, FLARED_TOP, on && hung);
             }
         }
         self.styling.set(false);
@@ -557,8 +565,30 @@ impl Glass {
         glass.set_contrast(now.contrast);
         glass.set_frost(now.frost);
         glass.clear();
-        for &(x, y, width, height, radius, opacity) in &now.shapes {
-            glass.add(x, y, width, height, radius, opacity);
+        for &(x, y, width, height, radii, opacity) in &now.shapes {
+            let [top_left, top_right, bottom_right, bottom_left] = radii;
+            if glass.version() >= 2 && radii.iter().any(|&radius| radius != top_left) {
+                glass.add_corners(
+                    x,
+                    y,
+                    width,
+                    height,
+                    top_left,
+                    top_right,
+                    bottom_right,
+                    bottom_left,
+                    opacity,
+                );
+            } else {
+                glass.add(
+                    x,
+                    y,
+                    width,
+                    height,
+                    radii.into_iter().fold(0, i32::max),
+                    opacity,
+                );
+            }
         }
         pane.sent = Some(now);
         // Nothing else may need drawing, and the shapes go with a commit.
@@ -579,9 +609,10 @@ fn shapes(window: &gtk::Widget, parts: &[Part]) -> Vec<Shape> {
                 return None;
             }
             let mut bounds = widget.compute_bounds(window)?;
-            let radius = match part.corners {
-                Corners::Radius(radius) => radius,
-                Corners::Pill => (f64::from(bounds.height()) / 2.0).round() as i32,
+            let radii = match part.corners {
+                Corners::Radius(radius) => [radius; 4],
+                Corners::Pill => [(f64::from(bounds.height()) / 2.0).round() as i32; 4],
+                Corners::Each(radii) => radii,
             };
             // What a part is set into may be scrolled or closing up, and
             // shows only so much of it.
@@ -599,7 +630,7 @@ fn shapes(window: &gtk::Widget, parts: &[Part]) -> Vec<Shape> {
                 (f64::from(bounds.y()) + offset_y).round() as i32,
                 width,
                 height,
-                radius,
+                radii,
                 opacity,
             ))
         })
@@ -690,7 +721,10 @@ pub fn lit(widget: &gtk::Widget) -> bool {
 }
 
 fn unstyle(widget: &gtk::Widget) {
-    for class in ["glass", "light"].into_iter().chain(TIER_CLASSES) {
+    for class in ["glass", "light", FLARED_TOP]
+        .into_iter()
+        .chain(TIER_CLASSES)
+    {
         widget.remove_css_class(class);
     }
 }
