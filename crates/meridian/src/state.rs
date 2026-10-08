@@ -1150,6 +1150,8 @@ impl State {
             state.early_frame = false;
             let rested = !half_a_refresh_on || state.last_frame.elapsed() >= state.refresh() / 2;
             if !state.backend.awaits_frame() && rested {
+                // Input and replies reach clients before the frame is drawn.
+                state.flush();
                 state.frame();
             }
         });
