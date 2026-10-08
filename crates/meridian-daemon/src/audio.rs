@@ -31,6 +31,8 @@ const INTROSPECTION: &str = r#"
     <method name="SetMuted"><arg name="muted" type="b" direction="in"/></method>
     <method name="SetDefaultOutput"><arg name="name" type="s" direction="in"/></method>
     <method name="SetBalance"><arg name="balance" type="d" direction="in"/></method>
+    <method name="SetOutputProfile"><arg name="index" type="i" direction="in"/></method>
+    <method name="SetInputProfile"><arg name="index" type="i" direction="in"/></method>
     <method name="SetInputMuted"><arg name="muted" type="b" direction="in"/></method>
     <method name="SetDefaultInput"><arg name="name" type="s" direction="in"/></method>
     <method name="SetInputVolume"><arg name="volume" type="d" direction="in"/></method>
@@ -61,10 +63,14 @@ const INTROSPECTION: &str = r#"
     <property name="InputVolume" type="d" access="read"/>
     <property name="Streams" type="a(ussdbs)" access="read"/>
     <property name="RecordingStreams" type="a(ussdbs)" access="read"/>
+    <property name="OutputProfiles" type="a(is)" access="read"/>
+    <property name="OutputProfile" type="i" access="read"/>
+    <property name="InputProfiles" type="a(is)" access="read"/>
+    <property name="InputProfile" type="i" access="read"/>
   </interface>
 </node>
 "#;
-const PROPERTY_NAMES: [&str; 14] = [
+const PROPERTY_NAMES: [&str; 18] = [
     "Available",
     "Volume",
     "Muted",
@@ -79,6 +85,10 @@ const PROPERTY_NAMES: [&str; 14] = [
     "InputVolume",
     "Streams",
     "RecordingStreams",
+    "OutputProfiles",
+    "OutputProfile",
+    "InputProfiles",
+    "InputProfile",
 ];
 const PRIVACY_PATH: &str = "/org/meridian/Privacy";
 const PRIVACY: &str = "org.meridian.Privacy";
@@ -101,6 +111,8 @@ enum Set {
     Muted(bool),
     DefaultOutput(String),
     Balance(f64),
+    OutputProfile(i32),
+    InputProfile(i32),
     InputMuted(bool),
     DefaultInput(String),
     InputVolume(f64),
@@ -128,6 +140,8 @@ impl DBusMethodCall for Set {
             "SetMuted" => parameters.get().map(|(muted,)| Self::Muted(muted)),
             "SetDefaultOutput" => parameters.get().map(|(name,)| Self::DefaultOutput(name)),
             "SetBalance" => parameters.get().map(|(balance,)| Self::Balance(balance)),
+            "SetOutputProfile" => parameters.get().map(|(index,)| Self::OutputProfile(index)),
+            "SetInputProfile" => parameters.get().map(|(index,)| Self::InputProfile(index)),
             "SetInputMuted" => parameters.get().map(|(muted,)| Self::InputMuted(muted)),
             "SetDefaultInput" => parameters.get().map(|(name,)| Self::DefaultInput(name)),
             "SetInputVolume" => parameters.get().map(|(volume,)| Self::InputVolume(volume)),
@@ -248,6 +262,8 @@ impl Shared {
             }
             Set::Muted(muted) => mixer.set_volume(sound.volume, muted),
             Set::Balance(balance) => mixer.set_balance(balance),
+            Set::OutputProfile(index) => mixer.set_output_profile(index),
+            Set::InputProfile(index) => mixer.set_input_profile(index),
             Set::InputMuted(muted) => mixer.set_input_muted(muted),
             Set::DefaultOutput(name) => mixer.set_default_output(&name),
             Set::DefaultInput(name) => mixer.set_default_input(&name),
@@ -406,6 +422,11 @@ fn value_of(sound: &Sound, name: &str) -> Variant {
         "InputVolume" => sound.input_volume.to_variant(),
         "Streams" => streams_value(&sound.streams),
         "RecordingStreams" => streams_value(&sound.recording_streams),
+        "OutputProfiles" => sound.output_profiles.choices.to_variant(),
+        // -1 for none.
+        "OutputProfile" => sound.output_profiles.current.unwrap_or(-1).to_variant(),
+        "InputProfiles" => sound.input_profiles.choices.to_variant(),
+        "InputProfile" => sound.input_profiles.current.unwrap_or(-1).to_variant(),
         _ => unreachable!("gio only asks for {INTERFACE}'s own properties, not {name}"),
     }
 }

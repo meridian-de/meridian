@@ -93,6 +93,18 @@ pub struct Sound {
     pub streams: Vec<Stream>,
     /// Recording what an input hears, by app.
     pub recording_streams: Vec<Stream>,
+    /// Of the device behind the default output and the one behind the
+    /// default input.
+    pub output_profiles: Profiles,
+    pub input_profiles: Profiles,
+}
+
+/// The profiles a device can be put in, by priority, and the one it is in.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Profiles {
+    /// By index and description.
+    pub choices: Vec<(i32, String)>,
+    pub current: Option<i32>,
 }
 
 /// What the top bar shows of apps watching and listening.
@@ -198,6 +210,15 @@ impl Mixer {
         if let Some(id) = graph.default_node(SINK) {
             graph.set_balance(id, balance);
         }
+    }
+
+    /// Puts the device behind the default output in the profile `index`.
+    pub fn set_output_profile(&self, index: i32) {
+        self.graph.borrow().set_profile(SINK, index);
+    }
+
+    pub fn set_input_profile(&self, index: i32) {
+        self.graph.borrow().set_profile(SOURCE, index);
     }
 
     pub fn set_input_muted(&self, muted: bool) {
@@ -493,10 +514,86 @@ struct NodeEntry {
     running: bool,
 }
 
+#[derive(Debug, PartialEq)]
+struct Profile {
+    index: i32,
+    name: String,
+    description: String,
+    priority: i32,
+    available: bool,
+}
+
+impl Profile {
+    fn from_param(object: &Object) -> Option<Self> {
+        let mut index = None;
+        let mut name = None;
+        let mut description = None;
+        let mut priority = 0;
+        let mut available = true;
+        for property in &object.properties {
+            match (property.key, &property.value) {
+                (spa::SPA_PARAM_PROFILE_index, Value::Int(value)) => index = Some(*value),
+                (spa::SPA_PARAM_PROFILE_name, Value::String(value)) => name = Some(value.clone()),
+                (spa::SPA_PARAM_PROFILE_description, Value::String(value)) => {
+                    description = Some(value.clone());
+                }
+                (spa::SPA_PARAM_PROFILE_priority, Value::Int(value)) => priority = *value,
+                (spa::SPA_PARAM_PROFILE_available, Value::Id(value)) => {
+                    available = value.0 != spa::SPA_PARAM_AVAILABILITY_no;
+                }
+                _ => {}
+            }
+        }
+        let name = name?;
+        Some(Self {
+            index: index?,
+            description: description.unwrap_or_else(|| name.clone()),
+            name,
+            priority,
+            available,
+        })
+    }
+
+    fn current(object: &Object) -> Option<i32> {
+        object
+            .properties
+            .iter()
+            .find_map(|property| match (property.key, &property.value) {
+                (spa::SPA_PARAM_PROFILE_index, Value::Int(value)) => Some(*value),
+                _ => None,
+            })
+    }
+}
+
 struct DeviceEntry {
     proxy: Device,
     _listener: DeviceListener,
     routes: Vec<Route>,
+    profiles: Vec<Profile>,
+    profile: Option<i32>,
+}
+
+impl DeviceEntry {
+    fn profiles(&self) -> Profiles {
+        offered(&self.profiles, self.profile)
+    }
+}
+
+fn offered(profiles: &[Profile], current: Option<i32>) -> Profiles {
+    let mut choices: Vec<&Profile> = profiles
+        .iter()
+        .filter(|profile| {
+            current == Some(profile.index) || (profile.available && profile.name != "off")
+        })
+        .collect();
+    choices.sort_by_key(|profile| (std::cmp::Reverse(profile.priority), profile.index));
+    Profiles {
+        choices: choices
+            .into_iter()
+            .map(|profile| (profile.index, profile.description.clone()))
+            .collect(),
+        current,
+    }
 }
 
 #[derive(Default)]
@@ -639,12 +736,42 @@ impl Graph {
         streams
     }
 
+    fn default_device(&self, class: &str) -> Option<&DeviceEntry> {
+        let node = &self.nodes[&self.default_node(class)?];
+        self.devices.get(&node.facts.device?)
+    }
+
+    fn set_profile(&self, class: &str, index: i32) {
+        let Some(device) = self.default_device(class) else {
+            return;
+        };
+        let profile = Object {
+            type_: spa::SPA_TYPE_OBJECT_ParamProfile,
+            id: spa::SPA_PARAM_Profile,
+            properties: vec![
+                property(spa::SPA_PARAM_PROFILE_index, Value::Int(index)),
+                property(spa::SPA_PARAM_PROFILE_save, Value::Bool(true)),
+            ],
+        };
+        with_pod(profile, |pod| {
+            device.proxy.set_param(ParamType::Profile, 0, pod);
+        });
+    }
+
     fn sound(&self) -> Sound {
         let mut sound = Sound {
             outputs: self.endpoints(SINK),
             inputs: self.endpoints(SOURCE),
             streams: self.streams(PLAYING),
             recording_streams: self.streams(RECORDING),
+            output_profiles: self
+                .default_device(SINK)
+                .map(DeviceEntry::profiles)
+                .unwrap_or_default(),
+            input_profiles: self
+                .default_device(SOURCE)
+                .map(DeviceEntry::profiles)
+                .unwrap_or_default(),
             ..Sound::default()
         };
         if let Some(id) = self.default_node(SINK) {
@@ -816,6 +943,8 @@ fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObjec
                     proxy,
                     _listener: listener,
                     routes: Vec::new(),
+                    profiles: Vec::new(),
+                    profile: None,
                 },
             );
         }
@@ -914,24 +1043,27 @@ fn follow_device(proxy: &Device, id: u32, graph: Weak<RefCell<Graph>>) -> Device
     proxy
         .add_listener_local()
         .info(move |info| {
-            if !info.change_mask().contains(DeviceChangeMask::PARAMS)
-                || !readable(info.params(), ParamType::Route)
-            {
+            if !info.change_mask().contains(DeviceChangeMask::PARAMS) {
                 return;
             }
-            if let Some(graph) = informed.upgrade()
-                && let Some(device) = graph.borrow().devices.get(&id)
-            {
-                device
-                    .proxy
-                    .enum_params(0, Some(ParamType::Route), 0, u32::MAX);
+            let Some(graph) = informed.upgrade() else {
+                return;
+            };
+            let mut graph = graph.borrow_mut();
+            let Some(device) = graph.devices.get_mut(&id) else {
+                return;
+            };
+            for kind in [ParamType::Route, ParamType::EnumProfile, ParamType::Profile] {
+                if readable(info.params(), kind) {
+                    if kind == ParamType::EnumProfile {
+                        device.profiles.clear();
+                    }
+                    device.proxy.enum_params(0, Some(kind), 0, u32::MAX);
+                }
             }
         })
         .param(move |_seq, kind, _index, _next, pod| {
-            if kind != ParamType::Route {
-                return;
-            }
-            let Some(route) = object_of(pod).as_ref().and_then(Route::from_param) else {
+            let Some(object) = object_of(pod) else {
                 return;
             };
             let Some(graph) = graph.upgrade() else {
@@ -941,8 +1073,24 @@ fn follow_device(proxy: &Device, id: u32, graph: Weak<RefCell<Graph>>) -> Device
             let Some(device) = graph.devices.get_mut(&id) else {
                 return;
             };
-            device.routes.retain(|kept| kept.device != route.device);
-            device.routes.push(route);
+            match kind {
+                ParamType::Route => {
+                    let Some(route) = Route::from_param(&object) else {
+                        return;
+                    };
+                    device.routes.retain(|kept| kept.device != route.device);
+                    device.routes.push(route);
+                }
+                ParamType::EnumProfile => {
+                    let Some(profile) = Profile::from_param(&object) else {
+                        return;
+                    };
+                    device.profiles.retain(|kept| kept.index != profile.index);
+                    device.profiles.push(profile);
+                }
+                ParamType::Profile => device.profile = Profile::current(&object),
+                _ => return,
+            }
             graph.changed.post();
         })
         .register()
@@ -987,4 +1135,56 @@ fn follow_defaults(proxy: &Metadata, graph: Weak<RefCell<Graph>>) -> MetadataLis
             0
         })
         .register()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(index: i32, name: &str, priority: i32, available: u32) -> Object {
+        Object {
+            type_: spa::SPA_TYPE_OBJECT_ParamProfile,
+            id: spa::SPA_PARAM_EnumProfile,
+            properties: vec![
+                property(spa::SPA_PARAM_PROFILE_index, Value::Int(index)),
+                property(spa::SPA_PARAM_PROFILE_name, Value::String(name.to_owned())),
+                property(
+                    spa::SPA_PARAM_PROFILE_description,
+                    Value::String(format!("The {name}")),
+                ),
+                property(spa::SPA_PARAM_PROFILE_priority, Value::Int(priority)),
+                property(
+                    spa::SPA_PARAM_PROFILE_available,
+                    Value::Id(pipewire::spa::utils::Id(available)),
+                ),
+            ],
+        }
+    }
+
+    #[test]
+    fn the_profiles_offered_leave_out_off_and_the_unplugged_but_not_the_current() {
+        let profiles: Vec<Profile> = [
+            profile(0, "off", 0, spa::SPA_PARAM_AVAILABILITY_yes),
+            profile(1, "analog", 100, spa::SPA_PARAM_AVAILABILITY_unknown),
+            profile(2, "hdmi", 200, spa::SPA_PARAM_AVAILABILITY_yes),
+            profile(3, "headset", 300, spa::SPA_PARAM_AVAILABILITY_no),
+            profile(4, "surround", 50, spa::SPA_PARAM_AVAILABILITY_no),
+        ]
+        .iter()
+        .filter_map(Profile::from_param)
+        .collect();
+        assert_eq!(profiles.len(), 5);
+        let descriptions = |current| -> Vec<String> {
+            offered(&profiles, current)
+                .choices
+                .into_iter()
+                .map(|(_, description)| description)
+                .collect()
+        };
+        assert_eq!(descriptions(Some(2)), ["The hdmi", "The analog"]);
+        assert_eq!(
+            descriptions(Some(4)),
+            ["The hdmi", "The analog", "The surround"]
+        );
+    }
 }
