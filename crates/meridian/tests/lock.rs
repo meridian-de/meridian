@@ -2,7 +2,7 @@ mod support;
 
 use meridian::{
     config::BackendKind,
-    control::{Image, Shot, WindowInfo},
+    control::{Image, KeyAction, Shot, WindowInfo},
 };
 use smithay::utils::Size;
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -290,4 +290,49 @@ fn the_lock_fades_in_before_it_holds_the_session_and_out_once_unlocked() {
         "the desktop back",
     );
     assert!(faded_out, "the lock went at once");
+}
+
+const SHELL_XML: &str = r#"<node><interface name="org.gtk.Actions">
+  <method name="Activate">
+    <arg type="s" direction="in"/><arg type="av" direction="in"/>
+    <arg type="a{sv}" direction="in"/>
+  </method>
+</interface></node>"#;
+
+#[test]
+fn under_the_lock_only_the_media_keys_reach_the_shell() {
+    let directory = tempfile::tempdir().unwrap();
+    let bus = support::bus::Bus::start(directory.path());
+    let shell = meridian_testing::Service::builder("org.meridian.Shell")
+        .object("/org/meridian/Shell", SHELL_XML, |_| Ok(None))
+        .start(&bus.address);
+    let address = bus.address.clone();
+    let session = Session::configured(|config| {
+        config
+            .environment
+            .push(("DBUS_SESSION_BUS_ADDRESS".into(), address.into()));
+    });
+    let told = || -> Vec<String> {
+        shell
+            .calls_to("Activate")
+            .iter()
+            .filter_map(|call| call.parameters.child_value(0).get::<String>())
+            .collect()
+    };
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    for keys in [
+        &["Super_L", "a"][..],
+        &["Super_L", "x"],
+        &["Super_L", "v"],
+        &["Print"],
+    ] {
+        session.chord(keys);
+    }
+    session.key("XF86AudioMute", KeyAction::Tap);
+    wait_until(
+        || told().contains(&"volume-mute".to_owned()),
+        "the mute key told the shell",
+    );
+    assert_eq!(told(), ["volume-mute"]);
 }

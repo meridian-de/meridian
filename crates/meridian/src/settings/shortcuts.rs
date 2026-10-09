@@ -302,6 +302,23 @@ impl ShellAction {
         )
     }
 
+    /// Whether it works while the session is locked: the media keys, which
+    /// open nothing under the lock.
+    pub fn works_locked(self) -> bool {
+        matches!(
+            self,
+            Self::VolumeUp
+                | Self::VolumeDown
+                | Self::VolumeMute
+                | Self::MicMute
+                | Self::BrightnessUp
+                | Self::BrightnessDown
+                | Self::PlayPause
+                | Self::NextTrack
+                | Self::PreviousTrack
+        )
+    }
+
     fn works_held(self) -> bool {
         !matches!(
             self,

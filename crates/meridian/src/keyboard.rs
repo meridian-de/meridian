@@ -234,7 +234,7 @@ impl State {
                 })
                 .map(|shortcut| shortcut.action.clone())
                 .find(|action| {
-                    (!locked || matches!(action, Action::Shell(_)))
+                    (!locked || matches!(action, Action::Shell(shell) if shell.works_locked()))
                         && (!inhibited || *action == Action::RestoreShortcuts)
                         && (!holding || action.works_held(holder.as_deref()))
                         && (!scratchpad || action.works_over_scratchpad())
