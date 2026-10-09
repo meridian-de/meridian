@@ -2,7 +2,8 @@
 //! record sound, a camera while one films and a display while the screen
 //! is shared, as meridian-daemon tells them, and a remote desktop icon while
 //! an app controls input, as the portal tells it. Screen sharing and remote
-//! control can be stopped from a menu there.
+//! control can be stopped from a menu there, and the screen recording being
+//! made by the button that shows while it is.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -28,6 +29,7 @@ pub struct Privacy {
     camera: gtk::Image,
     screen: gtk::Image,
     remote: gtk::Image,
+    recording: gtk::Button,
     daemon: RefCell<Option<gio::DBusProxy>>,
     portal: RefCell<Option<gio::DBusProxy>>,
 }
@@ -51,6 +53,13 @@ impl Privacy {
         icons.append(&camera);
         icons.append(&screen);
         icons.append(&remote);
+        let recording = gtk::Button::builder()
+            .icon_name("media-playback-stop-symbolic")
+            .tooltip_text(gettext("Stop Recording"))
+            .css_classes(["panel-recording"])
+            .visible(shell.screenshots.recording())
+            .build();
+        icons.append(&recording);
         let menu = gio::Menu::new();
         menu.append(Some(&gettext("Stop Sharing")), Some("privacy.stop"));
         let menu = gtk::PopoverMenu::from_model(Some(&menu));
@@ -73,6 +82,7 @@ impl Privacy {
             camera,
             screen,
             remote,
+            recording,
             daemon: RefCell::default(),
             portal: RefCell::default(),
         });
@@ -98,6 +108,19 @@ impl Privacy {
             }
         });
         privacy.icons.add_controller(click);
+        let screenshots = Rc::downgrade(&shell.screenshots);
+        privacy.recording.connect_clicked(move |_| {
+            if let Some(screenshots) = screenshots.upgrade() {
+                screenshots.stop_recording();
+            }
+        });
+        let changed = Rc::downgrade(&privacy);
+        shell.screenshots.follow_recording(move |recording| {
+            if let Some(privacy) = changed.upgrade() {
+                privacy.recording.set_visible(recording);
+                privacy.show();
+            }
+        });
         privacy.follow();
         privacy
     }
@@ -167,7 +190,10 @@ impl Privacy {
         if !stoppable {
             self.menu.popdown();
         }
-        let shown = self.microphone.is_visible() || self.camera.is_visible() || stoppable;
+        let shown = self.microphone.is_visible()
+            || self.camera.is_visible()
+            || self.recording.is_visible()
+            || stoppable;
         if shown != self.widget.opens() {
             self.widget.open_to(shown, || ());
             self.balance.open_to(shown, || ());

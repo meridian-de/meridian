@@ -25,13 +25,36 @@ pub(super) struct PaintBar {
     pub(super) save: gtk::Button,
 }
 
-pub(super) fn tool_bar() -> (
-    gtk::Box,
-    Vec<(Mode, gtk::ToggleButton)>,
-    gtk::ToggleButton,
-    gtk::Button,
-    gtk::Button,
-) {
+pub(super) struct ToolBar {
+    pub(super) bar: gtk::Box,
+    pub(super) photo: gtk::ToggleButton,
+    pub(super) video: gtk::ToggleButton,
+    pub(super) modes: Vec<(Mode, gtk::ToggleButton)>,
+    pub(super) pointer: gtk::ToggleButton,
+    pub(super) system_sound: gtk::ToggleButton,
+    pub(super) microphone: gtk::ToggleButton,
+    pub(super) capture: gtk::Button,
+    pub(super) close: gtk::Button,
+}
+
+impl ToolBar {
+    pub(super) fn show_video(&self, video: bool) {
+        self.pointer.set_visible(!video);
+        self.system_sound.set_visible(video);
+        self.microphone.set_visible(video);
+        if video {
+            self.capture.set_icon_name("media-record-symbolic");
+            self.capture
+                .set_tooltip_text(Some(&gettext("Start Recording")));
+        } else {
+            self.capture.set_icon_name("camera-photo-symbolic");
+            self.capture
+                .set_tooltip_text(Some(&gettext("Take Screenshot")));
+        }
+    }
+}
+
+pub(super) fn tool_bar() -> ToolBar {
     let bar = gtk::Box::builder()
         .spacing(6)
         .halign(gtk::Align::Center)
@@ -41,6 +64,25 @@ pub(super) fn tool_bar() -> (
         .margin_bottom(BAR_SHADOW)
         .css_classes(["screenshot-bar"])
         .build();
+    let kind = |icon: &str, tooltip: String| {
+        let button = gtk::ToggleButton::builder()
+            .icon_name(icon)
+            .tooltip_text(tooltip)
+            .css_classes(["screenshot-kind"])
+            .build();
+        bar.append(&button);
+        button
+    };
+    let photo = kind("camera-photo-symbolic", gettext("Screenshot"));
+    let video = kind("camera-video-symbolic", gettext("Screen Recording"));
+    video.set_group(Some(&photo));
+    bar.append(
+        &gtk::Separator::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build(),
+    );
     let mut modes = Vec::new();
     let mut first: Option<gtk::ToggleButton> = None;
     for (mode, label) in [
@@ -60,11 +102,21 @@ pub(super) fn tool_bar() -> (
         bar.append(&button);
         modes.push((mode, button));
     }
-    let pointer = gtk::ToggleButton::builder()
-        .icon_name("input-mouse-symbolic")
-        .tooltip_text(gettext("Show Pointer"))
-        .css_classes(["screenshot-pointer"])
-        .build();
+    let toggle = |icon: &str, tooltip: String| {
+        let button = gtk::ToggleButton::builder()
+            .icon_name(icon)
+            .tooltip_text(tooltip)
+            .css_classes(["screenshot-pointer"])
+            .build();
+        bar.append(&button);
+        button
+    };
+    let pointer = toggle("input-mouse-symbolic", gettext("Show Pointer"));
+    let system_sound = toggle("audio-speakers-symbolic", gettext("Record System Sound"));
+    let microphone = toggle(
+        "audio-input-microphone-symbolic",
+        gettext("Record the Microphone"),
+    );
     let capture = gtk::Button::builder()
         .icon_name("camera-photo-symbolic")
         .tooltip_text(gettext("Take Screenshot"))
@@ -75,10 +127,19 @@ pub(super) fn tool_bar() -> (
         .tooltip_text(gettext("Close"))
         .css_classes(["screenshot-close"])
         .build();
-    bar.append(&pointer);
     bar.append(&capture);
     bar.append(&close);
-    (bar, modes, pointer, capture, close)
+    ToolBar {
+        bar,
+        photo,
+        video,
+        modes,
+        pointer,
+        system_sound,
+        microphone,
+        capture,
+        close,
+    }
 }
 
 pub(super) fn paint_bar() -> PaintBar {

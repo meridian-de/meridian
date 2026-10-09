@@ -30,9 +30,11 @@ window.screenshot-tool {
 .screenshot-bar button.screenshot-capture:disabled {
     background-color: alpha(var(--card-foreground), 0.3);
 }
+.screenshot-bar button.screenshot-kind:checked,
 .screenshot-bar button.screenshot-pointer:checked {
     background-color: var(--control-pressed);
 }
+.screenshot-bar button.screenshot-kind,
 .screenshot-bar button.screenshot-pointer,
 .screenshot-bar button.screenshot-capture,
 .screenshot-bar button.screenshot-close {

@@ -36,7 +36,7 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
     }
 }
 
-const ACTIONS: [Action; 54] = [
+const ACTIONS: [Action; 55] = [
     action("close", gettext_noop("Close Window"), "windows"),
     action(
         "switch-applications",
@@ -194,6 +194,7 @@ const ACTIONS: [Action; 54] = [
         gettext_noop("Take a Screenshot of a Window"),
         "system",
     ),
+    meridian("record-screen", gettext_noop("Record the Screen"), "system"),
     meridian(
         "clipboard-history",
         gettext_noop("Show the Clipboard History"),

@@ -106,7 +106,7 @@ impl Action {
 }
 
 /// What `meridian action` runs, each with the word it takes, if any.
-pub const ACTION_NAMES: [&str; 36] = [
+pub const ACTION_NAMES: [&str; 37] = [
     "close",
     "minimize",
     "maximize",
@@ -140,6 +140,7 @@ pub const ACTION_NAMES: [&str; 36] = [
     "screenshot",
     "screenshot-screen",
     "screenshot-window",
+    "record-screen",
     "clipboard-history",
     "emoji-picker",
     "pick-color",
@@ -242,13 +243,14 @@ pub enum ShellAction {
     Screenshot,
     ScreenshotScreen,
     ScreenshotWindow,
+    RecordScreen,
     ClipboardHistory,
     EmojiPicker,
     PickColor,
 }
 
 impl ShellAction {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::VolumeUp,
         Self::VolumeDown,
         Self::VolumeMute,
@@ -263,6 +265,7 @@ impl ShellAction {
         Self::Screenshot,
         Self::ScreenshotScreen,
         Self::ScreenshotWindow,
+        Self::RecordScreen,
         Self::ClipboardHistory,
         Self::EmojiPicker,
         Self::PickColor,
@@ -284,6 +287,7 @@ impl ShellAction {
             Self::Screenshot => "screenshot",
             Self::ScreenshotScreen => "screenshot-screen",
             Self::ScreenshotWindow => "screenshot-window",
+            Self::RecordScreen => "record-screen",
             Self::ClipboardHistory => "clipboard-history",
             Self::EmojiPicker => "emoji-picker",
             Self::PickColor => "pick-color",
@@ -572,6 +576,7 @@ pub fn meridian_bindings() -> Vec<Binding> {
         shell_binding(ShellAction::Screenshot, &["Print"]),
         shell_binding(ShellAction::ScreenshotScreen, &["<Control>Print"]),
         shell_binding(ShellAction::ScreenshotWindow, &["<Shift>Print"]),
+        shell_binding(ShellAction::RecordScreen, &["<Control><Shift>Print"]),
         shell_binding(ShellAction::ClipboardHistory, &["<Super>v"]),
         shell_binding(ShellAction::EmojiPicker, &["<Super>period"]),
         shell_binding(ShellAction::PickColor, &["<Shift><Super>c"]),

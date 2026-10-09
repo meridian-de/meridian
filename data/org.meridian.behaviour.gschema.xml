@@ -122,6 +122,35 @@
       <summary>The last part of each display taken</summary>
       <description>By the display's connector: x, y, width and height in its logical pixels. Set from the screenshot tool, which opens with the last selection on the display it opens on.</description>
     </key>
+    <key name="screenshot-video" type="b">
+      <default>false</default>
+      <summary>Whether the screenshot tool records</summary>
+      <description>Set from the screenshot tool's Photo and Video buttons, which opens as it was last left.</description>
+    </key>
+    <key name="recording-system-sound" type="b">
+      <default>false</default>
+      <summary>Whether recordings take in what the computer plays</summary>
+      <description>Set from the screenshot tool, for the recordings after too.</description>
+    </key>
+    <key name="recording-microphone" type="b">
+      <default>false</default>
+      <summary>Whether recordings take in the microphone</summary>
+      <description>Set from the screenshot tool, for the recordings after too.</description>
+    </key>
+    <key name="recording-quality" type="s">
+      <choices>
+        <choice value="standard"/>
+        <choice value="high"/>
+      </choices>
+      <default>'standard'</default>
+      <summary>How good recordings look</summary>
+      <description>High keeps more detail in larger files.</description>
+    </key>
+    <key name="recording-folder" type="s">
+      <default>''</default>
+      <summary>Where screen recordings are saved</summary>
+      <description>A folder's path; empty for Screencasts in the Videos folder.</description>
+    </key>
     <key name="emoji-recent" type="as">
       <default>[]</default>
       <summary>The emoji picked last</summary>

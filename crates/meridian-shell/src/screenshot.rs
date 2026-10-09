@@ -3,10 +3,12 @@
 //! moment the tool opened, frozen under it, with the pointer or without,
 //! and painted on there before they are taken. A shot is copied and saved,
 //! or either, and a notification of a shot saved opens it or shows it in
-//! its folder.
+//! its folder. The tool records what it would take as well, until the
+//! recording is stopped.
 
 mod bars;
 mod marks;
+mod recording;
 mod tool;
 
 use std::{
@@ -21,7 +23,10 @@ use adw::prelude::*;
 use gtk::{gdk, graphene, gsk};
 use wayland_client::protocol::wl_output::{Transform, WlOutput};
 
-use self::tool::{Mode, Tool};
+use self::{
+    recording::{Recording, Source},
+    tool::{Mode, Tool},
+};
 use crate::{
     apps,
     motion::{self, settings_if_installed},
@@ -41,7 +46,13 @@ const SHOW_IN_FILES: &str = "show-in-files";
 const ACTION: &str = "screenshot";
 const SCREEN_ACTION: &str = "screenshot-screen";
 const WINDOW_ACTION: &str = "screenshot-window";
+const RECORD_ACTION: &str = "record-screen";
 const FOLDER: &str = "screenshot-folder";
+const VIDEO: &str = "screenshot-video";
+const SYSTEM_SOUND: &str = "recording-system-sound";
+const MICROPHONE: &str = "recording-microphone";
+const QUALITY: &str = "recording-quality";
+const RECORDING_FOLDER: &str = "recording-folder";
 const POINTER: &str = "screenshot-pointer";
 const COMPRESSION: &str = "screenshot-compression";
 const MODE: &str = "screenshot-mode";
@@ -75,7 +86,12 @@ pub struct Screenshots {
     opening: Cell<bool>,
     told: RefCell<HashMap<u32, PathBuf>>,
     heard: RefCell<Option<gio::SignalSubscription>>,
+    recording: RefCell<Option<Recording>>,
+    starting_recording: Cell<bool>,
+    recording_followers: RefCell<Vec<Follower>>,
 }
+
+type Follower = Box<dyn Fn(bool)>;
 
 impl Screenshots {
     pub fn new(
@@ -94,6 +110,9 @@ impl Screenshots {
             opening: Cell::new(false),
             told: RefCell::default(),
             heard: RefCell::default(),
+            recording: RefCell::default(),
+            starting_recording: Cell::new(false),
+            recording_followers: RefCell::default(),
         });
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&screenshots);
@@ -113,7 +132,61 @@ impl Screenshots {
             });
             application.add_action(&action);
         }
+        let action = gio::SimpleAction::new(RECORD_ACTION, None);
+        let weak = Rc::downgrade(&screenshots);
+        action.connect_activate(move |_, _| {
+            if let Some(screenshots) = weak.upgrade() {
+                screenshots.record_screen();
+            }
+        });
+        application.add_action(&action);
         screenshots
+    }
+
+    fn record_screen(self: &Rc<Self>) {
+        if self.recording() {
+            self.stop_recording();
+            return;
+        }
+        if self.tool.borrow().is_some() || self.opening.get() {
+            return;
+        }
+        let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
+        glib::spawn_future_local(async move {
+            let connector = match session::pointer_output().await {
+                Ok(connector) => connector,
+                Err(error) => {
+                    tracing::warn!("no recording: {error}");
+                    return;
+                }
+            };
+            let picture = match wl_output(&connector) {
+                Ok((_, output)) => wayland.picture_output(&output, true),
+                Err(error) => {
+                    tracing::warn!("no recording: {error}");
+                    return;
+                }
+            };
+            let thumbnail = match picture {
+                Some(picture) => picture.await.ok().map(upright).and_then(|picture| {
+                    let whole = graphene::Rect::new(
+                        0.0,
+                        0.0,
+                        picture.width() as f32,
+                        picture.height() as f32,
+                    );
+                    thumbnail(&picture, whole)
+                }),
+                None => None,
+            };
+            if let Some(screenshots) = weak.upgrade() {
+                let source = Source::Display {
+                    connector,
+                    area: None,
+                };
+                screenshots.record(source, thumbnail);
+            }
+        });
     }
 
     fn shoot(self: &Rc<Self>, window: bool) {
@@ -207,6 +280,11 @@ impl Screenshots {
         if let Some(Err(error)) = self.setting(key, |settings| settings.set_value(key, value)) {
             tracing::warn!("{key} was not kept: {error}");
         }
+    }
+
+    fn video(&self) -> bool {
+        self.setting(VIDEO, |settings| settings.boolean(VIDEO))
+            .unwrap_or(false)
     }
 
     fn shows_pointer(&self) -> bool {
@@ -354,20 +432,48 @@ impl Screenshots {
         }
     }
 
+    fn copy_file(&self, path: &Path) {
+        let file = gio::File::for_path(path);
+        if !self.wayland.copy_uri(&file.uri())
+            && let Some(display) = gdk::Display::default()
+        {
+            display
+                .clipboard()
+                .set_content(Some(&gdk::ContentProvider::for_value(
+                    &gdk::FileList::from_array(&[file]).to_value(),
+                )))
+                .unwrap_or_else(|error| tracing::warn!("a recording was not copied: {error}"));
+        }
+    }
+
     async fn tell(self: &Rc<Self>, path: PathBuf, copied: bool) {
+        let picture = gio::File::for_path(&path).uri().to_variant();
+        let summary = gettext("Screenshot Taken");
+        let hints = vec![("image-path", picture)];
+        self.notify(path, "camera-photo-symbolic", &summary, copied, hints)
+            .await;
+    }
+
+    async fn notify(
+        self: &Rc<Self>,
+        path: PathBuf,
+        icon: &str,
+        summary: &str,
+        copied: bool,
+        hints: Vec<(&str, glib::Variant)>,
+    ) {
         let bus = match gio::bus_get_future(gio::BusType::Session).await {
             Ok(bus) => bus,
             Err(error) => {
-                tracing::warn!("no session bus to tell of a screenshot: {error}");
+                tracing::warn!("no session bus to tell of {}: {error}", path.display());
                 return;
             }
         };
         self.hear(&bus);
-        // The shutter was heard as it was taken.
-        let hints = HashMap::from([
-            ("image-path", gio::File::for_path(&path).uri().to_variant()),
-            ("suppress-sound", true.to_variant()),
-        ]);
+        // The shutter was heard as a shot was taken, and a recording is
+        // stopped by hand.
+        let mut hints: HashMap<&str, glib::Variant> = hints.into_iter().collect();
+        hints.insert("suppress-sound", true.to_variant());
         let folder = path
             .parent()
             .and_then(Path::file_name)
@@ -381,8 +487,8 @@ impl Screenshots {
         let arguments = (
             "Screenshot",
             0_u32,
-            "camera-photo-symbolic",
-            gettext("Screenshot Taken"),
+            icon,
+            summary,
             body,
             [
                 "default",
@@ -413,7 +519,7 @@ impl Screenshots {
             }
             Ok(None) => {}
             Err(error) => {
-                tracing::warn!("a screenshot was not told of: {error}");
+                tracing::warn!("{} was not told of: {error}", path.display());
             }
         }
     }
@@ -476,7 +582,7 @@ impl Screenshots {
 
 impl Drop for Screenshots {
     fn drop(&mut self) {
-        for action in [ACTION, SCREEN_ACTION, WINDOW_ACTION] {
+        for action in [ACTION, SCREEN_ACTION, WINDOW_ACTION, RECORD_ACTION] {
             self.application.remove_action(action);
         }
     }
@@ -541,6 +647,8 @@ enum ShotError {
     },
     #[error("{shown} cannot be read: {error}")]
     Unreadable { shown: String, error: glib::Error },
+    #[error("meridian-recorder cannot be run: {0}")]
+    Unrecorded(String),
 }
 
 async fn freeze(
@@ -629,6 +737,41 @@ fn upright(picture: Picture) -> gdk::Texture {
     texture
 }
 
+fn thumbnail(picture: &gdk::Texture, cut: graphene::Rect) -> Option<glib::Variant> {
+    const LONGEST: f32 = 360.0;
+    let scale = (LONGEST / cut.width().max(cut.height()).max(1.0)).min(1.0);
+    let (width, height) = (
+        (cut.width() * scale).round().max(1.0),
+        (cut.height() * scale).round().max(1.0),
+    );
+    let snapshot = gtk::Snapshot::new();
+    snapshot.scale(scale, scale);
+    snapshot.translate(&graphene::Point::new(-cut.x(), -cut.y()));
+    snapshot.append_texture(
+        picture,
+        &graphene::Rect::new(0.0, 0.0, picture.width() as f32, picture.height() as f32),
+    );
+    let node = snapshot.to_node()?;
+    let renderer = gsk::GLRenderer::new();
+    let display = gdk::Display::default()?;
+    renderer.realize_for_display(&display).ok()?;
+    let small = renderer.render_texture(&node, Some(&graphene::Rect::new(0.0, 0.0, width, height)));
+    renderer.unrealize();
+    let pixels = Pixels::of(&small);
+    Some(
+        (
+            small.width(),
+            small.height(),
+            i32::try_from(pixels.stride).ok()?,
+            true,
+            8_i32,
+            4_i32,
+            pixels.bytes.to_vec(),
+        )
+            .to_variant(),
+    )
+}
+
 async fn picture_display(wayland: &Wayland, pointer: bool) -> Result<gdk::Texture, ShotError> {
     let connector = session::pointer_output().await?;
     let output = wl_output(&connector)?.1;
@@ -643,7 +786,7 @@ async fn picture_window(
     folder: &Path,
     small: bool,
 ) -> Result<(Written, [i32; 4]), ShotError> {
-    let part = part_in(folder).await?;
+    let part = part_in(folder, "screenshot").await?;
     let (x, y) = (x.to_string(), y.to_string());
     let path = part.to_string_lossy();
     let mut words = vec!["screenshot", "--window-at", &x, &y, &path];
@@ -754,12 +897,12 @@ impl Written {
 
 fn name_new(part: &Path, name: &str) -> std::io::Result<PathBuf> {
     let folder = part.parent().unwrap_or(Path::new("."));
-    let stem = name.strip_suffix(".png").unwrap_or(name);
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
     for number in 1_u32.. {
         let path = if number == 1 {
             folder.join(name)
         } else {
-            folder.join(format!("{stem} ({number}).png"))
+            folder.join(format!("{stem} ({number}).{extension}"))
         };
         match rustix::fs::renameat_with(
             rustix::fs::CWD,
@@ -782,10 +925,10 @@ fn name_new(part: &Path, name: &str) -> std::io::Result<PathBuf> {
     unreachable!("a name is found before the numbers run out")
 }
 
-async fn part_in(folder: &Path) -> Result<PathBuf, ShotError> {
+async fn part_in(folder: &Path, kind: &str) -> Result<PathBuf, ShotError> {
     static WRITTEN: AtomicU32 = AtomicU32::new(0);
     let part = folder.join(format!(
-        ".screenshot-{}-{}.part",
+        ".{kind}-{}-{}.part",
         std::process::id(),
         WRITTEN.fetch_add(1, Ordering::Relaxed)
     ));
@@ -810,7 +953,7 @@ async fn encode(pixels: Pixels, small: bool) -> Result<glib::Bytes, ShotError> {
 }
 
 async fn write_aside(png: glib::Bytes, folder: &Path) -> Result<Written, ShotError> {
-    let part = part_in(folder).await?;
+    let part = part_in(folder, "screenshot").await?;
     let shown = part.display().to_string();
     let (written, path) = (png.clone(), part.clone());
     gio::spawn_blocking(move || std::fs::write(path, &written))

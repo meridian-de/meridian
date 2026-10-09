@@ -1,6 +1,6 @@
 //! The tool over every display frozen: what is chosen of them, the bar to
-//! choose the kind of shot with, and the bar to paint on what is chosen
-//! with, beside it.
+//! choose the kind of shot or recording with, and the bar to paint on what
+//! is chosen with, beside it, for a shot.
 
 use std::{
     cell::RefCell,
@@ -15,8 +15,9 @@ use meridian_i18n::gettext;
 
 use super::{
     Frozen, Keep, Screenshots, Written,
-    bars::{self, BAR_SHADOW, PaintBar},
+    bars::{self, BAR_SHADOW, PaintBar, ToolBar},
     marks::{self, Beneath, Brush, Mark, Size},
+    recording::Source,
 };
 use crate::painted::Painted;
 
@@ -107,6 +108,7 @@ impl Area {
 struct OnDisplay {
     area: Area,
     frame: (i32, i32, i32, i32),
+    identifier: Option<String>,
 }
 
 struct Display {
@@ -147,6 +149,7 @@ struct Chosen {
     display: usize,
     area: Area,
     alone: Option<Alone>,
+    identifier: Option<String>,
 }
 
 enum Drag {
@@ -158,6 +161,7 @@ enum Drag {
 
 struct State {
     mode: Mode,
+    video: bool,
     pointer: bool,
     chosen: Option<Chosen>,
     hovered: Option<(usize, Area)>,
@@ -190,8 +194,7 @@ pub(super) struct Tool {
     screenshots: Weak<Screenshots>,
     displays: Vec<Display>,
     bar: gtk::Window,
-    modes: Vec<(Mode, gtk::ToggleButton)>,
-    capture: gtk::Button,
+    buttons: ToolBar,
     paint: PaintBar,
     state: RefCell<State>,
 }
@@ -212,7 +215,8 @@ impl Tool {
             .unwrap_or(0);
         let main_monitor = displays.get(main)?.monitor.clone();
 
-        let (bar_box, modes, pointer, capture, close) = bars::tool_bar();
+        let tool_bar = bars::tool_bar();
+        let bar_box = tool_bar.bar.clone();
         let bar = layer(screenshots, &bar_box, "screenshot-bar", &main_monitor);
         bar.set_anchor(Edge::Top, true);
         bar.set_margin(
@@ -238,7 +242,7 @@ impl Tool {
             .flat_map(|bar| std::iter::successors(bar.first_child(), gtk::Widget::next_sibling))
             .filter(ObjectExt::is::<gtk::Button>);
         for button in buttons {
-            if &button == capture.upcast_ref::<gtk::Widget>() {
+            if &button == tool_bar.capture.upcast_ref::<gtk::Widget>() {
                 screenshots.glass.make(&button, Corners::Pill, Tier::Inset);
             } else {
                 screenshots
@@ -248,20 +252,30 @@ impl Tool {
         }
 
         let mode = screenshots.mode();
+        let video = screenshots.video();
         let pointer_shown = screenshots.shows_pointer();
-        pointer.set_active(pointer_shown);
-        for (shown, button) in &modes {
+        tool_bar.pointer.set_active(pointer_shown);
+        tool_bar.photo.set_active(!video);
+        tool_bar.video.set_active(video);
+        tool_bar
+            .system_sound
+            .set_active(screenshots.records_system_sound());
+        tool_bar
+            .microphone
+            .set_active(screenshots.records_microphone());
+        tool_bar.show_video(video);
+        for (shown, button) in &tool_bar.modes {
             button.set_active(*shown == mode);
         }
         let tool = Rc::new(Self {
             screenshots: Rc::downgrade(screenshots),
             displays,
             bar,
-            modes,
-            capture,
+            buttons: tool_bar,
             paint,
             state: RefCell::new(State {
                 mode,
+                video,
                 pointer: pointer_shown,
                 chosen: None,
                 hovered: None,
@@ -284,7 +298,7 @@ impl Tool {
         for index in 0..tool.displays.len() {
             tool.follow_display(index);
         }
-        tool.follow_bar(&pointer, &close);
+        tool.follow_bar();
         tool.follow_paint_bar();
         tool.give_keyboard(main);
         for display in &tool.displays {
@@ -394,6 +408,14 @@ impl Tool {
     fn key(self: &Rc<Self>, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
         let control = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
         let shift = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
+        if self.state.borrow().video {
+            match (control, key.to_lower()) {
+                (false, gdk::Key::Escape) => self.close_all(),
+                (false, gdk::Key::Return | gdk::Key::KP_Enter) => self.take(Keep::Both),
+                _ => return glib::Propagation::Proceed,
+            }
+            return glib::Propagation::Stop;
+        }
         match (control, key.to_lower()) {
             (false, gdk::Key::Escape) => {
                 let brush = self.state.borrow().brush;
@@ -490,6 +512,7 @@ impl Tool {
                     display,
                     area: Area::between(from, to),
                     alone: None,
+                    identifier: None,
                 });
                 None
             }
@@ -582,6 +605,7 @@ impl Tool {
                     display: index,
                     area: self.displays[index].whole(),
                     alone: None,
+                    identifier: None,
                 });
                 self.give_keyboard(index);
                 self.show_chosen();
@@ -595,7 +619,7 @@ impl Tool {
             return;
         };
         let (area, frame) = (window.area, window.frame);
-        let asked = {
+        let (asked, video) = {
             let mut state = self.state.borrow_mut();
             if let Some(alone) = state.chosen.take().and_then(|chosen| chosen.alone) {
                 alone.written.discard();
@@ -604,13 +628,19 @@ impl Tool {
                 display: index,
                 area,
                 alone: None,
+                identifier: window.identifier.clone(),
             });
             state.asked += 1;
             state.take_when_pictured = None;
-            state.asked
+            (state.asked, state.video)
         };
         self.give_keyboard(index);
         self.show_chosen();
+        // A recording shows the window as it is, with no picture of it
+        // alone to wait for.
+        if video {
+            return;
+        }
         let Some(screenshots) = self.screenshots.upgrade() else {
             return;
         };
@@ -769,11 +799,10 @@ impl Tool {
 
     fn show_capturable(&self) {
         let state = self.state.borrow();
-        let ready = state
-            .chosen
-            .as_ref()
-            .is_some_and(|chosen| state.mode != Mode::Window || chosen.alone.is_some());
-        self.capture.set_sensitive(ready);
+        let ready = state.chosen.as_ref().is_some_and(|chosen| {
+            state.video || state.mode != Mode::Window || chosen.alone.is_some()
+        });
+        self.buttons.capture.set_sensitive(ready);
         self.paint.copy.set_sensitive(ready);
         self.paint.save.set_sensitive(ready);
     }
@@ -783,7 +812,7 @@ impl Tool {
         self.show_undoable();
         self.redraw();
         let state = self.state.borrow();
-        let Some(chosen) = state.chosen.as_ref() else {
+        let Some(chosen) = state.chosen.as_ref().filter(|_| !state.video) else {
             drop(state);
             self.paint.window.set_visible(false);
             return;
@@ -829,6 +858,7 @@ impl Tool {
                 display: index,
                 area,
                 alone: None,
+                identifier: None,
             });
         }
     }
@@ -856,8 +886,27 @@ impl Tool {
         screenshots.keep_selections(&selections);
     }
 
-    fn follow_bar(self: &Rc<Self>, pointer: &gtk::ToggleButton, close: &gtk::Button) {
-        for (mode, button) in &self.modes {
+    fn follow_bar(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.buttons.video.connect_toggled(move |button| {
+            if let Some(tool) = weak.upgrade() {
+                tool.switch_video(button.is_active());
+            }
+        });
+        for (button, key) in [
+            (&self.buttons.system_sound, super::SYSTEM_SOUND),
+            (&self.buttons.microphone, super::MICROPHONE),
+        ] {
+            let weak = Rc::downgrade(self);
+            button.connect_toggled(move |button| {
+                if let Some(screenshots) =
+                    weak.upgrade().and_then(|tool| tool.screenshots.upgrade())
+                {
+                    screenshots.keep_setting(key, &button.is_active().to_variant());
+                }
+            });
+        }
+        for (mode, button) in &self.buttons.modes {
             let (weak, mode) = (Rc::downgrade(self), *mode);
             button.connect_toggled(move |button| {
                 if let (true, Some(tool)) = (button.is_active(), weak.upgrade()) {
@@ -866,7 +915,7 @@ impl Tool {
             });
         }
         let weak = Rc::downgrade(self);
-        pointer.connect_toggled(move |button| {
+        self.buttons.pointer.connect_toggled(move |button| {
             if let Some(tool) = weak.upgrade() {
                 tool.state.borrow_mut().pointer = button.is_active();
                 if let Some(screenshots) = tool.screenshots.upgrade() {
@@ -876,17 +925,40 @@ impl Tool {
             }
         });
         let weak = Rc::downgrade(self);
-        close.connect_clicked(move |_| {
+        self.buttons.close.connect_clicked(move |_| {
             if let Some(tool) = weak.upgrade() {
                 tool.close_all();
             }
         });
         let weak = Rc::downgrade(self);
-        self.capture.connect_clicked(move |_| {
+        self.buttons.capture.connect_clicked(move |_| {
             if let Some(tool) = weak.upgrade() {
                 tool.take(Keep::Both);
             }
         });
+    }
+
+    fn switch_video(&self, video: bool) {
+        let mut state = self.state.borrow_mut();
+        if state.video == video {
+            return;
+        }
+        state.video = video;
+        if let Some(alone) = state.chosen.as_mut().and_then(|chosen| chosen.alone.take()) {
+            alone.written.discard();
+        }
+        state.take_when_pictured = None;
+        state.clear_marks();
+        let brush = state.brush;
+        drop(state);
+        if let Some(brush) = brush {
+            self.pick(brush, false);
+        }
+        self.buttons.show_video(video);
+        if let Some(screenshots) = self.screenshots.upgrade() {
+            screenshots.keep_setting(super::VIDEO, &video.to_variant());
+        }
+        self.show_chosen();
     }
 
     fn switch_to(&self, mode: Mode) {
@@ -983,6 +1055,10 @@ impl Tool {
         let Some(screenshots) = self.screenshots.upgrade() else {
             return;
         };
+        if self.state.borrow().video {
+            self.record(&screenshots);
+            return;
+        }
         let mut state = self.state.borrow_mut();
         let Some(chosen) = state.chosen.as_ref() else {
             return;
@@ -1013,6 +1089,35 @@ impl Tool {
             Shot::Written(written) => screenshots.keep_written(written, keep),
             Shot::Texture(texture) => screenshots.keep(&texture, keep),
         }
+    }
+
+    fn record(&self, screenshots: &Rc<Screenshots>) {
+        let state = self.state.borrow();
+        let Some(chosen) = state.chosen.as_ref() else {
+            return;
+        };
+        let display = &self.displays[chosen.display];
+        let picture = display.frozen.picture(true);
+        let scale = f64::from(picture.width()) / display.size().0.max(1.0);
+        let area = chosen.area;
+        let pixels = [area.x, area.y, area.width, area.height].map(|value| value * scale);
+        let source = match (&chosen.identifier, state.mode) {
+            (Some(identifier), Mode::Window) => Source::Window(identifier.clone()),
+            (_, Mode::Screen) => Source::Display {
+                connector: display.connector.clone(),
+                area: None,
+            },
+            _ => Source::Display {
+                connector: display.connector.clone(),
+                area: Some(pixels.map(|value| value.round() as i32)),
+            },
+        };
+        let [x, y, width, height] = pixels.map(|value| value as f32);
+        let thumbnail = super::thumbnail(picture, graphene::Rect::new(x, y, width, height));
+        drop(state);
+        self.keep_selection(screenshots);
+        screenshots.close_tool();
+        screenshots.record(source, thumbnail);
     }
 
     fn composite(&self, state: &State) -> Option<gdk::Texture> {
@@ -1177,13 +1282,13 @@ fn windows_on(screenshots: &Screenshots, area: &gdk::Rectangle) -> Vec<OnDisplay
             let frame = window
                 .frame
                 .filter(|frame| frame.width > 0 && frame.height > 0)?;
-            Some((window.last_active, frame, window.corners))
+            Some((window.last_active, frame, window.corners, window.identifier))
         })
         .collect();
     windows.sort_by_key(|(last_active, ..)| std::cmp::Reverse(*last_active));
     windows
         .into_iter()
-        .filter_map(|(_, frame, corners)| {
+        .filter_map(|(_, frame, corners, identifier)| {
             let left = frame.x.max(area.x());
             let top = frame.y.max(area.y());
             let right = (frame.x + frame.width).min(area.x() + area.width());
@@ -1199,6 +1304,7 @@ fn windows_on(screenshots: &Screenshots, area: &gdk::Rectangle) -> Vec<OnDisplay
                     )
                 },
                 frame: (frame.x, frame.y, frame.width, frame.height),
+                identifier,
             })
         })
         .collect()

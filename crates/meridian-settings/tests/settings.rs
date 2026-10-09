@@ -1138,16 +1138,16 @@ mod shortcuts {
     const OPEN_TERMINAL: i32 = 1975;
     const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1193);
     // Custom shortcuts, below the rest in a window taller still.
-    const TALLER_HEIGHT: i32 = 3571;
-    const ADD_CUSTOM: (i32, i32) = (859, 3376);
-    const FIRST_CUSTOM: i32 = 3436;
-    const SECOND_CUSTOM: i32 = 3491;
+    const TALLER_HEIGHT: i32 = 3626;
+    const ADD_CUSTOM: (i32, i32) = (859, 3431);
+    const FIRST_CUSTOM: i32 = 3491;
+    const SECOND_CUSTOM: i32 = 3546;
     const EDIT_CUSTOM_X: i32 = 805;
     const REMOVE_CUSTOM_X: i32 = 845;
-    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1918);
+    const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1946);
     // An app's shortcut, below the custom ones, none of which there are.
-    const APPS_HEIGHT: i32 = 3745;
-    const APP_SHORTCUT: i32 = 3517;
+    const APPS_HEIGHT: i32 = 3800;
+    const APP_SHORTCUT: i32 = 3572;
     const REMOVE_APP_X: i32 = 851;
 
     fn settings() -> Settings {

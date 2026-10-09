@@ -1,8 +1,10 @@
 //! The screenshot tool, opened by the Print key over a window painted in
-//! one color, and the shots it saves to the pictures.
+//! one color, the shots it saves to the pictures, and the recordings it
+//! has a stand-in recorder make.
 
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -15,6 +17,14 @@ const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const GREEN: u32 = 0x00ff00;
 const RED: u32 = 0xff0000;
 const PEN: u32 = 0xe62d42;
+/// The buttons for a shot or a recording, before the kinds of either.
+const KINDS: usize = 2;
+const STAND_IN_RECORDER: &str = r#"#!/bin/sh
+printf '%s\n' "$@" > "$(dirname "$0")/../recorder-arguments"
+for last; do :; done
+printf 'recorded' > "$last"
+cat > /dev/null
+"#;
 const FILE_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.FileManager1">
   <method name="ShowItems">
     <arg type="as" direction="in"/><arg type="s" direction="in"/>
@@ -41,11 +51,16 @@ impl Shots {
         fs::write(
             session.directory().join("config/user-dirs.dirs"),
             format!(
-                "XDG_PICTURES_DIR=\"{}\"\n",
-                session.directory().join("pictures").display()
+                "XDG_PICTURES_DIR=\"{}\"\nXDG_VIDEOS_DIR=\"{}\"\n",
+                session.directory().join("pictures").display(),
+                session.directory().join("videos").display()
             ),
         )
         .expect("the user's folders");
+        let recorder = session.directory().join("bin/meridian-recorder");
+        fs::write(&recorder, STAND_IN_RECORDER).expect("a stand-in recorder");
+        fs::set_permissions(&recorder, fs::Permissions::from_mode(0o755))
+            .expect("the stand-in recorder runs");
         let shell = session.client(session.command(SHELL));
         let bus = session.session_bus();
         let connection = bus.connect();
@@ -87,7 +102,7 @@ impl Shots {
     }
 
     fn choose(&self, index: usize) {
-        let (x, y) = self.mode_button(index);
+        let (x, y) = self.mode_button(index + KINDS);
         self.session.compositor().click(x, y);
         self.session.compositor().settle();
     }
@@ -773,4 +788,176 @@ fn a_window_chosen_is_outlined_round_as_it_is() {
         sum(after) + 60 < sum(before),
         "the corner left out of the window is not dimmed: {before:?} then {after:?}"
     );
+}
+
+impl Shots {
+    fn choose_video(&self) {
+        let (x, y) = self.mode_button(1);
+        self.session.compositor().click(x, y);
+        self.session.compositor().settle();
+    }
+
+    fn recorder_arguments(&self) -> Vec<String> {
+        let path = self.session.directory().join("recorder-arguments");
+        let mut arguments = String::new();
+        wait_until("the recorder started", || {
+            arguments = fs::read_to_string(&path).unwrap_or_default();
+            !arguments.is_empty()
+        });
+        let mut arguments: Vec<String> = arguments.lines().map(str::to_owned).collect();
+        let part = arguments.pop().expect("the file");
+        assert!(
+            Path::new(&part)
+                .extension()
+                .is_some_and(|end| end == "part"),
+            "{part}"
+        );
+        arguments
+    }
+
+    fn pill_columns(&self) -> Vec<i32> {
+        let image = self.screenshot();
+        let middle = i32::try_from(image.width).expect("a width") / 2;
+        (middle..middle + 160)
+            .filter(|&x| {
+                let [r, g, b] = image.pixel(x, 16);
+                r > 0xB0 && g > 0x70 && g < r && b < 0x40
+            })
+            .collect()
+    }
+
+    fn recorded(&self) -> PathBuf {
+        let folder = self.session.directory().join("videos/Screencasts");
+        let mut found = None;
+        wait_until("a recording in the videos", || {
+            found = fs::read_dir(&folder).ok().and_then(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .find(|path| path.extension().is_some_and(|end| end == "mp4"))
+            });
+            found.is_some()
+        });
+        let found = found.expect("a recording");
+        let name = found.file_name().expect("a name").to_string_lossy();
+        assert!(name.starts_with("Screencast From "), "{name}");
+        assert_eq!(fs::read(&found).expect("the recording"), b"recorded");
+        found
+    }
+}
+
+#[test]
+fn control_shift_print_records_the_screen_until_pressed_again() {
+    let shots = Shots::start_with(Session::builder().setting(
+        "org/meridian/behaviour",
+        "recording-microphone",
+        "true",
+    ));
+    let compositor = shots.session.compositor();
+    assert!(shots.pill_columns().is_empty());
+    compositor.chord(&["Control_L", "Shift_L", "Print"]);
+    assert_eq!(
+        shots.recorder_arguments(),
+        [
+            "--output",
+            "HEADLESS-1",
+            "--quality",
+            "standard",
+            "--microphone"
+        ]
+    );
+    wait_until("the stop beside the clock", || {
+        !shots.pill_columns().is_empty()
+    });
+    compositor.chord(&["Control_L", "Shift_L", "Print"]);
+    let recorded = shots.recorded();
+    wait_until("nothing beside the clock", || {
+        shots.pill_columns().is_empty()
+    });
+    let uri = gio::File::for_path(&recorded).uri();
+    wait_until("the recording on the clipboard", || {
+        let mut paste = shots.session.command("wl-paste");
+        paste.args(["--type", "text/uri-list"]);
+        paste
+            .output()
+            .is_ok_and(|pasted| String::from_utf8_lossy(&pasted.stdout).trim() == uri.as_str())
+    });
+}
+
+#[test]
+fn a_selection_is_recorded_in_its_pixels_until_stopped_beside_the_clock() {
+    let shots = Shots::start();
+    let files = Service::builder("org.freedesktop.FileManager1")
+        .object("/org/freedesktop/FileManager1", FILE_MANAGER_XML, |_| {
+            Ok(None)
+        })
+        .start(shots.session.session_bus().address());
+    shots.open();
+    shots.choose_video();
+    let (x, y) = shots.middle();
+    let compositor = shots.session.compositor();
+    compositor.drag((x - 60, y - 40), (x + 60, y + 40));
+    compositor.tap("Return");
+    let area = format!("{},{},120x80", x - 60, y - 40);
+    assert_eq!(
+        shots.recorder_arguments(),
+        [
+            "--output",
+            "HEADLESS-1",
+            "--area",
+            &area,
+            "--quality",
+            "standard"
+        ]
+    );
+    // Once the pill has opened out to its width.
+    let mut columns = Vec::new();
+    wait_until("the stop beside the clock", || {
+        let before = columns.len();
+        columns = shots.pill_columns();
+        !columns.is_empty() && columns.len() == before
+    });
+    compositor.click(columns[columns.len() / 2], 16);
+    let recorded = shots.recorded();
+    // The selection, green, in the notification at the top right, and Show
+    // in Files under the text beside it.
+    let mut shown = None;
+    wait_until("the notification of the recording", || {
+        let image = shots.screenshot();
+        let width = i32::try_from(image.width).expect("a width");
+        shown = (0..160)
+            .flat_map(|y| (width - 450..width - 10).map(move |x| (x, y)))
+            .find(|&(x, y)| image.pixel(x, y) == [0, 255, 0]);
+        shown.is_some()
+    });
+    let (x, y) = shown.expect("the notification");
+    compositor.click(x + 99, y + 74);
+    let uri = gio::File::for_path(&recorded).uri().to_string();
+    wait_until("the recording shown in its folder", || {
+        files.calls_to("ShowItems").iter().any(|call| {
+            call.parameters
+                .get::<(Vec<String>, String)>()
+                .is_some_and(|(uris, _)| uris == [uri.clone()])
+        })
+    });
+}
+
+#[test]
+fn a_window_is_recorded_by_its_identifier_with_what_is_heard() {
+    let shots = Shots::start();
+    shots.open();
+    shots.choose_video();
+    // System Sound, after Selection, Window and Screen.
+    shots.choose(3);
+    shots.choose(1);
+    let (x, y) = shots.middle();
+    let compositor = shots.session.compositor();
+    compositor.click(x, y);
+    compositor.tap("Return");
+    let arguments = shots.recorder_arguments();
+    assert_eq!(arguments[0], "--window");
+    assert!(!arguments[1].is_empty() && !arguments[1].starts_with('-'));
+    assert_eq!(arguments[2..], ["--quality", "standard", "--system-sound"]);
+    compositor.chord(&["Control_L", "Shift_L", "Print"]);
+    shots.recorded();
 }

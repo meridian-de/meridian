@@ -92,6 +92,15 @@ impl Wayland {
         self.put(&["image/png"], Arc::from(png))
     }
 
+    /// Puts the file at `uri` on the clipboard; false when the shell cannot
+    /// without the keyboard.
+    pub fn copy_uri(&self, uri: &str) -> bool {
+        self.put(
+            &["text/uri-list"],
+            Arc::from(format!("{uri}\r\n").as_bytes()),
+        )
+    }
+
     fn put(&self, types: &[&str], bytes: Arc<[u8]>) -> bool {
         let Some(clipboard) = &self.clipboard else {
             return false;
