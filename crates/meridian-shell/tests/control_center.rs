@@ -2966,6 +2966,21 @@ fn clear_all_closes_the_card_up_to_the_end() {
 }
 
 #[test]
+fn clear_all_dismisses_every_one() {
+    let center =
+        Center::start_with(&[("org/gnome/desktop/notifications", "show-banners", "false")]);
+    let notifiers: Vec<Notifier> = ["Tester", "Tester", "Other"]
+        .into_iter()
+        .map(|app| Notifier::send_from(&center.session, app, false))
+        .collect();
+    center.open_menu();
+    center.click(CLEAR_ALL);
+    for notifier in &notifiers {
+        notifier.wait_heard(DISMISSED);
+    }
+}
+
+#[test]
 fn one_is_dismissed_from_the_list() {
     let center = Center::start();
     let notifier = Notifier::send(&center.session, true);

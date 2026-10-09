@@ -85,6 +85,7 @@ struct Notification {
     body: String,
     icon: String,
     image: Option<gdk::Texture>,
+    png: Option<glib::Bytes>,
     actions: Vec<(String, String)>,
     critical: bool,
     transient: bool,
@@ -170,6 +171,8 @@ pub struct Notifications {
     owner: RefCell<Option<gio::OwnerId>>,
     registrations: RefCell<Vec<gio::RegistrationId>>,
     last_id: Cell<u32>,
+    writing: Cell<bool>,
+    stale: Cell<bool>,
     banners_hidden: Cell<bool>,
     notifications: RefCell<Vec<Notification>>,
     rows: RefCell<Vec<Listed>>,
@@ -224,6 +227,8 @@ impl Notifications {
             owner: RefCell::default(),
             registrations: RefCell::default(),
             last_id: Cell::new(0),
+            writing: Cell::new(false),
+            stale: Cell::new(false),
             banners_hidden: Cell::new(false),
             notifications: RefCell::default(),
             rows: RefCell::default(),
@@ -235,15 +240,7 @@ impl Notifications {
         let weak = Rc::downgrade(&notifications);
         clear.connect_clicked(move |_| {
             if let Some(notifications) = weak.upgrade() {
-                let ids: Vec<u32> = notifications
-                    .notifications
-                    .borrow()
-                    .iter()
-                    .map(|notification| notification.id)
-                    .collect();
-                for id in ids.into_iter().rev() {
-                    notifications.close(id, Reason::Dismissed);
-                }
+                notifications.clear();
             }
         });
         if let Some(settings) = &notifications.settings {
@@ -411,10 +408,8 @@ impl Notifications {
             summary,
             body,
             icon: text("image-path", "image_path"),
-            image: hints
-                .lookup_value("image-data", None)
-                .or_else(|| hints.lookup_value("image_data", None))
-                .and_then(|image| texture_of(&image)),
+            image: None,
+            png: None,
             actions: actions
                 .chunks_exact(2)
                 .map(|pair| (pair[0].clone(), pair[1].clone()))
@@ -436,6 +431,15 @@ impl Notifications {
             return Some(id);
         }
         notification.fill_from_entry(&entry);
+        notification.image = hints
+            .lookup_value("image-data", None)
+            .or_else(|| hints.lookup_value("image_data", None))
+            .and_then(|image| texture_of(&image));
+        notification.png = notification
+            .image
+            .as_ref()
+            .filter(|_| !notification.transient)
+            .map(gdk::Texture::save_to_png_bytes);
 
         // One that replaces another takes its place, and its id.
         let replacing = replaces != 0
@@ -476,9 +480,43 @@ impl Notifications {
         Some(notification.id)
     }
 
-    fn keep(&self) {
-        let kept: Vec<Kept> = self
-            .notifications
+    fn keep(self: &Rc<Self>) {
+        self.stale.set(true);
+        if self.writing.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            loop {
+                let Some(notifications) = weak.upgrade() else {
+                    return;
+                };
+                if !notifications.stale.replace(false) {
+                    notifications.writing.set(false);
+                    return;
+                }
+                let kept = notifications.kept().to_variant().data_as_bytes();
+                drop(notifications);
+                let path = kept_path();
+                let written = gio::spawn_blocking(move || {
+                    path.parent()
+                        .map_or(Ok(()), fs::create_dir_all)
+                        .map_err(|error| error.to_string())
+                        .and_then(|()| {
+                            glib::file_set_contents(&path, &kept).map_err(|error| error.to_string())
+                        })
+                        .map_err(|error| format!("{}: {error}", path.display()))
+                })
+                .await;
+                if let Ok(Err(error)) = written {
+                    tracing::warn!("the notifications were not kept in {error}");
+                }
+            }
+        });
+    }
+
+    fn kept(&self) -> Vec<Kept> {
+        self.notifications
             .borrow()
             .iter()
             .filter(|notification| !notification.transient)
@@ -491,29 +529,14 @@ impl Notifications {
                     notification.body.clone(),
                     notification.icon.clone(),
                     notification
-                        .image
+                        .png
                         .as_ref()
-                        .map(|image| image.save_to_png_bytes().to_vec())
+                        .map(|png| png.to_vec())
                         .unwrap_or_default(),
                     notification.time,
                 )
             })
-            .collect();
-        let path = kept_path();
-        let written = path
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .map_err(|error| error.to_string())
-            .and_then(|()| {
-                glib::file_set_contents(&path, &kept.to_variant().data_as_bytes())
-                    .map_err(|error| error.to_string())
-            });
-        if let Err(error) = written {
-            tracing::warn!(
-                "the notifications were not kept in {}: {error}",
-                path.display()
-            );
-        }
+            .collect()
     }
 
     fn restore(self: &Rc<Self>) {
@@ -527,25 +550,27 @@ impl Notifications {
         };
         let restored: Vec<Notification> = kept
             .into_iter()
-            .map(
-                |(id, app, settings, summary, body, icon, image, time)| Notification {
+            .map(|(id, app, settings, summary, body, icon, image, time)| {
+                let png = (!image.is_empty()).then(|| glib::Bytes::from_owned(image));
+                Notification {
                     id,
                     app,
                     settings,
                     summary,
                     body,
                     icon,
-                    image: (!image.is_empty())
-                        .then(|| gdk::Texture::from_bytes(&glib::Bytes::from_owned(image)).ok())
-                        .flatten(),
+                    image: png
+                        .as_ref()
+                        .and_then(|png| gdk::Texture::from_bytes(png).ok()),
+                    png,
                     actions: Vec::new(),
                     critical: false,
                     transient: false,
                     resident: false,
                     timeout: 0,
                     time,
-                },
-            )
+                }
+            })
             .collect();
         self.last_id.set(
             restored
@@ -584,6 +609,27 @@ impl Notifications {
             "NotificationClosed",
             Some(&(id, reason as u32).to_variant()),
         );
+    }
+
+    fn clear(self: &Rc<Self>) {
+        let ids: Vec<u32> = self
+            .notifications
+            .take()
+            .iter()
+            .map(|notification| notification.id)
+            .collect();
+        for &id in &ids {
+            self.drop_banner(id);
+        }
+        self.keep();
+        self.show_list();
+        for id in ids {
+            self.emit(
+                INTERFACE,
+                "NotificationClosed",
+                Some(&(id, Reason::Dismissed as u32).to_variant()),
+            );
+        }
     }
 
     fn invoke(self: &Rc<Self>, id: u32, action: &str) {
@@ -1227,6 +1273,7 @@ mod tests {
             body: String::new(),
             icon: String::new(),
             image: None,
+            png: None,
             actions: Vec::new(),
             critical: false,
             transient: false,
