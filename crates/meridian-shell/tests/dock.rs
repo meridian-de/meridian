@@ -3175,6 +3175,21 @@ fn an_app_dragged_from_show_apps_to_the_dock_is_pinned() {
 }
 
 #[test]
+fn a_folder_dragged_from_show_apps_to_the_dock_is_not_pinned() {
+    let dock = with_a_folder();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    let (x, y) = dock.dock_centre();
+    compositor.hold_dragged(TOOLS, (x + 16, y));
+    compositor.move_pointer(x + 18, y);
+    dock.settle();
+    compositor.release();
+    pause(500);
+    dock.settle();
+    assert_eq!(dock.setting("org.meridian.dock", "favorite-apps"), "@as []");
+}
+
+#[test]
 fn an_app_dragged_from_a_folder_to_the_dock_is_pinned() {
     let dock = with_a_folder();
     let (x, y) = dock.dock_centre();

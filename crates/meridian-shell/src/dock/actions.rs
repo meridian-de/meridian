@@ -34,6 +34,15 @@ impl Dock {
             let Some(dock) = dock.upgrade() else {
                 return false;
             };
+            // Text that is no installed app's id, as a folder of the app
+            // grid, is not pinned.
+            if value
+                .get::<String>()
+                .is_ok_and(|key| gio_unix::DesktopAppInfo::new(&key).is_none())
+            {
+                dock.dropped();
+                return false;
+            }
             dock.dropped_here.set(true);
             let (dx, dy) = dock.grab.get();
             dock.let_go.set(Some((x - dx, y - dy)));

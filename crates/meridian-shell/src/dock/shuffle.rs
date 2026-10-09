@@ -27,7 +27,7 @@ impl Dock {
                 };
                 // Files come with their names as text too, which is no app.
                 let files = has(gdk::FileList::static_type());
-                let app = has(String::static_type()) && !files;
+                let app = has(String::static_type()) && !files && !names_no_app(motion.drop());
                 let gap = if app && !dock.over_trash(x) {
                     dock.gap_at(x)
                 } else {
@@ -341,4 +341,11 @@ fn shift(shown: &Sprung, up: bool, done: impl FnOnce() + 'static) {
         motion::travelling(Spring::SWIFT),
         done,
     );
+}
+
+fn names_no_app(drop: Option<gdk::Drop>) -> bool {
+    drop.and_then(|drop| drop.drag())
+        .and_then(|drag| drag.content().value(String::static_type()).ok())
+        .and_then(|value| value.get::<String>().ok())
+        .is_some_and(|key| gio_unix::DesktopAppInfo::new(&key).is_none())
 }
