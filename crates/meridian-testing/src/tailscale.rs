@@ -15,8 +15,10 @@ use crate::Session;
 #[derive(Default)]
 struct Shared {
     status: String,
+    reads: usize,
     prefs: String,
     edits: Vec<String>,
+    refusing: bool,
     watchers: Vec<UnixStream>,
 }
 
@@ -67,6 +69,17 @@ impl Tailscaled {
         shared.tell();
     }
 
+    /// How many times the status was read.
+    pub fn reads(&self) -> usize {
+        self.shared.lock().expect("not poisoned").reads
+    }
+
+    /// Refuses the edits asked from now on, as `tailscaled` does those of
+    /// a user not its operator, telling nobody.
+    pub fn refuse_edits(&self) {
+        self.shared.lock().expect("not poisoned").refusing = true;
+    }
+
     /// The bodies of the edits asked, in order.
     pub fn edits(&self) -> Vec<String> {
         self.shared.lock().expect("not poisoned").edits.clone()
@@ -115,8 +128,15 @@ fn answer(stream: UnixStream, shared: &Mutex<Shared>) {
             }
             return;
         }
-        ["GET", "/localapi/v0/status", ..] => shared.status.clone(),
+        ["GET", "/localapi/v0/status", ..] => {
+            shared.reads += 1;
+            shared.status.clone()
+        }
         ["GET", "/localapi/v0/prefs", ..] => shared.prefs.clone(),
+        ["PATCH", "/localapi/v0/prefs", ..] if shared.refusing => {
+            let _ = stream.write_all(b"HTTP/1.0 403 Forbidden\r\n\r\naccess denied\n");
+            return;
+        }
         ["PATCH", "/localapi/v0/prefs", ..] => {
             shared
                 .edits

@@ -1,7 +1,7 @@
 //! Network: the links other than Wi-Fi (cables, phones sharing their
-//! connection over USB or Bluetooth, mobile modems), and the VPNs set up,
-//! brought up and down, removed and imported; and `NetworkManager` as the
-//! Wi-Fi page reads it too.
+//! connection over USB or Bluetooth, mobile modems), the VPNs set up,
+//! brought up and down, removed and imported, and Tailscale; and
+//! `NetworkManager` as the Wi-Fi page reads it too.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -11,6 +11,7 @@ use meridian_i18n::gettext;
 use crate::{
     bus::{self, Properties, get, object_path, path_of, paths_of},
     rows::{builder, object},
+    tailscale,
 };
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
@@ -216,6 +217,7 @@ pub fn page() -> gtk::Widget {
         .vpn_import
         .set_visible(glib::find_program_in_path("nmcli").is_some());
     network.vpn_import.connect_clicked(import_vpn);
+    tailscale::follow(&builder);
     let page: gtk::Widget = object(&builder, "page");
     // The page keeps what it shows for as long as it is there, which is as
     // long as Settings runs.

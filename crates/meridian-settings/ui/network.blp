@@ -37,4 +37,55 @@ Adw.PreferencesPage page {
       ]
     }
   }
+
+  Adw.PreferencesGroup tailscale_group {
+    title: "Tailscale";
+    visible: false;
+
+    header-suffix: Switch tailscale_switch {
+      valign: center;
+    };
+
+    Adw.ActionRow tailscale_operator {
+      title: _("Switching Tailscale Is Not Allowed");
+      subtitle-selectable: true;
+      visible: false;
+
+      [prefix]
+      Image {
+        icon-name: "dialog-information-symbolic";
+      }
+    }
+
+    Adw.ActionRow tailscale_login {
+      title: _("Logged Out");
+      subtitle: _("Log in with “tailscale up”");
+      subtitle-selectable: true;
+      visible: false;
+    }
+
+    Adw.ActionRow tailscale_machine {
+      title: _("This Computer");
+      subtitle-selectable: true;
+      visible: false;
+    }
+
+    Adw.ComboRow tailscale_exit_node {
+      title: _("Exit Node");
+      subtitle: _("Sends all traffic through another device");
+      visible: false;
+    }
+
+    Adw.ActionRow tailscale_peers {
+      title: _("Devices Online");
+      visible: false;
+
+      [suffix]
+      Label tailscale_peers_count {
+        styles [
+          "dim-label",
+        ]
+      }
+    }
+  }
 }

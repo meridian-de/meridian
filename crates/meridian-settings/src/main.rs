@@ -28,6 +28,7 @@ mod screen_time;
 mod search;
 mod shortcuts;
 mod sound;
+mod tailscale;
 mod themes;
 mod topbar;
 mod wallpapers;

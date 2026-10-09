@@ -2056,6 +2056,7 @@ dependencies = [
  "meridian-apps",
  "meridian-displays",
  "meridian-i18n",
+ "meridian-tailscale",
  "meridian-testing",
  "quick-xml 0.42.0",
  "serde",

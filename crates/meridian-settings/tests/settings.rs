@@ -8,7 +8,8 @@
 )]
 
 use meridian_testing::{
-    Client, Service, ServiceBuilder, Session, SessionBuilder, Window, WindowId, wait_until,
+    Client, Service, ServiceBuilder, Session, SessionBuilder, Tailscaled, Window, WindowId,
+    wait_until,
 };
 
 const SETTINGS: &str = env!("CARGO_BIN_EXE_meridian-settings");
@@ -3035,6 +3036,9 @@ mod network {
     const HEADPHONES_ROW: (i32, i32) = (600, 137);
     const FORGET_HEADPHONES: (i32, i32) = (845, 137);
     const SPEAKER_ROW: (i32, i32) = (600, 271);
+    const TAILSCALE_SWITCH: (i32, i32) = (853, 392);
+    const EXIT_NODE: (i32, i32) = (830, 498);
+    const ROUTER_CHOICE: (i32, i32) = (832, 580);
 
     const ADAPTER: &str = "/org/bluez/hci0";
     const HEADPHONES: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
@@ -3252,12 +3256,35 @@ mod network {
     }
 
     fn open(page: super::Page) -> Page {
+        open_prepared(page, |_| {})
+    }
+
+    const TAILNET: &str = r#"{"BackendState": "Running",
+        "Self": {"HostName": "desk", "DNSName": "desk.example.ts.net.", "TailscaleIPs": ["100.64.0.1"]},
+        "Peer": {
+            "a": {"ID": "n2", "DNSName": "router.example.ts.net.", "Online": true, "ExitNodeOption": true},
+            "b": {"ID": "n3", "DNSName": "phone.example.ts.net.", "Online": true}
+        }}"#;
+
+    fn open_with_tailscale(operator: bool) -> (Page, Tailscaled) {
+        let mut tailscaled = None;
+        let page = open_prepared(super::Page::Network, |session| {
+            tailscaled = Some(Tailscaled::start(session, TAILNET, operator));
+        });
+        let tailscaled = tailscaled.unwrap();
+        wait_until("Tailscale read", || tailscaled.reads() > 0);
+        page.settings.session.compositor().settle();
+        (page, tailscaled)
+    }
+
+    fn open_prepared(page: super::Page, prepare: impl FnOnce(&Session)) -> Page {
         let mut services = Vec::new();
         let settings = Settings::prepared(
             Session::builder().size(1600, 1100).system_bus(),
             |session| {
                 services.push(network_manager(session));
                 services.push(bluez(session));
+                prepare(session);
             },
         )
         .tall(1100);
@@ -3431,6 +3458,40 @@ mod network {
     fn looked_around_while_open() {
         let page = open(super::Page::Bluetooth);
         wait_call(&page.bluetooth, ADAPTER, "StartDiscovery");
+    }
+
+    #[test]
+    fn tailscale_brought_down() {
+        let (page, tailscaled) = open_with_tailscale(true);
+        page.settings.click(TAILSCALE_SWITCH.0, TAILSCALE_SWITCH.1);
+        wait_until("Tailscale asked down", || {
+            tailscaled
+                .edits()
+                .iter()
+                .any(|edit| edit.contains(r#""WantRunning":false"#))
+        });
+    }
+
+    #[test]
+    fn tailscale_shown_as_it_is_once_refused() {
+        let (page, tailscaled) = open_with_tailscale(true);
+        tailscaled.refuse_edits();
+        let before = tailscaled.reads();
+        page.settings.click(TAILSCALE_SWITCH.0, TAILSCALE_SWITCH.1);
+        wait_until("Tailscale read again", || tailscaled.reads() > before);
+    }
+
+    #[test]
+    fn an_exit_node_chosen() {
+        let (page, tailscaled) = open_with_tailscale(true);
+        page.settings.click_to_open(EXIT_NODE.0, EXIT_NODE.1);
+        page.settings.click(ROUTER_CHOICE.0, ROUTER_CHOICE.1);
+        wait_until("Router asked for", || {
+            tailscaled
+                .edits()
+                .iter()
+                .any(|edit| edit.contains(r#""ExitNodeID":"n2""#))
+        });
     }
 
     #[test]
