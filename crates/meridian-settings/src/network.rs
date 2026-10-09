@@ -14,7 +14,7 @@ use crate::{
     tailscale,
 };
 
-const SERVICE: &str = "org.freedesktop.NetworkManager";
+pub const SERVICE: &str = "org.freedesktop.NetworkManager";
 pub const PATH: &str = "/org/freedesktop/NetworkManager";
 pub const MANAGER: &str = "org.freedesktop.NetworkManager";
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
@@ -165,6 +165,10 @@ impl Nm {
             });
         });
         nm
+    }
+
+    pub fn connection(&self) -> Option<gio::DBusConnection> {
+        self.connection.borrow().clone()
     }
 
     pub fn call(

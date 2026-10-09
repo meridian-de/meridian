@@ -3024,6 +3024,8 @@ mod network {
 </interface></node>"#;
     const CONNECTION_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings.Connection">
   <method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method>
+  <method name="GetSecrets"><arg type="s" direction="in"/><arg type="a{sa{sv}}" direction="out"/></method>
+  <method name="Update"><arg type="a{sa{sv}}" direction="in"/></method>
   <method name="Delete"/>
 </interface></node>"#;
 
@@ -3033,7 +3035,12 @@ mod network {
     const HOME_ROW: (i32, i32) = (600, 137);
     const OFFICE_ROW: (i32, i32) = (600, 192);
     const CAFE_ROW: (i32, i32) = (600, 247);
-    const FORGET_HOME: (i32, i32) = (845, 381);
+    const HOME_DETAILS: (i32, i32) = (844, 437);
+    const OTHER_NETWORK: (i32, i32) = (600, 307);
+    const METERED_SWITCH: (i32, i32) = (649, 478);
+    const SHOW_PASSWORD: (i32, i32) = (636, 610);
+    const FORGET_HOME: (i32, i32) = (479, 728);
+    const JOIN_HIDDEN: (i32, i32) = (653, 455);
     const WORK_SWITCH: (i32, i32) = (840, 325);
     const REMOVE_WORK: (i32, i32) = (792, 325);
     const BLUETOOTH_SWITCH: (i32, i32) = (853, 92);
@@ -3173,20 +3180,32 @@ mod network {
                 Ok(Some(
                     (vec![path(SAVED_HOME), path(SAVED_WORK)],).to_variant(),
                 ))
-            })
-            .object(SAVED_HOME, CONNECTION_XML, |call| {
-                Ok((call.method == "GetSettings").then(|| {
-                    let settings: HashMap<&str, HashMap<&str, Variant>> = HashMap::from([
-                        ("connection", HashMap::from([("id", "Home".to_variant())])),
-                        (
-                            "802-11-wireless",
-                            HashMap::from([("ssid", b"Home".to_vec().to_variant())]),
-                        ),
-                    ]);
-                    (settings,).to_variant()
-                }))
             });
-        work(builder).start(session.system_bus().address())
+        home(work(builder)).start(session.system_bus().address())
+    }
+
+    fn home(builder: ServiceBuilder) -> ServiceBuilder {
+        builder.object(SAVED_HOME, CONNECTION_XML, |call| {
+            let settings: HashMap<&str, HashMap<&str, Variant>> = match call.method.as_str() {
+                "GetSettings" => HashMap::from([
+                    ("connection", HashMap::from([("id", "Home".to_variant())])),
+                    (
+                        "802-11-wireless",
+                        HashMap::from([("ssid", b"Home".to_vec().to_variant())]),
+                    ),
+                    (
+                        "802-11-wireless-security",
+                        HashMap::from([("key-mgmt", "wpa-psk".to_variant())]),
+                    ),
+                ]),
+                "GetSecrets" => HashMap::from([(
+                    "802-11-wireless-security",
+                    HashMap::from([("psk", "correct horse".to_variant())]),
+                )]),
+                _ => return Ok(None),
+            };
+            Ok(Some((settings,).to_variant()))
+        })
     }
 
     fn manager_called(call: &meridian_testing::Call) -> Option<Variant> {
@@ -3472,11 +3491,62 @@ mod network {
         assert_eq!((device.as_str(), point.as_str()), (WIFI, OFFICE));
     }
 
+    fn open_home_details(page: &Page) {
+        page.settings.click(HOME_DETAILS.0, HOME_DETAILS.1);
+        wait_call(&page.network, SAVED_HOME, "GetSettings");
+        page.settings.session.compositor().settle();
+    }
+
     #[test]
     fn a_known_network_forgotten() {
         let page = open(super::Page::Wifi);
+        open_home_details(&page);
         page.settings.click(FORGET_HOME.0, FORGET_HOME.1);
         wait_call(&page.network, SAVED_HOME, "Delete");
+    }
+
+    #[test]
+    fn a_known_network_made_metered() {
+        let page = open(super::Page::Wifi);
+        open_home_details(&page);
+        page.settings.click(METERED_SWITCH.0, METERED_SWITCH.1);
+        let (settings,): (HashMap<String, HashMap<String, Variant>>,) =
+            wait_call(&page.network, SAVED_HOME, "Update")
+                .get()
+                .unwrap();
+        assert_eq!(settings["connection"]["metered"].get::<i32>(), Some(1));
+        // The rest is written back as it was saved.
+        assert_eq!(
+            settings["802-11-wireless"]["ssid"].get::<Vec<u8>>(),
+            Some(b"Home".to_vec())
+        );
+    }
+
+    #[test]
+    fn a_known_network_s_password_shown() {
+        let page = open(super::Page::Wifi);
+        open_home_details(&page);
+        page.settings.click(SHOW_PASSWORD.0, SHOW_PASSWORD.1);
+        let (setting,): (String,) = wait_call(&page.network, SAVED_HOME, "GetSecrets")
+            .get()
+            .unwrap();
+        assert_eq!(setting, "802-11-wireless-security");
+    }
+
+    #[test]
+    fn a_hidden_network_joined() {
+        let page = open(super::Page::Wifi);
+        page.settings
+            .click_to_open(OTHER_NETWORK.0, OTHER_NETWORK.1);
+        page.settings.session.compositor().type_text("Attic");
+        page.settings.session.compositor().settle();
+        page.settings.click(JOIN_HIDDEN.0, JOIN_HIDDEN.1);
+        let (settings, device, point) = joined(&page);
+        let wireless = &settings["802-11-wireless"];
+        assert_eq!(wireless["ssid"].get::<Vec<u8>>(), Some(b"Attic".to_vec()));
+        assert_eq!(wireless["hidden"].get::<bool>(), Some(true));
+        assert!(!settings.contains_key("802-11-wireless-security"));
+        assert_eq!((device.as_str(), point.as_str()), (WIFI, "/"));
     }
 
     #[test]

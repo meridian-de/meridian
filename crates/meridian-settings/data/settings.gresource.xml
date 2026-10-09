@@ -30,6 +30,8 @@
     <file preprocess="xml-stripblanks">tile.ui</file>
     <file preprocess="xml-stripblanks">top-bar.ui</file>
     <file preprocess="xml-stripblanks">wifi.ui</file>
+    <file preprocess="xml-stripblanks">wifi-hidden.ui</file>
+    <file preprocess="xml-stripblanks">wifi-network.ui</file>
     <file preprocess="xml-stripblanks">window.ui</file>
     <file preprocess="xml-stripblanks">window-rule.ui</file>
     <file preprocess="xml-stripblanks">window-rules.ui</file>

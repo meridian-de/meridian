@@ -33,6 +33,7 @@ mod themes;
 mod topbar;
 mod wallpapers;
 mod wifi;
+mod wifi_details;
 mod window;
 mod window_rules;
 

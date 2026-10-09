@@ -16,6 +16,19 @@ Adw.PreferencesPage page {
         "boxed-list",
       ]
     }
+
+    ListBox other_list {
+      selection-mode: none;
+      margin-top: 12;
+
+      styles [
+        "boxed-list",
+      ]
+
+      Adw.ButtonRow other {
+        title: _("Other Network…");
+      }
+    }
   }
 
   Adw.PreferencesGroup known_group {
