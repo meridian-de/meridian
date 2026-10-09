@@ -1,7 +1,7 @@
 //! How windows answer the pointer, what the overview shows, whether frame
 //! rates show, whether CPU and VRAM are prioritized for the focused app and
 //! whether the desktop shows icons, in the overview too, which meridian
-//! reads, and where the shell saves screenshots.
+//! reads, and where and how the shell saves screenshots and recordings.
 
 use adw::prelude::*;
 use meridian_i18n::gettext;
@@ -9,7 +9,29 @@ use serde::Deserialize;
 
 use crate::rows::{bind_choices, builder, installed_settings, object, write};
 
-const SCREENSHOT_FOLDER: &str = "screenshot-folder";
+struct Folder {
+    key: &'static str,
+    row: &'static str,
+    reset: &'static str,
+    within: glib::UserDirectory,
+    named: &'static str,
+}
+
+const SCREENSHOT_FOLDER: Folder = Folder {
+    key: "screenshot-folder",
+    row: "screenshot_folder",
+    reset: "screenshot_folder_reset",
+    within: glib::UserDirectory::Pictures,
+    named: "Screenshots",
+};
+
+const RECORDING_FOLDER: Folder = Folder {
+    key: "recording-folder",
+    row: "recording_folder",
+    reset: "recording_folder_reset",
+    within: glib::UserDirectory::Videos,
+    named: "Screencasts",
+};
 
 pub fn page() -> gtk::Widget {
     let builder = builder("behaviour");
@@ -40,14 +62,28 @@ pub fn page() -> gtk::Widget {
                     .bind(key, &object::<adw::SpinRow>(&builder, row), "value")
                     .build();
             }
-            follow_screenshot_folder(&builder, &behaviour);
-            bind_choices(
-                &object(&builder, "screenshot_compression"),
-                &behaviour,
-                "screenshot-compression",
-                vec!["fast".to_variant(), "small".to_variant()],
-                None,
-            );
+            follow_folder(&builder, &behaviour, &SCREENSHOT_FOLDER);
+            follow_folder(&builder, &behaviour, &RECORDING_FOLDER);
+            for (row, key, values) in [
+                (
+                    "screenshot_compression",
+                    "screenshot-compression",
+                    ["fast", "small"],
+                ),
+                (
+                    "recording_quality",
+                    "recording-quality",
+                    ["standard", "high"],
+                ),
+            ] {
+                bind_choices(
+                    &object(&builder, row),
+                    &behaviour,
+                    key,
+                    values.iter().map(ToVariant::to_variant).collect(),
+                    None,
+                );
+            }
             if desktop_icons_installed() {
                 object::<gtk::Widget>(&builder, "desktop_group").set_visible(true);
                 let in_overview =
@@ -77,6 +113,7 @@ pub fn page() -> gtk::Widget {
                 "windows_group",
                 "overview_group",
                 "screenshots_group",
+                "recordings_group",
                 "performance_group",
             ] {
                 object::<gtk::Widget>(&builder, group).set_visible(false);
@@ -118,21 +155,21 @@ fn show_where_supported(cpu: adw::SwitchRow, vram: adw::SwitchRow) {
     });
 }
 
-fn follow_screenshot_folder(builder: &gtk::Builder, behaviour: &gio::Settings) {
-    let row: adw::ActionRow = object(builder, "screenshot_folder");
-    let reset: gtk::Button = object(builder, "screenshot_folder_reset");
+fn follow_folder(builder: &gtk::Builder, behaviour: &gio::Settings, folder: &'static Folder) {
+    let row: adw::ActionRow = object(builder, folder.row);
+    let reset: gtk::Button = object(builder, folder.reset);
     let show = {
         let (row, reset) = (row.clone(), reset.clone());
         move |settings: &gio::Settings| {
-            let folder = settings.string(SCREENSHOT_FOLDER);
-            reset.set_visible(!folder.is_empty());
-            row.set_subtitle(&shown_folder(&folder));
+            let chosen = settings.string(folder.key);
+            reset.set_visible(!chosen.is_empty());
+            row.set_subtitle(&shown_folder(&chosen, folder));
         }
     };
     show(behaviour);
-    behaviour.connect_changed(Some(SCREENSHOT_FOLDER), move |settings, _| show(settings));
+    behaviour.connect_changed(Some(folder.key), move |settings, _| show(settings));
     let settings = behaviour.clone();
-    reset.connect_clicked(move |_| write(&settings, SCREENSHOT_FOLDER, &"".to_variant()));
+    reset.connect_clicked(move |_| write(&settings, folder.key, &"".to_variant()));
     let settings = behaviour.clone();
     row.connect_activated(move |row| {
         let dialog = gtk::FileDialog::builder()
@@ -143,25 +180,21 @@ fn follow_screenshot_folder(builder: &gtk::Builder, behaviour: &gio::Settings) {
             row.root().and_downcast_ref::<gtk::Window>(),
             gio::Cancellable::NONE,
             move |chosen| {
-                if let Some(path) = chosen.ok().and_then(|folder| folder.path()) {
-                    write(
-                        &settings,
-                        SCREENSHOT_FOLDER,
-                        &path.to_string_lossy().to_variant(),
-                    );
+                if let Some(path) = chosen.ok().and_then(|chosen| chosen.path()) {
+                    write(&settings, folder.key, &path.to_string_lossy().to_variant());
                 }
             },
         );
     });
 }
 
-fn shown_folder(folder: &str) -> String {
-    let path = if folder.is_empty() {
-        glib::user_special_dir(glib::UserDirectory::Pictures)
+fn shown_folder(chosen: &str, folder: &Folder) -> String {
+    let path = if chosen.is_empty() {
+        glib::user_special_dir(folder.within)
             .unwrap_or_else(glib::home_dir)
-            .join("Screenshots")
+            .join(folder.named)
     } else {
-        folder.into()
+        chosen.into()
     };
     match path.strip_prefix(glib::home_dir()) {
         Ok(inside) => format!("~/{}", inside.display()),

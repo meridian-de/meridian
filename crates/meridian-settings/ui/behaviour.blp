@@ -106,6 +106,38 @@ Adw.PreferencesPage page {
     }
   }
 
+  Adw.PreferencesGroup recordings_group {
+    title: _("Screen Recordings");
+
+    Adw.ActionRow recording_folder {
+      title: _("Save Folder");
+      activatable: true;
+
+      [suffix]
+      Button recording_folder_reset {
+        icon-name: "edit-undo-symbolic";
+        tooltip-text: _("Save to the Videos Folder");
+        valign: center;
+
+        styles [
+          "flat",
+        ]
+      }
+    }
+
+    Adw.ComboRow recording_quality {
+      title: _("Quality");
+      subtitle: _("High keeps fine detail in larger files");
+
+      model: StringList {
+        strings [
+          _("Standard"),
+          _("High"),
+        ]
+      };
+    }
+  }
+
   Adw.PreferencesGroup performance_group {
     title: _("Performance");
 
