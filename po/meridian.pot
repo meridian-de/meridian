@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-07 00:57+0300\n"
+"POT-Creation-Date: 2026-10-09 10:09+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -19,7 +19,7 @@ msgstr ""
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
 #: crates/meridian-face/src/lib.rs:328
-#: crates/meridian-settings/src/window.rs:107
+#: crates/meridian-settings/src/window.rs:120
 #: crates/meridian-settings/ui/behaviour.blp:131
 msgid "Desktop"
 msgstr ""
@@ -29,16 +29,16 @@ msgid "Power Off, Restart or Suspend"
 msgstr ""
 
 #: crates/meridian-face/src/lib.rs:336 crates/meridian-face/src/lib.rs:417
-#: crates/meridian-shell/src/control_center.rs:501
-#: crates/meridian-shell/src/search.rs:178
+#: crates/meridian-shell/src/control_center.rs:520
+#: crates/meridian-shell/src/search.rs:190
 msgid "Suspend"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:419 crates/meridian-shell/src/search.rs:184
+#: crates/meridian-face/src/lib.rs:419 crates/meridian-shell/src/search.rs:196
 msgid "Restart"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:420 crates/meridian-shell/src/search.rs:190
+#: crates/meridian-face/src/lib.rs:420 crates/meridian-shell/src/search.rs:202
 msgid "Power Off"
 msgstr ""
 
@@ -50,6 +50,8 @@ msgstr ""
 #: crates/meridian-polkit-agent/src/authentication.rs:156
 #: crates/meridian-polkit-agent/src/authentication.rs:404
 #: crates/meridian-polkit-agent/src/prompt.rs:110
+#: crates/meridian-settings/ui/connection-details.blp:103
+#: crates/meridian-settings/ui/wifi-hidden.blp:53
 msgid "Password"
 msgstr ""
 
@@ -548,9 +550,13 @@ msgid "Add Pictures"
 msgstr ""
 
 #: crates/meridian-settings/src/appearance.rs:895
+#: crates/meridian-settings/src/connection_details.rs:465
 #: crates/meridian-settings/src/displays.rs:357
+#: crates/meridian-settings/src/tailscale.rs:135
 #: crates/meridian-settings/ui/fonts.blp:65
 #: crates/meridian-settings/ui/fonts.blp:78
+#: crates/meridian-settings/ui/wifi-hidden.blp:45
+#: crates/meridian-shell/src/control_center/network.rs:600
 msgid "None"
 msgstr ""
 
@@ -572,7 +578,6 @@ msgstr ""
 #: crates/meridian-settings/src/date_time.rs:195
 #: crates/meridian-settings/src/dock.rs:180
 #: crates/meridian-settings/src/keyboard.rs:142
-#: crates/meridian-settings/src/network.rs:268
 #: crates/meridian-settings/src/shortcuts.rs:527
 #: crates/meridian-settings/src/shortcuts.rs:575
 #: crates/meridian-settings/src/window_rules.rs:262
@@ -595,38 +600,166 @@ msgstr ""
 msgid "Choose a Folder"
 msgstr ""
 
-#: crates/meridian-settings/src/bluetooth.rs:117
-msgid "Bluetooth is off"
+#: crates/meridian-settings/src/bluetooth.rs:43
+msgid "Headphones"
 msgstr ""
 
-#: crates/meridian-settings/src/bluetooth.rs:166
-#: crates/meridian-settings/src/network.rs:86
-#: crates/meridian-settings/src/network.rs:343
-#: crates/meridian-shell/src/control_center/network.rs:123
-msgid "Connected"
+#: crates/meridian-settings/src/bluetooth.rs:44
+msgid "Headset"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:45
+msgid "Speaker"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:46
+#: crates/meridian-settings/src/window.rs:78
+#: crates/meridian-shell/src/search.rs:64
+msgid "Keyboard"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:47
+#: crates/meridian-settings/ui/mouse.blp:6
+msgid "Mouse"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:48
+msgid "Game Controller"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:49
+msgid "Tablet"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:50
+msgid "Phone"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:51
+msgid "Computer"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:52
+msgid "Camera"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:53
+msgid "Printer"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:54
+msgid "Device"
 msgstr ""
 
 #: crates/meridian-settings/src/bluetooth.rs:168
-#: crates/meridian-shell/src/control_center/network.rs:381
+msgid "No Bluetooth adapter"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:169
+msgid "Bluetooth is off"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:171
+#, rust-format
+msgid "Visible as “{name}” while this page is open"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:256
+#, rust-format
+msgid "Connected · Battery {level}%"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:259
+#: crates/meridian-settings/src/network.rs:90
+#: crates/meridian-settings/src/wifi.rs:112
+#: crates/meridian-settings/ui/bluetooth-device.blp:47
+#: crates/meridian-shell/src/control_center/network.rs:124
+msgid "Connected"
+msgstr ""
+
+#: crates/meridian-settings/src/bluetooth.rs:260
+#: crates/meridian-shell/src/control_center/network.rs:411
 msgid "Not Connected"
 msgstr ""
 
-#: crates/meridian-settings/src/bluetooth.rs:175
+#: crates/meridian-settings/src/bluetooth.rs:267
 msgid "Disconnecting…"
 msgstr ""
 
-#: crates/meridian-settings/src/bluetooth.rs:177
+#: crates/meridian-settings/src/bluetooth.rs:269
 msgid "Connecting…"
 msgstr ""
 
-#: crates/meridian-settings/src/bluetooth.rs:185
-#: crates/meridian-settings/src/network.rs:366
-#: crates/meridian-settings/src/privacy.rs:234
-msgid "Forget"
+#: crates/meridian-settings/src/bluetooth.rs:277
+#: crates/meridian-settings/src/network.rs:321
+#: crates/meridian-settings/src/wifi.rs:148
+msgid "Details"
 msgstr ""
 
-#: crates/meridian-settings/src/bluetooth.rs:221
+#: crates/meridian-settings/src/bluetooth.rs:354
 msgid "Pairing…"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:221
+msgid "Forget This Network"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:223
+msgid "Remove This Connection"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:226
+#: crates/meridian-settings/ui/connection-details.blp:77
+msgid "Join Automatically"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:228
+#: crates/meridian-settings/ui/bluetooth-device.blp:51
+msgid "Connect Automatically"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:258
+#, rust-format
+msgid "{speed} Mb/s"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:331
+msgid "Not available"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:359
+msgid "Scan with a phone's camera to join"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:455
+#: crates/meridian-settings/src/connection_details.rs:537
+#: crates/meridian-settings/ui/wifi-hidden.blp:47
+msgid "WPA3 Personal"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:457
+msgid "Enterprise"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:459
+#: crates/meridian-settings/src/connection_details.rs:538
+msgid "WPA2 Personal"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:461
+msgid "WPA Personal"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:474
+msgid "Unknown"
+msgstr ""
+
+#: crates/meridian-settings/src/connection_details.rs:476
+#: crates/meridian-settings/src/connection_details.rs:544
+#: crates/meridian-settings/src/connection_details.rs:545
+#: crates/meridian-settings/src/connection_details.rs:546
+#, rust-format
+msgid "{band} GHz"
 msgstr ""
 
 #: crates/meridian-settings/src/control_center.rs:104
@@ -663,9 +796,9 @@ msgid "Set"
 msgstr ""
 
 #: crates/meridian-settings/src/date_time.rs:384
-#: crates/meridian-settings/src/window.rs:181
+#: crates/meridian-settings/src/window.rs:194
 #: crates/meridian-settings/ui/date-time.blp:14
-#: crates/meridian-shell/src/search.rs:142
+#: crates/meridian-shell/src/search.rs:154
 msgid "Date & Time"
 msgstr ""
 
@@ -791,35 +924,39 @@ msgstr ""
 msgid "Fullscreen Windows"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:605
+#: crates/meridian-settings/src/displays.rs:422
+msgid "Everything can make some displays flicker"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:607
 msgid "Flipped"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:701
+#: crates/meridian-settings/src/displays.rs:703
 msgid "The displays have no resolution in common"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:712
+#: crates/meridian-settings/src/displays.rs:714
 msgid "There are no settings to keep the primary display in"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:733
+#: crates/meridian-settings/src/displays.rs:735
 msgid "The displays could not be set up that way"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:740
+#: crates/meridian-settings/src/displays.rs:742
 msgid "Keep These Display Settings?"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:742
+#: crates/meridian-settings/src/displays.rs:744
 msgid "Revert"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:743
+#: crates/meridian-settings/src/displays.rs:745
 msgid "Keep Changes"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:750
+#: crates/meridian-settings/src/displays.rs:752
 #, rust-format
 msgid "The previous settings come back in {seconds} second"
 msgid_plural "The previous settings come back in {seconds} seconds"
@@ -870,10 +1007,12 @@ msgstr ""
 #: crates/meridian-settings/src/mouse.rs:75
 #: crates/meridian-settings/src/notifications.rs:153
 #: crates/meridian-settings/src/notifications.rs:161
+#: crates/meridian-settings/ui/connection-details.blp:91
 #: crates/meridian-settings/ui/dock.blp:14
 #: crates/meridian-settings/ui/mouse.blp:94
-#: crates/meridian-shell/src/control_center/bluetooth.rs:132
-#: crates/meridian-shell/src/control_center/network.rs:379
+#: crates/meridian-settings/ui/network.blp:101
+#: crates/meridian-shell/src/control_center/bluetooth.rs:137
+#: crates/meridian-shell/src/control_center/network.rs:409
 msgid "Off"
 msgstr ""
 
@@ -881,89 +1020,74 @@ msgstr ""
 msgid "Device Default"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:67
-#: crates/meridian-shell/src/control_center/network.rs:104
-#: crates/meridian-shell/src/control_center/network.rs:406
+#: crates/meridian-settings/src/network.rs:71
+#: crates/meridian-shell/src/control_center/network.rs:105
+#: crates/meridian-shell/src/control_center/network.rs:441
 msgid "Wired"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:68
-#: crates/meridian-shell/src/control_center/network.rs:105
+#: crates/meridian-settings/src/network.rs:72
+#: crates/meridian-shell/src/control_center/network.rs:106
 msgid "USB Ethernet"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:70
-#: crates/meridian-shell/src/control_center/network.rs:107
+#: crates/meridian-settings/src/network.rs:74
+#: crates/meridian-shell/src/control_center/network.rs:108
 msgid "Mobile Broadband"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:87
-#: crates/meridian-shell/src/control_center/network.rs:124
+#: crates/meridian-settings/src/network.rs:91
+#: crates/meridian-shell/src/control_center/network.rs:125
 msgid "Connecting"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:88
-#: crates/meridian-shell/src/control_center/network.rs:125
+#: crates/meridian-settings/src/network.rs:92
+#: crates/meridian-shell/src/control_center/network.rs:126
 msgid "Disconnecting"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:89
-#: crates/meridian-shell/src/control_center/network.rs:126
+#: crates/meridian-settings/src/network.rs:93
+#: crates/meridian-shell/src/control_center/network.rs:127
 msgid "Cable Unplugged"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:90
-#: crates/meridian-shell/src/control_center/network.rs:127
+#: crates/meridian-settings/src/network.rs:94
+#: crates/meridian-shell/src/control_center/network.rs:128
 msgid "Unavailable"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:91
-#: crates/meridian-shell/src/control_center/network.rs:128
+#: crates/meridian-settings/src/network.rs:95
+#: crates/meridian-shell/src/control_center/network.rs:129
 msgid "Disconnected"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:227
-msgid "Wi-Fi is off"
-msgstr ""
-
-#: crates/meridian-settings/src/network.rs:441
-#: crates/meridian-shell/src/control_center/network.rs:710
-msgid "Wi-Fi Password"
-msgstr ""
-
-#: crates/meridian-settings/src/network.rs:443
-#: crates/meridian-shell/src/control_center/network.rs:712
-#, rust-format
-msgid "“{network}” needs a password to join."
-msgstr ""
-
-#: crates/meridian-settings/src/network.rs:538
-#: crates/meridian-shell/src/control_center/network.rs:873
+#: crates/meridian-settings/src/network.rs:428
+#: crates/meridian-shell/src/control_center/network.rs:996
 msgid "Bluetooth Tethering"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:596
+#: crates/meridian-settings/src/network.rs:487
 msgid "VPN Configurations"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:603
+#: crates/meridian-settings/src/network.rs:494
 msgid "Import a VPN"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:647
+#: crates/meridian-settings/src/network.rs:538
 msgid "The VPN Was Not Imported"
 msgstr ""
 
-#: crates/meridian-settings/src/network.rs:650
+#: crates/meridian-settings/src/network.rs:541
 #: crates/meridian-settings/src/passwords.rs:428
 msgid "_Close"
 msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:17
-#: crates/meridian-settings/src/window.rs:129
+#: crates/meridian-settings/src/window.rs:142
 #: crates/meridian-shell/src/control_center/notifications.rs:221
 #: crates/meridian-shell/src/control_center/notifications.rs:1094
-#: crates/meridian-shell/src/search.rs:100
+#: crates/meridian-shell/src/search.rs:112
 msgid "Notifications"
 msgstr ""
 
@@ -972,10 +1096,10 @@ msgid "Banners"
 msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:19
-#: crates/meridian-settings/src/window.rs:53
-#: crates/meridian-shell/src/control_center.rs:227
-#: crates/meridian-shell/src/control_center.rs:406
-#: crates/meridian-shell/src/search.rs:40
+#: crates/meridian-settings/src/window.rs:66
+#: crates/meridian-shell/src/control_center.rs:238
+#: crates/meridian-shell/src/control_center.rs:425
+#: crates/meridian-shell/src/search.rs:52
 msgid "Sound"
 msgstr ""
 
@@ -1042,6 +1166,7 @@ msgid "Delete “{label}”?"
 msgstr ""
 
 #: crates/meridian-settings/src/passwords.rs:351
+#: crates/meridian-settings/ui/wifi-hidden.blp:16
 msgid "_Cancel"
 msgstr ""
 
@@ -1072,6 +1197,10 @@ msgstr ""
 #: crates/meridian-settings/src/privacy.rs:151
 msgid ""
 "Apps allowed to start again without asking. Forget one to be asked next time."
+msgstr ""
+
+#: crates/meridian-settings/src/privacy.rs:234
+msgid "Forget"
 msgstr ""
 
 #: crates/meridian-settings/src/rows.rs:189
@@ -1265,8 +1394,8 @@ msgid "Open Home Folder"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:170
-#: crates/meridian-shell/src/control_center.rs:481
-#: crates/meridian-shell/src/search.rs:172
+#: crates/meridian-shell/src/control_center.rs:500
+#: crates/meridian-shell/src/search.rs:184
 msgid "Lock Screen"
 msgstr ""
 
@@ -1295,11 +1424,11 @@ msgid "Show the Apps"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:187
-#: crates/meridian-settings/src/window.rs:158
+#: crates/meridian-settings/src/window.rs:171
 #: crates/meridian-settings/ui/search.blp:6
 #: crates/meridian-shell/src/app_grid.rs:175
-#: crates/meridian-shell/src/panel.rs:668
-#: crates/meridian-shell/src/search.rs:124
+#: crates/meridian-shell/src/panel.rs:695
+#: crates/meridian-shell/src/search.rs:136
 #: crates/meridian-shell/src/search_card.rs:171
 #: crates/meridian-shell/src/search_card.rs:186
 #: data/org.meridian.keybindings.gschema.xml:58
@@ -1307,7 +1436,7 @@ msgid "Search"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:188
-#: crates/meridian-shell/src/control_center.rs:460
+#: crates/meridian-shell/src/control_center.rs:479
 msgid "Take a Screenshot"
 msgstr ""
 
@@ -1344,17 +1473,19 @@ msgid "Volume Down"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:217
-#: crates/meridian-settings/src/sound.rs:380
-#: crates/meridian-settings/ui/sound.blp:34
-#: crates/meridian-settings/ui/sound.blp:78
-#: crates/meridian-shell/src/control_center.rs:282
-#: crates/meridian-shell/src/control_center.rs:1240
+#: crates/meridian-settings/src/sound.rs:723
+#: crates/meridian-settings/ui/sound.blp:54
+#: crates/meridian-settings/ui/sound.blp:174
+#: crates/meridian-shell/src/control_center.rs:293
+#: crates/meridian-shell/src/control_center.rs:297
+#: crates/meridian-shell/src/control_center.rs:1336
+#: crates/meridian-shell/src/control_center.rs:1371
 msgid "Mute"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:218
-#: crates/meridian-shell/src/control_center.rs:627
-#: crates/meridian-shell/src/control_center.rs:632
+#: crates/meridian-shell/src/control_center.rs:646
+#: crates/meridian-shell/src/control_center.rs:651
 msgid "Mute Microphone"
 msgstr ""
 
@@ -1392,6 +1523,113 @@ msgstr ""
 msgid "Disabled"
 msgstr ""
 
+#: crates/meridian-settings/src/sound.rs:113
+msgid "Front Left"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:114
+msgid "Front Centre"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:115
+msgid "Front Right"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:116
+msgid "Side Left"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:117
+msgid "Subwoofer"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:118
+msgid "Side Right"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:119
+msgid "Rear Left"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:120
+msgid "Rear Centre"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:121
+msgid "Rear Right"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:232
+msgid "Playing"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:233
+msgid "Recording"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:238
+#: crates/meridian-settings/src/window.rs:167
+#: crates/meridian-settings/ui/notifications.blp:95
+#: crates/meridian-settings/ui/shortcuts.blp:41
+#: crates/meridian-settings/ui/sound.blp:189
+#: crates/meridian-shell/src/app_grid.rs:1067
+msgid "Apps"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:552
+#: crates/meridian-settings/ui/sound.blp:107
+msgid "Test Speakers"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:618
+msgid "No Apps Playing or Recording"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:640
+#, rust-format
+msgid "{count} playing"
+msgid_plural "{count} playing"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-settings/src/sound.rs:648
+#, rust-format
+msgid "{count} recording"
+msgid_plural "{count} recording"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-settings/src/sound.rs:661
+msgid "Nothing playing or recording"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:756
+#: crates/meridian-settings/ui/sound.blp:6
+msgid "Output"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:758
+#: crates/meridian-settings/ui/sound.blp:126
+msgid "Input"
+msgstr ""
+
+#: crates/meridian-settings/src/sound.rs:881
+#: crates/meridian-settings/src/sound.rs:943
+#: crates/meridian-settings/ui/themes.blp:67
+#: crates/meridian-settings/ui/top-bar.blp:13
+msgid "Default"
+msgstr ""
+
+#: crates/meridian-settings/src/tailscale.rs:49
+#, rust-format
+msgid "Allow it once with “sudo tailscale set --operator={user}”"
+msgstr ""
+
+#: crates/meridian-settings/src/tailscale.rs:140
+#, rust-format
+msgid "{device} (Offline)"
+msgstr ""
+
 #: crates/meridian-settings/src/themes.rs:61
 #, rust-format
 msgid "{size} Pixel"
@@ -1399,125 +1637,166 @@ msgid_plural "{size} Pixels"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/meridian-settings/src/window.rs:37
+#: crates/meridian-settings/src/virtual_networks.rs:60
+msgid "Not running"
+msgstr ""
+
+#: crates/meridian-settings/src/virtual_networks.rs:62
+#, rust-format
+msgid "{address} on {bridge}"
+msgstr ""
+
+#: crates/meridian-settings/src/virtual_networks.rs:70
+#, rust-format
+msgid "{network} · {count} machine"
+msgid_plural "{network} · {count} machines"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-settings/src/wifi.rs:81
+msgid "Wi-Fi is off"
+msgstr ""
+
+#: crates/meridian-settings/src/wifi.rs:83
+msgid "No Wi-Fi adapter"
+msgstr ""
+
+#: crates/meridian-settings/src/wifi.rs:291
+#: crates/meridian-shell/src/control_center/network.rs:833
+msgid "Wi-Fi Password"
+msgstr ""
+
+#: crates/meridian-settings/src/wifi.rs:293
+#: crates/meridian-shell/src/control_center/network.rs:835
+#, rust-format
+msgid "“{network}” needs a password to join."
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:38
 msgid "Devices"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:41
+#: crates/meridian-settings/src/window.rs:42
 #: crates/meridian-shell/src/search.rs:28
 msgid "Displays"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:47
+#: crates/meridian-settings/src/window.rs:48
+#: crates/meridian-settings/ui/wifi.blp:6
+#: crates/meridian-shell/src/control_center/network.rs:222
+#: crates/meridian-shell/src/control_center/network.rs:394
+#: crates/meridian-shell/src/control_center/network.rs:502
+#: crates/meridian-shell/src/control_center/network.rs:507
 #: crates/meridian-shell/src/search.rs:34
-msgid "Network & Bluetooth"
+msgid "Wi-Fi"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:59
-#: crates/meridian-shell/src/control_center.rs:285
+#: crates/meridian-settings/src/window.rs:54
+#: crates/meridian-shell/src/control_center/network.rs:248
+#: crates/meridian-shell/src/search.rs:40
+msgid "Network"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:60
+#: crates/meridian-settings/ui/bluetooth.blp:6
+#: crates/meridian-shell/src/control_center/bluetooth.rs:46
 #: crates/meridian-shell/src/search.rs:46
+msgid "Bluetooth"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:72
+#: crates/meridian-shell/src/control_center.rs:303
+#: crates/meridian-shell/src/search.rs:58
 msgid "Power"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:65
-#: crates/meridian-shell/src/search.rs:52
-msgid "Keyboard"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:71
-#: crates/meridian-shell/src/search.rs:58
+#: crates/meridian-settings/src/window.rs:84
+#: crates/meridian-shell/src/search.rs:70
 msgid "Keyboard Shortcuts"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:77
-#: crates/meridian-shell/src/search.rs:64
+#: crates/meridian-settings/src/window.rs:90
+#: crates/meridian-shell/src/search.rs:76
 msgid "Mouse & Touchpad"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:84
+#: crates/meridian-settings/src/window.rs:97
 msgid "Look"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:88
-#: crates/meridian-shell/src/search.rs:70
+#: crates/meridian-settings/src/window.rs:101
+#: crates/meridian-shell/src/search.rs:82
 msgid "Appearance"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:94
-#: crates/meridian-shell/src/search.rs:76
+#: crates/meridian-settings/src/window.rs:107
+#: crates/meridian-shell/src/search.rs:88
 msgid "Themes"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:100
-#: crates/meridian-shell/src/search.rs:82
+#: crates/meridian-settings/src/window.rs:113
+#: crates/meridian-shell/src/search.rs:94
 msgid "Fonts"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:111
+#: crates/meridian-settings/src/window.rs:124
 #: crates/meridian-settings/ui/top-bar.blp:6
-#: crates/meridian-shell/src/panel.rs:95 crates/meridian-shell/src/search.rs:88
+#: crates/meridian-shell/src/panel.rs:99
+#: crates/meridian-shell/src/search.rs:100
 msgid "Panel"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:117
-#: crates/meridian-shell/src/control_center.rs:235
+#: crates/meridian-settings/src/window.rs:130
+#: crates/meridian-shell/src/control_center.rs:246
 msgid "Control Center"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:123
+#: crates/meridian-settings/src/window.rs:136
 #: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:301
-#: crates/meridian-shell/src/search.rs:94
+#: crates/meridian-shell/src/search.rs:106
 msgid "Dock"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:135
-#: crates/meridian-shell/src/search.rs:106
+#: crates/meridian-settings/src/window.rs:148
+#: crates/meridian-shell/src/search.rs:118
 msgid "Behaviour"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:141
-#: crates/meridian-shell/src/search.rs:112
+#: crates/meridian-settings/src/window.rs:154
+#: crates/meridian-shell/src/search.rs:124
 msgid "Multitasking"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:147
+#: crates/meridian-settings/src/window.rs:160
 #: crates/meridian-settings/ui/window-rules.blp:6
-#: crates/meridian-shell/src/search.rs:118
+#: crates/meridian-shell/src/search.rs:130
 msgid "Window Rules"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:154
-#: crates/meridian-settings/ui/notifications.blp:95
-#: crates/meridian-settings/ui/shortcuts.blp:41
-#: crates/meridian-settings/ui/sound.blp:89
-#: crates/meridian-shell/src/app_grid.rs:1067
-msgid "Apps"
-msgstr ""
-
-#: crates/meridian-settings/src/window.rs:164
+#: crates/meridian-settings/src/window.rs:177
 #: crates/meridian-settings/ui/default-apps.blp:6
-#: crates/meridian-shell/src/search.rs:130
+#: crates/meridian-shell/src/search.rs:142
 msgid "Default Apps"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:170
-#: crates/meridian-shell/src/search.rs:136
+#: crates/meridian-settings/src/window.rs:183
+#: crates/meridian-shell/src/search.rs:148
 msgid "Autostart"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:177
+#: crates/meridian-settings/src/window.rs:190
 #: crates/meridian-settings/ui/shortcuts.blp:18
 #: crates/meridian-shell/src/app_grid/folders.rs:27
 msgid "System"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:187
-#: crates/meridian-shell/src/search.rs:148
+#: crates/meridian-settings/src/window.rs:200
+#: crates/meridian-shell/src/search.rs:160
 msgid "Screen Time"
 msgstr ""
 
-#: crates/meridian-settings/src/window.rs:193
-#: crates/meridian-shell/src/search.rs:154
+#: crates/meridian-settings/src/window.rs:206
+#: crates/meridian-shell/src/search.rs:166
 msgid "Privacy & Security"
 msgstr ""
 
@@ -1749,7 +2028,7 @@ msgid "Shell"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:404
-#: crates/meridian-shell/src/control_center.rs:590
+#: crates/meridian-shell/src/control_center.rs:609
 msgid "Glass"
 msgstr ""
 
@@ -1813,17 +2092,19 @@ msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:477
 #: crates/meridian-settings/ui/mouse.blp:15
+#: crates/meridian-settings/ui/sound.blp:96
 msgid "Right"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:478
 #: crates/meridian-settings/ui/mouse.blp:14
+#: crates/meridian-settings/ui/sound.blp:74
 msgid "Left"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:485
 #: crates/meridian-settings/ui/appearance.blp:488
-#: crates/meridian-shell/src/control_center.rs:598
+#: crates/meridian-shell/src/control_center.rs:617
 msgid "Animations"
 msgstr ""
 
@@ -2027,6 +2308,104 @@ msgstr ""
 msgid "The desktop's icons stay on the workspaces while the overview is open"
 msgstr ""
 
+#: crates/meridian-settings/ui/bluetooth-device.blp:14
+#: crates/meridian-settings/ui/bluetooth.blp:25
+#: crates/meridian-settings/ui/custom-shortcut.blp:34
+msgid "Name"
+msgstr ""
+
+#: crates/meridian-settings/ui/bluetooth-device.blp:19
+msgid "Type"
+msgstr ""
+
+#: crates/meridian-settings/ui/bluetooth-device.blp:27
+msgid "Address"
+msgstr ""
+
+#: crates/meridian-settings/ui/bluetooth-device.blp:36
+#: crates/meridian-settings/ui/power.blp:46
+msgid "Battery"
+msgstr ""
+
+#: crates/meridian-settings/ui/bluetooth-device.blp:52
+msgid "Without being asked, whenever it is in reach"
+msgstr ""
+
+#: crates/meridian-settings/ui/bluetooth-device.blp:58
+msgid "Forget This Device"
+msgstr ""
+
+#: crates/meridian-settings/ui/bluetooth.blp:31
+msgid "Nearby Devices"
+msgstr ""
+
+#: crates/meridian-settings/ui/bluetooth.blp:32
+msgid "Looked for while this page is open"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:16
+msgid "IP Address"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:25
+msgid "Router"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:34
+msgid "DNS"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:43
+#: crates/meridian-settings/ui/keyboard.blp:52
+msgid "Speed"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:51
+msgid "Signal"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:59
+msgid "Band"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:67
+#: crates/meridian-settings/ui/wifi-hidden.blp:41
+msgid "Security"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:81
+msgid "Metered"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:82
+msgid "Apps hold back on large downloads"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:86
+msgid "Private Address"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:87
+msgid "What this computer is known as on the network"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:92
+msgid "Fixed"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:93
+msgid "Rotating"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:108
+#: crates/meridian-shell/src/panel/tray.rs:709
+msgid "Show"
+msgstr ""
+
+#: crates/meridian-settings/ui/connection-details.blp:118
+msgid "Share with a Phone…"
+msgstr ""
+
 #: crates/meridian-settings/ui/control-center.blp:6
 msgid ""
 "The Control Center's own pencil button lays its controls out: their order, "
@@ -2051,10 +2430,6 @@ msgstr ""
 #: crates/meridian-settings/ui/custom-shortcut.blp:5
 #: crates/meridian-settings/ui/shortcuts.blp:31
 msgid "Add Shortcut"
-msgstr ""
-
-#: crates/meridian-settings/ui/custom-shortcut.blp:34
-msgid "Name"
 msgstr ""
 
 #: crates/meridian-settings/ui/custom-shortcut.blp:38
@@ -2107,8 +2482,8 @@ msgid "Where panels and notifications open"
 msgstr ""
 
 #: crates/meridian-settings/ui/displays.blp:29
-#: crates/meridian-shell/src/control_center.rs:273
-#: crates/meridian-shell/src/control_center.rs:800
+#: crates/meridian-shell/src/control_center.rs:284
+#: crates/meridian-shell/src/control_center.rs:819
 msgid "Brightness"
 msgstr ""
 
@@ -2138,7 +2513,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/displays.blp:56
 #: crates/meridian-settings/ui/displays.blp:60
-#: crates/meridian-shell/src/control_center.rs:582
+#: crates/meridian-shell/src/control_center.rs:601
 msgid "Night Light"
 msgstr ""
 
@@ -2377,14 +2752,6 @@ msgstr ""
 msgid "Delay"
 msgstr ""
 
-#: crates/meridian-settings/ui/keyboard.blp:52
-msgid "Speed"
-msgstr ""
-
-#: crates/meridian-settings/ui/mouse.blp:6
-msgid "Mouse"
-msgstr ""
-
 #: crates/meridian-settings/ui/mouse.blp:9
 msgid "Primary Button"
 msgstr ""
@@ -2472,49 +2839,93 @@ msgid "Number of Workspaces"
 msgstr ""
 
 #: crates/meridian-settings/ui/network.blp:18
-#: crates/meridian-shell/src/control_center/network.rs:211
-#: crates/meridian-shell/src/control_center/network.rs:369
-#: crates/meridian-shell/src/control_center/network.rs:467
-#: crates/meridian-shell/src/control_center/network.rs:472
-msgid "Wi-Fi"
-msgstr ""
-
-#: crates/meridian-settings/ui/network.blp:35
-msgid "Known Networks"
-msgstr ""
-
-#: crates/meridian-settings/ui/network.blp:36
-msgid "Joined again whenever they are in reach"
-msgstr ""
-
-#: crates/meridian-settings/ui/network.blp:49
-#: crates/meridian-shell/src/control_center/network.rs:507
+#: crates/meridian-shell/src/control_center/network.rs:543
 msgid "VPN"
 msgstr ""
 
-#: crates/meridian-settings/ui/network.blp:53
+#: crates/meridian-settings/ui/network.blp:22
 msgid "Import…"
 msgstr ""
 
-#: crates/meridian-settings/ui/network.blp:55
+#: crates/meridian-settings/ui/network.blp:24
 msgid "A WireGuard or OpenVPN configuration"
 msgstr ""
 
-#: crates/meridian-settings/ui/network.blp:73
-#: crates/meridian-shell/src/control_center/bluetooth.rs:43
-msgid "Bluetooth"
+#: crates/meridian-settings/ui/network.blp:50
+msgid "Switching Tailscale Is Not Allowed"
 msgstr ""
 
-#: crates/meridian-settings/ui/network.blp:90
-msgid "Nearby Devices"
+#: crates/meridian-settings/ui/network.blp:61
+msgid "Logged Out"
 msgstr ""
 
-#: crates/meridian-settings/ui/network.blp:91
-msgid "Looked for while this page is open"
+#: crates/meridian-settings/ui/network.blp:62
+msgid "Log in with “tailscale up”"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:68
+msgid "This Computer"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:74
+#: crates/meridian-shell/src/control_center/network.rs:599
+msgid "Exit Node"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:75
+msgid "Sends all traffic through another device"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:80
+msgid "Devices Online"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:93
+msgid "Proxy"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:97
+msgid "Mode"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:102
+msgid "Automatic"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:103
+msgid "Manual"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:109
+msgid "Configuration URL"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:115
+msgid "HTTP Proxy"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:121
+msgid "HTTPS Proxy"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:127
+msgid "SOCKS Proxy"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:133
+msgid "Not Through the Proxy"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:140
+msgid "Virtual Networks"
+msgstr ""
+
+#: crates/meridian-settings/ui/network.blp:141
+msgid "Kept by libvirt for virtual machines"
 msgstr ""
 
 #: crates/meridian-settings/ui/notifications.blp:7
-#: crates/meridian-shell/src/control_center.rs:682
+#: crates/meridian-shell/src/control_center.rs:701
 msgid "Do Not Disturb"
 msgstr ""
 
@@ -2531,7 +2942,7 @@ msgid "Each app that has sent a notification"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:6
-#: crates/meridian-shell/src/control_center.rs:675
+#: crates/meridian-shell/src/control_center.rs:694
 msgid "Power Mode"
 msgstr ""
 
@@ -2555,10 +2966,6 @@ msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:34
 msgid "Slower and cooler, for the battery to last"
-msgstr ""
-
-#: crates/meridian-settings/ui/power.blp:46
-msgid "Battery"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:50
@@ -2776,7 +3183,7 @@ msgstr ""
 #: crates/meridian-settings/ui/window.blp:5
 #: crates/meridian-settings/ui/window.blp:22
 #: crates/meridian-shell/src/apps.rs:185
-#: crates/meridian-shell/src/control_center.rs:476
+#: crates/meridian-shell/src/control_center.rs:495
 #: crates/meridian-shell/src/search_card.rs:688
 #: data/org.meridian.Settings.desktop.in:3
 msgid "Settings"
@@ -2816,77 +3223,82 @@ msgstr ""
 msgid "Shortcuts apps were allowed to have in every app"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:6
-msgid "Output"
-msgstr ""
-
 #: crates/meridian-settings/ui/sound.blp:10
 msgid "Output Device"
 msgstr ""
 
 #: crates/meridian-settings/ui/sound.blp:16
-#: crates/meridian-settings/ui/sound.blp:60
-#: crates/meridian-shell/src/control_center.rs:283
+#: crates/meridian-settings/ui/sound.blp:136
+msgid "Profile"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:23
+#: crates/meridian-settings/ui/sound.blp:143
+#: crates/meridian-shell/src/control_center.rs:294
 msgid "Volume"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:44
+#: crates/meridian-settings/ui/sound.blp:65
+msgid "Balance"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:108
+msgid "Hear each speaker say where it is"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:114
+msgid "Test"
+msgstr ""
+
+#: crates/meridian-settings/ui/sound.blp:120
 msgid "Louder Than 100%"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:45
+#: crates/meridian-settings/ui/sound.blp:121
 msgid "The volume goes up to 150%, which can distort the sound"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:50
-msgid "Input"
-msgstr ""
-
-#: crates/meridian-settings/ui/sound.blp:54
+#: crates/meridian-settings/ui/sound.blp:130
 msgid "Input Device"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:90
-msgid "Each app playing sound, at its own volume"
-msgstr ""
-
-#: crates/meridian-settings/ui/sound.blp:103
+#: crates/meridian-settings/ui/sound.blp:200
 msgid "Alerts"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:106
+#: crates/meridian-settings/ui/sound.blp:203
 msgid "Alert Sounds"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:107
+#: crates/meridian-settings/ui/sound.blp:204
 msgid "For events such as a screenshot taken or a notification"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:111
+#: crates/meridian-settings/ui/sound.blp:208
 msgid "Sound Theme"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:117
+#: crates/meridian-settings/ui/sound.blp:214
 msgid "Alert Volume"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:134
+#: crates/meridian-settings/ui/sound.blp:231
 msgid "App Bells"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:135
+#: crates/meridian-settings/ui/sound.blp:232
 msgid "Heard when an app rings, a terminal for one"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:140
+#: crates/meridian-settings/ui/sound.blp:237
 msgid "Volume Keys"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:143
+#: crates/meridian-settings/ui/sound.blp:240
 msgid "Volume Step"
 msgstr ""
 
-#: crates/meridian-settings/ui/sound.blp:144
+#: crates/meridian-settings/ui/sound.blp:241
 msgid "Percent for each press of a volume key"
 msgstr ""
 
@@ -2916,11 +3328,6 @@ msgstr ""
 
 #: crates/meridian-settings/ui/themes.blp:63
 msgid "Cursor Size"
-msgstr ""
-
-#: crates/meridian-settings/ui/themes.blp:67
-#: crates/meridian-settings/ui/top-bar.blp:13
-msgid "Default"
 msgstr ""
 
 #: crates/meridian-settings/ui/themes.blp:69
@@ -3039,6 +3446,39 @@ msgstr ""
 
 #: crates/meridian-settings/ui/top-bar.blp:85
 msgid "Week Numbers in the Calendar"
+msgstr ""
+
+#: crates/meridian-settings/ui/wifi-hidden.blp:5
+msgid "Other Network"
+msgstr ""
+
+#: crates/meridian-settings/ui/wifi-hidden.blp:22
+#: crates/meridian-shell/src/control_center/network.rs:838
+msgid "_Join"
+msgstr ""
+
+#: crates/meridian-settings/ui/wifi-hidden.blp:34
+msgid "A network that does not show its name"
+msgstr ""
+
+#: crates/meridian-settings/ui/wifi-hidden.blp:37
+msgid "Network Name"
+msgstr ""
+
+#: crates/meridian-settings/ui/wifi-hidden.blp:46
+msgid "WPA/WPA2 Personal"
+msgstr ""
+
+#: crates/meridian-settings/ui/wifi.blp:29
+msgid "Other Network…"
+msgstr ""
+
+#: crates/meridian-settings/ui/wifi.blp:35
+msgid "Known Networks"
+msgstr ""
+
+#: crates/meridian-settings/ui/wifi.blp:36
+msgid "Joined again whenever they are in reach"
 msgstr ""
 
 #: crates/meridian-settings/ui/window-rule.blp:5
@@ -3165,7 +3605,7 @@ msgid "Internet"
 msgstr ""
 
 #: crates/meridian-shell/src/app_grid/folders.rs:21
-#: crates/meridian-shell/src/control_center.rs:347
+#: crates/meridian-shell/src/control_center.rs:366
 msgid "Media"
 msgstr ""
 
@@ -3210,7 +3650,7 @@ msgstr ""
 msgid "Sort by Name"
 msgstr ""
 
-#: crates/meridian-shell/src/apps.rs:283 crates/meridian-shell/src/panel.rs:424
+#: crates/meridian-shell/src/apps.rs:283 crates/meridian-shell/src/panel.rs:428
 msgid "New Window"
 msgstr ""
 
@@ -3243,92 +3683,99 @@ msgstr ""
 msgid "Colour Picked"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:226
-#: crates/meridian-shell/src/control_center.rs:395
+#: crates/meridian-shell/src/control_center.rs:237
+#: crates/meridian-shell/src/control_center.rs:414
 msgid "Display"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:261
-#: crates/meridian-shell/src/control_center.rs:535
+#: crates/meridian-shell/src/control_center.rs:272
+#: crates/meridian-shell/src/control_center.rs:554
 msgid "Edit Controls"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:265
+#: crates/meridian-shell/src/control_center.rs:276
 #: crates/meridian-shell/src/control_center/edit_buttons.rs:84
 msgid "Add Controls"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:284
-#: crates/meridian-shell/src/control_center.rs:286
+#: crates/meridian-shell/src/control_center.rs:295
+#: crates/meridian-shell/src/control_center.rs:304
 msgid "Sound Output"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:490
+#: crates/meridian-shell/src/control_center.rs:298
+msgid "Microphone"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:301
+#: crates/meridian-shell/src/control_center.rs:305
+msgid "Sound Input"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center.rs:509
 msgid "Power Off or Log Out"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:502
+#: crates/meridian-shell/src/control_center.rs:521
 msgid "Restart…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:503
+#: crates/meridian-shell/src/control_center.rs:522
 msgid "Power Off…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:504
+#: crates/meridian-shell/src/control_center.rs:523
 msgid "Log Out…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:533
+#: crates/meridian-shell/src/control_center.rs:552
 msgid "Done"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:606
+#: crates/meridian-shell/src/control_center.rs:625
 msgid "Performance Overlay"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:661
+#: crates/meridian-shell/src/control_center.rs:680
 msgid "Dark Style"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:668
+#: crates/meridian-shell/src/control_center.rs:687
 msgid "Keep the Screen On"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:1238
+#: crates/meridian-shell/src/control_center.rs:1334
+#: crates/meridian-shell/src/control_center.rs:1369
 msgid "Unmute"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:1313
+#: crates/meridian-shell/src/control_center.rs:1471
 #, rust-format
 msgid "Power Mode: {mode}"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/bluetooth.rs:134
+#: crates/meridian-shell/src/control_center/bluetooth.rs:139
 msgid "On"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/bluetooth.rs:136
+#: crates/meridian-shell/src/control_center/bluetooth.rs:141
 #, rust-format
 msgid "{count} Connected"
 msgid_plural "{count} Connected"
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/meridian-shell/src/control_center/bluetooth.rs:162
+#, rust-format
+msgid "{device} · {level}%"
+msgstr ""
+
 #: crates/meridian-shell/src/control_center/media.rs:202
 msgid "Not Playing"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/network.rs:233
-msgid "Network"
-msgstr ""
-
-#: crates/meridian-shell/src/control_center/network.rs:406
+#: crates/meridian-shell/src/control_center/network.rs:441
 msgid "Mobile"
-msgstr ""
-
-#: crates/meridian-shell/src/control_center/network.rs:715
-msgid "_Join"
 msgstr ""
 
 #: crates/meridian-shell/src/control_center/notifications.rs:704
@@ -3355,7 +3802,7 @@ msgstr ""
 msgid "%b %-d"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/osd.rs:72
+#: crates/meridian-shell/src/control_center/osd.rs:73
 msgid "OSD"
 msgstr ""
 
@@ -3474,36 +3921,95 @@ msgstr ""
 msgid "Flags"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:427
+#: crates/meridian-shell/src/pairing.rs:285
+#: crates/meridian-shell/src/pairing.rs:297
+#: crates/meridian-shell/src/pairing.rs:304
+#: crates/meridian-shell/src/pairing.rs:313
+#: crates/meridian-shell/src/pairing.rs:322
+#, rust-format
+msgid "Pair with “{device}”"
+msgstr ""
+
+#: crates/meridian-shell/src/pairing.rs:287
+#, rust-format
+msgid "Type the PIN “{device}” shows, or the one it came with."
+msgstr ""
+
+#: crates/meridian-shell/src/pairing.rs:290
+#: crates/meridian-shell/src/pairing.rs:299
+#: crates/meridian-shell/src/pairing.rs:318
+#: crates/meridian-shell/src/pairing.rs:324
+msgid "_Pair"
+msgstr ""
+
+#: crates/meridian-shell/src/pairing.rs:298
+#, rust-format
+msgid "Type the passkey “{device}” shows."
+msgstr ""
+
+#: crates/meridian-shell/src/pairing.rs:306
+#, rust-format
+msgid "Type {code} on “{device}”, then Enter."
+msgstr ""
+
+#: crates/meridian-shell/src/pairing.rs:309
+msgid "_Done"
+msgstr ""
+
+#: crates/meridian-shell/src/pairing.rs:315
+#, rust-format
+msgid "Does “{device}” show {code}?"
+msgstr ""
+
+#: crates/meridian-shell/src/pairing.rs:323
+#, rust-format
+msgid "“{device}” asks to pair with this computer."
+msgstr ""
+
+#: crates/meridian-shell/src/pairing.rs:328
+#, rust-format
+msgid "Connect “{device}”"
+msgstr ""
+
+#: crates/meridian-shell/src/pairing.rs:329
+#, rust-format
+msgid "“{device}” asks to connect to this computer."
+msgstr ""
+
+#: crates/meridian-shell/src/pairing.rs:330
+msgid "_Allow"
+msgstr ""
+
+#: crates/meridian-shell/src/panel.rs:431
 #, rust-format
 msgid "Quit {app}"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:555
+#: crates/meridian-shell/src/panel.rs:569
 msgid "Restart?"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:555
+#: crates/meridian-shell/src/panel.rs:569
 msgid "_Restart"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:557
+#: crates/meridian-shell/src/panel.rs:571
 msgid "Shut Down?"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:557
+#: crates/meridian-shell/src/panel.rs:571
 msgid "_Shut Down"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:559
+#: crates/meridian-shell/src/panel.rs:573
 msgid "Log Out?"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:559
+#: crates/meridian-shell/src/panel.rs:573
 msgid "_Log Out"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:602
+#: crates/meridian-shell/src/panel.rs:616
 msgid "Open windows close, and whatever is unsaved in them is lost."
 msgstr ""
 
@@ -3560,10 +4066,6 @@ msgstr ""
 
 #: crates/meridian-shell/src/panel/tray.rs:127
 msgid "More Icons"
-msgstr ""
-
-#: crates/meridian-shell/src/panel/tray.rs:709
-msgid "Show"
 msgstr ""
 
 #: crates/meridian-shell/src/panel/tray.rs:711
@@ -3672,7 +4174,7 @@ msgstr ""
 msgid "Screenshot Bar"
 msgstr ""
 
-#: crates/meridian-shell/src/search.rs:196
+#: crates/meridian-shell/src/search.rs:208
 msgid "Log Out"
 msgstr ""
 
