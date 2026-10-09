@@ -1,12 +1,12 @@
 //! Bluetooth in the Control Center and the bar, from `BlueZ` over D-Bus: a
 //! toggle for the adapter, the paired devices to connect and disconnect,
-//! and an icon while one is connected. Pairing new devices is left to other
-//! tools.
+//! with their battery when they tell it, and an icon while one is
+//! connected. Pairing new devices is left to Settings.
 
 use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
-use meridian_i18n::{gettext, ngettext_f};
+use meridian_i18n::{gettext, gettext_f, ngettext_f};
 
 use super::{ControlCenter, bus, parts::Tile};
 use crate::symbol;
@@ -14,12 +14,14 @@ use crate::symbol;
 const SERVICE: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
 const DEVICE: &str = "org.bluez.Device1";
+const BATTERY: &str = "org.bluez.Battery1";
 
 struct Device {
     proxy: gio::DBusProxy,
     name: String,
     icon: String,
     connected: bool,
+    battery: Option<u8>,
 }
 
 pub struct Bluetooth {
@@ -109,11 +111,12 @@ impl Bluetooth {
         let powered = bus::flag(adapter.as_ref(), "Powered");
         let mut devices: Vec<Device> = objects
             .iter()
-            .filter_map(|object| interface(object, DEVICE))
-            .filter(|device| bus::flag(Some(device), "Paired"))
-            .map(|device| {
+            .filter_map(|object| Some((interface(object, DEVICE)?, object)))
+            .filter(|(device, _)| bus::flag(Some(device), "Paired"))
+            .map(|(device, object)| {
                 let icon: Option<String> = bus::cached(Some(&device), "Icon");
                 Device {
+                    battery: bus::cached(interface(object, BATTERY).as_ref(), "Percentage"),
                     name: bus::cached(Some(&device), "Alias").unwrap_or_default(),
                     icon: icon.filter(|icon| !icon.is_empty()).map_or_else(
                         || "bluetooth-active-symbolic".to_owned(),
@@ -153,7 +156,14 @@ impl Bluetooth {
         page.clear_choices();
         if powered {
             for device in &devices {
-                let choice = page.add_choice(Some(&device.icon), &device.name, device.connected);
+                let label = match device.battery {
+                    Some(level) if device.connected => gettext_f(
+                        "{device} · {level}%",
+                        &[("device", &device.name), ("level", &level.to_string())],
+                    ),
+                    _ => device.name.clone(),
+                };
+                let choice = page.add_choice(Some(&device.icon), &label, device.connected);
                 let (proxy, connected) = (device.proxy.clone(), device.connected);
                 // Connecting can take a while; the list follows once BlueZ
                 // says.

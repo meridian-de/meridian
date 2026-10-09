@@ -167,6 +167,9 @@ const BLUETOOTH_DEVICE_XML: &str = r#"<node><interface name="org.bluez.Device1">
   <property name="Icon" type="s" access="read"/>
 </interface></node>"#;
 
+const DEVICE_BATTERY_XML: &str = r#"<node><interface name="org.bluez.Battery1">
+  <property name="Percentage" type="y" access="read"/>
+</interface></node>"#;
 const AGENT_MANAGER_XML: &str = r#"<node><interface name="org.bluez.AgentManager1">
   <method name="RegisterAgent"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
   <method name="RequestDefaultAgent"><arg type="o" direction="in"/></method>
@@ -462,9 +465,12 @@ fn bluez(session: &Session) -> Service {
                 .collect::<HashMap<String, Variant>>(),
         )])
     };
+    let battery = [("Percentage", 80u8.to_variant())];
+    let mut headphones_object = managed("org.bluez.Device1", &headphones);
+    headphones_object.extend(managed("org.bluez.Battery1", &battery));
     let objects = HashMap::from([
         (path(ADAPTER), managed("org.bluez.Adapter1", &adapter)),
-        (path(HEADPHONES), managed("org.bluez.Device1", &headphones)),
+        (path(HEADPHONES), headphones_object),
     ]);
     let objects = (objects,).to_variant();
     Service::builder("org.bluez")
@@ -480,6 +486,7 @@ fn bluez(session: &Session) -> Service {
                 Ok(None)
             },
         )
+        .properties(HEADPHONES, DEVICE_BATTERY_XML, &battery)
         .start(session.system_bus().address())
 }
 
@@ -1801,6 +1808,29 @@ fn only_bluez_asks_the_pairing_agent() {
         gio::DBusError::remote_error(&refused).as_deref(),
         Some("org.freedesktop.DBus.Error.AccessDenied")
     );
+}
+
+#[test]
+fn a_connected_device_shows_its_battery() {
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(BLUETOOTH_PAGE);
+    center.click(choice(0));
+    wait_called(center.bluez(), "Connect");
+    let row = |image: &Image| {
+        (600..900)
+            .map(|x| image.pixel(x, choice(0).1))
+            .collect::<Vec<_>>()
+    };
+    center.session.compositor().settle();
+    let at_80 = row(&center.screenshot());
+    center
+        .bluez()
+        .properties_of(HEADPHONES, "org.bluez.Battery1")
+        .set("Percentage", 20u8.to_variant());
+    wait_until("the battery's new level", || {
+        row(&center.screenshot()) != at_80
+    });
 }
 
 #[test]
