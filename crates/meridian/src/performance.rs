@@ -1,6 +1,7 @@
 //! How frames come along: how many a second change the picture, how far
-//! apart they are, how long drawing one takes, and how long input waits to
-//! reach the screen. Shown, when asked, on a card at the top right of every
+//! apart they are drawn and shown, how many a display showed a refresh
+//! late, how long drawing one takes, and how long input waits to reach the
+//! screen. Shown, when asked, on a card at the top right of every
 //! output, under the zones layer surfaces keep.
 
 use std::{
@@ -50,12 +51,15 @@ struct Frame {
     drawing: Duration,
     input: Option<Instant>,
     shown: Option<Instant>,
+    late: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Summary {
     frames: usize,
     apart: (Duration, Duration),
+    flips: Option<(Duration, Duration)>,
+    late: usize,
     drawing: (Duration, Duration),
     input: Option<(Duration, Duration)>,
 }
@@ -114,6 +118,7 @@ impl Performance {
             drawing: ended.saturating_duration_since(started),
             input,
             shown: None,
+            late: false,
         });
         while self
             .frames
@@ -124,10 +129,12 @@ impl Performance {
         }
     }
 
-    /// A display showed the last frame drawn.
-    pub fn shown(&mut self, at: Instant) {
+    /// A display showed the last frame drawn at `at`, `late` when a
+    /// refresh or more after the one it was drawn for.
+    pub fn shown(&mut self, at: Instant, late: bool) {
         if let Some(frame) = self.frames.back_mut().filter(|frame| frame.shown.is_none()) {
             frame.shown = Some(at);
+            frame.late = late;
         }
     }
 
@@ -165,6 +172,11 @@ impl Performance {
             .windows(2)
             .map(|pair| pair[1].drawn.saturating_duration_since(pair[0].drawn))
             .collect();
+        let shown: Vec<Instant> = frames.iter().filter_map(|frame| frame.shown).collect();
+        let flips: Vec<Duration> = shown
+            .windows(2)
+            .map(|pair| pair[1].saturating_duration_since(pair[0]))
+            .collect();
         let drawing: Vec<Duration> = frames.iter().map(|frame| frame.drawing).collect();
         let input: Vec<Duration> = frames
             .iter()
@@ -176,6 +188,8 @@ impl Performance {
         Summary {
             frames: frames.len(),
             apart: spread(&apart),
+            flips: (!flips.is_empty()).then(|| spread(&flips)),
+            late: frames.iter().filter(|frame| frame.late).count(),
             drawing: spread(&drawing),
             input: (!input.is_empty()).then(|| spread(&input)),
         }
@@ -192,20 +206,28 @@ fn spread(durations: &[Duration]) -> (Duration, Duration) {
 fn describe(summary: &Summary) -> String {
     let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
     let mut text = format!("{} fps", summary.frames);
-    for (label, (average, most)) in [("frame", summary.apart), ("draw ", summary.drawing)] {
-        let _ = write!(
-            text,
-            "\n{label} {:5.1} ms  max {:5.1}",
-            ms(average),
-            ms(most)
-        );
-    }
-    match summary.input {
-        Some((average, most)) => {
-            let _ = write!(text, "\ninput {:5.1} ms  max {:5.1}", ms(average), ms(most));
+    let rows = [
+        ("frame", Some(summary.apart)),
+        ("shown", summary.flips),
+        ("draw ", Some(summary.drawing)),
+        ("input", summary.input),
+    ];
+    for (label, spread) in rows {
+        match spread {
+            Some((average, most)) => {
+                let _ = write!(
+                    text,
+                    "\n{label} {:5.1} ms  max {:5.1}",
+                    ms(average),
+                    ms(most)
+                );
+            }
+            None => {
+                let _ = write!(text, "\n{label}     -");
+            }
         }
-        None => text.push_str("\ninput     -"),
     }
+    let _ = write!(text, "\nlate  {:5}", summary.late);
     text
 }
 
@@ -273,7 +295,7 @@ mod tests {
         performance.input_seen(start + 3 * MS);
         performance.drawn(start + 5 * MS, start + 6 * MS, false);
         performance.drawn(start + 10 * MS, start + 12 * MS, true);
-        performance.shown(start + 20 * MS);
+        performance.shown(start + 20 * MS, false);
         performance.input_seen(start + 30 * MS);
         performance.drawn(start + 34 * MS, start + 36 * MS, true);
         let summary = performance.summary(start + 40 * MS);
@@ -296,5 +318,37 @@ mod tests {
         performance.drawn(start, start + MS, true);
         performance.drawn(start + 1500 * MS, start + 1501 * MS, true);
         assert_eq!(performance.summary(start + 1600 * MS).frames, 1);
+    }
+
+    #[test]
+    fn flips_count_where_the_display_says_when_it_showed() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        for (index, shown) in [(0, 7), (1, 21), (2, 28)] {
+            let at = start + 7 * index * MS;
+            performance.drawn(at, at + MS, true);
+            performance.shown(start + shown * MS, shown == 21);
+        }
+        performance.drawn(start + 30 * MS, start + 31 * MS, true);
+        let summary = performance.summary(start + 40 * MS);
+        assert_eq!(
+            summary.flips,
+            Some((Duration::from_micros(10_500), 14 * MS))
+        );
+        assert_eq!(summary.late, 1);
+        let text = describe(&summary);
+        assert!(text.contains("shown  10.5 ms  max  14.0"), "{text}");
+        assert!(text.contains("late      1"), "{text}");
+    }
+
+    #[test]
+    fn without_flips_the_row_says_so() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        performance.drawn(start, start + 3 * MS, true);
+        performance.drawn(start + 10 * MS, start + 12 * MS, true);
+        let summary = performance.summary(start + 20 * MS);
+        assert_eq!(summary.flips, None);
+        assert!(describe(&summary).contains("shown     -"));
     }
 }

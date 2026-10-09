@@ -1,5 +1,6 @@
 //! Where outputs are drawn and input comes from.
 
+mod flip_log;
 pub mod gpu;
 pub mod headless;
 mod lease;

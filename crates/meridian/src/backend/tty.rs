@@ -65,6 +65,7 @@ use tracing::{info, warn};
 
 use super::{
     Backend,
+    flip_log::{Flip, FlipLog},
     gpu::{Capture, Gpu},
     lease::Leases,
     rhythm::Rhythm,
@@ -115,6 +116,7 @@ pub struct Tty {
     console: Console,
     warmth: f64,
     held: Option<Instant>,
+    log: Option<FlipLog>,
 }
 
 #[derive(Default)]
@@ -144,6 +146,8 @@ struct Screen {
     panes: Panes,
     game: Option<(WindowId, u64)>,
     queued_at: Instant,
+    flip: Flip,
+    hold: Option<&'static str>,
     queued_game: bool,
     picture: Picture,
     refreshed: Instant,
@@ -291,6 +295,7 @@ impl Tty {
             console,
             warmth: f64::from(night_light::NEUTRAL),
             held: None,
+            log: FlipLog::from_env(),
         })
     }
 
@@ -521,6 +526,7 @@ impl Tty {
                 }
                 continue;
             }
+            let started = Instant::now();
             let clear: Color32F = shell.desktop.look.wallpaper.primary.into();
             let period = refresh_period(&screen.output).unwrap_or(FRAME);
             let following = screen
@@ -549,17 +555,28 @@ impl Tty {
                     screen
                         .rhythm
                         .pointer_held(now, screen.refreshed, period, screen.longest)
+                        .map(|due| (due, "pointer"))
                 } else if screen.rhythm.steady(now) {
-                    Some(screen.queued_at + GAME_HOLD).filter(|&due| now < due)
+                    Some(screen.queued_at + GAME_HOLD)
+                        .filter(|&due| now < due)
+                        .map(|due| (due, "game"))
                 } else {
                     None
                 }
             } else {
                 None
             };
-            if let Some(due) = held {
+            if let Some((due, reason)) = held {
                 self.held = Some(self.held.map_or(due, |held| held.min(due)));
+                screen.hold = Some(reason);
             } else if !screen.queued && screen.draw(&mut self.gpu.renderer, &elements, clear) {
+                screen.flip = Flip {
+                    frame: now,
+                    started,
+                    ended: Instant::now(),
+                    aimed: (!following).then_some(at),
+                    held: screen.hold.take(),
+                };
                 if game.map(|(id, _)| id) != screen.game.map(|(id, _)| id) {
                     screen.rhythm.forget();
                 }
@@ -878,6 +895,7 @@ impl State {
         let Some(tty) = self.tty() else {
             return;
         };
+        let mut shown = None;
         if let Some(screen) = tty.screens.iter_mut().find(|screen| screen.crtc == crtc) {
             if let Err(error) = screen.drm.frame_submitted() {
                 warn!("{} did not show its frame: {error}", screen.output.name());
@@ -892,11 +910,30 @@ impl State {
                     .unwrap_or(now),
                 _ => now,
             };
-            if std::mem::take(&mut screen.queued_game) {
+            let period = refresh_period(&screen.output).unwrap_or(FRAME);
+            let late = screen
+                .flip
+                .aimed
+                .is_some_and(|aimed| screen.refreshed > aimed + period / 2);
+            let game = std::mem::take(&mut screen.queued_game);
+            if game {
                 screen.rhythm.shown(screen.refreshed);
             }
+            if let Some(log) = &mut tty.log
+                && let Err(error) = log.write(
+                    &screen.output.name(),
+                    screen.refreshed,
+                    flip.map(|flip| flip.sequence),
+                    &screen.flip,
+                    game,
+                    late,
+                )
+            {
+                warn!("the pacing log stops: {error}");
+                tty.log = None;
+            }
+            let refreshed = screen.refreshed;
             if let Some(mut feedback) = screen.feedback.take() {
-                let period = refresh_period(&screen.output).unwrap_or(FRAME);
                 let refresh = if screen
                     .drm
                     .with_compositor(|compositor| compositor.vrr_enabled())
@@ -918,8 +955,11 @@ impl State {
                 let sequence = flip.map_or(0, |flip| u64::from(flip.sequence));
                 feedback.presented(time, refresh, sequence, flags);
             }
+            shown = Some((refreshed, late));
         }
-        self.shell.performance.shown(Instant::now());
+        if let Some((refreshed, late)) = shown {
+            self.shell.performance.shown(refreshed, late);
+        }
         if self.frame_queued() {
             self.frame();
         }
@@ -1020,6 +1060,8 @@ impl Tty {
             panes: Panes::default(),
             game: None,
             queued_at: Instant::now(),
+            flip: Flip::new(Instant::now()),
+            hold: None,
             queued_game: false,
             picture: Picture::default(),
             refreshed: Instant::now(),
