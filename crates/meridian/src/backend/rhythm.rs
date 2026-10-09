@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-/// Frame intervals kept; the shortest predicts the next frame.
+/// Frame intervals kept, to predict the next frame from.
 const KEPT: usize = 4;
 
 const EARLY: Duration = Duration::from_millis(1);
@@ -76,8 +76,20 @@ impl Rhythm {
             let drawing = self.last.is_some_and(|last| now < last + longest);
             return if drawing { waited } else { now };
         };
-        let shortest = self.intervals.iter().copied().min().unwrap_or_default();
-        let expected = last + shortest;
+        let mut sorted = self.intervals;
+        sorted.sort_unstable();
+        let shortest = sorted[0];
+        let below = self.mean() > longest;
+        // Above the lowest VRR rate the median: a jittery game's shortest
+        // interval would let a pointer refresh in ahead of a frame that is
+        // only a little late. Below it the gaps must end before the soonest
+        // frame.
+        let expected = last
+            + if below {
+                shortest
+            } else {
+                sorted[KEPT / 2 - 1]
+            };
         // Stopped drawing, like an idle terminal.
         if now >= expected + longest {
             return now;
@@ -86,7 +98,7 @@ impl Rhythm {
         // Above the lowest VRR rate the window alone sets a steady rate;
         // pointer refreshes of its own would raise it while the pointer
         // moves, and many panels flicker as the rate changes.
-        if gaps >= 2 && self.mean() > longest {
+        if gaps >= 2 && below {
             let gap = shortest / gaps as u32;
             let from = now
                 .max(refreshed + period)
@@ -179,6 +191,23 @@ mod tests {
         let last = start + interval * KEPT as u32;
         let held = rhythm.pointer_held(last + MS, last, PERIOD, LONGEST);
         assert_eq!(held, Some(last + interval + PERIOD));
+    }
+
+    #[test]
+    fn a_jittery_60_frames_is_expected_at_its_median() {
+        let start = Instant::now();
+        let mut rhythm = Rhythm::default();
+        let mut at = start;
+        rhythm.shown(at);
+        for interval in [14_000, 19_000, 17_000, 16_700] {
+            at += Duration::from_micros(interval);
+            rhythm.shown(at);
+        }
+        // The shortest, 14 ms, would let the pointer in at 20.9 ms.
+        let median = Duration::from_micros(16_700);
+        let now = at + Duration::from_micros(21_500);
+        let held = rhythm.pointer_held(now, at, PERIOD, LONGEST);
+        assert_eq!(held, Some(at + median + PERIOD));
     }
 
     #[test]
