@@ -106,11 +106,12 @@ pub struct BufferCopy {
 /// left alone.
 pub type CopyDone = Box<dyn FnOnce(Result<Option<Drawn>, &'static str>)>;
 
-/// What changed since the last copy, in the tracker's physical pixels, and
-/// when the GPU is done drawing it.
+/// What changed since the last copy, in the tracker's physical pixels,
+/// when the GPU is done drawing it, and when what it shows is shown.
 pub struct Drawn {
     pub damage: Vec<Rectangle<i32, Physical>>,
     pub sync: SyncPoint,
+    pub shown: Instant,
 }
 
 impl Gpu {
@@ -503,7 +504,11 @@ impl Gpu {
             }
             SyncPoint::signaled()
         };
-        Ok(Some(Drawn { damage, sync }))
+        Ok(Some(Drawn {
+            damage,
+            sync,
+            shown: Instant::now(),
+        }))
     }
 
     /// What an output shows at `now`, glass panes frosted, the cursor only
@@ -687,7 +692,15 @@ impl Gpu {
                         .ok_or("the frame could not be read back"),
                 ),
                 CaptureInto::Buffer(copy) => {
-                    let drawn = self.copy(&copy.buffer, &copy.seen, shown, clear);
+                    // Drawn as the output shows it at `now`.
+                    let drawn = self
+                        .copy(&copy.buffer, &copy.seen, shown, clear)
+                        .map(|drawn| {
+                            drawn.map(|drawn| Drawn {
+                                shown: now,
+                                ..drawn
+                            })
+                        });
                     (copy.done)(drawn);
                 }
             }

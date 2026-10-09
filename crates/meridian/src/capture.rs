@@ -37,7 +37,10 @@ use smithay::{
             protocol::{wl_buffer::WlBuffer, wl_pointer::WlPointer, wl_shm},
         },
     },
-    utils::{Buffer as BufferCoords, Logical, Physical, Point, Rectangle, Size, Transform},
+    utils::{
+        Buffer as BufferCoords, Clock, Logical, Monotonic, Physical, Point, Rectangle, Size,
+        Transform,
+    },
     wayland::{
         foreign_toplevel_list::ForeignToplevelHandle,
         image_capture_source::{
@@ -248,13 +251,8 @@ pub fn write_into(buffer: &WlBuffer, image: &Image) -> bool {
     written.unwrap_or(false)
 }
 
-fn deliver(
-    frame: Frame,
-    drawn: &Drawn,
-    geometry: Geometry,
-    since: Duration,
-    handle: &LoopHandle<'static, State>,
-) {
+fn deliver(frame: Frame, drawn: &Drawn, geometry: Geometry, handle: &LoopHandle<'static, State>) {
+    let shown = monotonic(drawn.shown);
     let area = geometry
         .transform
         .transform_size(Size::<i32, Logical>::from((
@@ -273,8 +271,19 @@ fn deliver(
         })
         .collect();
     when_reached(&drawn.sync, handle, move || {
-        frame.success(geometry.transform, damage, since);
+        frame.success(geometry.transform, damage, shown);
     });
+}
+
+fn monotonic(at: Instant) -> Duration {
+    let (now, clock) = (
+        Instant::now(),
+        Duration::from(Clock::<Monotonic>::new().now()),
+    );
+    match at.checked_duration_since(now) {
+        Some(ahead) => clock + ahead,
+        None => clock.saturating_sub(now - at),
+    }
 }
 
 fn when_reached(
@@ -331,7 +340,6 @@ impl State {
     }
 
     fn fill_frame(&mut self, session: SessionRef, frame: Frame) -> Option<(SessionRef, Frame)> {
-        let since = self.started.elapsed();
         let buffer = frame.buffer();
         match target(&session.source()) {
             Some(Target::Output(output)) => {
@@ -352,7 +360,7 @@ impl State {
                 let cursor = session.draw_cursor();
                 let (waiting, handle) = (self.captures.waiting.clone(), self.loop_handle.clone());
                 let done = Box::new(move |drawn: Result<Option<Drawn>, &str>| match drawn {
-                    Ok(Some(drawn)) => deliver(frame, &drawn, geometry, since, &handle),
+                    Ok(Some(drawn)) => deliver(frame, &drawn, geometry, &handle),
                     Ok(None) => waiting.borrow_mut().push((session, frame)),
                     Err(_) => frame.fail(CaptureFailureReason::Unknown),
                 });
@@ -398,7 +406,7 @@ impl State {
                 };
                 match gpu.copy(&buffer, &seen, &elements, clear) {
                     Ok(Some(drawn)) => {
-                        deliver(frame, &drawn, geometry, since, &self.loop_handle);
+                        deliver(frame, &drawn, geometry, &self.loop_handle);
                         None
                     }
                     Ok(None) => Some((session, frame)),
@@ -496,7 +504,6 @@ impl State {
         frame: Frame,
         now: Instant,
     ) -> Option<(CursorSessionRef, Frame)> {
-        let since = self.started.elapsed();
         let Some(SourcePlace { scale, .. }) = self.source_place(&session.source()) else {
             frame.fail(CaptureFailureReason::Stopped);
             return None;
@@ -522,7 +529,7 @@ impl State {
         let seen = shown(session.user_data()).seen(geometry);
         match gpu.copy(&buffer, &seen, &elements, Color32F::TRANSPARENT) {
             Ok(Some(drawn)) => {
-                deliver(frame, &drawn, geometry, since, &self.loop_handle);
+                deliver(frame, &drawn, geometry, &self.loop_handle);
                 None
             }
             Ok(None) => Some((session, frame)),
