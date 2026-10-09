@@ -287,27 +287,38 @@ impl Keyring {
         replace: bool,
     ) -> Result<(u32, bool), KeyringError> {
         draft.check()?;
+        let kept = self.file.is_some();
         let opened = self.opened_mut()?;
         let now = now();
         let contents = &mut opened.contents;
         if replace
-            && let Some(item) = contents
+            && let Some(at) = contents
                 .items
-                .iter_mut()
-                .find(|item| item.attributes == draft.attributes)
+                .iter()
+                .position(|item| item.attributes == draft.attributes)
         {
-            item.label = draft.label;
-            item.content_type = draft.content_type;
-            item.secret = draft.secret;
-            item.modified = now;
+            let item = &contents.items[at];
+            let replaced = Item {
+                id: item.id,
+                label: draft.label,
+                created: item.created,
+                modified: now,
+                attributes: draft.attributes,
+                content_type: draft.content_type,
+                secret: draft.secret,
+            };
+            let before = std::mem::replace(&mut contents.items[at], replaced);
+            if let Err(error) = check_room(kept, &opened.header.label, contents) {
+                contents.items[at] = before;
+                return Err(error);
+            }
             opened.header.modified = now;
-            return Ok((item.id, false));
+            return Ok((before.id, false));
         }
         if contents.items.len() >= format::MAX_ITEMS || contents.next_id == u32::MAX {
             return Err(KeyringError::Full);
         }
         let id = contents.next_id;
-        contents.next_id += 1;
         contents.items.push(Item {
             id,
             label: draft.label,
@@ -317,6 +328,11 @@ impl Keyring {
             content_type: draft.content_type,
             secret: draft.secret,
         });
+        if let Err(error) = check_room(kept, &opened.header.label, contents) {
+            contents.items.pop();
+            return Err(error);
+        }
+        contents.next_id += 1;
         opened.header.modified = now;
         Ok((id, true))
     }
@@ -338,23 +354,31 @@ impl Keyring {
         id: u32,
         change: impl FnOnce(&mut Item),
     ) -> Result<(), KeyringError> {
+        let kept = self.file.is_some();
         let opened = self.opened_mut()?;
-        let item = opened
-            .contents
+        let contents = &mut opened.contents;
+        let at = contents
             .items
-            .iter_mut()
-            .find(|item| item.id == id)
+            .iter()
+            .position(|item| item.id == id)
             .ok_or(KeyringError::NoSuchItem(id))?;
-        change(item);
+        let before = contents.items[at].clone();
+        change(&mut contents.items[at]);
+        if let Err(error) = check_room(kept, &opened.header.label, contents) {
+            contents.items[at] = before;
+            return Err(error);
+        }
         let now = now();
-        item.modified = now;
+        contents.items[at].modified = now;
         opened.header.modified = now;
         Ok(())
     }
 
     pub fn set_label(&mut self, label: String) -> Result<(), KeyringError> {
         check_label(&label)?;
+        let kept = self.file.is_some();
         let opened = self.opened_mut()?;
+        check_room(kept, &label, &opened.contents)?;
         opened.header.label = label;
         opened.header.modified = now();
         Ok(())
@@ -448,6 +472,15 @@ pub fn open(file: &Path, password: &[u8]) -> Result<(Opened, bool), KeyringError
     Ok((opened, weak))
 }
 
+/// Holds a keyring kept in a file to what the file can hold, so that it
+/// always reads back; the session collection is kept in memory only.
+fn check_room(kept: bool, label: &str, contents: &Contents) -> Result<(), KeyringError> {
+    if kept && format::file_len(label, contents) > format::MAX_FILE {
+        return Err(KeyringError::TooLarge("the keyring"));
+    }
+    Ok(())
+}
+
 fn index(index_key: &[u8; KEY_LEN], contents: &Contents) -> Vec<format::IndexEntry> {
     contents
         .items
@@ -469,4 +502,92 @@ pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept() -> Keyring {
+        Keyring::fresh(
+            "login".to_owned(),
+            Some(PathBuf::from("/nonexistent/login.keyring")),
+            "Login".to_owned(),
+            Locked::from_slice(&[1; KEY_LEN]),
+            Kdf::DEFAULT,
+            [0; crypto::SALT_LEN],
+            [0; KEY_LEN + crypto::SEAL_OVERHEAD],
+        )
+    }
+
+    /// About 13 MiB, every part within its own bound: four fit in a file,
+    /// a fifth does not.
+    fn large(number: usize) -> Draft {
+        let mut attributes: Attributes = (0..210)
+            .map(|filler| (format!("filler{filler}"), "v".repeat(MAX_STRING)))
+            .collect();
+        attributes.insert("number".to_owned(), number.to_string());
+        Draft {
+            label: "Large".to_owned(),
+            attributes,
+            content_type: "text/plain".to_owned(),
+            secret: Sealed::new(b"x"),
+        }
+    }
+
+    fn small(number: usize) -> Draft {
+        Draft {
+            label: "Small".to_owned(),
+            attributes: Attributes::from([("small".to_owned(), number.to_string())]),
+            content_type: "text/plain".to_owned(),
+            secret: Sealed::new(b"x"),
+        }
+    }
+
+    fn file_len(keyring: &Keyring) -> usize {
+        let opened = keyring.opened().unwrap();
+        format::file_len(&opened.header.label, &opened.contents)
+    }
+
+    #[test]
+    fn an_item_the_file_has_no_room_for_is_refused_and_the_rest_kept() {
+        let mut keyring = kept();
+        for number in 0..4 {
+            keyring.create_item(large(number), false).unwrap();
+        }
+        let before = (keyring.item_ids(), file_len(&keyring));
+        assert!(matches!(
+            keyring.create_item(large(4), false),
+            Err(KeyringError::TooLarge(_))
+        ));
+        assert_eq!((keyring.item_ids(), file_len(&keyring)), before);
+        assert!(before.1 <= format::MAX_FILE);
+        let (id, new) = keyring.create_item(small(0), false).unwrap();
+        assert!(new);
+        assert!(!before.0.contains(&id));
+    }
+
+    #[test]
+    fn a_change_the_file_has_no_room_for_leaves_the_item_as_it_was() {
+        let mut keyring = kept();
+        let (id, _) = keyring.create_item(small(0), false).unwrap();
+        for number in 0..4 {
+            keyring.create_item(large(number), false).unwrap();
+        }
+        let grown = large(9).attributes;
+        assert!(matches!(
+            keyring.change_item(id, |item| item.attributes = grown),
+            Err(KeyringError::TooLarge(_))
+        ));
+        assert_eq!(keyring.item(id).unwrap().attributes, small(0).attributes);
+    }
+
+    #[test]
+    fn the_session_collection_kept_in_memory_has_no_such_bound() {
+        let mut keyring = Keyring::session();
+        for number in 0..5 {
+            keyring.create_item(large(number), false).unwrap();
+        }
+        assert!(file_len(&keyring) > format::MAX_FILE);
+    }
 }

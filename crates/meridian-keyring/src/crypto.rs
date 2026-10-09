@@ -155,6 +155,7 @@ pub fn digest(key: &[u8; KEY_LEN], name: &str, value: &str) -> Digest {
 
 /// A secret kept in the process's memory, sealed under a key that lives on
 /// locked pages, so the ordinary heap only ever holds it encrypted.
+#[derive(Clone)]
 pub struct Sealed(Vec<u8>);
 
 fn memory_key() -> &'static Locked {

@@ -86,7 +86,7 @@ pub struct IndexEntry {
     pub digests: Vec<Digest>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Item {
     pub id: u32,
     pub label: String,
@@ -296,6 +296,29 @@ pub fn write(header: &Header, master: &[u8], contents: &Contents) -> Vec<u8> {
     file
 }
 
+/// How long the file `write` makes of a keyring labeled `label` holding
+/// `contents` is.
+pub fn file_len(label: &str, contents: &Contents) -> usize {
+    let index: usize = contents
+        .items
+        .iter()
+        .map(|item| 8 + item.attributes.len() * crypto::DIGEST_LEN)
+        .sum();
+    MAGIC.len()
+        + 2
+        + 12
+        + SALT_LEN
+        + WRAPPED_LEN
+        + KEY_LEN
+        + 4
+        + label.len()
+        + 16
+        + 4
+        + index
+        + body_len(contents)
+        + SEAL_OVERHEAD
+}
+
 fn put_string(put: &mut impl FnMut(&[u8]), bytes: &[u8]) {
     put(&len32(bytes.len()).to_le_bytes());
     put(bytes);
@@ -479,6 +502,20 @@ mod tests {
         assert_eq!(item.attributes, contents.items[0].attributes);
         assert_eq!(&*item.secret.reveal(), b"hunter2");
         assert_eq!((item.created, item.modified), (11, 12));
+    }
+
+    #[test]
+    fn the_length_of_a_file_is_known_before_writing_it() {
+        let (header, master, mut contents) = keyring();
+        assert_eq!(
+            file_len(&header.label, &contents),
+            write(&header, &master, &contents).len()
+        );
+        contents.items.clear();
+        assert_eq!(
+            file_len(&header.label, &contents),
+            write(&header, &master, &contents).len()
+        );
     }
 
     #[test]
