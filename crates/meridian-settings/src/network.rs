@@ -1,23 +1,21 @@
-//! Network & Bluetooth: the links other than Wi-Fi (cables, phones sharing
-//! their connection over USB or Bluetooth, mobile modems), Wi-Fi and the
-//! networks in reach to join, the networks joined before, and the VPNs set
-//! up, brought up and down, removed and imported, from `NetworkManager`; and
-//! Bluetooth, from `BlueZ`.
+//! Network: the links other than Wi-Fi (cables, phones sharing their
+//! connection over USB or Bluetooth, mobile modems), and the VPNs set up,
+//! brought up and down, removed and imported; and `NetworkManager` as the
+//! Wi-Fi page reads it too.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use adw::prelude::*;
-use meridian_i18n::{gettext, gettext_f};
+use meridian_i18n::gettext;
 
 use crate::{
-    bluetooth,
     bus::{self, Properties, get, object_path, path_of, paths_of},
     rows::{builder, object},
 };
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
-const PATH: &str = "/org/freedesktop/NetworkManager";
-const MANAGER: &str = "org.freedesktop.NetworkManager";
+pub const PATH: &str = "/org/freedesktop/NetworkManager";
+pub const MANAGER: &str = "org.freedesktop.NetworkManager";
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const BLUETOOTH: &str = "org.freedesktop.NetworkManager.Device.Bluetooth";
@@ -25,7 +23,7 @@ const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
 const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
-const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+pub const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 const ETHERNET: u32 = 1;
 const WIFI: u32 = 2;
 const BLUETOOTH_DEVICE: u32 = 5;
@@ -97,18 +95,19 @@ fn rank(state: u32) -> u8 {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct AccessPoint {
-    path: String,
-    ssid: String,
-    strength: u8,
-    secured: bool,
+pub struct AccessPoint {
+    pub path: String,
+    pub ssid: String,
+    pub strength: u8,
+    pub secured: bool,
 }
 
+/// A Wi-Fi network joined before.
 #[derive(Debug, Clone, PartialEq)]
-struct Known {
-    path: String,
-    name: String,
-    ssid: Vec<u8>,
+pub struct Known {
+    pub path: String,
+    pub name: String,
+    pub ssid: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,60 +118,97 @@ struct Vpn {
 }
 
 #[derive(Debug, Default)]
-struct Snapshot {
+pub struct Snapshot {
     links: Vec<Link>,
-    wifi_device: Option<String>,
-    wifi_on: bool,
-    active_point: String,
-    points: Vec<AccessPoint>,
-    known: Vec<Known>,
+    pub wifi_device: Option<String>,
+    pub wifi_on: bool,
+    pub active_point: String,
+    /// The strongest of each name, the one in use first.
+    pub points: Vec<AccessPoint>,
+    pub known: Vec<Known>,
     vpns: Vec<Vpn>,
 }
 
-struct Network {
+/// `NetworkManager` as a page follows it: on the system bus, and what it
+/// said when last read.
+pub struct Nm {
     connection: RefCell<Option<gio::DBusConnection>>,
-    snapshot: RefCell<Snapshot>,
+    pub snapshot: RefCell<Snapshot>,
+}
+
+impl Nm {
+    /// Follows `NetworkManager`; `shown` runs after every read.
+    pub fn follow(shown: impl Fn() + 'static) -> Rc<Self> {
+        let nm = Rc::new(Self {
+            connection: RefCell::default(),
+            snapshot: RefCell::default(),
+        });
+        let (weak, shown) = (Rc::downgrade(&nm), Rc::new(shown));
+        bus::follow(SERVICE, move |connection, running| {
+            let Some(nm) = weak.upgrade() else {
+                return;
+            };
+            nm.connection.replace(Some(connection.clone()));
+            let (connection, weak, shown) =
+                (connection.clone(), Rc::downgrade(&nm), Rc::clone(&shown));
+            glib::spawn_future_local(async move {
+                let snapshot = if running {
+                    snapshot(&connection).await
+                } else {
+                    Snapshot::default()
+                };
+                if let Some(nm) = weak.upgrade() {
+                    nm.snapshot.replace(snapshot);
+                    shown();
+                }
+            });
+        });
+        nm
+    }
+
+    pub fn call(
+        &self,
+        path: &str,
+        interface: &str,
+        method: &str,
+        parameters: Option<glib::Variant>,
+    ) {
+        if let Some(connection) = self.connection.borrow().as_ref() {
+            bus::call(connection, SERVICE, path, interface, method, parameters);
+        }
+    }
+
+    pub fn set(&self, path: &str, interface: &str, name: &str, value: glib::Variant) {
+        if let Some(connection) = self.connection.borrow().as_ref() {
+            bus::set_property(connection, SERVICE, path, interface, name, value);
+        }
+    }
+}
+
+struct Network {
+    nm: Rc<Nm>,
     links_group: adw::PreferencesGroup,
     links: gtk::ListBox,
-    wifi_group: adw::PreferencesGroup,
-    wifi_switch: gtk::Switch,
-    networks: gtk::ListBox,
-    known_group: adw::PreferencesGroup,
-    known: gtk::ListBox,
     vpn_group: adw::PreferencesGroup,
     vpn_import: gtk::Button,
     vpns: gtk::ListBox,
-    showing: std::cell::Cell<bool>,
 }
 
 pub fn page() -> gtk::Widget {
     let builder = builder("network");
-    let network = Rc::new(Network {
-        connection: RefCell::default(),
-        snapshot: RefCell::default(),
-        links_group: object(&builder, "links_group"),
-        links: object(&builder, "links"),
-        wifi_group: object(&builder, "wifi_group"),
-        wifi_switch: object(&builder, "wifi_switch"),
-        networks: object(&builder, "networks"),
-        known_group: object(&builder, "known_group"),
-        known: object(&builder, "known"),
-        vpn_group: object(&builder, "vpn_group"),
-        vpn_import: object(&builder, "vpn_import"),
-        vpns: object(&builder, "vpns"),
-        showing: std::cell::Cell::new(false),
-    });
-    // The switch keeps the page's state for as long as the page is there,
-    // which is as long as Settings runs.
-    let held = Rc::clone(&network);
-    network.wifi_switch.connect_active_notify(move |switch| {
-        if !held.showing.get() {
-            held.set(
-                PATH,
-                MANAGER,
-                "WirelessEnabled",
-                switch.is_active().to_variant(),
-            );
+    let network = Rc::new_cyclic(|weak: &std::rc::Weak<Network>| {
+        let weak = weak.clone();
+        Network {
+            nm: Nm::follow(move || {
+                if let Some(network) = weak.upgrade() {
+                    network.show();
+                }
+            }),
+            links_group: object(&builder, "links_group"),
+            links: object(&builder, "links"),
+            vpn_group: object(&builder, "vpn_group"),
+            vpn_import: object(&builder, "vpn_import"),
+            vpns: object(&builder, "vpns"),
         }
     });
     // Importing is nmcli's, whose plugins know the files.
@@ -180,56 +216,23 @@ pub fn page() -> gtk::Widget {
         .vpn_import
         .set_visible(glib::find_program_in_path("nmcli").is_some());
     network.vpn_import.connect_clicked(import_vpn);
-    let weak = Rc::downgrade(&network);
-    bus::follow(SERVICE, move |connection, running| {
-        let Some(network) = weak.upgrade() else {
-            return;
-        };
-        network.connection.replace(Some(connection.clone()));
-        let (connection, weak) = (connection.clone(), Rc::downgrade(&network));
-        glib::spawn_future_local(async move {
-            let snapshot = if running {
-                snapshot(&connection).await
-            } else {
-                Snapshot::default()
-            };
-            if let Some(network) = weak.upgrade() {
-                network.show(snapshot);
-            }
-        });
+    let page: gtk::Widget = object(&builder, "page");
+    // The page keeps what it shows for as long as it is there, which is as
+    // long as Settings runs.
+    page.connect_destroy(move |_| {
+        let _ = &network;
     });
-    bluetooth::follow(&builder);
-    object(&builder, "page")
+    page
 }
 
 impl Network {
-    fn show(self: &Rc<Self>, snapshot: Snapshot) {
+    fn show(self: &Rc<Self>) {
+        let snapshot = self.nm.snapshot.borrow();
         self.links.remove_all();
         for link in &snapshot.links {
             self.links.append(&self.link_row(link));
         }
         self.links_group.set_visible(!snapshot.links.is_empty());
-        self.showing.set(true);
-        self.wifi_group.set_visible(snapshot.wifi_device.is_some());
-        self.wifi_switch.set_active(snapshot.wifi_on);
-        let off = gettext("Wi-Fi is off");
-        self.wifi_group
-            .set_description((!snapshot.wifi_on).then_some(off.as_str()));
-        self.showing.set(false);
-        self.networks.remove_all();
-        if snapshot.wifi_on {
-            for point in &snapshot.points {
-                self.networks
-                    .append(&self.point_row(point, point.path == snapshot.active_point));
-            }
-        }
-        self.networks
-            .set_visible(snapshot.wifi_on && !snapshot.points.is_empty());
-        self.known.remove_all();
-        for known in &snapshot.known {
-            self.known.append(&self.known_row(known));
-        }
-        self.known_group.set_visible(!snapshot.known.is_empty());
         self.vpns.remove_all();
         for vpn in &snapshot.vpns {
             self.vpns.append(&self.vpn_row(vpn));
@@ -237,7 +240,6 @@ impl Network {
         self.vpns.set_visible(!snapshot.vpns.is_empty());
         self.vpn_group
             .set_visible(!snapshot.vpns.is_empty() || self.vpn_import.is_visible());
-        self.snapshot.replace(snapshot);
     }
 
     fn vpn_row(self: &Rc<Self>, vpn: &Vpn) -> adw::ActionRow {
@@ -265,7 +267,7 @@ impl Network {
                 return;
             };
             match (&turned.active, switch.is_active()) {
-                (None, true) => network.call(
+                (None, true) => network.nm.call(
                     PATH,
                     MANAGER,
                     "ActivateConnection",
@@ -278,7 +280,7 @@ impl Network {
                             .to_variant(),
                     ),
                 ),
-                (Some(active), false) => network.call(
+                (Some(active), false) => network.nm.call(
                     PATH,
                     MANAGER,
                     "DeactivateConnection",
@@ -290,7 +292,7 @@ impl Network {
         let (weak, path) = (Rc::downgrade(self), vpn.path.clone());
         remove.connect_clicked(move |_| {
             if let Some(network) = weak.upgrade() {
-                network.call(&path, CONNECTION, "Delete", None);
+                network.nm.call(&path, CONNECTION, "Delete", None);
             }
         });
         row
@@ -321,158 +323,21 @@ impl Network {
         row
     }
 
-    fn point_row(self: &Rc<Self>, point: &AccessPoint, active: bool) -> adw::ActionRow {
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&point.ssid))
-            .activatable(!active)
-            .build();
-        row.add_prefix(&gtk::Image::from_icon_name(signal_icon(point.strength)));
-        if active {
-            row.set_subtitle(&gettext("Connected"));
-            row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
-        }
-        if point.secured {
-            row.add_suffix(&gtk::Image::from_icon_name(
-                "network-wireless-encrypted-symbolic",
-            ));
-        }
-        let (weak, point) = (Rc::downgrade(self), point.clone());
-        row.connect_activated(move |row| {
-            if let Some(network) = weak.upgrade() {
-                network.join(row, &point);
-            }
-        });
-        row
-    }
-
-    fn known_row(self: &Rc<Self>, known: &Known) -> adw::ActionRow {
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&known.name))
-            .build();
-        let forget = gtk::Button::builder()
-            .icon_name("user-trash-symbolic")
-            .tooltip_text(gettext("Forget"))
-            .valign(gtk::Align::Center)
-            .css_classes(["flat"])
-            .build();
-        let (weak, path) = (Rc::downgrade(self), known.path.clone());
-        forget.connect_clicked(move |_| {
-            if let Some(network) = weak.upgrade() {
-                network.call(&path, CONNECTION, "Delete", None);
-            }
-        });
-        row.add_suffix(&forget);
-        row
-    }
-
-    fn call(&self, path: &str, interface: &str, method: &str, parameters: Option<glib::Variant>) {
-        if let Some(connection) = self.connection.borrow().as_ref() {
-            bus::call(connection, SERVICE, path, interface, method, parameters);
-        }
-    }
-
-    fn set(&self, path: &str, interface: &str, name: &str, value: glib::Variant) {
-        if let Some(connection) = self.connection.borrow().as_ref() {
-            bus::set_property(connection, SERVICE, path, interface, name, value);
-        }
-    }
-
     fn set_link_on(&self, link: &Link, on: bool) {
         if on {
-            self.call(
+            self.nm.call(
                 PATH,
                 MANAGER,
                 "ActivateConnection",
                 Some((object_path("/"), object_path(&link.path), object_path("/")).to_variant()),
             );
         } else {
-            self.call(&link.path, DEVICE, "Disconnect", None);
+            self.nm.call(&link.path, DEVICE, "Disconnect", None);
         }
-    }
-
-    fn join(self: &Rc<Self>, row: &adw::ActionRow, point: &AccessPoint) {
-        let snapshot = self.snapshot.borrow();
-        let Some(device) = snapshot.wifi_device.clone() else {
-            return;
-        };
-        let saved = snapshot
-            .known
-            .iter()
-            .find(|known| known.ssid == point.ssid.as_bytes())
-            .map(|known| known.path.clone());
-        drop(snapshot);
-        match saved {
-            Some(saved) => self.call(
-                PATH,
-                MANAGER,
-                "ActivateConnection",
-                Some(
-                    (
-                        object_path(&saved),
-                        object_path(&device),
-                        object_path(&point.path),
-                    )
-                        .to_variant(),
-                ),
-            ),
-            None if point.secured => self.ask_password(row, point),
-            None => self.add_and_activate(&device, point, None),
-        }
-    }
-
-    fn ask_password(self: &Rc<Self>, row: &adw::ActionRow, point: &AccessPoint) {
-        let dialog = adw::AlertDialog::new(
-            Some(&gettext("Wi-Fi Password")),
-            Some(&gettext_f(
-                "“{network}” needs a password to join.",
-                &[("network", &point.ssid)],
-            )),
-        );
-        let entry = gtk::PasswordEntry::builder()
-            .show_peek_icon(true)
-            .hexpand(true)
-            .activates_default(true)
-            .build();
-        dialog.set_extra_child(Some(&entry));
-        dialog.add_responses(&[("cancel", "_Cancel"), ("join", "_Join")]);
-        dialog.set_response_appearance("join", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("join"));
-        dialog.set_close_response("cancel");
-        let (weak, point, password) = (Rc::downgrade(self), point.clone(), entry.clone());
-        dialog.connect_response(Some("join"), move |_, _| {
-            let Some(network) = weak.upgrade() else {
-                return;
-            };
-            let device = network.snapshot.borrow().wifi_device.clone();
-            if let Some(device) = device {
-                network.add_and_activate(&device, &point, Some(&password.text()));
-            }
-        });
-        dialog.present(Some(row));
-        dialog.set_focus(Some(&entry));
-    }
-
-    fn add_and_activate(&self, device: &str, point: &AccessPoint, password: Option<&str>) {
-        let mut settings: HashMap<String, HashMap<String, glib::Variant>> = HashMap::new();
-        if let Some(password) = password {
-            settings.insert(
-                "802-11-wireless-security".to_owned(),
-                HashMap::from([
-                    ("key-mgmt".to_owned(), "wpa-psk".to_variant()),
-                    ("psk".to_owned(), password.to_variant()),
-                ]),
-            );
-        }
-        self.call(
-            PATH,
-            MANAGER,
-            "AddAndActivateConnection",
-            Some((settings, object_path(device), object_path(&point.path)).to_variant()),
-        );
     }
 }
 
-fn signal_icon(strength: u8) -> &'static str {
+pub fn signal_icon(strength: u8) -> &'static str {
     match strength {
         81.. => "network-wireless-signal-excellent-symbolic",
         56..=80 => "network-wireless-signal-good-symbolic",

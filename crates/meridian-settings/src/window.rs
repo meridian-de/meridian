@@ -5,9 +5,10 @@ use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 
 use crate::{
-    appearance, autostart, behaviour, control_center, date_time, default_apps, displays, dock,
-    fonts, keyboard, mouse, multitasking, network, notifications, power, privacy, rows::builder,
-    rows::object, screen_time, search, shortcuts, sound, themes, topbar, window_rules,
+    appearance, autostart, behaviour, bluetooth, control_center, date_time, default_apps, displays,
+    dock, fonts, keyboard, mouse, multitasking, network, notifications, power, privacy,
+    rows::builder, rows::object, screen_time, search, shortcuts, sound, themes, topbar, wifi,
+    window_rules,
 };
 
 struct Page {
@@ -42,10 +43,22 @@ const SECTIONS: [(&str, &[Page]); 5] = [
                 displays::page,
             ),
             page(
-                "network",
-                gettext_noop("Network & Bluetooth"),
+                "wifi",
+                gettext_noop("Wi-Fi"),
                 "network-wireless-symbolic",
+                wifi::page,
+            ),
+            page(
+                "network",
+                gettext_noop("Network"),
+                "network-wired-symbolic",
                 network::page,
+            ),
+            page(
+                "bluetooth",
+                gettext_noop("Bluetooth"),
+                "bluetooth-active-symbolic",
+                bluetooth::page,
             ),
             page(
                 "sound",

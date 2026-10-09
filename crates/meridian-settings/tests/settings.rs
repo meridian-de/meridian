@@ -21,7 +21,9 @@ const SWITCH_X: i32 = 840;
 enum Page {
     Appearance,
     Themes,
+    Wifi,
     Network,
+    Bluetooth,
     Displays,
     Sound,
     Notifications,
@@ -49,7 +51,9 @@ impl Page {
         match self {
             Self::Appearance => "appearance",
             Self::Themes => "themes",
+            Self::Wifi => "wifi",
             Self::Network => "network",
+            Self::Bluetooth => "bluetooth",
             Self::Displays => "displays",
             Self::Sound => "sound",
             Self::Notifications => "notifications",
@@ -316,7 +320,7 @@ mod appearance {
     const HINTING: i32 = 339;
     const ANTIALIASING: i32 = 394;
     const MORE_SCALING: (i32, i32) = (846, 449);
-    const FONTS_IN_SIDEBAR: (i32, i32) = (80, 542);
+    const FONTS_IN_SIDEBAR: (i32, i32) = (80, 630);
     const TALL_HEIGHT: i32 = 2150;
 
     const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
@@ -2083,7 +2087,9 @@ Directories=stereo
     fn what_is_louder_than_full_shows_red() {
         let (settings, daemon) = open();
         settings.set("org.meridian.sound", "louder", "true");
-        daemon.properties(AUDIO_PATH).set("Volume", 1.4.to_variant());
+        daemon
+            .properties(AUDIO_PATH)
+            .set("Volume", 1.4.to_variant());
         let red = |level: f64| {
             let [r, g, b] = settings.pixel(along(level / 1.5), OUTPUT_VOLUME.1);
             r > 150 && g < 90 && b < 90
@@ -2102,7 +2108,9 @@ Directories=stereo
                 .unwrap_or(u8::MAX)
         };
         assert!(darkest() > 0x60, "dim at {}", darkest());
-        daemon.properties(AUDIO_PATH).set("Muted", true.to_variant());
+        daemon
+            .properties(AUDIO_PATH)
+            .set("Muted", true.to_variant());
         wait_until("the icon in full", || darkest() < 0x50);
     }
 
@@ -3016,17 +3024,17 @@ mod network {
 
     const USB_SWITCH: (i32, i32) = (840, 152);
     const PHONE_SWITCH: (i32, i32) = (840, 207);
-    const WIFI_SWITCH: (i32, i32) = (853, 274);
-    const HOME_ROW: (i32, i32) = (600, 324);
-    const OFFICE_ROW: (i32, i32) = (600, 379);
-    const CAFE_ROW: (i32, i32) = (600, 434);
-    const FORGET_HOME: (i32, i32) = (845, 568);
-    const WORK_SWITCH: (i32, i32) = (840, 686);
-    const REMOVE_WORK: (i32, i32) = (792, 686);
-    const BLUETOOTH_SWITCH: (i32, i32) = (853, 754);
-    const HEADPHONES_ROW: (i32, i32) = (600, 804);
-    const FORGET_HEADPHONES: (i32, i32) = (845, 804);
-    const SPEAKER_ROW: (i32, i32) = (600, 938);
+    const WIFI_SWITCH: (i32, i32) = (853, 87);
+    const HOME_ROW: (i32, i32) = (600, 137);
+    const OFFICE_ROW: (i32, i32) = (600, 192);
+    const CAFE_ROW: (i32, i32) = (600, 247);
+    const FORGET_HOME: (i32, i32) = (845, 381);
+    const WORK_SWITCH: (i32, i32) = (840, 325);
+    const REMOVE_WORK: (i32, i32) = (792, 325);
+    const BLUETOOTH_SWITCH: (i32, i32) = (853, 87);
+    const HEADPHONES_ROW: (i32, i32) = (600, 137);
+    const FORGET_HEADPHONES: (i32, i32) = (845, 137);
+    const SPEAKER_ROW: (i32, i32) = (600, 271);
 
     const ADAPTER: &str = "/org/bluez/hci0";
     const HEADPHONES: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
@@ -3243,7 +3251,7 @@ mod network {
         bluetooth: Service,
     }
 
-    fn open() -> Page {
+    fn open(page: super::Page) -> Page {
         let mut services = Vec::new();
         let settings = Settings::prepared(
             Session::builder().size(1600, 1100).system_bus(),
@@ -3253,16 +3261,19 @@ mod network {
             },
         )
         .tall(1100);
-        settings.open(super::Page::Network);
+        settings.open(page);
         let bluetooth = services.pop().unwrap();
         let network = services.pop().unwrap();
-        // The last each is asked before the page shows what they have.
-        wait_until("the networks read", || {
-            !network.calls_to("GetSettings").is_empty()
-        });
-        wait_until("the devices read", || {
-            !bluetooth.calls_to("GetManagedObjects").is_empty()
-        });
+        // The last each is asked before the page shows what it has.
+        if matches!(page, super::Page::Bluetooth) {
+            wait_until("the devices read", || {
+                !bluetooth.calls_to("GetManagedObjects").is_empty()
+            });
+        } else {
+            wait_until("the networks read", || {
+                !network.calls_to("GetSettings").is_empty()
+            });
+        }
         settings.session.compositor().settle();
         Page {
             settings,
@@ -3300,7 +3311,7 @@ mod network {
 
     #[test]
     fn a_vpn_brought_up() {
-        let page = open();
+        let page = open(super::Page::Network);
         page.settings.click(WORK_SWITCH.0, WORK_SWITCH.1);
         let (saved, _, _): (ObjectPath, ObjectPath, ObjectPath) =
             wait_call(&page.network, NM, "ActivateConnection")
@@ -3311,14 +3322,14 @@ mod network {
 
     #[test]
     fn a_vpn_removed() {
-        let page = open();
+        let page = open(super::Page::Network);
         page.settings.click(REMOVE_WORK.0, REMOVE_WORK.1);
         wait_call(&page.network, SAVED_WORK, "Delete");
     }
 
     #[test]
     fn wifi_switched_off() {
-        let page = open();
+        let page = open(super::Page::Wifi);
         page.settings.click(WIFI_SWITCH.0, WIFI_SWITCH.1);
         assert_eq!(
             wait_call(&page.network, NM, "Set").get::<(String, Variant)>(),
@@ -3328,7 +3339,7 @@ mod network {
 
     #[test]
     fn a_known_network_joined_as_saved() {
-        let page = open();
+        let page = open(super::Page::Wifi);
         page.settings.click(HOME_ROW.0, HOME_ROW.1);
         let (saved, device, point): (ObjectPath, ObjectPath, ObjectPath) =
             wait_call(&page.network, NM, "ActivateConnection")
@@ -3342,7 +3353,7 @@ mod network {
 
     #[test]
     fn an_open_network_joined() {
-        let page = open();
+        let page = open(super::Page::Wifi);
         page.settings.click(CAFE_ROW.0, CAFE_ROW.1);
         let (settings, device, point) = joined(&page);
         assert!(settings.is_empty());
@@ -3351,7 +3362,7 @@ mod network {
 
     #[test]
     fn a_network_joined_with_its_password() {
-        let page = open();
+        let page = open(super::Page::Wifi);
         page.settings.click_to_open(OFFICE_ROW.0, OFFICE_ROW.1);
         page.settings
             .session
@@ -3368,14 +3379,14 @@ mod network {
 
     #[test]
     fn a_known_network_forgotten() {
-        let page = open();
+        let page = open(super::Page::Wifi);
         page.settings.click(FORGET_HOME.0, FORGET_HOME.1);
         wait_call(&page.network, SAVED_HOME, "Delete");
     }
 
     #[test]
     fn bluetooth_turned_off() {
-        let page = open();
+        let page = open(super::Page::Bluetooth);
         page.settings.click(BLUETOOTH_SWITCH.0, BLUETOOTH_SWITCH.1);
         assert_eq!(
             wait_call(&page.bluetooth, ADAPTER, "Set").get::<(String, Variant)>(),
@@ -3385,14 +3396,14 @@ mod network {
 
     #[test]
     fn paired_headphones_connected() {
-        let page = open();
+        let page = open(super::Page::Bluetooth);
         page.settings.click(HEADPHONES_ROW.0, HEADPHONES_ROW.1);
         wait_call(&page.bluetooth, HEADPHONES, "Connect");
     }
 
     #[test]
     fn paired_headphones_forgotten() {
-        let page = open();
+        let page = open(super::Page::Bluetooth);
         page.settings
             .click(FORGET_HEADPHONES.0, FORGET_HEADPHONES.1);
         let (device,): (ObjectPath,) = wait_call(&page.bluetooth, ADAPTER, "RemoveDevice")
@@ -3403,7 +3414,7 @@ mod network {
 
     #[test]
     fn a_speaker_nearby_paired_and_connected() {
-        let page = open();
+        let page = open(super::Page::Bluetooth);
         page.settings.click(SPEAKER_ROW.0, SPEAKER_ROW.1);
         wait_call(&page.bluetooth, SPEAKER, "Connect");
         let calls: Vec<_> = page
@@ -3418,20 +3429,20 @@ mod network {
 
     #[test]
     fn looked_around_while_open() {
-        let page = open();
+        let page = open(super::Page::Bluetooth);
         wait_call(&page.bluetooth, ADAPTER, "StartDiscovery");
     }
 
     #[test]
     fn a_phone_sharing_over_usb_is_taken_down() {
-        let page = open();
+        let page = open(super::Page::Network);
         page.settings.click(USB_SWITCH.0, USB_SWITCH.1);
         wait_call(&page.network, WIRED, "Disconnect");
     }
 
     #[test]
     fn a_phone_is_brought_up_over_bluetooth() {
-        let page = open();
+        let page = open(super::Page::Network);
         page.settings.click(PHONE_SWITCH.0, PHONE_SWITCH.1);
         let (_, device, _): (ObjectPath, ObjectPath, ObjectPath) =
             wait_call(&page.network, NM, "ActivateConnection")

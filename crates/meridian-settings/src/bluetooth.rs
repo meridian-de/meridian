@@ -13,7 +13,7 @@ use meridian_i18n::gettext;
 
 use crate::{
     bus::{self, Properties, get, object_path},
-    rows::object,
+    rows::{builder, object},
 };
 
 const SERVICE: &str = "org.bluez";
@@ -49,7 +49,8 @@ struct Bluetooth {
     showing: Cell<bool>,
 }
 
-pub fn follow(builder: &gtk::Builder) {
+pub fn page() -> gtk::Widget {
+    let builder = &builder("bluetooth");
     let bluetooth = Rc::new(Bluetooth {
         connection: RefCell::default(),
         snapshot: RefCell::default(),
@@ -107,16 +108,22 @@ pub fn follow(builder: &gtk::Builder) {
             }
         });
     });
+    bluetooth.page.clone()
 }
 
 impl Bluetooth {
     fn show(self: &Rc<Self>, snapshot: Snapshot) {
         self.showing.set(true);
-        self.group.set_visible(snapshot.adapter.is_some());
+        let present = snapshot.adapter.is_some();
         self.switch.set_active(snapshot.powered);
-        let off = gettext("Bluetooth is off");
+        self.switch.set_sensitive(present);
+        let off = if present {
+            gettext("Bluetooth is off")
+        } else {
+            gettext("No Bluetooth adapter")
+        };
         self.group
-            .set_description((!snapshot.powered).then_some(off.as_str()));
+            .set_description((!present || !snapshot.powered).then_some(off.as_str()));
         self.showing.set(false);
         self.devices.remove_all();
         self.nearby.remove_all();

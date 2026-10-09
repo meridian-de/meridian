@@ -14,37 +14,6 @@ Adw.PreferencesPage page {
     }
   }
 
-  Adw.PreferencesGroup wifi_group {
-    title: _("Wi-Fi");
-    visible: false;
-
-    header-suffix: Switch wifi_switch {
-      valign: center;
-    };
-
-    ListBox networks {
-      selection-mode: none;
-
-      styles [
-        "boxed-list",
-      ]
-    }
-  }
-
-  Adw.PreferencesGroup known_group {
-    title: _("Known Networks");
-    description: _("Joined again whenever they are in reach");
-    visible: false;
-
-    ListBox known {
-      selection-mode: none;
-
-      styles [
-        "boxed-list",
-      ]
-    }
-  }
-
   Adw.PreferencesGroup vpn_group {
     title: _("VPN");
     visible: false;
@@ -61,37 +30,6 @@ Adw.PreferencesPage page {
     };
 
     ListBox vpns {
-      selection-mode: none;
-
-      styles [
-        "boxed-list",
-      ]
-    }
-  }
-
-  Adw.PreferencesGroup bluetooth_group {
-    title: _("Bluetooth");
-    visible: false;
-
-    header-suffix: Switch bluetooth_switch {
-      valign: center;
-    };
-
-    ListBox devices {
-      selection-mode: none;
-
-      styles [
-        "boxed-list",
-      ]
-    }
-  }
-
-  Adw.PreferencesGroup nearby_group {
-    title: _("Nearby Devices");
-    description: _("Looked for while this page is open");
-    visible: false;
-
-    ListBox nearby {
       selection-mode: none;
 
       styles [

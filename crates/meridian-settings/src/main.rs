@@ -31,6 +31,7 @@ mod sound;
 mod themes;
 mod topbar;
 mod wallpapers;
+mod wifi;
 mod window;
 mod window_rules;
 

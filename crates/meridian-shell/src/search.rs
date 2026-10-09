@@ -28,10 +28,22 @@ pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
         keywords: "monitors screens resolution scale refresh rate brightness arrangement night light warm",
     },
     SettingsPage {
-        name: "network",
-        title: gettext_noop("Network & Bluetooth"),
+        name: "wifi",
+        title: gettext_noop("Wi-Fi"),
         icon: "network-wireless-symbolic",
-        keywords: "wifi wi-fi wireless ethernet wired internet connection password vpn wireguard openvpn bluetooth devices pair headphones",
+        keywords: "wifi wi-fi wireless internet connection password hidden network",
+    },
+    SettingsPage {
+        name: "network",
+        title: gettext_noop("Network"),
+        icon: "network-wired-symbolic",
+        keywords: "ethernet wired internet connection vpn wireguard openvpn tailscale mobile modem tethering",
+    },
+    SettingsPage {
+        name: "bluetooth",
+        title: gettext_noop("Bluetooth"),
+        icon: "bluetooth-active-symbolic",
+        keywords: "bluetooth devices pair headphones speaker keyboard mouse",
     },
     SettingsPage {
         name: "sound",
@@ -444,7 +456,7 @@ mod tests {
 
     #[test]
     fn a_page_is_found_by_the_start_of_a_word_not_by_letters_inside_one() {
-        assert_eq!(pages("wifi"), ["network"]);
+        assert_eq!(pages("wifi"), ["wifi"]);
         assert!(pages("night light").contains(&"displays"));
         // "color" and "clock" hold it, and neither starts with it.
         assert!(!pages("lo").contains(&"appearance"));
