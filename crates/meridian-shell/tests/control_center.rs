@@ -92,6 +92,7 @@ const ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/1";
 const OFFICE: &str = "/org/freedesktop/NetworkManager/Settings/2";
 const OFFICE_ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/2";
 const TUNNEL_ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/3";
+const WIREGUARD_ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/4";
 const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager">
   <method name="ActivateConnection">
     <arg type="o" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
@@ -416,16 +417,27 @@ fn office(builder: ServiceBuilder) -> ServiceBuilder {
 }
 
 fn tunnel(builder: ServiceBuilder) -> ServiceBuilder {
-    builder.properties(
-        TUNNEL_ACTIVE,
-        VPN_ACTIVE_XML,
-        &[
-            ("Id", "tun0".to_variant()),
-            ("Connection", path("/").to_variant()),
-            ("State", 2u32.to_variant()),
-            ("Type", "tun".to_variant()),
-        ],
-    )
+    builder
+        .properties(
+            TUNNEL_ACTIVE,
+            VPN_ACTIVE_XML,
+            &[
+                ("Id", "vnet0".to_variant()),
+                ("Connection", path("/").to_variant()),
+                ("State", 2u32.to_variant()),
+                ("Type", "tun".to_variant()),
+            ],
+        )
+        .properties(
+            WIREGUARD_ACTIVE,
+            VPN_ACTIVE_XML,
+            &[
+                ("Id", "wg0".to_variant()),
+                ("Connection", path("/").to_variant()),
+                ("State", 2u32.to_variant()),
+                ("Type", "wireguard".to_variant()),
+            ],
+        )
 }
 
 fn bluez(session: &Session) -> Service {
@@ -1098,7 +1110,7 @@ fn a_vpn_set_up_is_brought_up_and_down_from_the_network_page() {
 }
 
 #[test]
-fn a_tunnel_brought_up_elsewhere_shows_in_the_bar() {
+fn a_vpn_brought_up_elsewhere_shows_in_the_bar_and_a_vm_does_not() {
     let center = Center::start();
     // Left of the icons the bar shows already, where one more goes.
     let bar = |image: &Image| {
@@ -1108,12 +1120,17 @@ fn a_tunnel_brought_up_elsewhere_shows_in_the_bar() {
             .collect::<Vec<_>>()
     };
     let before = bar(&center.screenshot());
-    center
-        .network()
-        .properties(NM)
-        .set("ActiveConnections", paths(&[ACTIVE, TUNNEL_ACTIVE]));
-    wait_until("an icon for the tunnel", || {
+    let network = center.network().properties(NM);
+    network.set(
+        "ActiveConnections",
+        paths(&[ACTIVE, TUNNEL_ACTIVE, WIREGUARD_ACTIVE]),
+    );
+    wait_until("an icon for the VPN", || {
         bar(&center.screenshot()) != before
+    });
+    network.set("ActiveConnections", paths(&[ACTIVE, TUNNEL_ACTIVE]));
+    wait_until("no icon for the VM's tap", || {
+        bar(&center.screenshot()) == before
     });
 }
 

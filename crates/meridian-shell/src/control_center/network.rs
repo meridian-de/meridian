@@ -4,8 +4,8 @@
 //! there is no Wi-Fi device, and for Wi-Fi otherwise, whose page has, in
 //! sections, every such link, the VPNs set up, and Wi-Fi with the networks
 //! in reach to join, switched on and off there while the tile is for a
-//! link; and an icon for the connection in use, with another while a VPN or
-//! tunnel is up. What `NetworkManager` says is read in the background, once
+//! link; and an icon for the connection in use, with another while a VPN is
+//! up. What `NetworkManager` says is read in the background, once
 //! for any number of changes close together.
 
 use std::{
@@ -47,7 +47,6 @@ const ACTIVATED: u32 = 100;
 const DEACTIVATING: u32 = 110;
 const WIRED_TYPES: [&str; 5] = ["802-3-ethernet", "bond", "bridge", "vlan", "pppoe"];
 const VPN_TYPES: [&str; 2] = ["vpn", "wireguard"];
-const TUNNEL_TYPES: [&str; 3] = ["vpn", "wireguard", "tun"];
 const CONNECTION_ACTIVATING: u32 = 1;
 const CONNECTION_ACTIVATED: u32 = 2;
 const SETTLE_MSEC: u64 = 100;
@@ -893,7 +892,7 @@ async fn vpns(connection: &gio::DBusConnection, actives: &[String]) -> (Vec<Vpn>
         let properties = properties(connection, active, ACTIVE).await;
         let kind: String = get(&properties, "Type").unwrap_or_default();
         tunnel_up |= get::<u32>(&properties, "State") == Some(CONNECTION_ACTIVATED)
-            && (get(&properties, "Vpn").unwrap_or(false) || TUNNEL_TYPES.contains(&kind.as_str()));
+            && (get(&properties, "Vpn").unwrap_or(false) || VPN_TYPES.contains(&kind.as_str()));
         up.insert(
             path_of(&properties, "Connection"),
             (
