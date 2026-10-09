@@ -17,7 +17,7 @@ use smithay::{
     input::keyboard::LedState,
     output::{Mode, Output},
     utils::{Physical, Size},
-    wayland::dmabuf::DmabufFeedback,
+    wayland::{dmabuf::DmabufFeedback, presentation::Refresh},
 };
 
 pub use gpu::{BufferCopy, Capture, CaptureInto, Drawn, Gpu};
@@ -133,6 +133,16 @@ impl Backend {
         match self {
             Self::Headless(_) | Self::Nested(_) => false,
             Self::Tty(tty) => tty.awaits_frame(),
+        }
+    }
+
+    /// When a frame drawn on an output at `now` would be shown, how its
+    /// display refreshes, and the refresh's sequence, where a display says
+    /// when it refreshes.
+    pub fn next_refresh(&self, output: &Output, now: Instant) -> Option<(Instant, Refresh, u64)> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.next_refresh(output, now),
         }
     }
 

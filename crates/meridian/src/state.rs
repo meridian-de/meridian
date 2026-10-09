@@ -40,7 +40,7 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Clock, Logical, Monotonic, Point},
+    utils::{Clock, Logical, Monotonic, Point, Time},
     wayland::{
         alpha_modifier::AlphaModifierState,
         background_effect::BackgroundEffectState,
@@ -1154,8 +1154,6 @@ impl State {
 
     fn tell_drawn(&mut self, live: bool, taking: &[Output]) -> Vec<WindowId> {
         let time = self.started.elapsed();
-        let shown = Clock::<Monotonic>::new().now();
-        let sequence = u64::try_from(time.as_nanos() / FRAME.as_nanos()).unwrap_or(u64::MAX);
         if live && let Some(output) = self.shell.outputs.first() {
             let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
             for window in self
@@ -1245,16 +1243,32 @@ impl State {
             }
         }
         for (output, feedback) in feedbacks {
-            if let Some(mut feedback) = self.backend.hold_feedback(&output, feedback) {
-                feedback.presented(
-                    shown,
-                    Refresh::fixed(refresh_period(&output).unwrap_or(FRAME)),
-                    sequence,
-                    wp_presentation_feedback::Kind::empty(),
-                );
+            if let Some(feedback) = self.backend.hold_feedback(&output, feedback) {
+                self.present_unchanged(&output, feedback);
             }
         }
         hidden
+    }
+
+    fn present_unchanged(&self, output: &Output, mut feedback: OutputPresentationFeedback) {
+        let now = Instant::now();
+        let clock = Duration::from(Clock::<Monotonic>::new().now());
+        let (time, refresh, sequence) = match self.backend.next_refresh(output, now) {
+            Some((at, refresh, sequence)) => {
+                (clock + at.saturating_duration_since(now), refresh, sequence)
+            }
+            None => (
+                clock,
+                Refresh::fixed(refresh_period(output).unwrap_or(FRAME)),
+                0,
+            ),
+        };
+        feedback.presented(
+            Time::<Monotonic>::from(time),
+            refresh,
+            sequence,
+            wp_presentation_feedback::Kind::empty(),
+        );
     }
 
     /// Tells the window covering a display in front to hand over buffers

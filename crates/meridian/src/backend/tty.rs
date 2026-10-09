@@ -156,6 +156,7 @@ struct Screen {
     queued_game: bool,
     picture: Picture,
     refreshed: Instant,
+    sequence: Option<u64>,
     rhythm: Rhythm,
     longest: Duration,
 }
@@ -444,6 +445,23 @@ impl Tty {
         self.session.is_active() && self.screens.iter().any(|screen| screen.queued)
     }
 
+    /// When a frame drawn on an output at `now` would be shown, how the
+    /// display refreshes, and the sequence that refresh would have.
+    pub fn next_refresh(&self, output: &Output, now: Instant) -> Option<(Instant, Refresh, u64)> {
+        let screen = self
+            .screens
+            .iter()
+            .find(|screen| screen.output == *output)?;
+        let refresh = screen.refresh();
+        let period = refresh_period(output).unwrap_or(FRAME);
+        let variable = matches!(refresh, Refresh::Variable(_));
+        let at = shown_at(now, screen.refreshed, period, variable);
+        let sequence = screen
+            .sequence
+            .map_or(0, |last| sequence_at(last, screen.refreshed, at, period));
+        Some((at, refresh, sequence))
+    }
+
     /// Whether a frame drawn now could be queued on some display.
     pub fn takes_frame(&self) -> bool {
         !self.session.is_active()
@@ -674,6 +692,13 @@ fn deadline(
         .map_or(now, |deadline| deadline.max(now))
 }
 
+fn sequence_at(last: u64, refreshed: Instant, at: Instant, period: Duration) -> u64 {
+    let since = at.saturating_duration_since(refreshed).as_nanos();
+    let period = period.as_nanos().max(1);
+    let periods = (since + period / 2) / period;
+    last + u64::try_from(periods).unwrap_or(u64::MAX).max(1)
+}
+
 fn lead(draw: Duration, period: Duration) -> Duration {
     (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(period / 2)
 }
@@ -753,6 +778,18 @@ impl Tty {
 }
 
 impl Screen {
+    fn refresh(&self) -> Refresh {
+        let period = refresh_period(&self.output).unwrap_or(FRAME);
+        if self
+            .drm
+            .with_compositor(|compositor| compositor.vrr_enabled())
+        {
+            Refresh::Variable(period)
+        } else {
+            Refresh::fixed(period)
+        }
+    }
+
     fn forget_queued(&mut self) {
         self.queued = false;
         self.queued_game = false;
@@ -975,6 +1012,7 @@ impl State {
                     .unwrap_or(now),
                 _ => now,
             };
+            screen.sequence = flip.map(|flip| u64::from(flip.sequence));
             let period = refresh_period(&screen.output).unwrap_or(FRAME);
             let late = screen
                 .flip
@@ -999,14 +1037,7 @@ impl State {
             }
             let refreshed = screen.refreshed;
             if let Some(mut feedback) = screen.feedback.take() {
-                let refresh = if screen
-                    .drm
-                    .with_compositor(|compositor| compositor.vrr_enabled())
-                {
-                    Refresh::Variable(period)
-                } else {
-                    Refresh::fixed(period)
-                };
+                let refresh = screen.refresh();
                 let (time, flags) = match flip.map(|flip| flip.time) {
                     Some(DrmEventTime::Monotonic(time)) => (
                         Time::<Monotonic>::from(time),
@@ -1017,8 +1048,7 @@ impl State {
                         Kind::Vsync | Kind::HwCompletion,
                     ),
                 };
-                let sequence = flip.map_or(0, |flip| u64::from(flip.sequence));
-                feedback.presented(time, refresh, sequence, flags);
+                feedback.presented(time, refresh, screen.sequence.unwrap_or(0), flags);
             }
             shown = Some((refreshed, late));
         }
@@ -1130,6 +1160,7 @@ impl Tty {
             queued_game: false,
             picture: Picture::default(),
             refreshed: Instant::now(),
+            sequence: None,
             rhythm: Rhythm::default(),
             longest: longest_wait(self.outputs.device(), connector.handle()),
         });
@@ -1522,6 +1553,18 @@ mod tests {
         // Above 250 Hz half a period is less than the least lead.
         let fast = Duration::from_micros(2_778);
         assert_eq!(lead(Duration::ZERO, fast), fast / 2);
+    }
+
+    #[test]
+    fn a_refresh_on_the_grid_counts_on_from_the_last_sequence() {
+        let refreshed = Instant::now();
+        assert_eq!(sequence_at(700, refreshed, refreshed + PERIOD, PERIOD), 701);
+        let at = shown_at(refreshed + PERIOD * 9 + MS, refreshed, PERIOD, false);
+        assert_eq!(sequence_at(700, refreshed, at, PERIOD), 710);
+        // Under VRR the refresh comes whenever the frame is ready.
+        let late = refreshed + PERIOD * 3 / 2;
+        assert_eq!(sequence_at(700, refreshed, late, PERIOD), 702);
+        assert_eq!(sequence_at(700, refreshed, refreshed + MS, PERIOD), 701);
     }
 
     #[test]
