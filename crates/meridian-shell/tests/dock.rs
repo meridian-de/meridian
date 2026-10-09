@@ -3447,12 +3447,24 @@ fn a_full_folder_turns_its_page_with_the_wheel() {
 }
 
 #[test]
-fn the_arrows_turn_a_full_folder_s_page() {
+fn the_arrows_turn_a_full_folder_s_page_at_its_side() {
     let (dock, names) = full_folder_open();
     let compositor = dock.session.compositor();
-    for _ in 0..4 {
-        compositor.key("Down", KeyAction::Tap);
+    // Onto the first, then past the end of its row.
+    for key in ["Down", "Right", "Right", "Right"] {
+        compositor.key(key, KeyAction::Tap);
     }
+    dock.settle();
+    compositor.key("Return", KeyAction::Tap);
+    dock.wait_launched(&names[7]);
+}
+
+#[test]
+fn page_down_turns_a_full_folder_s_page() {
+    let (dock, names) = full_folder_open();
+    let compositor = dock.session.compositor();
+    compositor.key("Down", KeyAction::Tap);
+    compositor.key("Page_Down", KeyAction::Tap);
     dock.settle();
     compositor.key("Return", KeyAction::Tap);
     dock.wait_launched(&names[7]);

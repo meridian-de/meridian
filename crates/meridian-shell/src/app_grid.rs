@@ -278,8 +278,11 @@ impl AppGrid {
         });
         let weak = Rc::downgrade(self);
         self.folder_pages.connect_page_changed(move |_, page| {
-            if let Some(grid) = weak.upgrade() {
-                grid.folder_page.set(page as usize);
+            if let Some(grid) = weak.upgrade()
+                && grid.folder_page.replace(page as usize) != page as usize
+                && grid.folder_shown.get()
+            {
+                grid.choose(None);
             }
         });
         let weak = Rc::downgrade(self);
@@ -634,20 +637,6 @@ impl AppGrid {
         self.folder_page.set(0);
         self.folder_dots
             .set_visible(self.folder_pages.n_pages() > 1);
-    }
-
-    pub(super) fn show_chosen_in_folder(&self) {
-        let chosen = self.chosen.borrow().clone();
-        let at = chosen.and_then(|chosen| {
-            self.in_folder
-                .borrow()
-                .iter()
-                .position(|placed| placed.button == chosen)
-        });
-        let (columns, rows) = self.folder_room.get();
-        if let Some(at) = at {
-            self.show_folder_page(at / (columns * rows), true);
-        }
     }
 
     pub(super) fn show_folder_page(&self, index: usize, moving: bool) {

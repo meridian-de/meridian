@@ -206,7 +206,7 @@ impl AppGrid {
         }
     }
 
-    fn placed_on(&self, board: Board) -> Vec<Vec<Placed>> {
+    pub(super) fn placed_on(&self, board: Board) -> Vec<Vec<Placed>> {
         match board {
             Board::Pages => self.pages.borrow().clone(),
             Board::Folder => {
@@ -228,17 +228,24 @@ impl AppGrid {
             .collect()
     }
 
-    fn size_of(&self, board: Board) -> (usize, usize) {
+    pub(super) fn size_of(&self, board: Board) -> (usize, usize) {
         match board {
             Board::Pages => self.size.get(),
             Board::Folder => self.folder_room.get(),
         }
     }
 
-    fn shown_page(&self, board: Board) -> usize {
+    pub(super) fn shown_page(&self, board: Board) -> usize {
         match board {
             Board::Pages => self.page.get(),
             Board::Folder => self.folder_page.get(),
+        }
+    }
+
+    pub(super) fn show_page_of(&self, board: Board, index: usize, moving: bool) {
+        match board {
+            Board::Pages => self.show_page(index, moving),
+            Board::Folder => self.show_folder_page(index, moving),
         }
     }
 
@@ -486,10 +493,7 @@ impl AppGrid {
             } else {
                 page.saturating_sub(1)
             };
-            match board {
-                Board::Pages => grid.show_page(next, true),
-                Board::Folder => grid.show_folder_page(next, true),
-            }
+            grid.show_page_of(board, next, true);
             let at = grid.carried.borrow().as_ref().map(|carried| carried.at);
             if let Some((x, y)) = at
                 && grid.shown_page(board) != page
