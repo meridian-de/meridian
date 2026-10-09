@@ -196,6 +196,16 @@ impl AppGrid {
         }
     }
 
+    /// What fills the window `board` is in, whose points are those of the
+    /// window. Both windows cover the same display, so a point is the same
+    /// in either.
+    fn window_of(&self, board: Board) -> &gtk::Widget {
+        match board {
+            Board::Pages => self.root.upcast_ref(),
+            Board::Folder => self.folder_layer.upcast_ref(),
+        }
+    }
+
     fn placed_on(&self, board: Board) -> Vec<Vec<Placed>> {
         match board {
             Board::Pages => self.pages.borrow().clone(),
@@ -250,16 +260,11 @@ impl AppGrid {
             Some(_) => {}
         }
         let shown = self.shown_page(board);
-        // Both windows cover the same display, so a point is the same in
-        // either.
-        let origin: &gtk::Widget = match board {
-            Board::Pages => self.root.upcast_ref(),
-            Board::Folder => self.folder_layer.upcast_ref(),
-        };
         let point = graphene::Point::new(x as f32, y as f32);
         let (Some(page), Some(point)) = (
             self.page_at(board, shown),
-            origin.compute_point(self.carousel_of(board), &point),
+            self.window_of(board)
+                .compute_point(self.carousel_of(board), &point),
         ) else {
             return false;
         };
@@ -502,16 +507,46 @@ impl AppGrid {
         let Some(carried) = self.carried.take() else {
             return false;
         };
+        // Into a folder on the pages, it has no place of its own to go to.
+        let landing = carried
+            .onto
+            .is_none()
+            .then(|| self.spot(carried.board, carried.at))
+            .flatten()
+            .map(|spot| (carried.key.clone(), carried.board, spot));
         let left = match carried.board {
             Board::Folder => self.let_go_in_folder(carried),
             Board::Pages => self.let_go_on_pages(carried),
         };
         if left {
             self.refresh();
+            if let Some((key, board, spot)) = landing {
+                self.land(&key, board, spot);
+            }
         } else {
             self.make_room();
         }
         left
+    }
+
+    fn spot(&self, board: Board, (x, y): (f64, f64)) -> Option<(f64, f64)> {
+        let point = self.window_of(board).compute_point(
+            self.carousel_of(board),
+            &graphene::Point::new(x as f32, y as f32),
+        )?;
+        let page = self.page_at(board, self.shown_page(board))?;
+        Some(page.spot_at(f64::from(point.x()), f64::from(point.y())))
+    }
+
+    fn land(&self, key: &str, board: Board, spot: (f64, f64)) {
+        let shown = self.shown_page(board);
+        let tiles = self.placed_on(board);
+        let placed = tiles
+            .get(shown)
+            .and_then(|tiles| tiles.iter().find(|placed| placed.tile.key() == key));
+        if let (Some(placed), Some(page)) = (placed, self.page_at(board, shown)) {
+            page.bring_from(&placed.button, spot);
+        }
     }
 
     fn let_go_in_folder(&self, carried: Carried) -> bool {

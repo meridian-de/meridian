@@ -10,6 +10,8 @@ use gtk::{glib, graphene, gsk, prelude::*, subclass::prelude::*};
 use super::{TILE_HEIGHT, TILE_WIDTH, int};
 use crate::motion::{self, Fade, Spring, Sprung};
 
+const ICON_MIDDLE: f64 = 63.0;
+
 mod imp {
     use super::{Cell, Fade, RefCell, Sprung, TILE_HEIGHT, TILE_WIDTH, glib, graphene, gsk, int};
     use gtk::{prelude::*, subclass::prelude::*};
@@ -137,6 +139,30 @@ impl TilePage {
             let spring = motion::travelling(Spring::SWIFT);
             place.column.to(column, spring, || ());
             place.row.to(row, spring, || ());
+        }
+    }
+
+    /// Where a tile whose icon's middle is at a point of the page would be,
+    /// in columns and rows from the top left.
+    pub fn spot_at(&self, x: f64, y: f64) -> (f64, f64) {
+        let (left, top) = self.corner(self.width(), self.height());
+        (
+            (x - left) / f64::from(TILE_WIDTH) - 0.5,
+            (y - top - ICON_MIDDLE) / f64::from(TILE_HEIGHT),
+        )
+    }
+
+    /// Has `tile` go to its place from `spot`, in columns and rows.
+    pub fn bring_from(&self, tile: &impl IsA<gtk::Widget>, (column, row): (f64, f64)) {
+        let places = self.imp().places.borrow();
+        let Some(place) = places.iter().find(|place| place.tile == *tile.as_ref()) else {
+            return;
+        };
+        let spring = motion::travelling(Spring::SWIFT);
+        for (sprung, from) in [(&place.column, column), (&place.row, row)] {
+            let to = sprung.target();
+            sprung.set(from);
+            sprung.to(to, spring, || ());
         }
     }
 

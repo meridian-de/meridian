@@ -2977,6 +2977,47 @@ fn an_icon_dragged_past_others_stays_where_it_is_let_go() {
 }
 
 #[test]
+fn an_icon_let_go_goes_from_the_pointer_into_its_place() {
+    let names: Vec<String> = (0..12).map(|number| format!("00page{number:02}")).collect();
+    let apps: Vec<&str> = names.iter().map(String::as_str).collect();
+    let dock = Dock::start_installed(
+        tall()
+            .setting("org/gnome/desktop/app-folders", "folder-children", "@as []")
+            .setting("org/gnome/desktop/interface", "enable-animations", "true"),
+        &apps,
+        |session| session.command(SHELL),
+    );
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    open_grid(&dock);
+    pause(1500);
+    let (x, y) = tile(2, 0);
+    let compositor = dock.session.compositor();
+    // Past the middle of the third, which it goes after.
+    compositor.hold_dragged(tile(0, 0), (x + 50, y));
+    compositor.move_pointer(x + 52, y);
+    pause(1500);
+    compositor.release();
+    // Between the icons of the third place and the fourth, where the one let
+    // go is drawn on its way, and nothing is at rest.
+    let between = |image: &Image| {
+        (y - 40..y).any(|y| {
+            let [red, _, blue] = image.pixel(x + 82, y);
+            blue > red.saturating_add(60)
+        })
+    };
+    let mut on_its_way = false;
+    wait_until("the icon in its place", || {
+        let image = dock.screenshot();
+        let there = between(&image);
+        on_its_way |= there;
+        on_its_way && !there
+    });
+    assert!(grid_order(&dock).starts_with(
+        "['00page01.desktop', '00page02.desktop', '00page00.desktop', '00page03.desktop'"
+    ));
+}
+
+#[test]
 fn the_icons_come_in_the_order_kept_with_the_rest_after_them() {
     let dock = two_pages_kept("['00page05.desktop', '00page03.desktop']");
     open_grid(&dock);
