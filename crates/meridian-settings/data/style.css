@@ -164,3 +164,8 @@ button.flat.mute:not(:checked) > image {
   opacity: 0.4;
 }
 
+/* What a volume slider fills louder than normal. */
+.louder-part {
+  border-radius: 0 9999px 9999px 0;
+  background: var(--destructive-bg-color);
+}

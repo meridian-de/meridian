@@ -732,7 +732,11 @@ impl Sound {
             .title(glib::markup_escape_text(name))
             .build();
         row.add_prefix(&gtk::Image::builder().gicon(icon).pixel_size(32).build());
-        row.add_suffix(&volume);
+        let over = gtk::Overlay::builder().child(&volume).build();
+        if output {
+            louder_part(&over, &volume);
+        }
+        row.add_suffix(&over);
         row.add_suffix(&mute);
         row.add_suffix(&chooser);
         endpoint.apps.group.add(&row);
@@ -959,6 +963,38 @@ impl Meter {
     }
 }
 
+fn louder_part(overlay: &gtk::Overlay, slider: &gtk::Scale) {
+    let part = gtk::Box::builder()
+        .css_classes(["louder-part"])
+        .can_target(false)
+        .visible(false)
+        .build();
+    overlay.add_overlay(&part);
+    part.insert_after(overlay, Some(slider));
+    let at = slider.clone();
+    overlay.connect_get_child_position(move |overlay, child| {
+        let (track, knob) = track_of(&at, overlay)?;
+        if child.css_classes().iter().all(|class| class != "louder-part") {
+            return Some(rectangle(track.x(), track.y(), track.width(), track.height()));
+        }
+        let from = track.x() + track.width() / at.adjustment().upper() as f32;
+        // Up to the knob's edge, which it would cover past it.
+        let to = knob.map_or(from, |knob| knob.x());
+        Some(rectangle(from, track.y(), (to - from).max(0.0), track.height()))
+    });
+    let follow = {
+        let (overlay, part, slider) = (overlay.clone(), part.clone(), slider.clone());
+        move || {
+            part.set_visible(slider.value() > 1.0);
+            overlay.queue_allocate();
+        }
+    };
+    let follow = Rc::new(follow);
+    let changed = Rc::clone(&follow);
+    slider.connect_value_changed(move |_| changed());
+    slider.adjustment().connect_upper_notify(move |_| follow());
+}
+
 fn track_of(
     slider: &gtk::Scale,
     overlay: &gtk::Overlay,
@@ -990,11 +1026,15 @@ fn level(builder: &gtk::Builder, prefix: &str, output: bool) -> Rc<Meter> {
         .child()
         .and_downcast::<gtk::Scale>()
         .expect("a slider under the level");
-    let at = slider.clone();
-    overlay.connect_get_child_position(move |overlay, _| {
-        let (track, _) = track_of(&at, overlay)?;
-        Some(rectangle(track.x(), track.y(), track.width(), track.height()))
-    });
+    if output {
+        louder_part(&overlay, &slider);
+    } else {
+        let at = slider.clone();
+        overlay.connect_get_child_position(move |overlay, _| {
+            let (track, _) = track_of(&at, overlay)?;
+            Some(rectangle(track.x(), track.y(), track.width(), track.height()))
+        });
+    }
     // One color all along, as the slider over it has.
     for offset in [
         gtk::LEVEL_BAR_OFFSET_LOW,

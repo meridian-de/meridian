@@ -2080,6 +2080,18 @@ Directories=stereo
     }
 
     #[test]
+    fn what_is_louder_than_full_shows_red() {
+        let (settings, daemon) = open();
+        settings.set("org.meridian.sound", "louder", "true");
+        daemon.properties(AUDIO_PATH).set("Volume", 1.4.to_variant());
+        let red = |level: f64| {
+            let [r, g, b] = settings.pixel(along(level / 1.5), OUTPUT_VOLUME.1);
+            r > 150 && g < 90 && b < 90
+        };
+        wait_until("the louder part red", || red(1.2) && !red(0.8));
+    }
+
+    #[test]
     fn a_muted_output_shows_its_icon_in_full() {
         let (settings, daemon) = open();
         let darkest = || {
