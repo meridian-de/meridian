@@ -24,7 +24,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use super::alerts;
 use crate::{
-    menu,
+    apps, menu,
     motion::{self, Spring, settings_if_installed},
     reveal::Reveal,
     schedule::{Keys, Schedule},
@@ -64,6 +64,7 @@ const BANNER_MSEC: u32 = 5000;
 const MOST_BANNERS: usize = 3;
 const BANNER_EDGE: f64 = 32.0;
 const BANNER_SPACING: i32 = 8;
+const MOST_LINKS: usize = 2;
 const THROWN: f64 = 1.0 / 3.0;
 const ICON_SIZE: i32 = 32;
 const LIST_HEIGHT: i32 = 320;
@@ -650,8 +651,46 @@ impl Notifications {
         }
     }
 
-    fn buttons(self: &Rc<Self>, notification: &Notification) -> gtk::Box {
+    fn opened(self: &Rc<Self>, id: u32, banner: bool) -> Rc<dyn Fn()> {
+        let weak = Rc::downgrade(self);
+        Rc::new(move || {
+            if let Some(notifications) = weak.upgrade() {
+                if banner {
+                    notifications.drop_banner(id);
+                } else {
+                    (notifications.activated)();
+                }
+            }
+        })
+    }
+
+    fn buttons(
+        self: &Rc<Self>,
+        notification: &Notification,
+        links: &[String],
+        opened: &Rc<dyn Fn()>,
+    ) -> gtk::Box {
         let buttons = gtk::Box::builder().spacing(6).margin_top(6).build();
+        let places = places_of(links);
+        for (link, place) in &places {
+            let label = if places.len() == 1 {
+                gettext("Open Link")
+            } else {
+                gettext_f("Open {place}", &[("place", place)])
+            };
+            let open = gtk::Button::builder()
+                .label(label)
+                .css_classes(["action"])
+                .tooltip_text(link.as_str())
+                .build();
+            menu::glass_tooltips(&self.glass, open.upcast_ref());
+            let (link, opened) = (link.clone(), Rc::clone(opened));
+            open.connect_clicked(move |open| {
+                apps::open_uri(open, &link);
+                opened();
+            });
+            buttons.append(&open);
+        }
         for (key, label) in &notification.actions {
             if key == "default" {
                 continue;
@@ -679,8 +718,21 @@ impl Notifications {
             .css_classes(["notification"])
             .build();
         card.append(&icon_of(&notification.icon, notification.image.as_ref()));
-        let (text, when) = text_of(notification);
-        text.append(&self.buttons(notification));
+        let (markup, links) = markup_of(&notification.body);
+        let (text, when, body) = text_of(notification, &markup);
+        let opened = self.opened(notification.id, banner);
+        body.connect_activate_link(glib::clone!(
+            #[strong]
+            opened,
+            move |body, uri| {
+                if openable(uri) {
+                    apps::open_uri(body, uri);
+                    opened();
+                }
+                glib::Propagation::Stop
+            }
+        ));
+        text.append(&self.buttons(notification, &links, &opened));
         card.append(&text);
 
         // A banner that goes leaves the notification in the list; one
@@ -1152,7 +1204,7 @@ fn throw_by_drag(slide: &Slide, beyond: f64, thrown: impl Fn() + 'static) {
     slide.add_controller(drag);
 }
 
-fn text_of(notification: &Notification) -> (gtk::Box, gtk::Label) {
+fn text_of(notification: &Notification, markup: &str) -> (gtk::Box, gtk::Label, gtk::Label) {
     let text = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(2)
@@ -1182,7 +1234,7 @@ fn text_of(notification: &Notification) -> (gtk::Box, gtk::Label) {
         .lines(3)
         .visible(!notification.body.is_empty())
         .build();
-    body.set_markup(&markup_of(&notification.body));
+    body.set_markup(markup);
     for label in [&summary, &body] {
         label.set_xalign(0.0);
         label.set_wrap(true);
@@ -1190,7 +1242,7 @@ fn text_of(notification: &Notification) -> (gtk::Box, gtk::Label) {
         super::parts::shorten(label);
         text.append(label);
     }
-    (text, when)
+    (text, when, body)
 }
 
 fn inset_when_shown(glass: &Rc<Glass>, widget: &impl IsA<gtk::Widget>) {
@@ -1322,12 +1374,160 @@ impl Drop for Notifications {
     }
 }
 
-fn markup_of(text: &str) -> String {
-    if gtk::pango::parse_markup(text, '\0').is_ok() {
-        text.to_owned()
+fn markup_of(text: &str) -> (String, Vec<String>) {
+    if gtk::pango::parse_markup(&unlinked(text), '\0').is_ok() {
+        linked(text)
     } else {
-        glib::markup_escape_text(text).into()
+        linked(&glib::markup_escape_text(text))
     }
+}
+
+fn linked(markup: &str) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(markup.len());
+    let mut links = Vec::new();
+    // Inside a link kept, and inside one whose tags are taken out.
+    let (mut within, mut dropped) = (false, false);
+    let mut rest = markup;
+    while !rest.is_empty() {
+        let (text, tail) = rest.split_at(rest.find('<').unwrap_or(rest.len()));
+        if within || dropped {
+            out.push_str(text);
+        } else {
+            link_addresses(text, &mut out, &mut links);
+        }
+        if tail.is_empty() {
+            break;
+        }
+        let end = tail.find('>').map_or(tail.len(), |at| at + 1);
+        let tag = &tail[..end];
+        rest = &tail[end..];
+        if let Some(href) = link_of(tag) {
+            match gtk::pango::parse_markup(href, '\0')
+                .ok()
+                .map(|(_, target, _)| target.to_string())
+                .filter(|target| openable(target))
+            {
+                Some(target) => {
+                    within = true;
+                    out.push_str(tag);
+                    links.push(target);
+                }
+                None => dropped = true,
+            }
+        } else if tag == "</a>" {
+            if within {
+                out.push_str(tag);
+            }
+            (within, dropped) = (false, false);
+        } else {
+            out.push_str(tag);
+        }
+    }
+    let mut seen = HashSet::new();
+    links.retain(|link| seen.insert(link.clone()));
+    (out, links)
+}
+
+fn places_of(links: &[String]) -> Vec<(String, String)> {
+    let mut places: Vec<(String, String)> = Vec::new();
+    for link in links {
+        let place = glib::Uri::parse(link, glib::UriFlags::NONE)
+            .ok()
+            .and_then(|uri| {
+                uri.host()
+                    .map(|host| host.trim_start_matches("www.").to_owned())
+                    .or_else(|| (uri.scheme() == "mailto").then(|| uri.path().to_string()))
+            })
+            .unwrap_or_else(|| link.clone());
+        if places.len() < MOST_LINKS && !places.iter().any(|(_, known)| *known == place) {
+            places.push((link.clone(), place));
+        }
+    }
+    places
+}
+
+fn unlinked(markup: &str) -> String {
+    let mut out = String::with_capacity(markup.len());
+    let mut rest = markup;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let end = rest[start..]
+            .find('>')
+            .map_or(rest.len(), |at| start + at + 1);
+        let tag = &rest[start..end];
+        if link_of(tag).is_none() && tag != "</a>" {
+            out.push_str(tag);
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn link_of(tag: &str) -> Option<&str> {
+    let attributes = tag
+        .strip_prefix("<a")
+        .filter(|rest| rest.starts_with(char::is_whitespace) || rest.starts_with('>'))?;
+    let Some(at) = attributes.find("href=") else {
+        return Some("");
+    };
+    let value = &attributes[at + 5..];
+    let quote = value
+        .chars()
+        .next()
+        .filter(|&quote| quote == '"' || quote == '\'')?;
+    let value = &value[1..];
+    Some(value.find(quote).map_or("", |end| &value[..end]))
+}
+
+fn openable(target: &str) -> bool {
+    let target = target.to_ascii_lowercase();
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| target.starts_with(scheme) && target.len() > scheme.len())
+}
+
+fn link_addresses(text: &str, out: &mut String, links: &mut Vec<String>) {
+    let mut rest = text;
+    while let Some(start) = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| rest.find(scheme))
+        .min()
+    {
+        out.push_str(&rest[..start]);
+        let address = &rest[start..];
+        // Up to a space, a quote, or a character escaped other than &.
+        let mut end = address
+            .char_indices()
+            .find(|&(at, character)| {
+                character.is_whitespace()
+                    || character == '"'
+                    || (character == '&' && !address[at..].starts_with("&amp;"))
+            })
+            .map_or(address.len(), |(at, _)| at);
+        // Not the stop or bracket closing the sentence around it.
+        while let Some(last) = address[..end].chars().last() {
+            let unopened = last == ')'
+                && address[..end].matches('(').count() < address[..end].matches(')').count();
+            if ".,;:!?'".contains(last) || unopened {
+                end -= last.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let (address, after) = address.split_at(end);
+        match gtk::pango::parse_markup(address, '\0') {
+            Ok((_, target, _)) if openable(&target) => {
+                for part in ["<a href=\"", address, "\">", address, "</a>"] {
+                    out.push_str(part);
+                }
+                links.push(target.to_string());
+            }
+            _ => out.push_str(address),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
 }
 
 fn texture_of(image: &glib::Variant) -> Option<gdk::Texture> {
@@ -1442,5 +1642,75 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, [("Chat", vec![4, 3, 1]), ("Mail", vec![2])]);
+    }
+
+    #[test]
+    fn web_addresses_in_the_text_are_links() {
+        assert_eq!(
+            markup_of("See https://example.com/a?b=1&c=2."),
+            (
+                "See <a href=\"https://example.com/a?b=1&amp;c=2\">https://example.com/a?b=1&amp;c=2</a>."
+                    .to_owned(),
+                vec!["https://example.com/a?b=1&c=2".to_owned()]
+            )
+        );
+        assert_eq!(
+            markup_of("(about https://en.wikipedia.org/wiki/Rust_(language))").1,
+            ["https://en.wikipedia.org/wiki/Rust_(language)"]
+        );
+        assert_eq!(
+            markup_of("<https://example.org> and https://example.org").1,
+            ["https://example.org"]
+        );
+    }
+
+    #[test]
+    fn links_in_markup_are_kept_only_to_the_web_and_mail() {
+        assert_eq!(
+            markup_of("<b>Hi</b> <a href=\"https://example.org\">there</a>"),
+            (
+                "<b>Hi</b> <a href=\"https://example.org\">there</a>".to_owned(),
+                vec!["https://example.org".to_owned()]
+            )
+        );
+        assert_eq!(
+            markup_of("<a href=\"file:///etc/passwd\">this</a> or <a href='mailto:a@b.org'>me</a>"),
+            (
+                "this or <a href='mailto:a@b.org'>me</a>".to_owned(),
+                vec!["mailto:a@b.org".to_owned()]
+            )
+        );
+    }
+
+    #[test]
+    fn text_that_is_not_markup_is_shown_as_it_is() {
+        assert_eq!(
+            markup_of("1 < 2 at http://example.org").0,
+            "1 &lt; 2 at <a href=\"http://example.org\">http://example.org</a>"
+        );
+    }
+
+    #[test]
+    fn links_to_one_place_have_one_button() {
+        let links = [
+            "https://www.example.org/a",
+            "https://example.org/b",
+            "mailto:me@example.org",
+            "https://example.com",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            places_of(&links),
+            [
+                (
+                    "https://www.example.org/a".to_owned(),
+                    "example.org".to_owned()
+                ),
+                (
+                    "mailto:me@example.org".to_owned(),
+                    "me@example.org".to_owned()
+                ),
+            ]
+        );
     }
 }

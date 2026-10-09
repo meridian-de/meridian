@@ -12,8 +12,8 @@ use meridian_i18n::gettext;
 use super::{
     Dock, STACK_KEY,
     items::{BADGE_SIZE, Item, Kind},
-    open_uri,
 };
+use crate::apps::open_uri;
 
 const SHOWN_FILES: usize = 24;
 const REREAD_MSEC: u64 = 300;

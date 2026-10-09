@@ -1239,7 +1239,7 @@ impl Dock {
             Kind::Trash => {
                 self.hop(item);
                 self.app_grid.close();
-                open_uri(&self.window, "trash:///");
+                apps::open_uri(&self.window, "trash:///");
                 return;
             }
             Kind::Stack => {
@@ -1765,13 +1765,6 @@ fn sized_style(factor: f64) -> String {
         px(12.0),
         px(4.0)
     )
-}
-
-fn open_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
-    let context = apps::launch_context(&widget.display());
-    if let Err(error) = gio::AppInfo::launch_default_for_uri(uri, Some(&context)) {
-        tracing::warn!("nothing opens {uri}: {error}");
-    }
 }
 
 fn menu_item(label: &str, action: &str, target: &glib::Variant) -> gio::MenuItem {

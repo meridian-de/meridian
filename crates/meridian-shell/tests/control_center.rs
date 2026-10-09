@@ -540,11 +540,15 @@ impl Notifier {
     }
 
     fn send_from(session: &Session, app: &str, critical: bool) -> Self {
+        Self::send_saying(session, app, "Something happened", critical)
+    }
+
+    fn send_saying(session: &Session, app: &str, body: &str, critical: bool) -> Self {
         const NAME: &str = "org.freedesktop.Notifications";
         const PATH: &str = "/org/freedesktop/Notifications";
         let heard = Arc::new(Mutex::new(Vec::new()));
         let address = session.session_bus().address().to_owned();
-        let app = app.to_owned();
+        let (app, body) = (app.to_owned(), body.to_owned());
         let (sent, sending) = mpsc::channel();
         let hearing = Arc::clone(&heard);
         let thread = thread::spawn(move || {
@@ -574,7 +578,7 @@ impl Notifier {
                                     0u32,
                                     "mail-unread-symbolic",
                                     "Hello",
-                                    "Something happened",
+                                    body.as_str(),
                                     vec!["default", "Open", "reply", "Reply"],
                                     hints,
                                     -1i32,
@@ -2860,6 +2864,75 @@ fn a_notification_dragged_aside_in_the_list_is_dismissed() {
     let compositor = center.session.compositor();
     compositor.drag((600, LISTED_DISMISS.1), (950, LISTED_DISMISS.1));
     notifier.wait_heard(DISMISSED);
+}
+
+fn browser(session: &Session) -> std::path::PathBuf {
+    let opened = session.directory().join("opened");
+    let applications = session.directory().join("data/applications");
+    fs::create_dir_all(&applications).expect("the folder of apps");
+    fs::write(
+        applications.join("org.example.Browser.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Browser\n\
+             Exec=sh -c \"echo $1 >> {}\" browser %u\nMimeType=x-scheme-handler/https;\n",
+            opened.display()
+        ),
+    )
+    .expect("the browser installed");
+    fs::write(
+        session.directory().join("config/mimeapps.list"),
+        "[Default Applications]\nx-scheme-handler/https=org.example.Browser.desktop\n",
+    )
+    .expect("the browser made the default");
+    opened
+}
+
+const LINK_BUTTON: (i32, i32) = (680, 140);
+const LINK_IN_TEXT: (i32, i32) = (750, 107);
+
+fn linked(center: &Center) -> (Notifier, std::path::PathBuf) {
+    let opened = browser(&center.session);
+    let notifier = Notifier::send_saying(
+        &center.session,
+        "Tester",
+        "Read https://example.org/page",
+        true,
+    );
+    wait_until("a banner", || center.banner_shown());
+    center.session.compositor().settle();
+    (notifier, opened)
+}
+
+#[track_caller]
+fn wait_opened(opened: &std::path::Path, uri: &str) {
+    wait_until(&format!("{uri} opened"), || {
+        fs::read_to_string(opened).is_ok_and(|opened| opened.trim() == uri)
+    });
+}
+
+#[test]
+fn a_link_s_button_opens_it_and_the_banner_goes_leaving_it_listed() {
+    let center = Center::start();
+    let (notifier, opened) = linked(&center);
+    center.click(LINK_BUTTON);
+    wait_opened(&opened, "https://example.org/page");
+    wait_until("the banner to go", || !center.banner_shown());
+    center.open_menu();
+    center.click(LISTED_DISMISS);
+    notifier.wait_heard(DISMISSED);
+}
+
+#[test]
+fn a_link_in_the_text_opens_rather_than_what_a_click_on_it_does() {
+    let center = Center::start();
+    let (notifier, opened) = linked(&center);
+    center.click(LINK_IN_TEXT);
+    wait_opened(&opened, "https://example.org/page");
+    wait_until("the banner to go", || !center.banner_shown());
+    assert!(
+        notifier.heard.lock().expect("what it heard").is_empty(),
+        "the click on the link did what a click on the notification does"
+    );
 }
 
 #[test]

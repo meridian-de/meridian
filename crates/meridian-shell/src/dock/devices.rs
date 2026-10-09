@@ -92,7 +92,7 @@ impl Dock {
 
     pub(super) fn open_device(self: &Rc<Self>, item: &Item) {
         self.hop(item);
-        super::open_uri(
+        crate::apps::open_uri(
             &self.window,
             item.key.strip_prefix(DEVICE_KEY).unwrap_or(&item.key),
         );
