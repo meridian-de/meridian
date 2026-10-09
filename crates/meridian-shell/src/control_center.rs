@@ -348,6 +348,7 @@ impl ControlCenter {
         self.notifications.replace(Some(Notifications::new(
             &self.application,
             &self.shell.glass,
+            &self.shell.wayland,
             &self.notification_section,
             self.closer(),
         )));

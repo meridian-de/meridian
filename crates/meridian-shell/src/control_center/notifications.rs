@@ -29,6 +29,7 @@ use crate::{
     reveal::Reveal,
     schedule::{Keys, Schedule},
     slide::{Pose, Slide},
+    wayland::Wayland,
 };
 use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
@@ -167,6 +168,7 @@ struct Listed {
 
 pub struct Notifications {
     glass: Rc<Glass>,
+    wayland: Rc<Wayland>,
     activated: Box<dyn Fn()>,
     section: Reveal,
     list: gtk::Box,
@@ -196,6 +198,7 @@ impl Notifications {
     pub fn new(
         application: &adw::Application,
         glass: &Rc<Glass>,
+        wayland: &Rc<Wayland>,
         section: &Reveal,
         activated: impl Fn() + 'static,
     ) -> Rc<Self> {
@@ -223,6 +226,7 @@ impl Notifications {
         let settings = settings_if_installed("org.gnome.desktop.notifications");
         let notifications = Rc::new(Self {
             glass: Rc::clone(glass),
+            wayland: Rc::clone(wayland),
             activated: Box::new(activated),
             section: section.clone(),
             list,
@@ -671,6 +675,9 @@ impl Notifications {
         opened: &Rc<dyn Fn()>,
     ) -> gtk::Box {
         let buttons = gtk::Box::builder().spacing(6).margin_top(6).build();
+        if let Some(code) = code_of(&notification.summary, &notification.body) {
+            buttons.append(&self.copy_button(code));
+        }
         let places = places_of(links);
         for (link, place) in &places {
             let label = if places.len() == 1 {
@@ -710,6 +717,19 @@ impl Notifications {
         }
         buttons.set_visible(buttons.first_child().is_some());
         buttons
+    }
+
+    fn copy_button(self: &Rc<Self>, code: String) -> gtk::Button {
+        let copy = gtk::Button::builder()
+            .label(gettext_f("Copy {code}", &[("code", &code)]))
+            .css_classes(["action"])
+            .build();
+        let wayland = Rc::clone(&self.wayland);
+        copy.connect_clicked(move |copy| {
+            wayland.copy(&code);
+            copy.set_label(&gettext("Copied"));
+        });
+        copy
     }
 
     fn card(self: &Rc<Self>, notification: &Notification, banner: bool) -> Shown {
@@ -1428,6 +1448,73 @@ fn linked(markup: &str) -> (String, Vec<String>) {
     (out, links)
 }
 
+fn code_of(summary: &str, body: &str) -> Option<String> {
+    const SPEAKING_OF_A_CODE: [&str; 10] = [
+        "code",
+        "codes",
+        "otp",
+        "passcode",
+        "pin",
+        "verification",
+        "2fa",
+        "token",
+        "\u{43a}\u{43e}\u{434}",
+        "c\u{f3}digo",
+    ];
+    let body = gtk::pango::parse_markup(&unlinked(body), '\0')
+        .map_or_else(|_| body.to_owned(), |(_, text, _)| text.to_string());
+    let text: String = format!("{summary}\n{body}")
+        .split_whitespace()
+        .filter(|word| !word.contains("://"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let speaks_of_a_code = text
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|word| SPEAKING_OF_A_CODE.contains(&word.to_lowercase().as_str()));
+    if !speaks_of_a_code {
+        return None;
+    }
+    let characters: Vec<char> = text.chars().collect();
+    let mut at = 0;
+    while at < characters.len() {
+        if !characters[at].is_ascii_digit() || (at > 0 && characters[at - 1].is_alphanumeric()) {
+            at += 1;
+            continue;
+        }
+        // The groups of digits from here split by a space or a dash each.
+        let mut groups: Vec<&[char]> = Vec::new();
+        let mut end = at;
+        loop {
+            let digits = characters[end..]
+                .iter()
+                .take_while(|character| character.is_ascii_digit())
+                .count();
+            groups.push(&characters[end..end + digits]);
+            end += digits;
+            let split = characters
+                .get(end)
+                .is_some_and(|&split| split == ' ' || split == '-');
+            if !(split && characters.get(end + 1).is_some_and(char::is_ascii_digit)) {
+                break;
+            }
+            end += 1;
+        }
+        let ends = end == characters.len() || !characters[end].is_alphanumeric();
+        let code = match groups[..] {
+            [one] if (4..=8).contains(&one.len()) => Some(one.iter().collect()),
+            [first, second] if (3..=4).contains(&first.len()) && first.len() == second.len() => {
+                Some(first.iter().chain(second).collect())
+            }
+            _ => None,
+        };
+        if let Some(code) = code.filter(|_| ends) {
+            return Some(code);
+        }
+        at = end;
+    }
+    None
+}
+
 fn places_of(links: &[String]) -> Vec<(String, String)> {
     let mut places: Vec<(String, String)> = Vec::new();
     for link in links {
@@ -1711,6 +1798,32 @@ mod tests {
                     "me@example.org".to_owned()
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_code_is_found_where_one_is_spoken_of() {
+        assert_eq!(
+            code_of("Sign in", "Your verification code is 482913."),
+            Some("482913".to_owned())
+        );
+        assert_eq!(
+            code_of("G-482913 is your Google code", ""),
+            Some("482913".to_owned())
+        );
+        assert_eq!(
+            code_of("Code", "Enter 123 456 to log in"),
+            Some("123456".to_owned())
+        );
+        assert_eq!(code_of("Code", "Enter 123 4567 to log in"), None);
+        assert_eq!(
+            code_of("PIN", "<b>1234</b> is your PIN"),
+            Some("1234".to_owned())
+        );
+        assert_eq!(code_of("Meeting", "Room 4021 at 10:30"), None);
+        assert_eq!(
+            code_of("Your code", "See https://example.org/12345678 for 5531"),
+            Some("5531".to_owned())
         );
     }
 }

@@ -2936,6 +2936,30 @@ fn a_link_in_the_text_opens_rather_than_what_a_click_on_it_does() {
 }
 
 #[test]
+fn a_code_in_a_notification_is_copied_from_its_button() {
+    let center = Center::start();
+    let _notifier = Notifier::send_saying(
+        &center.session,
+        "Tester",
+        "Your verification code is 482913",
+        true,
+    );
+    wait_until("a banner", || center.banner_shown());
+    center.click((668, 140));
+    wait_until("the code copied", || {
+        let mut paste = center.session.command("wl-paste");
+        paste.arg("--no-newline");
+        paste
+            .output()
+            .is_ok_and(|pasted| pasted.stdout == b"482913")
+    });
+    assert!(
+        center.banner_shown(),
+        "the banner went once the code was copied"
+    );
+}
+
+#[test]
 fn a_click_on_the_banner_does_what_it_offers() {
     let center = Center::start();
     let notifier = Notifier::send(&center.session, false);
