@@ -3043,8 +3043,10 @@ mod network {
 
     const USB_SWITCH: (i32, i32) = (840, 152);
     const USB_DETAILS: (i32, i32) = (792, 152);
-    const VIRTUAL_NETWORK: (i32, i32) = (600, 459);
-    const VIRTUAL_MACHINE: (i32, i32) = (600, 514);
+    const PROXY_MODE: i32 = 442;
+    const HTTP_PROXY: (i32, i32) = (600, 498);
+    const VIRTUAL_NETWORK: (i32, i32) = (600, 577);
+    const VIRTUAL_MACHINE: (i32, i32) = (600, 632);
     const CONNECT_ON_ITS_OWN: (i32, i32) = (649, 632);
     const PHONE_SWITCH: (i32, i32) = (840, 207);
     const WIFI_SWITCH: (i32, i32) = (853, 87);
@@ -3551,6 +3553,35 @@ esac
         wait_until("Fedora under it", || {
             under(&compositor.screenshot()) != folded
         });
+    }
+
+    #[test]
+    fn a_proxy_found_automatically() {
+        let page = open(super::Page::Network);
+        // From Off, the item chosen.
+        page.settings.pick(PROXY_MODE, &["Down"]);
+        page.settings
+            .wait_value("org.gnome.system.proxy", "mode", "'auto'");
+    }
+
+    #[test]
+    fn a_proxy_given_by_hand() {
+        let page = open(super::Page::Network);
+        page.settings
+            .set("org.gnome.system.proxy", "mode", "'manual'");
+        page.settings.session.compositor().settle();
+        page.settings.click(HTTP_PROXY.0, HTTP_PROXY.1);
+        page.settings
+            .session
+            .compositor()
+            .type_text("proxy.example.com:3128");
+        page.settings.keys(&["Return"]);
+        page.settings
+            .wait_value("org.gnome.system.proxy.http", "host", "'proxy.example.com'");
+        assert_eq!(
+            page.settings.get("org.gnome.system.proxy.http", "port"),
+            "3128"
+        );
     }
 
     #[test]

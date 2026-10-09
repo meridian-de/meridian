@@ -1,8 +1,8 @@
 //! Network: the links other than Wi-Fi (cables, phones sharing their
 //! connection over USB or Bluetooth, mobile modems), the VPNs set up,
-//! brought up and down, removed and imported, Tailscale, and the virtual
-//! networks libvirt keeps; and `NetworkManager` as the Wi-Fi page reads it
-//! too.
+//! brought up and down, removed and imported, Tailscale, the virtual
+//! networks libvirt keeps, and the proxy; and `NetworkManager` as the Wi-Fi
+//! page reads it too.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -12,6 +12,7 @@ use meridian_i18n::gettext;
 use crate::{
     bus::{self, Properties, get, object_path, path_of, paths_of},
     connection_details::{self, InUse},
+    proxy,
     rows::{builder, object},
     tailscale, virtual_networks,
 };
@@ -227,6 +228,7 @@ pub fn page() -> gtk::Widget {
     tailscale::follow(&builder);
     let page: gtk::Widget = object(&builder, "page");
     virtual_networks::follow(&builder, &page);
+    proxy::follow(&builder);
     // The page keeps what it shows for as long as it is there, which is as
     // long as Settings runs.
     page.connect_destroy(move |_| {

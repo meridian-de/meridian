@@ -89,6 +89,53 @@ Adw.PreferencesPage page {
     }
   }
 
+  Adw.PreferencesGroup proxy_group {
+    title: _("Proxy");
+    visible: false;
+
+    Adw.ComboRow proxy_mode {
+      title: _("Mode");
+
+      model: StringList {
+        strings [
+          _("Off"),
+          _("Automatic"),
+          _("Manual"),
+        ]
+      };
+    }
+
+    Adw.EntryRow proxy_url {
+      title: _("Configuration URL");
+      show-apply-button: true;
+      visible: false;
+    }
+
+    Adw.EntryRow proxy_http {
+      title: _("HTTP Proxy");
+      show-apply-button: true;
+      visible: false;
+    }
+
+    Adw.EntryRow proxy_https {
+      title: _("HTTPS Proxy");
+      show-apply-button: true;
+      visible: false;
+    }
+
+    Adw.EntryRow proxy_socks {
+      title: _("SOCKS Proxy");
+      show-apply-button: true;
+      visible: false;
+    }
+
+    Adw.EntryRow proxy_ignored {
+      title: _("Not Through the Proxy");
+      show-apply-button: true;
+      visible: false;
+    }
+  }
+
   Adw.PreferencesGroup virtual_group {
     title: _("Virtual Networks");
     description: _("Kept by libvirt for virtual machines");
