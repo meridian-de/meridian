@@ -1,0 +1,39 @@
+[package]
+name = "meridian-recorder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Screen recordings of the Meridian compositor, encoded on the GPU where it can"
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "meridian-recorder"
+path = "src/main.rs"
+
+[dependencies]
+ash = "0.38"
+clap = { version = "4.6", features = ["derive"] }
+drm.workspace = true
+gbm.workspace = true
+openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
+opus = "0.4"
+pipewire = { workspace = true, features = ["v1_2_0"] }
+rustix = { workspace = true, features = ["event", "fs", "stdio"] }
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["staging"] }
+
+[build-dependencies]
+naga = { version = "30", features = ["wgsl-in", "spv-out"] }
+
+[dev-dependencies]
+meridian-testing.workspace = true
+hound.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,298 @@
+//! H.264 and H.265 NAL units: split out of the Annex B streams encoders
+//! write, and the parameter sets an MP4 file keeps apart from its samples.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    H264,
+    H265,
+}
+
+impl Codec {
+    fn unit_type(self, unit: &[u8]) -> u8 {
+        let Some(&first) = unit.first() else {
+            return 0;
+        };
+        match self {
+            Self::H264 => first & 0x1f,
+            Self::H265 => (first >> 1) & 0x3f,
+        }
+    }
+}
+
+/// The parameter sets a stream starts with, by kind.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ParameterSets {
+    pub vps: Option<Vec<u8>>,
+    pub sps: Option<Vec<u8>>,
+    pub pps: Option<Vec<u8>>,
+}
+
+impl ParameterSets {
+    /// Takes in the parameter sets of `stream`, which may hold pictures
+    /// too.
+    pub fn hear(&mut self, codec: Codec, stream: &[u8]) {
+        for unit in units(stream) {
+            let kept = match (codec, codec.unit_type(unit)) {
+                (Codec::H265, 32) => &mut self.vps,
+                (Codec::H264, 7) | (Codec::H265, 33) => &mut self.sps,
+                (Codec::H264, 8) | (Codec::H265, 34) => &mut self.pps,
+                _ => continue,
+            };
+            *kept = Some(unit.to_vec());
+        }
+    }
+
+    /// The decoder configuration record of an MP4 sample entry: the body
+    /// of `avcC` or `hvcC`; none until every set needed is heard.
+    pub fn config(&self, codec: Codec) -> Option<Vec<u8>> {
+        let (sps, pps) = (self.sps.as_deref()?, self.pps.as_deref()?);
+        match codec {
+            Codec::H264 => avc_config(sps, pps),
+            Codec::H265 => hevc_config(self.vps.as_deref()?, sps, pps),
+        }
+    }
+}
+
+/// The NAL units of an Annex B stream, without their start codes.
+pub fn units(stream: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut starts = Vec::new();
+    let mut at = 0;
+    while at + 3 <= stream.len() {
+        if stream[at..at + 3] == [0, 0, 1] {
+            starts.push(at + 3);
+            at += 3;
+        } else {
+            at += 1;
+        }
+    }
+    let ends: Vec<usize> = starts
+        .iter()
+        .skip(1)
+        .map(|&next| next - 3)
+        .chain(std::iter::once(stream.len()))
+        .collect();
+    starts.into_iter().zip(ends).map(move |(start, end)| {
+        // A four byte start code, or trailing zeros, end in zeros.
+        let mut end = end;
+        while end > start && stream[end - 1] == 0 {
+            end -= 1;
+        }
+        &stream[start..end]
+    })
+}
+
+/// The pictures of `stream` as an MP4 sample: each unit after its length
+/// in four bytes, the parameter sets left out.
+pub fn sample(codec: Codec, stream: &[u8]) -> Vec<u8> {
+    let mut sample = Vec::with_capacity(stream.len());
+    for unit in units(stream) {
+        if matches!(
+            (codec, codec.unit_type(unit)),
+            (Codec::H264, 7..=9) | (Codec::H265, 32..=35)
+        ) {
+            continue;
+        }
+        let length = u32::try_from(unit.len()).unwrap_or(u32::MAX);
+        sample.extend_from_slice(&length.to_be_bytes());
+        sample.extend_from_slice(unit);
+    }
+    sample
+}
+
+fn avc_config(sps: &[u8], pps: &[u8]) -> Option<Vec<u8>> {
+    let (&profile, &compatibility, &level) = (sps.get(1)?, sps.get(2)?, sps.get(3)?);
+    let mut config = vec![1, profile, compatibility, level, 0xff, 0xe1];
+    push_unit(&mut config, sps)?;
+    config.push(1);
+    push_unit(&mut config, pps)?;
+    if matches!(profile, 100 | 110 | 122 | 144) {
+        // 4:2:0 in eight bits, as both encoders write.
+        config.extend_from_slice(&[0xfc | 1, 0xf8, 0xf8, 0]);
+    }
+    Some(config)
+}
+
+fn hevc_config(vps: &[u8], sps: &[u8], pps: &[u8]) -> Option<Vec<u8>> {
+    let rbsp = unescape(sps.get(2..)?);
+    let mut bits = Bits::new(&rbsp);
+    bits.read(4)?;
+    let sub_layers = bits.read(3)? + 1;
+    let nested = bits.read(1)?;
+    // The general profile, tier and level: twelve bytes copied as they are.
+    let profile_tier_level = rbsp.get(1..13)?;
+    bits.skip(12 * 8)?;
+    for _ in 1..sub_layers {
+        bits.read(2)?;
+    }
+    if sub_layers > 1 {
+        for _ in sub_layers..=8 {
+            bits.read(2)?;
+        }
+    }
+    // Sub-layers' own profiles and levels, which this never writes.
+    bits.golomb()?;
+    let chroma_format = bits.golomb()?;
+    if chroma_format == 3 {
+        bits.read(1)?;
+    }
+    bits.golomb()?;
+    bits.golomb()?;
+    if bits.read(1)? == 1 {
+        for _ in 0..4 {
+            bits.golomb()?;
+        }
+    }
+    let luma_depth = bits.golomb()?;
+    let chroma_depth = bits.golomb()?;
+
+    let mut config = vec![1];
+    config.extend_from_slice(profile_tier_level);
+    config.extend_from_slice(&[
+        0xf0,
+        0,
+        0xfc,
+        0xfc | u8::try_from(chroma_format).ok()?,
+        0xf8 | u8::try_from(luma_depth).ok()?,
+        0xf8 | u8::try_from(chroma_depth).ok()?,
+        0,
+        0,
+        u8::try_from((sub_layers << 3) | (nested << 2) | 3).ok()?,
+        3,
+    ]);
+    for (kind, unit) in [(32, vps), (33, sps), (34, pps)] {
+        config.push(0x80 | kind);
+        config.extend_from_slice(&1u16.to_be_bytes());
+        push_unit(&mut config, unit)?;
+    }
+    Some(config)
+}
+
+fn push_unit(config: &mut Vec<u8>, unit: &[u8]) -> Option<()> {
+    config.extend_from_slice(&u16::try_from(unit.len()).ok()?.to_be_bytes());
+    config.extend_from_slice(unit);
+    Some(())
+}
+
+/// The payload without the emulation prevention bytes put in to keep
+/// start codes out of it.
+fn unescape(escaped: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(escaped.len());
+    let mut zeros = 0;
+    for &byte in escaped {
+        if zeros >= 2 && byte == 3 {
+            zeros = 0;
+            continue;
+        }
+        zeros = if byte == 0 { zeros + 1 } else { 0 };
+        payload.push(byte);
+    }
+    payload
+}
+
+struct Bits<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Bits<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
+
+    fn bit(&mut self) -> Option<u32> {
+        let byte = self.bytes.get(self.at / 8)?;
+        let bit = (byte >> (7 - self.at % 8)) & 1;
+        self.at += 1;
+        Some(u32::from(bit))
+    }
+
+    fn read(&mut self, count: u32) -> Option<u32> {
+        (0..count).try_fold(0, |value, _| Some((value << 1) | self.bit()?))
+    }
+
+    fn skip(&mut self, count: usize) -> Option<()> {
+        self.at += count;
+        (self.at <= self.bytes.len() * 8).then_some(())
+    }
+
+    fn golomb(&mut self) -> Option<u32> {
+        let mut zeros = 0;
+        while self.bit()? == 0 {
+            zeros += 1;
+            if zeros > 31 {
+                return None;
+            }
+        }
+        Some((1 << zeros) - 1 + self.read(zeros)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // As VA-API writes them for a 256x128 Main picture.
+    const VPS: &[u8] = &[
+        0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0xb0, 0x00, 0x00,
+        0x03, 0x00, 0x00, 0x03, 0x00, 0x1e, 0x2c, 0x0c, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00,
+        0x03, 0x00, 0x07, 0xa0,
+    ];
+    const SPS: &[u8] = &[
+        0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0xb0, 0x00, 0x00, 0x03, 0x00, 0x00,
+        0x03, 0x00, 0x1e, 0xa0, 0x08, 0x08, 0x08, 0x16, 0x24, 0xb9, 0x24, 0x29, 0x5a, 0x30, 0x16,
+        0x80, 0x80, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x03, 0x00, 0xe2,
+    ];
+    const PPS: &[u8] = &[0x44, 0x01, 0xe0, 0x71, 0x81, 0x12];
+
+    fn annex_b(units: &[&[u8]]) -> Vec<u8> {
+        units
+            .iter()
+            .flat_map(|unit| [&[0, 0, 0, 1][..], unit].concat())
+            .collect()
+    }
+
+    #[test]
+    fn units_come_out_whole_whatever_the_start_codes() {
+        let stream = [&[0, 0, 0, 1, 0x67, 1, 0][..], &[0, 0, 1, 0x68, 2, 3]].concat();
+        let units: Vec<&[u8]> = units(&stream).collect();
+        assert_eq!(units, [&[0x67, 1][..], &[0x68, 2, 3]]);
+    }
+
+    #[test]
+    fn a_sample_has_lengths_and_no_parameter_sets() {
+        let slice: &[u8] = &[0x26, 0x01, 0xaf];
+        let stream = annex_b(&[VPS, SPS, PPS, slice]);
+        assert_eq!(sample(Codec::H265, &stream), [0, 0, 0, 3, 0x26, 0x01, 0xaf]);
+    }
+
+    #[test]
+    fn hevc_config_carries_the_profile_and_the_sets() {
+        let mut sets = ParameterSets::default();
+        sets.hear(Codec::H265, &annex_b(&[VPS, SPS, PPS]));
+        let config = sets.config(Codec::H265).expect("a configuration record");
+        // Main profile, main tier, level 1.
+        assert_eq!(config[1], 0x01);
+        assert_eq!(config[12], 30);
+        // 4:2:0, eight bits.
+        assert_eq!(config[16..19], [0xfd, 0xf8, 0xf8]);
+        assert_eq!(config[22], 3);
+        assert_eq!(config[23], 0x80 | 32);
+        assert_eq!(config[26..28], [0, 34]);
+    }
+
+    #[test]
+    fn avc_config_of_high_profile_says_its_chroma() {
+        let sps: &[u8] = &[0x67, 100, 0, 40, 0xac];
+        let pps: &[u8] = &[0x68, 0xee];
+        let mut sets = ParameterSets::default();
+        sets.hear(Codec::H264, &annex_b(&[sps, pps]));
+        let config = sets.config(Codec::H264).expect("a configuration record");
+        assert_eq!(config[..6], [1, 100, 0, 40, 0xff, 0xe1]);
+        assert_eq!(config[config.len() - 4..], [0xfd, 0xf8, 0xf8, 0]);
+    }
+
+    #[test]
+    fn unescaping_drops_only_the_prevention_bytes() {
+        assert_eq!(unescape(&[0, 0, 3, 1, 0, 3]), [0, 0, 1, 0, 3]);
+    }
+}

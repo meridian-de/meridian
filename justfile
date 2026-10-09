@@ -33,7 +33,7 @@ pamdir := destdir + env("PAM_MODULE_DIR", "/usr/lib64/security")
 release := "target/release"
 schema_dir := "target/schemas"
 check_dir := "target/check"
-programs := "mdm meridian meridian-greeter meridian-lock meridian-settings meridian-shell"
+programs := "mdm meridian meridian-greeter meridian-lock meridian-recorder meridian-settings meridian-shell"
 pam_module := "libpam_meridian_keyring.so"
 helpers := "meridian-daemon meridian-dmem meridian-keyring meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.

@@ -16,10 +16,15 @@ which the compositor starts and manages.
 
 `just build` needs Rust 1.92 or newer, `just`, `blueprint-compiler`, gettext, clang and
 the development packages for GTK 4.22, libadwaita 1.9, gtk4-layer-shell, libinput,
-libseat, libdrm, GBM, libdisplay-info, PipeWire, PAM, systemd's libudev, Wayland and
-xkbcommon. `just install` only copies what the build left in `target/release`, so the
+libseat, libdrm, GBM, libdisplay-info, PipeWire, Opus, PAM, systemd's libudev, Wayland
+and xkbcommon. `just install` only copies what the build left in `target/release`, so the
 two can run as different users. `just uninstall` removes what `install` put in place,
 with the same prefix. The PAM files and udev rule go under `/etc` whatever the prefix.
+
+Screen recordings are encoded on the GPU through Vulkan Video, in H.265 or H.264, where
+the driver can encode either; Fedora's own Mesa leaves those encoders out, RPM Fusion's
+`mesa-vulkan-drivers-freeworld` has them. Without them, recordings are encoded in H.264
+by openh264, which has to be installed.
 
 The shell, the screen lock, the authentication agent, the keyring, the daemon and the
 portal run as systemd user units of the session, and systemd starts each again when it
