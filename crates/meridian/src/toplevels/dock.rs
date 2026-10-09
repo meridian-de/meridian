@@ -46,7 +46,7 @@ use crate::{
     window::{CORNER_RADIUS, Window, WindowId},
 };
 
-const BOXES_VERSION: u32 = 3;
+const BOXES_VERSION: u32 = 4;
 const ICONS_VERSION: u32 = 4;
 const LIVE_BUFFERS: usize = 3;
 
@@ -64,6 +64,7 @@ struct WindowBox {
     told: Option<Rectangle<i32, Logical>>,
     told_corners: Option<i32>,
     told_tiled: Option<bool>,
+    told_identifier: bool,
 }
 
 #[derive(Debug)]
@@ -174,6 +175,13 @@ impl State {
         if window_box.resource.version() >= 3 && window_box.told_tiled != Some(tiled) {
             window_box.told_tiled = Some(tiled);
             window_box.resource.tiled(u32::from(tiled));
+        }
+        if window_box.resource.version() >= 4
+            && !window_box.told_identifier
+            && let Some(identifier) = self.toplevels.identifier_of(window.id)
+        {
+            window_box.told_identifier = true;
+            window_box.resource.identifier(identifier);
         }
         if window_box.told != Some(frame) {
             window_box.told = Some(frame);
@@ -420,6 +428,7 @@ impl Dispatch2<MeridianWindowBoxesV1, State> for Boxes {
                     told: None,
                     told_corners: None,
                     told_tiled: None,
+                    told_identifier: false,
                 };
                 // Sent immediately without waiting for the next frame, which may
                 // be a long way off when nothing moves.

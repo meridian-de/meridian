@@ -48,6 +48,11 @@ impl Toplevels {
             .map(|(&id, _)| id)
     }
 
+    /// The identifier a window is listed under in ext-foreign-toplevel-list.
+    pub fn identifier_of(&self, id: WindowId) -> Option<String> {
+        self.listed.get(&id).map(ForeignToplevelHandle::identifier)
+    }
+
     /// The window listed under an ext-foreign-toplevel-list identifier.
     pub fn window_by_identifier(&self, identifier: &str) -> Option<WindowId> {
         self.listed

@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_window_boxes_v1" version="3">
+  <interface name="meridian_window_boxes_v1" version="4">
     <description summary="where windows are">
       For a dock that gets out of the way of windows, or a screenshot tool
       outlining them: the box of each window listed by
@@ -41,7 +41,7 @@
     </request>
   </interface>
 
-  <interface name="meridian_window_box_v1" version="3">
+  <interface name="meridian_window_box_v1" version="4">
     <description summary="where one window is">
       Sends box at once and whenever the window moves or changes size,
       minimized or not. The box of a window on a workspace that is not shown
@@ -73,6 +73,14 @@
         others; 0 otherwise.
       </description>
       <arg name="tiled" type="uint"/>
+    </event>
+    <event name="identifier" since="4">
+      <description summary="the window as ext-foreign-toplevel-list names it">
+        Sent once, as soon as the window is listed there: its identifier in
+        ext-foreign-toplevel-list, which a recorder can capture it by with
+        ext-image-capture-source.
+      </description>
+      <arg name="identifier" type="string"/>
     </event>
   </interface>
 </protocol>

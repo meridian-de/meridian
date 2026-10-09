@@ -476,6 +476,26 @@ fn the_dock_is_told_which_windows_are_tiled() {
 }
 
 #[test]
+fn the_dock_is_told_each_window_by_its_listed_identifier() {
+    let Docked {
+        session,
+        dock,
+        _clients,
+        ..
+    } = docked();
+    let listing = list(session.connect());
+    let Listed::Toplevel { identifier, .. } = listing.heard().wait_for(
+        "right listed",
+        |heard| matches!(heard, Listed::Toplevel { app_id, .. } if app_id == "right"),
+    ) else {
+        unreachable!()
+    };
+    dock.heard().wait_for("right's identifier", |told| {
+        matches!(told, Told::Identifier { app_id, identifier: told } if app_id == "right" && *told == identifier)
+    });
+}
+
+#[test]
 fn the_dock_is_told_where_windows_are() {
     let Docked {
         session,

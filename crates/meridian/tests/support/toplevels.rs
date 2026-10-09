@@ -242,6 +242,11 @@ pub enum Told {
         app_id: String,
         tiled: bool,
     },
+    /// A window's ext-foreign-toplevel-list identifier.
+    Identifier {
+        app_id: String,
+        identifier: String,
+    },
     Icon {
         app_id: String,
         name: Option<String>,
@@ -355,7 +360,7 @@ impl Dock {
                 .bind(handle, 1..=3, ())
                 .expect("zwlr_foreign_toplevel_manager_v1");
             seat = Some(globals.bind(handle, 1..=9, ()).expect("wl_seat"));
-            boxes = globals.bind(handle, 1..=3, ()).ok();
+            boxes = globals.bind(handle, 1..=4, ()).ok();
             icons = globals.bind(handle, 1..=4, ()).ok();
             if bar {
                 let compositor: WlCompositor =
@@ -636,6 +641,9 @@ impl Dispatch<MeridianWindowBoxV1, ObjectId> for Docked {
                 app_id,
                 tiled: tiled != 0,
             },
+            meridian_window_box_v1::Event::Identifier { identifier } => {
+                Told::Identifier { app_id, identifier }
+            }
         };
         let _ = docked.heard.send(told);
     }
