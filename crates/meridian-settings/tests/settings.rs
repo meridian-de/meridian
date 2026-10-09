@@ -2610,6 +2610,26 @@ mod screen_time {
     }
 
     #[test]
+    fn turning_screen_time_off_asks_first() {
+        let settings = two_days();
+        settings.click_to_open(SWITCH_X, KEEP);
+        assert_eq!(
+            settings.get("org.meridian.behaviour", "screen-time"),
+            "true"
+        );
+        settings.keys(&["Escape"]);
+        settings.wait_still();
+        assert_eq!(
+            settings.get("org.meridian.behaviour", "screen-time"),
+            "true"
+        );
+        assert_eq!(settings.pixel(TODAY_X, HIGH), CHOSEN, "the week went");
+        settings.click_to_open(SWITCH_X, KEEP);
+        settings.keys(&["Tab", "Return"]);
+        settings.wait_value("org.meridian.behaviour", "screen-time", "false");
+    }
+
+    #[test]
     fn each_day_has_a_bar_as_long_as_its_time() {
         let settings = two_days();
         assert_eq!(settings.pixel(TODAY_X, HIGH), CHOSEN);

@@ -47,13 +47,20 @@ pub fn page() -> gtk::Widget {
         chosen: RefCell::new(day_name(&today(), 0)),
         monitor: OnceCell::new(),
     });
-    behaviour
-        .bind(
-            "screen-time",
-            &object::<adw::SwitchRow>(&builder, "keep"),
-            "active",
-        )
-        .build();
+    let keep = object::<adw::SwitchRow>(&builder, "keep");
+    behaviour.bind("screen-time", &keep, "active").get().build();
+    // Turned off, what was kept is forgotten, so that is asked first.
+    let kept = behaviour.clone();
+    keep.connect_active_notify(move |keep| {
+        if keep.is_active() == kept.boolean("screen-time") {
+            return;
+        }
+        if keep.is_active() {
+            let _ = kept.set_boolean("screen-time", true);
+            return;
+        }
+        glib::spawn_future_local(ask_to_forget(kept.clone(), keep.clone()));
+    });
     for group in ["week_group", "day_group"] {
         behaviour
             .bind(
@@ -76,6 +83,24 @@ pub fn page() -> gtk::Widget {
     }
     week.show();
     page
+}
+
+async fn ask_to_forget(behaviour: gio::Settings, keep: adw::SwitchRow) {
+    let alert = adw::AlertDialog::new(
+        Some(&gettext("Turn Off Screen Time?")),
+        Some(&gettext(
+            "The screen time kept on this computer is forgotten, and cannot be brought back.",
+        )),
+    );
+    alert.add_response("cancel", &gettext("_Cancel"));
+    alert.add_response("forget", &gettext("_Turn Off"));
+    alert.set_response_appearance("forget", adw::ResponseAppearance::Destructive);
+    alert.set_close_response("cancel");
+    if alert.choose_future(Some(&keep)).await == "forget" {
+        let _ = behaviour.set_boolean("screen-time", false);
+    } else {
+        keep.set_active(behaviour.boolean("screen-time"));
+    }
 }
 
 impl Week {
