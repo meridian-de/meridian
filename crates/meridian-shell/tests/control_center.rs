@@ -2822,6 +2822,19 @@ fn a_critical_one_stays() {
 }
 
 #[test]
+fn a_banner_stays_while_the_pointer_is_over_it() {
+    let center = Center::start();
+    let _notifier = Notifier::send(&center.session, false);
+    wait_until("a banner", || center.banner_shown());
+    let compositor = center.session.compositor();
+    compositor.move_pointer(BANNER.0, BANNER.1);
+    thread::sleep(Duration::from_secs(7));
+    assert!(center.banner_shown(), "the banner went under the pointer");
+    compositor.move_pointer(BANNER.0, 500);
+    wait_until("the banner to go", || !center.banner_shown());
+}
+
+#[test]
 fn a_click_on_the_banner_does_what_it_offers() {
     let center = Center::start();
     let notifier = Notifier::send(&center.session, false);
@@ -2857,6 +2870,37 @@ fn a_banner_fades_out_as_it_goes() {
         !far(pixel, backdrop)
     });
     assert!(between, "the banner went at once");
+    notifier.wait_heard(DISMISSED);
+}
+
+#[test]
+fn a_banner_comes_in_from_the_edge_of_the_display_and_goes_back_there() {
+    let center = Center::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
+    // Right of where a banner rests, drawn over by one fading in or out
+    // there.
+    let backdrop = center.screenshot().pixel(955, BANNER.1);
+    let at_edge = || !close_to(center.screenshot().pixel(955, BANNER.1), backdrop, 16);
+    let notifier = Notifier::send(&center.session, false);
+    let mut coming = false;
+    wait_until("a banner", || {
+        coming |= at_edge();
+        center.banner_shown() && !at_edge()
+    });
+    assert!(coming, "the banner came in where it rests");
+    thread::sleep(Duration::from_secs(1));
+    center
+        .session
+        .compositor()
+        .click(BANNER_CLICK.0, BANNER_CLICK.1);
+    let mut going = false;
+    wait_until("the banner to go", || {
+        going |= at_edge();
+        !center.banner_shown() && !at_edge()
+    });
+    assert!(going, "the banner went where it rested");
     notifier.wait_heard(DISMISSED);
 }
 

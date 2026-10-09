@@ -62,12 +62,16 @@ const STYLE: &str = include_str!("notifications.css");
 
 const BANNER_MSEC: u32 = 5000;
 const MOST_BANNERS: usize = 3;
-const BANNER_SHIFT: f64 = 12.0;
+const BANNER_EDGE: f64 = 32.0;
 const BANNER_SPACING: i32 = 8;
 const ICON_SIZE: i32 = 32;
 const LIST_HEIGHT: i32 = 320;
 const ROW_SPACING: i32 = 8;
 const ROW_SHIFT: f64 = 48.0;
+/// How long after the row over it each row starts to go when they all do,
+/// and the most rows that wait for the ones over them.
+const STAGGER_MSEC: u32 = 30;
+const MOST_STAGGERED: usize = 8;
 
 #[derive(Clone, Copy)]
 enum Reason {
@@ -132,6 +136,7 @@ struct Shown {
     id: u32,
     card: gtk::Box,
     when: gtk::Label,
+    msec: Option<u32>,
 }
 
 enum Row {
@@ -644,51 +649,7 @@ impl Notifications {
         }
     }
 
-    fn card(self: &Rc<Self>, notification: &Notification, banner: bool) -> Shown {
-        let card = gtk::Box::builder()
-            .spacing(12)
-            .css_classes(["notification"])
-            .build();
-        card.append(&icon_of(&notification.icon, notification.image.as_ref()));
-
-        let text = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(2)
-            .hexpand(true)
-            .build();
-        let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let app = gtk::Label::builder()
-            .label(&notification.app)
-            .css_classes(["app"])
-            .xalign(0.0)
-            .hexpand(true)
-            .build();
-        super::parts::shorten(&app);
-        top.append(&app);
-        let when = gtk::Label::builder()
-            .label(ago(notification.time))
-            .css_classes(["when"])
-            .build();
-        top.append(&when);
-        text.append(&top);
-        let summary = gtk::Label::builder()
-            .label(&notification.summary)
-            .css_classes(["summary"])
-            .lines(2)
-            .build();
-        let body = gtk::Label::builder()
-            .lines(3)
-            .visible(!notification.body.is_empty())
-            .build();
-        body.set_markup(&markup_of(&notification.body));
-        for label in [&summary, &body] {
-            label.set_xalign(0.0);
-            label.set_wrap(true);
-            label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-            super::parts::shorten(label);
-            text.append(label);
-        }
-
+    fn buttons(self: &Rc<Self>, notification: &Notification) -> gtk::Box {
         let buttons = gtk::Box::builder().spacing(6).margin_top(6).build();
         for (key, label) in &notification.actions {
             if key == "default" {
@@ -708,7 +669,17 @@ impl Notifications {
             buttons.append(&action);
         }
         buttons.set_visible(buttons.first_child().is_some());
-        text.append(&buttons);
+        buttons
+    }
+
+    fn card(self: &Rc<Self>, notification: &Notification, banner: bool) -> Shown {
+        let card = gtk::Box::builder()
+            .spacing(12)
+            .css_classes(["notification"])
+            .build();
+        card.append(&icon_of(&notification.icon, notification.image.as_ref()));
+        let (text, when) = text_of(notification);
+        text.append(&self.buttons(notification));
         card.append(&text);
 
         // A banner that goes leaves the notification in the list; one
@@ -749,7 +720,12 @@ impl Notifications {
             }
         });
         card.add_controller(click);
-        Shown { id, card, when }
+        Shown {
+            id,
+            card,
+            when,
+            msec: None,
+        }
     }
 
     fn show_list(self: &Rc<Self>) {
@@ -820,13 +796,19 @@ impl Notifications {
         });
         let any = !rows.is_empty();
         self.rows.replace(rows);
-        // Once the rows staying are known, for the last to go to close up
-        // with the heading.
-        for listed in gone {
-            self.leave(listed);
-        }
         if any {
+            for listed in gone {
+                let thrown = match &listed.row {
+                    Row::Notification(shown) => !notifications
+                        .iter()
+                        .any(|notification| notification.id == shown.id),
+                    Row::More(..) => false,
+                };
+                self.leave(listed, thrown);
+            }
             self.reveal_section(true);
+        } else {
+            self.leave_all(gone);
         }
         self.emit(LOCK_SCREEN, "Changed", None);
     }
@@ -872,26 +854,40 @@ impl Notifications {
         }
     }
 
-    fn leave(self: &Rc<Self>, listed: Listed) {
+    fn leave(self: &Rc<Self>, listed: Listed, thrown: bool) {
         let Listed { room, slide, .. } = listed;
+        let aside = if thrown {
+            f64::from(slide.width())
+        } else {
+            ROW_SHIFT
+        };
+        slide.show(false, Pose::moved(aside, 0.0), Spring::SWIFT, || ());
+        self.close_up(&room);
+    }
+
+    fn leave_all(self: &Rc<Self>, gone: Vec<Listed>) {
+        let mut last = Duration::ZERO;
+        for (index, Listed { room, slide, .. }) in gone.into_iter().enumerate() {
+            self.waiting.borrow_mut().push(room);
+            last = stagger(index);
+            let throw = move || {
+                let aside = f64::from(slide.width());
+                slide.show(false, Pose::moved(aside, 0.0), Spring::SWIFT, || ());
+            };
+            if last.is_zero() {
+                throw();
+            } else {
+                glib::timeout_add_local_once(last, throw);
+            }
+        }
         let weak = Rc::downgrade(self);
-        slide.show(
-            false,
-            Pose::moved(ROW_SHIFT, 0.0),
-            Spring::SWIFT,
-            move || {
-                let Some(notifications) = weak.upgrade() else {
-                    return;
-                };
-                // The last to go close up with the heading over them, as one.
-                if notifications.rows.borrow().is_empty() {
-                    notifications.waiting.borrow_mut().push(room.clone());
-                    notifications.reveal_section(false);
-                } else {
-                    notifications.close_up(&room);
-                }
-            },
-        );
+        glib::timeout_add_local_once(last, move || {
+            if let Some(notifications) = weak.upgrade()
+                && notifications.rows.borrow().is_empty()
+            {
+                notifications.reveal_section(false);
+            }
+        });
     }
 
     fn close_up(self: &Rc<Self>, room: &Reveal) {
@@ -942,25 +938,36 @@ impl Notifications {
     }
 
     fn show_banner(self: &Rc<Self>, notification: &Notification) {
-        let shown = self.card(notification, true);
-        let slide = Slide::new(&shown.card);
+        let mut shown = self.card(notification, true);
         // Under each, inside what closes up, so none is left between.
-        slide.set_margin_bottom(BANNER_SPACING);
-        slide.set_opacity(0.0);
+        shown.card.set_margin_bottom(BANNER_SPACING);
         let room = Reveal::new(gtk::Orientation::Vertical);
-        room.set_child(&slide);
+        room.set_child(&shown.card);
+        let slide = Slide::new(&room);
+        slide.set_opacity(0.0);
         let alone = self.banners.first_child().is_none();
-        self.banners.prepend(&room);
+        self.banners.prepend(&slide);
         self.glass
             .make(&shown.card, Corners::Radius(24), Tier::Card);
-        let fade_in =
-            move || slide.show(true, Pose::moved(BANNER_SHIFT, 0.0), Spring::SWIFT, || ());
+        // Shown first, for what moves to have frames to move on.
+        self.show_banner_window();
         if alone {
             room.set_open(true);
-            fade_in();
         } else {
-            room.open_to(true, fade_in);
+            room.open_to(true, || ());
         }
+        let aside = f64::from(slide.measure(gtk::Orientation::Horizontal, -1).1) + BANNER_EDGE;
+        slide.show(true, Pose::moved(aside, 0.0), Spring::SWIFT, || ());
+        if !notification.critical {
+            shown.msec = Some(
+                u32::try_from(notification.timeout)
+                    .ok()
+                    .filter(|&msec| msec > 0)
+                    .unwrap_or_else(|| motion::at_speed(BANNER_MSEC)),
+            );
+        }
+        self.hold_while_pointed_at(&slide, notification.id);
+        let (id, msec) = (shown.id, shown.msec);
         self.shown_banners.borrow_mut().insert(0, shown);
         // The oldest give way.
         loop {
@@ -973,15 +980,13 @@ impl Notifications {
             };
             self.drop_banner(oldest);
         }
-        self.show_banner_window();
-        if notification.critical {
-            return;
+        if let Some(msec) = msec {
+            self.time_out(id, msec);
         }
-        let msec = u32::try_from(notification.timeout)
-            .ok()
-            .filter(|&msec| msec > 0)
-            .unwrap_or_else(|| motion::at_speed(BANNER_MSEC));
-        let (weak, id) = (Rc::downgrade(self), notification.id);
+    }
+
+    fn time_out(self: &Rc<Self>, id: u32, msec: u32) {
+        let weak = Rc::downgrade(self);
         let timeout = glib::timeout_add_local_once(Duration::from_millis(msec.into()), move || {
             let Some(notifications) = weak.upgrade() else {
                 return;
@@ -996,7 +1001,37 @@ impl Notifications {
                 notifications.drop_banner(id);
             }
         });
-        self.timeouts.borrow_mut().insert(notification.id, timeout);
+        if let Some(before) = self.timeouts.borrow_mut().insert(id, timeout) {
+            before.remove();
+        }
+    }
+
+    fn hold_while_pointed_at(self: &Rc<Self>, banner: &impl IsA<gtk::Widget>, id: u32) {
+        let motion = gtk::EventControllerMotion::new();
+        let weak = Rc::downgrade(self);
+        motion.connect_enter(move |_, _, _| {
+            if let Some(notifications) = weak.upgrade()
+                && let Some(timeout) = notifications.timeouts.borrow_mut().remove(&id)
+            {
+                timeout.remove();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        motion.connect_leave(move |_| {
+            let Some(notifications) = weak.upgrade() else {
+                return;
+            };
+            let msec = notifications
+                .shown_banners
+                .borrow()
+                .iter()
+                .find(|shown| shown.id == id)
+                .and_then(|shown| shown.msec);
+            if let Some(msec) = msec {
+                notifications.time_out(id, msec);
+            }
+        });
+        banner.add_controller(motion);
     }
 
     fn drop_banner(self: &Rc<Self>, id: u32) {
@@ -1010,39 +1045,31 @@ impl Notifications {
             dropped
         };
         for shown in dropped {
-            let Some(slide) = shown.card.parent().and_downcast::<Slide>() else {
+            let Some(room) = shown.card.parent().and_downcast::<Reveal>() else {
                 continue;
             };
-            let Some(room) = slide.parent().and_downcast::<Reveal>() else {
+            let Some(slide) = room.parent().and_downcast::<Slide>() else {
                 continue;
             };
-            let (weak, card) = (Rc::downgrade(self), shown.card);
-            slide.show(
-                false,
-                Pose::moved(BANNER_SHIFT, 0.0),
-                Spring::SWIFT,
-                move || {
-                    let Some(notifications) = weak.upgrade() else {
-                        return;
-                    };
-                    notifications.glass.unmake(&card);
-                    room.open_to(
-                        false,
-                        glib::clone!(
-                            #[weak]
-                            notifications,
-                            #[weak]
-                            room,
-                            move || {
-                                if room.parent().is_some() {
-                                    notifications.banners.remove(&room);
-                                }
-                                notifications.show_banner_window();
-                            }
-                        ),
-                    );
-                },
-            );
+            // The lowest leaves its room as it is, with none under it to
+            // move up.
+            if slide.next_sibling().is_some() {
+                room.open_to(false, || ());
+            }
+            let (weak, card, gone) = (Rc::downgrade(self), shown.card, slide.downgrade());
+            let aside = f64::from(slide.width()) + BANNER_EDGE;
+            slide.show(false, Pose::moved(aside, 0.0), Spring::SWIFT, move || {
+                let Some(notifications) = weak.upgrade() else {
+                    return;
+                };
+                notifications.glass.unmake(&card);
+                if let Some(slide) = gone.upgrade()
+                    && slide.parent().is_some()
+                {
+                    notifications.banners.remove(&slide);
+                }
+                notifications.show_banner_window();
+            });
         }
     }
 
@@ -1060,6 +1087,47 @@ impl Notifications {
             self.window.set_visible(false);
         }
     }
+}
+
+fn text_of(notification: &Notification) -> (gtk::Box, gtk::Label) {
+    let text = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .build();
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let app = gtk::Label::builder()
+        .label(&notification.app)
+        .css_classes(["app"])
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+    super::parts::shorten(&app);
+    top.append(&app);
+    let when = gtk::Label::builder()
+        .label(ago(notification.time))
+        .css_classes(["when"])
+        .build();
+    top.append(&when);
+    text.append(&top);
+    let summary = gtk::Label::builder()
+        .label(&notification.summary)
+        .css_classes(["summary"])
+        .lines(2)
+        .build();
+    let body = gtk::Label::builder()
+        .lines(3)
+        .visible(!notification.body.is_empty())
+        .build();
+    body.set_markup(&markup_of(&notification.body));
+    for label in [&summary, &body] {
+        label.set_xalign(0.0);
+        label.set_wrap(true);
+        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        super::parts::shorten(label);
+        text.append(label);
+    }
+    (text, when)
 }
 
 fn inset_when_shown(glass: &Rc<Glass>, widget: &impl IsA<gtk::Widget>) {
@@ -1154,6 +1222,11 @@ fn by_app(notifications: &[Notification]) -> Vec<(String, Vec<Notification>)> {
         }
     }
     groups
+}
+
+fn stagger(index: usize) -> Duration {
+    let rows = u32::try_from(index.min(MOST_STAGGERED)).unwrap_or(0);
+    Duration::from_millis(motion::at_speed(STAGGER_MSEC * rows).into())
 }
 
 fn more_label(app: &str, more: usize, expanded: bool) -> String {

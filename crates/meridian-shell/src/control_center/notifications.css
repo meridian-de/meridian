@@ -2,9 +2,10 @@ window.banners {
     background: none;
 }
 /* Room around the cards for all of their shadows, with the space under
- * the last. */
-.banners {
-    margin: 8px 12px 8px;
+ * the last: in the box, for a banner coming in from the edge of the
+ * display to be seen all the way. */
+box.banners {
+    margin: 16px 24px 16px;
 }
 .notification {
     padding: 12px 10px 12px 14px;
