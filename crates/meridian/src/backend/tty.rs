@@ -97,6 +97,11 @@ const LEAVING: Duration = Duration::from_secs(1);
 /// pace.
 const GAME_HOLD: Duration = Duration::from_millis(33);
 
+/// Margin a frame's drawing starts ahead of its refresh beyond the longest
+/// recent draw, and the least lead there is.
+const DRAW_MARGIN: Duration = Duration::from_millis(1);
+const LEAST_LEAD: Duration = Duration::from_millis(2);
+
 const CLOSEFB: libc::c_ulong = 0xC008_64D0;
 
 const AMDGPU_SCHED: libc::c_ulong = 0x4010_6455;
@@ -439,6 +444,42 @@ impl Tty {
         self.session.is_active() && self.screens.iter().any(|screen| screen.queued)
     }
 
+    /// Whether a frame drawn now could be queued on some display.
+    pub fn takes_frame(&self) -> bool {
+        !self.session.is_active()
+            || self.screens.is_empty()
+            || self.screens.iter().any(|screen| !screen.queued)
+    }
+
+    /// When the next frame is to be drawn: at the earliest deadline of the
+    /// lit displays free to take one, else of those waiting to show one.
+    /// `draw` is the longest a frame took to draw lately.
+    pub fn frame_due(&self, now: Instant, draw: Duration) -> Option<Instant> {
+        if !self.session.is_active() {
+            return None;
+        }
+        let lit = || self.screens.iter().filter(|screen| !screen.dark);
+        let due = |screen: &Screen| {
+            let period = refresh_period(&screen.output).unwrap_or(FRAME);
+            let variable = screen
+                .drm
+                .with_compositor(|compositor| compositor.vrr_enabled());
+            deadline(
+                now,
+                screen.refreshed,
+                period,
+                lead(draw, period),
+                variable,
+                screen.queued,
+            )
+        };
+        lit()
+            .filter(|screen| !screen.queued)
+            .map(due)
+            .min()
+            .or_else(|| lit().map(due).min())
+    }
+
     /// When a display holding what changed for a game's next frame shows it
     /// anyway, if one does.
     pub fn take_held(&mut self) -> Option<Instant> {
@@ -611,6 +652,30 @@ fn shown_at(now: Instant, refreshed: Instant, period: Duration, variable: bool) 
     let periods = (now - refreshed).as_nanos().div_ceil(period.as_nanos());
     u64::try_from(periods * period.as_nanos())
         .map_or(now, |since| refreshed + Duration::from_nanos(since))
+}
+
+fn deadline(
+    now: Instant,
+    refreshed: Instant,
+    period: Duration,
+    lead: Duration,
+    variable: bool,
+    queued: bool,
+) -> Instant {
+    if variable && !queued {
+        return now;
+    }
+    let mut refresh = shown_at(now, refreshed, period, false);
+    if queued {
+        refresh += period;
+    }
+    refresh
+        .checked_sub(lead)
+        .map_or(now, |deadline| deadline.max(now))
+}
+
+fn lead(draw: Duration, period: Duration) -> Duration {
+    (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(period / 2)
 }
 
 impl Drop for Tty {
@@ -961,7 +1026,7 @@ impl State {
             self.shell.performance.shown(refreshed, late);
         }
         if self.frame_queued() {
-            self.frame();
+            self.queue_frame();
         }
     }
 }
@@ -1408,6 +1473,55 @@ mod tests {
             shown_at(refreshed + PERIOD * 10, refreshed, PERIOD, false),
             refreshed + PERIOD * 10
         );
+    }
+
+    #[test]
+    fn drawing_starts_the_lead_ahead_of_the_next_refresh() {
+        let refreshed = Instant::now();
+        let due = deadline(refreshed + MS, refreshed, PERIOD, 2 * MS, false, false);
+        assert_eq!(due + 2 * MS, refreshed + PERIOD);
+    }
+
+    #[test]
+    fn after_a_rest_the_deadline_is_on_the_grid() {
+        let refreshed = Instant::now();
+        let now = refreshed + PERIOD * 10 + MS;
+        let due = deadline(now, refreshed, PERIOD, 2 * MS, false, false);
+        assert_eq!(due + 2 * MS, refreshed + PERIOD * 11);
+    }
+
+    #[test]
+    fn a_deadline_already_passed_draws_now() {
+        let refreshed = Instant::now();
+        let now = refreshed + 5 * MS;
+        assert_eq!(deadline(now, refreshed, PERIOD, 3 * MS, false, false), now);
+    }
+
+    #[test]
+    fn with_a_frame_waiting_the_deadline_is_for_the_refresh_after() {
+        let refreshed = Instant::now();
+        let now = refreshed + MS;
+        let due = deadline(now, refreshed, PERIOD, 2 * MS, false, true);
+        assert_eq!(due + 2 * MS, refreshed + PERIOD * 2);
+    }
+
+    #[test]
+    fn under_vrr_there_is_no_lead() {
+        let refreshed = Instant::now();
+        let now = refreshed + MS;
+        assert_eq!(deadline(now, refreshed, PERIOD, 2 * MS, true, false), now);
+        // The loop sleeps until the frame waiting is shown.
+        assert!(deadline(now, refreshed, PERIOD, 2 * MS, true, true) > now);
+    }
+
+    #[test]
+    fn the_lead_is_a_draw_and_a_half_and_a_margin_within_bounds() {
+        assert_eq!(lead(Duration::ZERO, PERIOD), LEAST_LEAD);
+        assert_eq!(lead(MS, PERIOD), Duration::from_micros(2_500));
+        assert_eq!(lead(10 * MS, PERIOD), PERIOD / 2);
+        // Above 250 Hz half a period is less than the least lead.
+        let fast = Duration::from_micros(2_778);
+        assert_eq!(lead(Duration::ZERO, fast), fast / 2);
     }
 
     #[test]

@@ -138,6 +138,17 @@ impl Performance {
         }
     }
 
+    /// The longest a frame that changed the picture took to draw over the
+    /// last second.
+    pub fn longest_draw(&self, now: Instant) -> Duration {
+        self.frames
+            .iter()
+            .filter(|frame| now.saturating_duration_since(frame.drawn) <= SPAN)
+            .map(|frame| frame.drawing)
+            .max()
+            .unwrap_or_default()
+    }
+
     /// Writes the numbers down again, now and then, while shown, dark on a
     /// light style.
     pub fn write(&mut self, now: Instant, dark: bool) {
@@ -350,5 +361,7 @@ mod tests {
         let summary = performance.summary(start + 20 * MS);
         assert_eq!(summary.flips, None);
         assert!(describe(&summary).contains("shown     -"));
+        assert_eq!(performance.longest_draw(start + 20 * MS), 3 * MS);
+        assert_eq!(performance.longest_draw(start + 1005 * MS), 2 * MS);
     }
 }

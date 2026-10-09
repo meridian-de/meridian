@@ -978,13 +978,14 @@ impl State {
         most: Option<Duration>,
     ) -> anyhow::Result<()> {
         let now = Instant::now();
-        // A display about to show a frame says when it has, and the next
-        // is drawn then; the refresh is only there in case it never does.
+        // While every display is about to show a frame, the next waits for
+        // one to say it has; the deadline after that is only there in case
+        // none ever does.
         let due = self.next_frame.map(|due| {
-            if self.backend.awaits_frame() {
-                now + self.refresh()
-            } else {
+            if self.backend.takes_frame() {
                 due
+            } else {
+                self.frame_due(now).unwrap_or(now + self.refresh())
             }
         });
         let deadline = match (due, most.map(|most| now + most)) {
@@ -1001,7 +1002,7 @@ impl State {
         if deadline.is_none_or(|deadline| now < deadline) {
             self.queue_frame();
         }
-        if self.next_frame.is_some_and(|due| due <= now) && !self.backend.awaits_frame() {
+        if self.next_frame.is_some_and(|due| due <= now) && self.backend.takes_frame() {
             self.frame();
         }
         self.flush();
@@ -1014,7 +1015,15 @@ impl State {
     }
 
     pub(crate) fn queue_frame(&mut self) {
-        self.frame_at(self.last_frame + self.refresh());
+        let due = self
+            .frame_due(Instant::now())
+            .unwrap_or(self.last_frame + self.refresh());
+        self.frame_at(due);
+    }
+
+    fn frame_due(&self, now: Instant) -> Option<Instant> {
+        let draw = self.shell.performance.longest_draw(now);
+        self.backend.frame_due(now, draw)
     }
 
     fn frame_at(&mut self, at: Instant) {
@@ -1124,15 +1133,18 @@ impl State {
         }
     }
 
-    pub(crate) fn frame_early(&mut self, half_a_refresh_on: bool) {
+    pub(crate) fn frame_early(&mut self, input: bool) {
         if self.early_frame || !matches!(self.backend, Backend::Tty(_)) {
             return;
         }
         self.early_frame = true;
         self.loop_handle.insert_idle(move |state| {
             state.early_frame = false;
-            let rested = !half_a_refresh_on || state.last_frame.elapsed() >= state.refresh() / 2;
-            if !state.backend.awaits_frame() && rested {
+            let due = !input || {
+                state.queue_frame();
+                state.next_frame.is_some_and(|due| due <= Instant::now())
+            };
+            if state.backend.takes_frame() && due {
                 // Input and replies reach clients before the frame is drawn.
                 state.flush();
                 state.frame();

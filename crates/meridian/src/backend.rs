@@ -8,7 +8,7 @@ pub mod nested;
 mod rhythm;
 pub mod tty;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::bail;
 use smithay::{
@@ -133,6 +133,25 @@ impl Backend {
         match self {
             Self::Headless(_) | Self::Nested(_) => false,
             Self::Tty(tty) => tty.awaits_frame(),
+        }
+    }
+
+    /// Whether a frame drawn now could be shown: on displays that show
+    /// what is queued at their next refresh, while one has shown its last.
+    pub fn takes_frame(&self) -> bool {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => true,
+            Self::Tty(tty) => tty.takes_frame(),
+        }
+    }
+
+    /// When the next frame is best drawn, where displays refresh on a grid
+    /// of their own: late enough to be fresh, early enough for a frame
+    /// taking `draw` to make the refresh.
+    pub fn frame_due(&self, now: Instant, draw: Duration) -> Option<Instant> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.frame_due(now, draw),
         }
     }
 
