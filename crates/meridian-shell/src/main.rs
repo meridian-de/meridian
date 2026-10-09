@@ -14,6 +14,7 @@ mod menu;
 mod motion;
 mod overlays;
 mod painted;
+mod pairing;
 mod panel;
 mod picker;
 #[cfg(test)]
@@ -129,6 +130,7 @@ struct Started {
     _accent: Option<Rc<Accent>>,
     _cursor: Option<Rc<cursor::Cursor>>,
     _sounds: Rc<sounds::Changes>,
+    _pairing: Rc<pairing::Pairing>,
 }
 
 fn main() -> glib::ExitCode {
@@ -183,6 +185,7 @@ fn main() -> glib::ExitCode {
             _accent: shell.glass.accent().and_then(Accent::follow),
             _cursor: cursor::Cursor::follow(),
             _sounds: sounds::Changes::follow(),
+            _pairing: pairing::Pairing::start(&shell),
         }));
         let bell = gio::SimpleAction::new("bell", None);
         bell.connect_activate(|_, _| control_center::alerts::ring_bell());

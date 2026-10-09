@@ -167,6 +167,11 @@ const BLUETOOTH_DEVICE_XML: &str = r#"<node><interface name="org.bluez.Device1">
   <property name="Icon" type="s" access="read"/>
 </interface></node>"#;
 
+const AGENT_MANAGER_XML: &str = r#"<node><interface name="org.bluez.AgentManager1">
+  <method name="RegisterAgent"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+  <method name="RequestDefaultAgent"><arg type="o" direction="in"/></method>
+</interface></node>"#;
+
 const PLAYER_NAME: &str = "org.mpris.MediaPlayer2.tester";
 const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
 const APPLICATION_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2">
@@ -464,6 +469,7 @@ fn bluez(session: &Session) -> Service {
     let objects = (objects,).to_variant();
     Service::builder("org.bluez")
         .object("/", OBJECT_MANAGER_XML, move |_| Ok(Some(objects.clone())))
+        .object("/org/bluez", AGENT_MANAGER_XML, |_| Ok(None))
         .properties(ADAPTER, ADAPTER_XML, &adapter)
         .object_with_properties(
             HEADPHONES,
@@ -1707,6 +1713,94 @@ fn a_secured_network_asks_for_its_password() {
     assert_eq!(point.as_str(), HOME);
     let password = settings["802-11-wireless-security"]["psk"].get::<String>();
     assert_eq!(password.as_deref(), Some("hunter22"));
+}
+
+fn ask_agent(
+    center: &Center,
+    connection: &gio::DBusConnection,
+    method: &str,
+    parameters: &[Variant],
+) -> thread::JoinHandle<Result<Variant, glib::Error>> {
+    let default = wait_called(center.bluez(), "RequestDefaultAgent");
+    let shell = default.sender.expect("the shell's name");
+    let agent = default.parameters.child_value(0);
+    let (connection, method) = (connection.clone(), method.to_owned());
+    let parameters = Variant::tuple_from_iter(
+        std::iter::once(path(HEADPHONES).to_variant()).chain(parameters.iter().cloned()),
+    );
+    thread::spawn(move || {
+        connection.call_sync(
+            Some(&shell),
+            agent.str().expect("an object path"),
+            "org.bluez.Agent1",
+            &method,
+            Some(&parameters),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+    })
+}
+
+fn wait_asked(center: &Center, before: [u8; 3]) {
+    wait_until("a question asked", || {
+        center.screenshot().pixel(20, 300) != before
+    });
+    center.session.compositor().settle();
+}
+
+#[test]
+fn a_passkey_typed_pairs_the_device() {
+    let center = Center::start();
+    let before = center.screenshot().pixel(20, 300);
+    let asked = ask_agent(&center, center.bluez().connection(), "RequestPasskey", &[]);
+    wait_asked(&center, before);
+    let compositor = center.session.compositor();
+    compositor.type_text("012345");
+    compositor.tap("Return");
+    let passkey = asked.join().unwrap().expect("a passkey");
+    assert_eq!(passkey.get::<(u32,)>(), Some((12345,)));
+}
+
+#[test]
+fn a_passkey_to_compare_left_refuses_the_pairing() {
+    let center = Center::start();
+    let before = center.screenshot().pixel(20, 300);
+    let asked = ask_agent(
+        &center,
+        center.bluez().connection(),
+        "RequestConfirmation",
+        &[123_456u32.to_variant()],
+    );
+    wait_asked(&center, before);
+    center.key("Escape");
+    let refused = asked.join().unwrap().expect_err("refused");
+    assert_eq!(
+        gio::DBusError::remote_error(&refused).as_deref(),
+        Some("org.bluez.Error.Rejected")
+    );
+}
+
+#[test]
+fn only_bluez_asks_the_pairing_agent() {
+    let center = Center::start();
+    let stranger = gio::DBusConnection::for_address_sync(
+        center.session.system_bus().address(),
+        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+        None,
+        gio::Cancellable::NONE,
+    )
+    .expect("a connection of another program");
+    let refused = ask_agent(&center, &stranger, "RequestAuthorization", &[])
+        .join()
+        .unwrap()
+        .expect_err("refused");
+    assert_eq!(
+        gio::DBusError::remote_error(&refused).as_deref(),
+        Some("org.freedesktop.DBus.Error.AccessDenied")
+    );
 }
 
 #[test]

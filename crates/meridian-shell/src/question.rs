@@ -4,7 +4,10 @@
 //! Cancel or a click beside the card leaves it unanswered. The card is there
 //! at once, and fades out as one with what it asks.
 
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use adw::prelude::*;
 use gtk::gdk;
@@ -39,18 +42,59 @@ pub struct Question {
     pub extra: Option<gtk::Widget>,
 }
 
+/// A question asked, which can be taken away before it is answered.
+#[derive(Clone, Default)]
+pub struct Asked(Rc<Taken>);
+
+#[derive(Default)]
+struct Taken {
+    leave: RefCell<Option<Rc<dyn Fn()>>>,
+    left: RefCell<Option<Box<dyn FnOnce()>>>,
+    away: Cell<bool>,
+}
+
+impl Asked {
+    /// Takes the question away unanswered, as if it were left.
+    pub fn dismiss(&self) {
+        self.0.away.set(true);
+        if let Some(leave) = self.0.leave.take() {
+            leave();
+        }
+    }
+}
+
 impl Question {
     /// Shows it on the display the pointer is on; `answered` runs once it
     /// is answered, never when it is left.
-    pub fn ask(self, shell: &Rc<Shell>, answered: impl FnOnce() + 'static) {
-        let shell = Rc::clone(shell);
-        glib::spawn_future_local(async move {
-            let connector = session::pointer_output().await.ok();
-            self.show(&shell, connector.as_deref(), answered);
-        });
+    pub fn ask(self, shell: &Rc<Shell>, answered: impl FnOnce() + 'static) -> Asked {
+        self.ask_or_leave(shell, answered, || ())
     }
 
-    fn show(self, shell: &Rc<Shell>, connector: Option<&str>, answered: impl FnOnce() + 'static) {
+    /// As [`Question::ask`]; `left` runs once it is left unanswered or
+    /// dismissed.
+    pub fn ask_or_leave(
+        self,
+        shell: &Rc<Shell>,
+        answered: impl FnOnce() + 'static,
+        left: impl FnOnce() + 'static,
+    ) -> Asked {
+        let (shell, asked) = (Rc::clone(shell), Asked::default());
+        asked.0.left.replace(Some(Box::new(left)));
+        let shown = asked.clone();
+        glib::spawn_future_local(async move {
+            let connector = session::pointer_output().await.ok();
+            self.show(&shell, connector.as_deref(), &shown, answered);
+        });
+        asked
+    }
+
+    fn show(
+        self,
+        shell: &Rc<Shell>,
+        connector: Option<&str>,
+        asked: &Asked,
+        answered: impl FnOnce() + 'static,
+    ) {
         let monitor = gdk::Display::default().and_then(|display| {
             display
                 .monitors()
@@ -79,9 +123,14 @@ impl Question {
         layer.set_child(Some(&card));
         let unfold = Rc::new(motion::Unfold::new(&layer, &inside));
         unfold.set(false);
-        let leave = {
+        let leave: Rc<dyn Fn()> = {
             let (layer, card, unfold) = (layer.downgrade(), card.downgrade(), Rc::clone(&unfold));
+            let taken = Rc::downgrade(&asked.0);
             Rc::new(move || {
+                let left = taken.upgrade().and_then(|taken| taken.left.take());
+                if let Some(left) = left {
+                    left();
+                }
                 let (Some(layer), Some(card)) = (layer.upgrade(), card.upgrade()) else {
                     return;
                 };
@@ -95,11 +144,15 @@ impl Question {
             &cancel
         }));
 
-        let answered = std::cell::Cell::new(Some(answered));
+        let answered = Cell::new(Some(answered));
+        let taken = Rc::downgrade(&asked.0);
         answer.connect_clicked(glib::clone!(
             #[strong]
             leave,
             move |_| {
+                if let Some(taken) = taken.upgrade() {
+                    taken.left.take();
+                }
                 leave();
                 if let Some(answered) = answered.take() {
                     answered();
@@ -111,37 +164,14 @@ impl Question {
             leave,
             move |_| leave()
         ));
-        let keys = gtk::EventControllerKey::new();
-        keys.connect_key_pressed(glib::clone!(
-            #[strong]
-            leave,
-            move |_, key, _, _| {
-                if key == gdk::Key::Escape {
-                    leave();
-                    return glib::Propagation::Stop;
-                }
-                glib::Propagation::Proceed
-            }
-        ));
-        layer.add_controller(keys);
-        let beside = gtk::GestureClick::builder().button(0).build();
-        beside.connect_released(glib::clone!(
-            #[weak]
-            layer,
-            #[weak]
-            card,
-            move |_, _, x, y| {
-                let on_card = card.compute_bounds(&layer).is_some_and(|bounds| {
-                    bounds.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
-                });
-                if !on_card {
-                    leave();
-                }
-            }
-        ));
-        layer.add_controller(beside);
+        leave_by_escape_or_beside(&layer, &card, &leave);
 
         self.glaze(shell, &card, &cancel, &answer);
+        if asked.0.away.get() {
+            leave();
+            return;
+        }
+        asked.0.leave.replace(Some(Rc::clone(&leave)));
         layer.present();
         unfold.set(true);
         match &self.extra {
@@ -209,4 +239,39 @@ impl Question {
         inside.append(&buttons);
         (card, inside, cancel, answer)
     }
+}
+
+fn leave_by_escape_or_beside(layer: &gtk::Window, card: &gtk::Box, leave: &Rc<dyn Fn()>) {
+    let leave = Rc::clone(leave);
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(glib::clone!(
+        #[strong]
+        leave,
+        move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                leave();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        }
+    ));
+    layer.add_controller(keys);
+    let beside = gtk::GestureClick::builder().button(0).build();
+    beside.connect_released(glib::clone!(
+        #[weak]
+        layer,
+        #[weak]
+        card,
+        #[strong]
+        leave,
+        move |_, _, x, y| {
+            let on_card = card.compute_bounds(&layer).is_some_and(|bounds| {
+                bounds.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
+            });
+            if !on_card {
+                leave();
+            }
+        }
+    ));
+    layer.add_controller(beside);
 }
