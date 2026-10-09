@@ -90,10 +90,9 @@ editablelabel.app-grid-folder-title > stack > text {
     background-color: var(--control-fill);
     outline: none;
 }
-/* A folder shows where an icon dragged goes by its icons making room, not
-   by an outline. */
-.app-grid-folder:drop(active),
-.app-grid-folder :drop(active) {
+/* Where an icon dragged goes shows by the icons making room, not by an
+   outline. */
+window.app-grid :drop(active) {
     box-shadow: none;
     outline: none;
 }
