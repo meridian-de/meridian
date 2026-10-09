@@ -1,7 +1,7 @@
-//! The details of a Wi-Fi network joined before: how it is joined now, if
-//! it is; joining it by itself, metered and the private address, written
-//! back to its saved connection; its password, and a QR code a phone joins
-//! it from; and forgetting it.
+//! The details of a saved connection, a Wi-Fi network, a cable's or a VPN:
+//! how it is in use now, if it is; joining it by itself, metered and, for
+//! Wi-Fi, the private address, written back to it; a Wi-Fi network's
+//! password, and a QR code a phone joins it from; and forgetting it.
 
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
@@ -11,11 +11,13 @@ use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
     bus::{self, Properties, get, path_of},
-    network::{CONNECTION, Known, Nm, SERVICE},
+    network::{CONNECTION, Nm, SERVICE},
     rows::{builder, object},
 };
 
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+const WIRED: &str = "org.freedesktop.NetworkManager.Device.Wired";
+const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const IP4_CONFIG: &str = "org.freedesktop.NetworkManager.IP4Config";
 const IP6_CONFIG: &str = "org.freedesktop.NetworkManager.IP6Config";
@@ -24,10 +26,26 @@ const PRIVATE_ADDRESSES: [&str; 3] = ["permanent", "stable", "random"];
 
 type Settings = HashMap<String, HashMap<String, glib::Variant>>;
 
+/// Where a connection is in use now, to read how from.
+#[derive(Clone)]
+pub enum InUse {
+    /// Wi-Fi, on the device, through the access point.
+    Wifi { device: String, point: String },
+    /// A cable, a phone or a modem, on the device.
+    Device { device: String },
+    /// A VPN, by its active connection.
+    Vpn { active: String },
+}
+
 struct Joined {
     addresses: Vec<String>,
     router: String,
     dns: Vec<String>,
+    speed: Option<u32>,
+    point: Option<Point>,
+}
+
+struct Point {
     strength: u8,
     frequency: u32,
     security: String,
@@ -36,12 +54,13 @@ struct Joined {
 struct Details {
     nm: Rc<Nm>,
     path: String,
-    ssid: String,
+    ssid: std::cell::RefCell<String>,
     dialog: adw::Dialog,
     joined_group: adw::PreferencesGroup,
     address: adw::ActionRow,
     router: adw::ActionRow,
     dns: adw::ActionRow,
+    speed: adw::ActionRow,
     signal: adw::ActionRow,
     band: adw::ActionRow,
     security: adw::ActionRow,
@@ -52,27 +71,30 @@ struct Details {
     password: adw::ActionRow,
     reveal: gtk::Button,
     share: adw::ButtonRow,
+    forget: gtk::Button,
     showing: Cell<bool>,
 }
 
-/// Shows the details of `known`, joined now on `device` through `point`
-/// if they are given.
+/// Shows the details of the connection saved at `path`, called `title`,
+/// with how it is used now if it is.
 pub fn show(
     nm: &Rc<Nm>,
-    known: &Known,
-    joined: Option<(String, String)>,
+    path: &str,
+    title: &str,
+    in_use: Option<InUse>,
     parent: &impl IsA<gtk::Widget>,
 ) {
-    let builder = builder("wifi-network");
+    let builder = builder("connection-details");
     let details = Rc::new(Details {
         nm: Rc::clone(nm),
-        path: known.path.clone(),
-        ssid: String::from_utf8_lossy(&known.ssid).into_owned(),
+        path: path.to_owned(),
+        ssid: std::cell::RefCell::default(),
         dialog: object(&builder, "dialog"),
         joined_group: object(&builder, "joined_group"),
         address: object(&builder, "address"),
         router: object(&builder, "router"),
         dns: object(&builder, "dns"),
+        speed: object(&builder, "speed"),
         signal: object(&builder, "signal"),
         band: object(&builder, "band"),
         security: object(&builder, "security"),
@@ -83,18 +105,18 @@ pub fn show(
         password: object(&builder, "password"),
         reveal: object(&builder, "reveal"),
         share: object(&builder, "share"),
+        forget: object(&builder, "forget"),
         showing: Cell::new(true),
     });
-    details.dialog.set_title(&known.name);
+    details.dialog.set_title(title);
     details.connect();
     // Kept while the dialog is open, whose controls only point to it.
     let held = std::cell::RefCell::new(Some(Rc::clone(&details)));
     details.dialog.connect_closed(move |_| {
         held.take();
     });
-    let forget: gtk::Button = object(&builder, "forget");
     let weak = Rc::downgrade(&details);
-    forget.connect_clicked(move |_| {
+    details.forget.connect_clicked(move |_| {
         if let Some(details) = weak.upgrade() {
             details.nm.call(&details.path, CONNECTION, "Delete", None);
             details.dialog.close();
@@ -108,8 +130,8 @@ pub fn show(
         };
         let settings = saved(&connection, &read.path).await;
         read.show_saved(&settings);
-        if let Some((device, point)) = joined {
-            let joined = joined_now(&connection, &device, &point).await;
+        if let Some(in_use) = in_use {
+            let joined = joined_now(&connection, &in_use).await;
             read.show_joined(&joined);
         }
         read.dialog.present(Some(&parent));
@@ -170,7 +192,7 @@ impl Details {
             if let Some(details) = weak.upgrade() {
                 glib::spawn_future_local(async move {
                     if let Some(password) = details.password().await {
-                        share(&details.ssid, &password, &details.dialog);
+                        share(&details.ssid.borrow(), &password, &details.dialog);
                     }
                 });
             }
@@ -179,6 +201,24 @@ impl Details {
 
     fn show_saved(&self, settings: &Settings) {
         let value = |setting: &str, key: &str| settings.get(setting)?.get(key).cloned();
+        let kind = value("connection", "type").and_then(|kind| kind.get::<String>());
+        let wifi = kind.as_deref() == Some("802-11-wireless");
+        if let Some(ssid) = value("802-11-wireless", "ssid").and_then(|ssid| ssid.get::<Vec<u8>>())
+        {
+            self.ssid
+                .replace(String::from_utf8_lossy(&ssid).into_owned());
+        }
+        self.forget.set_label(&if wifi {
+            gettext("Forget This Network")
+        } else {
+            gettext("Remove This Connection")
+        });
+        self.autoconnect.set_title(&if wifi {
+            gettext("Join Automatically")
+        } else {
+            gettext("Connect Automatically")
+        });
+        self.private_address.set_visible(wifi);
         self.showing.set(true);
         self.autoconnect.set_active(
             value("connection", "autoconnect").is_none_or(|on| on.get().unwrap_or(true)),
@@ -196,7 +236,7 @@ impl Details {
         self.showing.set(false);
         let key_management = value(SECURITY, "key-mgmt").and_then(|key| key.get::<String>());
         self.password_group
-            .set_visible(matches!(key_management.as_deref(), Some("wpa-psk" | "sae")));
+            .set_visible(wifi && matches!(key_management.as_deref(), Some("wpa-psk" | "sae")));
     }
 
     fn show_joined(&self, joined: &Joined) {
@@ -204,13 +244,24 @@ impl Details {
         self.address.set_subtitle(&joined.addresses.join("\n"));
         self.router.set_subtitle(&joined.router);
         self.dns.set_subtitle(&joined.dns.join("\n"));
-        self.signal.set_subtitle(&format!("{}%", joined.strength));
-        self.band.set_subtitle(&band(joined.frequency));
-        self.security.set_subtitle(&joined.security);
+        if let Some(speed) = joined.speed {
+            self.speed
+                .set_subtitle(&gettext_f("{speed} Mb/s", &[("speed", &speed.to_string())]));
+        }
+        if let Some(point) = &joined.point {
+            self.signal.set_subtitle(&format!("{}%", point.strength));
+            self.band.set_subtitle(&band(point.frequency));
+            self.security.set_subtitle(&point.security);
+        }
+        let point = joined.point.is_some();
         for (row, shown) in [
             (&self.address, !joined.addresses.is_empty()),
             (&self.router, !joined.router.is_empty()),
             (&self.dns, !joined.dns.is_empty()),
+            (&self.speed, joined.speed.is_some_and(|speed| speed > 0)),
+            (&self.signal, point),
+            (&self.band, point),
+            (&self.security, point),
         ] {
             row.set_visible(shown);
         }
@@ -332,14 +383,26 @@ async fn saved(connection: &gio::DBusConnection, path: &str) -> Settings {
         .unwrap_or_default()
 }
 
-async fn joined_now(connection: &gio::DBusConnection, device: &str, point: &str) -> Joined {
+async fn joined_now(connection: &gio::DBusConnection, in_use: &InUse) -> Joined {
     let properties = |path: String, interface| async move {
         bus::properties(connection, SERVICE, &path, interface).await
     };
-    let device = properties(device.to_owned(), DEVICE).await;
-    let ip4 = properties(path_of(&device, "Ip4Config"), IP4_CONFIG).await;
-    let ip6 = properties(path_of(&device, "Ip6Config"), IP6_CONFIG).await;
-    let point = properties(point.to_owned(), ACCESS_POINT).await;
+    // A device's addresses, or a VPN's own.
+    let (configs, speed, point) = match in_use {
+        InUse::Wifi { device, point } => (
+            properties(device.clone(), DEVICE).await,
+            None,
+            Some(properties(point.clone(), ACCESS_POINT).await),
+        ),
+        InUse::Device { device } => (
+            properties(device.clone(), DEVICE).await,
+            get(&properties(device.clone(), WIRED).await, "Speed"),
+            None,
+        ),
+        InUse::Vpn { active } => (properties(active.clone(), ACTIVE).await, None, None),
+    };
+    let ip4 = properties(path_of(&configs, "Ip4Config"), IP4_CONFIG).await;
+    let ip6 = properties(path_of(&configs, "Ip6Config"), IP6_CONFIG).await;
     let listed = |config: &Properties, key: &str| -> Vec<String> {
         get::<Vec<HashMap<String, glib::Variant>>>(config, key)
             .unwrap_or_default()
@@ -347,7 +410,6 @@ async fn joined_now(connection: &gio::DBusConnection, device: &str, point: &str)
             .filter_map(|entry| entry.get("address")?.get::<String>())
             .collect()
     };
-    let flag = |key: &str| get::<u32>(&point, key).unwrap_or(0);
     Joined {
         addresses: [listed(&ip4, "AddressData"), listed(&ip6, "AddressData")].concat(),
         router: get::<String>(&ip4, "Gateway")
@@ -359,9 +421,15 @@ async fn joined_now(connection: &gio::DBusConnection, device: &str, point: &str)
             listed(&ip6, "NameserverData"),
         ]
         .concat(),
-        strength: get(&point, "Strength").unwrap_or(0),
-        frequency: get(&point, "Frequency").unwrap_or(0),
-        security: security(flag("Flags"), flag("WpaFlags"), flag("RsnFlags")),
+        speed,
+        point: point.map(|point| {
+            let flag = |key: &str| get::<u32>(&point, key).unwrap_or(0);
+            Point {
+                strength: get(&point, "Strength").unwrap_or(0),
+                frequency: get(&point, "Frequency").unwrap_or(0),
+                security: security(flag("Flags"), flag("WpaFlags"), flag("RsnFlags")),
+            }
+        }),
     }
 }
 

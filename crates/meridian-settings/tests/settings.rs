@@ -2980,6 +2980,8 @@ mod network {
     const ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/1";
     const SAVED_HOME: &str = "/org/freedesktop/NetworkManager/Settings/1";
     const SAVED_WORK: &str = "/org/freedesktop/NetworkManager/Settings/2";
+    const SAVED_WIRED: &str = "/org/freedesktop/NetworkManager/Settings/3";
+    const WIRED_IP4: &str = "/org/freedesktop/NetworkManager/IP4Config/1";
     const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager">
   <method name="ActivateConnection">
     <arg type="o" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/>
@@ -3001,6 +3003,15 @@ mod network {
   <property name="Managed" type="b" access="read"/>
   <property name="ActiveConnection" type="o" access="read"/>
   <property name="Udi" type="s" access="read"/>
+  <property name="Ip4Config" type="o" access="read"/>
+</interface></node>"#;
+    const ETHERNET_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device.Wired">
+  <property name="Speed" type="u" access="read"/>
+</interface></node>"#;
+    const IP4_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.IP4Config">
+  <property name="AddressData" type="aa{sv}" access="read"/>
+  <property name="Gateway" type="s" access="read"/>
+  <property name="NameserverData" type="aa{sv}" access="read"/>
 </interface></node>"#;
     const NM_BLUETOOTH_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device.Bluetooth">
   <property name="Name" type="s" access="read"/>
@@ -3018,6 +3029,7 @@ mod network {
 </interface></node>"#;
     const ACTIVE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Connection.Active">
   <property name="Id" type="s" access="read"/>
+  <property name="Connection" type="o" access="read"/>
 </interface></node>"#;
     const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings">
   <method name="ListConnections"><arg type="ao" direction="out"/></method>
@@ -3030,6 +3042,8 @@ mod network {
 </interface></node>"#;
 
     const USB_SWITCH: (i32, i32) = (840, 152);
+    const USB_DETAILS: (i32, i32) = (792, 152);
+    const CONNECT_ON_ITS_OWN: (i32, i32) = (649, 632);
     const PHONE_SWITCH: (i32, i32) = (840, 207);
     const WIFI_SWITCH: (i32, i32) = (853, 87);
     const HOME_ROW: (i32, i32) = (600, 137);
@@ -3042,7 +3056,8 @@ mod network {
     const FORGET_HOME: (i32, i32) = (479, 728);
     const JOIN_HIDDEN: (i32, i32) = (653, 455);
     const WORK_SWITCH: (i32, i32) = (840, 325);
-    const REMOVE_WORK: (i32, i32) = (792, 325);
+    const WORK_DETAILS: (i32, i32) = (792, 325);
+    const REMOVE_WORK: (i32, i32) = (479, 639);
     const BLUETOOTH_SWITCH: (i32, i32) = (853, 92);
     const HEADPHONES_ROW: (i32, i32) = (600, 153);
     const HEADPHONES_DETAILS: (i32, i32) = (844, 153);
@@ -3122,6 +3137,7 @@ mod network {
                         "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/net/usb0"
                             .to_variant(),
                     ),
+                    ("Ip4Config", path(WIRED_IP4).to_variant()),
                 ],
                 |_, _| Ok(None),
             )
@@ -3174,21 +3190,57 @@ mod network {
             .properties(
                 ACTIVE,
                 ACTIVE_XML,
-                &[("Id", "Wired connection 1".to_variant())],
+                &[
+                    ("Id", "Wired connection 1".to_variant()),
+                    ("Connection", path(SAVED_WIRED).to_variant()),
+                ],
             )
             .object(&format!("{NM}/Settings"), SETTINGS_XML, |_| {
                 Ok(Some(
                     (vec![path(SAVED_HOME), path(SAVED_WORK)],).to_variant(),
                 ))
             });
-        home(work(builder)).start(session.system_bus().address())
+        wired(home(work(builder))).start(session.system_bus().address())
+    }
+
+    fn wired(builder: ServiceBuilder) -> ServiceBuilder {
+        let address = |address: &str| HashMap::from([("address", address.to_variant())]);
+        builder
+            .properties(WIRED, ETHERNET_XML, &[("Speed", 1000u32.to_variant())])
+            .properties(
+                WIRED_IP4,
+                IP4_XML,
+                &[
+                    ("AddressData", vec![address("192.168.1.20")].to_variant()),
+                    ("Gateway", "192.168.1.1".to_variant()),
+                    ("NameserverData", vec![address("192.168.1.1")].to_variant()),
+                ],
+            )
+            .object(SAVED_WIRED, CONNECTION_XML, |call| {
+                Ok((call.method == "GetSettings").then(|| {
+                    let settings: HashMap<&str, HashMap<&str, Variant>> = HashMap::from([(
+                        "connection",
+                        HashMap::from([
+                            ("id", "Wired connection 1".to_variant()),
+                            ("type", "802-3-ethernet".to_variant()),
+                        ]),
+                    )]);
+                    (settings,).to_variant()
+                }))
+            })
     }
 
     fn home(builder: ServiceBuilder) -> ServiceBuilder {
         builder.object(SAVED_HOME, CONNECTION_XML, |call| {
             let settings: HashMap<&str, HashMap<&str, Variant>> = match call.method.as_str() {
                 "GetSettings" => HashMap::from([
-                    ("connection", HashMap::from([("id", "Home".to_variant())])),
+                    (
+                        "connection",
+                        HashMap::from([
+                            ("id", "Home".to_variant()),
+                            ("type", "802-11-wireless".to_variant()),
+                        ]),
+                    ),
                     (
                         "802-11-wireless",
                         HashMap::from([("ssid", b"Home".to_vec().to_variant())]),
@@ -3435,8 +3487,29 @@ mod network {
     }
 
     #[test]
+    fn a_cable_s_connection_kept_from_joining_by_itself() {
+        let page = open(super::Page::Network);
+        page.settings.click(USB_DETAILS.0, USB_DETAILS.1);
+        wait_call(&page.network, SAVED_WIRED, "GetSettings");
+        page.settings.session.compositor().settle();
+        page.settings
+            .click(CONNECT_ON_ITS_OWN.0, CONNECT_ON_ITS_OWN.1);
+        let (settings,): (HashMap<String, HashMap<String, Variant>>,) =
+            wait_call(&page.network, SAVED_WIRED, "Update")
+                .get()
+                .unwrap();
+        assert_eq!(
+            settings["connection"]["autoconnect"].get::<bool>(),
+            Some(false)
+        );
+    }
+
+    #[test]
     fn a_vpn_removed() {
         let page = open(super::Page::Network);
+        page.settings.click(WORK_DETAILS.0, WORK_DETAILS.1);
+        wait_call(&page.network, SAVED_WORK, "GetSettings");
+        page.settings.session.compositor().settle();
         page.settings.click(REMOVE_WORK.0, REMOVE_WORK.1);
         wait_call(&page.network, SAVED_WORK, "Delete");
     }

@@ -6,6 +6,7 @@ mod autostart;
 mod behaviour;
 mod bluetooth;
 mod bus;
+mod connection_details;
 mod control_center;
 mod cursors;
 mod dark_choice;
@@ -33,7 +34,6 @@ mod themes;
 mod topbar;
 mod wallpapers;
 mod wifi;
-mod wifi_details;
 mod window;
 mod window_rules;
 

@@ -39,6 +39,14 @@ Adw.Dialog dialog {
           ]
         }
 
+        Adw.ActionRow speed {
+          title: _("Speed");
+
+          styles [
+            "property",
+          ]
+        }
+
         Adw.ActionRow signal {
           title: _("Signal");
 
@@ -113,7 +121,6 @@ Adw.Dialog dialog {
 
       Adw.PreferencesGroup {
         Button forget {
-          label: _("Forget This Network");
           halign: center;
 
           styles [

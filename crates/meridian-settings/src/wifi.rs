@@ -9,9 +9,9 @@ use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
     bus::object_path,
+    connection_details::{self, InUse},
     network::{AccessPoint, Known, MANAGER, Nm, PATH, signal_icon},
     rows::{builder, object},
-    wifi_details,
 };
 
 struct Wifi {
@@ -152,12 +152,17 @@ impl Wifi {
                 return;
             };
             let snapshot = wifi.nm.snapshot.borrow();
-            let joined = (snapshot.points.iter())
+            let in_use = (snapshot.points.iter())
                 .find(|point| point.path == snapshot.active_point)
                 .filter(|point| point.ssid.as_bytes() == known.ssid)
-                .and_then(|point| Some((snapshot.wifi_device.clone()?, point.path.clone())));
+                .and_then(|point| {
+                    Some(InUse::Wifi {
+                        device: snapshot.wifi_device.clone()?,
+                        point: point.path.clone(),
+                    })
+                });
             drop(snapshot);
-            wifi_details::show(&wifi.nm, &known, joined, button);
+            connection_details::show(&wifi.nm, &known.path, &known.name, in_use, button);
         });
         button
     }

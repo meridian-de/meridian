@@ -10,6 +10,7 @@ use meridian_i18n::gettext;
 
 use crate::{
     bus::{self, Properties, get, object_path, path_of, paths_of},
+    connection_details::{self, InUse},
     rows::{builder, object},
     tailscale,
 };
@@ -41,6 +42,7 @@ struct Link {
     kind: LinkKind,
     state: u32,
     connection: Option<String>,
+    saved: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -259,13 +261,8 @@ impl Network {
             .activatable_widget(&switch)
             .build();
         row.add_prefix(&gtk::Image::from_icon_name("network-vpn-symbolic"));
-        let remove = gtk::Button::builder()
-            .icon_name("user-trash-symbolic")
-            .tooltip_text(gettext("Remove"))
-            .valign(gtk::Align::Center)
-            .css_classes(["flat"])
-            .build();
-        row.add_suffix(&remove);
+        let in_use = (vpn.active.clone()).map(|active| InUse::Vpn { active });
+        row.add_suffix(&self.details_button(&vpn.path, &vpn.name, in_use));
         row.add_suffix(&switch);
         let (weak, turned) = (Rc::downgrade(self), vpn.clone());
         switch.connect_active_notify(move |switch| {
@@ -295,13 +292,28 @@ impl Network {
                 _ => {}
             }
         });
-        let (weak, path) = (Rc::downgrade(self), vpn.path.clone());
-        remove.connect_clicked(move |_| {
+        row
+    }
+
+    fn details_button(
+        self: &Rc<Self>,
+        path: &str,
+        title: &str,
+        in_use: Option<InUse>,
+    ) -> gtk::Button {
+        let button = gtk::Button::builder()
+            .icon_name("view-more-symbolic")
+            .tooltip_text(gettext("Details"))
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        let (weak, path, title) = (Rc::downgrade(self), path.to_owned(), title.to_owned());
+        button.connect_clicked(move |button| {
             if let Some(network) = weak.upgrade() {
-                network.nm.call(&path, CONNECTION, "Delete", None);
+                connection_details::show(&network.nm, &path, &title, in_use.clone(), button);
             }
         });
-        row
+        button
     }
 
     fn link_row(self: &Rc<Self>, link: &Link) -> adw::ActionRow {
@@ -317,6 +329,12 @@ impl Network {
             .activatable_widget(&switch)
             .build();
         row.add_prefix(&gtk::Image::from_icon_name(link.icon()));
+        if let Some(saved) = &link.saved {
+            let in_use = InUse::Device {
+                device: link.path.clone(),
+            };
+            row.add_suffix(&self.details_button(saved, &link.title(), Some(in_use)));
+        }
         row.add_suffix(&switch);
         let (weak, link) = (Rc::downgrade(self), link.clone());
         switch.connect_active_notify(move |switch| {
@@ -396,18 +414,19 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
             MODEM => LinkKind::Mobile,
             _ => continue,
         };
-        let connection = if state == ACTIVATED {
+        let (connection, saved) = if state == ACTIVATED {
             let active =
                 properties(connection, &path_of(&device, "ActiveConnection"), ACTIVE).await;
-            get(&active, "Id")
+            (get(&active, "Id"), Some(path_of(&active, "Connection")))
         } else {
-            None
+            (None, None)
         };
         snapshot.links.push(Link {
             path,
             kind,
             state,
             connection,
+            saved,
         });
     }
     let mut points = Vec::new();
