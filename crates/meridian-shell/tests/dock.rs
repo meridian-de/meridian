@@ -2701,8 +2701,12 @@ fn a_tile_s_menu_has_what_its_app_s_entry_offers() {
 }
 
 #[test]
-fn an_app_leaves_its_folder_from_its_menu() {
-    let dock = with_a_folder();
+fn an_app_leaves_its_folder_from_its_menu_for_the_place_after_it() {
+    let dock = Dock::start_with(in_a_folder(tall()).setting(
+        "org/meridian/dock",
+        "app-grid-order",
+        "['folder:Tools']",
+    ));
     open_grid(&dock);
     dock.click(TOOLS);
     wait_until("the folder open", || folder_open(&dock));
@@ -2719,6 +2723,10 @@ fn an_app_leaves_its_folder_from_its_menu() {
     wait_until("Alpha out of the folder", || {
         folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")
     });
+    assert_eq!(
+        grid_order(&dock),
+        format!("['folder:Tools', '{ALPHA}.desktop']")
+    );
 }
 
 #[test]
@@ -2803,10 +2811,134 @@ fn an_app_carried_onto_another_of_its_folder_takes_its_place() {
     dock.click(TOOLS);
     wait_until("the folder open", || folder_open(&dock));
     dock.settle();
-    dock.session.compositor().drag(TOOLS_ALPHA, TOOLS_BETA);
+    // Past Beta's middle: after it.
+    dock.session
+        .compositor()
+        .drag(TOOLS_ALPHA, (TOOLS_BETA.0 + 30, TOOLS_BETA.1));
     wait_until("Beta first in the folder", || {
         folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
     });
+}
+
+fn a_folder_and_two_apps() -> Dock {
+    Dock::start_installed(
+        in_a_folder(tall()),
+        &[ALPHA, BETA, "00delta", "00gamma"],
+        |session| session.command(SHELL),
+    )
+}
+
+#[test]
+fn an_app_carried_off_its_folder_s_card_goes_among_the_icons_where_let_go() {
+    let dock = a_folder_and_two_apps();
+    open_grid(&dock);
+    dock.click(TOOLS);
+    wait_until("the folder open", || folder_open(&dock));
+    dock.settle();
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged(TOOLS_ALPHA, (TOOLS_ALPHA.0, 950));
+    dock.settle();
+    wait_until("the folder closed", || !folder_open(&dock));
+    // The gap opens after the folder; past the far side of 00delta, now
+    // third, after it.
+    let (x, y) = tile(2, 0);
+    compositor.move_pointer(x + 60, y);
+    dock.settle();
+    compositor.move_pointer(x + 58, y);
+    dock.settle();
+    compositor.release();
+    wait_until("Alpha out of the folder", || {
+        folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")
+    });
+    wait_until("Alpha before 00gamma", || {
+        grid_order(&dock).starts_with(&format!(
+            "['folder:Tools', '00delta.desktop', '{ALPHA}.desktop', '00gamma.desktop'"
+        ))
+    });
+}
+
+#[test]
+fn an_app_held_on_a_folder_opens_it_and_goes_in_where_let_go() {
+    let dock = a_folder_and_two_apps();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged(tile(1, 0), (TOOLS.0 + 4, TOOLS.1));
+    compositor.move_pointer(TOOLS.0 + 6, TOOLS.1);
+    pause(1200);
+    dock.settle();
+    // Now three across: before Alpha, the first.
+    compositor.move_pointer(632 - 60, 605);
+    dock.settle();
+    compositor.move_pointer(632 - 58, 605);
+    dock.settle();
+    compositor.release();
+    wait_until("00delta first in the folder", || {
+        folder_key(&dock, "Tools", "apps")
+            == format!("['00delta.desktop', '{ALPHA}.desktop', '{BETA}.desktop']")
+    });
+}
+
+#[test]
+fn an_app_carried_from_its_folder_into_another_leaves_the_emptied_one_behind() {
+    let dock = Dock::start_with(
+        tall()
+            .setting(
+                "org/gnome/desktop/app-folders",
+                "folder-children",
+                "['Games', 'Tools']",
+            )
+            .setting(
+                "org/gnome/desktop/app-folders/folders/Games",
+                "name",
+                "'Games'",
+            )
+            .setting(
+                "org/gnome/desktop/app-folders/folders/Games",
+                "apps",
+                &format!("['{BETA}.desktop']"),
+            )
+            .setting(
+                "org/gnome/desktop/app-folders/folders/Tools",
+                "name",
+                "'Tools'",
+            )
+            .setting(
+                "org/gnome/desktop/app-folders/folders/Tools",
+                "apps",
+                &format!("['{ALPHA}.desktop']"),
+            ),
+    );
+    open_grid(&dock);
+    // Games first, by name, then Tools.
+    dock.click(tile(1, 0));
+    wait_until("Tools open", || folder_open(&dock));
+    dock.settle();
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged((800, 605), (800, 950));
+    dock.settle();
+    wait_until("Tools closed", || !folder_open(&dock));
+    compositor.move_pointer(tile(0, 0).0, tile(0, 0).1);
+    compositor.move_pointer(tile(0, 0).0 + 2, tile(0, 0).1);
+    pause(1200);
+    dock.settle();
+    // After Beta, the first of Games.
+    compositor.move_pointer(TOOLS_BETA.0 + 30, TOOLS_BETA.1);
+    dock.settle();
+    compositor.move_pointer(TOOLS_BETA.0 + 32, TOOLS_BETA.1);
+    dock.settle();
+    compositor.release();
+    wait_until("Alpha in Games", || {
+        folder_key(&dock, "Games", "apps") == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+    });
+    assert_eq!(
+        dock.setting("org.gnome.desktop.app-folders", "folder-children"),
+        "['Games']"
+    );
+    let order = grid_order(&dock);
+    assert!(
+        order.starts_with("['folder:Games'") && !order.contains("folder:Tools"),
+        "{order}"
+    );
 }
 
 #[test]
@@ -3051,15 +3183,18 @@ fn an_app_dragged_from_a_folder_to_the_dock_is_pinned() {
     wait_until("the folder open", || folder_open(&dock));
     dock.settle();
     let compositor = dock.session.compositor();
-    // Over the folder, which the dock is under, the apps step aside for it.
+    // Off the folder's card, which closes, to the dock over the icons.
     compositor.hold_dragged((TOOLS_ALPHA.0 + 156, TOOLS_ALPHA.1), (x + 16, y));
     compositor.move_pointer(x + 18, y);
+    dock.settle();
+    compositor.move_pointer(x + 20, y);
     dock.settle();
     compositor.release();
     wait_until("Beta pinned", || {
         dock.setting("org.meridian.dock", "favorite-apps") == format!("['{BETA}.desktop']")
     });
-    wait_until("the apps gone", || !grid_shown(&dock));
+    dock.settle();
+    assert!(grid_shown(&dock), "the apps went with the drop");
 }
 
 #[test]
@@ -3265,6 +3400,27 @@ fn the_arrows_turn_a_full_folder_s_page() {
     dock.settle();
     compositor.key("Return", KeyAction::Tap);
     dock.wait_launched(&names[7]);
+}
+
+#[test]
+fn an_app_held_at_the_side_of_a_full_folder_goes_on_its_next_page() {
+    let (dock, _) = full_folder_open();
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged(FULL_FIRST, (800, 600));
+    dock.settle();
+    // Inside the card, by its right side, long enough for one turn.
+    compositor.move_pointer(1050, 600);
+    pause(1000);
+    compositor.move_pointer(FULL_FIRST.0 - 20, FULL_FIRST.1);
+    dock.settle();
+    compositor.move_pointer(FULL_FIRST.0 - 18, FULL_FIRST.1);
+    dock.settle();
+    compositor.release();
+    wait_until("Alpha first on the second page", || {
+        folder_key(&dock, "Tools", "apps").contains(&format!(
+            "'00infolder07.desktop', '{ALPHA}.desktop', '00infolder08.desktop'"
+        ))
+    });
 }
 
 #[test]

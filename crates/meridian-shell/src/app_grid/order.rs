@@ -25,6 +25,29 @@ pub fn arranged<T>(mut tiles: Vec<T>, kept: &[String], key: impl Fn(&T) -> Strin
     tiles
 }
 
+/// `order` with `folder` in the place of `onto`, the tile `dropped` went
+/// into, and `dropped` no longer in it.
+pub fn folded(order: &mut Vec<String>, onto: &str, folder: &str, dropped: &str) {
+    order.retain(|key| key != dropped);
+    if let Some(place) = order.iter_mut().find(|key| *key == onto) {
+        folder.clone_into(place);
+    }
+}
+
+/// `order` with `app`, taken out of `folder`, right after it, or in its
+/// place when the folder is `gone`.
+pub fn taken_out(order: &mut Vec<String>, folder: &str, app: &str, gone: bool) {
+    order.retain(|key| key != app);
+    let Some(at) = order.iter().position(|key| key == folder) else {
+        return;
+    };
+    if gone {
+        app.clone_into(&mut order[at]);
+    } else {
+        order.insert(at + 1, app.to_owned());
+    }
+}
+
 /// Where a tile carried over the others would go if let go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aim {
@@ -75,6 +98,24 @@ mod tests {
             arranged(by_name, &keys(&["gamma", "gone", "folder:a"]), Clone::clone),
             keys(&["gamma", "folder:a", "alpha", "beta"])
         );
+    }
+
+    #[test]
+    fn a_folder_made_or_joined_takes_the_place_of_the_tile_dropped_on() {
+        let mut order = keys(&["alpha", "beta", "gamma"]);
+        folded(&mut order, "beta", "folder:new", "alpha");
+        assert_eq!(order, keys(&["folder:new", "gamma"]));
+        folded(&mut order, "folder:new", "folder:new", "gamma");
+        assert_eq!(order, keys(&["folder:new"]));
+    }
+
+    #[test]
+    fn an_app_taken_out_of_a_folder_comes_after_it_or_in_its_place() {
+        let mut order = keys(&["folder:a", "alpha", "beta"]);
+        taken_out(&mut order, "folder:a", "beta", false);
+        assert_eq!(order, keys(&["folder:a", "beta", "alpha"]));
+        taken_out(&mut order, "folder:a", "gamma", true);
+        assert_eq!(order, keys(&["gamma", "beta", "alpha"]));
     }
 
     #[test]

@@ -24,7 +24,11 @@ use adw::prelude::*;
 use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use self::{drags::Carried, folders::Folder, page::TilePage};
+use self::{
+    drags::{Board, Carried},
+    folders::Folder,
+    page::TilePage,
+};
 use crate::{
     Shell, apps,
     motion::{self, Crossfade, Spring, Sprung, Unfold},
@@ -55,7 +59,6 @@ const BEHIND: Pose = Pose::scaled(0.97);
 const BEHIND_SHOWS: f64 = 0.3;
 /// How a folder's card is drawn before it opens: small.
 const FOLDER_CLOSED: Pose = Pose::scaled(0.86);
-const DOCK_REACH: f64 = 120.0;
 
 type ShownListener = Box<dyn Fn(bool)>;
 
@@ -97,17 +100,19 @@ pub struct AppGrid {
     pages: RefCell<Vec<Vec<Placed>>>,
     found: RefCell<Vec<Placed>>,
     in_folder: RefCell<Vec<Placed>>,
+    folder_room: Cell<(usize, usize)>,
     page: Cell<usize>,
+    folder_page: Cell<usize>,
     chosen: RefCell<Option<gtk::Button>>,
     menu_open: Cell<bool>,
     carried: RefCell<Option<Carried>>,
     turning: RefCell<Option<(bool, glib::SourceId)>>,
+    opening: RefCell<Option<(String, glib::SourceId)>>,
     /// Apps were installed or removed, or folders changed, since the pages
     /// were made.
     stale: Cell<bool>,
     size: Cell<(usize, usize)>,
     closing: Rc<Cell<bool>>,
-    aside: Cell<bool>,
     folders: Option<gio::Settings>,
     shown_listener: RefCell<Option<ShownListener>>,
 }
@@ -207,15 +212,17 @@ impl AppGrid {
             pages: RefCell::default(),
             found: RefCell::default(),
             in_folder: RefCell::default(),
+            folder_room: Cell::new((1, 1)),
             page: Cell::new(0),
+            folder_page: Cell::new(0),
             chosen: RefCell::default(),
             menu_open: Cell::new(false),
             carried: RefCell::default(),
             turning: RefCell::default(),
+            opening: RefCell::default(),
             stale: Cell::new(true),
             size: Cell::new((0, 0)),
             closing: Rc::default(),
-            aside: Cell::new(false),
             folders: folders::settings(),
             shown_listener: RefCell::default(),
             shell: Rc::clone(shell),
@@ -270,6 +277,12 @@ impl AppGrid {
             }
         });
         let weak = Rc::downgrade(self);
+        self.folder_pages.connect_page_changed(move |_, page| {
+            if let Some(grid) = weak.upgrade() {
+                grid.folder_page.set(page as usize);
+            }
+        });
+        let weak = Rc::downgrade(self);
         self.folder_title.connect_editing_notify(move |title| {
             if let Some(grid) = weak.upgrade()
                 && !title.is_editing()
@@ -277,11 +290,10 @@ impl AppGrid {
                 grid.rename_folder();
             }
         });
-        if self.folders.is_some() {
-            self.takes_out_of_folders();
-            self.reorders_folder();
-        }
         self.takes_carried();
+        if self.folders.is_some() {
+            self.takes_carried_in_folder();
+        }
 
         for window in [&self.window, &self.folder_window] {
             let keys = gtk::EventControllerKey::new();
@@ -330,9 +342,6 @@ impl AppGrid {
             }
         });
         self.folder_layer.add_controller(clicks);
-
-        // The dock is over the pages, but under an open folder.
-        self.steps_aside_near_the_dock(&self.folder_layer);
     }
 
     /// Lays the tiles out again as their order kept, or the apps pinned to
@@ -363,20 +372,6 @@ impl AppGrid {
                 }
             });
         });
-    }
-
-    fn steps_aside_near_the_dock(self: &Rc<Self>, layer: &impl IsA<gtk::Widget>) {
-        let dragging = gtk::DropControllerMotion::new();
-        let weak = Rc::downgrade(self);
-        dragging.connect_motion(move |motion, _, y| {
-            if let Some(grid) = weak.upgrade()
-                && y > f64::from(grid.root.height()) - DOCK_REACH
-                && !grid.carries_folder()
-            {
-                grid.step_aside(motion.drop().and_then(|drop| drop.drag()));
-            }
-        });
-        layer.add_controller(dragging);
     }
 
     pub fn shown(&self) -> bool {
@@ -411,9 +406,6 @@ impl AppGrid {
                 grid.close();
             }
         });
-        if self.aside.replace(false) {
-            self.take_input(true);
-        }
         let size = monitor.map_or((6, 4), |monitor| {
             let area = monitor.geometry();
             fitting(area.width(), area.height())
@@ -438,41 +430,6 @@ impl AppGrid {
         self.search.grab_focus();
         self.unfold.to(true, || ());
         self.tell_shown(true);
-    }
-
-    fn step_aside(self: &Rc<Self>, drag: Option<gdk::Drag>) {
-        if self.aside.replace(true) {
-            return;
-        }
-        self.unfold.to(false, || ());
-        self.take_input(false);
-        let Some(drag) = drag else {
-            return;
-        };
-        let weak = Rc::downgrade(self);
-        let gone = move || {
-            if let Some(grid) = weak.upgrade()
-                && grid.aside.replace(false)
-            {
-                grid.take_input(true);
-                grid.window.set_visible(false);
-                grid.folder_window.set_visible(false);
-                grid.shell.overlays.closed(OVERLAY);
-                grid.tell_shown(false);
-            }
-        };
-        let (done, cancelled) = (gone.clone(), gone);
-        drag.connect_dnd_finished(move |_| done());
-        drag.connect_cancel(move |_, _| cancelled());
-    }
-
-    fn take_input(&self, taken: bool) {
-        let through = gtk::cairo::Region::create();
-        for window in [&self.window, &self.folder_window] {
-            if let Some(surface) = window.surface() {
-                surface.set_input_region((!taken).then_some(&through));
-            }
-        }
     }
 
     pub fn close(self: &Rc<Self>) {
@@ -633,7 +590,7 @@ impl AppGrid {
                 let folder = Rc::clone(folder);
                 button.connect_clicked(move |_| {
                     if let Some(grid) = weak.upgrade() {
-                        grid.open_folder(&folder);
+                        grid.open_folder(&folder, 0);
                     }
                 });
             }
@@ -641,8 +598,8 @@ impl AppGrid {
         button
     }
 
-    fn open_folder(self: &Rc<Self>, folder: &Rc<Folder>) {
-        self.show_folder(folder);
+    fn open_folder(self: &Rc<Self>, folder: &Rc<Folder>, more: usize) {
+        self.show_folder(folder, more);
         self.folder_shown.set(true);
         self.folder_window.present();
         overlays::hold(&self.folder_window);
@@ -651,14 +608,15 @@ impl AppGrid {
             .show(true, FOLDER_CLOSED, Spring::SWIFT, || ());
     }
 
-    fn show_folder(self: &Rc<Self>, folder: &Rc<Folder>) {
+    fn show_folder(self: &Rc<Self>, folder: &Rc<Folder>, more: usize) {
         self.open_folder.replace(Some(Rc::clone(folder)));
         self.folder_title.set_text(&folder.name);
         self.choose(None);
         while self.folder_pages.n_pages() > 0 {
             self.folder_pages.remove(&self.folder_pages.nth_page(0));
         }
-        let (columns, rows) = folder_size(folder.apps.len());
+        let (columns, rows) = folder_size(folder.apps.len() + more);
+        self.folder_room.set((columns, rows));
         let mut placed = Vec::new();
         for chunk in folder.apps.chunks(columns * rows) {
             let page = TilePage::new(columns, rows);
@@ -666,13 +624,14 @@ impl AppGrid {
                 let tile = Tile::App(app.clone());
                 let button = self.tile(&tile);
                 self.offers_menu(&button, &tile, true);
-                self.lets_drag(&button, &tile, false);
+                self.lets_drag(&button, &tile, Some(Board::Folder));
                 page.add(&button, index);
                 placed.push(Placed { tile, button });
             }
             self.folder_pages.append(&page);
         }
         self.in_folder.replace(placed);
+        self.folder_page.set(0);
         self.folder_dots
             .set_visible(self.folder_pages.n_pages() > 1);
     }
@@ -685,19 +644,26 @@ impl AppGrid {
                 .iter()
                 .position(|placed| placed.button == chosen)
         });
-        let (columns, rows) = folder_size(self.in_folder.borrow().len());
-        if let Some(page) = at.and_then(|at| u32::try_from(at / (columns * rows)).ok())
-            && page < self.folder_pages.n_pages()
-        {
-            self.folder_pages
-                .scroll_to(&self.folder_pages.nth_page(page), true);
+        let (columns, rows) = self.folder_room.get();
+        if let Some(at) = at {
+            self.show_folder_page(at / (columns * rows), true);
         }
+    }
+
+    pub(super) fn show_folder_page(&self, index: usize, moving: bool) {
+        let Some(last) = self.folder_pages.n_pages().checked_sub(1) else {
+            return;
+        };
+        let index = u32::try_from(index).unwrap_or(last).min(last);
+        self.folder_page.set(index as usize);
+        self.folder_pages
+            .scroll_to(&self.folder_pages.nth_page(index), moving);
     }
 
     fn movable_tile(self: &Rc<Self>, tile: &Tile, on_pages: bool) -> gtk::Button {
         let button = self.tile(tile);
         self.offers_menu(&button, tile, false);
-        self.lets_drag(&button, tile, on_pages);
+        self.lets_drag(&button, tile, on_pages.then_some(Board::Pages));
         if !on_pages && self.folders.is_some() {
             self.takes_drops(&button, tile);
         }
@@ -726,22 +692,23 @@ impl AppGrid {
             let (Some(grid), Ok(dropped)) = (weak.upgrade(), value.get::<String>()) else {
                 return false;
             };
-            grid.dropped_on(&tile, &dropped)
+            let Some(folder) = grid.put_into_folder(&tile, &dropped) else {
+                return false;
+            };
+            grid.keep_folded(&tile.key(), &folder, &dropped);
+            grid.refresh();
+            true
         });
         button.add_controller(target);
     }
 
-    fn dropped_on(self: &Rc<Self>, tile: &Tile, dropped: &str) -> bool {
-        let Some(folders) = &self.folders else {
-            return false;
-        };
+    fn put_into_folder(&self, tile: &Tile, dropped: &str) -> Option<String> {
+        let folders = self.folders.as_ref()?;
         match tile {
             Tile::App(app) => {
-                let Some(id) = gio::prelude::AppInfoExt::id(app) else {
-                    return false;
-                };
+                let id = gio::prelude::AppInfoExt::id(app)?;
                 if id == dropped {
-                    return false;
+                    return None;
                 }
                 let name = {
                     let apps = self.apps.borrow();
@@ -756,126 +723,20 @@ impl AppGrid {
                         .zip(searchable(dropped))
                         .and_then(|(first, second)| folders::shared_name(first, second))
                 };
-                let made = folders::make(folders, &id, dropped, name);
-                self.takes_place(&tile.key(), &folder_key(&made));
+                Some(folder_key(&folders::make(folders, &id, dropped, name)))
             }
             Tile::Folder(folder) => {
                 if folder.holds(dropped) {
-                    return false;
+                    return None;
                 }
                 folder.add(dropped);
+                Some(folder_key(&folder.id))
             }
         }
-        self.refresh();
-        true
-    }
-
-    fn takes_out_of_folders(self: &Rc<Self>) {
-        let target = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
-        let weak = Rc::downgrade(self);
-        target.connect_drop(move |_, value, x, y| {
-            let (Some(grid), Ok(dropped)) = (weak.upgrade(), value.get::<String>()) else {
-                return false;
-            };
-            let on_card = grid
-                .folder_card
-                .compute_bounds(&grid.folder_layer)
-                .is_some_and(|card| {
-                    card.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
-                });
-            let folder = grid.open_folder.borrow().clone();
-            let (Some(folders), Some(folder)) = (&grid.folders, folder) else {
-                return false;
-            };
-            if on_card || !folder.holds(&dropped) {
-                return false;
-            }
-            folder.take_out(folders, &dropped);
-            grid.close_folder();
-            grid.refresh();
-            true
-        });
-        self.folder_layer.add_controller(target);
-    }
-
-    fn reorders_folder(self: &Rc<Self>) {
-        let target = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
-        target.set_preload(true);
-        let weak = Rc::downgrade(self);
-        target.connect_motion(move |target, x, y| {
-            let carried = target.value().and_then(|value| value.get::<String>().ok());
-            match (weak.upgrade(), carried) {
-                (Some(grid), Some(carried)) if grid.move_in_folder(&carried, x, y) => {
-                    gdk::DragAction::MOVE
-                }
-                _ => gdk::DragAction::empty(),
-            }
-        });
-        let weak = Rc::downgrade(self);
-        target.connect_drop(move |_, value, _, _| {
-            let (Some(grid), Ok(dropped)) = (weak.upgrade(), value.get::<String>()) else {
-                return false;
-            };
-            grid.keep_folder_order(&dropped)
-        });
-        self.folder_pages.add_controller(target);
-    }
-
-    fn move_in_folder(&self, carried: &str, x: f64, y: f64) -> bool {
-        let mut in_folder = self.in_folder.borrow_mut();
-        let Some(from) = in_folder
-            .iter()
-            .position(|placed| placed.tile.key() == carried)
-        else {
-            return false;
-        };
-        let (columns, rows) = folder_size(in_folder.len());
-        let per_page = columns * rows;
-        let shown = self.folder_pages.position().round() as usize;
-        let page = u32::try_from(shown)
-            .ok()
-            .filter(|&page| page < self.folder_pages.n_pages())
-            .and_then(|page| self.folder_pages.nth_page(page).downcast::<TilePage>().ok());
-        let (Some(page), true) = (page, from / per_page == shown) else {
-            return true;
-        };
-        let Some(point) = self
-            .folder_pages
-            .compute_point(&page, &gtk::graphene::Point::new(x as f32, y as f32))
-        else {
-            return true;
-        };
-        let first = shown * per_page;
-        let last = (first + per_page).min(in_folder.len()) - 1;
-        let to = (first + page.slot_at(f64::from(point.x()), f64::from(point.y())).0).min(last);
-        if to != from {
-            let moved = in_folder.remove(from);
-            in_folder.insert(to, moved);
-            for (index, placed) in in_folder.iter().enumerate().take(last + 1).skip(first) {
-                page.put(&placed.button, Some(index - first));
-            }
-        }
-        true
-    }
-
-    fn keep_folder_order(self: &Rc<Self>, dropped: &str) -> bool {
-        let folder = self.open_folder.borrow().clone();
-        let Some(folder) = folder.filter(|folder| folder.holds(dropped)) else {
-            return false;
-        };
-        let order: Vec<String> = self
-            .in_folder
-            .borrow()
-            .iter()
-            .map(|placed| placed.tile.key())
-            .collect();
-        folder.set_order(&order);
-        self.refresh();
-        true
     }
 
     fn refresh(self: &Rc<Self>) {
-        let page = self.page.get();
+        let (page, folder_page) = (self.page.get(), self.folder_page.get());
         self.make_pages();
         self.show_page(page, false);
         let text = self.search.text().to_lowercase();
@@ -897,7 +758,10 @@ impl AppGrid {
             .find(|folder| folder.id == open)
             .cloned();
         match now {
-            Some(folder) if self.folder_shown.get() => self.show_folder(&folder),
+            Some(folder) if self.folder_shown.get() => {
+                self.show_folder(&folder, 0);
+                self.show_folder_page(folder_page, false);
+            }
             Some(folder) => {
                 self.open_folder.replace(Some(folder));
             }
@@ -924,7 +788,7 @@ impl AppGrid {
         self.refresh();
     }
 
-    fn close_folder(&self) {
+    fn close_folder(self: &Rc<Self>) {
         // The arrows go back to the folder they went into.
         let chosen = self.chosen.borrow().is_some();
         let folder = self
@@ -940,10 +804,15 @@ impl AppGrid {
         self.choose(behind.as_ref().filter(|_| chosen));
         self.behind.to(0.0, Spring::SWIFT, || ());
         overlays::let_through(&self.folder_window);
-        let window = self.folder_window.clone();
+        let weak = Rc::downgrade(self);
         self.folder_slide
             .show(false, FOLDER_CLOSED, Spring::SWIFT, move || {
-                window.set_visible(false);
+                // A drag begun in it goes on until put down.
+                if let Some(grid) = weak.upgrade()
+                    && grid.carried.borrow().is_none()
+                {
+                    grid.folder_window.set_visible(false);
+                }
             });
     }
 

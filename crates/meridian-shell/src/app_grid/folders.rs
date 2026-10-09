@@ -163,8 +163,9 @@ impl Folder {
         set_strings(&self.settings, "apps", &apps);
     }
 
-    /// Takes the app out, and the folder away once nothing is left in it.
-    pub fn take_out(&self, folders: &gio::Settings, app_id: &str) {
+    /// Takes the app out, and the folder away once nothing is left in it;
+    /// true when it went.
+    pub fn take_out(&self, folders: &gio::Settings, app_id: &str) -> bool {
         let mut apps = strings(&self.settings, "apps");
         apps.retain(|kept| kept != app_id);
         set_strings(&self.settings, "apps", &apps);
@@ -174,12 +175,12 @@ impl Folder {
             excluded.push(app_id.to_owned());
             set_strings(&self.settings, "excluded-apps", &excluded);
         }
-        if self.hidden == 0
+        let emptied = self.hidden == 0
             && self
                 .apps
                 .iter()
-                .all(|app| gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == app_id))
-        {
+                .all(|app| gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == app_id));
+        if emptied {
             let mut children = strings(folders, CHILDREN);
             children.retain(|kept| *kept != self.id);
             set_strings(folders, CHILDREN, &children);
@@ -187,6 +188,7 @@ impl Folder {
                 self.settings.reset(key);
             }
         }
+        emptied
     }
 
     pub fn rename(&self, name: &str) {

@@ -69,7 +69,7 @@ impl AppGrid {
                     .find(|folder| Tile::Folder(Rc::clone(folder)).key() == key)
                     .cloned();
                 if let Some(folder) = folder {
-                    self.open_folder(&folder);
+                    self.open_folder(&folder, 0);
                 } else if let Some(app) = self.app(key) {
                     self.start(&app);
                 }
@@ -88,7 +88,8 @@ impl AppGrid {
             "take-out" => {
                 let folder = self.open_folder.borrow().clone();
                 if let (Some(folders), Some(folder)) = (&self.folders, folder) {
-                    folder.take_out(folders, key);
+                    let gone = folder.take_out(folders, key);
+                    self.keep_taken_out(&folder.id, key, gone);
                     self.refresh();
                 }
             }

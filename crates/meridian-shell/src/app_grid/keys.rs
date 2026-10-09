@@ -7,7 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::gdk;
 
-use super::{AppGrid, FOLDER_COLUMNS, Placed};
+use super::{AppGrid, Placed};
 
 impl AppGrid {
     pub(super) fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
@@ -33,9 +33,7 @@ impl AppGrid {
     fn in_use(&self) -> (Vec<Placed>, usize) {
         let columns = self.size.get().0;
         if self.folder_shown.get() {
-            let tiles = self.in_folder.borrow().clone();
-            let across = tiles.len().clamp(1, FOLDER_COLUMNS);
-            (tiles, across)
+            (self.in_folder.borrow().clone(), self.folder_room.get().0)
         } else if self.search.text().is_empty() {
             let page = self.pages.borrow().get(self.page.get()).cloned();
             (page.unwrap_or_default(), columns)
