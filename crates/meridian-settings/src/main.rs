@@ -32,6 +32,7 @@ mod sound;
 mod tailscale;
 mod themes;
 mod topbar;
+mod virtual_networks;
 mod wallpapers;
 mod wifi;
 mod window;

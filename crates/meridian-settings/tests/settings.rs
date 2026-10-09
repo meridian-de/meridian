@@ -3043,6 +3043,8 @@ mod network {
 
     const USB_SWITCH: (i32, i32) = (840, 152);
     const USB_DETAILS: (i32, i32) = (792, 152);
+    const VIRTUAL_NETWORK: (i32, i32) = (600, 459);
+    const VIRTUAL_MACHINE: (i32, i32) = (600, 514);
     const CONNECT_ON_ITS_OWN: (i32, i32) = (649, 632);
     const PHONE_SWITCH: (i32, i32) = (840, 207);
     const WIFI_SWITCH: (i32, i32) = (853, 87);
@@ -3412,6 +3414,8 @@ mod network {
             |session| {
                 services.push(network_manager(session));
                 services.push(bluez(session));
+                // No virtual networks, whatever this computer has.
+                fake_virsh(session, "#!/bin/sh\nexit 1\n");
                 prepare(session);
             },
         )
@@ -3502,6 +3506,51 @@ mod network {
             settings["connection"]["autoconnect"].get::<bool>(),
             Some(false)
         );
+    }
+
+    fn fake_virsh(session: &Session, script: &str) {
+        let bin = session.directory().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("virsh"), script).unwrap();
+        std::fs::set_permissions(
+            bin.join("virsh"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+    }
+
+    const VIRSH: &str = r#"#!/bin/sh
+shift 3
+case "$1" in
+net-list) echo default ;;
+net-info) printf 'Name: default\nActive: yes\nBridge: virbr0\n' ;;
+net-dumpxml) echo "<network><ip address='192.168.122.1' netmask='255.255.255.0'/></network>" ;;
+list) echo fedora ;;
+domiflist) printf ' Interface Type Source Model MAC\n----\n vnet0 network default virtio 52:54:00:00:00:01\n' ;;
+esac
+"#;
+
+    #[test]
+    fn a_virtual_network_shows_its_machines() {
+        let page = open_prepared(super::Page::Network, |session| fake_virsh(session, VIRSH));
+        let compositor = page.settings.session.compositor();
+        let under = |image: &meridian_testing::Image| {
+            (VIRTUAL_MACHINE.0 - 100..VIRTUAL_MACHINE.0 + 100)
+                .map(|x| image.pixel(x, VIRTUAL_MACHINE.1))
+                .collect::<Vec<_>>()
+        };
+        // Listed once the page is shown and libvirt read.
+        wait_until("the network listed", || {
+            let shot = compositor.screenshot();
+            shot.pixel(VIRTUAL_NETWORK.0, VIRTUAL_NETWORK.1)
+                != shot.pixel(VIRTUAL_NETWORK.0, VIRTUAL_NETWORK.1 + 200)
+        });
+        compositor.settle();
+        let folded = under(&compositor.screenshot());
+        page.settings.click(VIRTUAL_NETWORK.0, VIRTUAL_NETWORK.1);
+        wait_until("Fedora under it", || {
+            under(&compositor.screenshot()) != folded
+        });
     }
 
     #[test]

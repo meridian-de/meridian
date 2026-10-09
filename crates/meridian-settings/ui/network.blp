@@ -88,4 +88,18 @@ Adw.PreferencesPage page {
       }
     }
   }
+
+  Adw.PreferencesGroup virtual_group {
+    title: _("Virtual Networks");
+    description: _("Kept by libvirt for virtual machines");
+    visible: false;
+
+    ListBox virtual_networks {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
 }
