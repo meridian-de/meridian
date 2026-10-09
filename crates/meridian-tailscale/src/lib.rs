@@ -1,0 +1,455 @@
+//! Tailscale as `tailscaled` tells it on its local socket: whether it is up,
+//! the tailnet, the exit node in use and those offered; and its two
+//! switches, up or down and the exit node, which only its operator may
+//! turn.
+
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::PathBuf,
+    rc::{Rc, Weak},
+};
+
+use gio::prelude::*;
+use serde::Deserialize;
+
+const HOST: &str = "local-tailscaled.sock";
+
+fn socket() -> PathBuf {
+    std::env::var_os("MERIDIAN_TAILSCALE_SOCKET").map_or_else(
+        || PathBuf::from("/run/tailscale/tailscaled.sock"),
+        PathBuf::from,
+    )
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("tailscaled cannot be reached: {0}")]
+    Unreachable(#[from] glib::Error),
+    #[error("tailscaled answered {status}: {body}")]
+    Refused { status: u16, body: String },
+    #[error("tailscaled answered what is not JSON: {0}")]
+    Unreadable(#[from] serde_json::Error),
+}
+
+/// Tailscale as it is now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tailnet {
+    pub state: State,
+    /// The tailnet's name, while logged in.
+    pub tailnet: String,
+    /// This machine's name on the tailnet.
+    pub name: String,
+    pub addresses: Vec<String>,
+    /// The machines offering to be an exit node, by name.
+    pub exit_nodes: Vec<Peer>,
+    /// The id of the exit node the traffic leaves through.
+    pub exit_node: Option<String>,
+    pub peers_online: usize,
+    /// Whether this user may switch it: its operator, or root.
+    pub operator: bool,
+}
+
+impl Tailnet {
+    pub fn running(&self) -> bool {
+        self.state == State::Running
+    }
+
+    /// Whether the traffic leaves through an exit node.
+    pub fn exiting(&self) -> bool {
+        self.running() && self.exit_node.is_some()
+    }
+
+    /// The name of the exit node in use.
+    pub fn exit_node_name(&self) -> Option<&str> {
+        let id = self.exit_node.as_deref()?;
+        self.exit_nodes
+            .iter()
+            .find(|peer| peer.id == id)
+            .map(|peer| peer.name.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum State {
+    Running,
+    Starting,
+    #[default]
+    Stopped,
+    /// Logged out, or never logged in.
+    NeedsLogin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+    pub online: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+struct Status {
+    backend_state: String,
+    #[serde(rename = "Self")]
+    this: Option<PeerStatus>,
+    current_tailnet: Option<CurrentTailnet>,
+    #[serde(deserialize_with = "null_as_empty")]
+    peer: HashMap<String, PeerStatus>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+struct CurrentTailnet {
+    name: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+struct PeerStatus {
+    #[serde(rename = "ID")]
+    id: String,
+    host_name: String,
+    #[serde(rename = "DNSName")]
+    dns_name: String,
+    #[serde(rename = "TailscaleIPs", deserialize_with = "null_as_empty")]
+    tailscale_ips: Vec<String>,
+    online: bool,
+    exit_node: bool,
+    exit_node_option: bool,
+}
+
+impl PeerStatus {
+    fn name(&self) -> String {
+        self.dns_name
+            .split('.')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&self.host_name)
+            .to_owned()
+    }
+}
+
+fn null_as_empty<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+struct Prefs {
+    operator_user: String,
+}
+
+fn tailnet(status: Status, prefs: &Prefs, user: &str, root: bool) -> Tailnet {
+    let state = match status.backend_state.as_str() {
+        "Running" => State::Running,
+        "Starting" => State::Starting,
+        "NeedsLogin" | "NeedsMachineAuth" | "NoState" => State::NeedsLogin,
+        _ => State::Stopped,
+    };
+    let mut exit_nodes: Vec<Peer> = status
+        .peer
+        .values()
+        .filter(|peer| peer.exit_node_option || peer.exit_node)
+        .map(|peer| Peer {
+            id: peer.id.clone(),
+            name: peer.name(),
+            online: peer.online,
+        })
+        .collect();
+    exit_nodes.sort_by_cached_key(|peer| peer.name.to_lowercase());
+    let this = status.this.unwrap_or_default();
+    Tailnet {
+        state,
+        tailnet: status.current_tailnet.unwrap_or_default().name,
+        name: this.name(),
+        addresses: this.tailscale_ips,
+        exit_node: status
+            .peer
+            .values()
+            .find(|peer| peer.exit_node)
+            .map(|peer| peer.id.clone()),
+        exit_nodes,
+        peers_online: status.peer.values().filter(|peer| peer.online).count(),
+        operator: root || (!prefs.operator_user.is_empty() && prefs.operator_user == user),
+    }
+}
+
+/// Tailscale as it is now, or `None` without `tailscaled`.
+pub async fn read() -> Option<Tailnet> {
+    let status = request("GET", "/localapi/v0/status", None).await;
+    let status = match status.and_then(|body| Ok(serde_json::from_slice(&body)?)) {
+        Ok(status) => status,
+        Err(Error::Unreachable(_)) => return None,
+        Err(error) => {
+            tracing::warn!("{error}");
+            return None;
+        }
+    };
+    let prefs = request("GET", "/localapi/v0/prefs", None)
+        .await
+        .and_then(|body| Ok(serde_json::from_slice(&body)?))
+        .unwrap_or_default();
+    Some(tailnet(
+        status,
+        &prefs,
+        &glib::user_name().to_string_lossy(),
+        rustix::process::getuid().is_root(),
+    ))
+}
+
+/// Brings Tailscale up or down.
+///
+/// # Errors
+/// When `tailscaled` cannot be reached, or refuses a user not its operator.
+pub async fn set_running(on: bool) -> Result<(), Error> {
+    edit(&serde_json::json!({ "WantRunning": on, "WantRunningSet": true })).await
+}
+
+/// Sends the traffic out through the exit node `id`, or through none.
+///
+/// # Errors
+/// As [`set_running`].
+pub async fn use_exit_node(id: Option<&str>) -> Result<(), Error> {
+    edit(&serde_json::json!({
+        "ExitNodeID": id.unwrap_or_default(),
+        "ExitNodeIDSet": true,
+        "ExitNodeIP": "",
+        "ExitNodeIPSet": true,
+    }))
+    .await
+}
+
+async fn edit(prefs: &serde_json::Value) -> Result<(), Error> {
+    request("PATCH", "/localapi/v0/prefs", Some(&prefs.to_string()))
+        .await
+        .map(drop)
+}
+
+async fn connect() -> Result<gio::SocketConnection, glib::Error> {
+    let address = gio::UnixSocketAddress::new(&socket());
+    gio::SocketClient::new().connect_future(&address).await
+}
+
+/// The head of a request to `path`. HTTP/1.0, so that the body comes
+/// unchunked and ends with the connection.
+fn head(method: &str, path: &str, length: usize) -> String {
+    format!("{method} {path} HTTP/1.0\r\nHost: {HOST}\r\nContent-Length: {length}\r\n\r\n")
+}
+
+async fn request(method: &str, path: &str, body: Option<&str>) -> Result<Vec<u8>, Error> {
+    let connection = connect().await?;
+    let body = body.unwrap_or_default();
+    let request = head(method, path, body.len()) + body;
+    connection
+        .output_stream()
+        .write_all_future(request.into_bytes(), glib::Priority::DEFAULT)
+        .await
+        .map_err(|(_, error)| error)?;
+    let input = connection.input_stream();
+    let mut answer = Vec::new();
+    loop {
+        let read = input
+            .read_bytes_future(64 * 1024, glib::Priority::DEFAULT)
+            .await?;
+        if read.is_empty() {
+            break;
+        }
+        answer.extend_from_slice(&read);
+    }
+    let (status, body) = split(&answer);
+    if (200..300).contains(&status) {
+        Ok(body.to_vec())
+    } else {
+        Err(Error::Refused {
+            status,
+            body: String::from_utf8_lossy(body).trim().to_owned(),
+        })
+    }
+}
+
+fn split(answer: &[u8]) -> (u16, &[u8]) {
+    let end = answer
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map_or(answer.len(), |at| at + 4);
+    let status = std::str::from_utf8(&answer[..end])
+        .ok()
+        .and_then(|head| head.split_whitespace().nth(1))
+        .and_then(|status| status.parse().ok())
+        .unwrap_or(0);
+    (status, &answer[end..])
+}
+
+/// Follows `tailscaled`, telling whenever Tailscale may have changed: as it
+/// comes and goes, and whatever it says changed while it runs.
+pub struct Watch {
+    changed: Box<dyn Fn()>,
+    monitor: RefCell<Option<gio::FileMonitor>>,
+    listening: RefCell<Option<glib::JoinHandle<()>>>,
+}
+
+impl Watch {
+    pub fn start(changed: impl Fn() + 'static) -> Rc<Self> {
+        let watch = Rc::new(Self {
+            changed: Box::new(changed),
+            monitor: RefCell::default(),
+            listening: RefCell::default(),
+        });
+        match gio::File::for_path(socket())
+            .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+        {
+            Ok(monitor) => {
+                let weak = Rc::downgrade(&watch);
+                monitor.connect_changed(move |_, _, _, event| {
+                    if event == gio::FileMonitorEvent::Created
+                        && let Some(watch) = weak.upgrade()
+                    {
+                        watch.listen();
+                    }
+                });
+                watch.monitor.replace(Some(monitor));
+            }
+            Err(error) => tracing::debug!("tailscaled's socket is not followed: {error}"),
+        }
+        watch.listen();
+        watch
+    }
+
+    fn listen(self: &Rc<Self>) {
+        let listening = glib::spawn_future_local(Self::listening(Rc::downgrade(self)));
+        if let Some(old) = self.listening.replace(Some(listening)) {
+            old.abort();
+        }
+    }
+
+    async fn listening(weak: Weak<Self>) {
+        let tell = || {
+            if let Some(watch) = weak.upgrade() {
+                (watch.changed)();
+            }
+        };
+        tell();
+        let Ok(connection) = connect().await else {
+            return;
+        };
+        let request = head("GET", "/localapi/v0/watch-ipn-bus?mask=0", 0);
+        if connection
+            .output_stream()
+            .write_all_future(request.into_bytes(), glib::Priority::DEFAULT)
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let lines = gio::DataInputStream::new(&connection.input_stream());
+        // The head first, then a notice a line.
+        let mut in_head = true;
+        while let Ok(Some(line)) = lines.read_line_utf8_future(glib::Priority::DEFAULT).await {
+            if in_head {
+                in_head = !line.trim_end().is_empty();
+            } else {
+                tell();
+            }
+        }
+        tell();
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if let Some(listening) = self.listening.take() {
+            listening.abort();
+        }
+        if let Some(monitor) = self.monitor.take() {
+            monitor.cancel();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STATUS: &str = r#"{
+        "BackendState": "Running",
+        "Self": {"ID": "n1", "HostName": "fedora", "DNSName": "desk.tail1234.ts.net.",
+                 "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"], "Online": true},
+        "CurrentTailnet": {"Name": "someone@example.com", "MagicDNSSuffix": "tail1234.ts.net"},
+        "Peer": {
+            "k1": {"ID": "n2", "HostName": "router", "DNSName": "home-router.tail1234.ts.net.",
+                   "Online": true, "ExitNode": true, "ExitNodeOption": true},
+            "k2": {"ID": "n3", "HostName": "phone", "DNSName": "phone.tail1234.ts.net.",
+                   "Online": false, "ExitNode": false, "ExitNodeOption": false},
+            "k3": {"ID": "n4", "HostName": "vps", "DNSName": "",
+                   "Online": true, "ExitNode": false, "ExitNodeOption": true}
+        }
+    }"#;
+
+    fn read(status: &str, operator: &str) -> Tailnet {
+        let prefs = Prefs {
+            operator_user: operator.to_owned(),
+        };
+        tailnet(
+            serde_json::from_str(status).expect("a status"),
+            &prefs,
+            "alex",
+            false,
+        )
+    }
+
+    #[test]
+    fn the_exit_node_in_use_and_those_offered_are_read() {
+        let tailnet = read(STATUS, "alex");
+        assert!(tailnet.exiting());
+        assert_eq!(tailnet.exit_node_name(), Some("home-router"));
+        let offered: Vec<&str> = tailnet.exit_nodes.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(offered, ["home-router", "vps"]);
+        assert_eq!(tailnet.name, "desk");
+        assert_eq!(tailnet.addresses, ["100.64.0.1", "fd7a:115c:a1e0::1"]);
+        assert_eq!(tailnet.tailnet, "someone@example.com");
+        assert_eq!(tailnet.peers_online, 2);
+        assert!(tailnet.operator);
+    }
+
+    #[test]
+    fn without_an_exit_node_traffic_does_not_leave_through_tailscale() {
+        let tailnet = read(
+            &STATUS.replace("\"ExitNode\": true", "\"ExitNode\": false"),
+            "",
+        );
+        assert!(tailnet.running());
+        assert!(!tailnet.exiting());
+        assert!(!tailnet.operator);
+    }
+
+    #[test]
+    fn stopped_it_does_not_exit_through_the_node_it_keeps() {
+        let tailnet = read(&STATUS.replace("\"Running\"", "\"Stopped\""), "alex");
+        assert_eq!(tailnet.state, State::Stopped);
+        assert!(!tailnet.exiting());
+    }
+
+    #[test]
+    fn logged_out_it_needs_a_login() {
+        let tailnet = read(
+            r#"{"BackendState": "NeedsLogin", "TailscaleIPs": null,
+                "Self": {"HostName": "desk", "DNSName": "", "TailscaleIPs": null},
+                "CurrentTailnet": null, "Peer": null}"#,
+            "",
+        );
+        assert_eq!(tailnet.state, State::NeedsLogin);
+        assert_eq!(tailnet.name, "desk");
+    }
+
+    #[test]
+    fn an_answer_is_split_into_its_status_and_body() {
+        let (status, body) = split(b"HTTP/1.0 403 Forbidden\r\nX: y\r\n\r\naccess denied\n");
+        assert_eq!(status, 403);
+        assert_eq!(body, b"access denied\n");
+    }
+}

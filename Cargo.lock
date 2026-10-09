@@ -2075,6 +2075,7 @@ dependencies = [
  "gio",
  "gio-unix",
  "glib",
+ "glib-build-tools",
  "glib-unix",
  "gtk4",
  "gtk4-layer-shell",
@@ -2087,6 +2088,7 @@ dependencies = [
  "meridian-i18n",
  "meridian-media",
  "meridian-motion",
+ "meridian-tailscale",
  "meridian-testing",
  "meridian-watchdog",
  "png",
@@ -2101,6 +2103,19 @@ dependencies = [
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "wayland-scanner",
+]
+
+[[package]]
+name = "meridian-tailscale"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "rustix 1.1.5",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

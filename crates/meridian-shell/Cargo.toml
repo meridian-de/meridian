@@ -27,6 +27,7 @@ meridian-glass.workspace = true
 meridian-i18n.workspace = true
 meridian-media.workspace = true
 meridian-motion = { workspace = true, features = ["gtk"] }
+meridian-tailscale.workspace = true
 meridian-watchdog.workspace = true
 png.workspace = true
 rrule.workspace = true
@@ -40,6 +41,9 @@ wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 wayland-protocols-misc.workspace = true
 wayland-protocols-wlr.workspace = true
 wayland-scanner.workspace = true
+
+[build-dependencies]
+glib-build-tools = "0.22"
 
 [dev-dependencies]
 meridian-testing.workspace = true

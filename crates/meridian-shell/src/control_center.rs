@@ -912,22 +912,43 @@ impl ControlCenter {
 
     fn add_item(self: &Rc<Self>, item: Item, settings_page: Option<&'static str>) {
         if let Some(page) = settings_page {
-            let weak = Rc::downgrade(self);
-            connect_held(&item.widget, move || {
-                if let Some(center) = weak.upgrade() {
-                    let display = WidgetExt::display(&center.bar);
-                    center.close_then(move || apps::open_settings_page(page, &display));
-                }
-            });
+            self.open_settings_when_held(&item.widget, move || page);
         }
         self.grid.add(item);
     }
 
+    fn open_settings_when_held(
+        self: &Rc<Self>,
+        widget: &gtk::Widget,
+        settings_page: impl Fn() -> &'static str + 'static,
+    ) {
+        let weak = Rc::downgrade(self);
+        connect_held(widget, move || {
+            if let Some(center) = weak.upgrade() {
+                let (display, page) = (WidgetExt::display(&center.bar), settings_page());
+                center.close_then(move || apps::open_settings_page(page, &display));
+            }
+        });
+    }
+
+    /// Closes the card, then opens `page` of Settings.
+    pub fn open_settings(self: &Rc<Self>, page: &'static str) {
+        let display = WidgetExt::display(&self.bar);
+        self.close_then(move || apps::open_settings_page(page, &display));
+    }
+
     /// A tile among the controls, as `id` in their layout; a long press on
-    /// it opens the network's page of Settings.
-    pub fn add_tile(self: &Rc<Self>, id: &str, icon: &str, name: &str) -> Tile {
+    /// it opens the page of Settings `settings_page` names then.
+    pub fn add_tile(
+        self: &Rc<Self>,
+        id: &str,
+        icon: &str,
+        name: &str,
+        settings_page: impl Fn() -> &'static str + 'static,
+    ) -> Tile {
         let tile = Tile::new(icon, name);
         let sized = tile.clone();
+        self.open_settings_when_held(tile.widget.upcast_ref(), settings_page);
         self.add_item(
             Item::new(
                 id,
@@ -938,7 +959,7 @@ impl ControlCenter {
                     sized.set_size(size);
                 },
             ),
-            Some("network"),
+            None,
         );
         self.add_page(&tile.page);
         let (weak, page) = (Rc::downgrade(self), tile.page.clone());

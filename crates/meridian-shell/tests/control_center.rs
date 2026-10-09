@@ -17,8 +17,8 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 use meridian_testing::{
-    Call, Client, Image, KeyAction, Properties, Service, ServiceBuilder, Session, Window,
-    wait_until,
+    Call, Client, Image, KeyAction, Properties, Service, ServiceBuilder, Session, Tailscaled,
+    Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -1109,16 +1109,65 @@ fn a_vpn_set_up_is_brought_up_and_down_from_the_network_page() {
     );
 }
 
+fn bar(image: &Image) -> Vec<[u8; 3]> {
+    (840..900)
+        .flat_map(|x| (8..24).map(move |y| (x, y)))
+        .map(|(x, y)| image.pixel(x, y))
+        .collect()
+}
+
+fn tailnet(exiting: bool) -> String {
+    format!(
+        r#"{{"BackendState": "Running",
+            "Self": {{"HostName": "desk", "DNSName": "desk.example.ts.net."}},
+            "Peer": {{"key": {{"ID": "n2", "DNSName": "router.example.ts.net.",
+                               "Online": true, "ExitNodeOption": true, "ExitNode": {exiting}}}}}}}"#
+    )
+}
+
+const TAILSCALE_CHOICE: (i32, i32) = choice_under(3, 3);
+const NO_EXIT_NODE: (i32, i32) = choice_under(4, 4);
+
+#[test]
+fn an_exit_node_in_use_shows_the_mesh_in_the_bar_and_is_left_from_the_page() {
+    let center = Center::start();
+    let before = bar(&center.screenshot());
+    let tailscaled = Tailscaled::start(&center.session, &tailnet(false), true);
+    tailscaled.set_status(&tailnet(true));
+    wait_until("the mesh in the bar", || {
+        bar(&center.screenshot()) != before
+    });
+    tailscaled.set_status(&tailnet(false));
+    wait_until("the mesh gone", || bar(&center.screenshot()) == before);
+    tailscaled.set_status(&tailnet(true));
+    center.open_menu();
+    center.click_and_settle(NETWORK_PAGE);
+    center.click(NO_EXIT_NODE);
+    wait_until("no exit node asked for", || {
+        tailscaled
+            .edits()
+            .iter()
+            .any(|edit| edit.contains(r#""ExitNodeID":"""#))
+    });
+}
+
+#[test]
+fn tailscale_is_brought_down_from_the_network_page() {
+    let center = Center::start();
+    let tailscaled = Tailscaled::start(&center.session, &tailnet(false), true);
+    center.open_menu();
+    center.click_and_settle(NETWORK_PAGE);
+    wait_until("Tailscale on the page", || {
+        center.session.compositor().settle();
+        center.click(TAILSCALE_CHOICE);
+        !tailscaled.edits().is_empty()
+    });
+    assert!(tailscaled.edits()[0].contains(r#""WantRunning":false"#));
+}
+
 #[test]
 fn a_vpn_brought_up_elsewhere_shows_in_the_bar_and_a_vm_does_not() {
     let center = Center::start();
-    // Left of the icons the bar shows already, where one more goes.
-    let bar = |image: &Image| {
-        (840..900)
-            .flat_map(|x| (8..24).map(move |y| (x, y)))
-            .map(|(x, y)| image.pixel(x, y))
-            .collect::<Vec<_>>()
-    };
     let before = bar(&center.screenshot());
     let network = center.network().properties(NM);
     network.set(
@@ -1768,10 +1817,18 @@ fn a_control_held_opens_its_page_of_settings() {
     compositor.hold_dragged(BLUETOOTH_PAGE, BLUETOOTH_PAGE);
     thread::sleep(Duration::from_secs(1));
     compositor.release();
-    wait_until("Settings at the network's page", || {
-        fs::read_to_string(&opened).is_ok_and(|pages| pages == "network\n")
+    wait_until("Settings at Bluetooth's page", || {
+        fs::read_to_string(&opened).is_ok_and(|pages| pages == "bluetooth\n")
     });
     wait_until("the menu to close", || !center.menu_shown());
+    // The network tile shows the cable in use, not Wi-Fi.
+    center.open_menu();
+    compositor.hold_dragged(NETWORK_PAGE, NETWORK_PAGE);
+    thread::sleep(Duration::from_secs(1));
+    compositor.release();
+    wait_until("Settings at the network's page", || {
+        fs::read_to_string(&opened).is_ok_and(|pages| pages == "bluetooth\nnetwork\n")
+    });
 }
 
 #[test]

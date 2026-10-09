@@ -2,10 +2,11 @@
 //! over D-Bus: one tile, for a link other than Wi-Fi (a cable, a phone's
 //! over USB or Bluetooth, a mobile modem) while it is the one in use or
 //! there is no Wi-Fi device, and for Wi-Fi otherwise, whose page has, in
-//! sections, every such link, the VPNs set up, and Wi-Fi with the networks
-//! in reach to join, switched on and off there while the tile is for a
-//! link; and an icon for the connection in use, with another while a VPN is
-//! up. What `NetworkManager` says is read in the background, once
+//! sections, every such link, the VPNs set up, Tailscale and its exit
+//! nodes, and Wi-Fi with the networks in reach to join, switched on and off
+//! there while the tile is for a link; and an icon for the connection in
+//! use, with another while the traffic leaves through a VPN or an exit
+//! node. What `NetworkManager` says is read in the background, once
 //! for any number of changes close together.
 
 use std::{
@@ -18,6 +19,7 @@ use std::{
 use adw::prelude::*;
 use glib::variant::ObjectPath;
 use meridian_i18n::{gettext, gettext_f};
+use meridian_tailscale::Tailnet;
 
 use super::{ControlCenter, parts::Tile};
 use crate::{
@@ -160,6 +162,7 @@ struct Snapshot {
     active_point: String,
     vpns: Vec<Vpn>,
     tunnel_up: bool,
+    tailnet: Option<Tailnet>,
 }
 
 type Properties = HashMap<String, glib::Variant>;
@@ -169,29 +172,40 @@ pub struct Network {
     tile: Tile,
     indicator: symbol::Symbol,
     vpn_indicator: symbol::Symbol,
+    settings_page: Rc<Cell<&'static str>>,
     connection: RefCell<Option<gio::DBusConnection>>,
     snapshot: RefCell<Snapshot>,
     vpn_asked: Cell<(bool, bool)>,
     pending: RefCell<Option<glib::SourceId>>,
     reading: RefCell<Option<glib::JoinHandle<()>>>,
     starting: RefCell<Option<glib::JoinHandle<()>>>,
+    tailscale: RefCell<Option<Rc<meridian_tailscale::Watch>>>,
     subscriptions: RefCell<Vec<gio::SignalSubscription>>,
     unwatch: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
 impl Network {
     pub fn new(center: &Rc<ControlCenter>) -> Rc<Self> {
+        let settings_page = Rc::new(Cell::new("wifi"));
+        let held = Rc::clone(&settings_page);
         let network = Rc::new(Self {
             center: Rc::downgrade(center),
-            tile: center.add_tile("network", "network-wireless-symbolic", &gettext("Wi-Fi")),
+            tile: center.add_tile(
+                "network",
+                "network-wireless-symbolic",
+                &gettext("Wi-Fi"),
+                move || held.get(),
+            ),
             indicator: center.add_indicator(),
             vpn_indicator: center.add_indicator(),
+            settings_page,
             connection: RefCell::default(),
             snapshot: RefCell::default(),
             vpn_asked: Cell::new((false, false)),
             pending: RefCell::default(),
             reading: RefCell::default(),
             starting: RefCell::default(),
+            tailscale: RefCell::default(),
             subscriptions: RefCell::default(),
             unwatch: RefCell::default(),
         });
@@ -221,6 +235,14 @@ impl Network {
             }
         });
         network.start();
+        let weak = Rc::downgrade(&network);
+        network
+            .tailscale
+            .replace(Some(meridian_tailscale::Watch::start(move || {
+                if let Some(network) = weak.upgrade() {
+                    network.read_soon();
+                }
+            })));
         network
     }
 
@@ -321,10 +343,12 @@ impl Network {
             } else {
                 Snapshot::default()
             };
+            let tailnet = meridian_tailscale::read().await;
             if let Some(network) = weak.upgrade() {
                 network.reading.replace(None);
                 network.show(Snapshot {
                     running,
+                    tailnet,
                     ..snapshot
                 });
             }
@@ -343,6 +367,11 @@ impl Network {
             .set_text(&link_shown.map_or_else(|| gettext("Wi-Fi"), Link::title));
         self.tile
             .set_active(link_shown.map_or(snapshot.wifi_on, Link::on));
+        self.settings_page.set(if link_shown.is_some() {
+            "network"
+        } else {
+            "wifi"
+        });
         let active = snapshot
             .points
             .iter()
@@ -354,8 +383,13 @@ impl Network {
         } else {
             active.map_or_else(|| gettext("Not Connected"), |point| point.ssid.clone())
         };
+        let exiting = snapshot.tailnet.as_ref().is_some_and(Tailnet::exiting);
         if snapshot.tunnel_up {
             self.tile.subtitle.set_text(&format!("{subtitle} · VPN"));
+        } else if exiting {
+            self.tile
+                .subtitle
+                .set_text(&format!("{subtitle} · Tailscale"));
         } else {
             self.tile.subtitle.set_text(&subtitle);
         }
@@ -380,7 +414,7 @@ impl Network {
         for (heading, links) in [(gettext("Wired"), wired), (gettext("Mobile"), mobile)] {
             self.show_links(&heading, &links);
         }
-        self.show_vpns(&snapshot.vpns, snapshot.tunnel_up);
+        self.show_vpns(&snapshot);
         if wifi {
             self.show_wifi(&snapshot, link_shown.is_some());
         }
@@ -470,11 +504,11 @@ impl Network {
         }
     }
 
-    fn show_vpns(self: &Rc<Self>, vpns: &[Vpn], tunnel_up: bool) {
-        if !vpns.is_empty() {
+    fn show_vpns(self: &Rc<Self>, snapshot: &Snapshot) {
+        if !snapshot.vpns.is_empty() || snapshot.tailnet.is_some() {
             self.tile.page.add_heading(&gettext("VPN"));
         }
-        for vpn in vpns {
+        for vpn in &snapshot.vpns {
             let choice = self.tile.page.add_choice(
                 Some("network-vpn-symbolic"),
                 &vpn.name,
@@ -487,8 +521,91 @@ impl Network {
                 }
             });
         }
-        symbol::replace(&self.vpn_indicator, "network-vpn-symbolic");
-        self.vpn_indicator.set_visible(tunnel_up);
+        if let Some(tailnet) = &snapshot.tailnet {
+            self.show_tailnet(tailnet);
+        }
+        let exiting = snapshot.tailnet.as_ref().is_some_and(Tailnet::exiting);
+        if snapshot.tunnel_up {
+            symbol::replace(&self.vpn_indicator, "network-vpn-symbolic");
+        } else if exiting {
+            symbol::replace(&self.vpn_indicator, "network-mesh-symbolic");
+        }
+        self.vpn_indicator
+            .set_visible(snapshot.tunnel_up || exiting);
+    }
+
+    fn show_tailnet(self: &Rc<Self>, tailnet: &Tailnet) {
+        let page = &self.tile.page;
+        let running = tailnet.running();
+        let choice = page.add_choice(Some("network-mesh-symbolic"), "Tailscale", running);
+        let weak = Rc::downgrade(self);
+        let operator = tailnet.operator;
+        choice.connect_clicked(move |_| {
+            if let Some(network) = weak.upgrade() {
+                network.switch_tailnet(operator, async move {
+                    meridian_tailscale::set_running(!running).await
+                });
+            }
+        });
+        if !running {
+            return;
+        }
+        let offered: Vec<_> = tailnet
+            .exit_nodes
+            .iter()
+            .filter(|node| node.online || tailnet.exit_node.as_ref() == Some(&node.id))
+            .collect();
+        if offered.is_empty() {
+            return;
+        }
+        page.add_heading(&gettext("Exit Node"));
+        let choices = std::iter::once((None, gettext("None"))).chain(
+            offered
+                .iter()
+                .map(|node| (Some(node.id.clone()), node.name.clone())),
+        );
+        for (id, name) in choices {
+            let choice = page.add_choice(None, &name, tailnet.exit_node == id);
+            let weak = Rc::downgrade(self);
+            choice.connect_clicked(move |_| {
+                if let Some(network) = weak.upgrade() {
+                    let id = id.clone();
+                    network.switch_tailnet(operator, async move {
+                        meridian_tailscale::use_exit_node(id.as_deref()).await
+                    });
+                }
+            });
+        }
+    }
+
+    /// Asks `tailscaled` for `switched` as the operator, and opens the page
+    /// of Settings that tells how to become it otherwise, or once refused.
+    fn switch_tailnet(
+        self: &Rc<Self>,
+        operator: bool,
+        switched: impl Future<Output = Result<(), meridian_tailscale::Error>> + 'static,
+    ) {
+        let weak = Rc::downgrade(self);
+        let refused = move || {
+            if let Some(center) = weak.upgrade().and_then(|network| network.center.upgrade()) {
+                center.open_settings("network");
+            }
+        };
+        if !operator {
+            refused();
+            return;
+        }
+        glib::spawn_future_local(async move {
+            if let Err(error) = switched.await {
+                tracing::warn!("{error}");
+                if matches!(
+                    error,
+                    meridian_tailscale::Error::Refused { status: 403, .. }
+                ) {
+                    refused();
+                }
+            }
+        });
     }
 
     fn switch_vpn(self: &Rc<Self>, path: &str) {

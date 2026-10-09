@@ -15,6 +15,7 @@ mod compositor;
 mod service;
 mod session;
 mod socket;
+mod tailscale;
 
 use std::{
     process::Child,
@@ -29,6 +30,7 @@ pub use self::{
     compositor::Compositor,
     service::{Answer, Call, FdAnswer, Properties, Reply, Service, ServiceBuilder},
     session::{Session, SessionBuilder},
+    tailscale::Tailscaled,
 };
 pub use meridian::{
     WindowId,

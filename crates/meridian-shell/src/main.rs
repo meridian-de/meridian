@@ -134,6 +134,7 @@ struct Started {
 fn main() -> glib::ExitCode {
     log();
     meridian_i18n::init();
+    gio::resources_register_include!("shell.gresource").expect("the resources are built in");
     let application = adw::Application::builder()
         .application_id("org.meridian.Shell")
         .build();

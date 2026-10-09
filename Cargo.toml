@@ -37,6 +37,7 @@ meridian-glass = { path = "crates/meridian-glass" }
 meridian-i18n = { path = "crates/meridian-i18n" }
 meridian-media = { path = "crates/meridian-media" }
 meridian-motion = { path = "crates/meridian-motion" }
+meridian-tailscale = { path = "crates/meridian-tailscale" }
 meridian-testing = { path = "crates/meridian-testing" }
 meridian-watchdog = { path = "crates/meridian-watchdog" }
 pipewire = "0.10"

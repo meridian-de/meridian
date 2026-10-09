@@ -41,6 +41,7 @@ impl Bluetooth {
                 "bluetooth",
                 "bluetooth-active-symbolic",
                 &gettext("Bluetooth"),
+                || "bluetooth",
             ),
             indicator: center.add_indicator(),
             objects: RefCell::default(),

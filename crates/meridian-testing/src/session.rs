@@ -308,6 +308,14 @@ fn environment(
                 .display()
                 .to_string(),
         ),
+        // Tailscale of the test's own, if it starts one.
+        (
+            "MERIDIAN_TAILSCALE_SOCKET",
+            root.join("runtime")
+                .join("tailscaled.sock")
+                .display()
+                .to_string(),
+        ),
         ("XDG_CONFIG_HOME", path("config")),
         ("XDG_CACHE_HOME", path("cache")),
         ("XDG_STATE_HOME", path("state")),
