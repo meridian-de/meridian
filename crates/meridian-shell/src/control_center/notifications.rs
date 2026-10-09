@@ -1971,4 +1971,35 @@ mod tests {
             Some("5531".to_owned())
         );
     }
+
+    #[test]
+    fn notifications_shown_again_restyle_nothing() {
+        use crate::probe::{in_session_with, show};
+        in_session_with(&[("org/meridian/appearance", "glass", "true")], || {
+            let glass = Glass::shared();
+            let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let rows: Vec<gtk::Box> = (0..2)
+                .map(|_| {
+                    let row = gtk::Box::builder()
+                        .css_classes(["notification"])
+                        .height_request(40)
+                        .build();
+                    inset_when_shown(&glass, &row);
+                    list.append(&row);
+                    row
+                })
+                .collect();
+            let _window = show(&list);
+            let restyled = Rc::new(Cell::new(0));
+            let counted = Rc::clone(&restyled);
+            rows[0].connect_notify_local(Some("css-classes"), move |_, _| {
+                counted.set(counted.get() + 1);
+            });
+            for row in &rows {
+                row.unmap();
+                row.map();
+            }
+            assert_eq!(restyled.get(), 0, "the first row was restyled");
+        });
+    }
 }

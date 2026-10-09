@@ -353,17 +353,28 @@ impl Glass {
             return;
         };
         let pane = self.pane_of(&window);
-        {
-            let mut pane = pane.borrow_mut();
-            pane.parts
-                .retain(|part| part.widget.upgrade().is_some_and(|kept| &kept != widget));
-            pane.parts.push(Part {
-                widget: widget.downgrade(),
-                corners,
-                tier,
-            });
+        let mut pane = pane.borrow_mut();
+        // Made again as it was, as a widget shown again is, it is styled
+        // already; styling every part anew each time costs a style change
+        // of each.
+        let same = |part: &Part| {
+            part.widget.upgrade().as_ref() == Some(widget)
+                && part.corners == corners
+                && part.tier == tier
+        };
+        if pane.parts.iter().any(same) {
+            return;
         }
-        self.style(&pane.borrow());
+        pane.parts
+            .retain(|part| part.widget.upgrade().is_some_and(|kept| &kept != widget));
+        let part = || Part {
+            widget: widget.downgrade(),
+            corners,
+            tier,
+        };
+        pane.parts.push(part());
+        drop(pane);
+        self.style_part(&part());
     }
 
     /// Makes every boxed list under `root` one of a dialog's, rounder than
@@ -493,22 +504,26 @@ impl Glass {
     }
 
     fn style(&self, pane: &Pane) {
-        let on = self.on();
-        let light = on && !dark();
-        self.styling.set(true);
         for part in &pane.parts {
-            if let Some(widget) = part.widget.upgrade() {
-                unstyle(&widget);
-                if on {
-                    widget.add_css_class(part.tier.class());
-                }
-                // A part set into glass keeps its own colors.
-                set_class(&widget, "glass", on && part.tier != Tier::Inset);
-                set_class(&widget, "light", light);
-                let hung = matches!(part.corners, Corners::Each([left, right, _, _]) if left < 0 || right < 0);
-                set_class(&widget, FLARED_TOP, on && hung);
-            }
+            self.style_part(part);
         }
+    }
+
+    fn style_part(&self, part: &Part) {
+        let Some(widget) = part.widget.upgrade() else {
+            return;
+        };
+        let on = self.on();
+        self.styling.set(true);
+        for class in TIER_CLASSES {
+            set_class(&widget, class, on && class == part.tier.class());
+        }
+        // A part set into glass keeps its own colors.
+        set_class(&widget, "glass", on && part.tier != Tier::Inset);
+        set_class(&widget, "light", on && !dark());
+        let hung =
+            matches!(part.corners, Corners::Each([left, right, _, _]) if left < 0 || right < 0);
+        set_class(&widget, FLARED_TOP, on && hung);
         self.styling.set(false);
     }
 
