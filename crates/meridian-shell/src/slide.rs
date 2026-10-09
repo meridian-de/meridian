@@ -251,6 +251,13 @@ impl Slide {
         self.shown().to(if shown { 1.0 } else { 0.0 }, spring, done);
     }
 
+    /// Puts the child `away` of the way to how `aside` has it, at once, and
+    /// faded as far: where the fingers hold it on its way out.
+    pub fn set_away(&self, aside: Pose, away: f64) {
+        self.imp().aside.set(aside);
+        self.shown().set(1.0 - away);
+    }
+
     /// Has it take only as much room down as its child shows, clipped to
     /// it: what is under it moves along as it comes and goes.
     pub fn set_makes_room(&self) {

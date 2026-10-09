@@ -64,6 +64,7 @@ const BANNER_MSEC: u32 = 5000;
 const MOST_BANNERS: usize = 3;
 const BANNER_EDGE: f64 = 32.0;
 const BANNER_SPACING: i32 = 8;
+const THROWN: f64 = 1.0 / 3.0;
 const ICON_SIZE: i32 = 32;
 const LIST_HEIGHT: i32 = 320;
 const ROW_SPACING: i32 = 8;
@@ -841,6 +842,18 @@ impl Notifications {
         };
         inset_when_shown(&self.glass, &content);
         let slide = Slide::new(&content);
+        if let Row::Notification(notification) = &row {
+            let id = notification.id;
+            throw_by_drag(
+                &slide,
+                0.0,
+                glib::clone!(
+                    #[weak(rename_to = notifications)]
+                    self,
+                    move || notifications.close(id, Reason::Dismissed)
+                ),
+            );
+        }
         // Above each, inside what closes up, so none is left between.
         slide.set_margin_top(ROW_SPACING);
         slide.set_opacity(0.0);
@@ -967,6 +980,16 @@ impl Notifications {
             );
         }
         self.hold_while_pointed_at(&slide, notification.id);
+        let id = notification.id;
+        throw_by_drag(
+            &slide,
+            BANNER_EDGE,
+            glib::clone!(
+                #[weak(rename_to = notifications)]
+                self,
+                move || notifications.drop_banner(id)
+            ),
+        );
         let (id, msec) = (shown.id, shown.msec);
         self.shown_banners.borrow_mut().insert(0, shown);
         // The oldest give way.
@@ -1087,6 +1110,46 @@ impl Notifications {
             self.window.set_visible(false);
         }
     }
+}
+
+fn throw_by_drag(slide: &Slide, beyond: f64, thrown: impl Fn() + 'static) {
+    let drag = gtk::GestureDrag::new();
+    let aside = move |slide: &Slide| Pose::moved(f64::from(slide.width()) + beyond, 0.0);
+    let away = move |slide: &Slide, x: f64| (x / aside(slide).x).clamp(0.0, 1.0);
+    let held = Rc::new(Cell::new(false));
+    let holding = Rc::clone(&held);
+    drag.connect_drag_begin(move |_, _, _| holding.set(false));
+    let holding = Rc::clone(&held);
+    drag.connect_drag_update(glib::clone!(
+        #[weak]
+        slide,
+        move |drag, x, _| {
+            if !holding.get() {
+                if x < f64::from(slide.settings().gtk_dnd_drag_threshold()) {
+                    return;
+                }
+                // Not a click on it, then.
+                drag.set_state(gtk::EventSequenceState::Claimed);
+                holding.set(true);
+            }
+            slide.set_away(aside(&slide), away(&slide, x));
+        }
+    ));
+    drag.connect_drag_end(glib::clone!(
+        #[weak]
+        slide,
+        move |_, x, _| {
+            if !held.replace(false) {
+                return;
+            }
+            if away(&slide, x) > THROWN {
+                thrown();
+            } else {
+                slide.show(true, aside(&slide), Spring::SWIFT, || ());
+            }
+        }
+    ));
+    slide.add_controller(drag);
 }
 
 fn text_of(notification: &Notification) -> (gtk::Box, gtk::Label) {

@@ -2835,6 +2835,34 @@ fn a_banner_stays_while_the_pointer_is_over_it() {
 }
 
 #[test]
+fn a_banner_dragged_aside_goes_and_stays_listed() {
+    let center = Center::start();
+    let notifier = Notifier::send(&center.session, true);
+    wait_until("a banner", || center.banner_shown());
+    let compositor = center.session.compositor();
+    // Not far enough: back where it was.
+    compositor.drag((640, BANNER.1), (700, BANNER.1));
+    compositor.settle();
+    assert!(center.banner_shown(), "a short drag threw the banner away");
+    compositor.drag((640, BANNER.1), (950, BANNER.1));
+    wait_until("the banner to go", || !center.banner_shown());
+    center.open_menu();
+    center.click(LISTED_DISMISS);
+    notifier.wait_heard(DISMISSED);
+}
+
+#[test]
+fn a_notification_dragged_aside_in_the_list_is_dismissed() {
+    let center =
+        Center::start_with(&[("org/gnome/desktop/notifications", "show-banners", "false")]);
+    let notifier = Notifier::send(&center.session, false);
+    center.open_menu();
+    let compositor = center.session.compositor();
+    compositor.drag((600, LISTED_DISMISS.1), (950, LISTED_DISMISS.1));
+    notifier.wait_heard(DISMISSED);
+}
+
+#[test]
 fn a_click_on_the_banner_does_what_it_offers() {
     let center = Center::start();
     let notifier = Notifier::send(&center.session, false);
