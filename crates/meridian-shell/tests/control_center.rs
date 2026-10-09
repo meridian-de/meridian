@@ -962,6 +962,21 @@ fn the_slider_sets_the_volume() {
 }
 
 #[test]
+fn the_slider_shows_red_what_is_louder_than_normal() {
+    let center = Center::start_with(&[("org/meridian/sound", "louder", "true")]);
+    center
+        .daemon
+        .properties(AUDIO_PATH)
+        .set("Volume", 1.4.to_variant());
+    center.open_menu();
+    let at = |level: f64| {
+        let x = SLIDER_LEFT + (f64::from(SLIDER_RIGHT - SLIDER_LEFT) * level / 1.5) as i32;
+        center.screenshot().pixel(x, VOLUME_Y)
+    };
+    wait_until("the louder part red", || red(at(1.2)) && !red(at(0.8)));
+}
+
+#[test]
 fn the_slider_follows_the_volume() {
     let center = Center::start();
     center.open_menu();
@@ -2297,6 +2312,31 @@ fn a_held_volume_key_goes_on_turning_it_up() {
 }
 
 #[test]
+fn the_volume_keys_go_louder_than_normal_once_allowed() {
+    let center = Center::start_with(&[("org/meridian/sound", "louder", "true")]);
+    center
+        .daemon
+        .properties(AUDIO_PATH)
+        .set("Volume", 1.0.to_variant());
+    center.key("XF86AudioRaiseVolume");
+    center.wait_volume(1.05);
+}
+
+#[test]
+fn the_volume_keys_go_no_louder_than_normal_until_allowed() {
+    let center = Center::start();
+    center
+        .daemon
+        .properties(AUDIO_PATH)
+        .set("Volume", 0.98.to_variant());
+    center.key("XF86AudioRaiseVolume");
+    center.wait_volume(1.0);
+    center.key("XF86AudioRaiseVolume");
+    thread::sleep(Duration::from_millis(300));
+    center.wait_volume(1.0);
+}
+
+#[test]
 fn the_mute_keys_mute_the_sound_and_the_microphone() {
     let center = Center::start();
     center.key("XF86AudioMute");
@@ -2316,6 +2356,29 @@ fn a_volume_key_shows_the_level() {
     center.key("XF86AudioLowerVolume");
     wait_until("the level to show", || center.shows(OSD, MENU_COLOR));
     wait_until("the level to go", || !center.shows(OSD, MENU_COLOR));
+}
+
+fn red(pixel: [u8; 3]) -> bool {
+    let [r, g, b] = pixel;
+    r > 150 && g < 90 && b < 90
+}
+
+#[test]
+fn the_level_shows_red_what_is_louder_than_normal() {
+    let center = Center::start_with(&[("org/meridian/sound", "louder", "true")]);
+    center
+        .daemon
+        .properties(AUDIO_PATH)
+        .set("Volume", 1.35.to_variant());
+    center.key("XF86AudioRaiseVolume");
+    center.wait_volume(1.4);
+    // Past two thirds of the way, which is as loud as normal.
+    let louder = OSD.0 - 40;
+    let normal = OSD.0 - 150;
+    wait_until("the louder part red", || {
+        let image = center.screenshot();
+        red(image.pixel(louder, LEVEL_Y)) && !red(image.pixel(normal, LEVEL_Y))
+    });
 }
 
 fn level_end(center: &Center) -> Option<i32> {

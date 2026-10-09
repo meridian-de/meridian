@@ -356,6 +356,74 @@ pub fn slider(tooltip: &str) -> gtk::Scale {
     scale
 }
 
+/// `bar`, a slider or a level bar, in an overlay that shows in red what
+/// it fills past 1: louder than normal.
+pub fn with_louder_part(bar: &impl IsA<gtk::Widget>) -> gtk::Overlay {
+    let bar = bar.upcast_ref::<gtk::Widget>().clone();
+    let overlay = gtk::Overlay::builder().child(&bar).build();
+    let part = gtk::Box::builder()
+        .css_classes(["louder-part"])
+        .can_target(false)
+        .visible(false)
+        .build();
+    overlay.add_overlay(&part);
+    let filled = {
+        let bar = bar.clone();
+        move || {
+            if let Some(range) = bar.downcast_ref::<gtk::Range>() {
+                let adjustment = range.adjustment();
+                (adjustment.value(), adjustment.upper())
+            } else if let Some(level) = bar.downcast_ref::<gtk::LevelBar>() {
+                (level.value(), level.max_value())
+            } else {
+                (0.0, 1.0)
+            }
+        }
+    };
+    let filled = Rc::new(filled);
+    let at = Rc::clone(&filled);
+    overlay.connect_get_child_position(move |overlay, _| {
+        let trough = std::iter::successors(bar.first_child(), gtk::Widget::next_sibling)
+            .find(|child| child.css_name() == "trough")?;
+        let bounds = trough.compute_bounds(overlay)?;
+        let (value, top) = at();
+        let from = bounds.x() + bounds.width() * (1.0 / top) as f32;
+        // Up to a slider's knob, which it would cover past its edge, else
+        // as far as the bar is filled.
+        let to = std::iter::successors(trough.first_child(), gtk::Widget::next_sibling)
+            .find(|child| child.css_name() == "slider")
+            .and_then(|knob| knob.compute_bounds(overlay))
+            .map_or_else(
+                || bounds.x() + bounds.width() * (value / top) as f32,
+                |knob| knob.x(),
+            );
+        Some(gtk::gdk::Rectangle::new(
+            from.round() as i32,
+            bounds.y().round() as i32,
+            (to - from).round().max(0.0) as i32,
+            bounds.height().round() as i32,
+        ))
+    });
+    let follow = {
+        let (overlay, part) = (overlay.clone(), part.clone());
+        move || {
+            part.set_visible(filled().0 > 1.0);
+            overlay.queue_allocate();
+        }
+    };
+    let follow = Rc::new(follow);
+    if let Some(range) = overlay.child().and_downcast::<gtk::Range>() {
+        let changed = Rc::clone(&follow);
+        range.connect_value_changed(move |_| changed());
+        range.adjustment().connect_upper_notify(move |_| follow());
+    } else if let Some(level) = overlay.child().and_downcast::<gtk::LevelBar>() {
+        let changed = Rc::clone(&follow);
+        level.connect_value_notify(move |_| changed());
+        level.connect_max_value_notify(move |_| follow());
+    }
+    overlay
+}
+
 pub fn set_class(widget: &impl IsA<gtk::Widget>, name: &str, set: bool) {
     if set {
         widget.add_css_class(name);

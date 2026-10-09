@@ -232,3 +232,7 @@ popover.shell-menu > contents {
 .control-center .armed {
     color: var(--destructive-fg-color);
 }
+.control-center .louder-part {
+    border-radius: 0 99px 99px 0;
+    background-color: var(--destructive-bg-color);
+}

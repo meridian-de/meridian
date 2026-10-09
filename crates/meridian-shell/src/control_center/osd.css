@@ -37,3 +37,7 @@ window.osd {
     font-size: smaller;
     opacity: 0.7;
 }
+.osd-pill .louder-part {
+    border-radius: 0 99px 99px 0;
+    background-color: var(--destructive-bg-color);
+}

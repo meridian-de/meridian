@@ -14,6 +14,7 @@ use adw::prelude::*;
 use futures_util::future::{Either, select};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
+use super::parts::with_louder_part;
 use crate::{
     motion::{self, Fade, Spring, Sprung, settings_if_installed},
     symbol,
@@ -88,7 +89,7 @@ impl Osd {
         }
         let setting = gtk::Box::builder().spacing(12).build();
         setting.append(&icon);
-        setting.append(&level);
+        setting.append(&with_louder_part(&level));
         let cover = gtk::Image::builder()
             .css_classes(["osd-cover"])
             .overflow(gtk::Overflow::Hidden)
@@ -138,7 +139,7 @@ impl Osd {
         let bar = level.downgrade();
         let filled = Sprung::new(&level, 0.0, move |filled| {
             if let Some(bar) = bar.upgrade() {
-                bar.set_value(filled.clamp(0.0, 1.0));
+                bar.set_value(filled.clamp(0.0, bar.max_value()));
             }
         });
         Rc::new(Self {
@@ -161,9 +162,9 @@ impl Osd {
         })
     }
 
-    /// Shows `icon`, with `level` from 0 to 1 filling a bar when there is
-    /// one.
-    pub fn show(self: &Rc<Self>, icon: &str, level: Option<f64>) {
+    /// Shows `icon`, with a level filling a bar when there is one: how far
+    /// from 0 it goes to the top, given with it.
+    pub fn show(self: &Rc<Self>, icon: &str, level: Option<(f64, f64)>) {
         if let Some(loading) = self.cover_load.take() {
             loading.abort();
         }
@@ -172,8 +173,10 @@ impl Osd {
         self.setting.set_visible(true);
         symbol::replace(&self.icon, icon);
         self.level.set_visible(level.is_some());
+        let (level, top) = level.unwrap_or((0.0, 1.0));
+        self.level.set_max_value(top);
         self.filled.to(
-            level.unwrap_or(0.0).clamp(0.0, 1.0),
+            level.clamp(0.0, top),
             motion::travelling(Spring::QUICK),
             || (),
         );

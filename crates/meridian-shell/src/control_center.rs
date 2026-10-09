@@ -45,7 +45,7 @@ use self::{
     osd::Osd,
     parts::{
         Page, STEP, Tile, circle_button, connect_held, plain_tile, set_class, slider,
-        slider_button, slider_card,
+        slider_button, slider_card, with_louder_part,
     },
 };
 use crate::{
@@ -96,6 +96,8 @@ const PROFILES: &[(&str, &str, &str)] = &[
 
 const POWER_MODE_ICON: &str = "power-profile-balanced-symbolic";
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
+
+const LOUDER: f64 = 1.5;
 
 fn volume_icon(level: f64, silent: bool) -> &'static str {
     if silent {
@@ -838,7 +840,15 @@ impl ControlCenter {
                 bus::call(audio, "SetVolume", Some((scale.value(),).to_variant()));
             }
         });
-        row.append(&self.volume);
+        row.append(&with_louder_part(&self.volume));
+        if let Some(settings) = &self.sound_settings {
+            let weak = Rc::downgrade(self);
+            settings.connect_changed(Some("louder"), move |_, _| {
+                if let Some(center) = weak.upgrade() {
+                    center.show_audio();
+                }
+            });
+        }
         let weak = Rc::downgrade(self);
         self.outputs_button.connect_clicked(move |button| {
             if let Some(center) = weak.upgrade() {
@@ -1246,6 +1256,10 @@ impl ControlCenter {
                 gettext("Mute")
             }));
             self.following.set(true);
+            // As far as it already is, should it be louder than allowed.
+            self.volume
+                .adjustment()
+                .set_upper(self.top_volume().max(volume));
             self.volume.set_value(if silent { 0.0 } else { volume });
             self.following.set(false);
         }
@@ -1481,7 +1495,7 @@ impl ControlCenter {
             if let (Some(center), Some(level)) =
                 (weak.upgrade(), level.and_then(glib::Variant::get::<f64>))
             {
-                center.show_level("display-brightness-symbolic", level.clamp(0.0, 1.0));
+                center.show_level("display-brightness-symbolic", level.clamp(0.0, 1.0), 1.0);
             }
         });
         self.application.add_action(&action);
@@ -1507,15 +1521,15 @@ impl ControlCenter {
         }
     }
 
-    fn show_osd(&self, icon: &str, level: Option<f64>) {
+    fn show_osd(&self, icon: &str, level: Option<(f64, f64)>) {
         if let Some(osd) = self.osd.borrow().as_ref() {
             osd.show(icon, level);
         }
     }
 
-    fn show_level(&self, icon: &str, level: f64) {
+    fn show_level(&self, icon: &str, level: f64, top: f64) {
         if !self.popover.is_visible() {
-            self.show_osd(icon, Some(level));
+            self.show_osd(icon, Some((level, top)));
         }
     }
 
@@ -1550,6 +1564,7 @@ impl ControlCenter {
         self.show_level(
             volume_icon(level, muted || level <= 0.0),
             if muted { 0.0 } else { level },
+            self.top_volume().max(level),
         );
     }
 
@@ -1572,6 +1587,18 @@ impl ControlCenter {
             },
             None,
         );
+    }
+
+    fn top_volume(&self) -> f64 {
+        if self
+            .sound_settings
+            .as_ref()
+            .is_some_and(|settings| settings.boolean("louder"))
+        {
+            LOUDER
+        } else {
+            1.0
+        }
     }
 
     fn key_volume_step(&self) -> f64 {
@@ -1609,14 +1636,12 @@ impl ControlCenter {
         else {
             return;
         };
-        // Keys go no louder than normal, though the slider in other tools
-        // can.
         let level = Self::stepped(
             &self.key_volume,
             glib::monotonic_time(),
             bus::level(Some(audio), "Volume"),
             step,
-            1.0,
+            self.top_volume(),
         );
         bus::call(audio, "SetVolume", Some((level,).to_variant()));
         // After the volume set, so that it is heard at the new volume.
@@ -1625,7 +1650,11 @@ impl ControlCenter {
             "PlayIfQuiet",
             Some(("audio-volume-change",).to_variant()),
         );
-        self.show_level(volume_icon(level, level <= 0.0), level);
+        self.show_level(
+            volume_icon(level, level <= 0.0),
+            level,
+            self.top_volume().max(level),
+        );
     }
 
     fn step_brightness(&self, step: f64) {
@@ -1644,7 +1673,7 @@ impl ControlCenter {
         )
         .min(1.0);
         bus::call(backlight, "SetBrightness", Some((level,).to_variant()));
-        self.show_level("display-brightness-symbolic", level);
+        self.show_level("display-brightness-symbolic", level, 1.0);
     }
 }
 
