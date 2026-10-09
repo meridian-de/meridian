@@ -929,7 +929,8 @@ impl Meter {
         }
         self.frame.set(0);
         let meter = Rc::clone(self);
-        self.bar.add_tick_callback(move |_, clock| meter.glide(clock));
+        self.bar
+            .add_tick_callback(move |_, clock| meter.glide(clock));
     }
 
     fn glide(&self, clock: &gtk::gdk::FrameClock) -> glib::ControlFlow {
@@ -941,7 +942,11 @@ impl Meter {
             (now - last) as f64 / 1e6
         };
         let (heard, shown) = (self.heard.get(), self.shown.get());
-        let pace = if heard > shown { LEVEL_RISE } else { LEVEL_FALL };
+        let pace = if heard > shown {
+            LEVEL_RISE
+        } else {
+            LEVEL_FALL
+        };
         let shown = shown + (heard - shown) * (1.0 - (-seconds * 3.0 / pace).exp());
         if heard <= 0.0 && shown < 1e-3 {
             self.shown.set(0.0);
@@ -974,13 +979,27 @@ fn louder_part(overlay: &gtk::Overlay, slider: &gtk::Scale) {
     let at = slider.clone();
     overlay.connect_get_child_position(move |overlay, child| {
         let (track, knob) = track_of(&at, overlay)?;
-        if child.css_classes().iter().all(|class| class != "louder-part") {
-            return Some(rectangle(track.x(), track.y(), track.width(), track.height()));
+        if child
+            .css_classes()
+            .iter()
+            .all(|class| class != "louder-part")
+        {
+            return Some(rectangle(
+                track.x(),
+                track.y(),
+                track.width(),
+                track.height(),
+            ));
         }
         let from = track.x() + track.width() / at.adjustment().upper() as f32;
         // Up to the knob's edge, which it would cover past it.
         let to = knob.map_or(from, |knob| knob.x());
-        Some(rectangle(from, track.y(), (to - from).max(0.0), track.height()))
+        Some(rectangle(
+            from,
+            track.y(),
+            (to - from).max(0.0),
+            track.height(),
+        ))
     });
     let follow = {
         let (overlay, part, slider) = (overlay.clone(), part.clone(), slider.clone());
@@ -1032,7 +1051,12 @@ fn level(builder: &gtk::Builder, prefix: &str, output: bool) -> Rc<Meter> {
         let at = slider.clone();
         overlay.connect_get_child_position(move |overlay, _| {
             let (track, _) = track_of(&at, overlay)?;
-            Some(rectangle(track.x(), track.y(), track.width(), track.height()))
+            Some(rectangle(
+                track.x(),
+                track.y(),
+                track.width(),
+                track.height(),
+            ))
         });
     }
     // One color all along, as the slider over it has.
