@@ -52,6 +52,7 @@ const INTROSPECTION: &str = r#"<node>
       <arg type="s" direction="out"/>
     </method>
     <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+    <signal name="NotificationReplied"><arg type="u"/><arg type="s"/></signal>
     <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
   </interface>
   <interface name="org.meridian.Notifications">
@@ -60,6 +61,7 @@ const INTROSPECTION: &str = r#"<node>
   </interface>
 </node>"#;
 const STYLE: &str = include_str!("notifications.css");
+const INLINE_REPLY: &str = "inline-reply";
 
 const BANNER_MSEC: u32 = 5000;
 const MOST_BANNERS: usize = 3;
@@ -98,6 +100,7 @@ struct Notification {
     transient: bool,
     resident: bool,
     timeout: i32,
+    reply_placeholder: String,
     /// When it came, in microseconds since the epoch.
     time: i64,
 }
@@ -140,6 +143,8 @@ struct Shown {
     card: gtk::Box,
     when: gtk::Label,
     msec: Option<u32>,
+    replies: bool,
+    replying: bool,
 }
 
 enum Row {
@@ -311,6 +316,7 @@ impl Notifications {
                             "body",
                             "body-markup",
                             "icon-static",
+                            "inline-reply",
                             "persistence",
                         ],)
                             .to_variant(),
@@ -426,6 +432,11 @@ impl Notifications {
                 .map(|pair| (pair[0].clone(), pair[1].clone()))
                 .collect(),
             critical: hints.lookup::<u8>("urgency").ok().flatten() == Some(2),
+            reply_placeholder: hints
+                .lookup::<String>("x-kde-reply-placeholder-text")
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
             transient: flag("transient"),
             resident: flag("resident"),
             timeout,
@@ -579,6 +590,7 @@ impl Notifications {
                     transient: false,
                     resident: false,
                     timeout: 0,
+                    reply_placeholder: String::new(),
                     time,
                 }
             })
@@ -673,6 +685,7 @@ impl Notifications {
         notification: &Notification,
         links: &[String],
         opened: &Rc<dyn Fn()>,
+        reply: Option<&(gtk::Box, gtk::Entry)>,
     ) -> gtk::Box {
         let buttons = gtk::Box::builder().spacing(6).margin_top(6).build();
         if let Some(code) = code_of(&notification.summary, &notification.body) {
@@ -706,7 +719,25 @@ impl Notifications {
                 .label(label)
                 .css_classes(["action"])
                 .build();
-            let (weak, id, key) = (Rc::downgrade(self), notification.id, key.clone());
+            let id = notification.id;
+            if key == INLINE_REPLY {
+                if let Some((field, entry)) = reply {
+                    let (weak, field, entry) = (Rc::downgrade(self), field.clone(), entry.clone());
+                    action.connect_clicked(move |_| {
+                        if let Some(notifications) = weak.upgrade() {
+                            notifications.answer(id, &field, &entry, true);
+                        }
+                    });
+                    buttons.append(&action);
+                    continue;
+                }
+                // Typed only into a banner: elsewhere it brings the app up.
+                if !notification.offers("default") {
+                    continue;
+                }
+            }
+            let key = if key == INLINE_REPLY { "default" } else { key };
+            let (weak, key) = (Rc::downgrade(self), key.to_owned());
             action.connect_clicked(move |_| {
                 if let Some(notifications) = weak.upgrade() {
                     notifications.invoke(id, &key);
@@ -717,6 +748,90 @@ impl Notifications {
         }
         buttons.set_visible(buttons.first_child().is_some());
         buttons
+    }
+
+    fn reply_field(self: &Rc<Self>, notification: &Notification) -> (gtk::Box, gtk::Entry) {
+        let field = gtk::Box::builder()
+            .spacing(6)
+            .margin_top(6)
+            .visible(false)
+            .build();
+        let placeholder = if notification.reply_placeholder.is_empty() {
+            gettext("Reply")
+        } else {
+            notification.reply_placeholder.clone()
+        };
+        let entry = gtk::Entry::builder()
+            .hexpand(true)
+            .placeholder_text(placeholder)
+            .build();
+        let send = gtk::Button::builder()
+            .label(gettext("Send"))
+            .css_classes(["action"])
+            .build();
+        field.append(&entry);
+        field.append(&send);
+        let id = notification.id;
+        let reply = glib::clone!(
+            #[weak(rename_to = notifications)]
+            self,
+            #[weak]
+            entry,
+            move || {
+                let answer = entry.text();
+                if !answer.trim().is_empty() {
+                    notifications.emit(
+                        INTERFACE,
+                        "NotificationReplied",
+                        Some(&(id, answer.as_str()).to_variant()),
+                    );
+                    notifications.close(id, Reason::Dismissed);
+                }
+            }
+        );
+        let replied = reply.clone();
+        entry.connect_activate(move |_| replied());
+        send.connect_clicked(move |_| reply());
+        let escape = gtk::EventControllerKey::new();
+        escape.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = notifications)]
+            self,
+            #[weak]
+            field,
+            #[weak]
+            entry,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, _| {
+                if key != gdk::Key::Escape {
+                    return glib::Propagation::Proceed;
+                }
+                notifications.answer(id, &field, &entry, false);
+                glib::Propagation::Stop
+            }
+        ));
+        entry.add_controller(escape);
+        (field, entry)
+    }
+
+    fn answer(self: &Rc<Self>, id: u32, field: &gtk::Box, entry: &gtk::Entry, answering: bool) {
+        field.set_visible(answering);
+        let msec = {
+            let mut banners = self.shown_banners.borrow_mut();
+            let Some(shown) = banners.iter_mut().find(|shown| shown.id == id) else {
+                return;
+            };
+            shown.replying = answering;
+            shown.msec
+        };
+        if answering {
+            if let Some(timeout) = self.timeouts.borrow_mut().remove(&id) {
+                timeout.remove();
+            }
+            entry.grab_focus();
+        } else if let Some(msec) = msec {
+            self.time_out(id, msec);
+        }
     }
 
     fn copy_button(self: &Rc<Self>, code: String) -> gtk::Button {
@@ -752,7 +867,12 @@ impl Notifications {
                 glib::Propagation::Stop
             }
         ));
-        text.append(&self.buttons(notification, &links, &opened));
+        let reply =
+            (banner && notification.offers(INLINE_REPLY)).then(|| self.reply_field(notification));
+        text.append(&self.buttons(notification, &links, &opened, reply.as_ref()));
+        if let Some((field, _)) = &reply {
+            text.append(field);
+        }
         card.append(&text);
 
         // A banner that goes leaves the notification in the list; one
@@ -798,6 +918,8 @@ impl Notifications {
             card,
             when,
             msec: None,
+            replies: reply.is_some(),
+            replying: false,
         }
     }
 
@@ -1064,11 +1186,15 @@ impl Notifications {
         );
         let (id, msec) = (shown.id, shown.msec);
         self.shown_banners.borrow_mut().insert(0, shown);
-        // The oldest give way.
+        self.take_keyboard_for_replies();
+        // The oldest give way, but for one being answered.
         loop {
             let oldest = {
                 let banners = self.shown_banners.borrow();
-                (banners.len() > MOST_BANNERS).then(|| banners[banners.len() - 1].id)
+                (banners.len() > MOST_BANNERS)
+                    .then(|| banners.iter().rev().find(|shown| !shown.replying))
+                    .flatten()
+                    .map(|shown| shown.id)
             };
             let Some(oldest) = oldest else {
                 break;
@@ -1120,7 +1246,7 @@ impl Notifications {
                 .shown_banners
                 .borrow()
                 .iter()
-                .find(|shown| shown.id == id)
+                .find(|shown| shown.id == id && !shown.replying)
                 .and_then(|shown| shown.msec);
             if let Some(msec) = msec {
                 notifications.time_out(id, msec);
@@ -1139,6 +1265,9 @@ impl Notifications {
             *banners = kept;
             dropped
         };
+        if !dropped.is_empty() {
+            self.take_keyboard_for_replies();
+        }
         for shown in dropped {
             let Some(room) = shown.card.parent().and_downcast::<Reveal>() else {
                 continue;
@@ -1173,6 +1302,21 @@ impl Notifications {
     pub fn hide_banners(&self, hidden: bool) {
         self.banners_hidden.set(hidden);
         self.show_banner_window();
+    }
+
+    /// Has the banners take the keyboard when clicked while one can be
+    /// answered in place, and never otherwise.
+    fn take_keyboard_for_replies(&self) {
+        let replies = self
+            .shown_banners
+            .borrow()
+            .iter()
+            .any(|shown| shown.replies);
+        self.window.set_keyboard_mode(if replies {
+            KeyboardMode::OnDemand
+        } else {
+            KeyboardMode::None
+        });
     }
 
     fn show_banner_window(&self) {
@@ -1702,6 +1846,7 @@ mod tests {
             transient: false,
             resident: false,
             timeout: -1,
+            reply_placeholder: String::new(),
             time: 0,
         }
     }

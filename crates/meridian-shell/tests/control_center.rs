@@ -544,11 +544,28 @@ impl Notifier {
     }
 
     fn send_saying(session: &Session, app: &str, body: &str, critical: bool) -> Self {
+        Self::send_offering(
+            session,
+            app,
+            body,
+            &["default", "Open", "reply", "Reply"],
+            critical,
+        )
+    }
+
+    fn send_offering(
+        session: &Session,
+        app: &str,
+        body: &str,
+        actions: &[&str],
+        critical: bool,
+    ) -> Self {
         const NAME: &str = "org.freedesktop.Notifications";
         const PATH: &str = "/org/freedesktop/Notifications";
         let heard = Arc::new(Mutex::new(Vec::new()));
         let address = session.session_bus().address().to_owned();
         let (app, body) = (app.to_owned(), body.to_owned());
+        let actions: Vec<String> = actions.iter().map(|&action| action.to_owned()).collect();
         let (sent, sending) = mpsc::channel();
         let hearing = Arc::clone(&heard);
         let thread = thread::spawn(move || {
@@ -579,7 +596,7 @@ impl Notifier {
                                     "mail-unread-symbolic",
                                     "Hello",
                                     body.as_str(),
-                                    vec!["default", "Open", "reply", "Reply"],
+                                    actions,
                                     hints,
                                     -1i32,
                                 )
@@ -593,38 +610,27 @@ impl Notifier {
                         .expect("the notification sent")
                         .get()
                         .expect("its id");
-                    let _subscriptions: Vec<_> = ["ActionInvoked", "NotificationClosed"]
-                        .into_iter()
-                        .map(|member| {
-                            let hearing = Arc::clone(&hearing);
-                            connection.subscribe_to_signal(
-                                Some(NAME),
-                                Some(NAME),
-                                Some(member),
-                                Some(PATH),
-                                None,
-                                gio::DBusSignalFlags::NONE,
-                                move |signal| {
-                                    let line = if signal.signal_name == "ActionInvoked" {
-                                        signal
-                                            .parameters
-                                            .get::<(u32, String)>()
-                                            .filter(|(of, _)| *of == id)
-                                            .map(|(_, action)| format!("Invoked {action}"))
-                                    } else {
-                                        signal
-                                            .parameters
-                                            .get::<(u32, u32)>()
-                                            .filter(|(of, _)| *of == id)
-                                            .map(|(_, reason)| format!("Closed {reason}"))
-                                    };
-                                    if let Some(line) = line {
-                                        hearing.lock().expect("what it heard").push(line);
-                                    }
-                                },
-                            )
-                        })
-                        .collect();
+                    let _subscriptions: Vec<_> =
+                        ["ActionInvoked", "NotificationClosed", "NotificationReplied"]
+                            .into_iter()
+                            .map(|member| {
+                                let hearing = Arc::clone(&hearing);
+                                connection.subscribe_to_signal(
+                                    Some(NAME),
+                                    Some(NAME),
+                                    Some(member),
+                                    Some(PATH),
+                                    None,
+                                    gio::DBusSignalFlags::NONE,
+                                    move |signal| {
+                                        let line = heard_line(signal, id);
+                                        if let Some(line) = line {
+                                            hearing.lock().expect("what it heard").push(line);
+                                        }
+                                    },
+                                )
+                            })
+                            .collect();
                     // Handed out once it runs: a quit before then is lost.
                     let mut sent = Some((sent, main_loop.clone()));
                     glib::idle_source_new(None, glib::Priority::DEFAULT, move || {
@@ -655,6 +661,27 @@ impl Notifier {
                 .iter()
                 .any(|heard| heard == line)
         });
+    }
+}
+
+fn heard_line(signal: gio::DBusSignalRef<'_>, id: u32) -> Option<String> {
+    let of = |(of, _): &(u32, String)| *of == id;
+    match signal.signal_name {
+        "ActionInvoked" => signal
+            .parameters
+            .get::<(u32, String)>()
+            .filter(of)
+            .map(|(_, action)| format!("Invoked {action}")),
+        "NotificationReplied" => signal
+            .parameters
+            .get::<(u32, String)>()
+            .filter(of)
+            .map(|(_, answer)| format!("Replied {answer}")),
+        _ => signal
+            .parameters
+            .get::<(u32, u32)>()
+            .filter(|(of, _)| *of == id)
+            .map(|(_, reason)| format!("Closed {reason}")),
     }
 }
 
@@ -2957,6 +2984,60 @@ fn a_code_in_a_notification_is_copied_from_its_button() {
         center.banner_shown(),
         "the banner went once the code was copied"
     );
+}
+
+#[test]
+fn a_banner_is_answered_in_place() {
+    let center = Center::start();
+    let notifier = Notifier::send_offering(
+        &center.session,
+        "Tester",
+        "Something happened",
+        &["default", "Open", "inline-reply", "Reply"],
+        false,
+    );
+    wait_until("a banner", || center.banner_shown());
+    let compositor = center.session.compositor();
+    center.click(BANNER_REPLY);
+    // Kept while answered, past its while.
+    thread::sleep(Duration::from_secs(6));
+    assert!(center.banner_shown(), "the banner went while answered");
+    compositor.type_text("On my way");
+    compositor.tap("Return");
+    notifier.wait_heard("Replied On my way");
+    notifier.wait_heard(DISMISSED);
+    assert!(
+        !notifier
+            .heard
+            .lock()
+            .expect("what it heard")
+            .iter()
+            .any(|heard| heard.starts_with("Invoked")),
+        "answering did what a click on it does"
+    );
+}
+
+#[test]
+fn a_banner_being_answered_stays_as_more_come() {
+    let center = Center::start();
+    let notifier = Notifier::send_offering(
+        &center.session,
+        "Tester",
+        "Something happened",
+        &["default", "Open", "inline-reply", "Reply"],
+        true,
+    );
+    wait_until("a banner", || center.banner_shown());
+    center.click(BANNER_REPLY);
+    let _more: Vec<Notifier> = ["One", "Two", "Three"]
+        .into_iter()
+        .map(|app| Notifier::send_from(&center.session, app, true))
+        .collect();
+    let compositor = center.session.compositor();
+    compositor.settle();
+    compositor.type_text("Later");
+    compositor.tap("Return");
+    notifier.wait_heard("Replied Later");
 }
 
 #[test]
