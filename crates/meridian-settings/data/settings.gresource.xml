@@ -6,6 +6,7 @@
     <file preprocess="xml-stripblanks">autostart.ui</file>
     <file preprocess="xml-stripblanks">behaviour.ui</file>
     <file preprocess="xml-stripblanks">bluetooth.ui</file>
+    <file preprocess="xml-stripblanks">bluetooth-device.ui</file>
     <file preprocess="xml-stripblanks">control-center.ui</file>
     <file preprocess="xml-stripblanks">custom-shortcut.ui</file>
     <file preprocess="xml-stripblanks">date-time.ui</file>

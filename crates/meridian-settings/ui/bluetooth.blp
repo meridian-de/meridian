@@ -18,6 +18,15 @@ Adw.PreferencesPage page {
     }
   }
 
+  Adw.PreferencesGroup name_group {
+    visible: false;
+
+    Adw.EntryRow name {
+      title: _("Name");
+      show-apply-button: true;
+    }
+  }
+
   Adw.PreferencesGroup nearby_group {
     title: _("Nearby Devices");
     description: _("Looked for while this page is open");

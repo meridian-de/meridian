@@ -2959,9 +2959,13 @@ mod autostart {
 }
 
 mod network {
-    use std::collections::HashMap;
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex},
+    };
 
     use glib::{Variant, prelude::*, variant::ObjectPath};
+    use meridian_testing::Properties;
 
     use super::*;
 
@@ -3032,10 +3036,13 @@ mod network {
     const FORGET_HOME: (i32, i32) = (845, 381);
     const WORK_SWITCH: (i32, i32) = (840, 325);
     const REMOVE_WORK: (i32, i32) = (792, 325);
-    const BLUETOOTH_SWITCH: (i32, i32) = (853, 87);
-    const HEADPHONES_ROW: (i32, i32) = (600, 137);
-    const FORGET_HEADPHONES: (i32, i32) = (845, 137);
-    const SPEAKER_ROW: (i32, i32) = (600, 271);
+    const BLUETOOTH_SWITCH: (i32, i32) = (853, 92);
+    const HEADPHONES_ROW: (i32, i32) = (600, 153);
+    const HEADPHONES_DETAILS: (i32, i32) = (844, 153);
+    const COMPUTER_NAME: (i32, i32) = (600, 231);
+    const SPEAKER_ROW: (i32, i32) = (600, 365);
+    const TRUSTED_SWITCH: (i32, i32) = (640, 688);
+    const FORGET_HEADPHONES: (i32, i32) = (478, 760);
     const TAILSCALE_SWITCH: (i32, i32) = (853, 392);
     const EXIT_NODE: (i32, i32) = (830, 498);
     const ROUTER_CHOICE: (i32, i32) = (832, 580);
@@ -3051,11 +3058,15 @@ mod network {
   <method name="StopDiscovery"/>
   <method name="RemoveDevice"><arg type="o" direction="in"/></method>
   <property name="Powered" type="b" access="readwrite"/>
+  <property name="Alias" type="s" access="readwrite"/>
+  <property name="Discoverable" type="b" access="readwrite"/>
 </interface></node>"#;
     const DEVICE_BLUETOOTH_XML: &str = r#"<node><interface name="org.bluez.Device1">
   <method name="Connect"/>
   <method name="Disconnect"/>
   <method name="Pair"/>
+  <property name="Alias" type="s" access="readwrite"/>
+  <property name="Trusted" type="b" access="readwrite"/>
 </interface></node>"#;
 
     fn path(path: &str) -> ObjectPath {
@@ -3202,7 +3213,11 @@ mod network {
     }
 
     fn bluez(session: &Session) -> Service {
-        let adapter = [("Powered", true.to_variant())];
+        let adapter = [
+            ("Powered", true.to_variant()),
+            ("Alias", "Desk".to_variant()),
+            ("Discoverable", false.to_variant()),
+        ];
         let managed = |interface: &str, properties: &[(&str, Variant)]| {
             HashMap::from([(
                 interface.to_owned(),
@@ -3216,16 +3231,24 @@ mod network {
             (path(ADAPTER), managed("org.bluez.Adapter1", &adapter)),
             (
                 path(HEADPHONES),
-                managed(
-                    "org.bluez.Device1",
-                    &[
-                        ("Alias", "Headphones".to_variant()),
-                        ("Name", "Headphones".to_variant()),
-                        ("Paired", true.to_variant()),
-                        ("Connected", false.to_variant()),
-                        ("Icon", "audio-headphones".to_variant()),
-                    ],
-                ),
+                [
+                    managed(
+                        "org.bluez.Device1",
+                        &[
+                            ("Alias", "Headphones".to_variant()),
+                            ("Name", "Headphones".to_variant()),
+                            ("Address", "00:11:22:33:44:55".to_variant()),
+                            ("Paired", true.to_variant()),
+                            ("Connected", false.to_variant()),
+                            ("Trusted", false.to_variant()),
+                            ("Icon", "audio-headphones".to_variant()),
+                        ],
+                    ),
+                    managed("org.bluez.Battery1", &[("Percentage", 80u8.to_variant())]),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
             ),
             (
                 path(SPEAKER),
@@ -3240,13 +3263,47 @@ mod network {
                 ),
             ),
         ]);
-        let objects = (objects,).to_variant();
-        Service::builder("org.bluez")
-            .object("/", OBJECT_MANAGER_XML, move |_| Ok(Some(objects.clone())))
+        // The adapter as it is now, once the service has it.
+        let live: Arc<Mutex<Option<Properties>>> = Arc::default();
+        let read = Arc::clone(&live);
+        let service = Service::builder("org.bluez")
+            .object("/", OBJECT_MANAGER_XML, move |_| {
+                let mut objects = objects.clone();
+                if let Some(now) = read.lock().unwrap().as_ref() {
+                    let kept = objects
+                        .get_mut(&path(ADAPTER))
+                        .and_then(|interfaces| interfaces.get_mut("org.bluez.Adapter1"))
+                        .expect("the adapter");
+                    for (name, value) in kept.iter_mut() {
+                        *value = now.get(name).unwrap_or_else(|| value.clone());
+                    }
+                }
+                Ok(Some((objects,).to_variant()))
+            })
             .object_with_properties(ADAPTER, ADAPTER_XML, &adapter, |_, _| Ok(None))
-            .object(HEADPHONES, DEVICE_BLUETOOTH_XML, |_| Ok(None))
-            .object(SPEAKER, DEVICE_BLUETOOTH_XML, |_| Ok(None))
-            .start(session.system_bus().address())
+            .object_with_properties(
+                HEADPHONES,
+                DEVICE_BLUETOOTH_XML,
+                &[
+                    ("Alias", "Headphones".to_variant()),
+                    ("Trusted", false.to_variant()),
+                ],
+                |_, _| Ok(None),
+            )
+            .object_with_properties(
+                SPEAKER,
+                DEVICE_BLUETOOTH_XML,
+                &[
+                    ("Alias", "Speaker".to_variant()),
+                    ("Trusted", false.to_variant()),
+                ],
+                |_, _| Ok(None),
+            )
+            .start(session.system_bus().address());
+        live.lock()
+            .unwrap()
+            .replace(service.properties_of(ADAPTER, "org.bluez.Adapter1").clone());
+        service
     }
 
     struct Page {
@@ -3323,6 +3380,17 @@ mod network {
             .find(|call| call.path == path)
             .unwrap()
             .parameters
+    }
+
+    #[track_caller]
+    fn wait_set(service: &Service, path: &str, name: &str, value: &Variant) {
+        wait_until(&format!("{name} set to {value}"), || {
+            service.calls_to("Set").iter().any(|call| {
+                call.path == path
+                    && call.parameters.get::<(String, Variant)>()
+                        == Some((name.to_owned(), value.clone()))
+            })
+        });
     }
 
     fn joined(page: &Page) -> (HashMap<String, HashMap<String, Variant>>, String, String) {
@@ -3415,10 +3483,7 @@ mod network {
     fn bluetooth_turned_off() {
         let page = open(super::Page::Bluetooth);
         page.settings.click(BLUETOOTH_SWITCH.0, BLUETOOTH_SWITCH.1);
-        assert_eq!(
-            wait_call(&page.bluetooth, ADAPTER, "Set").get::<(String, Variant)>(),
-            Some(("Powered".to_owned(), false.to_variant()))
-        );
+        wait_set(&page.bluetooth, ADAPTER, "Powered", &false.to_variant());
     }
 
     #[test]
@@ -3432,11 +3497,66 @@ mod network {
     fn paired_headphones_forgotten() {
         let page = open(super::Page::Bluetooth);
         page.settings
+            .click_to_open(HEADPHONES_DETAILS.0, HEADPHONES_DETAILS.1);
+        page.settings
             .click(FORGET_HEADPHONES.0, FORGET_HEADPHONES.1);
         let (device,): (ObjectPath,) = wait_call(&page.bluetooth, ADAPTER, "RemoveDevice")
             .get()
             .unwrap();
         assert_eq!(device.as_str(), HEADPHONES);
+    }
+
+    #[test]
+    fn paired_headphones_trusted() {
+        let page = open(super::Page::Bluetooth);
+        page.settings
+            .click_to_open(HEADPHONES_DETAILS.0, HEADPHONES_DETAILS.1);
+        page.settings.click(TRUSTED_SWITCH.0, TRUSTED_SWITCH.1);
+        assert_eq!(
+            wait_call(&page.bluetooth, HEADPHONES, "Set").get::<(String, Variant)>(),
+            Some(("Trusted".to_owned(), true.to_variant()))
+        );
+    }
+
+    #[test]
+    fn the_computer_renamed() {
+        let page = open(super::Page::Bluetooth);
+        page.settings.click(COMPUTER_NAME.0, COMPUTER_NAME.1);
+        page.settings
+            .keys(&["End", "BackSpace", "BackSpace", "BackSpace", "BackSpace"]);
+        page.settings.session.compositor().type_text("Studio");
+        page.settings.keys(&["Return"]);
+        wait_set(&page.bluetooth, ADAPTER, "Alias", &"Studio".to_variant());
+    }
+
+    #[test]
+    fn visible_while_open() {
+        let page = open(super::Page::Bluetooth);
+        wait_set(&page.bluetooth, ADAPTER, "Discoverable", &true.to_variant());
+    }
+
+    #[test]
+    fn visible_again_once_bluez_hides_it() {
+        let page = open(super::Page::Bluetooth);
+        wait_set(&page.bluetooth, ADAPTER, "Discoverable", &true.to_variant());
+        let adapter = page.bluetooth.properties_of(ADAPTER, "org.bluez.Adapter1");
+        adapter.set("Discoverable", true.to_variant());
+        // Read as visible, past the page's wait for changes to settle.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        // BlueZ's discoverable timeout running out.
+        adapter.set("Discoverable", false.to_variant());
+        wait_until("visibility asked again", || {
+            page.bluetooth
+                .calls_to("Set")
+                .iter()
+                .filter(|call| {
+                    call.path == ADAPTER
+                        && call.parameters.get::<(String, Variant)>()
+                            == Some(("Discoverable".to_owned(), true.to_variant()))
+                })
+                .count()
+                == 2
+        });
     }
 
     #[test]
@@ -3451,7 +3571,7 @@ mod network {
             .filter(|call| call.path == SPEAKER)
             .map(|call| call.method)
             .collect();
-        assert_eq!(calls, ["Pair", "Connect"]);
+        assert_eq!(calls, ["Pair", "Set", "Connect"]);
     }
 
     #[test]

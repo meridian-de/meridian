@@ -1,0 +1,69 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.Dialog dialog {
+  content-width: 420;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
+
+    content: Adw.PreferencesPage {
+      Adw.PreferencesGroup {
+        Adw.EntryRow name {
+          title: _("Name");
+          show-apply-button: true;
+        }
+
+        Adw.ActionRow kind {
+          title: _("Type");
+
+          styles [
+            "property",
+          ]
+        }
+
+        Adw.ActionRow address {
+          title: _("Address");
+          subtitle-selectable: true;
+
+          styles [
+            "property",
+          ]
+        }
+
+        Adw.ActionRow battery {
+          title: _("Battery");
+          visible: false;
+
+          styles [
+            "property",
+          ]
+        }
+      }
+
+      Adw.PreferencesGroup {
+        Adw.SwitchRow connected {
+          title: _("Connected");
+        }
+
+        Adw.SwitchRow trusted {
+          title: _("Connect Automatically");
+          subtitle: _("Without being asked, whenever it is in reach");
+        }
+      }
+
+      Adw.PreferencesGroup {
+        Button forget {
+          label: _("Forget This Device");
+          halign: center;
+
+          styles [
+            "pill",
+            "destructive-action",
+          ]
+        }
+      }
+    };
+  };
+}
