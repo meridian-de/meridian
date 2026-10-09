@@ -1,9 +1,11 @@
 //! A widget as tall as its child, getting there on a spring rather than at
 //! once: the child is laid out whole from the top, and as much of it shows
 //! as the height so far uncovers. Growing or shrinking, only it and what is
-//! around it are laid out again, never what is in it.
+//! around it are laid out again, never what is in it. While a room in it
+//! opens or closes on a spring of its own, it is as tall as its child as
+//! that goes, rather than chasing it on a second spring and lagging behind.
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use gtk::{glib, prelude::*, subclass::prelude::*};
 
@@ -72,7 +74,7 @@ mod imp {
                 let (least, natural, _, _) = child.measure(orientation, -1);
                 return (least, natural, -1, -1);
             }
-            let tall = if self.fresh.get() {
+            let tall = if self.fresh.get() || (!self.held.get() && self.obj().room_moving()) {
                 let width = if for_size >= 0 {
                     for_size
                 } else {
@@ -99,6 +101,22 @@ mod imp {
             }
         }
     }
+}
+
+thread_local! {
+    static MAKING_ROOM: RefCell<Vec<glib::WeakRef<gtk::Widget>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Tells whether `room`, which makes room in what is around it on a spring
+/// of its own, is moving.
+pub fn making_room(room: &impl IsA<gtk::Widget>, moving: bool) {
+    let room = room.upcast_ref::<gtk::Widget>();
+    MAKING_ROOM.with_borrow_mut(|rooms| {
+        rooms.retain(|kept| kept.upgrade().is_some_and(|kept| &kept != room));
+        if moving {
+            rooms.push(room.downgrade());
+        }
+    });
 }
 
 glib::wrapper! {
@@ -129,6 +147,15 @@ impl Uncovering {
         self.queue_allocate();
     }
 
+    fn room_moving(&self) -> bool {
+        MAKING_ROOM.with_borrow(|rooms| {
+            rooms
+                .iter()
+                .filter_map(glib::WeakRef::upgrade)
+                .any(|room| room.is_ancestor(self))
+        })
+    }
+
     fn send(&self) {
         let imp = self.imp();
         if imp.sending.replace(true) {
@@ -144,7 +171,7 @@ impl Uncovering {
             let Some(target) = imp.target.get() else {
                 return;
             };
-            if imp.fresh.replace(false) {
+            if imp.fresh.replace(false) || uncovering.room_moving() {
                 if let Some(height) = imp.height.get() {
                     height.set(f64::from(target));
                 }
@@ -158,5 +185,42 @@ impl Uncovering {
         if let Some(sprung) = self.imp().height.get() {
             sprung.to(f64::from(height), motion::travelling(Spring::SWIFT), || ());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        probe::{in_session, show, spin_until},
+        reveal::Reveal,
+    };
+
+    #[test]
+    fn a_room_closing_in_it_is_followed_rather_than_chased() {
+        in_session(|| {
+            let room = Reveal::new(gtk::Orientation::Vertical);
+            room.set_child(&gtk::Box::builder().height_request(100).build());
+            room.set_open(true);
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            content.append(&gtk::Box::builder().height_request(50).build());
+            content.append(&room);
+            let uncovering = Uncovering::new(&content);
+            let holder = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .valign(gtk::Align::Start)
+                .build();
+            holder.append(&uncovering);
+            let _window = show(&holder);
+            spin_until("it as tall as its child", || uncovering.height() == 150);
+            room.open_to(false, || ());
+            let mut most_behind = 0;
+            spin_until("it closed up", || {
+                let behind = uncovering.height() - content.height();
+                most_behind = most_behind.max(behind);
+                uncovering.height() == 50
+            });
+            assert!(most_behind <= 12, "it lagged {most_behind} behind the room");
+        });
     }
 }

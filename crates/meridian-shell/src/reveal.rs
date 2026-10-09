@@ -34,8 +34,10 @@ mod imp {
             let obj = self.obj();
             obj.set_overflow(gtk::Overflow::Hidden);
             let weak = obj.downgrade();
-            let _ = self.open.set(Sprung::new(&*obj, 0.0, move |_| {
+            let _ = self.open.set(Sprung::new(&*obj, 0.0, move |open| {
                 if let Some(reveal) = weak.upgrade() {
+                    let moving = (open - reveal.open().target()).abs() > f64::EPSILON;
+                    crate::uncovering::making_room(&reveal, moving);
                     reveal.show_child();
                     reveal.queue_resize();
                 }

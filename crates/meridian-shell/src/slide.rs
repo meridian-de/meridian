@@ -337,6 +337,8 @@ impl Slide {
                     slide.set_pose(slide.imp().aside.get().by(1.0 - shown));
                     slide.set_opacity(shown.clamp(0.0, 1.0));
                     if slide.imp().makes_room.get() {
+                        let moving = (shown - slide.shown().target()).abs() > f64::EPSILON;
+                        crate::uncovering::making_room(&slide, moving);
                         slide.queue_resize();
                     }
                 }
