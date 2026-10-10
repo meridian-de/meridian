@@ -155,6 +155,7 @@ struct Screen {
     hold: Option<&'static str>,
     queued_game: bool,
     picture: Picture,
+    drawn_for: Option<Instant>,
     refreshed: Instant,
     sequence: Option<u64>,
     rhythm: Rhythm,
@@ -485,6 +486,7 @@ impl Tty {
             deadline(
                 now,
                 screen.refreshed,
+                screen.drawn_for,
                 period,
                 lead(draw, period),
                 variable,
@@ -625,10 +627,11 @@ impl Tty {
             } else {
                 None
             };
+            let free = !screen.queued;
             if let Some((due, reason)) = held {
                 self.held = Some(self.held.map_or(due, |held| held.min(due)));
                 screen.hold = Some(reason);
-            } else if !screen.queued && screen.draw(&mut self.gpu.renderer, &elements, clear) {
+            } else if free && screen.draw(&mut self.gpu.renderer, &elements, clear) {
                 screen.flip = Flip {
                     frame: now,
                     started,
@@ -644,6 +647,9 @@ impl Tty {
                 screen.queued_at = now;
                 screen.picture = picture;
                 changed.push(screen.output.clone());
+            }
+            if free {
+                screen.drawn_for = Some(at);
             }
             self.gpu.hand_out(
                 &mut screen.captures,
@@ -675,18 +681,21 @@ fn shown_at(now: Instant, refreshed: Instant, period: Duration, variable: bool) 
 fn deadline(
     now: Instant,
     refreshed: Instant,
+    drawn: Option<Instant>,
     period: Duration,
     lead: Duration,
     variable: bool,
     queued: bool,
 ) -> Instant {
+    let next = drawn.map_or(now, |drawn| (drawn + period).max(now));
     if variable && !queued {
-        return now;
+        return next;
     }
     let mut refresh = shown_at(now, refreshed, period, false);
     if queued {
         refresh += period;
     }
+    refresh = refresh.max(next);
     refresh
         .checked_sub(lead)
         .map_or(now, |deadline| deadline.max(now))
@@ -1128,18 +1137,7 @@ impl Tty {
             .inspect_err(|error| warn!("{} cannot be driven: {error}", output.name()))
             .ok()?;
         warm(self.outputs.device(), crtc, self.warmth);
-        let scanout = self
-            .outputs
-            .device()
-            .device_fd()
-            .dev_id()
-            .ok()
-            .and_then(|display| {
-                let plane = drm.with_compositor(|compositor| {
-                    compositor.surface().plane_info().formats.clone()
-                });
-                self.gpu.scanout_feedback(display, &plane)
-            });
+        let scanout = self.scanout_feedback(&drm);
         self.screens.push(Screen {
             output: output.clone(),
             crtc,
@@ -1159,12 +1157,23 @@ impl Tty {
             hold: None,
             queued_game: false,
             picture: Picture::default(),
+            drawn_for: None,
             refreshed: Instant::now(),
             sequence: None,
             rhythm: Rhythm::default(),
             longest: longest_wait(self.outputs.device(), connector.handle()),
         });
         Some(output)
+    }
+
+    fn scanout_feedback(
+        &self,
+        drm: &DrmOutput<Allocator, Exporter, (), DrmDeviceFd>,
+    ) -> Option<DmabufFeedback> {
+        let display = self.outputs.device().device_fd().dev_id().ok()?;
+        let plane =
+            drm.with_compositor(|compositor| compositor.surface().plane_info().formats.clone());
+        self.gpu.scanout_feedback(display, &plane)
     }
 
     fn disconnect(&mut self, crtc: crtc::Handle) -> Option<Output> {
@@ -1509,7 +1518,15 @@ mod tests {
     #[test]
     fn drawing_starts_the_lead_ahead_of_the_next_refresh() {
         let refreshed = Instant::now();
-        let due = deadline(refreshed + MS, refreshed, PERIOD, 2 * MS, false, false);
+        let due = deadline(
+            refreshed + MS,
+            refreshed,
+            None,
+            PERIOD,
+            2 * MS,
+            false,
+            false,
+        );
         assert_eq!(due + 2 * MS, refreshed + PERIOD);
     }
 
@@ -1517,7 +1534,7 @@ mod tests {
     fn after_a_rest_the_deadline_is_on_the_grid() {
         let refreshed = Instant::now();
         let now = refreshed + PERIOD * 10 + MS;
-        let due = deadline(now, refreshed, PERIOD, 2 * MS, false, false);
+        let due = deadline(now, refreshed, None, PERIOD, 2 * MS, false, false);
         assert_eq!(due + 2 * MS, refreshed + PERIOD * 11);
     }
 
@@ -1525,14 +1542,17 @@ mod tests {
     fn a_deadline_already_passed_draws_now() {
         let refreshed = Instant::now();
         let now = refreshed + 5 * MS;
-        assert_eq!(deadline(now, refreshed, PERIOD, 3 * MS, false, false), now);
+        assert_eq!(
+            deadline(now, refreshed, None, PERIOD, 3 * MS, false, false),
+            now
+        );
     }
 
     #[test]
     fn with_a_frame_waiting_the_deadline_is_for_the_refresh_after() {
         let refreshed = Instant::now();
         let now = refreshed + MS;
-        let due = deadline(now, refreshed, PERIOD, 2 * MS, false, true);
+        let due = deadline(now, refreshed, None, PERIOD, 2 * MS, false, true);
         assert_eq!(due + 2 * MS, refreshed + PERIOD * 2);
     }
 
@@ -1540,9 +1560,34 @@ mod tests {
     fn under_vrr_there_is_no_lead() {
         let refreshed = Instant::now();
         let now = refreshed + MS;
-        assert_eq!(deadline(now, refreshed, PERIOD, 2 * MS, true, false), now);
+        assert_eq!(
+            deadline(now, refreshed, None, PERIOD, 2 * MS, true, false),
+            now
+        );
         // The loop sleeps until the frame waiting is shown.
-        assert!(deadline(now, refreshed, PERIOD, 2 * MS, true, true) > now);
+        assert!(deadline(now, refreshed, None, PERIOD, 2 * MS, true, true) > now);
+    }
+
+    #[test]
+    fn a_refresh_drawn_for_already_is_not_drawn_for_again() {
+        let refreshed = Instant::now();
+        let drawn = Some(refreshed + PERIOD);
+        // Drawn at the deadline, changing nothing, with the lead not over.
+        let now = refreshed + 5 * MS;
+        let due = deadline(now, refreshed, drawn, PERIOD, 2 * MS, false, false);
+        assert_eq!(due + 2 * MS, refreshed + PERIOD * 2);
+    }
+
+    #[test]
+    fn under_vrr_a_frame_that_changed_nothing_waits_a_period() {
+        let refreshed = Instant::now();
+        let drawn = refreshed + PERIOD * 3;
+        let now = drawn + MS;
+        let due = deadline(now, refreshed, Some(drawn), PERIOD, 2 * MS, true, false);
+        assert_eq!(due, drawn + PERIOD);
+        let later = drawn + PERIOD * 2;
+        let due = deadline(later, refreshed, Some(drawn), PERIOD, 2 * MS, true, false);
+        assert_eq!(due, later);
     }
 
     #[test]
