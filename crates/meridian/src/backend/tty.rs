@@ -18,7 +18,7 @@ use smithay::{
             DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode, NodeType,
             Planes, VrrSupport,
             compositor::{DrmCompositor, FrameFlags, PrimaryPlaneElement},
-            exporter::gbm::GbmFramebufferExporter,
+            exporter::gbm::{GbmFramebufferExporter, NodeFilter},
             output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
         },
         egl::{EGLDevice, EGLDisplay},
@@ -339,13 +339,16 @@ impl Tty {
             .unwrap_or(node);
         let gpu = Gpu::new(&egl, render_node)?;
         let render_formats = gpu.renderer.egl_context().dmabuf_render_formats().clone();
+        // Any client buffer may be put on a plane: smithay knows the device a
+        // buffer was drawn on only from linux-dmabuf's set_sampling_device,
+        // which Mesa does not send, and Meridian draws and shows on one GPU.
         let outputs = DrmOutputManager::new(
             drm,
             GbmAllocator::new(
                 gbm.clone(),
                 GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
             ),
-            GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
+            GbmFramebufferExporter::new(gbm.clone(), NodeFilter::All),
             Some(gbm),
             COLOR_FORMATS,
             render_formats,
