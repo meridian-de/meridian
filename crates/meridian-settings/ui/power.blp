@@ -115,4 +115,21 @@ Adw.PreferencesPage page {
       };
     }
   }
+
+  Adw.PreferencesGroup button_group {
+    visible: false;
+
+    Adw.ComboRow power_button {
+      title: _("Power Button");
+      subtitle: _("What pressing it does");
+
+      model: StringList {
+        strings [
+          _("Power Off"),
+          _("Suspend"),
+          _("Hibernate"),
+        ]
+      };
+    }
+  }
 }

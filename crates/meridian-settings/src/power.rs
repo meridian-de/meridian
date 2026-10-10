@@ -1,10 +1,11 @@
 //! The power mode power-profiles-daemon keeps, the battery's percentage in
-//! the top bar while `UPower` tells of a battery, when the computer suspends
-//! and when the screen blanks.
+//! the top bar while `UPower` tells of a battery, when the computer suspends,
+//! when the screen blanks and what the power button does.
 
 use std::collections::HashMap;
 
 use adw::prelude::*;
+use meridian_i18n::gettext;
 
 use crate::rows::{bind_choices, builder, describe_seconds, follow, installed_settings, object};
 
@@ -48,6 +49,7 @@ pub fn page() -> gtk::Widget {
                     Some(describe_seconds),
                 );
             }
+            follow_power_button(&builder, behaviour);
         }
         None => object::<gtk::Widget>(&builder, "suspend_group").set_visible(false),
     }
@@ -124,6 +126,50 @@ fn set_mode(proxy: &gio::DBusProxy, mode: &'static str) {
             tracing::warn!("the power mode was not set to {mode}: {error}");
         }
     });
+}
+
+fn follow_power_button(builder: &gtk::Builder, behaviour: gio::Settings) {
+    let group: gtk::Widget = object(builder, "button_group");
+    let row: adw::ComboRow = object(builder, "power_button");
+    glib::spawn_future_local(async move {
+        let mut actions = vec!["power-off", "suspend"];
+        if can_hibernate().await {
+            actions.push("hibernate");
+        } else {
+            row.model()
+                .and_downcast::<gtk::StringList>()
+                .expect("a combo row of strings")
+                .remove(2);
+        }
+        bind_choices(
+            &row,
+            &behaviour,
+            "power-button",
+            actions.iter().map(ToVariant::to_variant).collect(),
+            Some(|_| gettext("Hibernate")),
+        );
+        group.set_visible(true);
+    });
+}
+
+async fn can_hibernate() -> bool {
+    let Ok(bus) = gio::bus_get_future(gio::BusType::System).await else {
+        return false;
+    };
+    bus.call_future(
+        Some("org.freedesktop.login1"),
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+        "CanHibernate",
+        None,
+        glib::VariantTy::new("(s)").ok(),
+        gio::DBusCallFlags::NONE,
+        -1,
+    )
+    .await
+    .ok()
+    .and_then(|reply| reply.get::<(String,)>())
+    .is_some_and(|(answer,)| answer == "yes" || answer == "challenge")
 }
 
 fn follow_battery(builder: &gtk::Builder) {
