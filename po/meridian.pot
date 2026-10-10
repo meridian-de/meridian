@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-10 19:37+0300\n"
+"POT-Creation-Date: 2026-10-10 20:35+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -29,6 +29,7 @@ msgid "Power Off, Restart or Suspend"
 msgstr ""
 
 #: crates/meridian-face/src/lib.rs:336 crates/meridian-face/src/lib.rs:417
+#: crates/meridian-settings/ui/power.blp:129
 #: crates/meridian-shell/src/control_center.rs:521
 #: crates/meridian-shell/src/search.rs:190
 msgid "Suspend"
@@ -38,7 +39,9 @@ msgstr ""
 msgid "Restart"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:420 crates/meridian-shell/src/search.rs:202
+#: crates/meridian-face/src/lib.rs:420
+#: crates/meridian-settings/ui/power.blp:128
+#: crates/meridian-shell/src/search.rs:202
 msgid "Power Off"
 msgstr ""
 
@@ -597,7 +600,7 @@ msgstr ""
 msgid "Add an App"
 msgstr ""
 
-#: crates/meridian-settings/src/behaviour.rs:183
+#: crates/meridian-settings/src/behaviour.rs:186
 #: crates/meridian-settings/src/dock.rs:205
 msgid "Choose a Folder"
 msgstr ""
@@ -616,6 +619,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/bluetooth.rs:46
 #: crates/meridian-settings/src/window.rs:78
+#: crates/meridian-settings/ui/behaviour.blp:178
 #: crates/meridian-shell/src/search.rs:64
 msgid "Keyboard"
 msgstr ""
@@ -1191,6 +1195,11 @@ msgstr ""
 
 #: crates/meridian-settings/src/passwords.rs:453
 msgid "SSH key passphrase"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:153
+#: crates/meridian-settings/ui/power.blp:130
+msgid "Hibernate"
 msgstr ""
 
 #: crates/meridian-settings/src/privacy.rs:29
@@ -2362,6 +2371,14 @@ msgstr ""
 msgid "The desktop's icons stay on the workspaces while the overview is open"
 msgstr ""
 
+#: crates/meridian-settings/ui/behaviour.blp:181
+msgid "Num Lock On at Start"
+msgstr ""
+
+#: crates/meridian-settings/ui/behaviour.blp:182
+msgid "The keypad types numbers from the start of the session"
+msgstr ""
+
 #: crates/meridian-settings/ui/bluetooth-device.blp:14
 #: crates/meridian-settings/ui/bluetooth.blp:25
 #: crates/meridian-settings/ui/custom-shortcut.blp:34
@@ -3133,6 +3150,14 @@ msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:102
 msgid "Plugged In"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:123
+msgid "Power Button"
+msgstr ""
+
+#: crates/meridian-settings/ui/power.blp:124
+msgid "What pressing it does"
 msgstr ""
 
 #: crates/meridian-settings/ui/privacy.blp:6
@@ -4157,6 +4182,10 @@ msgstr ""
 msgid "Hide"
 msgstr ""
 
+#: crates/meridian-shell/src/power_button.rs:40
+msgid "The power button does what Settings ask"
+msgstr ""
+
 #: crates/meridian-shell/src/screenshot.rs:491
 msgid "Screenshot Taken"
 msgstr ""
@@ -4657,10 +4686,18 @@ msgid ""
 msgstr ""
 
 #: data/org.meridian.behaviour.gschema.xml:88
-msgid "Rules for windows as they open"
+msgid "Turn Num Lock on as the session starts"
 msgstr ""
 
 #: data/org.meridian.behaviour.gschema.xml:89
+msgid "The keypad types numbers from the start, rather than moving the cursor."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:93
+msgid "Rules for windows as they open"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:94
 msgid ""
 "Each rule matches windows by app-id (s, whole, any case), title (s, anywhere "
 "in it) and tag (s, whole, what the app calls the window), empty for any, and "
@@ -4673,122 +4710,133 @@ msgid ""
 "earlier ones."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:93
+#: data/org.meridian.behaviour.gschema.xml:98
 msgid "Where screenshots are saved"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:94
+#: data/org.meridian.behaviour.gschema.xml:99
 msgid "A folder's path; empty for Screenshots in the Pictures folder."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:98
+#: data/org.meridian.behaviour.gschema.xml:103
 msgid "Whether screenshots show the pointer"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:99
+#: data/org.meridian.behaviour.gschema.xml:104
 msgid "Set from the screenshot tool, for the shots after too."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:107
+#: data/org.meridian.behaviour.gschema.xml:112
 msgid "How screenshots are compressed"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:108
+#: data/org.meridian.behaviour.gschema.xml:113
 msgid ""
 "Fast saves at once in larger files; small takes longer for smaller ones."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:117
+#: data/org.meridian.behaviour.gschema.xml:122
 msgid "What the screenshot tool takes"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:118
+#: data/org.meridian.behaviour.gschema.xml:123
 msgid "Set from the screenshot tool, which opens as it was last left."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:122
+#: data/org.meridian.behaviour.gschema.xml:127
 msgid "The last part of each display taken"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:123
+#: data/org.meridian.behaviour.gschema.xml:128
 msgid ""
 "By the display's connector: x, y, width and height in its logical pixels. "
 "Set from the screenshot tool, which opens with the last selection on the "
 "display it opens on."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:127
+#: data/org.meridian.behaviour.gschema.xml:132
 msgid "Whether the screenshot tool records"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:128
+#: data/org.meridian.behaviour.gschema.xml:133
 msgid ""
 "Set from the screenshot tool's Photo and Video buttons, which opens as it "
 "was last left."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:132
+#: data/org.meridian.behaviour.gschema.xml:137
 msgid "Whether recordings take in what the computer plays"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:133
 #: data/org.meridian.behaviour.gschema.xml:138
+#: data/org.meridian.behaviour.gschema.xml:143
 msgid "Set from the screenshot tool, for the recordings after too."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:137
+#: data/org.meridian.behaviour.gschema.xml:142
 msgid "Whether recordings take in the microphone"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:146
+#: data/org.meridian.behaviour.gschema.xml:151
 msgid "How good recordings look"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:147
+#: data/org.meridian.behaviour.gschema.xml:152
 msgid "High keeps more detail in larger files."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:151
+#: data/org.meridian.behaviour.gschema.xml:156
 msgid "Where screen recordings are saved"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:152
+#: data/org.meridian.behaviour.gschema.xml:157
 msgid "A folder's path; empty for Screencasts in the Videos folder."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:156
+#: data/org.meridian.behaviour.gschema.xml:161
 msgid "The emoji picked last"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:157
+#: data/org.meridian.behaviour.gschema.xml:162
 msgid "The emoji picker's, the last one picked first."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:161
+#: data/org.meridian.behaviour.gschema.xml:166
 msgid "Suspend when idle on battery"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:162
+#: data/org.meridian.behaviour.gschema.xml:167
 msgid ""
 "In seconds without input, while the computer runs on its battery; 0 never. "
 "Windows that keep the session awake hold it off."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:166
+#: data/org.meridian.behaviour.gschema.xml:171
 msgid "Suspend when idle while plugged in"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:167
+#: data/org.meridian.behaviour.gschema.xml:172
 msgid ""
 "In seconds without input, while the computer is plugged in or has no "
 "battery; 0 never. Windows that keep the session awake hold it off."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:171
+#: data/org.meridian.behaviour.gschema.xml:181
+msgid "What the power button does"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:182
+msgid ""
+"Powers the computer off, suspends it, or hibernates it where the system can. "
+"While the shell runs it takes the button over from logind, whose own setting "
+"applies otherwise."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:186
 msgid "Lock when switching away"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:172
+#: data/org.meridian.behaviour.gschema.xml:187
 msgid ""
 "The screen locks as the login screen or another virtual terminal is switched "
 "to, so that switching back asks for the password."
