@@ -158,7 +158,7 @@ impl Backend {
     /// When the next frame is best drawn, where displays refresh on a grid
     /// of their own: late enough to be fresh, early enough for a frame
     /// taking `draw` to make the refresh.
-    pub fn frame_due(&self, now: Instant, draw: Duration) -> Option<Instant> {
+    pub fn frame_due(&self, now: Instant, draw: Option<Duration>) -> Option<Instant> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
             Self::Tty(tty) => tty.frame_due(now, draw),

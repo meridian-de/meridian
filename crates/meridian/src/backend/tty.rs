@@ -98,9 +98,12 @@ const LEAVING: Duration = Duration::from_secs(1);
 const GAME_HOLD: Duration = Duration::from_millis(33);
 
 /// Margin a frame's drawing starts ahead of its refresh beyond the longest
-/// recent draw, and the least lead there is.
-const DRAW_MARGIN: Duration = Duration::from_millis(1);
-const LEAST_LEAD: Duration = Duration::from_millis(2);
+/// recent draw, and the least lead there is. The draw is CPU time; the GPU,
+/// the vertical blank and the commit come after it. Measured on an RX 5700
+/// XT at 144 Hz, a flip made it nearly always with 3 ms left after the CPU
+/// was done, and missed 2-3% of the time with 1-2 ms.
+const DRAW_MARGIN: Duration = Duration::from_millis(2);
+const LEAST_LEAD: Duration = Duration::from_millis(3);
 
 const CLOSEFB: libc::c_ulong = 0xC008_64D0;
 
@@ -472,8 +475,8 @@ impl Tty {
 
     /// When the next frame is to be drawn: at the earliest deadline of the
     /// lit displays free to take one, else of those waiting to show one.
-    /// `draw` is the longest a frame took to draw lately.
-    pub fn frame_due(&self, now: Instant, draw: Duration) -> Option<Instant> {
+    /// `draw` is the longest a frame took to draw lately, if one was drawn.
+    pub fn frame_due(&self, now: Instant, draw: Option<Duration>) -> Option<Instant> {
         if !self.session.is_active() {
             return None;
         }
@@ -696,6 +699,9 @@ fn deadline(
         refresh += period;
     }
     refresh = refresh.max(next);
+    if refresh.saturating_duration_since(now) < lead / 2 {
+        refresh += period;
+    }
     refresh
         .checked_sub(lead)
         .map_or(now, |deadline| deadline.max(now))
@@ -708,8 +714,10 @@ fn sequence_at(last: u64, refreshed: Instant, at: Instant, period: Duration) -> 
     last + u64::try_from(periods).unwrap_or(u64::MAX).max(1)
 }
 
-fn lead(draw: Duration, period: Duration) -> Duration {
-    (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(period / 2)
+fn lead(draw: Option<Duration>, period: Duration) -> Duration {
+    draw.map_or(period / 2, |draw| {
+        (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(period / 2)
+    })
 }
 
 impl Drop for Tty {
@@ -1549,6 +1557,14 @@ mod tests {
     }
 
     #[test]
+    fn with_under_half_the_lead_left_the_deadline_is_for_the_refresh_after() {
+        let refreshed = Instant::now();
+        let now = refreshed + 6 * MS;
+        let due = deadline(now, refreshed, None, PERIOD, 3 * MS, false, false);
+        assert_eq!(due + 3 * MS, refreshed + PERIOD * 2);
+    }
+
+    #[test]
     fn with_a_frame_waiting_the_deadline_is_for_the_refresh_after() {
         let refreshed = Instant::now();
         let now = refreshed + MS;
@@ -1592,12 +1608,17 @@ mod tests {
 
     #[test]
     fn the_lead_is_a_draw_and_a_half_and_a_margin_within_bounds() {
-        assert_eq!(lead(Duration::ZERO, PERIOD), LEAST_LEAD);
-        assert_eq!(lead(MS, PERIOD), Duration::from_micros(2_500));
-        assert_eq!(lead(10 * MS, PERIOD), PERIOD / 2);
-        // Above 250 Hz half a period is less than the least lead.
+        let sixty = Duration::from_micros(16_667);
+        assert_eq!(lead(Some(Duration::ZERO), sixty), LEAST_LEAD);
+        assert_eq!(lead(Some(2 * MS), sixty), 5 * MS);
+        assert_eq!(lead(Some(10 * MS), sixty), sixty / 2);
+        // At 144 Hz half a period is barely more than the least lead.
+        assert_eq!(lead(Some(MS), PERIOD), PERIOD / 2);
+        // Above 166 Hz half a period is less than the least lead.
         let fast = Duration::from_micros(2_778);
-        assert_eq!(lead(Duration::ZERO, fast), fast / 2);
+        assert_eq!(lead(Some(Duration::ZERO), fast), fast / 2);
+        // After a rest the most.
+        assert_eq!(lead(None, sixty), sixty / 2);
     }
 
     #[test]
