@@ -18,7 +18,6 @@ pub struct FlipLog {
 }
 
 /// How the frame a display flipped to came to be.
-#[derive(Clone, Copy)]
 pub struct Flip {
     /// When the frame it is in started.
     pub frame: Instant,
@@ -29,6 +28,10 @@ pub struct Flip {
     pub aimed: Option<Instant>,
     /// Why what changed in it waited for a later frame, if it did.
     pub held: Option<&'static str>,
+    /// When the window covering the display last committed, if one does.
+    pub committed: Option<Instant>,
+    /// What changed since the frame before, while the log is kept.
+    pub changes: Option<String>,
 }
 
 impl Flip {
@@ -39,6 +42,8 @@ impl Flip {
             ended: now,
             aimed: None,
             held: None,
+            committed: None,
+            changes: None,
         }
     }
 }
@@ -66,18 +71,20 @@ impl FlipLog {
     ) -> std::io::Result<()> {
         let ms = |at: Instant| at.saturating_duration_since(self.opened).as_secs_f64() * 1000.0;
         let sequence = sequence.map_or_else(|| "-".to_owned(), |sequence| sequence.to_string());
-        let aimed = flip
-            .aimed
-            .map_or_else(|| "-".to_owned(), |aimed| format!("{:.3}", ms(aimed)));
+        let at =
+            |at: Option<Instant>| at.map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
         let line = format!(
-            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} aimed={aimed} late={} game={} held={}\n",
+            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} aimed={} late={} game={} held={} commit={} changed={}\n",
             ms(shown),
             ms(flip.frame),
             ms(flip.started),
             ms(flip.ended),
+            at(flip.aimed),
             u8::from(late),
             u8::from(game),
             flip.held.unwrap_or("-"),
+            at(flip.committed),
+            flip.changes.as_deref().unwrap_or("-"),
         );
         self.file.write_all(line.as_bytes())
     }

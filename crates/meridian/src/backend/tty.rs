@@ -174,10 +174,14 @@ struct Picture {
 #[derive(PartialEq)]
 struct Mark {
     id: Id,
+    kind: &'static str,
     commit: CommitCounter,
     geometry: Rectangle<i32, Physical>,
     alpha: u32,
 }
+
+/// How many changes a line of the pacing log names at most.
+const CHANGES_LOGGED: usize = 6;
 
 impl Picture {
     fn of(elements: &[OutputElement], scale: Scale<f64>) -> Self {
@@ -185,6 +189,7 @@ impl Picture {
         for element in elements {
             let mark = Mark {
                 id: element.id().clone(),
+                kind: kind(element),
                 commit: element.current_commit(),
                 geometry: element.geometry(scale),
                 alpha: element.alpha().to_bits(),
@@ -196,6 +201,57 @@ impl Picture {
             }
         }
         picture
+    }
+
+    fn changes(&self, before: &Self) -> String {
+        let mut changes = Vec::new();
+        for (now, then) in [(&self.rest, &before.rest), (&self.pointer, &before.pointer)] {
+            for mark in now {
+                let change = match then.iter().find(|old| old.id == mark.id) {
+                    None => "new",
+                    Some(old) if old.commit != mark.commit => "commit",
+                    Some(old) if old.geometry != mark.geometry => "moved",
+                    Some(old) if old.alpha != mark.alpha => "alpha",
+                    Some(_) => continue,
+                };
+                changes.push(format!("{}:{change}", mark.kind));
+            }
+            for old in then
+                .iter()
+                .filter(|old| !now.iter().any(|mark| mark.id == old.id))
+            {
+                changes.push(format!("{}:gone", old.kind));
+            }
+        }
+        if changes.is_empty() {
+            return "none".to_owned();
+        }
+        let more = changes.len().saturating_sub(CHANGES_LOGGED);
+        changes.truncate(CHANGES_LOGGED);
+        if more > 0 {
+            changes.push(format!("+{more}"));
+        }
+        changes.join(",")
+    }
+}
+
+fn kind(element: &OutputElement) -> &'static str {
+    match element {
+        OutputElement::Surface(_) => "surface",
+        OutputElement::Content(_) => "content",
+        OutputElement::Clipped(_) => "clipped",
+        OutputElement::Buffer(_) => "buffer",
+        OutputElement::Texture(_) => "texture",
+        OutputElement::Shape(_) => "shape",
+        OutputElement::Card(_) => "card",
+        OutputElement::Titlebar(_) => "titlebar",
+        OutputElement::Icon(_) => "icon",
+        OutputElement::Solid(_) => "solid",
+        OutputElement::Glass(_) => "glass",
+        OutputElement::Lamp(_) => "lamp",
+        OutputElement::Loupe(_) => "loupe",
+        OutputElement::Bounded(_) => "bounded",
+        OutputElement::_GenericCatcher(_) => "other",
     }
 }
 
@@ -575,6 +631,7 @@ impl Tty {
         let mut changed = Vec::new();
         let active = self.session.is_active();
         let animating = shell.animating();
+        let logging = self.log.is_some();
         for screen in &mut self.screens {
             let shown =
                 shell.outputs.contains(&screen.output) && !shell.unlit.contains(&screen.output);
@@ -607,9 +664,9 @@ impl Tty {
                 screen.forget_queued();
                 screen.drm.reset_buffers();
             }
-            let game = shell
-                .covering_in_front(&screen.output)
-                .map(|window| (window.id, window.frames));
+            let covering = shell.covering_in_front(&screen.output);
+            let game = covering.map(|window| (window.id, window.frames));
+            let committed = covering.map(|window| window.committed);
             let scale = Scale::from(screen.output.current_scale().fractional_scale());
             let picture = Picture::of(&elements, scale);
             // Meridian's own animations are never held.
@@ -641,6 +698,8 @@ impl Tty {
                     ended: Instant::now(),
                     aimed: (!following).then_some(at),
                     held: screen.hold.take(),
+                    committed,
+                    changes: logging.then(|| picture.changes(&screen.picture)),
                 };
                 if game.map(|(id, _)| id) != screen.game.map(|(id, _)| id) {
                     screen.rhythm.forget();
@@ -1499,6 +1558,46 @@ mod tests {
     const MS: Duration = Duration::from_millis(1);
     /// 144 Hz.
     const PERIOD: Duration = Duration::from_nanos(6_944_444);
+
+    fn mark(id: &Id, kind: &'static str, commit: usize, x: i32) -> Mark {
+        let mut counter = CommitCounter::default();
+        for _ in 0..commit {
+            counter.increment();
+        }
+        Mark {
+            id: id.clone(),
+            kind,
+            commit: counter,
+            geometry: Rectangle::new((x, 0).into(), (10, 10).into()),
+            alpha: 1.0f32.to_bits(),
+        }
+    }
+
+    #[test]
+    fn the_log_names_what_changed_between_two_frames() {
+        let (game, bar, gone, cursor) = (Id::new(), Id::new(), Id::new(), Id::new());
+        let before = Picture {
+            pointer: vec![mark(&cursor, "buffer", 0, 0)],
+            rest: vec![
+                mark(&game, "surface", 1, 0),
+                mark(&bar, "glass", 0, 0),
+                mark(&gone, "solid", 0, 0),
+            ],
+        };
+        assert_eq!(before.changes(&before), "none");
+        let after = Picture {
+            pointer: vec![mark(&cursor, "buffer", 0, 5)],
+            rest: vec![
+                mark(&game, "surface", 2, 0),
+                mark(&bar, "glass", 0, 0),
+                mark(&Id::new(), "card", 0, 0),
+            ],
+        };
+        assert_eq!(
+            after.changes(&before),
+            "surface:commit,card:new,solid:gone,buffer:moved"
+        );
+    }
 
     #[test]
     fn a_frame_drawn_right_after_a_refresh_is_shown_at_the_next() {
