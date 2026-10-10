@@ -138,10 +138,20 @@ impl State {
                 time,
             },
         );
-        let delta = match under
+        let hold = under
             .as_ref()
-            .and_then(|hit| Some((hit, self.hold(&pointer, hit)?)))
-        {
+            .and_then(|hit| Some((hit, self.hold(&pointer, hit)?)));
+        let kind = match &hold {
+            Some((_, Hold::Locked)) => "locked",
+            Some((_, Hold::Confined(_))) => "confined",
+            None => "free",
+        };
+        let at = self.shell.pointer;
+        self.backend.log_input(format_args!(
+            "motion dx={:.2} dy={:.2} hold={kind} x={:.1} y={:.1}",
+            delta.x, delta.y, at.x, at.y
+        ));
+        let delta = match hold {
             Some((_, Hold::Locked)) => {
                 self.seat_used();
                 pointer.frame(self);

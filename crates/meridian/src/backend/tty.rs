@@ -522,6 +522,16 @@ impl Tty {
         Some((at, refresh, sequence))
     }
 
+    /// Writes a pointer event into the pacing log, while it is kept.
+    pub fn log_input(&mut self, what: std::fmt::Arguments<'_>) {
+        if let Some(log) = &mut self.log
+            && let Err(error) = log.input(what)
+        {
+            warn!("the pacing log stops: {error}");
+            self.log = None;
+        }
+    }
+
     /// Whether a frame drawn now could be queued on some display.
     pub fn takes_frame(&self) -> bool {
         !self.session.is_active()

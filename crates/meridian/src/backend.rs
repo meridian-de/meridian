@@ -146,6 +146,13 @@ impl Backend {
         }
     }
 
+    /// Writes a pointer event into the pacing log, where one is kept.
+    pub fn log_input(&mut self, what: std::fmt::Arguments<'_>) {
+        if let Self::Tty(tty) = self {
+            tty.log_input(what);
+        }
+    }
+
     /// Whether a frame drawn now could be shown: on displays that show
     /// what is queued at their next refresh, while one has shown its last.
     pub fn takes_frame(&self) -> bool {

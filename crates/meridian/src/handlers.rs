@@ -171,6 +171,12 @@ impl SeatHandler for State {
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+        let cursor = match &image {
+            CursorImageStatus::Hidden => "hidden",
+            CursorImageStatus::Named(_) => "named",
+            CursorImageStatus::Surface(_) => "surface",
+        };
+        self.backend.log_input(format_args!("cursor {cursor}"));
         self.shell.cursor.set(image);
     }
 
