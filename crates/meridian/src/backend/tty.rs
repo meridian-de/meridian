@@ -670,7 +670,12 @@ impl Tty {
             let scale = Scale::from(screen.output.current_scale().fractional_scale());
             let picture = Picture::of(&elements, scale);
             // Meridian's own animations are never held.
-            let held = (following && game.is_some() && game == screen.game && !animating)
+            let waits = following && game.is_some() && game == screen.game && !animating;
+            // A frame showing what the last did would still flip, to bring the
+            // swapchain's older buffer up to date, and under VRR any flip
+            // pushes the game's next frame back by up to a refresh.
+            let unchanged = waits && picture == screen.picture;
+            let held = (waits && !unchanged)
                 .then(|| screen.held(now, period, &picture))
                 .flatten();
             let free = !screen.queued;
@@ -690,7 +695,7 @@ impl Tty {
                     warn!("the pacing log stops: {error}");
                     self.log = None;
                 }
-            } else if free && screen.draw(&mut self.gpu.renderer, &elements, clear) {
+            } else if free && !unchanged && screen.draw(&mut self.gpu.renderer, &elements, clear) {
                 screen.flip = Flip {
                     frame: now,
                     started,
