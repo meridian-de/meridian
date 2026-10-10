@@ -300,7 +300,7 @@ const SHELL_XML: &str = r#"<node><interface name="org.gtk.Actions">
 </interface></node>"#;
 
 #[test]
-fn under_the_lock_only_the_media_keys_reach_the_shell() {
+fn under_the_lock_only_the_media_keys_and_the_power_button_reach_the_shell() {
     let directory = tempfile::tempdir().unwrap();
     let bus = support::bus::Bus::start(directory.path());
     let shell = meridian_testing::Service::builder("org.meridian.Shell")
@@ -330,9 +330,10 @@ fn under_the_lock_only_the_media_keys_reach_the_shell() {
         session.chord(keys);
     }
     session.key("XF86AudioMute", KeyAction::Tap);
+    session.key("XF86PowerOff", KeyAction::Tap);
     wait_until(
-        || told().contains(&"volume-mute".to_owned()),
-        "the mute key told the shell",
+        || told().contains(&"power-button".to_owned()),
+        "the power button told the shell",
     );
-    assert_eq!(told(), ["volume-mute"]);
+    assert_eq!(told(), ["volume-mute", "power-button"]);
 }

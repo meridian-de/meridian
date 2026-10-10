@@ -188,8 +188,8 @@ impl State {
             && !self.locked()
         {
             Some(Taken::Quit)
-        } else if let Some(vt) = virtual_terminal(&modified, origin) {
-            Some(Taken::SwitchVt(vt))
+        } else if let Some(taken) = taken_from_anyone(&modified, origin, held) {
+            Some(taken)
         } else if self.input_capture.taken() {
             let restoring = self.shell.desktop.input.shortcuts.iter().any(|shortcut| {
                 shortcut.action == Action::RestoreShortcuts
@@ -518,6 +518,19 @@ pub(crate) fn xkb_config(layout: &KeyboardLayout) -> smithay::input::keyboard::X
         variant: &layout.variants,
         options: (!layout.options.is_empty()).then(|| layout.options.clone()),
         ..smithay::input::keyboard::XkbConfig::default()
+    }
+}
+
+fn taken_from_anyone(keysyms: &[Keysym], origin: KeyOrigin, held: Modifiers) -> Option<Taken> {
+    if let Some(vt) = virtual_terminal(keysyms, origin) {
+        Some(Taken::SwitchVt(vt))
+    } else if origin == KeyOrigin::Local && keysyms.contains(&Keysym::XF86_PowerOff) {
+        Some(Taken::Shortcut(
+            Action::Shell(ShellAction::PowerButton),
+            held,
+        ))
+    } else {
+        None
     }
 }
 

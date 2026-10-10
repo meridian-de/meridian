@@ -17,6 +17,7 @@ mod painted;
 mod pairing;
 mod panel;
 mod picker;
+mod power_button;
 #[cfg(test)]
 mod probe;
 mod protocols;
@@ -131,6 +132,7 @@ struct Started {
     _cursor: Option<Rc<cursor::Cursor>>,
     _sounds: Rc<sounds::Changes>,
     _pairing: Rc<pairing::Pairing>,
+    _power_button: Rc<power_button::PowerButton>,
 }
 
 fn main() -> glib::ExitCode {
@@ -186,6 +188,7 @@ fn main() -> glib::ExitCode {
             _cursor: cursor::Cursor::follow(),
             _sounds: sounds::Changes::follow(),
             _pairing: pairing::Pairing::start(&shell),
+            _power_button: power_button::PowerButton::start(application),
         }));
         let bell = gio::SimpleAction::new("bell", None);
         bell.connect_activate(|_, _| control_center::alerts::ring_bell());

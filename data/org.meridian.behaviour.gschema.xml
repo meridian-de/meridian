@@ -166,6 +166,16 @@
       <summary>Suspend when idle while plugged in</summary>
       <description>In seconds without input, while the computer is plugged in or has no battery; 0 never. Windows that keep the session awake hold it off.</description>
     </key>
+    <key name="power-button" type="s">
+      <choices>
+        <choice value="power-off"/>
+        <choice value="suspend"/>
+        <choice value="hibernate"/>
+      </choices>
+      <default>'power-off'</default>
+      <summary>What the power button does</summary>
+      <description>Powers the computer off, suspends it, or hibernates it where the system can. While the shell runs it takes the button over from logind, whose own setting applies otherwise.</description>
+    </key>
     <key name="lock-on-switch-away" type="b">
       <default>true</default>
       <summary>Lock when switching away</summary>

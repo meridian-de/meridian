@@ -2,11 +2,11 @@
 //! a system bus of the session's own; its menus' actions are run over
 //! D-Bus, as the shell exports them.
 
-use std::{collections::HashMap, fs, time::Duration};
+use std::{collections::HashMap, fs, os::unix::net::UnixStream, time::Duration};
 
-use glib::variant::ToVariant;
+use glib::variant::{Handle, ToVariant};
 use meridian_testing::{
-    Client, Image, KeyAction, Service, Session, SessionBuilder, Window, WindowId, wait_until,
+    Client, Image, KeyAction, Reply, Service, Session, SessionBuilder, Window, WindowId, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -16,7 +16,13 @@ const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const SESSION_PATH: &str = "/org/freedesktop/login1/session/c1";
 const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
   <method name="GetSession"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+  <method name="Inhibit">
+    <arg type="s" direction="in"/><arg type="s" direction="in"/>
+    <arg type="s" direction="in"/><arg type="s" direction="in"/>
+    <arg type="h" direction="out"/>
+  </method>
   <method name="Suspend"><arg type="b" direction="in"/></method>
+  <method name="Hibernate"><arg type="b" direction="in"/></method>
   <method name="Reboot"><arg type="b" direction="in"/></method>
   <method name="PowerOff"><arg type="b" direction="in"/></method>
 </interface></node>"#;
@@ -119,11 +125,21 @@ impl Panel {
         )
         .expect("the app installed");
         let logind = Service::builder(LOGIND)
-            .object(MANAGER_PATH, MANAGER_XML, |call| {
-                Ok((call.method == "GetSession").then(|| {
-                    (glib::variant::ObjectPath::try_from(SESSION_PATH).expect("a path"),)
-                        .to_variant()
-                }))
+            .object_passing_fds(MANAGER_PATH, MANAGER_XML, |call| {
+                Ok(match call.method.as_str() {
+                    "GetSession" => Reply {
+                        value: Some(
+                            (glib::variant::ObjectPath::try_from(SESSION_PATH).expect("a path"),)
+                                .to_variant(),
+                        ),
+                        fds: Vec::new(),
+                    },
+                    "Inhibit" => Reply {
+                        value: Some((Handle(0),).to_variant()),
+                        fds: vec![UnixStream::pair().expect("a socket pair").0.into()],
+                    },
+                    _ => Reply::default(),
+                })
             })
             .object(SESSION_PATH, SESSION_XML, |_| Ok(None))
             .start(session.system_bus().address());
@@ -587,6 +603,28 @@ fn lock_and_suspend_are_asked_of_logind() {
     panel.wait_called("Suspend");
     let suspend = panel.logind.calls_to("Suspend");
     assert_eq!(suspend[0].parameters.get::<(bool,)>(), Some((true,)));
+}
+
+#[test]
+fn the_power_button_does_what_the_setting_asks() {
+    let panel = Panel::start_with(&[("org/meridian/behaviour", "power-button", "'suspend'")]);
+    panel.wait_called("Inhibit");
+    let inhibit = panel.logind.calls_to("Inhibit");
+    let (what, _, _, mode) = inhibit[0]
+        .parameters
+        .get::<(String, String, String, String)>()
+        .expect("what to inhibit");
+    assert_eq!(
+        (what.as_str(), mode.as_str()),
+        ("handle-power-key", "block")
+    );
+    panel
+        .session
+        .compositor()
+        .key("XF86PowerOff", KeyAction::Tap);
+    panel.wait_called("Suspend");
+    assert!(panel.logind.calls_to("PowerOff").is_empty());
+    assert!(panel.logind.calls_to("Hibernate").is_empty());
 }
 
 fn search_shown(panel: &Panel) -> bool {

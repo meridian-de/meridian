@@ -1,13 +1,16 @@
-//! What the session is asked of: logind to lock, suspend, restart or power
-//! off, and meridian, over its control socket, to open the overview, end the
-//! session, or say which displays there are and take pictures of them; and
-//! what meridian tells of itself. All of it away from the shell's main
-//! loop.
+//! What the session is asked of: logind to lock, suspend, hibernate, restart
+//! or power off, or to leave the power button alone, and meridian, over its
+//! control socket, to open the overview, end the session, or say which
+//! displays there are and take pictures of them; and what meridian tells of
+//! itself. All of it away from the shell's main loop.
 
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
+    os::{fd::OwnedFd, unix::net::UnixStream},
 };
+
+use gio::prelude::*;
+use glib::variant::Handle;
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
@@ -39,6 +42,28 @@ pub fn call_logind(method: &'static str) {
             tracing::warn!("{method} failed: {error}");
         }
     });
+}
+
+/// Keeps logind from doing `what` itself, `why`, until the file it hands
+/// back is closed.
+pub async fn inhibit(what: &str, why: &str) -> Result<OwnedFd, glib::Error> {
+    let bus = gio::bus_get_future(gio::BusType::System).await?;
+    let (reply, fds) = bus
+        .call_with_unix_fd_list_future(
+            Some(LOGIND),
+            LOGIND_PATH,
+            LOGIND_MANAGER,
+            "Inhibit",
+            Some(&(what, "Meridian", why, "block").to_variant()),
+            Some(glib::VariantTy::new("(h)").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+            None::<&gio::UnixFDList>,
+        )
+        .await?;
+    let (Handle(index),) = reply.get::<(Handle,)>().expect("a handle, as asked");
+    fds.ok_or_else(|| glib::Error::new(gio::IOErrorEnum::InvalidData, "no file passed"))?
+        .get(index)
 }
 
 /// Why meridian gave no answer to go on.

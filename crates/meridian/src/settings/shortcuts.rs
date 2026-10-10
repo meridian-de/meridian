@@ -106,7 +106,7 @@ impl Action {
 }
 
 /// What `meridian action` runs, each with the word it takes, if any.
-pub const ACTION_NAMES: [&str; 37] = [
+pub const ACTION_NAMES: [&str; 38] = [
     "close",
     "minimize",
     "maximize",
@@ -144,6 +144,7 @@ pub const ACTION_NAMES: [&str; 37] = [
     "clipboard-history",
     "emoji-picker",
     "pick-color",
+    "power-button",
 ];
 
 impl Action {
@@ -247,10 +248,12 @@ pub enum ShellAction {
     ClipboardHistory,
     EmojiPicker,
     PickColor,
+    /// Suspends, hibernates or powers off, as the settings ask.
+    PowerButton,
 }
 
 impl ShellAction {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::VolumeUp,
         Self::VolumeDown,
         Self::VolumeMute,
@@ -269,6 +272,7 @@ impl ShellAction {
         Self::ClipboardHistory,
         Self::EmojiPicker,
         Self::PickColor,
+        Self::PowerButton,
     ];
 
     pub fn name(self) -> &'static str {
@@ -291,6 +295,7 @@ impl ShellAction {
             Self::ClipboardHistory => "clipboard-history",
             Self::EmojiPicker => "emoji-picker",
             Self::PickColor => "pick-color",
+            Self::PowerButton => "power-button",
         }
     }
 
@@ -302,8 +307,8 @@ impl ShellAction {
         )
     }
 
-    /// Whether it works while the session is locked: the media keys, which
-    /// open nothing under the lock.
+    /// Whether it works while the session is locked: the media keys and the
+    /// power button, which open nothing under the lock.
     pub fn works_locked(self) -> bool {
         matches!(
             self,
@@ -316,6 +321,7 @@ impl ShellAction {
                 | Self::PlayPause
                 | Self::NextTrack
                 | Self::PreviousTrack
+                | Self::PowerButton
         )
     }
 
