@@ -41,6 +41,7 @@ const ORIENTATIONS: [(u32, &str); 4] = [
     (2, gettext_noop("Landscape (Flipped)")),
 ];
 const VARIABLE_REFRESH_RATE: &str = "variable-refresh-rate";
+const FULL_RATE_POINTER: &str = "full-rate-pointer";
 const SDR_BRIGHTNESS: &str = "sdr-brightness";
 const BRIGHTNESS_OFF: &str = "brightness-off";
 
@@ -58,6 +59,7 @@ struct Rows {
     refresh: adw::ComboRow,
     variable_refresh_rate: adw::SwitchRow,
     variable_refresh_rate_for: adw::ComboRow,
+    full_rate_pointer: adw::SwitchRow,
     hdr: adw::SwitchRow,
     sdr_brightness: adw::SpinRow,
     scale: adw::ComboRow,
@@ -374,6 +376,10 @@ impl Displays {
                 .subtitle(gettext("Refreshes as fast as the picture changes"))
                 .build(),
             variable_refresh_rate_for: combo_row(&gettext("Variable Refresh Rate For")),
+            full_rate_pointer: adw::SwitchRow::builder()
+                .title(gettext("Full Rate Pointer in Games"))
+                .subtitle(gettext("Smoother, but can make some displays flicker"))
+                .build(),
             hdr: adw::SwitchRow::builder()
                 .title(gettext("HDR"))
                 .subtitle(gettext("Brighter highlights and deeper colors"))
@@ -413,13 +419,17 @@ impl Displays {
             settings
                 .bind(SDR_BRIGHTNESS, &rows.sdr_brightness, "value")
                 .build();
+            settings
+                .bind(FULL_RATE_POINTER, &rows.full_rate_pointer, "active")
+                .build();
         }
-        let widgets: [&gtk::Widget; 10] = [
+        let widgets: [&gtk::Widget; 11] = [
             rows.enabled.upcast_ref(),
             rows.resolution.upcast_ref(),
             rows.refresh.upcast_ref(),
             rows.variable_refresh_rate.upcast_ref(),
             rows.variable_refresh_rate_for.upcast_ref(),
+            rows.full_rate_pointer.upcast_ref(),
             rows.hdr.upcast_ref(),
             rows.sdr_brightness.upcast_ref(),
             rows.scale.upcast_ref(),
@@ -519,6 +529,8 @@ impl Displays {
         rows.variable_refresh_rate
             .set_visible(head.enabled && rows.can_vary_refresh.get() == Some(true));
         rows.variable_refresh_rate_for
+            .set_visible(head.enabled && head.variable_refresh_rate && self.settings.is_some());
+        rows.full_rate_pointer
             .set_visible(head.enabled && head.variable_refresh_rate && self.settings.is_some());
         rows.hdr.set_active(head.hdr);
         rows.hdr

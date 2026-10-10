@@ -731,7 +731,7 @@ impl Tty {
             // pushes the game's next frame back by up to a refresh.
             let unchanged = waits && picture == screen.picture;
             let held = (waits && !unchanged)
-                .then(|| screen.held(now, period, &picture))
+                .then(|| screen.held(now, period, &picture, shell.desktop.full_rate_pointer))
                 .flatten();
             let free = !screen.queued;
             if let Some((due, reason)) = held {
@@ -920,8 +920,12 @@ impl Screen {
         now: Instant,
         period: Duration,
         picture: &Picture,
+        full_rate_pointer: bool,
     ) -> Option<(Instant, &'static str)> {
         if picture.rest == self.picture.rest && picture.pointer != self.picture.pointer {
+            if full_rate_pointer {
+                return None;
+            }
             self.rhythm
                 .pointer_held(now, self.refreshed, period, self.longest)
                 .map(|due| (due, "pointer"))

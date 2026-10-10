@@ -49,6 +49,11 @@
       <summary>When displays use a variable refresh rate</summary>
       <description>For the displays that have it turned on: "fullscreen" only while a fullscreen window is on the display, so the desktop itself refreshes at a steady rate; "always" all the time.</description>
     </key>
+    <key name="full-rate-pointer" type="b">
+      <default>false</default>
+      <summary>Whether the pointer moves at the full refresh rate over games</summary>
+      <description>While a display's refresh rate follows a fullscreen window, the pointer is shown with the window's frames. On, it is shown on its own as it moves, up to the display's top rate, which changes the rate as it moves and can make some displays flicker.</description>
+    </key>
     <key name="external-brightness" type="b">
       <default>true</default>
       <summary>Whether displays plugged in by cable have their brightness set</summary>

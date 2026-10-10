@@ -29,6 +29,9 @@ pub struct Desktop {
     /// Displays that have a variable refresh rate turned on use it all the
     /// time, not only while a window fills them.
     pub variable_refresh_rate_always: bool,
+    /// The pointer is shown as it moves over a window the refresh rate
+    /// follows, decoupled from the window's frame rate.
+    pub full_rate_pointer: bool,
     /// Minimized windows keep drawing, and docks are given their pictures
     /// again as they change.
     pub live_previews: bool,
