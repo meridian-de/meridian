@@ -265,6 +265,7 @@ impl Tty {
     pub fn new(
         handle: &LoopHandle<'static, State>,
         display: &DisplayHandle,
+        log: Option<FlipLog>,
     ) -> anyhow::Result<Self> {
         let (mut session, notifier) =
             LibSeatSession::new().map_err(|error| anyhow!("taking the seat: {error}"))?;
@@ -361,7 +362,7 @@ impl Tty {
             console,
             warmth: f64::from(night_light::NEUTRAL),
             held: None,
-            log: FlipLog::from_env(),
+            log,
         })
     }
 
@@ -522,14 +523,18 @@ impl Tty {
         Some((at, refresh, sequence))
     }
 
-    /// Writes a pointer event into the pacing log, while it is kept.
-    pub fn log_input(&mut self, what: std::fmt::Arguments<'_>) {
+    /// Writes an event of a `kind` into the pacing log, while it is kept.
+    pub fn log_event(&mut self, kind: &str, what: std::fmt::Arguments<'_>) {
         if let Some(log) = &mut self.log
-            && let Err(error) = log.input(what)
+            && let Err(error) = log.event(kind, what)
         {
             warn!("the pacing log stops: {error}");
             self.log = None;
         }
+    }
+
+    pub fn logs_pacing(&self) -> bool {
+        self.log.is_some()
     }
 
     /// Whether a frame drawn now could be queued on some display.

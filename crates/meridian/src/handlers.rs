@@ -3,7 +3,10 @@
 use std::{os::fd::OwnedFd, sync::atomic::Ordering, time::Duration};
 
 use smithay::{
-    backend::{input::InputTime, renderer::utils::on_commit_buffer_handler},
+    backend::{
+        input::InputTime,
+        renderer::{buffer_dimensions, utils::on_commit_buffer_handler},
+    },
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy,
         find_popup_root_surface, get_popup_toplevel_coords, utils::bbox_from_surface_tree,
@@ -104,6 +107,9 @@ impl CompositorHandler for State {
     fn commit(&mut self, surface: &WlSurface) {
         self.buffers.keep_replaced(surface);
         let drew = brings_buffer(surface);
+        if drew && self.backend.logs_pacing() {
+            self.log_buffers(surface);
+        }
         on_commit_buffer_handler::<Self>(surface);
         if let Some(icon) = self
             .shell
@@ -176,7 +182,8 @@ impl SeatHandler for State {
             CursorImageStatus::Named(_) => "named",
             CursorImageStatus::Surface(_) => "surface",
         };
-        self.backend.log_input(format_args!("cursor {cursor}"));
+        self.backend
+            .log_event("input", format_args!("cursor {cursor}"));
         self.shell.cursor.set(image);
     }
 
@@ -712,6 +719,51 @@ smithay::delegate_dispatch2!(State);
 impl smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler for State {}
 
 impl smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler for State {}
+
+impl State {
+    fn log_buffers(&mut self, surface: &WlSurface) {
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        // Only the states are read during the walk, which holds each
+        // surface's lock: asking a surface for its parent there deadlocks.
+        let mut brought = Vec::new();
+        with_surface_tree_downward(
+            surface,
+            (),
+            |_, _, ()| TraversalAction::DoChildren(()),
+            |surface, states, ()| {
+                if let Some(BufferAssignment::NewBuffer(buffer)) = &states
+                    .cached_state
+                    .get::<SurfaceAttributes>()
+                    .current()
+                    .buffer
+                {
+                    let size = buffer_dimensions(buffer).unwrap_or_default();
+                    brought.push((surface.clone(), size));
+                }
+            },
+            |_, _, ()| true,
+        );
+        let window = root.id().protocol_id();
+        for (surface, size) in brought {
+            let id = surface.id().protocol_id();
+            let role = match (get_parent(&surface).is_some(), is_sync_subsurface(&surface)) {
+                (false, _) => "root",
+                (true, true) => "sync",
+                (true, false) => "desync",
+            };
+            self.backend.log_event(
+                "commit",
+                format_args!(
+                    "window={window} surface={id} role={role} size={}x{}",
+                    size.w, size.h
+                ),
+            );
+        }
+    }
+}
 
 fn brings_buffer(surface: &WlSurface) -> bool {
     let mut brings = false;

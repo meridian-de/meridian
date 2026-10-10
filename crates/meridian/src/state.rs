@@ -83,7 +83,7 @@ use smithay::{
 
 use crate::{
     animation::{Kind, Motion, Pose, Spring},
-    backend::{Backend, headless::Headless, nested::Nested, tty::Tty},
+    backend::{Backend, flip_log::FlipLog, headless::Headless, nested::Nested, tty::Tty},
     buffers::Buffers,
     capture::Captures,
     config::{BackendKind, Config, SettingsSource},
@@ -595,10 +595,13 @@ impl State {
         CommitTimingManagerState::unmanaged::<Self>(&dh);
         ContentTypeState::new::<Self>(&dh);
         TabletManagerState::new::<Self>(&dh);
+        let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
-            BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new()?)),
+            BackendKind::Headless { .. } => {
+                Backend::Headless(Box::new(Headless::new(pacing_log())?))
+            }
             BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),
-            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle, &dh)?)),
+            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle, &dh, pacing_log())?)),
         };
         let mut state = Self {
             buffers: Buffers::new(&dh, backend.gpu(), backend.syncobj_device()),

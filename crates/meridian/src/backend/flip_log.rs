@@ -1,8 +1,8 @@
 //! One line per flip on a console's displays, one per frame held back for
-//! a game's next, and one per pointer event a game hears, into the file
-//! `MERIDIAN_PACING_LOG` names, to see how frames are paced on the hardware
-//! and how input reaches them. Times are milliseconds since the log was
-//! opened.
+//! a game's next, one per pointer event a game hears and one per buffer a
+//! surface commits, into the file
+//! the config names, to see how frames are paced on the hardware and how
+//! input reaches them. Times are milliseconds since the log was opened.
 
 use std::{
     fs::File,
@@ -11,8 +11,6 @@ use std::{
 };
 
 use tracing::warn;
-
-const VARIABLE: &str = "MERIDIAN_PACING_LOG";
 
 pub struct FlipLog {
     file: LineWriter<File>,
@@ -51,9 +49,8 @@ impl Flip {
 }
 
 impl FlipLog {
-    pub fn from_env() -> Option<Self> {
-        let path = std::env::var_os(VARIABLE).filter(|path| !path.is_empty())?;
-        File::create(&path)
+    pub fn open(path: &std::path::Path) -> Option<Self> {
+        File::create(path)
             .inspect_err(|error| warn!("no pacing log at {}: {error}", path.display()))
             .ok()
             .map(|file| Self {
@@ -91,10 +88,10 @@ impl FlipLog {
         self.file.write_all(line.as_bytes())
     }
 
-    pub fn input(&mut self, what: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+    pub fn event(&mut self, kind: &str, what: std::fmt::Arguments<'_>) -> std::io::Result<()> {
         let at = self.opened.elapsed().as_secs_f64() * 1000.0;
         self.file
-            .write_all(format!("input at={at:.3} {what}\n").as_bytes())
+            .write_all(format!("{kind} at={at:.3} {what}\n").as_bytes())
     }
 
     pub fn hold(

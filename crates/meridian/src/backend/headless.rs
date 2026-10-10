@@ -14,7 +14,10 @@ use std::time::Instant;
 
 use tracing::info;
 
-use super::gpu::{Capture, Gpu};
+use super::{
+    flip_log::FlipLog,
+    gpu::{Capture, Gpu},
+};
 use crate::{render::glass::Panes, state::Shell};
 
 const DEFAULT_SIZE: (i32, i32) = (1280, 720);
@@ -27,6 +30,7 @@ pub struct Headless {
     pub gpu: Gpu,
     outputs: Vec<Screen>,
     made: u32,
+    log: Option<FlipLog>,
 }
 
 struct Screen {
@@ -39,13 +43,27 @@ struct Screen {
 }
 
 impl Headless {
-    pub fn new() -> anyhow::Result<Self> {
+    pub fn new(log: Option<FlipLog>) -> anyhow::Result<Self> {
         info!("drawing headless outputs");
         Ok(Self {
             gpu: Gpu::any()?,
             outputs: Vec::new(),
             made: 0,
+            log,
         })
+    }
+
+    pub fn log_event(&mut self, kind: &str, what: std::fmt::Arguments<'_>) {
+        if let Some(log) = &mut self.log
+            && let Err(error) = log.event(kind, what)
+        {
+            tracing::warn!("the pacing log stops: {error}");
+            self.log = None;
+        }
+    }
+
+    pub fn logs_pacing(&self) -> bool {
+        self.log.is_some()
     }
 
     /// Makes an output of the given size, or a default one.

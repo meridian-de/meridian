@@ -113,3 +113,26 @@ fn assert_about_once_a_second(shown: usize, hidden: usize, back: usize) {
     );
     assert!(back > shown / 2, "{back} in a second back, {shown} before");
 }
+
+#[test]
+fn a_pacing_log_names_each_surface_a_window_commits_a_buffer_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("pacing");
+    let session = Session::configured(|config| config.pacing_log = Some(log.clone()));
+    let _client = session.open_window(Solid::new("game", 0x30C060).on_subsurface());
+    session.settle();
+    assert!(session.alive());
+    let lines = std::fs::read_to_string(&log).unwrap();
+    let commits: Vec<_> = lines
+        .lines()
+        .filter(|line| line.starts_with("commit "))
+        .collect();
+    assert!(
+        commits.iter().any(|line| line.contains("role=root")),
+        "{commits:?}"
+    );
+    assert!(
+        commits.iter().any(|line| line.contains("role=sync")),
+        "{commits:?}"
+    );
+}

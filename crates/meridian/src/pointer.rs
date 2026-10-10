@@ -147,10 +147,13 @@ impl State {
             None => "free",
         };
         let at = self.shell.pointer;
-        self.backend.log_input(format_args!(
-            "motion dx={:.2} dy={:.2} hold={kind} x={:.1} y={:.1}",
-            delta.x, delta.y, at.x, at.y
-        ));
+        self.backend.log_event(
+            "input",
+            format_args!(
+                "motion dx={:.2} dy={:.2} hold={kind} x={:.1} y={:.1}",
+                delta.x, delta.y, at.x, at.y
+            ),
+        );
         let delta = match hold {
             Some((_, Hold::Locked)) => {
                 self.seat_used();

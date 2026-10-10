@@ -1,6 +1,6 @@
 //! Where outputs are drawn and input comes from.
 
-mod flip_log;
+pub mod flip_log;
 pub mod gpu;
 pub mod headless;
 mod lease;
@@ -146,10 +146,22 @@ impl Backend {
         }
     }
 
-    /// Writes a pointer event into the pacing log, where one is kept.
-    pub fn log_input(&mut self, what: std::fmt::Arguments<'_>) {
-        if let Self::Tty(tty) = self {
-            tty.log_input(what);
+    /// Writes an event of a `kind`, as `input`, into the pacing log, where
+    /// one is kept.
+    pub fn log_event(&mut self, kind: &str, what: std::fmt::Arguments<'_>) {
+        match self {
+            Self::Headless(headless) => headless.log_event(kind, what),
+            Self::Nested(_) => {}
+            Self::Tty(tty) => tty.log_event(kind, what),
+        }
+    }
+
+    /// Whether a pacing log is kept.
+    pub fn logs_pacing(&self) -> bool {
+        match self {
+            Self::Headless(headless) => headless.logs_pacing(),
+            Self::Nested(_) => false,
+            Self::Tty(tty) => tty.logs_pacing(),
         }
     }
 

@@ -43,6 +43,10 @@ pub struct Config {
     /// The file screen time is kept in, while the user keeps it; with none,
     /// it lasts while Meridian runs.
     pub screen_time: Option<PathBuf>,
+    /// The file each flip, held frame, pointer event and committed buffer
+    /// is written to, where displays are a console's or memory; with none,
+    /// nothing is.
+    pub pacing_log: Option<PathBuf>,
     /// The cgroups the focused app's unit is prioritized in, for CPU time
     /// and graphics memory as the settings ask; with none, nothing is.
     pub cgroups: Option<meridian_dmem::Places>,
@@ -90,6 +94,7 @@ impl Default for Config {
             x11: false,
             window_sizes: None,
             screen_time: None,
+            pacing_log: None,
         }
     }
 }

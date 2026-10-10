@@ -89,7 +89,8 @@ impl State {
             Some(constraint_kind(&constraint))
         });
         if let Some(kind) = taken {
-            self.backend.log_input(format_args!("constraint on={kind}"));
+            self.backend
+                .log_event("input", format_args!("constraint on={kind}"));
         }
     }
 
@@ -109,7 +110,7 @@ impl State {
         });
         if let Some(kind) = released {
             self.backend
-                .log_input(format_args!("constraint off={kind}"));
+                .log_event("input", format_args!("constraint off={kind}"));
         }
     }
 
@@ -149,8 +150,10 @@ impl PointerConstraintsHandler for State {
         let kind = with_pointer_constraint(surface, pointer, |constraint| {
             constraint.map(|constraint| constraint_kind(&constraint))
         });
-        self.backend
-            .log_input(format_args!("constraint new={}", kind.unwrap_or("-")));
+        self.backend.log_event(
+            "input",
+            format_args!("constraint new={}", kind.unwrap_or("-")),
+        );
         self.repoint(InputTime::now());
     }
 
@@ -163,10 +166,10 @@ impl PointerConstraintsHandler for State {
         self.shell.pointer_hint = self
             .on_window(surface, location)
             .map(|at| (surface.clone(), at));
-        self.backend.log_input(format_args!(
-            "constraint hint x={:.1} y={:.1}",
-            location.x, location.y
-        ));
+        self.backend.log_event(
+            "input",
+            format_args!("constraint hint x={:.1} y={:.1}", location.x, location.y),
+        );
     }
 
     fn remove_constraint(
@@ -176,7 +179,7 @@ impl PointerConstraintsHandler for State {
         removed: ConstraintRemove,
     ) {
         self.backend
-            .log_input(format_args!("constraint removed={removed:?}"));
+            .log_event("input", format_args!("constraint removed={removed:?}"));
         let Some((hinted, at)) = self.shell.pointer_hint.take() else {
             return;
         };
@@ -198,10 +201,10 @@ impl PointerWarpHandler for State {
     ) {
         let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let refused = |state: &mut Self, why: &str| {
-            state.backend.log_input(format_args!(
-                "warp x={:.1} y={:.1} refused={why}",
-                at.x, at.y
-            ));
+            state.backend.log_event(
+                "input",
+                format_args!("warp x={:.1} y={:.1} refused={why}", at.x, at.y),
+            );
         };
         if pointer.last_enter() != Some(serial) {
             refused(self, "serial");
@@ -220,7 +223,7 @@ impl PointerWarpHandler for State {
             return;
         }
         self.backend
-            .log_input(format_args!("warp x={:.1} y={:.1}", at.x, at.y));
+            .log_event("input", format_args!("warp x={:.1} y={:.1}", at.x, at.y));
         self.shell.pointer = to;
         self.repoint(InputTime::now());
         self.queue_frame();
