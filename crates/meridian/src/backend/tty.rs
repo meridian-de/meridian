@@ -670,27 +670,26 @@ impl Tty {
             let scale = Scale::from(screen.output.current_scale().fractional_scale());
             let picture = Picture::of(&elements, scale);
             // Meridian's own animations are never held.
-            let held = if following && game.is_some() && game == screen.game && !animating {
-                if picture.rest == screen.picture.rest && picture.pointer != screen.picture.pointer
-                {
-                    screen
-                        .rhythm
-                        .pointer_held(now, screen.refreshed, period, screen.longest)
-                        .map(|due| (due, "pointer"))
-                } else if screen.rhythm.steady(now) {
-                    Some(screen.queued_at + GAME_HOLD)
-                        .filter(|&due| now < due)
-                        .map(|due| (due, "game"))
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
+            let held = (following && game.is_some() && game == screen.game && !animating)
+                .then(|| screen.held(now, period, &picture))
+                .flatten();
             let free = !screen.queued;
             if let Some((due, reason)) = held {
                 self.held = Some(self.held.map_or(due, |held| held.min(due)));
                 screen.hold = Some(reason);
+                if let Some(log) = &mut self.log
+                    && let Err(error) = log.hold(
+                        &screen.output.name(),
+                        now,
+                        reason,
+                        due,
+                        committed,
+                        &picture.changes(&screen.picture),
+                    )
+                {
+                    warn!("the pacing log stops: {error}");
+                    self.log = None;
+                }
             } else if free && screen.draw(&mut self.gpu.renderer, &elements, clear) {
                 screen.flip = Flip {
                     frame: now,
@@ -854,6 +853,25 @@ impl Tty {
 }
 
 impl Screen {
+    fn held(
+        &self,
+        now: Instant,
+        period: Duration,
+        picture: &Picture,
+    ) -> Option<(Instant, &'static str)> {
+        if picture.rest == self.picture.rest && picture.pointer != self.picture.pointer {
+            self.rhythm
+                .pointer_held(now, self.refreshed, period, self.longest)
+                .map(|due| (due, "pointer"))
+        } else if self.rhythm.steady(now) {
+            Some(self.queued_at + GAME_HOLD)
+                .filter(|&due| now < due)
+                .map(|due| (due, "game"))
+        } else {
+            None
+        }
+    }
+
     fn refresh(&self) -> Refresh {
         let period = refresh_period(&self.output).unwrap_or(FRAME);
         if self

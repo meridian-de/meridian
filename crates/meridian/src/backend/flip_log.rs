@@ -1,6 +1,7 @@
-//! One line per flip on a console's displays, into the file
-//! `MERIDIAN_PACING_LOG` names, to see how frames are paced on the hardware.
-//! Times are milliseconds since the log was opened.
+//! One line per flip on a console's displays, and one per frame held back
+//! for a game's next, into the file `MERIDIAN_PACING_LOG` names, to see how
+//! frames are paced on the hardware. Times are milliseconds since the log
+//! was opened.
 
 use std::{
     fs::File,
@@ -85,6 +86,25 @@ impl FlipLog {
             flip.held.unwrap_or("-"),
             at(flip.committed),
             flip.changes.as_deref().unwrap_or("-"),
+        );
+        self.file.write_all(line.as_bytes())
+    }
+
+    pub fn hold(
+        &mut self,
+        output: &str,
+        at: Instant,
+        reason: &str,
+        due: Instant,
+        committed: Option<Instant>,
+        changes: &str,
+    ) -> std::io::Result<()> {
+        let ms = |at: Instant| at.saturating_duration_since(self.opened).as_secs_f64() * 1000.0;
+        let committed = committed.map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
+        let line = format!(
+            "{output} hold at={:.3} reason={reason} due={:.3} commit={committed} changed={changes}\n",
+            ms(at),
+            ms(due),
         );
         self.file.write_all(line.as_bytes())
     }
