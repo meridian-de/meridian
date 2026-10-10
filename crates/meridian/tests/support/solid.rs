@@ -1402,7 +1402,11 @@ impl Client {
             width,
             height,
             stride,
-            wl_shm::Format::Argb8888,
+            if pixels.chunks(4).all(|pixel| pixel[3] == 0xFF) {
+                wl_shm::Format::Xrgb8888
+            } else {
+                wl_shm::Format::Argb8888
+            },
             handle,
             (),
         );

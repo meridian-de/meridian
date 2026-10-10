@@ -9,7 +9,7 @@ use std::{
 };
 
 use smithay::{
-    backend::renderer::utils::with_renderer_surface_state,
+    backend::renderer::utils::{RendererSurfaceStateUserData, with_renderer_surface_state},
     desktop::{
         LayerMap, LayerSurface, PopupKind, WindowSurfaceType, find_popup_root_surface,
         get_popup_toplevel_coords, layer_map_for_output, utils::bbox_from_surface_tree,
@@ -21,7 +21,7 @@ use smithay::{
     },
     utils::{Logical, Point, Rectangle},
     wayland::{
-        compositor::with_states,
+        compositor::{TraversalAction, with_states, with_surface_tree_downward},
         shell::{
             wlr_layer::{
                 KeyboardInteractivity, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData,
@@ -546,12 +546,42 @@ fn layer_under(
 }
 
 fn drawn_opaque(window: &Window) -> bool {
-    with_renderer_surface_state(window.wl_surface(), |state| {
-        let (Some(size), Some(opaque)) = (state.surface_size(), state.opaque_regions()) else {
-            return false;
-        };
-        let whole = Rectangle::from_size(size);
-        opaque.iter().any(|region| region.contains_rect(whole))
-    })
-    .unwrap_or(false)
+    let root = window.wl_surface();
+    let Some(whole) = with_renderer_surface_state(root, |state| state.surface_size())
+        .flatten()
+        .map(Rectangle::from_size)
+    else {
+        return false;
+    };
+    // The states are read from the walk's own: asking for a surface's there
+    // would take a lock the walk holds.
+    let placed = |states: &smithay::wayland::compositor::SurfaceData,
+                  parent: Point<i32, Logical>| {
+        let state = states.data_map.get::<RendererSurfaceStateUserData>()?;
+        let state = state.lock().ok()?;
+        let view = state.view()?;
+        let at = parent + view.offset;
+        let opaque = state.opaque_regions().is_some_and(|regions| {
+            regions
+                .iter()
+                .any(|region| Rectangle::new(region.loc + at, region.size).contains_rect(whole))
+        });
+        Some((at, opaque))
+    };
+    let opaque = Cell::new(false);
+    with_surface_tree_downward(
+        root,
+        Point::default(),
+        |_, states, &parent| match placed(states, parent) {
+            Some((at, _)) => TraversalAction::DoChildren(at),
+            None => TraversalAction::SkipChildren,
+        },
+        |_, states, &parent| {
+            if placed(states, parent).is_some_and(|(_, covers)| covers) {
+                opaque.set(true);
+            }
+        },
+        |_, _, _| !opaque.get(),
+    );
+    opaque.get()
 }

@@ -104,6 +104,28 @@ fn a_window_under_a_fullscreen_one_draws_about_once_a_second() {
     assert_about_once_a_second(shown, covered, uncovered);
 }
 
+#[test]
+fn a_window_under_a_fullscreen_one_drawn_on_a_subsurface_draws_about_once_a_second() {
+    let session = Session::start();
+    let video_client = session.open(Solid::new("video", 0x3060C0).playing().with_input());
+    session.wait_count(1);
+    let shown = framed_in(&video_client, Duration::from_secs(1));
+    let _game_client = session.open(Solid::new("game", 0x30C060).on_subsurface());
+    session.wait_count(2);
+    let game = session
+        .windows()
+        .into_iter()
+        .find(|window| window.app_id == "game")
+        .expect("the game");
+    session.fullscreen(game.id, Switch::On);
+    std::thread::sleep(Duration::from_millis(500));
+    let covered = framed_in(&video_client, Duration::from_secs(3));
+    session.fullscreen(game.id, Switch::Off);
+    std::thread::sleep(Duration::from_millis(500));
+    let uncovered = framed_in(&video_client, Duration::from_secs(1));
+    assert_about_once_a_second(shown, covered, uncovered);
+}
+
 #[track_caller]
 fn assert_about_once_a_second(shown: usize, hidden: usize, back: usize) {
     assert!(shown >= 60, "{shown} in a second shown");
