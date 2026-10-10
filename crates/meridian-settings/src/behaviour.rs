@@ -1,7 +1,8 @@
 //! How windows answer the pointer, what the overview shows, whether frame
-//! rates show, whether CPU and VRAM are prioritized for the focused app and
-//! whether the desktop shows icons, in the overview too, which meridian
-//! reads, and where and how the shell saves screenshots and recordings.
+//! rates show, whether CPU and VRAM are prioritized for the focused app,
+//! whether the desktop shows icons, in the overview too, and whether Num Lock
+//! is on as the session starts, which meridian reads, and where and how the
+//! shell saves screenshots and recordings.
 
 use adw::prelude::*;
 use meridian_i18n::gettext;
@@ -49,6 +50,7 @@ pub fn page() -> gtk::Widget {
                 ("performance-overlay", "performance_overlay"),
                 ("cpu-for-focused-app", "cpu_for_focused_app"),
                 ("vram-for-focused-app", "vram_for_focused_app"),
+                ("num-lock-at-start", "num_lock_at_start"),
             ] {
                 behaviour
                     .bind(key, &object::<adw::SwitchRow>(&builder, row), "active")
@@ -115,6 +117,7 @@ pub fn page() -> gtk::Widget {
                 "screenshots_group",
                 "recordings_group",
                 "performance_group",
+                "keyboard_group",
             ] {
                 object::<gtk::Widget>(&builder, group).set_visible(false);
             }

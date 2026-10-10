@@ -1682,6 +1682,15 @@ mod behaviour {
     }
 
     #[test]
+    fn num_lock_off_at_start() {
+        const NUM_LOCK: i32 = 1277;
+        let settings = Settings::start(Session::builder().size(1600, 1500)).tall(1430);
+        settings.open(Page::Behaviour);
+        settings.click(SWITCH_X, NUM_LOCK);
+        settings.wait_value(BEHAVIOUR, "num-lock-at-start", "false");
+    }
+
+    #[test]
     fn no_icons_on_the_desktop() {
         let settings = Settings::prepared(
             Session::builder().size(1600, 1400),
