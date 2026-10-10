@@ -32,6 +32,8 @@ pub struct Flip {
     pub committed: Option<Instant>,
     /// What changed since the frame before, while the log is kept.
     pub changes: Option<String>,
+    /// A client's buffer was put on the display itself, not drawn on.
+    pub direct: bool,
 }
 
 impl Flip {
@@ -44,6 +46,7 @@ impl Flip {
             held: None,
             committed: None,
             changes: None,
+            direct: false,
         }
     }
 }
@@ -73,7 +76,7 @@ impl FlipLog {
         let at =
             |at: Option<Instant>| at.map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
         let line = format!(
-            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} aimed={} late={} game={} held={} commit={} changed={}\n",
+            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} aimed={} late={} game={} held={} commit={} plane={} changed={}\n",
             ms(shown),
             ms(flip.frame),
             ms(flip.started),
@@ -83,6 +86,7 @@ impl FlipLog {
             u8::from(game),
             flip.held.unwrap_or("-"),
             at(flip.committed),
+            if flip.direct { "direct" } else { "drawn" },
             flip.changes.as_deref().unwrap_or("-"),
         );
         self.file.write_all(line.as_bytes())

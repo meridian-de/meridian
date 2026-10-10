@@ -135,4 +135,10 @@ fn a_pacing_log_names_each_surface_a_window_commits_a_buffer_on() {
         commits.iter().any(|line| line.contains("role=sync")),
         "{commits:?}"
     );
+    assert!(
+        commits
+            .iter()
+            .all(|line| !line.ends_with("waited=-") && line.contains(" waited=")),
+        "{commits:?}"
+    );
 }

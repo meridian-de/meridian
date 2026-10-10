@@ -156,6 +156,7 @@ struct Screen {
     queued_at: Instant,
     flip: Flip,
     hold: Option<&'static str>,
+    direct: bool,
     queued_game: bool,
     picture: Picture,
     drawn_for: Option<Instant>,
@@ -717,6 +718,7 @@ impl Tty {
                     ended: Instant::now(),
                     aimed: (!following).then_some(at),
                     held: screen.hold.take(),
+                    direct: screen.direct,
                     committed,
                     changes: logging.then(|| picture.changes(&screen.picture)),
                 };
@@ -928,6 +930,7 @@ impl Screen {
                     let _ = element.sync.wait();
                 }
                 let drawn = !frame.is_empty;
+                self.direct = matches!(frame.primary_element, PrimaryPlaneElement::Element(_));
                 self.states = frame.states;
                 drawn
             }
@@ -1260,6 +1263,7 @@ impl Tty {
             queued_at: Instant::now(),
             flip: Flip::new(Instant::now()),
             hold: None,
+            direct: false,
             queued_game: false,
             picture: Picture::default(),
             drawn_for: None,

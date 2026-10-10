@@ -1,6 +1,12 @@
 //! Smithay's protocol callbacks, handed on to the shell.
 
-use std::{os::fd::OwnedFd, sync::atomic::Ordering, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    os::fd::OwnedFd,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     backend::{
@@ -35,8 +41,8 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
-            SurfaceAttributes, TraversalAction, get_parent, is_sync_subsurface, with_states,
-            with_surface_tree_downward,
+            SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,
+            is_sync_subsurface, with_states, with_surface_tree_downward,
         },
         keyboard_shortcuts_inhibit::{
             KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState,
@@ -102,12 +108,17 @@ impl CompositorHandler for State {
     fn new_surface(&mut self, surface: &WlSurface) {
         Self::wait_for_buffers_drawn(surface);
         Self::time_commits(surface);
+        if self.backend.logs_pacing() {
+            note_sent(surface);
+        }
     }
 
     fn commit(&mut self, surface: &WlSurface) {
         self.buffers.keep_replaced(surface);
         let drew = brings_buffer(surface);
-        if drew && self.backend.logs_pacing() {
+        // A synced subsurface's state is taken with its parent's commit,
+        // where the walk from the window finds it.
+        if drew && self.backend.logs_pacing() && !is_sync_subsurface(surface) {
             self.log_buffers(surface);
         }
         on_commit_buffer_handler::<Self>(surface);
@@ -741,28 +752,68 @@ impl State {
                     .buffer
                 {
                     let size = buffer_dimensions(buffer).unwrap_or_default();
-                    brought.push((surface.clone(), size));
+                    let sent = states
+                        .data_map
+                        .get::<Sent>()
+                        .and_then(|sent| sent.0.borrow_mut().pop_front());
+                    brought.push((surface.clone(), size, sent));
                 }
             },
             |_, _, ()| true,
         );
         let window = root.id().protocol_id();
-        for (surface, size) in brought {
+        for (surface, size, sent) in brought {
             let id = surface.id().protocol_id();
             let role = match (get_parent(&surface).is_some(), is_sync_subsurface(&surface)) {
                 (false, _) => "root",
                 (true, true) => "sync",
                 (true, false) => "desync",
             };
+            let waited = sent.map_or_else(
+                || "-".to_owned(),
+                |sent| format!("{:.3}", sent.elapsed().as_secs_f64() * 1000.0),
+            );
             self.backend.log_event(
                 "commit",
                 format_args!(
-                    "window={window} surface={id} role={role} size={}x{}",
+                    "window={window} surface={id} role={role} size={}x{} waited={waited}",
                     size.w, size.h
                 ),
             );
         }
     }
+}
+
+#[derive(Default)]
+struct Sent(RefCell<VecDeque<Instant>>);
+
+/// Commits held back that are noted at most: those of a subsurface whose
+/// state waits for its parent's commit pile up past them.
+const SENT_KEPT: usize = 8;
+
+fn note_sent(surface: &WlSurface) {
+    add_pre_commit_hook::<State, _>(surface, |_, _, surface| {
+        with_states(surface, |states| {
+            let brings = matches!(
+                states
+                    .cached_state
+                    .get::<SurfaceAttributes>()
+                    .pending()
+                    .buffer,
+                Some(BufferAssignment::NewBuffer(_))
+            );
+            if brings {
+                states.data_map.insert_if_missing(Sent::default);
+                if let Some(sent) = states.data_map.get::<Sent>() {
+                    let mut sent = sent.0.borrow_mut();
+                    if sent.len() == SENT_KEPT {
+                        sent.pop_front();
+                    }
+                    sent.push_back(Instant::now());
+                }
+            }
+        });
+    });
 }
 
 fn brings_buffer(surface: &WlSurface) -> bool {
