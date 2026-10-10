@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-09 17:31+0300\n"
+"POT-Creation-Date: 2026-10-10 19:37+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -553,7 +553,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/appearance.rs:895
 #: crates/meridian-settings/src/connection_details.rs:465
-#: crates/meridian-settings/src/displays.rs:357
+#: crates/meridian-settings/src/displays.rs:360
 #: crates/meridian-settings/src/tailscale.rs:145
 #: crates/meridian-settings/ui/fonts.blp:65
 #: crates/meridian-settings/ui/fonts.blp:78
@@ -856,109 +856,117 @@ msgstr ""
 msgid "Landscape (Flipped)"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:343
+#: crates/meridian-settings/src/displays.rs:346
 #: crates/meridian-settings/ui/displays.blp:7
 msgid "Arrangement"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:386
+#: crates/meridian-settings/src/displays.rs:389
 msgid "Turned On"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:388
+#: crates/meridian-settings/src/displays.rs:391
 msgid "Resolution"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:389
+#: crates/meridian-settings/src/displays.rs:392
 msgid "Refresh Rate"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:391
+#: crates/meridian-settings/src/displays.rs:394
 msgid "Variable Refresh Rate"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:392
+#: crates/meridian-settings/src/displays.rs:395
 msgid "Refreshes as fast as the picture changes"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:394
+#: crates/meridian-settings/src/displays.rs:397
 msgid "Variable Refresh Rate For"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:396
-msgid "HDR"
-msgstr ""
-
-#: crates/meridian-settings/src/displays.rs:397
-msgid "Brighter highlights and deeper colors"
+#: crates/meridian-settings/src/displays.rs:399
+msgid "Full Rate Pointer in Games"
 msgstr ""
 
 #: crates/meridian-settings/src/displays.rs:400
-msgid "SDR Brightness"
+msgid "Smoother, but can make some displays flicker"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:401
-msgid "White of what is not made for HDR, in cd/m²"
+#: crates/meridian-settings/src/displays.rs:403
+msgid "HDR"
 msgstr ""
 
 #: crates/meridian-settings/src/displays.rs:404
+msgid "Brighter highlights and deeper colors"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:407
+msgid "SDR Brightness"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:408
+msgid "White of what is not made for HDR, in cd/m²"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:411
 #: crates/meridian-settings/ui/appearance.blp:521
 msgid "Scale"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:405
+#: crates/meridian-settings/src/displays.rs:412
 msgid "Orientation"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:407
+#: crates/meridian-settings/src/displays.rs:414
 msgid "Brightness Control"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:408
+#: crates/meridian-settings/src/displays.rs:415
 msgid "Sliders and keys set its brightness"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:418
+#: crates/meridian-settings/src/displays.rs:425
 msgid "Everything"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:418
+#: crates/meridian-settings/src/displays.rs:425
 msgid "Fullscreen Windows"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:422
+#: crates/meridian-settings/src/displays.rs:429
 msgid "Everything can make some displays flicker"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:607
+#: crates/meridian-settings/src/displays.rs:620
 msgid "Flipped"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:703
+#: crates/meridian-settings/src/displays.rs:716
 msgid "The displays have no resolution in common"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:714
+#: crates/meridian-settings/src/displays.rs:727
 msgid "There are no settings to keep the primary display in"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:735
+#: crates/meridian-settings/src/displays.rs:748
 msgid "The displays could not be set up that way"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:742
+#: crates/meridian-settings/src/displays.rs:755
 msgid "Keep These Display Settings?"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:744
+#: crates/meridian-settings/src/displays.rs:757
 msgid "Revert"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:745
+#: crates/meridian-settings/src/displays.rs:758
 msgid "Keep Changes"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:752
+#: crates/meridian-settings/src/displays.rs:765
 #, rust-format
 msgid "The previous settings come back in {seconds} second"
 msgid_plural "The previous settings come back in {seconds} seconds"
@@ -1088,7 +1096,7 @@ msgstr ""
 #: crates/meridian-settings/src/notifications.rs:17
 #: crates/meridian-settings/src/window.rs:142
 #: crates/meridian-shell/src/control_center/notifications.rs:251
-#: crates/meridian-shell/src/control_center/notifications.rs:1521
+#: crates/meridian-shell/src/control_center/notifications.rs:1524
 #: crates/meridian-shell/src/search.rs:112
 msgid "Notifications"
 msgstr ""
@@ -1266,13 +1274,13 @@ msgid "Under a minute"
 msgstr ""
 
 #: crates/meridian-settings/src/screen_time.rs:316
-#: crates/meridian-shell/src/control_center/notifications.rs:1909
+#: crates/meridian-shell/src/control_center/notifications.rs:1912
 #, rust-format
 msgid "{minutes} min"
 msgstr ""
 
 #: crates/meridian-settings/src/screen_time.rs:317
-#: crates/meridian-shell/src/control_center/notifications.rs:1910
+#: crates/meridian-shell/src/control_center/notifications.rs:1913
 #, rust-format
 msgid "{hours} h"
 msgstr ""
@@ -3717,7 +3725,7 @@ msgid "Clipboard"
 msgstr ""
 
 #: crates/meridian-shell/src/clipboard_history.rs:65
-#: crates/meridian-shell/src/control_center/notifications.rs:1528
+#: crates/meridian-shell/src/control_center/notifications.rs:1531
 msgid "Clear All"
 msgstr ""
 
@@ -3854,23 +3862,23 @@ msgstr ""
 msgid "Dismiss"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:1602
+#: crates/meridian-shell/src/control_center/notifications.rs:1605
 msgid "Show Less"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:1605
+#: crates/meridian-shell/src/control_center/notifications.rs:1608
 #, rust-format
 msgid "{count} More from {app}"
 msgid_plural "{count} More from {app}"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:1908
+#: crates/meridian-shell/src/control_center/notifications.rs:1911
 msgid "now"
 msgstr ""
 
 #. Translators: a day of the year, as strftime writes it.
-#: crates/meridian-shell/src/control_center/notifications.rs:1913
+#: crates/meridian-shell/src/control_center/notifications.rs:1916
 msgid "%b %-d"
 msgstr ""
 
@@ -4882,37 +4890,49 @@ msgid ""
 msgstr ""
 
 #: data/org.meridian.displays.gschema.xml:54
-msgid "Whether displays plugged in by cable have their brightness set"
+msgid "Whether the pointer moves at the full refresh rate over games"
 msgstr ""
 
 #: data/org.meridian.displays.gschema.xml:55
 msgid ""
-"Over DDC/CI, for displays that take it. Off, their buses are never opened."
+"While a display's refresh rate follows a fullscreen window, the pointer is "
+"shown with the window's frames. On, it is shown on its own as it moves, up "
+"to the display's top rate, which changes the rate as it moves and can make "
+"some displays flicker."
 msgstr ""
 
 #: data/org.meridian.displays.gschema.xml:59
-msgid "Whether every display has the same brightness"
+msgid "Whether displays plugged in by cable have their brightness set"
 msgstr ""
 
 #: data/org.meridian.displays.gschema.xml:60
+msgid ""
+"Over DDC/CI, for displays that take it. Off, their buses are never opened."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:64
+msgid "Whether every display has the same brightness"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:65
 msgid ""
 "When the brightness of one display is set, every other display is set to the "
 "same level."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:65
+#: data/org.meridian.displays.gschema.xml:70
 msgid "The lowest brightness a display is set to"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:66
+#: data/org.meridian.displays.gschema.xml:71
 msgid "From 0 to 1; sliders and keys stop there."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:70
+#: data/org.meridian.displays.gschema.xml:75
 msgid "Displays whose brightness is left alone"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:71
+#: data/org.meridian.displays.gschema.xml:76
 msgid "By connector, such as DP-1."
 msgstr ""
 
