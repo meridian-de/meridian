@@ -174,7 +174,11 @@ impl State {
     ) where
         S: EventSource<Event = (), Ret = std::io::Result<()>> + 'static,
     {
+        let id = surface.id().protocol_id();
         let waiting = self.loop_handle.insert_source(source, move |(), _, state| {
+            state
+                .backend
+                .log_event("drawn", format_args!("surface={id}"));
             let display = state.display.clone();
             state
                 .client_compositor_state(&client)

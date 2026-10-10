@@ -35,6 +35,7 @@ const HIDDEN_PACE: Duration = Duration::from_secs(1);
 impl State {
     pub(crate) fn release_due_updates(&mut self, taking: &[Output]) -> bool {
         let mut released: Vec<Client> = Vec::new();
+        let mut signalled_on = Vec::new();
         for (root, output) in self.client_roots() {
             if output.is_some_and(|output| !taking.contains(&output)) {
                 continue;
@@ -52,6 +53,9 @@ impl State {
                         .take()
                         .inspect(Barrier::signal)
                         .is_some();
+                    if signalled {
+                        signalled_on.push(surface.id().protocol_id());
+                    }
                     if signalled
                         && let Some(client) = surface.client()
                         && !released.iter().any(|seen| seen.id() == client.id())
@@ -61,6 +65,10 @@ impl State {
                 },
                 |_, _, ()| true,
             );
+        }
+        for id in signalled_on {
+            self.backend
+                .log_event("released", format_args!("surface={id}"));
         }
         let display = self.display.clone();
         let any = !released.is_empty();
@@ -99,10 +107,12 @@ impl State {
             };
             let barrier = Barrier::new(false);
             let signalled = barrier.clone();
+            let id = surface.id().protocol_id();
             let waiting =
                 state
                     .loop_handle
                     .insert_source(Timer::from_duration(left), move |_, (), state| {
+                        state.backend.log_event("due", format_args!("surface={id}"));
                         signalled.signal();
                         let display = state.display.clone();
                         state
