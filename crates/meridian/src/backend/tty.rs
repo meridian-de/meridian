@@ -26,7 +26,10 @@ use smithay::{
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
             Color32F,
-            element::{Element, Id, Kind as ElementKind, RenderElementStates},
+            element::{
+                Element, Id, Kind as ElementKind, RenderElementPresentationState,
+                RenderElementStates, RenderingReason,
+            },
             gles::GlesRenderer,
             utils::CommitCounter,
         },
@@ -234,6 +237,39 @@ impl Picture {
         }
         changes.join(",")
     }
+}
+
+fn drew(elements: &[OutputElement], states: &RenderElementStates, scale: Scale<f64>) -> String {
+    let shown: Vec<String> = elements
+        .iter()
+        .filter_map(|element| {
+            let how = match states
+                .element_render_state(element.id().clone())?
+                .presentation_state
+            {
+                RenderElementPresentationState::Skipped => return None,
+                RenderElementPresentationState::ZeroCopy => "direct",
+                RenderElementPresentationState::Rendering { reason: None } => "drawn",
+                RenderElementPresentationState::Rendering {
+                    reason: Some(RenderingReason::FormatUnsupported),
+                } => "format",
+                RenderElementPresentationState::Rendering {
+                    reason: Some(RenderingReason::ScanoutFailed),
+                } => "failed",
+            };
+            let geometry = element.geometry(scale);
+            let opaque = element
+                .opaque_regions(scale)
+                .iter()
+                .any(|region| region.contains_rect(geometry));
+            Some(format!(
+                "{}:{how}{}",
+                kind(element),
+                if opaque { ":opaque" } else { "" }
+            ))
+        })
+        .collect();
+    shown.join(",")
 }
 
 fn kind(element: &OutputElement) -> &'static str {
@@ -719,6 +755,7 @@ impl Tty {
                     aimed: (!following).then_some(at),
                     held: screen.hold.take(),
                     direct: screen.direct,
+                    drew: logging.then(|| drew(&elements, &screen.states, scale)),
                     committed,
                     changes: logging.then(|| picture.changes(&screen.picture)),
                 };
