@@ -919,9 +919,11 @@ impl Screen {
         clear: Color32F,
     ) -> bool {
         // Overlay planes left out: a window going on and off one as what
-        // covers it changes flickers on some drivers, cursor and all.
+        // covers it changes flickers on some drivers, cursor and all. Any
+        // format the primary plane takes, as games drawing opaque hand over
+        // XRGB buffers, never the ARGB ones composited into.
         let flags =
-            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT | FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT;
+            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY | FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT;
         let drawn = match self.drm.render_frame(renderer, elements, clear, flags) {
             Ok(frame) => {
                 if frame.needs_sync()
