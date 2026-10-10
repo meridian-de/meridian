@@ -83,6 +83,11 @@
       <summary>Show the desktop's icons in the overview</summary>
       <description>The icons on the desktop stay on the wallpaper of the workspaces' cards while the overview is open, rather than fading out.</description>
     </key>
+    <key name="num-lock-at-start" type="b">
+      <default>true</default>
+      <summary>Turn Num Lock on as the session starts</summary>
+      <description>The keypad types numbers from the start, rather than moving the cursor.</description>
+    </key>
     <key name="window-rules" type="aa{sv}">
       <default>[]</default>
       <summary>Rules for windows as they open</summary>

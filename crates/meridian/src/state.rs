@@ -771,7 +771,11 @@ impl State {
         let (watcher, read) =
             Watcher::start(source, sender).context("reading the session's settings")?;
         self.settings = Some(watcher);
+        let num_lock = read.behaviour.num_lock_at_start;
         self.apply_desktop(read);
+        if num_lock {
+            self.set_locks(true, false);
+        }
         Ok(())
     }
 

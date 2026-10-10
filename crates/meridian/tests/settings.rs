@@ -187,6 +187,58 @@ fn the_keyboard_follows_the_session() {
     });
 }
 
+const NUM_LOCK: u32 = 1 << 4;
+
+fn num_locked(heard: &Heard) -> bool {
+    matches!(heard, Heard::Modifiers { locked, .. } if locked & NUM_LOCK != 0)
+}
+
+#[test]
+fn num_lock_is_on_from_the_start_and_through_a_new_layout() {
+    const SOURCES: &str = "org/gnome/desktop/input-sources";
+    let keyfile = Keyfile::new(&[]);
+    let session = keyfile.session();
+    let (client, _) = session.open_window(Solid::new("probe", 0xFF0000).with_input());
+    let heard = client.heard();
+    heard.wait_for("Num Lock on", num_locked);
+
+    keyfile.write(&[(SOURCES, &[("sources", "[('xkb', 'de')]")])]);
+    wait_until(
+        || {
+            let mark = heard.mark();
+            session.key("z", KeyAction::Tap);
+            heard.wait_since(mark, "a key", |heard| {
+                matches!(heard, Heard::Key { pressed: true, .. })
+            }) == Heard::Key {
+                code: KEY_Y,
+                pressed: true,
+            }
+        },
+        "z where the German layout has it",
+    );
+    let modifiers = heard
+        .heard()
+        .into_iter()
+        .rev()
+        .find(|heard| matches!(heard, Heard::Modifiers { .. }));
+    assert!(
+        modifiers.as_ref().is_some_and(num_locked),
+        "Num Lock off: {modifiers:?}"
+    );
+}
+
+#[test]
+fn num_lock_stays_off_when_set_to() {
+    let keyfile = Keyfile::new(&[("org/meridian/behaviour", &[("num-lock-at-start", "false")])]);
+    let session = keyfile.session();
+    let (client, _) = session.open_window(Solid::new("probe", 0xFF0000).with_input());
+    let heard = client.heard();
+    heard.wait_for("the keyboard", |heard| *heard == Heard::Focus(true));
+    session.type_text("a");
+    heard.wait_for("a", |heard| *heard == Heard::Text("a".to_owned()));
+    assert!(!heard.heard().iter().any(num_locked));
+}
+
 #[test]
 fn the_wallpaper_is_the_session_s() {
     let directory = tempfile::tempdir().unwrap();

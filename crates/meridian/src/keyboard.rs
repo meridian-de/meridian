@@ -503,12 +503,34 @@ impl State {
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         keyboard.change_repeat_info(rate, delay);
         let config = xkb_config(layout);
+        // A new keymap starts with nothing locked.
+        let locks = keyboard.modifier_state();
         if let Err(error) = keyboard.set_xkb_config(self, config) {
             warn!(
                 ?layout,
                 "no keymap for the layouts set, keeping the one there is: {error}"
             );
+        } else {
+            self.set_locks(locks.num_lock, locks.caps_lock);
         }
+    }
+
+    pub(crate) fn set_locks(&mut self, num_lock: bool, caps_lock: bool) {
+        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+        let mut state = keyboard.modifier_state();
+        if (state.num_lock, state.caps_lock) == (num_lock, caps_lock) {
+            return;
+        }
+        state.num_lock = num_lock;
+        state.caps_lock = caps_lock;
+        let layout = keyboard.with_xkb_state(self, |context| {
+            context.xkb().lock().expect("the keymap").active_layout()
+        });
+        keyboard.set_modifier_state(state);
+        // Setting the modifiers drops the layout in use back to the first.
+        keyboard.with_xkb_state(self, |mut context| context.set_layout(layout));
+        keyboard.advertise_modifier_state(self);
+        self.backend.update_leds(keyboard.led_state());
     }
 }
 

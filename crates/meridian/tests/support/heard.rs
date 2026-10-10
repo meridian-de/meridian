@@ -80,6 +80,7 @@ pub enum Heard {
     Text(String),
     Modifiers {
         depressed: u32,
+        locked: u32,
         group: u32,
     },
     Repeat {

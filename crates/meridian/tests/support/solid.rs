@@ -1998,6 +1998,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
                 }
                 client.hear(Heard::Modifiers {
                     depressed: mods_depressed,
+                    locked: mods_locked,
                     group,
                 });
             }
