@@ -6,7 +6,10 @@ use std::{cell::Cell, rc::Rc};
 use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 
-use crate::rows::{bind_choices, builder, installed_settings, object, write};
+use crate::{
+    applets::DockApplets,
+    rows::{bind_choices, builder, installed_settings, object, write},
+};
 
 const HIDING_MEANINGS: [&str; 3] = [
     gettext_noop("The dock is always shown"),
@@ -18,7 +21,10 @@ struct Dock {
     settings: gio::Settings,
     page: gtk::Widget,
     folders: gtk::ListBox,
+    folders_group: gtk::Widget,
+    show_downloads: gtk::Widget,
     add_folder: adw::ButtonRow,
+    _applets: Rc<DockApplets>,
     launcher_icon: adw::ToggleGroup,
     launcher_image: gtk::Image,
     showing_icon: Cell<bool>,
@@ -53,7 +59,10 @@ pub fn page() -> gtk::Widget {
     let dock = Rc::new(Dock {
         page: page.clone(),
         folders: object(&builder, "folders"),
+        folders_group: object(&builder, "folders_group"),
+        show_downloads: object(&builder, "show_downloads"),
         add_folder: object(&builder, "add_folder"),
+        _applets: DockApplets::new(&builder, &settings),
         launcher_image: object(&builder, "launcher_image_icon"),
         launcher_icon,
         showing_icon: Cell::new(false),
@@ -73,14 +82,14 @@ pub fn page() -> gtk::Widget {
             dock.choose_launcher_image();
         }
     });
-    for key in ["launcher-icon", "folders"] {
+    for key in ["launcher-icon", "folders", meridian_applets::DOCK_APPLETS] {
         let weak = Rc::downgrade(&dock);
         dock.settings.connect_changed(Some(key), move |_, key| {
             if let Some(dock) = weak.upgrade() {
-                if key == "folders" {
-                    dock.show_folders();
-                } else {
+                if key == "launcher-icon" {
                     dock.show_launcher_icon();
+                } else {
+                    dock.show_folders();
                 }
             }
         });
@@ -130,10 +139,8 @@ fn bind_rows(builder: &gtk::Builder, settings: &gio::Settings) {
         ("current-workspace-only", "current_workspace_only"),
         ("hide-minimized-apps", "hide_minimized_apps"),
         ("live-previews", "live_previews"),
-        ("show-trash", "show_trash"),
         ("show-launcher", "show_launcher"),
         ("show-downloads", "show_downloads"),
-        ("show-devices", "show_devices"),
         ("magnification", "magnification"),
     ] {
         settings
@@ -153,10 +160,16 @@ fn bind_rows(builder: &gtk::Builder, settings: &gio::Settings) {
 
 impl Dock {
     fn show_folders(self: &Rc<Self>) {
+        self.folders_group.set_visible(
+            self.settings
+                .strv(meridian_applets::DOCK_APPLETS)
+                .iter()
+                .any(|applet| applet == "folders"),
+        );
         let mut child = self.folders.first_child();
         while let Some(row) = child {
             child = row.next_sibling();
-            if row != *self.add_folder.upcast_ref::<gtk::Widget>() {
+            if row != *self.add_folder.upcast_ref::<gtk::Widget>() && row != self.show_downloads {
                 self.folders.remove(&row);
             }
         }
@@ -192,8 +205,9 @@ impl Dock {
                 }
             });
             row.add_suffix(&remove);
+            // After Downloads.
             self.folders
-                .insert(&row, i32::try_from(position).unwrap_or(i32::MAX));
+                .insert(&row, i32::try_from(position + 1).unwrap_or(i32::MAX));
         }
     }
 

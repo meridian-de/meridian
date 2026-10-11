@@ -1,6 +1,6 @@
-//! The applets on the panel: the layout of every display, or of one with a
-//! layout of its own, in its three lanes, applets added to them, taken off
-//! and dragged from place to place.
+//! The applets on the panel and in the dock: the panel's layout of every
+//! display, or of one with a layout of its own, in its three lanes, and the
+//! dock's in one; applets added, taken off and dragged from place to place.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -182,32 +182,12 @@ impl Lanes {
     }
 
     fn row(self: &Rc<Self>, placement: &Placement, editable: bool) -> adw::ActionRow {
-        let built_in = BuiltIn::find(placement.kind());
-        let name = built_in.map_or_else(|| placement.kind().to_owned(), BuiltIn::name);
-        let row = adw::ActionRow::builder().title(&name).build();
-        row.set_widget_name(&placement.instance);
-        if let Some(built_in) = built_in {
-            row.set_subtitle(&built_in.description());
-            row.add_prefix(&gtk::Image::from_icon_name(built_in.icon));
-        }
-        row.add_prefix(
-            &gtk::Image::builder()
-                .icon_name("list-drag-handle-symbolic")
-                .css_classes(["dim-label"])
-                .build(),
-        );
-        let remove = row_button("list-remove-symbolic", &gettext("Remove"));
         let (weak, instance) = (Rc::downgrade(self), placement.instance.clone());
-        remove.connect_clicked(move |_| {
+        applet_row(&placement.instance, editable, move || {
             if let Some(lanes) = weak.upgrade() {
                 lanes.change(|placements| placements.retain(|kept| kept.instance != instance));
             }
-        });
-        row.add_suffix(&remove);
-        if editable {
-            drag_from(&row, &placement.instance);
-        }
-        row
+        })
     }
 
     fn change(&self, change: impl FnOnce(&mut Vec<Placement>)) {
@@ -217,107 +197,251 @@ impl Lanes {
     }
 
     fn accept_drops(self: &Rc<Self>, lane: Lane, group: &adw::PreferencesGroup) {
-        let drop = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
         let weak = Rc::downgrade(self);
-        drop.connect_drop(move |target, value, _, y| {
-            let (Some(lanes), Ok(instance), Some(group)) =
-                (weak.upgrade(), value.get::<String>(), target.widget())
-            else {
-                return false;
+        accept_drops(group, move |instance, y, group| {
+            let Some(lanes) = weak.upgrade() else {
+                return;
             };
-            let before = lanes
-                .rows
-                .borrow()
-                .iter()
-                .filter(|row| row.is_ancestor(&group) && row.widget_name() != instance)
-                .find(|row| {
-                    row.compute_bounds(&group)
-                        .is_some_and(|bounds| f64::from(bounds.y() + bounds.height() / 2.0) > y)
-                })
-                .map(|row| row.widget_name().to_string());
-            // Kept once the drag is over, the rows it came from gone then.
-            glib::idle_add_local_once(move || {
-                lanes.change(|placements| {
-                    let Some(at) = placements.iter().position(|kept| kept.instance == instance)
-                    else {
-                        return;
-                    };
-                    let mut moved = placements.remove(at);
-                    moved.lane = lane;
-                    let to = before
-                        .and_then(|before| {
-                            placements.iter().position(|kept| kept.instance == before)
-                        })
-                        .or_else(|| {
-                            placements
-                                .iter()
-                                .rposition(|kept| kept.lane == lane)
-                                .map(|last| last + 1)
-                        })
-                        .unwrap_or(placements.len());
-                    placements.insert(to, moved);
-                });
+            let before = row_before(&lanes.rows.borrow(), group, &instance, y);
+            lanes.change(|placements| {
+                let Some(at) = placements.iter().position(|kept| kept.instance == instance) else {
+                    return;
+                };
+                let mut moved = placements.remove(at);
+                moved.lane = lane;
+                let to = before
+                    .and_then(|before| placements.iter().position(|kept| kept.instance == before))
+                    .or_else(|| {
+                        placements
+                            .iter()
+                            .rposition(|kept| kept.lane == lane)
+                            .map(|last| last + 1)
+                    })
+                    .unwrap_or(placements.len());
+                placements.insert(to, moved);
             });
-            true
         });
-        group.add_controller(drop);
     }
 
     fn pick(self: &Rc<Self>, lane: Lane, parent: &gtk::Widget) {
         let (_, placements) = self.layout();
-        let list = adw::PreferencesGroup::new();
-        let dialog = adw::Dialog::builder()
-            .title(gettext("Add Applet"))
-            .content_width(420)
-            .build();
-        for built_in in panel_built_ins() {
-            let placed = placements.iter().any(|kept| kept.kind() == built_in.id);
-            let row = adw::ActionRow::builder()
-                .title(built_in.name())
-                .subtitle(if built_in.once && placed {
-                    gettext("On the panel already")
-                } else {
-                    built_in.description()
-                })
-                .activatable(true)
-                .sensitive(!(built_in.once && placed))
-                .build();
-            row.add_prefix(&gtk::Image::from_icon_name(built_in.icon));
-            let (weak, dialog, id) = (Rc::downgrade(self), dialog.downgrade(), built_in.id);
-            row.connect_activated(move |_| {
-                if let Some(lanes) = weak.upgrade() {
-                    lanes.change(|placements| {
-                        let instance = meridian_applets::new_instance(
-                            id,
-                            placements.iter().map(|kept| kept.instance.as_str()),
-                        );
-                        let at = placements
-                            .iter()
-                            .rposition(|kept| kept.lane == lane)
-                            .map_or(placements.len(), |last| last + 1);
-                        placements.insert(at, Placement::new(lane, &instance));
-                    });
-                }
-                if let Some(dialog) = dialog.upgrade() {
-                    dialog.close();
-                }
-            });
-            list.add(&row);
-        }
-        let page = adw::PreferencesPage::new();
-        page.add(&list);
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
-        toolbar.set_content(Some(&page));
-        dialog.set_child(Some(&toolbar));
-        dialog.present(Some(parent));
+        let placed: Vec<String> = placements
+            .iter()
+            .map(|kept| kept.kind().to_owned())
+            .collect();
+        let weak = Rc::downgrade(self);
+        pick(parent, Place::Panel, &placed, move |kind| {
+            if let Some(lanes) = weak.upgrade() {
+                lanes.change(|placements| {
+                    let instance = meridian_applets::new_instance(
+                        kind,
+                        placements.iter().map(|kept| kept.instance.as_str()),
+                    );
+                    let at = placements
+                        .iter()
+                        .rposition(|kept| kept.lane == lane)
+                        .map_or(placements.len(), |last| last + 1);
+                    placements.insert(at, Placement::new(lane, &instance));
+                });
+            }
+        });
     }
 }
 
-fn panel_built_ins() -> impl Iterator<Item = &'static BuiltIn> {
-    meridian_applets::BUILT_INS
+/// The dock's applets, in the group after Show Apps.
+pub struct DockApplets {
+    dock: gio::Settings,
+    group: adw::PreferencesGroup,
+    rows: RefCell<Vec<adw::ActionRow>>,
+}
+
+impl DockApplets {
+    pub fn new(builder: &gtk::Builder, dock: &gio::Settings) -> Rc<Self> {
+        let applets = Rc::new(Self {
+            dock: dock.clone(),
+            group: object(builder, "applets_group"),
+            rows: RefCell::default(),
+        });
+        let weak = Rc::downgrade(&applets);
+        object::<gtk::Button>(builder, "add_dock_applet").connect_clicked(move |button| {
+            if let Some(applets) = weak.upgrade() {
+                let weak = Rc::downgrade(&applets);
+                pick(
+                    button.upcast_ref(),
+                    Place::Dock,
+                    &applets.placed(),
+                    move |kind| {
+                        if let Some(applets) = weak.upgrade() {
+                            applets.change(|placed| placed.push(kind.to_owned()));
+                        }
+                    },
+                );
+            }
+        });
+        let weak = Rc::downgrade(&applets);
+        accept_drops(&applets.group, move |instance, y, group| {
+            let Some(applets) = weak.upgrade() else {
+                return;
+            };
+            let before = row_before(&applets.rows.borrow(), group, &instance, y);
+            applets.change(|placed| {
+                placed.retain(|kept| *kept != instance);
+                let to = before
+                    .and_then(|before| placed.iter().position(|kept| *kept == before))
+                    .unwrap_or(placed.len());
+                placed.insert(to, instance);
+            });
+        });
+        let weak = Rc::downgrade(&applets);
+        dock.connect_changed(Some(meridian_applets::DOCK_APPLETS), move |_, _| {
+            if let Some(applets) = weak.upgrade() {
+                applets.show();
+            }
+        });
+        applets.show();
+        applets
+    }
+
+    fn placed(&self) -> Vec<String> {
+        self.dock
+            .strv(meridian_applets::DOCK_APPLETS)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Vec<String>)) {
+        let mut placed = self.placed();
+        change(&mut placed);
+        crate::rows::write(
+            &self.dock,
+            meridian_applets::DOCK_APPLETS,
+            &placed.to_variant(),
+        );
+    }
+
+    fn show(self: &Rc<Self>) {
+        for row in self.rows.take() {
+            self.group.remove(&row);
+        }
+        let rows = self
+            .placed()
+            .into_iter()
+            .map(|instance| {
+                let (weak, gone) = (Rc::downgrade(self), instance.clone());
+                let row = applet_row(&instance, true, move || {
+                    if let Some(applets) = weak.upgrade() {
+                        applets.change(|placed| placed.retain(|kept| *kept != gone));
+                    }
+                });
+                self.group.add(&row);
+                row
+            })
+            .collect();
+        self.rows.replace(rows);
+    }
+}
+
+fn applet_row(instance: &str, draggable: bool, remove: impl Fn() + 'static) -> adw::ActionRow {
+    let kind = meridian_applets::kind(instance);
+    let built_in = BuiltIn::find(kind);
+    let name = built_in.map_or_else(|| kind.to_owned(), BuiltIn::name);
+    let row = adw::ActionRow::builder().title(&name).build();
+    row.set_widget_name(instance);
+    if let Some(built_in) = built_in {
+        row.set_subtitle(&built_in.description());
+        row.add_prefix(&gtk::Image::from_icon_name(built_in.icon));
+    }
+    row.add_prefix(
+        &gtk::Image::builder()
+            .icon_name("list-drag-handle-symbolic")
+            .css_classes(["dim-label"])
+            .build(),
+    );
+    let button = row_button("list-remove-symbolic", &gettext("Remove"));
+    button.connect_clicked(move |_| remove());
+    row.add_suffix(&button);
+    if draggable {
+        drag_from(&row, instance);
+    }
+    row
+}
+
+fn row_before(
+    rows: &[adw::ActionRow],
+    group: &gtk::Widget,
+    dragged: &str,
+    y: f64,
+) -> Option<String> {
+    rows.iter()
+        .filter(|row| row.is_ancestor(group) && row.widget_name() != dragged)
+        .find(|row| {
+            row.compute_bounds(group)
+                .is_some_and(|bounds| f64::from(bounds.y() + bounds.height() / 2.0) > y)
+        })
+        .map(|row| row.widget_name().to_string())
+}
+
+fn accept_drops(
+    group: &adw::PreferencesGroup,
+    dropped: impl Fn(String, f64, &gtk::Widget) + Clone + 'static,
+) {
+    let drop = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
+    drop.connect_drop(move |target, value, _, y| {
+        let (Ok(instance), Some(group)) = (value.get::<String>(), target.widget()) else {
+            return false;
+        };
+        let dropped = dropped.clone();
+        glib::idle_add_local_once(move || dropped(instance, y, &group));
+        true
+    });
+    group.add_controller(drop);
+}
+
+fn pick(
+    parent: &gtk::Widget,
+    place: Place,
+    placed: &[String],
+    picked: impl Fn(&'static str) + 'static,
+) {
+    let list = adw::PreferencesGroup::new();
+    let dialog = adw::Dialog::builder()
+        .title(gettext("Add Applet"))
+        .content_width(420)
+        .build();
+    let picked = Rc::new(picked);
+    for built_in in meridian_applets::BUILT_INS
         .iter()
-        .filter(|built_in| built_in.place == Place::Panel)
+        .filter(|built_in| built_in.place == place)
+    {
+        let taken = built_in.once && placed.iter().any(|kind| kind == built_in.id);
+        let row = adw::ActionRow::builder()
+            .title(built_in.name())
+            .subtitle(if taken {
+                gettext("Placed already")
+            } else {
+                built_in.description()
+            })
+            .activatable(true)
+            .sensitive(!taken)
+            .build();
+        row.add_prefix(&gtk::Image::from_icon_name(built_in.icon));
+        let (picked, dialog, id) = (Rc::clone(&picked), dialog.downgrade(), built_in.id);
+        row.connect_activated(move |_| {
+            picked(id);
+            if let Some(dialog) = dialog.upgrade() {
+                dialog.close();
+            }
+        });
+        list.add(&row);
+    }
+    let page = adw::PreferencesPage::new();
+    page.add(&list);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+    toolbar.set_content(Some(&page));
+    dialog.set_child(Some(&toolbar));
+    dialog.present(Some(parent));
 }
 
 fn drag_from(row: &adw::ActionRow, instance: &str) {

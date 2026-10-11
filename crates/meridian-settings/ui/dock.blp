@@ -77,7 +77,18 @@ Adw.PreferencesPage page {
 
   Adw.PreferencesGroup applets_group {
     title: _("Applets");
-    description: _("Show Apps leads the dock, the others follow the apps and minimized windows");
+    description: _("Show Apps leads the dock, the others follow the apps and minimized windows. Drag one to move it.");
+
+    [header-suffix]
+    Button add_dock_applet {
+      icon-name: "list-add-symbolic";
+      tooltip-text: _("Add Applet");
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    }
 
     Adw.SwitchRow show_launcher {
       title: _("Show Apps");
@@ -124,18 +135,6 @@ Adw.PreferencesPage page {
         }
       }
     }
-
-    Adw.SwitchRow show_downloads {
-      title: _("Downloads");
-    }
-
-    Adw.SwitchRow show_devices {
-      title: _("Drives Plugged In");
-    }
-
-    Adw.SwitchRow show_trash {
-      title: _("Trash");
-    }
   }
 
   Adw.PreferencesGroup folders_group {
@@ -148,6 +147,10 @@ Adw.PreferencesPage page {
       styles [
         "boxed-list",
       ]
+
+      Adw.SwitchRow show_downloads {
+        title: _("Downloads");
+      }
 
       Adw.ButtonRow add_folder {
         title: _("Add Folder…");

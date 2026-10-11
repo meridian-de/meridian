@@ -3,7 +3,7 @@
 use adw::prelude::*;
 
 use crate::{
-    panel_applets::Lanes,
+    applets::Lanes,
     rows::{bind_choices, bind_color, builder, installed_settings, object},
 };
 

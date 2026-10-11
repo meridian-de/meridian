@@ -1,6 +1,7 @@
 //! meridian-settings: the settings of the Meridian session.
 
 mod appearance;
+mod applets;
 mod arrangement;
 mod autostart;
 mod behaviour;
@@ -21,7 +22,6 @@ mod mouse;
 mod multitasking;
 mod network;
 mod notifications;
-mod panel_applets;
 mod passwords;
 mod power;
 mod privacy;

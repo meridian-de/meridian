@@ -1389,11 +1389,12 @@ mod dock {
     const HIDE_MINIMIZED_APPS: (i32, i32) = (840, 428);
     const LIVE_PREVIEWS: (i32, i32) = (840, 483);
     // In a window 1150 high.
-    const SHOW_APPS: (i32, i32) = (840, 617);
-    const SHOW_APPS_SQUARES: (i32, i32) = (729, 671);
-    const SHOW_DOWNLOADS: (i32, i32) = (840, 726);
-    const SHOW_DEVICES: (i32, i32) = (840, 781);
-    const REMOVE_FOLDER: (i32, i32) = (845, 971);
+    const SHOW_APPS: (i32, i32) = (840, 636);
+    const SHOW_APPS_SQUARES: (i32, i32) = (729, 690);
+    const REMOVE_DRIVES: (i32, i32) = (845, 801);
+    const ADD_APPLET: (i32, i32) = (859, 565);
+    const SHOW_DOWNLOADS: (i32, i32) = (840, 989);
+    const REMOVE_FOLDER: (i32, i32) = (845, 1044);
 
     fn settings() -> Settings {
         let settings = Settings::start(
@@ -1499,10 +1500,27 @@ mod dock {
     }
 
     #[test]
-    fn drives_leave_the_dock() {
+    fn drives_leave_the_dock_and_come_back_last() {
+        // In the list of applets to add.
+        const PICK_DRIVES: (i32, i32) = (480, 598);
         let settings = applets();
-        settings.click(SHOW_DEVICES.0, SHOW_DEVICES.1);
-        settings.wait_value(DOCK, "show-devices", "false");
+        settings.click(REMOVE_DRIVES.0, REMOVE_DRIVES.1);
+        settings.wait_value(DOCK, "applets", "['folders', 'trash']");
+        settings.click_to_open(ADD_APPLET.0, ADD_APPLET.1);
+        settings.click(PICK_DRIVES.0, PICK_DRIVES.1);
+        settings.wait_value(DOCK, "applets", "['folders', 'trash', 'drives']");
+    }
+
+    #[test]
+    fn dragging_the_trash_first() {
+        const TRASH_HANDLE: (i32, i32) = (343, 856);
+        const ABOVE_FOLDERS: (i32, i32) = (343, 736);
+        let settings = applets();
+        settings
+            .session
+            .compositor()
+            .drag(TRASH_HANDLE, ABOVE_FOLDERS);
+        settings.wait_value(DOCK, "applets", "['trash', 'folders', 'drives']");
     }
 
     #[test]
