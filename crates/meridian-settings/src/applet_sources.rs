@@ -9,7 +9,7 @@ use meridian_applets::{
     program,
     sources::{self, Commit, Kind, Source},
 };
-use meridian_i18n::{gettext, gettext_f};
+use meridian_i18n::{gettext, gettext_f, ngettext_f};
 
 use crate::{
     applets::look_for_programs,
@@ -273,9 +273,12 @@ async fn ask_to_update(name: &str, commits: &[Commit], parent: &gtk::Widget) -> 
         .map(|commit| format!("{}  {}", Commit::short(&commit.id), commit.subject))
         .collect();
     if commits.len() > LISTED {
-        lines.push(gettext_f(
+        let more = commits.len() - LISTED;
+        lines.push(ngettext_f(
             "And {count} more",
-            &[("count", &(commits.len() - LISTED).to_string())],
+            "And {count} more",
+            u32::try_from(more).unwrap_or(u32::MAX),
+            &[("count", &more.to_string())],
         ));
     }
     let list = gtk::Label::builder()

@@ -1134,23 +1134,23 @@ fn show_picker(
 }
 
 async fn ask_to_enable(panel: &gio::Settings, found: &Found, parent: &gtk::Widget) -> bool {
-    let trust =
-        gettext("It runs as you, and can reach what you can: enable only an applet you trust.");
     let location = sources::sources(panel)
         .into_iter()
         .find(|source| source.name == found.source)
         .map(|source| source.location);
-    let whence = match location {
+    let body = match location {
         Some(location) if !found.commit.is_empty() => gettext_f(
             "It is a program from {repository}, at commit {commit}, and stays at that commit \
-             until the source is updated.",
+             until the source is updated. It runs as you, and can reach what you can: enable \
+             only an applet you trust.",
             &[
                 ("repository", &location),
                 ("commit", sources::Commit::short(&found.commit)),
             ],
         ),
         _ => gettext_f(
-            "It is a program in {folder}.",
+            "It is a program in {folder}. It runs as you, and can reach what you can: enable \
+             only an applet you trust.",
             &[("folder", &found.manifest.folder.display().to_string())],
         ),
     };
@@ -1159,7 +1159,7 @@ async fn ask_to_enable(panel: &gio::Settings, found: &Found, parent: &gtk::Widge
             "Run “{applet}”?",
             &[("applet", &found.manifest.name)],
         )),
-        Some(&format!("{whence} {trust}")),
+        Some(&body),
     );
     alert.add_response("cancel", &gettext("_Cancel"));
     alert.add_response("enable", &gettext("_Enable"));
