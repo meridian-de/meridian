@@ -50,8 +50,12 @@ use smithay::{
 use tracing::{info, warn};
 use x11rb::{
     connection::Connection,
-    protocol::xproto::{
-        AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, InputFocus, Window as XWindow,
+    protocol::{
+        res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
+        xproto::{
+            AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, InputFocus,
+            Window as XWindow,
+        },
     },
     rust_connection::RustConnection,
 };
@@ -88,7 +92,7 @@ pub struct Xwayland {
 struct Own {
     connection: Arc<RustConnection>,
     atoms: Atoms,
-    reading: mpsc::Sender<XWindow>,
+    reading: mpsc::Sender<Lookup>,
 }
 
 #[derive(Clone, Copy)]
@@ -99,8 +103,14 @@ struct Atoms {
 }
 
 enum Heard {
-    Connected(Arc<RustConnection>, Atoms, mpsc::Sender<XWindow>),
+    Connected(Arc<RustConnection>, Atoms, mpsc::Sender<Lookup>),
     Icon(XWindow, Option<Image>),
+    Pid(XWindow, Option<i32>),
+}
+
+enum Lookup {
+    Icon(XWindow),
+    Pid(XWindow),
 }
 
 impl Xwayland {
@@ -207,6 +217,7 @@ impl State {
                     });
                     for window in state.shell.windows.iter().filter_map(Window::x11) {
                         x11.read_icon(window);
+                        x11.look_up_pid(window);
                     }
                     let focused = state
                         .seat
@@ -220,6 +231,7 @@ impl State {
                         None => x11.icons.remove(&window),
                     };
                 }
+                Heard::Pid(window, pid) => state.x11_pid_found(window, pid),
             }
         });
         if let Err(error) = inserted {
@@ -364,17 +376,16 @@ impl State {
         Self::watch_window(id, surface);
         if let Some(xwayland) = &self.x11 {
             xwayland.read_icon(&x11);
+            xwayland.look_up_pid(&x11);
         }
         self.shell.x11_menus.retain(|menu| *menu != x11);
         let filled = self.x11_filled_output(&x11);
         let (fullscreen, maximized) = (x11.is_fullscreen(), x11.is_maximized());
         let parent = self.x11_parent(&x11);
         let wants_frame = !x11.is_decorated() && !x11.is_override_redirect();
-        // Asked once: the X11 server answers on the loop.
-        let pid = x11.get_client_pid().ok().filter(|&pid| pid != 0);
-        let pid = pid
-            .or_else(|| x11.pid())
-            .and_then(|pid| i32::try_from(pid).ok());
+        // What the client says until the server, asked away from the loop,
+        // answers.
+        let pid = x11.pid().and_then(|pid| i32::try_from(pid).ok());
         let workspace = self.current_workspace();
         let mut window = Window::new_x11(id, x11, surface.clone(), workspace);
         window.x11_parent = parent;
@@ -466,7 +477,37 @@ impl Shell {
 impl Xwayland {
     fn read_icon(&self, window: &X11Surface) {
         if let Some(own) = &self.own {
-            let _ = own.reading.send(window.window_id());
+            let _ = own.reading.send(Lookup::Icon(window.window_id()));
+        }
+    }
+
+    fn look_up_pid(&self, window: &X11Surface) {
+        if let Some(own) = &self.own {
+            let _ = own.reading.send(Lookup::Pid(window.window_id()));
+        }
+    }
+}
+
+impl State {
+    fn x11_pid_found(&mut self, window: XWindow, pid: Option<i32>) {
+        let Some(pid) = pid else {
+            return;
+        };
+        let Some(found) = self
+            .shell
+            .windows
+            .iter_mut()
+            .find(|found| found.x11().is_some_and(|x11| x11.window_id() == window))
+        else {
+            return;
+        };
+        if found.x11_pid == Some(pid) {
+            return;
+        }
+        found.x11_pid = Some(pid);
+        let id = found.id;
+        if self.focused() == Some(id) {
+            self.prioritize(Some(id));
         }
     }
 }
@@ -892,20 +933,40 @@ fn read(name: &str, told: &channel::Sender<Heard>) -> Result<(), ReadError> {
     {
         return Ok(());
     }
-    for window in asked {
-        let icon = connection
-            .get_property(
-                false,
-                window,
-                atoms.icon,
-                AtomEnum::CARDINAL,
-                0,
-                u32::MAX / 4,
-            )?
-            .reply()
-            .ok()
-            .and_then(|icon| largest_icon(&icon.value32()?.collect::<Vec<u32>>()));
-        if told.send(Heard::Icon(window, icon)).is_err() {
+    for lookup in asked {
+        let heard = match lookup {
+            Lookup::Icon(window) => {
+                let icon = connection
+                    .get_property(
+                        false,
+                        window,
+                        atoms.icon,
+                        AtomEnum::CARDINAL,
+                        0,
+                        u32::MAX / 4,
+                    )?
+                    .reply()
+                    .ok()
+                    .and_then(|icon| largest_icon(&icon.value32()?.collect::<Vec<u32>>()));
+                Heard::Icon(window, icon)
+            }
+            Lookup::Pid(window) => {
+                let client = ClientIdSpec {
+                    client: window,
+                    mask: ClientIdMask::LOCAL_CLIENT_PID,
+                };
+                // A server without X-Resource leaves the client's own say.
+                let pid = connection
+                    .res_query_client_ids(&[client])
+                    .ok()
+                    .and_then(|cookie| cookie.reply().ok())
+                    .and_then(|reply| reply.ids.first()?.value.first().copied())
+                    .filter(|&pid| pid != 0)
+                    .and_then(|pid| i32::try_from(pid).ok());
+                Heard::Pid(window, pid)
+            }
+        };
+        if told.send(heard).is_err() {
             return Ok(());
         }
     }

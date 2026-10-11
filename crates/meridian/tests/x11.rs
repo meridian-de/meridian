@@ -457,11 +457,10 @@ fn an_x11_window_is_of_its_app_s_process() {
     }
     .open(&session);
     let window = compositor.wait_window("client");
-    assert_eq!(
-        u32::try_from(window.pid).unwrap(),
-        std::process::id(),
-        "the X11 window's process, not Xwayland's"
-    );
+    // Asked of the X11 server once the window opened, as it names none itself.
+    wait_until("the X11 window's process, not Xwayland's", || {
+        u32::try_from(compositor.window(window.id).pid).ok() == Some(std::process::id())
+    });
 }
 
 #[test]
