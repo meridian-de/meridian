@@ -9,6 +9,9 @@ use glib::Variant;
 use meridian_i18n::gettext;
 
 pub const PANEL_SCHEMA: &str = "org.meridian.panel";
+pub const DOCK_SCHEMA: &str = "org.meridian.dock";
+/// The dock's applets, in order.
+pub const DOCK_APPLETS: &str = "applets";
 /// The panel's layouts, by display.
 pub const LAYOUTS: &str = "layouts";
 /// The layout of every display without one of its own.
@@ -215,6 +218,24 @@ pub const BUILT_INS: &[BuiltIn] = &[
         place: Place::Panel,
         once: true,
     },
+    BuiltIn {
+        id: "folders",
+        icon: "folder-symbolic",
+        place: Place::Dock,
+        once: true,
+    },
+    BuiltIn {
+        id: "drives",
+        icon: "drive-harddisk-symbolic",
+        place: Place::Dock,
+        once: true,
+    },
+    BuiltIn {
+        id: "trash",
+        icon: "user-trash-symbolic",
+        place: Place::Dock,
+        once: true,
+    },
 ];
 
 impl BuiltIn {
@@ -232,6 +253,9 @@ impl BuiltIn {
             "tray" => gettext("Tray"),
             "keyboard-layout" => gettext("Keyboard Layout"),
             "control-center" => gettext("Control Center"),
+            "folders" => gettext("Folders"),
+            "drives" => gettext("Drives"),
+            "trash" => gettext("Trash"),
             id => id.to_owned(),
         }
     }
@@ -246,6 +270,9 @@ impl BuiltIn {
             "tray" => gettext("The icons apps keep running in the background"),
             "keyboard-layout" => gettext("The layout in use, while there is more than one"),
             "control-center" => gettext("Quick settings, sound, brightness and power"),
+            "folders" => gettext("Downloads and the folders added, each opening to what is newest"),
+            "drives" => gettext("The drives plugged in, ejected from their menu"),
+            "trash" => gettext("What was thrown away, to open or empty"),
             _ => String::new(),
         }
     }

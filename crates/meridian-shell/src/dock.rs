@@ -471,6 +471,26 @@ impl Dock {
             .map_or(fallback, |settings| settings.boolean(key))
     }
 
+    fn applets(&self) -> Vec<String> {
+        self.settings
+            .as_ref()
+            .filter(|settings| motion::has_key(settings, meridian_applets::DOCK_APPLETS))
+            .map_or_else(
+                || ["folders", "drives", "trash"].map(String::from).into(),
+                |settings| {
+                    settings
+                        .strv(meridian_applets::DOCK_APPLETS)
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect()
+                },
+            )
+    }
+
+    fn has_applet(&self, kind: &str) -> bool {
+        self.applets().iter().any(|placed| placed == kind)
+    }
+
     fn pinned(&self) -> Vec<String> {
         self.settings.as_ref().map_or_else(Vec::new, apps::pinned)
     }
@@ -983,7 +1003,7 @@ impl Dock {
             self.arrive(item.button.upcast_ref());
         }
 
-        let trash = self.setting_flag("show-trash", true);
+        let trash = self.has_applet("trash");
         let show_apps = self.setting_flag("show-launcher", true);
         // A line only between two groups there are; Show Apps leads the
         // apps.
@@ -1055,16 +1075,16 @@ impl Dock {
             place(item.button.upcast_ref());
         }
         place(self.applet_separator.upcast_ref());
-        for item in self
-            .stacks
-            .borrow()
-            .iter()
-            .chain(self.devices.borrow().iter())
-        {
-            place(item.button.upcast_ref());
-        }
-        if let Some(item) = self.trash.borrow().as_ref() {
-            place(item.button.upcast_ref());
+        for applet in self.applets() {
+            let items = match applet.as_str() {
+                "folders" => self.stacks.borrow().clone(),
+                "drives" => self.devices.borrow().clone(),
+                "trash" => self.trash.borrow().iter().cloned().collect(),
+                _ => Vec::new(),
+            };
+            for item in items {
+                place(item.button.upcast_ref());
+            }
         }
         for (widget, previous) in going {
             let previous = previous.filter(|previous| {
@@ -1146,7 +1166,11 @@ impl Dock {
     }
 
     fn stack_uris(&self) -> Vec<String> {
-        let Some(settings) = &self.settings else {
+        let Some(settings) = self
+            .settings
+            .as_ref()
+            .filter(|_| self.has_applet("folders"))
+        else {
             return Vec::new();
         };
         let mut uris: Vec<String> = Vec::new();

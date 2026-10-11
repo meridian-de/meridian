@@ -66,7 +66,7 @@ impl Dock {
             .setting("org/meridian/dock", "magnification", "false")
             .setting("org/meridian/dock", "show-launcher", "false")
             .setting("org/meridian/dock", "show-downloads", "false")
-            .setting("org/meridian/dock", "show-trash", "false")
+            .setting("org/meridian/dock", "applets", "['folders', 'drives']")
     }
 
     fn start() -> Self {
@@ -552,7 +552,11 @@ fn pictures_leaving_with_their_workspace_stay_before_the_trash() {
         Dock::builder()
             .setting("org/gnome/desktop/interface", "enable-animations", "true")
             .setting("org/meridian/dock", "current-workspace-only", "true")
-            .setting("org/meridian/dock", "show-trash", "true"),
+            .setting(
+                "org/meridian/dock",
+                "applets",
+                "['folders', 'drives', 'trash']",
+            ),
     );
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
     pause(1000);
@@ -917,7 +921,7 @@ fn width_of_pins(pinned: Option<&str>, spiral: bool) -> i32 {
         .setting("org/meridian/dock", "magnification", "false")
         .setting("org/meridian/dock", "show-launcher", "false")
         .setting("org/meridian/dock", "show-downloads", "false")
-        .setting("org/meridian/dock", "show-trash", "false");
+        .setting("org/meridian/dock", "applets", "['folders', 'drives']");
     if let Some(pinned) = pinned {
         builder = builder.setting("org/meridian/dock", "favorite-apps", pinned);
     }
@@ -1662,7 +1666,11 @@ fn the_trash_shows_something_is_in_it_and_a_click_opens_it() {
     handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
     let trash = dock.session.directory().join("data/Trash/files");
     fs::create_dir_all(&trash).expect("the Trash");
-    dock.gsettings("org.meridian.dock", "show-trash", "true");
+    dock.gsettings(
+        "org.meridian.dock",
+        "applets",
+        "['folders', 'drives', 'trash']",
+    );
     pause(1000);
     dock.settle();
 
@@ -1771,6 +1779,30 @@ impl Stack {
         let (_, right) = self.dock.plate_ends();
         (right - 30, self.dock.dock_centre().1)
     }
+}
+
+#[test]
+fn the_applets_go_in_the_order_set() {
+    let stack = Stack::start();
+    let dock = &stack.dock;
+    install(
+        &dock.session,
+        "org.example.Trash",
+        &mark(&dock.session, "trash"),
+        "MimeType=x-scheme-handler/trash;\n",
+    );
+    handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
+    dock.gsettings("org.meridian.dock", "applets", "['folders', 'trash']");
+    pause(1000);
+    dock.settle();
+    dock.click(stack.icon());
+    dock.wait_launched("trash");
+    dock.gsettings("org.meridian.dock", "applets", "['trash', 'folders']");
+    pause(1000);
+    dock.settle();
+    dock.click(stack.icon());
+    wait_until("the folder's card", || dock.card_width() > 0);
+    assert_eq!(dock.launches("trash"), 1, "the Trash opened again");
 }
 
 #[test]
@@ -2314,7 +2346,7 @@ fn a_window_on_another_display_minimizes_to_the_one_dock() {
     let session = Session::builder()
         .outputs(2)
         .setting("org/meridian/dock", "favorite-apps", "@as []")
-        .setting("org/meridian/dock", "show-trash", "false")
+        .setting("org/meridian/dock", "applets", "['folders', 'drives']")
         .start();
     let compositor = session.compositor();
     let _shell = session.client(session.command(SHELL));
@@ -3333,7 +3365,11 @@ fn a_pinned_icon_let_go_past_the_others_goes_to_their_end() {
     );
     handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
     fs::create_dir_all(dock.session.directory().join("data/Trash/files")).expect("the Trash");
-    dock.gsettings("org.meridian.dock", "show-trash", "true");
+    dock.gsettings(
+        "org.meridian.dock",
+        "applets",
+        "['folders', 'drives', 'trash']",
+    );
     let both = format!("['{ALPHA}.desktop', '{BETA}.desktop']");
     dock.gsettings("org.meridian.dock", "favorite-apps", &both);
     let (_alpha, alpha) = dock.open(ALPHA);

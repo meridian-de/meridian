@@ -69,22 +69,19 @@
       <default>true</default>
       <summary>Whether Search finds the pages of Settings</summary>
     </key>
+    <key name="applets" type="as">
+      <default>['folders', 'drives', 'trash']</default>
+      <summary>The applets after the apps and minimized windows</summary>
+      <description>In order: "folders" for Downloads and the folders added, "drives" for the drives plugged in, "trash" for the Trash.</description>
+    </key>
     <key name="show-downloads" type="b">
       <default>true</default>
-      <summary>Whether the Downloads folder is among the dock's applets</summary>
+      <summary>Whether the Downloads folder is among the dock's folders</summary>
     </key>
     <key name="folders" type="as">
       <default>[]</default>
-      <summary>Folders among the dock's applets</summary>
+      <summary>Folders among the dock's folders</summary>
       <description>URIs, in the order the dock shows them, each opening to what is newest in it.</description>
-    </key>
-    <key name="show-devices" type="b">
-      <default>true</default>
-      <summary>Whether drives plugged in are among the dock's applets</summary>
-    </key>
-    <key name="show-trash" type="b">
-      <default>true</default>
-      <summary>Whether the Trash is at the end of the dock</summary>
     </key>
     <key name="live-previews" type="b">
       <default>false</default>

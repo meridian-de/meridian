@@ -74,7 +74,7 @@ impl Dock {
     ) -> (Vec<Rc<Item>>, Vec<Rc<Item>>) {
         let mut shown = self.devices.take();
         let mut devices = Vec::new();
-        if self.setting_flag("show-devices", true) {
+        if self.has_applet("drives") {
             for mount in device_mounts() {
                 let item = self.reuse(&mut shown, device_key(&mount), Kind::Device, arrived);
                 self.show_device(&item, &mount);
