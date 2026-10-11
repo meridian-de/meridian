@@ -66,7 +66,10 @@ const INLINE_REPLY: &str = "inline-reply";
 const BANNER_MSEC: u32 = 5000;
 const MOST_BANNERS: usize = 3;
 const BANNER_EDGE: f64 = 32.0;
-const BANNER_SPACING: i32 = 8;
+/// Around a banner, inside the room it opens in, for its shadow (the card
+/// tier's, 0 4px 16px in glass.css) not to be cut off with the room: above,
+/// aside and below. notifications.css takes it back around the room.
+const SHADOW_ROOM: [i32; 3] = [12, 16, 20];
 const MOST_LINKS: usize = 2;
 const THROWN: f64 = 1.0 / 3.0;
 const ICON_SIZE: i32 = 32;
@@ -1040,6 +1043,7 @@ impl Notifications {
             let id = notification.id;
             throw_by_drag(
                 &slide,
+                &slide,
                 0.0,
                 glib::clone!(
                     #[weak(rename_to = notifications)]
@@ -1146,11 +1150,16 @@ impl Notifications {
 
     fn show_banner(self: &Rc<Self>, notification: &Notification) {
         let mut shown = self.card(notification, true);
-        // Under each, inside what closes up, so none is left between.
-        shown.card.set_margin_bottom(BANNER_SPACING);
+        // Inside what closes up, so no room is left between those staying.
+        let [up, aside, down] = SHADOW_ROOM;
+        shown.card.set_margin_top(up);
+        shown.card.set_margin_start(aside);
+        shown.card.set_margin_end(aside);
+        shown.card.set_margin_bottom(down);
         let room = Reveal::new(gtk::Orientation::Vertical);
         room.set_child(&shown.card);
         let slide = Slide::new(&room);
+        slide.add_css_class("banner");
         slide.set_opacity(0.0);
         let alone = self.banners.first_child().is_none();
         self.banners.prepend(&slide);
@@ -1173,10 +1182,12 @@ impl Notifications {
                     .unwrap_or_else(|| motion::at_speed(BANNER_MSEC)),
             );
         }
-        self.hold_while_pointed_at(&slide, notification.id);
+        // On the card alone, not on the room around it.
+        self.hold_while_pointed_at(&shown.card, notification.id);
         let id = notification.id;
         throw_by_drag(
             &slide,
+            &shown.card,
             BANNER_EDGE,
             glib::clone!(
                 #[weak(rename_to = notifications)]
@@ -1328,13 +1339,31 @@ impl Notifications {
     }
 }
 
-fn throw_by_drag(slide: &Slide, beyond: f64, thrown: impl Fn() + 'static) {
+fn throw_by_drag(
+    slide: &Slide,
+    handle: &impl IsA<gtk::Widget>,
+    beyond: f64,
+    thrown: impl Fn() + 'static,
+) {
     let drag = gtk::GestureDrag::new();
     let aside = move |slide: &Slide| Pose::moved(f64::from(slide.width()) + beyond, 0.0);
     let away = move |slide: &Slide, x: f64| (x / aside(slide).x).clamp(0.0, 1.0);
     let held = Rc::new(Cell::new(false));
     let holding = Rc::clone(&held);
-    drag.connect_drag_begin(move |_, _, _| holding.set(false));
+    let handle: gtk::Widget = handle.clone().upcast();
+    drag.connect_drag_begin(glib::clone!(
+        #[weak]
+        slide,
+        move |drag, x, y| {
+            holding.set(false);
+            let on = slide
+                .compute_point(&handle, &gtk::graphene::Point::new(x as f32, y as f32))
+                .is_some_and(|at| handle.contains(f64::from(at.x()), f64::from(at.y())));
+            if !on {
+                drag.set_state(gtk::EventSequenceState::Denied);
+            }
+        }
+    ));
     let holding = Rc::clone(&held);
     drag.connect_drag_update(glib::clone!(
         #[weak]

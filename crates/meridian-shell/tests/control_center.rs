@@ -4009,3 +4009,91 @@ fn the_notifications_move_down_for_add_controls_rather_than_jump() {
         "it jumped: {seen:?}"
     );
 }
+
+#[test]
+fn a_banner_casts_its_shadow_all_round() {
+    for glass in ["false", "true"] {
+        let center = Center::start_with(&[
+            ("org/meridian/appearance", "glass", glass),
+            ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+        ]);
+        let _notifier = Notifier::send(&center.session, true);
+        let compositor = center.session.compositor();
+        let banners = || {
+            compositor
+                .layers()
+                .into_iter()
+                .find(|layer| layer.namespace == "notifications")
+        };
+        wait_until("a banner", || banners().is_some());
+        compositor.settle();
+        let layer = banners().unwrap();
+        let image = center.screenshot();
+        let light = |(x, y): (i32, i32)| -> u32 {
+            image
+                .pixel(x, y)
+                .iter()
+                .map(|&channel| u32::from(channel))
+                .sum()
+        };
+        let (middle, across) = (layer.x + layer.width / 2, layer.y + layer.height / 2);
+        let background = light((layer.x - 2, across));
+        // Lighter than what is behind, glass or not; its shadow is darker.
+        let card = |x: i32, y: i32| light((x, y)) > background + 15;
+        let left = (layer.x..middle)
+            .find(|&x| card(x, across))
+            .expect("the card");
+        // Down the card's padding, clear of what is on it.
+        let down = left + 8;
+        let top = (layer.y..across)
+            .find(|&y| card(down, y))
+            .expect("the card");
+        let bottom = (across..layer.y + layer.height)
+            .find(|&y| !card(down, y))
+            .expect("past the card");
+        for (side, place) in [
+            ("left", (left - 8, across)),
+            ("top", (down, top - 6)),
+            ("bottom", (down, bottom + 12)),
+        ] {
+            assert!(
+                light(place) + 5 < background,
+                "glass {glass}: no shadow at the {side}, {} against {background}",
+                light(place)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_drag_beside_a_banner_leaves_it() {
+    let center = Center::start();
+    let notifier = Notifier::send(&center.session, true);
+    wait_until("a banner", || center.banner_shown());
+    let compositor = center.session.compositor();
+    compositor.settle();
+    let layer = compositor
+        .layers()
+        .into_iter()
+        .find(|layer| layer.namespace == "notifications")
+        .expect("the banners");
+    let image = center.screenshot();
+    let light = |(x, y): (i32, i32)| -> u32 {
+        image
+            .pixel(x, y)
+            .iter()
+            .map(|&channel| u32::from(channel))
+            .sum()
+    };
+    let across = layer.y + layer.height / 2;
+    let background = light((layer.x - 2, across));
+    // Dark over the light background, darker than any shadow on it.
+    let left = (layer.x..layer.x + layer.width / 2)
+        .find(|&x| light((x, across)) < background / 2)
+        .expect("the card");
+    // In the room kept for its shadow.
+    compositor.drag((left - 8, across), (left + 400, across));
+    compositor.settle();
+    compositor.click(BANNER_CLICK.0, BANNER_CLICK.1);
+    notifier.wait_heard("Invoked default");
+}
