@@ -24,6 +24,7 @@ meridian-accent = { workspace = true, features = ["gtk"] }
 meridian-applets.workspace = true
 meridian-apps.workspace = true
 meridian-capture.workspace = true
+meridian-emoji.workspace = true
 meridian-glass.workspace = true
 meridian-i18n.workspace = true
 meridian-media.workspace = true

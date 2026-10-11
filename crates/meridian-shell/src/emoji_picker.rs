@@ -6,8 +6,6 @@
 //! while nothing else is going on, and has widgets for a couple of hundred
 //! lines around those in sight rather than for all of them.
 
-mod emoji;
-
 use std::{
     cell::{Cell, OnceCell, RefCell},
     rc::Rc,
@@ -23,7 +21,7 @@ use crate::{
     motion::{self, Unfold},
     overlays, picker, session,
 };
-use emoji::Group;
+use meridian_emoji::Group;
 use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::gettext;
 
@@ -40,7 +38,6 @@ const WIDTH: i32 = COLUMNS as i32 * LINE + 26;
 const LAID_OUT_AFTER: Duration = Duration::from_secs(3);
 /// How big an emoji is, as `emoji_picker.css` has it.
 const EMOJI_SIZE: i32 = 24;
-const RECENT: usize = 2 * COLUMNS as usize;
 const FIELD_RADIUS: i32 = 14;
 const CELL_RADIUS: i32 = 10;
 
@@ -52,7 +49,6 @@ enum Line {
 
 pub struct EmojiPicker {
     shell: Rc<Shell>,
-    settings: Option<gio::Settings>,
     window: gtk::Window,
     card: gtk::Box,
     field: gtk::Text,
@@ -130,7 +126,6 @@ impl EmojiPicker {
 
         let picker = Rc::new(Self {
             shell: Rc::clone(shell),
-            settings: motion::settings_if_installed("org.meridian.behaviour"),
             window,
             card,
             field,
@@ -311,17 +306,8 @@ impl EmojiPicker {
     }
 
     fn groups(&self) -> &[Group] {
-        self.groups.get_or_init(|| {
-            let context = self.window.pango_context();
-            let fontset = context
-                .font_description()
-                .and_then(|font| context.load_fontset(&font, &gtk::pango::Language::default()));
-            emoji::read(|point| {
-                fontset
-                    .as_ref()
-                    .is_none_or(|fontset| fontset.font(u32::from(point)).has_char(point))
-            })
-        })
+        self.groups
+            .get_or_init(|| meridian_emoji::read_drawn(&self.window))
     }
 
     fn warm_up(self: &Rc<Self>) {
@@ -345,19 +331,6 @@ impl EmojiPicker {
         });
     }
 
-    fn recent(&self) -> Vec<String> {
-        self.settings
-            .as_ref()
-            .filter(|settings| motion::has_key(settings, "emoji-recent"))
-            .map_or_else(Vec::new, |settings| {
-                settings
-                    .strv("emoji-recent")
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect()
-            })
-    }
-
     fn fill(self: &Rc<Self>) {
         let query = self.field.text();
         let groups = self.groups();
@@ -371,7 +344,7 @@ impl EmojiPicker {
             }
         };
         if query.trim().is_empty() {
-            let recent = self.recent();
+            let recent = meridian_emoji::recent();
             if !recent.is_empty() && !groups.is_empty() {
                 titles.push((
                     lines.len() as u32,
@@ -391,7 +364,7 @@ impl EmojiPicker {
                 );
             }
         } else {
-            let found = emoji::find(groups, &query);
+            let found = meridian_emoji::find(groups, &query);
             add(
                 &mut lines,
                 found.iter().map(|emoji| emoji.text.clone()).collect(),
@@ -561,20 +534,7 @@ impl EmojiPicker {
         if text.is_empty() {
             return;
         }
-        if let Some(settings) = self
-            .settings
-            .as_ref()
-            .filter(|settings| motion::has_key(settings, "emoji-recent"))
-        {
-            let mut recent = self.recent();
-            recent.retain(|kept| kept != text);
-            recent.insert(0, text.to_owned());
-            recent.truncate(RECENT);
-            let recent: Vec<&str> = recent.iter().map(String::as_str).collect();
-            if let Err(error) = settings.set_strv("emoji-recent", recent) {
-                tracing::warn!("cannot keep {text} as picked: {error}");
-            }
-        }
+        meridian_emoji::keep_picked(text);
         let (wayland, text) = (Rc::clone(&self.shell.wayland), text.to_owned());
         self.close_and(move || {
             wayland.type_text(&text);

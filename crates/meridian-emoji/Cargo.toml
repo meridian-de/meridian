@@ -1,0 +1,19 @@
+[package]
+name = "meridian-emoji"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The emoji there are to pick, and those picked last"
+repository.workspace = true
+publish = false
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+gtk = { workspace = true, features = ["v4_22"] }
+meridian-i18n.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

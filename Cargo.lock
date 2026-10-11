@@ -1980,6 +1980,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-emoji"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "meridian-i18n",
+ "tracing",
+]
+
+[[package]]
 name = "meridian-face"
 version = "0.1.0"
 dependencies = [
@@ -2277,6 +2288,7 @@ dependencies = [
  "meridian-applets",
  "meridian-apps",
  "meridian-capture",
+ "meridian-emoji",
  "meridian-glass",
  "meridian-i18n",
  "meridian-media",

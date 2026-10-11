@@ -1,8 +1,10 @@
 //! The emoji there are to pick, as the Unicode emoji list the toolkit has
 //! built in: each one fully qualified, in the list's groups, without the
 //! tones of skin and the parts emoji are made of, and without what no font
-//! draws.
+//! draws; and the emoji picked last, which the shell's picker and the
+//! on-screen keyboard keep alike.
 
+use gtk::prelude::*;
 use meridian_i18n::gettext_noop;
 
 const LIST: &str = "/org/gtk/libgtk/emoji/en.data";
@@ -36,9 +38,26 @@ pub struct Group {
     pub emoji: Vec<Emoji>,
 }
 
-/// The groups of the toolkit's list, with what `drawn` says fonts have;
-/// none when the toolkit has no list.
-pub fn read(drawn: impl Fn(char) -> bool) -> Vec<Group> {
+/// How many of the emoji picked last are kept.
+pub const RECENT: usize = 18;
+const SETTINGS: &str = "org.meridian.behaviour";
+const RECENT_KEY: &str = "emoji-recent";
+
+/// The groups of the toolkit's list, with what the fonts `widget` draws
+/// with have.
+pub fn read_drawn(widget: &impl IsA<gtk::Widget>) -> Vec<Group> {
+    let context = widget.pango_context();
+    let fontset = context
+        .font_description()
+        .and_then(|font| context.load_fontset(&font, &gtk::pango::Language::default()));
+    read(|point| {
+        fontset
+            .as_ref()
+            .is_none_or(|fontset| fontset.font(u32::from(point)).has_char(point))
+    })
+}
+
+fn read(drawn: impl Fn(char) -> bool) -> Vec<Group> {
     let Ok(bytes) = gio::resources_lookup_data(LIST, gio::ResourceLookupFlags::NONE) else {
         return Vec::new();
     };
@@ -151,11 +170,42 @@ pub fn find<'a>(groups: &'a [Group], query: &str) -> Vec<&'a Emoji> {
     found.into_iter().map(|(_, emoji)| emoji).collect()
 }
 
+fn settings() -> Option<gio::Settings> {
+    gio::SettingsSchemaSource::default()?
+        .lookup(SETTINGS, true)
+        .filter(|schema| schema.has_key(RECENT_KEY))?;
+    Some(gio::Settings::new(SETTINGS))
+}
+
+/// The emoji picked last, the latest first.
+pub fn recent() -> Vec<String> {
+    settings().map_or_else(Vec::new, |settings| {
+        settings
+            .strv(RECENT_KEY)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    })
+}
+
+/// Keeps `text` first among the emoji picked last.
+pub fn keep_picked(text: &str) {
+    let Some(settings) = settings() else {
+        return;
+    };
+    let mut recent = recent();
+    recent.retain(|kept| kept != text);
+    recent.insert(0, text.to_owned());
+    recent.truncate(RECENT);
+    let recent: Vec<&str> = recent.iter().map(String::as_str).collect();
+    if let Err(error) = settings.set_strv(RECENT_KEY, recent) {
+        tracing::warn!("cannot keep {text} as picked: {error}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use glib::prelude::*;
 
     type Entry = (Vec<u32>, String, String, Vec<String>, Vec<String>, u32);
 
