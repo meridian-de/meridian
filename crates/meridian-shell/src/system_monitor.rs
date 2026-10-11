@@ -532,22 +532,42 @@ impl PanelMonitor {
 /// switched on, one over the other, on a dark tile as large as an icon.
 pub struct Tile {
     pub widget: gtk::Box,
+    /// The graphs, inset from the tile's edges by a share of its size,
+    /// which GTK's padding cannot be.
+    inside: gtk::Box,
     graphs: RefCell<Vec<(Resource, Graph)>>,
     choice: RefCell<Option<Choice>>,
 }
 
 impl Tile {
     pub fn new() -> Self {
+        let inside = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        let widget = gtk::Box::builder()
+            .overflow(gtk::Overflow::Hidden)
+            .css_classes(["monitor-tile"])
+            .build();
+        widget.append(&inside);
         Self {
-            widget: gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .spacing(2)
-                .overflow(gtk::Overflow::Hidden)
-                .css_classes(["monitor-tile"])
-                .build(),
+            widget,
+            inside,
             graphs: RefCell::default(),
             choice: RefCell::default(),
         }
+    }
+
+    /// As large as an icon of `size`.
+    pub fn fit(&self, size: i32) {
+        self.widget.set_size_request(size, size);
+        let share = |part: f64| (f64::from(size) * part).round() as i32;
+        self.inside.set_margin_top(share(0.12));
+        self.inside.set_margin_bottom(share(0.12));
+        self.inside.set_margin_start(share(0.08));
+        self.inside.set_margin_end(share(0.08));
     }
 
     pub fn show(&self, choice: &Choice, history: &std::collections::VecDeque<Sample>) {
@@ -567,14 +587,14 @@ impl Tile {
             .collect();
         if built != wanted || self.choice.borrow().as_ref() != Some(choice) {
             for (_, graph) in self.graphs.take() {
-                self.widget.remove(&graph.widget);
+                self.inside.remove(&graph.widget);
             }
             let graphs = wanted
                 .iter()
                 .map(|resource| {
                     let graph = Graph::new(&[resource.key()]);
                     graph.widget.set_vexpand(true);
-                    self.widget.append(&graph.widget);
+                    self.inside.append(&graph.widget);
                     (*resource, graph)
                 })
                 .collect();

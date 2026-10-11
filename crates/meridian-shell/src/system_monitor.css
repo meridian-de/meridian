@@ -29,7 +29,6 @@ button.panel-monitor > button {
 .monitor-tile {
     background-color: #1c1c20;
     border-radius: 22%;
-    padding: 12% 8%;
     --reading-cpu: var(--reading-cpu-dark);
     --reading-memory: var(--reading-memory-dark);
     --reading-gpu: var(--reading-gpu-dark);

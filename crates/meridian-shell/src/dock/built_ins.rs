@@ -120,10 +120,10 @@ impl Dock {
             self.shell.monitor.follow(move || show())
         };
         let (instance, chosen) = (instance.to_owned(), Rc::clone(&choice));
-        let fitted = tile.widget.clone();
+        let fitted = Rc::clone(&tile);
         item.host(Hosted {
             content: tile.widget.clone().upcast(),
-            fit: Box::new(move |size| fitted.set_size_request(size, size)),
+            fit: Box::new(move |size| fitted.fit(size)),
             card: popover,
             middle: None,
             take_settings: Box::new(move |panel| {
