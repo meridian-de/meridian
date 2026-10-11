@@ -194,6 +194,7 @@ struct Listeners {
     apps: Option<u64>,
     settings: Option<glib::SignalHandlerId>,
     behaviour: Option<(gio::Settings, glib::SignalHandlerId)>,
+    panel: Option<(gio::Settings, glib::SignalHandlerId)>,
     devices: Option<(gio::VolumeMonitor, Vec<glib::SignalHandlerId>)>,
     clock: Option<(gdk::FrameClock, glib::SignalHandlerId)>,
 }
@@ -360,6 +361,22 @@ impl Dock {
         dock
     }
 
+    fn watch_applets(self: &Rc<Self>) -> Option<(gio::Settings, glib::SignalHandlerId)> {
+        let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA)?;
+        let weak = Rc::downgrade(self);
+        let handler = panel.connect_changed(None, move |panel, key| {
+            let Some(dock) = weak.upgrade() else {
+                return;
+            };
+            if key == meridian_applets::program::ENABLED {
+                dock.refresh();
+            } else if key == meridian_applets::settings::APPLET_SETTINGS {
+                dock.programs_take_settings(panel);
+            }
+        });
+        Some((panel, handler))
+    }
+
     fn build(self: &Rc<Self>) {
         if !self.shell.wayland.manages_windows() {
             tracing::warn!(
@@ -457,6 +474,7 @@ impl Dock {
             });
             listeners.behaviour = Some((behaviour, handler));
         }
+        listeners.panel = self.watch_applets();
         listeners.devices = Some(self.watch_devices());
         drop(listeners);
         self.refresh();
@@ -1778,6 +1796,9 @@ impl Drop for Dock {
         }
         if let Some((behaviour, handler)) = listeners.behaviour {
             behaviour.disconnect(handler);
+        }
+        if let Some((panel, handler)) = listeners.panel {
+            panel.disconnect(handler);
         }
         if let Some((monitor, handlers)) = listeners.devices {
             for handler in handlers {

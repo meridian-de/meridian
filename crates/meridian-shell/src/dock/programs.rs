@@ -40,7 +40,17 @@ impl Dock {
                 continue;
             }
             let item = self.make_item(key, Kind::Program);
-            let program = Program::start(manifest, &instance, "dock", serde_json::json!({}));
+            let settings = panel.as_ref().map_or_else(
+                || serde_json::json!({}),
+                |panel| {
+                    program::settings_json(&meridian_applets::settings::values(
+                        panel,
+                        &instance,
+                        &manifest.settings,
+                    ))
+                },
+            );
+            let program = Program::start(manifest, &instance, "dock", settings);
             let popups = Popups::new(
                 &self.shell,
                 &program,
@@ -59,6 +69,14 @@ impl Dock {
             programs.push(item);
         }
         (programs, shown)
+    }
+
+    pub(super) fn programs_take_settings(&self, panel: &gio::Settings) {
+        for item in self.programs.borrow().iter() {
+            if let Some(popups) = item.popups.borrow().as_ref() {
+                popups.program().take_settings(panel);
+            }
+        }
     }
 
     fn show_program(&self, item: &Item) {
