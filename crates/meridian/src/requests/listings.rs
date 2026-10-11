@@ -115,6 +115,14 @@ impl State {
             },
             Request::Spawn(words) => self.spawn_words(&words),
             Request::OutputPower { output, on } => self.output_power(output.as_deref(), on),
+            Request::TabletMode => Response::TabletMode {
+                on: self.tablet_mode(),
+                device: self.tablet_device(),
+            },
+            Request::Fake(fake) => {
+                self.fake(fake);
+                Response::Done
+            }
             other => Response::error(format!("{other:?} is not answered here")),
         }
     }

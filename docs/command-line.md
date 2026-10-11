@@ -78,6 +78,7 @@ keeps nothing, and `--dry-run` only checks it.
 | `meridian lock` | Locks the screen |
 | `meridian input` | The input devices |
 | `meridian pointer` | Where the pointer is |
+| `meridian tablet` | Whether the desktop is in tablet mode |
 | `meridian priority` | Which app CPU time and VRAM are put first for |
 | `meridian version` | This command's and the compositor's versions, warning when they differ |
 | `meridian quit [-y]` | Ends the session, asking first without `-y` |
@@ -105,6 +106,7 @@ kinds to keep only those, or a kind and one of its changes:
 | `overview` | Opened or closed |
 | `lock` | Locked or unlocked |
 | `layer` | `mapped`, `unmapped` |
+| `tablet` | Tablet mode turned on or off, or the device changed what it has |
 
 `--state` prints everything there is as events first, so one connection is
 enough to keep a status bar up to date.

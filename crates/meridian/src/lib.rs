@@ -60,6 +60,7 @@ mod state;
 mod swallowing;
 mod switcher;
 mod tablet;
+mod tablet_mode;
 mod tearing;
 mod text_input;
 mod theme_fade;

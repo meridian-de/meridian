@@ -194,6 +194,7 @@ pub struct State {
     pub touches: HashMap<u32, Finger>,
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
+    pub(crate) tablet_mode: crate::tablet_mode::TabletMode,
     pub(crate) devices: Vec<(String, crate::control::DeviceInfo)>,
     pub pen: Pen,
     /// CPU time and graphics memory prioritized for the focused app, where
@@ -693,6 +694,7 @@ impl State {
             layer_focus: None,
             touches: HashMap::new(),
             touchscreens: 0,
+            tablet_mode: crate::tablet_mode::TabletMode::new(),
             devices: Vec::new(),
             pen: Pen::default(),
             spawner: None,
@@ -819,6 +821,9 @@ impl State {
         }
         if previous.night_light != self.shell.desktop.night_light {
             self.follow_night_light();
+        }
+        if previous.behaviour.tablet_mode != self.shell.desktop.behaviour.tablet_mode {
+            self.reconsider_tablet_mode();
         }
         if previous.behaviour.desktop_icons != self.shell.desktop.behaviour.desktop_icons {
             self.follow_desktop_icons();

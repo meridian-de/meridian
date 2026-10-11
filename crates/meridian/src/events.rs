@@ -21,6 +21,7 @@ pub(crate) struct Told {
     layers: Option<Vec<LayerInfo>>,
     overview: Option<bool>,
     locked: Option<bool>,
+    tablet: Option<(bool, bool)>,
 }
 
 fn state_of(window: &WindowInfo) -> [bool; 6] {
@@ -78,6 +79,15 @@ impl State {
             events.push(Event::Lock { locked });
         }
         self.told.locked = locked;
+        let tablet = self
+            .hears("tablet")
+            .then(|| (self.tablet_mode(), self.tablet_device()));
+        if let (Some(before), Some((on, device))) = (self.told.tablet, tablet)
+            && before != (on, device)
+        {
+            events.push(Event::Tablet { on, device });
+        }
+        self.told.tablet = tablet;
         for event in &events {
             self.subscribers
                 .retain_mut(|subscriber| subscriber.tell(event));
@@ -242,6 +252,10 @@ impl State {
             },
             Event::Lock {
                 locked: self.locked(),
+            },
+            Event::Tablet {
+                on: self.tablet_mode(),
+                device: self.tablet_device(),
             },
         ]);
         events

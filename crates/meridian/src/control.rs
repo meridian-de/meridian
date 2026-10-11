@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use self::socket::ControlSocket;
 pub use crate::settings::{Action, WorkspaceTarget};
+pub use crate::tablet_mode::Chassis;
 use crate::window::WindowId;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +127,21 @@ pub enum Request {
     /// rest, in logical pixels, headroom for magnified icons left out; 0
     /// when the dock is gone. The overview leaves room for it.
     DockReach(i32),
+    /// Whether the desktop is in tablet mode.
+    TabletMode,
+    /// A device as if it were there, for tests.
+    Fake(Fake),
+}
+
+/// What a test has the compositor take as there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fake {
+    /// A tablet mode switch, as a convertible's hinge turns it.
+    TabletSwitch(bool),
+    Chassis(Chassis),
+    /// A keyboard with letter keys attached, or taken away.
+    Keyboard(bool),
+    Touchscreen(bool),
 }
 
 /// Which windows a request is about.
@@ -319,6 +335,12 @@ pub enum Response {
         y: f64,
         output: Option<String>,
     },
+    /// Whether the desktop is in tablet mode, and whether the device alone
+    /// would have it.
+    TabletMode {
+        on: bool,
+        device: bool,
+    },
     Error(String),
 }
 
@@ -361,6 +383,10 @@ pub enum Event {
         change: LayerChange,
         layer: LayerInfo,
     },
+    Tablet {
+        on: bool,
+        device: bool,
+    },
 }
 
 impl Event {
@@ -374,6 +400,7 @@ impl Event {
             Self::Overview { .. } => ("overview", None),
             Self::Lock { .. } => ("lock", None),
             Self::Layer { change, .. } => ("layer", Some(change.name())),
+            Self::Tablet { .. } => ("tablet", None),
         }
     }
 
@@ -463,7 +490,7 @@ impl LayerChange {
 }
 
 /// The kinds of event, as subscribers name them.
-pub const EVENT_KINDS: [&str; 7] = [
+pub const EVENT_KINDS: [&str; 8] = [
     "window",
     "workspace",
     "output",
@@ -471,6 +498,7 @@ pub const EVENT_KINDS: [&str; 7] = [
     "overview",
     "lock",
     "layer",
+    "tablet",
 ];
 
 pub(crate) struct Subscriber {

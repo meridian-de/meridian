@@ -3,8 +3,8 @@ use std::{os::unix::net::UnixStream, time::Duration};
 use meridian::{
     Config, Instance, WindowId,
     control::{
-        Image, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, PointerAction, Request, Response,
-        Shot, Switch, WindowInfo, WorkspaceTarget,
+        Fake, Image, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, PointerAction, Request,
+        Response, Shot, Switch, WindowInfo, WorkspaceTarget,
     },
 };
 
@@ -191,6 +191,18 @@ impl Compositor {
         match self.request(Request::Overview(None)) {
             Response::Overview { active, .. } => active,
             other => panic!("overview: {other:?}"),
+        }
+    }
+
+    /// Takes a device as there, or gone.
+    pub fn fake(&self, fake: Fake) {
+        self.request(Request::Fake(fake));
+    }
+
+    pub fn tablet_mode(&self) -> bool {
+        match self.request(Request::TabletMode) {
+            Response::TabletMode { on, .. } => on,
+            other => panic!("tablet mode: {other:?}"),
         }
     }
 

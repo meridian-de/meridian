@@ -119,6 +119,8 @@ enum Command {
     Input(InputCommand),
     /// Where the pointer is.
     Pointer(Plain),
+    /// Whether the desktop is in tablet mode.
+    Tablet(Plain),
     /// The version of this command and of the compositor running.
     Version(Plain),
     /// Ends the session.
@@ -426,6 +428,26 @@ enum TestVerb {
         #[arg(add = ArgValueCandidates::new(completions::outputs))]
         name: String,
     },
+    /// Turns a tablet mode switch, as a convertible's hinge does.
+    TabletSwitch {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
+    /// Takes the computer as one of this kind.
+    Chassis {
+        #[arg(value_parser = ["tablet", "convertible", "detachable", "other"])]
+        kind: String,
+    },
+    /// Attaches a keyboard with letter keys, or takes it away.
+    Keyboard {
+        #[arg(value_parser = ["plug", "unplug"])]
+        change: String,
+    },
+    /// Adds a touchscreen, or takes it away.
+    Touchscreen {
+        #[arg(value_parser = ["plug", "unplug"])]
+        change: String,
+    },
 }
 
 fn version(client: &Client) -> ExitCode {
@@ -581,6 +603,7 @@ fn main() -> ExitCode {
         | Command::Rule(Plain { client })
         | Command::Lock(Plain { client })
         | Command::Pointer(Plain { client })
+        | Command::Tablet(Plain { client })
         | Command::Test(TestCommand { client, .. }) => msg::ask(&client, &words),
     }
 }

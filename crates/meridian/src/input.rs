@@ -5,7 +5,7 @@ use smithay::{
         AbsolutePositionEvent, Axis, AxisSource, Device, DeviceCapability, Event,
         GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent, GestureSwipeUpdateEvent,
         InputBackend, InputEvent, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
-        PointerMotionEvent, TouchEvent,
+        PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent, TouchEvent,
     },
     input::{pointer::AxisFrame, tablet::TabletDescriptor},
     utils::{Logical, Point},
@@ -105,6 +105,10 @@ impl State {
             InputEvent::GestureHoldEnd { event } => {
                 let cancelled = event.cancelled();
                 self.gesture(Gesture::HoldEnd { cancelled }, event.time());
+            }
+            InputEvent::SwitchToggle { event } if event.switch() == Some(Switch::TabletMode) => {
+                let device = event.device().id();
+                self.tablet_switch_toggled(&device, event.state() == SwitchState::On);
             }
             event @ (InputEvent::TabletToolProximity { .. }
             | InputEvent::TabletToolAxis { .. }

@@ -51,6 +51,7 @@ use smithay::{
         input::{
             self as libinput, AccelProfile as LibinputAccel, ClickMethod as LibinputClick,
             DeviceCapability, Libinput, ScrollMethod, SendEventsMode,
+            event::switch::Switch as LibinputSwitch,
         },
         rustix::fs::OFlags,
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
@@ -85,6 +86,7 @@ use crate::{
 type Allocator = GbmAllocator<DrmDeviceFd>;
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
 
+const KEY_A_CODE: u32 = 30;
 const COLOR_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Abgr8888];
 
 const CONNECTOR_STATE: &[&str] = &["CRTC_ID"];
@@ -1089,6 +1091,23 @@ impl State {
                 }
                 _ => {}
             }
+        }
+        match &event {
+            InputEvent::DeviceAdded { device } => {
+                let id = smithay::backend::input::Device::id(device);
+                if device.keyboard_has_key(KEY_A_CODE) == Ok(true) {
+                    self.letter_keyboard(&id, true);
+                }
+                if device.switch_has_switch(LibinputSwitch::TabletMode) == Ok(true) {
+                    self.tablet_switch_present(&id, true);
+                }
+            }
+            InputEvent::DeviceRemoved { device } => {
+                let id = smithay::backend::input::Device::id(device);
+                self.letter_keyboard(&id, false);
+                self.tablet_switch_present(&id, false);
+            }
+            _ => {}
         }
         self.process_input(event);
     }

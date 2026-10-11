@@ -7,8 +7,8 @@ use std::{path::PathBuf, time::Duration};
 use serde_json::{Value, json};
 
 use super::{
-    Action, KeyAction, LayoutSwitch, PointerAction, Request, Response, SearchSignal, Shot, Switch,
-    WindowMatch, WorkspaceTarget, notation,
+    Action, Chassis, Fake, KeyAction, LayoutSwitch, PointerAction, Request, Response, SearchSignal,
+    Shot, Switch, WindowMatch, WorkspaceTarget, notation,
 };
 use crate::window::WindowId;
 
@@ -115,6 +115,15 @@ pub fn parse(
         ("test", ["plug"]) => single(Request::Plug),
         ("test", ["unplug", name]) => single(Request::Unplug((*name).to_owned())),
         ("test", ["unplug", ..]) => Err("test unplug needs an output name".into()),
+        ("test", ["tablet-switch", word]) => {
+            single(Request::Fake(Fake::TabletSwitch(turned(word)?)))
+        }
+        ("test", ["chassis", name]) => Chassis::parse(name)
+            .map(|chassis| Line::of(Request::Fake(Fake::Chassis(chassis))))
+            .ok_or_else(|| format!("no chassis {name}").into()),
+        ("test", ["keyboard", word]) => single(Request::Fake(Fake::Keyboard(plugged(word)?))),
+        ("test", ["touchscreen", word]) => single(Request::Fake(Fake::Touchscreen(plugged(word)?))),
+        ("tablet", []) => single(Request::TabletMode),
         ("overview", []) => single(Request::Overview(None)),
         ("overview", [word]) => single(Request::Overview(Some(switch(word)?))),
         ("overview", _) => Err("overview takes on, off or toggle".into()),
@@ -129,7 +138,7 @@ pub fn parse(
         ("dock-reach", _) => Err("dock-reach takes a number of pixels".into()),
         (
             "output" | "layer" | "priority" | "color" | "quit" | "input" | "test" | "shortcut"
-            | "rule" | "version" | "pointer" | "lock",
+            | "rule" | "version" | "pointer" | "lock" | "tablet",
             [first, ..],
         ) => Err(format!("{noun} does not take {first}").into()),
         (other, _) => Err(format!("unknown request {other}").into()),
@@ -296,6 +305,22 @@ fn power(word: &str) -> Result<bool, ParseError> {
         "on" => Ok(true),
         "off" => Ok(false),
         _ => Err(format!("power is on or off, not {word}").into()),
+    }
+}
+
+fn turned(word: &str) -> Result<bool, ParseError> {
+    match word {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("expected on or off, not {word}").into()),
+    }
+}
+
+fn plugged(word: &str) -> Result<bool, ParseError> {
+    match word {
+        "plug" => Ok(true),
+        "unplug" => Ok(false),
+        _ => Err(format!("expected plug or unplug, not {word}").into()),
     }
 }
 
@@ -512,6 +537,9 @@ pub fn encode(response: &Response) -> Value {
         Response::PointerPlace { x, y, output } => {
             json!({ "ok": true, "pointer": { "x": x, "y": y, "output": output } })
         }
+        Response::TabletMode { on, device } => {
+            json!({ "ok": true, "tablet": on, "device": device })
+        }
         Response::Error(message) => json!({ "ok": false, "error": message }),
     }
 }
@@ -549,6 +577,29 @@ mod tests {
         );
         assert_eq!(split("window"), ["window"]);
         assert_eq!(split("window  focus 3"), ["window", "focus", "3"]);
+    }
+
+    #[test]
+    fn tests_fake_tablet_hardware() {
+        assert_eq!(requests("tablet"), [Request::TabletMode]);
+        assert_eq!(
+            requests("test tablet-switch on"),
+            [Request::Fake(Fake::TabletSwitch(true))]
+        );
+        assert_eq!(
+            requests("test chassis detachable"),
+            [Request::Fake(Fake::Chassis(Chassis::Detachable))]
+        );
+        assert_eq!(
+            requests("test keyboard unplug"),
+            [Request::Fake(Fake::Keyboard(false))]
+        );
+        assert_eq!(
+            requests("test touchscreen plug"),
+            [Request::Fake(Fake::Touchscreen(true))]
+        );
+        assert_eq!(mistake("test chassis boat"), "no chassis boat");
+        assert_eq!(mistake("tablet on"), "tablet does not take on");
     }
 
     #[test]
