@@ -1,13 +1,15 @@
 //! Changing the style, accent or icons without every app changing on its own
 //! time: each output is pictured as it was, the picture is held over it
 //! while the apps draw themselves anew, then fades away. The lock leaves
-//! the same way once unlocked.
+//! the same way once unlocked, and a display turned with the device turns
+//! under its picture, kept as the display showed it.
 
 use std::time::{Duration, Instant};
 
 use smithay::{
     backend::renderer::{element::Id, gles::GlesTexture},
     output::Output,
+    utils::Transform,
 };
 
 use crate::{
@@ -32,6 +34,8 @@ pub struct Picture {
     pub output: Output,
     pub texture: GlesTexture,
     pub id: Id,
+    /// How the output was turned.
+    pub transform: Transform,
 }
 
 impl ThemeFade {
@@ -47,6 +51,19 @@ impl ThemeFade {
             pictures,
         }
     }
+}
+
+/// What turns a picture of an output turned by `before` to show as it did
+/// on it turned by `after`; none where one of them mirrors it.
+pub fn turned(before: Transform, after: Transform) -> Option<Transform> {
+    const TURNS: [Transform; 4] = [
+        Transform::Normal,
+        Transform::_90,
+        Transform::_180,
+        Transform::_270,
+    ];
+    let quarters = |transform| TURNS.iter().position(|&turn| turn == transform);
+    Some(TURNS[(quarters(after)? + 4 - quarters(before)?) % 4])
 }
 
 fn restyled(before: &Look, after: &Look) -> bool {
@@ -67,6 +84,7 @@ impl State {
             let clear = self.shell.desktop.look.wallpaper.primary.into();
             if let Some(texture) = gpu.output_texture(&output, clear, &elements) {
                 pictures.push(Picture {
+                    transform: output.current_transform(),
                     output,
                     texture,
                     id: Id::new(),
@@ -92,8 +110,14 @@ impl State {
     }
 
     pub(crate) fn fade_restyle(&mut self, after: &Look) {
+        if restyled(&self.shell.desktop.look, after) {
+            self.hold_pictures();
+        }
+    }
+
+    pub(crate) fn hold_pictures(&mut self) {
         let animations = self.shell.desktop.animations;
-        if !animations.enabled || !restyled(&self.shell.desktop.look, after) {
+        if !animations.enabled {
             return;
         }
         let now = Instant::now();
@@ -117,6 +141,23 @@ mod tests {
             .unwrap();
         assert!(fading > 0.0 && fading < 0.5, "{fading}");
         assert_eq!(fade.alpha(started + HOLD + Duration::from_secs(2)), None);
+    }
+
+    #[test]
+    fn a_picture_turns_back_as_far_as_its_display_turned() {
+        assert_eq!(
+            turned(Transform::Normal, Transform::_90),
+            Some(Transform::_90)
+        );
+        assert_eq!(
+            turned(Transform::_90, Transform::Normal),
+            Some(Transform::_270)
+        );
+        assert_eq!(
+            turned(Transform::_270, Transform::_90),
+            Some(Transform::_180)
+        );
+        assert_eq!(turned(Transform::Flipped, Transform::_90), None);
     }
 
     #[test]

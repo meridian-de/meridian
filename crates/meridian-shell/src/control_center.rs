@@ -583,6 +583,14 @@ impl ControlCenter {
                 gettext("Performance Overlay"),
                 "behaviour",
             ),
+            (
+                "rotation-lock",
+                motion::settings_if_installed("org.meridian.behaviour"),
+                "rotation-locked",
+                "rotation-locked-symbolic",
+                gettext("Rotation Lock"),
+                "behaviour",
+            ),
         ] {
             let Some(settings) = settings.filter(|settings| motion::has_key(settings, key)) else {
                 continue;

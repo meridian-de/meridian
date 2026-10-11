@@ -6,7 +6,7 @@
 
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, ButtonState, Event, InputBackend, InputEvent, InputTime,
+        AbsolutePositionEvent, ButtonState, Device, Event, InputBackend, InputEvent, InputTime,
         ProximityState, TabletToolButtonEvent, TabletToolCapabilities, TabletToolDescriptor,
         TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent, TabletToolTipState,
         TabletToolType,
@@ -149,6 +149,11 @@ impl State {
         &self,
         event: &impl AbsolutePositionEvent<B>,
     ) -> Point<f64, Logical> {
+        if self.display_pens.contains(&event.device().id())
+            && let Some(at) = self.touched_at(event)
+        {
+            return at;
+        }
         let bounds = self.layout_bounds();
         event.position_transformed(bounds.size) + bounds.loc.to_f64()
     }

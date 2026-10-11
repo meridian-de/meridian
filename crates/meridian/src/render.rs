@@ -65,7 +65,7 @@ use crate::{
     snap_layouts::{self, SnapLayouts},
     state::{Closing, DragIcon, Shell},
     switcher::{self, Switcher},
-    theme_fade::ThemeFade,
+    theme_fade::{self, ThemeFade},
     tiling::Snapping,
     touch_gestures::{self, BackArrow},
     window::{CORNER_RADIUS, Window, WindowId},
@@ -996,6 +996,10 @@ impl Painter<'_> {
         else {
             return;
         };
+        let Some(transform) = theme_fade::turned(picture.transform, output.current_transform())
+        else {
+            return;
+        };
         self.elements.push(OutputElement::Texture(
             TextureRenderElement::from_static_texture(
                 picture.id.clone(),
@@ -1003,9 +1007,11 @@ impl Painter<'_> {
                 self.place.physical(Point::default()),
                 picture.texture.clone(),
                 1,
-                Transform::Normal,
+                transform,
                 Some(alpha),
-                Some(whole(&picture.texture)),
+                Some(Rectangle::from_size(
+                    picture.texture.size().to_logical(1, transform).to_f64(),
+                )),
                 Some(output_area(output).size),
                 None,
                 Kind::Unspecified,

@@ -195,6 +195,8 @@ pub struct State {
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
     pub(crate) tablet_mode: crate::tablet_mode::TabletMode,
+    pub(crate) rotation: crate::rotation::Rotation,
+    pub(crate) display_pens: HashSet<String>,
     pub(crate) finger_places: HashMap<u32, Point<f64, Logical>>,
     pub(crate) touch_gesture: Option<crate::touch_gestures::TouchGesture>,
     pub(crate) devices: Vec<(String, crate::control::DeviceInfo)>,
@@ -704,6 +706,8 @@ impl State {
             touches: HashMap::new(),
             touchscreens: 0,
             tablet_mode: crate::tablet_mode::TabletMode::new(),
+            rotation: crate::rotation::Rotation::default(),
+            display_pens: HashSet::new(),
             finger_places: HashMap::new(),
             touch_gesture: None,
             devices: Vec::new(),
@@ -724,9 +728,16 @@ impl State {
                 .ok()
         });
         spawner::raise_open_files();
+        let system_bus = session::bus_address(&config.environment, gio::BusType::System);
         if config.realtime {
-            let bus = session::bus_address(&config.environment, gio::BusType::System);
-            realtime::start(&state.loop_handle, bus);
+            realtime::start(&state.loop_handle, system_bus.clone());
+        }
+        // Only on a system bus of its own outside the desktop session, as
+        // in tests.
+        if (config.desktop_session || system_bus.is_some())
+            && let Some(follower) = crate::rotation::watch(&state.loop_handle, system_bus)
+        {
+            state.follow_accelerometer(follower);
         }
 
         state.load_wallpaper();
@@ -835,6 +846,9 @@ impl State {
         }
         if previous.behaviour.tablet_mode != self.shell.desktop.behaviour.tablet_mode {
             self.reconsider_tablet_mode();
+        }
+        if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
+            self.reconsider_rotation();
         }
         if previous.behaviour.desktop_icons != self.shell.desktop.behaviour.desktop_icons {
             self.follow_desktop_icons();

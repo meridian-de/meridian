@@ -187,6 +187,7 @@ impl State {
             } else {
                 self.unfill_after_tablet();
             }
+            self.reconsider_rotation();
             // Subscribers are told after a frame.
             self.queue_frame();
         }

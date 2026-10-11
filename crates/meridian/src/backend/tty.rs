@@ -1101,11 +1101,18 @@ impl State {
                 if device.switch_has_switch(LibinputSwitch::TabletMode) == Ok(true) {
                     self.tablet_switch_present(&id, true);
                 }
+                // Only touchscreens and tablets on a display are calibrated.
+                if device.has_capability(DeviceCapability::TabletTool)
+                    && device.config_calibration_has_matrix()
+                {
+                    self.display_pens.insert(id);
+                }
             }
             InputEvent::DeviceRemoved { device } => {
                 let id = smithay::backend::input::Device::id(device);
                 self.letter_keyboard(&id, false);
                 self.tablet_switch_present(&id, false);
+                self.display_pens.remove(&id);
             }
             _ => {}
         }

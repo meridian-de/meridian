@@ -118,15 +118,22 @@ impl State {
         }
     }
 
-    fn touched_at<B: InputBackend, E: AbsolutePositionEvent<B>>(
+    pub(crate) fn touched_at<B: InputBackend, E: AbsolutePositionEvent<B>>(
         &self,
         event: &E,
     ) -> Option<Point<f64, Logical>> {
         let output = self
-            .primary_output()
+            .built_in_output()
+            .or_else(|| self.primary_output())
             .or_else(|| self.shell.outputs.first().cloned())?;
         let area = output_area(&output);
-        Some(event.position_transformed(area.size) + area.loc.to_f64())
+        let across = event.position_transformed((1, 1).into());
+        let at = crate::rotation::touched_on(
+            output.current_transform(),
+            (across.x, across.y),
+            area.size,
+        );
+        Some(at + area.loc.to_f64())
     }
 }
 

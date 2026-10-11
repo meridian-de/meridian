@@ -492,6 +492,20 @@ impl AppGrid {
         if self.shell.tablet.on() {
             self.be_home(true);
         }
+        // The home screen's pages are laid out again as the display turns.
+        let first = gdk::Display::default()
+            .and_then(|display| display.monitors().item(0))
+            .and_then(|monitor| monitor.downcast::<gdk::Monitor>().ok());
+        if let Some(monitor) = first {
+            let weak = Rc::downgrade(self);
+            monitor.connect_geometry_notify(move |monitor| {
+                if let Some(grid) = weak.upgrade()
+                    && grid.home.get()
+                {
+                    grid.lay_out(Some(monitor));
+                }
+            });
+        }
     }
 
     fn be_home(self: &Rc<Self>, home: bool) {

@@ -2141,6 +2141,21 @@ fn a_behaviour_switched_from_the_card_leaves_it_open() {
 }
 
 #[test]
+fn the_rotation_lock_holds_the_screen_as_it_is() {
+    let center = Center::start();
+    set_control_center(&center, "layout", "[('rotation-lock', 'medium')]");
+    center.open_menu();
+    center.click(NETWORK_TOGGLE);
+    wait_until("the rotation locked", || {
+        center.setting("org.meridian.behaviour", "rotation-locked") == "true"
+    });
+    center.click(NETWORK_TOGGLE);
+    wait_until("the rotation let go", || {
+        center.setting("org.meridian.behaviour", "rotation-locked") == "false"
+    });
+}
+
+#[test]
 fn the_tablet_mode_control_holds_it_and_lets_it_follow_the_device_again() {
     let center = Center::start();
     center

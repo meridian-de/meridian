@@ -46,6 +46,7 @@ mod realtime;
 mod render;
 mod requests;
 mod root_drop;
+mod rotation;
 mod scales;
 mod scratchpad;
 mod screen_time;
