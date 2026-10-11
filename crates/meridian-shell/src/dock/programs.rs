@@ -35,7 +35,15 @@ impl Dock {
                 continue;
             };
             let key = format!("{PROGRAM_KEY}{instance}");
-            if let Some(at) = shown.iter().position(|item| item.key == key) {
+            // One approved at another commit is started again.
+            if let Some(at) = shown.iter().position(|item| {
+                item.key == key
+                    && item
+                        .popups
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|popups| popups.program().folder() == manifest.folder)
+            }) {
                 programs.push(shown.remove(at));
                 continue;
             }
