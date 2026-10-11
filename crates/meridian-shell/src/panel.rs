@@ -9,7 +9,11 @@ mod privacy;
 mod tray;
 pub mod workspaces;
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use adw::prelude::*;
 use gtk::gdk;
@@ -27,7 +31,7 @@ use crate::{
     room, search_card, session,
     wayland::{Change, ListenerId, Window},
 };
-use meridian_glass::{Corners, Tier};
+use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::{gettext, gettext_f};
 
 const STYLE: &str = include_str!("panel/panel.css");
@@ -56,6 +60,7 @@ pub struct Panel {
     bar: gtk::CenterBox,
     body: gtk::Overlay,
     solid: gtk::CssProvider,
+    flares: Flares,
     start: gtk::Box,
     middle: gtk::Box,
     end: gtk::Box,
@@ -148,6 +153,7 @@ impl Panel {
             settings,
             interface: settings_if_installed("org.gnome.desktop.interface"),
             solid: style_provider(&window),
+            flares: Flares::new(&window),
             body: framed(&window, &bar),
             window,
             bar,
@@ -176,16 +182,20 @@ impl Panel {
         panel.tick_clock();
         panel.apply_settings();
         panel.window.present();
-        // Sized to its new style only once laid out again.
-        if let Some(surface) = panel.window.surface() {
-            let weak = Rc::downgrade(&panel);
+        panel.fit_on_layout();
+        panel
+    }
+
+    fn fit_on_layout(self: &Rc<Self>) {
+        if let Some(surface) = self.window.surface() {
+            let weak = Rc::downgrade(self);
             surface.connect_layout(move |_, _, _| {
                 if let Some(panel) = weak.upgrade() {
                     panel.fit_zone();
+                    panel.fit_width();
                 }
             });
         }
-        panel
     }
 
     fn follow_pointer(self: &Rc<Self>) {
@@ -257,6 +267,36 @@ impl Panel {
         if height > 0 {
             self.window
                 .set_exclusive_zone(height - room::given_to_tiles(FLOATING_PADDING));
+        }
+    }
+
+    fn fit_width(&self) {
+        let style = self.string("style", "scheme");
+        let narrowed = if style == "attached" {
+            Some(self.body.upcast_ref::<gtk::Widget>())
+        } else if FLOATING.contains(&style.as_str()) {
+            Some(self.bar.upcast_ref())
+        } else {
+            None
+        };
+        let width = self.window.width();
+        let side = narrowed.filter(|_| width > 0).map_or(0, |_| {
+            let gap = room::outer_gap();
+            let percent = self
+                .settings
+                .as_ref()
+                .filter(|settings| has_key(settings, "width"))
+                .map_or(100, |settings| settings.int("width").clamp(30, 100));
+            gap + (width - 2 * gap).max(0) * (100 - percent) / 200
+        });
+        for widget in [self.body.upcast_ref::<gtk::Widget>(), self.bar.upcast_ref()] {
+            let margin = if narrowed == Some(widget) { side } else { 0 };
+            widget.set_margin_start(margin);
+            widget.set_margin_end(margin);
+        }
+        if style == "attached" && width > 0 {
+            self.flares
+                .fit(&self.shell.glass, &self.body, side.min(ATTACHED_RADIUS));
         }
     }
 
@@ -451,14 +491,8 @@ impl Panel {
         } else {
             self.shell.glass.unmake(&self.bar);
         }
-        if style == "attached" {
-            let (flare, round) = (-ATTACHED_RADIUS, ATTACHED_RADIUS);
-            self.shell.glass.make(
-                &self.body,
-                Corners::Each([flare, flare, round, round]),
-                Tier::Bar,
-            );
-        } else {
+        if style != "attached" {
+            self.flares.width.set(None);
             self.shell.glass.unmake(&self.body);
         }
         if style == "scheme" {
@@ -471,6 +505,7 @@ impl Panel {
         // A window keeps the size it had, and the bar gets shorter too.
         self.window.set_default_size(1, 1);
         self.fit_zone();
+        self.fit_width();
         self.show_workspaces();
         self.show_app();
     }
@@ -612,6 +647,47 @@ fn style_provider(window: &gtk::Window) -> gtk::CssProvider {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
     provider
+}
+
+struct Flares {
+    style: gtk::CssProvider,
+    width: Cell<Option<i32>>,
+}
+
+impl Flares {
+    fn new(window: &gtk::Window) -> Self {
+        Self {
+            style: style_provider(window),
+            width: Cell::default(),
+        }
+    }
+
+    fn fit(&self, glass: &Rc<Glass>, body: &gtk::Overlay, width: i32) {
+        if self.width.replace(Some(width)) == Some(width) {
+            return;
+        }
+        glass.make(
+            body,
+            Corners::Each([-width, -width, ATTACHED_RADIUS, ATTACHED_RADIUS]),
+            Tier::Bar,
+        );
+        let fill = "var(--glass-fill, var(--window-bg-color))";
+        let side = |at: &str| {
+            format!(
+                "window.panel.attached .panel-flare.{at} {{ min-width: {width}px; \
+                 min-height: {width}px; background-image: radial-gradient(circle {width}px \
+                 at {} 100%, transparent {}px, {fill} {}px); }}",
+                if at == "start" { "0" } else { "100%" },
+                f64::from(width) - 0.5,
+                f64::from(width) + 0.5,
+            )
+        };
+        self.style.load_from_string(&if width > 0 {
+            side("start") + &side("end")
+        } else {
+            String::new()
+        });
+    }
 }
 
 fn text_on(background: &gdk::RGBA) -> &'static str {

@@ -14,6 +14,14 @@ pub fn behaviour() -> Option<gio::Settings> {
     BEHAVIOUR.with(Clone::clone)
 }
 
+/// The room kept between tiled windows and the display's sides, tiling or
+/// not.
+pub fn outer_gap() -> i32 {
+    behaviour()
+        .filter(|behaviour| crate::motion::has_key(behaviour, "tile-gap-outer"))
+        .map_or(0, |behaviour| behaviour.int("tile-gap-outer").max(0))
+}
+
 /// How much of a clear `margin` between a part of the shell and the
 /// windows is left to the room kept around tiles, while windows tile.
 pub fn given_to_tiles(margin: i32) -> i32 {

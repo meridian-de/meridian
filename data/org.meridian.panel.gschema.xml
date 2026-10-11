@@ -11,12 +11,18 @@
       </choices>
       <default>'scheme'</default>
       <summary>How the top bar looks</summary>
-      <description>"scheme" follows the light or dark style; "solid" is a bar of the colour in solid-color whatever the style; "floating" leaves the bar clear, with its items on islands of their own; "floating-bar" rounds the whole bar and floats it clear of the edges; "attached" hangs the bar from the top edge, short of the display's sides, its upper corners curving out into the edge.</description>
+      <description>"scheme" follows the light or dark style; "solid" is a bar of the colour in solid-color whatever the style; "floating" leaves the bar clear, with its items on islands of their own; "floating-bar" rounds the whole bar and floats it clear of the edges; "attached" hangs the bar from the top edge, its upper corners curving out into the edge.</description>
     </key>
     <key name="solid-color" type="s">
       <default>'#000000'</default>
       <summary>The colour of a solid bar</summary>
       <description>As "#rrggbb". The bar's text is white or black, whichever reads better on it.</description>
+    </key>
+    <key name="width" type="i">
+      <range min="30" max="100"/>
+      <default>100</default>
+      <summary>How wide a floating or attached bar is</summary>
+      <description>In percent of the display, the bar centred. At 100 its sides line up with tiled windows, as far from the display's sides as the room kept around tiles. The other styles always span the display.</description>
     </key>
     <key name="show-workspaces" type="b">
       <default>true</default>

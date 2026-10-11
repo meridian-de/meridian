@@ -961,27 +961,57 @@ fn the_bar_follows_the_style_or_is_the_colour_chosen() {
     });
 }
 
-/// Short of the display's sides, its top corners curving out into the
-/// edge it hangs from.
+/// Centered at the width set, its top corners curving out into the edge it
+/// hangs from.
 #[test]
-fn an_attached_bar_hangs_from_the_edge_short_of_the_sides() {
+fn an_attached_bar_hangs_from_the_edge_as_wide_as_set() {
     let panel = Panel::start_with(&[
         ("org/meridian/panel", "style", "'attached'"),
+        ("org/meridian/panel", "width", "50"),
+        ("org/meridian/behaviour", "tile-gap-outer", "8"),
         ("org/gnome/desktop/interface", "color-scheme", "'default'"),
     ]);
     let width = panel.session.compositor().outputs()[0].width;
+    let side = 8 + (width - 16) / 4;
     let (top, image) = (panel.usable_top(), panel.screenshot());
     let wallpaper = image.pixel(width / 2, top + 20);
     let bar = |x: i32, y: i32| image.pixel(x, y).iter().all(|&channel| channel > 235);
-    assert!(bar(width / 3, top / 2), "the bar runs on between its items");
-    for x in [50, width - 50] {
+    assert!(
+        bar(width / 2 - 40, top / 2),
+        "the bar runs on between its items"
+    );
+    for x in [side - 30, width - side + 30] {
         assert_eq!(image.pixel(x, top / 2), wallpaper, "at {x}");
     }
     // Across the edge beside the bar's ends, down none of the way beside.
-    for (outside, inside) in [(95, 103), (width - 96, width - 104)] {
+    for (outside, inside) in [(side - 5, side + 3), (width - side + 4, width - side - 4)] {
         assert!(bar(outside, 0), "at {outside}, along the edge");
         assert!(!bar(outside, top - 4), "at {outside}, down the side");
         assert!(bar(inside, top / 2), "at {inside}");
+    }
+}
+
+#[test]
+fn a_bar_at_full_width_lines_up_with_tiled_windows() {
+    for style in ["floating-bar", "attached"] {
+        let panel = Panel::start_with(&[
+            ("org/meridian/panel", "style", &format!("'{style}'")),
+            ("org/meridian/behaviour", "tile-gap-outer", "20"),
+            ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+        ]);
+        let width = panel.session.compositor().outputs()[0].width;
+        let (top, image) = (panel.usable_top(), panel.screenshot());
+        // Halfway down the bar, which may float clear of the edge.
+        let rows: Vec<i32> = (0..top).filter(|&y| on_bar(&image, width / 3, y)).collect();
+        let y = i32::midpoint(rows[0], rows[rows.len() - 1]);
+        for (outside, inside) in [(17, 23), (width - 18, width - 24)] {
+            assert!(!on_bar(&image, outside, y), "{style} at {outside}");
+            assert!(on_bar(&image, inside, y), "{style} at {inside}");
+        }
+        if style == "attached" {
+            assert!(on_bar(&image, 17, 0), "curving out along the edge");
+            assert!(!on_bar(&image, 4, 0), "short of the display's side");
+        }
     }
 }
 
@@ -991,6 +1021,7 @@ fn an_attached_bar_is_glass_flares_and_all() {
         ("org/meridian/appearance", "glass", "true"),
         ("org/meridian/panel", "style", "'attached'"),
         ("org/meridian/behaviour", "edge-tiling", "false"),
+        ("org/meridian/behaviour", "tile-gap-outer", "24"),
     ]);
     let compositor = panel.session.compositor();
     let red_window = Window::open(compositor, "red");
@@ -1000,7 +1031,7 @@ fn an_attached_bar_is_glass_flares_and_all() {
     compositor.move_window(red.id, 0, 0);
     compositor.settle();
     let image = panel.screenshot();
-    let (bar, flare) = (image.pixel(150, 1), image.pixel(95, 1));
+    let (bar, flare) = (image.pixel(150, 1), image.pixel(20, 0));
     let [red, green, _] = bar;
     assert!(
         red > 100 && i32::from(red) - i32::from(green) > 50,

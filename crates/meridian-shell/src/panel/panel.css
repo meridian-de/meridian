@@ -14,16 +14,16 @@ window.panel.attached {
     padding: 0 4px;
 }
 window.panel.floating .panel-bar {
-    padding: 4px 6px;
+    padding: 4px 0;
 }
 /* As far in from an island's round ends as from its top and bottom, so
    that a button lit up at an end keeps clear of the island's edge. */
 window.panel.floating .panel-island {
     padding: 0 3px;
 }
-/* A floating bar is as tall as the islands, and as far from the edges. */
+/* A floating bar is as tall as the islands, and as far from the top. */
 window.panel.floating-bar .panel-bar {
-    margin: 4px 6px;
+    margin: 4px 0;
     padding: 0 3px;
 }
 window.panel.floating .panel-island,
@@ -32,27 +32,14 @@ window.panel.floating-bar .panel-bar {
     border-radius: 99px;
     box-shadow: 0 1px 3px alpha(black, 0.25), inset 0 0 0 1px alpha(var(--window-fg-color), 0.06);
 }
-/* Short of the display's sides by 100px, flared out into the top edge,
-   the flares in the bar's own colour, glass or not. */
+/* Flared out into the top edge, the flares, drawn as wide as there is room
+   for, in the bar's own colour, glass or not. */
 window.panel.attached .panel-body {
-    margin: 0 100px;
     border-radius: 0 0 12px 12px;
     background-color: var(--window-bg-color);
 }
 window.panel.attached .panel-bar {
     padding: 0 6px;
-}
-window.panel.attached .panel-flare {
-    min-width: 12px;
-    min-height: 12px;
-}
-window.panel.attached .panel-flare.start {
-    background-image: radial-gradient(circle 12px at 0 100%, transparent 11.5px,
-                                      var(--glass-fill, var(--window-bg-color)) 12.5px);
-}
-window.panel.attached .panel-flare.end {
-    background-image: radial-gradient(circle 12px at 100% 100%, transparent 11.5px,
-                                      var(--glass-fill, var(--window-bg-color)) 12.5px);
 }
 .panel-bar {
     font-weight: bold;
