@@ -2318,7 +2318,9 @@ fn a_window_on_another_display_minimizes_to_the_one_dock() {
         .start();
     let compositor = session.compositor();
     let _shell = session.client(session.command(SHELL));
-    let docked = |output: &OutputInfo| output.usable.height < output.height;
+    // Room kept at the bottom; each display has a bar at the top.
+    let docked =
+        |output: &OutputInfo| output.usable.y + output.usable.height < output.y + output.height;
     wait_until("the dock on the first display", || {
         compositor.outputs().first().is_some_and(docked)
     });

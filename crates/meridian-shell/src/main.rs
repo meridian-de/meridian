@@ -50,7 +50,7 @@ use crate::{
     dock::Dock,
     emoji_picker::EmojiPicker,
     overlays::Overlays,
-    panel::Panel,
+    panel::Panels,
     schedule::{Keys, Schedule},
     screenshot::Screenshots,
     search_card::SearchCard,
@@ -121,7 +121,7 @@ fn dark_style_hours() -> Option<Rc<Schedule>> {
 
 struct Started {
     _dock: Rc<Dock>,
-    _panel: Rc<Panel>,
+    _panels: Rc<Panels>,
     _window_menu: Rc<WindowMenu>,
     _clipboard_history: Rc<ClipboardHistory>,
     _color_picker: Rc<ColorPicker>,
@@ -177,7 +177,7 @@ fn main() -> glib::ExitCode {
         });
         started.replace(Some(Started {
             _dock: Dock::install(&shell, application),
-            _panel: Panel::new(&shell, application),
+            _panels: Panels::new(&shell, application),
             _window_menu: WindowMenu::new(&shell, application),
             _clipboard_history: ClipboardHistory::new(&shell, application),
             _color_picker: ColorPicker::new(&shell, application),

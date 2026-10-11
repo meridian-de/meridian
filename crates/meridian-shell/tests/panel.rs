@@ -6,7 +6,8 @@ use std::{collections::HashMap, fs, os::unix::net::UnixStream, time::Duration};
 
 use glib::variant::{Handle, ToVariant};
 use meridian_testing::{
-    Client, Image, KeyAction, Reply, Service, Session, SessionBuilder, Window, WindowId, wait_until,
+    Client, Image, KeyAction, OutputInfo, Reply, Service, Session, SessionBuilder, Window,
+    WindowId, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -1070,6 +1071,49 @@ fn the_bar_places_the_applets_as_the_layout_has_them() {
     compositor.click(width / 2, 16);
     compositor.settle();
     assert_eq!(panel.menu_top(width / 2), None, "nothing in the middle");
+}
+
+#[test]
+fn each_display_has_a_bar_of_its_own() {
+    let panel = Panel::start_in(Panel::builder().outputs(2));
+    let compositor = panel.session.compositor();
+    let [first, second] = <[_; 2]>::try_from(compositor.outputs()).expect("two displays");
+    wait_until("a bar on the second display", || {
+        compositor.output(&second.name).usable.y > second.y
+    });
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "layouts",
+        &format!(
+            "{{'': [('start', 'clock'), ('end', 'control-center')], \
+             '{}': [('end', 'clock'), ('end', 'control-center')]}}",
+            second.name
+        ),
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    // Whether a menu hangs from the bar at `x` along `output`.
+    let menu = |output: &OutputInfo, x: i32| {
+        let image = compositor.screenshot_of(&output.name);
+        (40..140).any(|y| Panel::on_card(&image, x, y))
+    };
+    let opens = |output: &OutputInfo, x: i32| {
+        compositor.click(output.x + x, 16);
+        compositor.settle();
+        let open = menu(output, x);
+        compositor.tap("Escape");
+        wait_until("the menu to close", || !menu(output, x));
+        open
+    };
+    wait_until("a calendar on the first display's left", || {
+        opens(&first, 40)
+    });
+    // The clock, before the Control Center there is none of.
+    wait_until("a calendar on the second display's right", || {
+        opens(&second, second.width - 40)
+    });
+    assert!(!opens(&second, 40), "nothing on the second display's left");
 }
 
 #[test]

@@ -132,7 +132,6 @@ struct KeyStep {
 pub struct ControlCenter {
     shell: Rc<Shell>,
     application: adw::Application,
-    bar: gtk::Window,
     pub button: gtk::MenuButton,
     popover: gtk::Popover,
     frame: gtk::Box,
@@ -198,10 +197,10 @@ pub struct ControlCenter {
 }
 
 impl ControlCenter {
-    /// The card for the bar in `bar`. The app actions app.settings,
-    /// app.lock, app.suspend, app.restart, app.power-off and app.log-out
-    /// run what its buttons say.
-    pub fn new(shell: &Rc<Shell>, application: &adw::Application, bar: &gtk::Window) -> Rc<Self> {
+    /// The card of the button placed on a bar. The app actions
+    /// app.settings, app.lock, app.suspend, app.restart, app.power-off and
+    /// app.log-out run what its buttons say.
+    pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
         motion::add_timed_style(STYLE);
         let (display, brightness_row) = slider_card(&gettext("Display"));
         let (sound, sound_row) = slider_card(&gettext("Sound"));
@@ -209,7 +208,6 @@ impl ControlCenter {
         let center = Rc::new(Self {
             shell: Rc::clone(shell),
             application: application.clone(),
-            bar: bar.clone(),
             button: gtk::MenuButton::builder()
                 .has_frame(false)
                 .tooltip_text(gettext("Control Center"))
@@ -926,15 +924,19 @@ impl ControlCenter {
         let weak = Rc::downgrade(self);
         connect_held(widget, move || {
             if let Some(center) = weak.upgrade() {
-                let (display, page) = (WidgetExt::display(&center.bar), settings_page());
+                let (display, page) = (WidgetExt::display(&center.button), settings_page());
                 center.close_then(move || apps::open_settings_page(page, &display));
             }
         });
     }
 
+    fn bar(&self) -> Option<gtk::Window> {
+        self.button.root().and_downcast()
+    }
+
     /// Closes the card, then opens `page` of Settings.
     pub fn open_settings(self: &Rc<Self>, page: &'static str) {
-        let display = WidgetExt::display(&self.bar);
+        let display = WidgetExt::display(&self.button);
         self.close_then(move || apps::open_settings_page(page, &display));
     }
 
@@ -1062,14 +1064,14 @@ impl ControlCenter {
             let Some(center) = weak.upgrade() else {
                 return;
             };
-            if let Some(monitor) = center
-                .bar
-                .surface()
-                .and_then(|surface| WidgetExt::display(&center.bar).monitor_at_surface(&surface))
+            if let Some(bar) = center.bar()
+                && let Some(monitor) = bar
+                    .surface()
+                    .and_then(|surface| WidgetExt::display(&bar).monitor_at_surface(&surface))
             {
                 center
                     .frame
-                    .set_size_request(-1, monitor.geometry().height() - center.bar.height());
+                    .set_size_request(-1, monitor.geometry().height() - bar.height());
             }
             if let Some(notifications) = center.notifications.borrow().as_ref() {
                 notifications.refresh_times();
@@ -1464,8 +1466,8 @@ impl ControlCenter {
             return;
         }
         let surface = self
-            .bar
-            .surface()
+            .bar()
+            .and_then(|bar| bar.surface())
             .and_downcast::<gdk_wayland::WaylandSurface>()
             .and_then(|surface| surface.wl_surface());
         if let Some(surface) = surface {
@@ -1483,12 +1485,12 @@ impl ControlCenter {
                 return;
             };
             let connector = center
-                .bar
-                .surface()
-                .and_then(|surface| WidgetExt::display(&center.bar).monitor_at_surface(&surface))
+                .bar()
+                .and_then(|bar| bar.surface())
+                .and_then(|surface| WidgetExt::display(&center.button).monitor_at_surface(&surface))
                 .and_then(|monitor| monitor.connector())
                 .map(|connector| connector.to_string());
-            let fade = if center.bar.settings().is_gtk_enable_animations() {
+            let fade = if center.button.settings().is_gtk_enable_animations() {
                 motion::lingers(MENU_FADE)
             } else {
                 Duration::ZERO

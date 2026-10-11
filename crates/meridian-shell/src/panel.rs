@@ -59,39 +59,418 @@ const ACTIONS: &[&str] = &[
     "log-out",
 ];
 
-pub struct Panel {
+/// The bars of every display, and what they share: the app actions their
+/// menus run, the one tray and the one Control Center, and the clock.
+pub struct Panels {
     shell: Rc<Shell>,
     application: adw::Application,
     settings: Option<gio::Settings>,
     interface: Option<gio::Settings>,
+    solid: gtk::CssProvider,
+    tray: Rc<Tray>,
+    control_center: Rc<ControlCenter>,
+    panels: RefCell<Vec<Rc<Panel>>>,
+    tick: RefCell<Option<glib::SourceId>>,
+    listener: RefCell<Option<ListenerId>>,
+    apps_listener: RefCell<Option<u64>>,
+}
+
+impl Panels {
+    pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
+        motion::add_timed_style(STYLE);
+        let control_center = ControlCenter::new(shell, application);
+        let tray = Tray::new(shell);
+        let parts: [&gtk::Widget; 2] =
+            [tray.widget.upcast_ref(), control_center.button.upcast_ref()];
+        for widget in parts {
+            menu::glass_tooltips(&shell.glass, widget);
+        }
+        let panels = Rc::new(Self {
+            shell: Rc::clone(shell),
+            application: application.clone(),
+            settings: settings_if_installed("org.meridian.panel"),
+            interface: settings_if_installed("org.gnome.desktop.interface"),
+            solid: gtk::CssProvider::new(),
+            tray,
+            control_center,
+            panels: RefCell::default(),
+            tick: RefCell::default(),
+            listener: RefCell::default(),
+            apps_listener: RefCell::default(),
+        });
+        if let Some(display) = gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &panels.solid,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+        }
+        panels.add_actions();
+        panels.follow();
+        panels.follow_displays();
+        panels.tick_clock();
+        panels
+    }
+
+    fn follow_displays(self: &Rc<Self>) {
+        let Some(display) = gdk::Display::default() else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        display.monitors().connect_items_changed(move |_, _, _, _| {
+            if let Some(panels) = weak.upgrade() {
+                panels.match_displays();
+            }
+        });
+        self.match_displays();
+    }
+
+    fn match_displays(self: &Rc<Self>) {
+        let monitors: Vec<gdk::Monitor> = gdk::Display::default()
+            .map(|display| {
+                display
+                    .monitors()
+                    .iter::<gdk::Monitor>()
+                    .flatten()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut old = self.panels.take();
+        let panels = monitors
+            .iter()
+            .map(
+                |monitor| match old.iter().position(|panel| panel.monitor == *monitor) {
+                    Some(at) => old.remove(at),
+                    None => Panel::new(self, monitor),
+                },
+            )
+            .collect();
+        // The ones of displays gone give up what they had before the others
+        // are placed.
+        for panel in &old {
+            panel.clear_lanes();
+        }
+        drop(old);
+        self.panels.replace(panels);
+        self.apply_settings();
+    }
+
+    fn add_actions(self: &Rc<Self>) {
+        for &name in ACTIONS {
+            let action = gio::SimpleAction::new(name, None);
+            let panels = Rc::downgrade(self);
+            action.connect_activate(move |action, _| {
+                if let Some(panels) = panels.upgrade() {
+                    panels.run_action(&action.name(), false);
+                }
+            });
+            self.application.add_action(&action);
+        }
+    }
+
+    fn follow(self: &Rc<Self>) {
+        let panels = Rc::downgrade(self);
+        self.listener
+            .replace(Some(self.shell.wayland.connect_changed(move |change| {
+                let Some(panels) = panels.upgrade() else {
+                    return;
+                };
+                match change {
+                    Change::Windows => panels.show_app(),
+                    Change::Workspaces => panels.show_workspaces(),
+                    Change::Moved | Change::Pictures | Change::Copied => {}
+                }
+            })));
+        let panels = Rc::downgrade(self);
+        self.apps_listener
+            .replace(Some(self.shell.apps.connect_changed(move || {
+                if let Some(panels) = panels.upgrade() {
+                    panels.show_app();
+                }
+            })));
+        if let Some(interface) = &self.interface {
+            let panels = Rc::downgrade(self);
+            interface.connect_changed(None, move |_, _| {
+                if let Some(panels) = panels.upgrade() {
+                    if let Some(tick) = panels.tick.take() {
+                        tick.remove();
+                    }
+                    panels.tick_clock();
+                }
+            });
+        }
+        for settings in self.settings.iter().chain(room::behaviour().as_ref()) {
+            let panels = Rc::downgrade(self);
+            settings.connect_changed(None, move |_, _| {
+                if let Some(panels) = panels.upgrade() {
+                    panels.apply_settings();
+                }
+            });
+        }
+    }
+
+    fn string(&self, key: &str, fallback: &str) -> String {
+        self.settings.as_ref().map_or_else(
+            || fallback.to_owned(),
+            |settings| settings.string(key).into(),
+        )
+    }
+
+    fn flag(&self, key: &str, fallback: bool) -> bool {
+        self.settings
+            .as_ref()
+            .map_or(fallback, |settings| settings.boolean(key))
+    }
+
+    fn layout(&self, connector: &str) -> Vec<Placement> {
+        self.settings
+            .as_ref()
+            .map_or_else(meridian_applets::default_layout, |settings| {
+                meridian_applets::layout(settings, connector)
+            })
+    }
+
+    fn apply_settings(&self) {
+        let color = gdk::RGBA::parse(self.string("solid-color", "#000000").as_str())
+            .unwrap_or(gdk::RGBA::BLACK);
+        self.solid.load_from_string(&format!(
+            "window.panel.solid {{ background-color: {color}; color: {}; }}",
+            text_on(&color)
+        ));
+        let panels = self.panels.borrow();
+        for panel in panels.iter() {
+            panel.clear_lanes();
+        }
+        let mut placed_once: Vec<String> = Vec::new();
+        for panel in panels.iter() {
+            let layout: Vec<Placement> = self
+                .layout(&panel.connector)
+                .into_iter()
+                .filter(|placement| {
+                    let once =
+                        BuiltIn::find(placement.kind()).is_some_and(|built_in| built_in.once);
+                    !once || !placed_once.iter().any(|kind| kind == placement.kind())
+                })
+                .collect();
+            for placement in &layout {
+                if BuiltIn::find(placement.kind()).is_some_and(|built_in| built_in.once) {
+                    placed_once.push(placement.kind().to_owned());
+                }
+            }
+            panel.apply_settings(self, layout);
+        }
+        drop(panels);
+        if let Ok(now) = glib::DateTime::now_local() {
+            self.show_clock(&now);
+        }
+        self.show_workspaces();
+        self.show_app();
+    }
+
+    fn show_app(&self) {
+        let focused = self.focused();
+        let label = self.string("window-label", "title");
+        let with_icon = self.flag("window-icon", true);
+        for panel in self.panels.borrow().iter() {
+            for (_, applet) in panel.placed.borrow().iter() {
+                if let Applet::Window(window) = applet {
+                    window.show(&self.shell, focused.as_ref(), &label, with_icon);
+                }
+            }
+        }
+    }
+
+    fn show_workspaces(&self) {
+        let shown = self.shell.wayland.has_workspaces();
+        for panel in self.panels.borrow().iter() {
+            for (_, applet) in panel.placed.borrow().iter() {
+                if let Applet::Workspaces(dots) = applet {
+                    dots.show();
+                    dots.widget.set_visible(shown);
+                }
+            }
+        }
+    }
+
+    fn clock_flag(&self, key: &str, fallback: bool) -> bool {
+        self.interface
+            .as_ref()
+            .filter(|interface| has_key(interface, key))
+            .map_or(fallback, |interface| interface.boolean(key))
+    }
+
+    fn show_clock(&self, now: &glib::DateTime) {
+        let twelve_hour = self.interface.as_ref().is_some_and(|interface| {
+            has_key(interface, "clock-format") && interface.enum_("clock-format") == 1
+        });
+        let mut format = String::new();
+        if self.clock_flag("clock-show-weekday", false) {
+            format.push_str("%a ");
+        }
+        if self.clock_flag("clock-show-date", true) {
+            format.push_str("%b %-d ");
+        }
+        format.push_str(if twelve_hour { "%-l:%M" } else { "%H:%M" });
+        if self.clock_flag("clock-show-seconds", false) {
+            format.push_str(":%S");
+        }
+        if twelve_hour {
+            format.push_str(" %p");
+        }
+        let text = now.format(&format).unwrap_or_default();
+        for panel in self.panels.borrow().iter() {
+            for (_, applet) in panel.placed.borrow().iter() {
+                if let Applet::Clock(clock) = applet {
+                    clock.tick(&text, now);
+                }
+            }
+        }
+    }
+
+    fn tick_clock(self: &Rc<Self>) {
+        let Ok(now) = glib::DateTime::now_local() else {
+            return;
+        };
+        self.show_clock(&now);
+        let into_second = u64::try_from(now.microsecond() / 1000).unwrap_or(0);
+        let left = if self.clock_flag("clock-show-seconds", false) {
+            1000 - into_second
+        } else {
+            u64::try_from(60 - now.second()).unwrap_or(0) * 1000 - into_second
+        };
+        let panels = Rc::downgrade(self);
+        // A little past the turn, so that it has turned when the time is
+        // read.
+        let tick = glib::timeout_add_local_once(Duration::from_millis(left + 10), move || {
+            if let Some(panels) = panels.upgrade() {
+                panels.tick.replace(None);
+                panels.tick_clock();
+            }
+        });
+        self.tick.replace(Some(tick));
+    }
+
+    fn focused(&self) -> Option<Window> {
+        self.shell
+            .wayland
+            .windows()
+            .into_iter()
+            .find(|window| window.activated)
+    }
+
+    /// Restart, Shut Down and Log Out close every window, so they ask
+    /// first, then run again confirmed.
+    fn run_action(self: &Rc<Self>, name: &str, confirmed: bool) {
+        match (name, confirmed) {
+            ("new-window", _) => self.new_window(),
+            ("quit-app", _) => self.quit_app(),
+            ("settings", _) => open_settings(),
+            ("lock", _) => session::lock(),
+            ("suspend", _) => session::call_logind("Suspend"),
+            ("restart", true) => session::call_logind("Reboot"),
+            ("power-off", true) => session::call_logind("PowerOff"),
+            // Ending meridian ends the session it is.
+            ("log-out", true) => session::tell_meridian("quit"),
+            ("restart", false) => self.confirm(name, &gettext("Restart?"), &gettext("_Restart")),
+            ("power-off", false) => {
+                self.confirm(name, &gettext("Shut Down?"), &gettext("_Shut Down"));
+            }
+            ("log-out", false) => self.confirm(name, &gettext("Log Out?"), &gettext("_Log Out")),
+            _ => {}
+        }
+    }
+
+    fn new_window(&self) {
+        if let (Some(app), Some(display)) = (
+            self.focused()
+                .and_then(|window| self.shell.apps.for_app_id(&window.app_id)),
+            gdk::Display::default(),
+        ) {
+            apps::launch(&app, true, &display);
+        }
+    }
+
+    fn quit_app(&self) {
+        let Some(focused) = self.focused() else {
+            return;
+        };
+        for window in self.shell.wayland.windows() {
+            // A window without an app id stands for itself alone.
+            let of_app = if focused.app_id.is_empty() {
+                window.id == focused.id
+            } else {
+                window.app_id == focused.app_id
+            };
+            if of_app {
+                self.shell.wayland.close(window.id);
+            }
+        }
+    }
+
+    fn confirm(self: &Rc<Self>, action: &str, heading: &str, confirm_label: &str) {
+        let question = Question {
+            heading: heading.to_owned(),
+            body: gettext("Open windows close, and whatever is unsaved in them is lost."),
+            answer: confirm_label.to_owned(),
+            kind: Answer::Destructive,
+            answer_by_default: true,
+            extra: None,
+        };
+        let (panels, action) = (Rc::downgrade(self), action.to_owned());
+        question.ask(&self.shell, move || {
+            if let Some(panels) = panels.upgrade() {
+                panels.run_action(&action, true);
+            }
+        });
+    }
+}
+
+impl Drop for Panels {
+    fn drop(&mut self) {
+        if let Some(tick) = self.tick.take() {
+            tick.remove();
+        }
+        if let Some(listener) = self.listener.take() {
+            self.shell.wayland.disconnect(listener);
+        }
+        if let Some(listener) = self.apps_listener.take() {
+            self.shell.apps.disconnect(listener);
+        }
+        for name in ACTIONS {
+            self.application.remove_action(name);
+        }
+    }
+}
+
+struct Panel {
+    shell: Rc<Shell>,
+    settings: Option<gio::Settings>,
+    monitor: gdk::Monitor,
+    connector: String,
     window: gtk::Window,
     bar: gtk::CenterBox,
     body: gtk::Overlay,
-    solid: gtk::CssProvider,
     flares: Flares,
     lanes: [gtk::Box; 3],
     placed: RefCell<Vec<(Placement, Applet)>>,
-    tick: RefCell<Option<glib::SourceId>>,
-    focused: RefCell<Option<Window>>,
     hovered: RefCell<Option<gtk::Widget>>,
     lensed: RefCell<Vec<(gtk::Widget, glib::SignalHandlerId)>>,
-    listener: RefCell<Option<ListenerId>>,
-    apps_listener: RefCell<Option<u64>>,
     tray: Rc<Tray>,
-    control_center: Rc<ControlCenter>,
 }
 
 impl Panel {
-    pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
-        motion::add_timed_style(STYLE);
+    fn new(panels: &Panels, monitor: &gdk::Monitor) -> Rc<Self> {
+        let connector = monitor.connector().map(String::from).unwrap_or_default();
         let window = gtk::Window::builder()
-            .application(application)
+            .application(&panels.application)
             .title(gettext("Panel"))
             .css_classes(["panel"])
+            .name(css_name(&connector))
             .build();
         window.init_layer_shell();
         window.set_namespace(Some("panel"));
         window.set_layer(Layer::Top);
+        window.set_monitor(Some(monitor));
         for edge in [Edge::Top, Edge::Left, Edge::Right] {
             window.set_anchor(edge, true);
         }
@@ -99,10 +478,6 @@ impl Panel {
         // The app menu is for the window that has the focus, so clicking
         // the bar must leave it there.
         window.set_keyboard_mode(KeyboardMode::None);
-
-        let settings = settings_if_installed("org.meridian.panel");
-        let control_center = ControlCenter::new(shell, application, &window);
-        let tray = Tray::new(shell);
         let lanes = Lane::ALL.map(|_| gtk::Box::builder().css_classes(["panel-island"]).build());
         let bar = gtk::CenterBox::builder()
             .css_classes(["panel-bar"])
@@ -110,40 +485,23 @@ impl Panel {
             .center_widget(&lanes[1])
             .end_widget(&lanes[2])
             .build();
-        let parts: [&gtk::Widget; 3] = [
-            bar.upcast_ref(),
-            tray.widget.upcast_ref(),
-            control_center.button.upcast_ref(),
-        ];
-        for widget in parts {
-            menu::glass_tooltips(&shell.glass, widget);
-        }
-
+        menu::glass_tooltips(&panels.shell.glass, bar.upcast_ref());
         let panel = Rc::new(Self {
-            shell: Rc::clone(shell),
-            application: application.clone(),
-            settings,
-            interface: settings_if_installed("org.gnome.desktop.interface"),
-            solid: style_provider(&window),
-            flares: Flares::new(&window),
+            shell: Rc::clone(&panels.shell),
+            settings: panels.settings.clone(),
+            monitor: monitor.clone(),
+            flares: Flares::new(&window, &connector),
+            connector,
             body: framed(&window, &bar),
             window,
             bar,
             lanes,
             placed: RefCell::default(),
-            tick: RefCell::default(),
-            focused: RefCell::default(),
             hovered: RefCell::default(),
             lensed: RefCell::default(),
-            listener: RefCell::default(),
-            apps_listener: RefCell::default(),
-            tray,
-            control_center,
+            tray: Rc::clone(&panels.tray),
         });
-        panel.add_actions();
         panel.follow();
-        panel.tick_clock();
-        panel.apply_settings();
         panel.window.present();
         panel.fit_on_layout();
         panel
@@ -161,7 +519,7 @@ impl Panel {
         }
     }
 
-    fn follow_pointer(self: &Rc<Self>) {
+    fn follow(self: &Rc<Self>) {
         let motion = gtk::EventControllerMotion::new();
         let weak = Rc::downgrade(self);
         motion.connect_motion(move |_, x, y| {
@@ -181,6 +539,12 @@ impl Panel {
             }
         });
         self.bar.add_controller(motion);
+        let panel = Rc::downgrade(self);
+        menu::click_through(&self.window, move |picked, closed, button| {
+            if let Some(panel) = panel.upgrade() {
+                panel.open_through(picked, closed, button);
+            }
+        });
     }
 
     fn lens(self: &Rc<Self>) {
@@ -263,67 +627,6 @@ impl Panel {
         }
     }
 
-    fn add_actions(self: &Rc<Self>) {
-        for &name in ACTIONS {
-            let action = gio::SimpleAction::new(name, None);
-            let panel = Rc::downgrade(self);
-            action.connect_activate(move |action, _| {
-                if let Some(panel) = panel.upgrade() {
-                    panel.run_action(&action.name(), false);
-                }
-            });
-            self.application.add_action(&action);
-        }
-    }
-
-    fn follow(self: &Rc<Self>) {
-        self.follow_pointer();
-        let panel = Rc::downgrade(self);
-        menu::click_through(&self.window, move |picked, closed, button| {
-            if let Some(panel) = panel.upgrade() {
-                panel.open_through(picked, closed, button);
-            }
-        });
-        let panel = Rc::downgrade(self);
-        self.listener
-            .replace(Some(self.shell.wayland.connect_changed(move |change| {
-                let Some(panel) = panel.upgrade() else {
-                    return;
-                };
-                match change {
-                    Change::Windows => panel.show_app(),
-                    Change::Workspaces => panel.show_workspaces(),
-                    Change::Moved | Change::Pictures | Change::Copied => {}
-                }
-            })));
-        let panel = Rc::downgrade(self);
-        self.apps_listener
-            .replace(Some(self.shell.apps.connect_changed(move || {
-                if let Some(panel) = panel.upgrade() {
-                    panel.show_app();
-                }
-            })));
-        if let Some(interface) = &self.interface {
-            let panel = Rc::downgrade(self);
-            interface.connect_changed(None, move |_, _| {
-                if let Some(panel) = panel.upgrade() {
-                    if let Some(tick) = panel.tick.take() {
-                        tick.remove();
-                    }
-                    panel.tick_clock();
-                }
-            });
-        }
-        for settings in self.settings.iter().chain(room::behaviour().as_ref()) {
-            let panel = Rc::downgrade(self);
-            settings.connect_changed(None, move |_, _| {
-                if let Some(panel) = panel.upgrade() {
-                    panel.apply_settings();
-                }
-            });
-        }
-    }
-
     fn open_through(&self, picked: &gtk::Widget, closed: &gtk::Widget, button: u32) {
         if picked == closed || picked.is_ancestor(closed) {
             return;
@@ -354,72 +657,36 @@ impl Panel {
         )
     }
 
-    fn flag(&self, key: &str, fallback: bool) -> bool {
-        self.settings
-            .as_ref()
-            .map_or(fallback, |settings| settings.boolean(key))
-    }
-
-    fn show_app(&self) {
-        let focused = self
-            .shell
-            .wayland
-            .windows()
-            .into_iter()
-            .find(|window| window.activated);
-        let label = self.string("window-label", "title");
-        let with_icon = self.flag("window-icon", true);
-        for (_, applet) in self.placed.borrow().iter() {
-            if let Applet::Window(window) = applet {
-                window.show(&self.shell, focused.as_ref(), &label, with_icon);
-            }
-        }
-        self.focused.replace(focused);
-    }
-
-    fn show_workspaces(&self) {
-        let shown = self.shell.wayland.has_workspaces() && self.flag("show-workspaces", true);
-        for (_, applet) in self.placed.borrow().iter() {
-            if let Applet::Workspaces(dots) = applet {
-                dots.show();
-                dots.widget.set_visible(shown);
+    fn clear_lanes(&self) {
+        for lane in &self.lanes {
+            while let Some(child) = lane.first_child() {
+                lane.remove(&child);
             }
         }
     }
 
-    fn place_applets(&self) {
-        let layout = self
-            .settings
-            .as_ref()
-            .map_or_else(meridian_applets::default_layout, |settings| {
-                meridian_applets::layout(settings, meridian_applets::EVERY_DISPLAY)
-            });
+    fn place_applets(&self, panels: &Panels, layout: Vec<Placement>) {
         let mut old = self.placed.take();
         let mut placed: Vec<(Placement, Applet)> = Vec::new();
         for placement in layout {
-            let once = BuiltIn::find(placement.kind()).is_some_and(|built_in| built_in.once);
-            if placed.iter().any(|(other, _)| {
-                other.instance == placement.instance || (once && other.kind() == placement.kind())
-            }) {
+            if placed
+                .iter()
+                .any(|(other, _)| other.instance == placement.instance)
+            {
                 continue;
             }
             let kept = old
                 .iter()
                 .position(|(other, _)| other.instance == placement.instance)
                 .map(|at| old.remove(at).1);
-            let Some(applet) = kept.or_else(|| self.make_applet(placement.kind())) else {
+            let Some(applet) = kept.or_else(|| make_applet(panels, placement.kind())) else {
                 tracing::warn!("no applet {:?} to place", placement.instance);
                 continue;
             };
             placed.push((placement, applet));
         }
-        for lane in &self.lanes {
-            while let Some(child) = lane.first_child() {
-                lane.remove(&child);
-            }
-        }
         for (placement, applet) in &placed {
-            let lane = &self.lanes[lane_index(placement.lane)];
+            let lane = &self.lanes[placement.lane.index()];
             if placement.lane == Lane::Center
                 && let Some(balance) = applet.balance()
             {
@@ -434,26 +701,7 @@ impl Panel {
         self.placed.replace(placed);
     }
 
-    fn make_applet(&self, kind: &str) -> Option<Applet> {
-        let shell = &self.shell;
-        let applet = match kind {
-            "search" => Applet::Search(applets::search()),
-            "workspaces" => Applet::Workspaces(Dots::new(&shell.wayland)),
-            "window" => Applet::Window(FocusedWindow::new()),
-            "clock" => Applet::Clock(Clock::new(shell, self.settings.as_ref())),
-            "privacy" => Applet::Privacy(Privacy::new(shell)),
-            "keyboard-layout" => Applet::KeyboardLayout(KeyboardLayout::new(shell)),
-            "tray" => return Some(Applet::Tray(Rc::clone(&self.tray))),
-            "control-center" => {
-                return Some(Applet::ControlCenter(Rc::clone(&self.control_center)));
-            }
-            _ => return None,
-        };
-        menu::glass_tooltips(&shell.glass, &applet.widget());
-        Some(applet)
-    }
-
-    fn apply_settings(&self) {
+    fn apply_settings(&self, panels: &Panels, layout: Vec<Placement>) {
         let style = self.string("style", "scheme");
         for name in ["scheme", "solid", "floating", "floating-bar", "attached"] {
             if style == name {
@@ -462,12 +710,6 @@ impl Panel {
                 self.window.remove_css_class(name);
             }
         }
-        let color = gdk::RGBA::parse(self.string("solid-color", "#000000").as_str())
-            .unwrap_or(gdk::RGBA::BLACK);
-        self.solid.load_from_string(&format!(
-            "window.panel.solid {{ background-color: {color}; color: {}; }}",
-            text_on(&color)
-        ));
         for island in &self.lanes {
             if style == "floating" {
                 self.shell.glass.make(island, Corners::Pill, Tier::Bar);
@@ -491,147 +733,62 @@ impl Panel {
         } else {
             self.shell.glass.unmake(&self.window);
         }
-        self.place_applets();
-        if let Ok(now) = glib::DateTime::now_local() {
-            self.show_clock(&now);
-        }
+        self.place_applets(panels, layout);
         // A window keeps the size it had, and the bar gets shorter too.
         self.window.set_default_size(1, 1);
         self.fit_zone();
         self.fit_width();
-        self.show_workspaces();
-        self.show_app();
     }
+}
 
-    fn clock_flag(&self, key: &str, fallback: bool) -> bool {
-        self.interface
-            .as_ref()
-            .filter(|interface| has_key(interface, key))
-            .map_or(fallback, |interface| interface.boolean(key))
+impl Drop for Panel {
+    fn drop(&mut self) {
+        self.window.destroy();
     }
+}
 
-    fn show_clock(&self, now: &glib::DateTime) {
-        let twelve_hour = self.interface.as_ref().is_some_and(|interface| {
-            has_key(interface, "clock-format") && interface.enum_("clock-format") == 1
-        });
-        let mut format = String::new();
-        if self.clock_flag("clock-show-weekday", false) {
-            format.push_str("%a ");
-        }
-        if self.clock_flag("clock-show-date", true) {
-            format.push_str("%b %-d ");
-        }
-        format.push_str(if twelve_hour { "%-l:%M" } else { "%H:%M" });
-        if self.clock_flag("clock-show-seconds", false) {
-            format.push_str(":%S");
-        }
-        if twelve_hour {
-            format.push_str(" %p");
-        }
-        let text = now.format(&format).unwrap_or_default();
-        for (_, applet) in self.placed.borrow().iter() {
-            if let Applet::Clock(clock) = applet {
-                clock.tick(&text, now);
-            }
-        }
-    }
+fn open_settings() {
+    let (Some(settings), Some(display)) = (
+        gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop"),
+        gdk::Display::default(),
+    ) else {
+        tracing::warn!("meridian-settings is not installed");
+        return;
+    };
+    apps::launch(&settings, false, &display);
+}
 
-    fn tick_clock(self: &Rc<Self>) {
-        let Ok(now) = glib::DateTime::now_local() else {
-            return;
-        };
-        self.show_clock(&now);
-        let into_second = u64::try_from(now.microsecond() / 1000).unwrap_or(0);
-        let left = if self.clock_flag("clock-show-seconds", false) {
-            1000 - into_second
-        } else {
-            u64::try_from(60 - now.second()).unwrap_or(0) * 1000 - into_second
-        };
-        let panel = Rc::downgrade(self);
-        // A little past the turn, so that it has turned when the time is
-        // read.
-        let tick = glib::timeout_add_local_once(Duration::from_millis(left + 10), move || {
-            if let Some(panel) = panel.upgrade() {
-                panel.tick.replace(None);
-                panel.tick_clock();
-            }
-        });
-        self.tick.replace(Some(tick));
-    }
-
-    /// Restart, Shut Down and Log Out close every window, so they ask
-    /// first, then run again confirmed.
-    fn run_action(self: &Rc<Self>, name: &str, confirmed: bool) {
-        match (name, confirmed) {
-            ("new-window", _) => self.new_window(),
-            ("quit-app", _) => self.quit_app(),
-            ("settings", _) => self.open_settings(),
-            ("lock", _) => session::lock(),
-            ("suspend", _) => session::call_logind("Suspend"),
-            ("restart", true) => session::call_logind("Reboot"),
-            ("power-off", true) => session::call_logind("PowerOff"),
-            // Ending meridian ends the session it is.
-            ("log-out", true) => session::tell_meridian("quit"),
-            ("restart", false) => self.confirm(name, &gettext("Restart?"), &gettext("_Restart")),
-            ("power-off", false) => {
-                self.confirm(name, &gettext("Shut Down?"), &gettext("_Shut Down"));
-            }
-            ("log-out", false) => self.confirm(name, &gettext("Log Out?"), &gettext("_Log Out")),
-            _ => {}
+fn make_applet(panels: &Panels, kind: &str) -> Option<Applet> {
+    let shell = &panels.shell;
+    let applet = match kind {
+        "search" => Applet::Search(applets::search()),
+        "workspaces" => Applet::Workspaces(Dots::new(&shell.wayland)),
+        "window" => Applet::Window(FocusedWindow::new()),
+        "clock" => Applet::Clock(Clock::new(shell, panels.settings.as_ref())),
+        "privacy" => Applet::Privacy(Privacy::new(shell)),
+        "keyboard-layout" => Applet::KeyboardLayout(KeyboardLayout::new(shell)),
+        "tray" => return Some(Applet::Tray(Rc::clone(&panels.tray))),
+        "control-center" => {
+            return Some(Applet::ControlCenter(Rc::clone(&panels.control_center)));
         }
-    }
+        _ => return None,
+    };
+    menu::glass_tooltips(&shell.glass, &applet.widget());
+    Some(applet)
+}
 
-    fn open_settings(&self) {
-        if let Some(settings) = gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop") {
-            apps::launch(&settings, false, &WidgetExt::display(&self.window));
-        } else {
-            tracing::warn!("meridian-settings is not installed");
-        }
-    }
-
-    fn new_window(&self) {
-        let focused = self.focused.borrow();
-        if let Some(app) = focused
-            .as_ref()
-            .and_then(|window| self.shell.apps.for_app_id(&window.app_id))
-        {
-            apps::launch(&app, true, &WidgetExt::display(&self.window));
-        }
-    }
-
-    fn quit_app(&self) {
-        let Some(focused) = self.focused.borrow().clone() else {
-            return;
-        };
-        for window in self.shell.wayland.windows() {
-            // A window without an app id stands for itself alone.
-            let of_app = if focused.app_id.is_empty() {
-                window.id == focused.id
+fn css_name(connector: &str) -> String {
+    let name: String = connector
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character
             } else {
-                window.app_id == focused.app_id
-            };
-            if of_app {
-                self.shell.wayland.close(window.id);
+                '-'
             }
-        }
-    }
-
-    fn confirm(self: &Rc<Self>, action: &str, heading: &str, confirm_label: &str) {
-        let question = Question {
-            heading: heading.to_owned(),
-            body: gettext("Open windows close, and whatever is unsaved in them is lost."),
-            answer: confirm_label.to_owned(),
-            kind: Answer::Destructive,
-            answer_by_default: true,
-            extra: None,
-        };
-        let (panel, action) = (Rc::downgrade(self), action.to_owned());
-        question.ask(&self.shell, move || {
-            if let Some(panel) = panel.upgrade() {
-                panel.run_action(&action, true);
-            }
-        });
-    }
+        })
+        .collect();
+    format!("panel-{name}")
 }
 
 fn style_provider(window: &gtk::Window) -> gtk::CssProvider {
@@ -646,13 +803,15 @@ fn style_provider(window: &gtk::Window) -> gtk::CssProvider {
 
 struct Flares {
     style: gtk::CssProvider,
+    window: String,
     width: Cell<Option<i32>>,
 }
 
 impl Flares {
-    fn new(window: &gtk::Window) -> Self {
+    fn new(window: &gtk::Window, connector: &str) -> Self {
         Self {
             style: style_provider(window),
+            window: css_name(connector),
             width: Cell::default(),
         }
     }
@@ -669,9 +828,10 @@ impl Flares {
         let fill = "var(--glass-fill, var(--window-bg-color))";
         let side = |at: &str| {
             format!(
-                "window.panel.attached .panel-flare.{at} {{ min-width: {width}px; \
+                "window#{}.panel.attached .panel-flare.{at} {{ min-width: {width}px; \
                  min-height: {width}px; background-image: radial-gradient(circle {width}px \
                  at {} 100%, transparent {}px, {fill} {}px); }}",
+                self.window,
                 if at == "start" { "0" } else { "100%" },
                 f64::from(width) - 0.5,
                 f64::from(width) + 0.5,
@@ -731,32 +891,6 @@ fn framed(window: &gtk::Window, bar: &gtk::CenterBox) -> gtk::Overlay {
     });
     window.set_child(Some(&body));
     body
-}
-
-impl Drop for Panel {
-    fn drop(&mut self) {
-        if let Some(tick) = self.tick.take() {
-            tick.remove();
-        }
-        if let Some(listener) = self.listener.take() {
-            self.shell.wayland.disconnect(listener);
-        }
-        if let Some(listener) = self.apps_listener.take() {
-            self.shell.apps.disconnect(listener);
-        }
-        for name in ACTIONS {
-            self.application.remove_action(name);
-        }
-        self.window.destroy();
-    }
-}
-
-fn lane_index(lane: Lane) -> usize {
-    match lane {
-        Lane::Start => 0,
-        Lane::Center => 1,
-        Lane::End => 2,
-    }
 }
 
 fn applet(picked: &gtk::Widget) -> Option<gtk::Widget> {
