@@ -30,13 +30,14 @@ window.panel.floating .panel-island,
 window.panel.floating-bar .panel-bar {
     background-color: alpha(var(--window-bg-color), 0.92);
     border-radius: 99px;
-    box-shadow: 0 1px 3px alpha(black, 0.25), inset 0 0 0 1px alpha(var(--window-fg-color), 0.06);
+    box-shadow: inset 0 0 0 1px alpha(var(--window-fg-color), 0.06), var(--shadow-bar);
 }
 /* Flared out into the top edge, the flares, drawn as wide as there is room
    for, in the bar's own colour, glass or not. */
 window.panel.attached .panel-body {
     border-radius: 0 0 12px 12px;
     background-color: var(--window-bg-color);
+    box-shadow: var(--shadow-bar);
 }
 window.panel.attached .panel-bar {
     padding: 0 6px;

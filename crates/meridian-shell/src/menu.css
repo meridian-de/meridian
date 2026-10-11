@@ -8,7 +8,7 @@ popover.card-menu > contents {
     background: none;
     border: none;
     border-radius: 36px;
-    box-shadow: 0 2px 6px alpha(black, 0.25);
+    box-shadow: var(--shadow-menu);
 }
 popover.card-menu.downward > contents {
     margin: 8px 12px 16px;

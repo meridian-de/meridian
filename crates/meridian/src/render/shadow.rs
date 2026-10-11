@@ -85,7 +85,8 @@ const INACTIVE: Look = Look {
 };
 
 impl Look {
-    /// A card's, as data/glass.css has it: 0 4px 16px black at 0.2.
+    /// A card's, as `--shadow-card` in data/glass.css has it: 0 4px 16px
+    /// black at 0.2.
     const fn card(radius: i32) -> Self {
         // One layer; the second lets nothing through.
         Self {

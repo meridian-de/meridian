@@ -16,7 +16,7 @@ popover.shell-menu > contents {
     border-radius: 36px;
     background-color: var(--card-background);
     color: var(--card-foreground);
-    box-shadow: inset 0 0 0 1px var(--card-rim), 0 2px 4px alpha(black, 0.2);
+    box-shadow: inset 0 0 0 1px var(--card-rim), var(--shadow-card);
 }
 .control-center button {
     color: inherit;

@@ -696,6 +696,30 @@ fn restart_asks_first() {
 }
 
 #[test]
+fn a_question_s_card_has_its_rim() {
+    let panel = Panel::start();
+    panel.ask("restart");
+    let image = panel.screenshot();
+    let (width, height) = (
+        i32::try_from(image.width).expect("a width"),
+        i32::try_from(image.height).expect("a height"),
+    );
+    let card = [0x36, 0x36, 0x3A];
+    let y = height / 2;
+    let edge = (0..width / 2)
+        .rev()
+        .find(|&x| image.pixel(x, y) != card)
+        .expect("the card's edge");
+    let rim = image.pixel(edge, y);
+    assert!(
+        rim.iter()
+            .zip([0x42, 0x42, 0x47])
+            .all(|(&rim, wanted)| rim.abs_diff(wanted) <= 6),
+        "the card ends in {rim:?}"
+    );
+}
+
+#[test]
 fn a_question_left_goes_as_one_with_its_card() {
     let panel = Panel::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),
@@ -2446,3 +2470,4 @@ fn clipboard_on_the_bar_opens_the_history() {
     compositor.click(x, 16);
     wait_until("the history", || panel.card_top(x - 100).is_some());
 }
+

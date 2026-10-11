@@ -322,8 +322,15 @@ fn a_long_message_wraps_on_a_narrow_card() {
     let (width, height) = (picture.width.cast_signed(), picture.height.cast_signed());
     // Above the card: the screen dimmed.
     let dimmed = picture.pixel(2, 2);
+    // Its shadow only darkens the screen around it a little.
     let card = (0..width)
-        .filter(|&x| picture.pixel(x, height / 2) != dimmed)
+        .filter(|&x| {
+            picture
+                .pixel(x, height / 2)
+                .iter()
+                .zip(dimmed)
+                .any(|(&shown, dimmed)| shown.abs_diff(dimmed) > 40)
+        })
         .collect::<Vec<_>>();
     let (first, last) = (card[0], card[card.len() - 1]);
     assert!(last - first < 480, "a card {} wide", last - first);
