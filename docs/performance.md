@@ -47,7 +47,9 @@ The focused window's app, in its systemd scope, is put ahead of the apps next
 to it:
 
 - **CPU**: when the CPU is fully busy, background apps wait longer. On by
-  default.
+  default. Where a resource daemon that weighs apps by the window in use
+  runs, it is told which app that is, and its own weights for the CPU and
+  the disk are the ones kept.
 - **Graphics memory**: when VRAM runs out, background apps are moved to
   system memory first. On by default. This needs the kernel's dmem cgroup
   controller and the `meridian-dmem` system service, which keeps memory for

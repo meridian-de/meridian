@@ -287,6 +287,38 @@ fn kept_before(cgroup: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&before[..length]).into_owned())
 }
 
+fn inactive_since(cgroup: &Path) -> Option<i64> {
+    let mut since = [0; 24];
+    let length = rustix::fs::getxattr(cgroup, "user.xdg.inactive-since", &mut since[..]).ok()?;
+    std::str::from_utf8(&since[..length]).ok()?.parse().ok()
+}
+
+#[test]
+fn the_unit_in_use_is_marked_for_resource_daemons() {
+    let tree = Tree::new(false, true);
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    let heard = fake_systemd(&bus);
+    let session = tree.session(Some(&bus));
+    let next = || heard.recv_timeout(WAIT).expect("a weight set");
+
+    tree.put_in("a");
+    let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
+    assert_eq!(next(), "app-a.scope true CPUWeight=400");
+    wait_until(
+        || inactive_since(&tree.unit("a")) == Some(-1),
+        "a marked in use",
+    );
+    tree.put_in("b");
+    let (_b, _) = session.open_window(Solid::new("b", 0x0000FF));
+    next();
+    next();
+    wait_until(
+        || inactive_since(&tree.unit("b")) == Some(-1),
+        "b marked in use",
+    );
+    assert!(inactive_since(&tree.unit("a")).is_some_and(|since| since > 0));
+}
+
 #[test]
 fn a_unit_has_its_own_weight_back_once_its_app_loses_the_focus() {
     let tree = Tree::new(false, true);

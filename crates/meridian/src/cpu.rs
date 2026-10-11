@@ -6,6 +6,14 @@
 //! The weight a unit had before is kept on its cgroup, which goes with the
 //! unit, and given back as it loses the focus; a Meridian started again
 //! gives back what one before it left weighted.
+//!
+//! The cgroup is also marked in use or not in the shared
+//! `user.xdg.inactive-since` attribute, for resource daemons that watch
+//! app.slice and weigh a unit themselves, CPU and IO, each time its cgroup's
+//! extended attributes change. Writing the weight-before attribute alone
+//! wakes such a daemon too, which then weighs the unit as not in use. The
+//! mark is written after the weight, so where one runs its weights are the
+//! ones that stay, rather than whichever reached systemd last.
 
 use std::{
     fs,
@@ -36,6 +44,8 @@ const UNSET: u64 = u64::MAX;
 /// The extended attribute on a weighted unit's cgroup that keeps the weight
 /// it had before.
 const BEFORE: &str = "user.meridian.cpu-weight";
+
+const INACTIVE_SINCE: &str = "user.xdg.inactive-since";
 
 pub struct Cpu {
     teller: mpsc::Sender<(String, bool)>,
@@ -129,6 +139,7 @@ fn weigh(bus: &gio::DBusConnection, apps: &Path, unit: &str) {
         let _ = rustix::fs::setxattr(&cgroup, BEFORE, before.as_bytes(), XattrFlags::CREATE);
     }
     set(bus, unit, WEIGHT);
+    mark_inactive_since(&cgroup, -1);
 }
 
 fn give_back(bus: &gio::DBusConnection, apps: &Path, unit: &str) {
@@ -141,6 +152,17 @@ fn give_back(bus: &gio::DBusConnection, apps: &Path, unit: &str) {
         .unwrap_or(UNSET);
     set(bus, unit, weight);
     let _ = rustix::fs::removexattr(&cgroup, BEFORE);
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    mark_inactive_since(&cgroup, now.tv_sec * 1_000_000 + now.tv_nsec / 1000);
+}
+
+fn mark_inactive_since(cgroup: &Path, microseconds: i64) {
+    let _ = rustix::fs::setxattr(
+        cgroup,
+        INACTIVE_SINCE,
+        microseconds.to_string().as_bytes(),
+        XattrFlags::empty(),
+    );
 }
 
 fn weight_of(cgroup: &Path) -> u64 {
