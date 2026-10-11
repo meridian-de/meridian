@@ -28,6 +28,7 @@ pub struct Lanes {
     panel: gio::Settings,
     groups: [adw::PreferencesGroup; 3],
     display: adw::ComboRow,
+    display_group: adw::PreferencesGroup,
     own_layout: adw::SwitchRow,
     connectors: RefCell<Vec<String>>,
     shuffle: Rc<Shuffle>,
@@ -39,6 +40,7 @@ impl Lanes {
             panel: panel.clone(),
             groups: ["lane_start", "lane_center", "lane_end"].map(|id| object(builder, id)),
             display: object(builder, "applets_display"),
+            display_group: object(builder, "applets_display_group"),
             own_layout: object(builder, "own_layout"),
             connectors: RefCell::default(),
             shuffle: Rc::default(),
@@ -123,7 +125,7 @@ impl Lanes {
         self.display.set_model(Some(&names));
         self.display
             .set_selected(u32::try_from(selected).unwrap_or(0));
-        self.display.set_visible(monitors.len() > 1);
+        self.display_group.set_visible(monitors.len() > 1);
     }
 
     fn connector(&self) -> String {
@@ -1089,10 +1091,14 @@ fn drag_from(row: &adw::ActionRow, instance: &str, shuffle: &Rc<Shuffle>) {
         let picture =
             gtk::Picture::for_paintable(&gtk::WidgetPaintable::new(Some(&row)).current_image());
         picture.set_size_request(row.width(), row.height());
-        picture.set_overflow(gtk::Overflow::Hidden);
-        picture.add_css_class("card");
+        // Its own drawing is not clipped to its corners, a child's is.
+        let card = gtk::Box::builder()
+            .overflow(gtk::Overflow::Hidden)
+            .css_classes(["card"])
+            .build();
+        card.append(&picture);
         if let Ok(icon) = gtk::DragIcon::for_drag(drag).downcast::<gtk::DragIcon>() {
-            icon.set_child(Some(&picture));
+            icon.set_child(Some(&card));
         }
         let (x, y) = taken_at.get();
         drag.set_hotspot(x as i32, y as i32);

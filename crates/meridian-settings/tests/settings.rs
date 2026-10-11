@@ -2375,9 +2375,9 @@ mod panel_applets {
     #[test]
     fn a_display_with_applets_of_its_own() {
         // In a window 1500 high, on the first of two displays.
-        const DISPLAY: i32 = 608;
-        const OWN_LAYOUT: i32 = 663;
-        const REMOVE_SEARCH: (i32, i32) = (845, 781);
+        const DISPLAY: i32 = 632;
+        const OWN_LAYOUT: i32 = 687;
+        const REMOVE_SEARCH: (i32, i32) = (845, 805);
         let settings = Settings::start(Session::builder().size(1600, 1500).outputs(2))
             .tall(1500)
             .at(Page::Panel);

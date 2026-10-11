@@ -50,6 +50,7 @@ pub fn page() -> gtk::Widget {
             for id in [
                 "bar_group",
                 "applets_group",
+                "applets_display_group",
                 "lane_start",
                 "lane_center",
                 "lane_end",
