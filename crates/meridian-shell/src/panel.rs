@@ -216,13 +216,23 @@ impl Panels {
                 }
             });
         }
-        for settings in self.settings.iter().chain(room::behaviour().as_ref()) {
+        let apply = |settings: &gio::Settings, key: Option<&str>| {
             let panels = Rc::downgrade(self);
-            settings.connect_changed(None, move |_, _| {
+            settings.connect_changed(key, move |_, _| {
                 if let Some(panels) = panels.upgrade() {
                     panels.apply_settings();
                 }
             });
+        };
+        if let Some(settings) = &self.settings {
+            apply(settings, None);
+        }
+        // Only the room kept around tiles: laid out again, the bar closes
+        // its menus.
+        if let Some(behaviour) = room::behaviour() {
+            for key in room::KEYS {
+                apply(&behaviour, Some(key));
+            }
         }
     }
 

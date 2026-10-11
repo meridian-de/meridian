@@ -2125,6 +2125,21 @@ fn glass_and_the_microphone_are_switched_from_their_controls() {
     assert_eq!(muted.parameters.get::<(bool,)>(), Some((true,)));
 }
 
+#[test]
+fn a_behaviour_switched_from_the_card_leaves_it_open() {
+    let center = Center::start();
+    set_control_center(&center, "layout", "[('performance-overlay', 'medium')]");
+    center.open_menu();
+    center.click(NETWORK_TOGGLE);
+    wait_until("the overlay switched", || {
+        center.setting("org.meridian.behaviour", "performance-overlay") == "true"
+    });
+    center.click(NETWORK_TOGGLE);
+    wait_until("the overlay switched back on the card", || {
+        center.setting("org.meridian.behaviour", "performance-overlay") == "false"
+    });
+}
+
 fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
     let image = center.screenshot();
     let lit: Vec<i32> = (560..760)

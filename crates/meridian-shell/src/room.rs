@@ -9,6 +9,9 @@ thread_local! {
     static BEHAVIOUR: Option<gio::Settings> = settings_if_installed("org.meridian.behaviour");
 }
 
+/// What of `org.meridian.behaviour` the room depends on.
+pub const KEYS: [&str; 2] = ["edge-tiling", "tile-gap-outer"];
+
 /// `org.meridian.behaviour`, when it is installed.
 pub fn behaviour() -> Option<gio::Settings> {
     BEHAVIOUR.with(Clone::clone)
