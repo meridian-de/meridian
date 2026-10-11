@@ -2641,6 +2641,45 @@ mod panel_applets {
     }
 
     #[test]
+    fn an_applet_put_in_while_the_page_is_open() {
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/weather')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                ),
+            |session| {
+                std::fs::create_dir_all(session.directory().join("data/meridian/applets"))
+                    .expect("the applets folder");
+            },
+        )
+        .tall(1500)
+        .at(Page::Panel);
+        let compositor = settings.session.compositor();
+        let not_found = band(&compositor.screenshot(), 650, 45);
+        let folder = settings
+            .session
+            .directory()
+            .join("data/meridian/applets/weather");
+        std::fs::create_dir_all(&folder).expect("the applet's folder");
+        std::fs::write(
+            folder.join("applet.ini"),
+            "[Applet]\nId=someone/weather\nName=Weather\nDescription=The weather\nExec=run\n",
+        )
+        .expect("the manifest");
+        wait_until("the row naming the weather", || {
+            band(&compositor.screenshot(), 650, 45) != not_found
+        });
+    }
+
+    #[test]
     fn the_rows_make_way_for_one_dragged() {
         let settings = settings();
         let compositor = settings.session.compositor();

@@ -4,6 +4,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    path::PathBuf,
     rc::Rc,
 };
 
@@ -64,6 +65,7 @@ impl Lanes {
             }
         });
         glib::spawn_future_local(look_for_programs());
+        Watch::while_shown(lanes.groups[0].upcast_ref());
         lanes.list_displays();
         if let Some(display) = gdk::Display::default() {
             let weak = Rc::downgrade(&lanes);
@@ -342,6 +344,7 @@ impl DockApplets {
             }
         });
         glib::spawn_future_local(look_for_programs());
+        Watch::while_shown(applets.group.upcast_ref());
         let weak = Rc::downgrade(&applets);
         dock.connect_changed(Some(meridian_applets::DOCK_APPLETS), move |_, _| {
             if let Some(applets) = weak.upgrade() {
@@ -425,6 +428,112 @@ pub async fn look_for_programs() {
             show();
         }
     });
+}
+
+/// How long the folders programs are put in stay unchanged before they
+/// are looked in again: copying an applet in changes them many times.
+const SETTLED: std::time::Duration = std::time::Duration::from_millis(300);
+
+#[derive(Default)]
+struct Watch {
+    monitors: RefCell<Vec<gio::FileMonitor>>,
+    settling: RefCell<Option<glib::SourceId>>,
+    shown: Cell<bool>,
+}
+
+impl Watch {
+    fn while_shown(shown: &gtk::Widget) {
+        let watch = Rc::new(Self::default());
+        {
+            let watch = Rc::clone(&watch);
+            shown.connect_map(move |_| {
+                watch.shown.set(true);
+                watch.start();
+            });
+        }
+        shown.connect_unmap(move |_| watch.stop());
+    }
+
+    fn start(self: &Rc<Self>) {
+        let Some(panel) = installed_settings(meridian_applets::PANEL_SCHEMA) else {
+            return;
+        };
+        let roots: Vec<PathBuf> = std::iter::once(program::local_folder())
+            .chain(
+                sources::sources(&panel)
+                    .into_iter()
+                    .filter(|source| source.kind == sources::Kind::Folder)
+                    .map(|source| source.folder()),
+            )
+            .collect();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Ok(folders) = gio::spawn_blocking(move || with_subfolders(roots)).await else {
+                return;
+            };
+            let Some(watch) = weak.upgrade().filter(|watch| watch.shown.get()) else {
+                return;
+            };
+            let monitors = folders
+                .iter()
+                .filter_map(|folder| {
+                    let monitor = gio::File::for_path(folder)
+                        .monitor_directory(
+                            gio::FileMonitorFlags::WATCH_MOVES,
+                            gio::Cancellable::NONE,
+                        )
+                        .ok()?;
+                    let weak = Rc::downgrade(&watch);
+                    monitor.connect_changed(move |_, _, _, _| {
+                        if let Some(watch) = weak.upgrade() {
+                            watch.changed();
+                        }
+                    });
+                    Some(monitor)
+                })
+                .collect();
+            watch.monitors.replace(monitors);
+        });
+    }
+
+    fn changed(self: &Rc<Self>) {
+        if let Some(waiting) = self.settling.take() {
+            waiting.remove();
+        }
+        let weak = Rc::downgrade(self);
+        self.settling
+            .replace(Some(glib::timeout_add_local_once(SETTLED, move || {
+                if let Some(watch) = weak.upgrade() {
+                    watch.settling.take();
+                    glib::spawn_future_local(look_for_programs());
+                    watch.start();
+                }
+            })));
+    }
+
+    fn stop(&self) {
+        self.shown.set(false);
+        self.monitors.take();
+        if let Some(waiting) = self.settling.take() {
+            waiting.remove();
+        }
+    }
+}
+
+fn with_subfolders(folders: Vec<PathBuf>) -> Vec<PathBuf> {
+    folders
+        .into_iter()
+        .flat_map(|folder| {
+            let inside: Vec<PathBuf> = std::fs::read_dir(&folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect();
+            std::iter::once(folder).chain(inside)
+        })
+        .collect()
 }
 
 fn show_found(show: impl Fn() + 'static) {
