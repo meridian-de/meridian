@@ -23,7 +23,7 @@ use smithay::{
 use crate::{
     animation::{Animated, Kind, Pose, Spring},
     control::WindowChange,
-    layers::{self, usable_area},
+    layers::{self, area_above_keys, usable_area},
     render::SurfaceHit,
     render::lamp::Lamp,
     render::snapshot::Reshaped,
@@ -1084,7 +1084,7 @@ impl State {
         window.gapped = window.fit != Fit::Floating && gaps != TileGaps::default();
         window.tell_states();
         let area = match &window.fullscreen_on {
-            Some(output) => Some(output_area(output)),
+            Some(output) => Some(area_above_keys(output)),
             None => window.fit.area(gaps),
         };
         let (location, size) = match (area, window.floating.or(made_up)) {

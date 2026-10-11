@@ -15,7 +15,7 @@ use support::{
     Heard, SIZE, Session, Solid, close_to,
     heard::Touching,
     locker::Locker,
-    solid::{Layered, Running},
+    solid::{Layered, Running, TEXT_CURSOR},
     wait_until,
 };
 
@@ -197,4 +197,56 @@ fn over_the_lock_screen_it_shows_and_takes_fingers() {
         .wait_since(mark, "the finger on the keys", |heard| {
             matches!(heard, Heard::Touch(Touching::Down { .. }))
         });
+}
+
+#[test]
+fn a_maximized_window_is_fitted_above_the_keys_and_back() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let (_editor, editor) = editor(&session);
+    session.maximize(editor, Switch::On);
+    session.settle();
+    let full = session.window(editor).height;
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    wait_until(
+        || session.window(editor).height == full - KEYS_HEIGHT,
+        "the window fitted above the keys",
+    );
+    session.request(Request::OnScreenKeyboard(Some(Switch::Off)));
+    wait_until(
+        || session.window(editor).height == full,
+        "the window filling the display again",
+    );
+}
+
+#[test]
+fn a_floating_window_glides_up_to_keep_its_cursor_above_the_keys_and_back() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let (_editor, editor) = editor(&session);
+    session.move_window(editor, 100, 400);
+    session.settle();
+    let window = session.window(editor);
+    let (_, cursor_y, _, cursor_height) = TEXT_CURSOR;
+    // Below the window's titlebar, where its surface starts.
+    let cursor_bottom = |window: &meridian::control::WindowInfo| {
+        window.y + window.height - 200 + cursor_y + cursor_height
+    };
+    let keys_top = SIZE.1 - KEYS_HEIGHT;
+    assert!(
+        cursor_bottom(&window) > keys_top,
+        "the cursor above the keys already"
+    );
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    session.settle();
+    let glided = session.window(editor);
+    assert!(
+        cursor_bottom(&glided) < keys_top && glided.height == window.height,
+        "{glided:?}"
+    );
+    session.request(Request::OnScreenKeyboard(Some(Switch::Off)));
+    wait_until(
+        || session.window(editor).y == window.y,
+        "the window back where it was",
+    );
 }

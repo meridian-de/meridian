@@ -98,7 +98,18 @@ fn on_primary(layer: &LayerSurface) -> bool {
 pub fn usable_area(output: &Output) -> Rectangle<i32, Logical> {
     let mut zone = layer_map_for_output(output).non_exclusive_zone();
     zone.loc += output.current_location();
+    let keys = area_above_keys(output);
+    let bottom = (zone.loc.y + zone.size.h).min(keys.loc.y + keys.size.h);
+    zone.size.h = bottom - zone.loc.y;
     zone
+}
+
+/// All of an output but what the on-screen keyboard takes along its bottom
+/// while up.
+pub fn area_above_keys(output: &Output) -> Rectangle<i32, Logical> {
+    let mut area = crate::shell::output_area(output);
+    area.size.h -= on_screen_keyboard::keyboard_room(output);
+    area
 }
 
 /// Whether a surface has something to show.
@@ -271,6 +282,9 @@ impl WlrLayerShellHandler for State {
             .retain(|layer| layer.layer_surface() != &surface);
         if let Some((output, layer)) = self.layer_of(surface.wl_surface()) {
             layer_map_for_output(&output).unmap_layer(&layer);
+            if layer.namespace() == on_screen_keyboard::NAMESPACE {
+                self.keyboard_gone();
+            }
             self.layers_changed(&output);
         }
     }

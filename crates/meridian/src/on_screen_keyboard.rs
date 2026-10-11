@@ -3,11 +3,20 @@
 //! down. It comes up by itself as a text field comes into use after a finger
 //! touched the screen, or after anything in tablet mode; a key pressed on a
 //! hardware keyboard sends it down, as does the field going out of use.
+//!
+//! As it comes up the window in use glides up with it, unresized, until the
+//! text cursor is above the keys; once it is up, the room it takes comes off
+//! what windows may fill, and windows filling the display are fitted above
+//! it. Going down it gives the room back, and a floating window glides back.
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     desktop::{LayerSurface, layer_map_for_output},
+    output::Output,
     reexports::{
         calloop::{
             RegistrationToken,
@@ -15,19 +24,34 @@ use smithay::{
         },
         wayland_server::Resource,
     },
+    utils::Point,
 };
 
 use crate::{
-    animation::Spring,
+    animation::{Kind, Spring},
     control::{Response, Switch},
-    layers::stacked,
+    layers::{stacked, usable_area},
+    shell::output_area,
     state::State,
+    window::WindowId,
 };
 use meridian_motion::Animated;
 
 /// The namespace of its layer surface.
 pub const NAMESPACE: &str = "keyboard";
+const ABOVE_CURSOR: i32 = 16;
 const NEXT_FIELD: Duration = Duration::from_millis(150);
+
+#[derive(Debug, Default)]
+struct KeyboardRoom(Cell<i32>);
+
+/// How much of the bottom of `output` the keys take.
+pub fn keyboard_room(output: &Output) -> i32 {
+    output
+        .user_data()
+        .get::<KeyboardRoom>()
+        .map_or(0, |room| room.0.get())
+}
 
 #[derive(Debug)]
 pub struct OnScreenKeyboard {
@@ -35,6 +59,8 @@ pub struct OnScreenKeyboard {
     touched: bool,
     field: bool,
     next_field: Option<RegistrationToken>,
+    glided: Option<(WindowId, i32)>,
+    roomed: Option<Output>,
 }
 
 impl Default for OnScreenKeyboard {
@@ -44,6 +70,8 @@ impl Default for OnScreenKeyboard {
             touched: false,
             field: false,
             next_field: None,
+            glided: None,
+            roomed: None,
         }
     }
 }
@@ -67,6 +95,13 @@ impl OnScreenKeyboard {
     pub fn lowered(&self, height: i32, now: Instant) -> i32 {
         let hidden = 1.0 - self.shown.value(now).clamp(0.0, 1.0);
         (hidden * f64::from(height)).round() as i32
+    }
+}
+
+fn set_room(output: &Output, height: i32) {
+    output.user_data().insert_if_missing(KeyboardRoom::default);
+    if let Some(room) = output.user_data().get::<KeyboardRoom>() {
+        room.0.set(height);
     }
 }
 
@@ -102,7 +137,141 @@ impl State {
         keyboard.shown = keyboard
             .shown
             .toward(f64::from(u8::from(up)), spring, Instant::now());
+        if up {
+            self.glide_out_of_the_way();
+            self.make_room_once_up();
+        } else {
+            self.make_room(None);
+            self.glide_back();
+        }
         self.queue_frame();
+    }
+
+    fn keys_place(&self) -> Option<(Output, i32)> {
+        self.shell.outputs.iter().find_map(|output| {
+            let map = layer_map_for_output(output);
+            let layer = map.layers().find(|layer| layer.namespace() == NAMESPACE)?;
+            Some((output.clone(), map.layer_geometry(layer)?.size.h))
+        })
+    }
+
+    fn glide_out_of_the_way(&mut self) {
+        let Some(id) = self.focused() else {
+            return;
+        };
+        let Some((output, height)) = self.keys_place() else {
+            return;
+        };
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        let area = output_area(&output);
+        let keys_top = area.loc.y + area.size.h - height;
+        let frame = window.frame();
+        let (top, bottom) = self
+            .shell
+            .text_input
+            .cursor()
+            .filter(|(surface, _)| surface == window.wl_surface())
+            .and_then(|(surface, cursor)| {
+                let at = self.shell.surface_origin(&surface)? + cursor.loc;
+                Some((at.y, at.y + cursor.size.h + ABOVE_CURSOR))
+            })
+            .unwrap_or((frame.loc.y, frame.loc.y + frame.size.h));
+        let highest = (top - usable_area(&output).loc.y).max(0);
+        let offset = (bottom - keys_top).clamp(0, highest);
+        if offset == 0 {
+            return;
+        }
+        self.move_window_by(id, -offset);
+        self.shell.on_screen_keyboard.glided = Some((id, offset));
+    }
+
+    fn glide_back(&mut self) {
+        let Some((id, offset)) = self.shell.on_screen_keyboard.glided.take() else {
+            return;
+        };
+        if self.shell.window(id).is_some_and(|window| !window.fitted()) {
+            self.move_window_by(id, offset);
+        }
+    }
+
+    fn move_window_by(&mut self, id: WindowId, dy: i32) {
+        let now = Instant::now();
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        let from = window.pose(now);
+        let floating = window.floating;
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
+        };
+        window.location += Point::from((0, dy));
+        if let Some(mut floating) = floating.filter(|_| !window.fitted()) {
+            floating.loc.y += dy;
+            window.floating = Some(floating);
+        }
+        let to = window.target_pose();
+        let motion = self.shell.motion(Kind::Reshape, from, Some(to));
+        if let Some(window) = self.shell.window_mut(id) {
+            window.set_out(motion.as_ref());
+        }
+    }
+
+    fn make_room_once_up(&mut self) {
+        let wait = self
+            .shell
+            .on_screen_keyboard
+            .shown
+            .ends()
+            .saturating_duration_since(Instant::now());
+        let timer = self
+            .loop_handle
+            .insert_source(Timer::from_duration(wait), |_, (), state| {
+                if state.shell.on_screen_keyboard.up() {
+                    let place = state.keys_place();
+                    state.make_room(place);
+                }
+                TimeoutAction::Drop
+            });
+        if let Err(error) = timer {
+            tracing::warn!("the keys take no room: {error}");
+        }
+    }
+
+    fn make_room(&mut self, room: Option<(Output, i32)>) {
+        let before = self.shell.on_screen_keyboard.roomed.take();
+        if let Some(output) = &before {
+            set_room(output, 0);
+        }
+        if let Some((output, height)) = &room {
+            set_room(output, *height);
+            self.shell.on_screen_keyboard.roomed = Some(output.clone());
+        }
+        let outputs: Vec<Output> = before
+            .into_iter()
+            .chain(room.map(|(output, _)| output))
+            .collect();
+        let filling: Vec<WindowId> = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| {
+                window
+                    .filling()
+                    .is_some_and(|output| outputs.contains(output))
+            })
+            .map(|window| window.id)
+            .collect();
+        for id in filling {
+            self.refit(id);
+        }
+    }
+
+    pub(crate) fn keyboard_gone(&mut self) {
+        self.shell.on_screen_keyboard.shown = Animated::at(0.0);
+        self.make_room(None);
+        self.glide_back();
     }
 
     pub(crate) fn pressed_by_finger(&mut self, finger: bool) {

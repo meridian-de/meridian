@@ -130,7 +130,7 @@ impl Shell {
             .map(|placed| (placed.popup.surface.clone(), placed.place.loc.to_f64()))
     }
 
-    fn surface_origin(&self, surface: &WlSurface) -> Option<Point<i32, Logical>> {
+    pub(crate) fn surface_origin(&self, surface: &WlSurface) -> Option<Point<i32, Logical>> {
         if let Some(window) = self.window_by_surface(surface) {
             return Some(window.content_origin() - window.surface.geometry().loc);
         }
