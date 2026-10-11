@@ -626,6 +626,14 @@ impl Popups {
         &self.program
     }
 
+    /// Its menu and its card.
+    pub fn popovers(&self) -> [gtk::Popover; 2] {
+        [
+            self.menu_popover.clone().upcast(),
+            self.card_popover.clone(),
+        ]
+    }
+
     /// The icon it shows, a broken one once it ended too often, and
     /// whether it asks for attention.
     pub fn icon_and_urgent(&self) -> (String, bool) {

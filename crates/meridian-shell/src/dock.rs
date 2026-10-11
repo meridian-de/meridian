@@ -1645,15 +1645,10 @@ impl Dock {
     fn show_popover(self: &Rc<Self>, item: &Item, popover: &gtk::Popover) {
         popover.set_parent(&item.button);
         popover.set_position(gtk::PositionType::Top);
-        let weak = Rc::downgrade(self);
+        self.hold_while_open(item, popover);
         // Unparented once closed, after the item it chose has run, unless
         // its icon went away first.
-        popover.connect_closed(move |popover| {
-            if let Some(dock) = weak.upgrade() {
-                dock.menu_open.set(false);
-                dock.zoom_to(dock.pointer_inside.get());
-                dock.hide_soon();
-            }
+        popover.connect_closed(|popover| {
             let popover = popover.clone();
             glib::idle_add_local_once(move || {
                 if popover.parent().is_some() {
@@ -1661,10 +1656,26 @@ impl Dock {
                 }
             });
         });
-        self.menu_open.set(true);
-        item.name.popdown();
         menu::dress(&self.shell, popover, menu::Opens::Upward);
         popover.popup();
+    }
+
+    fn hold_while_open(self: &Rc<Self>, item: &Item, popover: &gtk::Popover) {
+        let (dock, name) = (Rc::downgrade(self), item.name.clone());
+        popover.connect_show(move |_| {
+            if let Some(dock) = dock.upgrade() {
+                dock.menu_open.set(true);
+            }
+            name.popdown();
+        });
+        let dock = Rc::downgrade(self);
+        popover.connect_closed(move |_| {
+            if let Some(dock) = dock.upgrade() {
+                dock.menu_open.set(false);
+                dock.zoom_to(dock.pointer_inside.get());
+                dock.hide_soon();
+            }
+        });
     }
 
     fn apply_visibility(self: &Rc<Self>) {

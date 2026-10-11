@@ -98,9 +98,8 @@ impl Item {
         self.hosted.replace(Some(hosted));
     }
 
-    /// Opens a built-in applet's card, its name going.
+    /// Opens a built-in applet's card.
     pub fn open_card(&self) {
-        self.name.popdown();
         if let Some(hosted) = self.hosted.borrow().as_ref() {
             hosted.card.popup();
         }

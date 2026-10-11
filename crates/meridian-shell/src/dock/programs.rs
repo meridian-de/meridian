@@ -62,6 +62,9 @@ impl Dock {
                 item.button.upcast_ref(),
                 Opens::Upward,
             );
+            for popover in popups.popovers() {
+                self.hold_while_open(&item, &popover);
+            }
             item.popups.replace(Some(popups));
             let (dock, weak) = (Rc::downgrade(self), Rc::downgrade(&item));
             program.connect_changed(move || {

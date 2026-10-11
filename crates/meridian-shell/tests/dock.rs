@@ -1960,6 +1960,37 @@ fn now_playing_in_the_dock_shows_what_plays() {
 }
 
 #[test]
+fn an_applet_s_card_holds_a_hidden_dock_out() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/meridian/dock",
+        "applets",
+        "['apps', 'separator', 'system-monitor']",
+    ));
+    pause(1000);
+    dock.settle();
+    let (_, right) = dock.plate_ends();
+    let tile = (right - 30, dock.dock_centre().1);
+    let on = |(x, y): (i32, i32)| close_to(dock.screenshot().pixel(x, y), CARD, 8);
+    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    wait_until("the dock to give its room back", || {
+        dock.usable_bottom() == dock.height
+    });
+    dock.move_pointer(tile.0, dock.height - 1);
+    wait_until("the dock out", || on((right - 2, tile.1)));
+    dock.settle();
+    dock.click(tile);
+    let on_card = (tile.0, tile.1 - 150);
+    wait_until("its card", || on(on_card));
+    dock.move_pointer(on_card.0, on_card.1);
+    pause(1000);
+    dock.settle();
+    assert!(on(on_card), "the card went");
+    assert!(on((right - 2, tile.1)), "the dock hid under its card");
+    dock.session.compositor().key("Escape", KeyAction::Tap);
+    wait_until("the dock to hide", || !on((right - 2, tile.1)));
+}
+
+#[test]
 fn a_folder_shows_what_came_last() {
     let stack = Stack::start();
     let before = stack.dock.screenshot();

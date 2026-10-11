@@ -56,6 +56,9 @@ impl Dock {
                     "system-monitor" => self.host_monitor(&item, &instance),
                     _ => self.host_now_playing(&item, &instance),
                 }
+                if let Some(hosted) = item.hosted.borrow().as_ref() {
+                    self.hold_while_open(&item, &hosted.card);
+                }
                 arrived.push(Rc::clone(&item));
                 item
             };
