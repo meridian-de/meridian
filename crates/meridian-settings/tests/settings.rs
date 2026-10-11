@@ -2429,6 +2429,156 @@ mod panel_applets {
         );
     }
 
+    fn git(folder: &std::path::Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=A", "-c", "user.email=a@example.org"])
+            .args(args)
+            .current_dir(folder)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8(output.stdout).expect("git writes text")
+    }
+
+    fn commit_weather(repository: &std::path::Path, name: &str) -> String {
+        std::fs::write(
+            repository.join("applet.ini"),
+            format!("[Applet]\nId=someone/weather\nName={name}\nExec=run\n"),
+        )
+        .expect("the manifest");
+        git(repository, &["add", "."]);
+        git(repository, &["commit", "--quiet", "-m", name]);
+        git(repository, &["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    fn with_repository(session: &Session) -> String {
+        let origin = session.directory().join("origin");
+        std::fs::create_dir_all(&origin).expect("the repository");
+        git(&origin, &["init", "--quiet"]);
+        let commit = commit_weather(&origin, "Weather");
+        let clone = session.directory().join("cache/meridian/applets/weather");
+        std::fs::create_dir_all(clone.parent().expect("a parent")).expect("the cache");
+        git(
+            session.directory(),
+            &[
+                "clone",
+                "--quiet",
+                origin.to_str().expect("a path"),
+                clone.to_str().expect("a path"),
+            ],
+        );
+        git(&clone, &["checkout", "--quiet", "--detach"]);
+        commit
+    }
+
+    fn sources_of(session: &Session) -> String {
+        format!(
+            "{{'weather': ('git', '{}')}}",
+            session.directory().join("origin").display()
+        )
+    }
+
+    #[test]
+    fn a_program_from_a_repository_at_the_commit_approved() {
+        const PICK_WEATHER: (i32, i32) = (480, 993);
+        const ENABLE: (i32, i32) = (563, 828);
+        let mut commit = String::new();
+        let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
+            commit = with_repository(session);
+            let mut command = session.command("gsettings");
+            command.args(["set", PANEL, "applet-sources", &sources_of(session)]);
+            assert!(command.status().expect("gsettings runs").success());
+        })
+        .tall(1500)
+        .at(Page::Panel);
+        settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
+        settings.click_to_open(PICK_WEATHER.0, PICK_WEATHER.1);
+        settings.click(ENABLE.0, ENABLE.1);
+        settings.wait_value(
+            PANEL,
+            "enabled-applets",
+            &format!("{{'someone/weather': ('weather', '{commit}')}}"),
+        );
+        assert!(
+            settings
+                .session
+                .directory()
+                .join("state/meridian/applets/weather")
+                .join(&commit)
+                .join("applet.ini")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn a_repository_updated_once_its_commits_are_approved() {
+        const UPDATE: (i32, i32) = (803, 1318);
+        const APPROVE: (i32, i32) = (563, 841);
+        let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
+            let commit = with_repository(session);
+            let mut command = session.command("gsettings");
+            command.args(["set", PANEL, "applet-sources", &sources_of(session)]);
+            assert!(command.status().expect("gsettings runs").success());
+            let mut command = session.command("gsettings");
+            command.args([
+                "set",
+                PANEL,
+                "enabled-applets",
+                &format!("{{'someone/weather': ('weather', '{commit}')}}"),
+            ]);
+            assert!(command.status().expect("gsettings runs").success());
+        })
+        .tall(1500)
+        .at(Page::Panel);
+        let newer = commit_weather(&settings.session.directory().join("origin"), "Weather 2");
+        settings.click_to_open(UPDATE.0, UPDATE.1);
+        settings.click(APPROVE.0, APPROVE.1);
+        settings.wait_value(
+            PANEL,
+            "enabled-applets",
+            &format!("{{'someone/weather': ('weather', '{newer}')}}"),
+        );
+        let checkouts = settings
+            .session
+            .directory()
+            .join("state/meridian/applets/weather");
+        assert!(checkouts.join(&newer).join("applet.ini").is_file());
+    }
+
+    #[test]
+    fn adding_a_repository() {
+        const ADD_SOURCE: (i32, i32) = (859, 1257);
+        const ADD_REPOSITORY: (i32, i32) = (860, 1308);
+        let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
+            let origin = session.directory().join("origin");
+            std::fs::create_dir_all(&origin).expect("the repository");
+            git(&origin, &["init", "--quiet"]);
+            commit_weather(&origin, "Weather");
+        })
+        .tall(1500)
+        .at(Page::Panel);
+        let origin = settings.session.directory().join("origin");
+        settings.click_to_open(ADD_SOURCE.0, ADD_SOURCE.1);
+        settings.click_to_open(ADD_REPOSITORY.0, ADD_REPOSITORY.1);
+        settings
+            .session
+            .compositor()
+            .type_text(origin.to_str().expect("a path"));
+        settings.keys(&["Return"]);
+        settings.wait_value(
+            PANEL,
+            "applet-sources",
+            &format!("{{'origin': ('git', '{}')}}", origin.display()),
+        );
+        let clone = settings
+            .session
+            .directory()
+            .join("cache/meridian/applets/origin");
+        wait_until("the repository cloned", || {
+            clone.join("applet.ini").is_file()
+        });
+    }
+
     #[test]
     fn the_focused_window_shown_without_its_icon() {
         const WINDOW_SETTINGS: (i32, i32) = (803, 783);

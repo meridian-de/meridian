@@ -1,6 +1,7 @@
 //! meridian-settings: the settings of the Meridian session.
 
 mod appearance;
+mod applet_sources;
 mod applets;
 mod arrangement;
 mod autostart;

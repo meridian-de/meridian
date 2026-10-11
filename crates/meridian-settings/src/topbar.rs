@@ -3,6 +3,7 @@
 use adw::prelude::*;
 
 use crate::{
+    applet_sources::Sources,
     applets::Lanes,
     rows::{bind_choices, bind_color, builder, installed_settings, object},
 };
@@ -38,10 +39,11 @@ pub fn page() -> gtk::Widget {
             show_rows(&panel);
             panel.connect_changed(Some("style"), move |panel, _| show_rows(panel));
             let lanes = Lanes::new(&builder, &panel);
-            // The lanes live as long as the page, which is as long as
-            // Settings runs.
+            let sources = Sources::new(&builder, &panel);
+            // They live as long as the page, which is as long as Settings
+            // runs.
             object::<gtk::Widget>(&builder, "page").connect_destroy(move |_| {
-                let _ = &lanes;
+                let _ = (&lanes, &sources);
             });
         }
         None => {
@@ -51,6 +53,7 @@ pub fn page() -> gtk::Widget {
                 "lane_start",
                 "lane_center",
                 "lane_end",
+                "applet_sources",
             ] {
                 object::<gtk::Widget>(&builder, id).set_visible(false);
             }

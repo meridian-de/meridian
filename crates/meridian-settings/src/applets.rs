@@ -8,12 +8,14 @@ use adw::prelude::*;
 use gtk::gdk;
 use meridian_applets::{
     EVERY_DISPLAY, Lane, Place, Placement,
-    program::{self, Manifest},
+    program::{self, Found},
     settings::{self as applet_settings, Kind as SettingKind, Setting},
+    sources,
 };
 use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
+    applet_sources::show_error,
     date_time,
     rows::{bind_choices, installed_settings, object, row_button},
 };
@@ -355,7 +357,7 @@ struct Offered {
     description: String,
     icon: String,
     once: bool,
-    program: Option<(String, Manifest)>,
+    program: Option<Found>,
     settings: Vec<Setting>,
 }
 
@@ -372,17 +374,19 @@ fn offered(place: Place) -> Vec<Offered> {
             program: None,
             settings: applet_settings::built_in(built_in.id),
         });
-    let programs = program::found()
+    let programs = installed_settings(meridian_applets::PANEL_SCHEMA)
+        .map(|panel| program::found(&panel))
+        .unwrap_or_default()
         .into_iter()
-        .filter(|(_, manifest)| manifest.places.contains(&place))
-        .map(|(source, manifest)| Offered {
-            id: manifest.id.clone(),
-            name: manifest.name.clone(),
-            description: manifest.description.clone(),
-            icon: manifest.icon.clone(),
+        .filter(|found| found.manifest.places.contains(&place))
+        .map(|found| Offered {
+            id: found.manifest.id.clone(),
+            name: found.manifest.name.clone(),
+            description: found.manifest.description.clone(),
+            icon: found.manifest.icon.clone(),
             once: false,
-            settings: manifest.settings.clone(),
-            program: Some((source, manifest)),
+            settings: found.manifest.settings.clone(),
+            program: Some(found),
         });
     built_ins.chain(programs).collect()
 }
@@ -694,10 +698,10 @@ fn pick(parent: &gtk::Widget, place: Place, placed: &[String], picked: impl Fn(&
             .sensitive(!taken)
             .build();
         row.add_prefix(&gtk::Image::from_icon_name(&offered.icon));
-        let to_enable = offered.program.clone().filter(|(source, _)| {
+        let to_enable = offered.program.clone().filter(|found| {
             enabled
                 .get(&offered.id)
-                .is_none_or(|(enabled_from, _)| enabled_from != source)
+                .is_none_or(|approved| *approved != (found.source.clone(), found.commit.clone()))
         });
         let (picked, dialog, panel, id, parent) = (
             Rc::clone(&picked),
@@ -712,20 +716,25 @@ fn pick(parent: &gtk::Widget, place: Place, placed: &[String], picked: impl Fn(&
             };
             dialog.close();
             match (&to_enable, &panel) {
-                (Some((source, manifest)), Some(panel)) => {
-                    let (picked, panel, source, manifest, id, parent) = (
+                (Some(found), Some(panel)) => {
+                    let (picked, panel, found, id, parent) = (
                         Rc::clone(&picked),
                         panel.clone(),
-                        source.clone(),
-                        manifest.clone(),
+                        found.clone(),
                         id.clone(),
                         parent.clone(),
                     );
                     glib::spawn_future_local(async move {
-                        if ask_to_enable(&manifest, &parent).await {
-                            program::set_enabled(&panel, &id, Some((&source, "")));
-                            picked(&id);
+                        if !ask_to_enable(&panel, &found, &parent).await {
+                            return;
                         }
+                        if let Err(error) = check_out(&found).await {
+                            show_error(&parent, &gettext("Could Not Enable the Applet"), &error)
+                                .await;
+                            return;
+                        }
+                        program::set_enabled(&panel, &id, Some((&found.source, &found.commit)));
+                        picked(&id);
                     });
                 }
                 _ => picked(&id),
@@ -742,20 +751,51 @@ fn pick(parent: &gtk::Widget, place: Place, placed: &[String], picked: impl Fn(&
     dialog.present(Some(parent));
 }
 
-async fn ask_to_enable(manifest: &Manifest, parent: &gtk::Widget) -> bool {
+async fn ask_to_enable(panel: &gio::Settings, found: &Found, parent: &gtk::Widget) -> bool {
+    let trust =
+        gettext("It runs as you, and can reach what you can: enable only an applet you trust.");
+    let location = sources::sources(panel)
+        .into_iter()
+        .find(|source| source.name == found.source)
+        .map(|source| source.location);
+    let whence = match location {
+        Some(location) if !found.commit.is_empty() => gettext_f(
+            "It is a program from {repository}, at commit {commit}, and stays at that commit \
+             until the source is updated.",
+            &[
+                ("repository", &location),
+                ("commit", sources::Commit::short(&found.commit)),
+            ],
+        ),
+        _ => gettext_f(
+            "It is a program in {folder}.",
+            &[("folder", &found.manifest.folder.display().to_string())],
+        ),
+    };
     let alert = adw::AlertDialog::new(
-        Some(&gettext_f("Run “{applet}”?", &[("applet", &manifest.name)])),
         Some(&gettext_f(
-            "It is a program in {folder}. It runs as you, and can reach what you can: \
-             enable only an applet you trust.",
-            &[("folder", &manifest.folder.display().to_string())],
+            "Run “{applet}”?",
+            &[("applet", &found.manifest.name)],
         )),
+        Some(&format!("{whence} {trust}")),
     );
     alert.add_response("cancel", &gettext("_Cancel"));
     alert.add_response("enable", &gettext("_Enable"));
     alert.set_response_appearance("enable", adw::ResponseAppearance::Suggested);
     alert.set_close_response("cancel");
     alert.choose_future(Some(parent)).await == "enable"
+}
+
+async fn check_out(found: &Found) -> Result<(), String> {
+    if found.commit.is_empty() {
+        return Ok(());
+    }
+    sources::check_out(
+        &sources::clone_folder(&found.source),
+        &found.commit,
+        &sources::checkout_folder(&found.source, &found.commit),
+    )
+    .await
 }
 
 fn drag_from(row: &adw::ActionRow, instance: &str) {

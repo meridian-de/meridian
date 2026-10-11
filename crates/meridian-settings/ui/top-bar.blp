@@ -141,4 +141,20 @@ Adw.PreferencesPage page {
       ]
     }
   }
+  Adw.PreferencesGroup applet_sources {
+    title: _("Sources");
+    description: _("Where applets are found besides the applets folder in your data folder");
+
+    [header-suffix]
+    MenuButton add_source {
+      icon-name: "list-add-symbolic";
+      tooltip-text: _("Add Source");
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    }
+  }
+
 }
