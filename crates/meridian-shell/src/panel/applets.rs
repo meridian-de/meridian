@@ -13,6 +13,7 @@ use crate::{
     Shell,
     control_center::ControlCenter,
     menu::{self, Opens},
+    now_playing::{Look, NowPlaying, Size},
     program::PanelButton,
     search_card,
     system_monitor::PanelMonitor,
@@ -29,6 +30,7 @@ pub enum Applet {
     Tray(Rc<Tray>),
     ControlCenter(Rc<ControlCenter>),
     SystemMonitor(Rc<PanelMonitor>),
+    NowPlaying(Rc<PanelNowPlaying>),
     /// One of the applets that are programs.
     Program(Rc<PanelButton>),
 }
@@ -45,6 +47,7 @@ impl Applet {
             Self::Tray(tray) => tray.widget.clone().upcast(),
             Self::ControlCenter(center) => center.button.clone().upcast(),
             Self::SystemMonitor(monitor) => monitor.button.clone().upcast(),
+            Self::NowPlaying(playing) => playing.button.clone().upcast(),
             Self::Program(program) => program.button.clone().upcast(),
         }
     }
@@ -147,6 +150,48 @@ impl FocusedWindow {
             menu::dress(shell, &popover, Opens::Downward);
         }
         self.button.set_visible(true);
+    }
+}
+
+/// Now Playing on the panel: its pill, opening its card; a middle click
+/// plays or pauses.
+pub struct PanelNowPlaying {
+    pub button: gtk::MenuButton,
+    pub now_playing: Rc<NowPlaying>,
+}
+
+impl PanelNowPlaying {
+    pub fn new(shell: &Rc<Shell>, look: Look) -> Rc<Self> {
+        let now_playing = NowPlaying::new(shell, Size::Bar, look, Opens::Downward);
+        now_playing.pill.set_height(24);
+        let button = gtk::MenuButton::builder()
+            .has_frame(false)
+            .child(&now_playing.pill.widget)
+            .popover(&now_playing.popover)
+            .css_classes(["panel-now-playing"])
+            .build();
+        // Hidden with its pill.
+        now_playing
+            .pill
+            .widget
+            .bind_property("visible", &button, "visible")
+            .sync_create()
+            .build();
+        let middle = gtk::GestureClick::builder()
+            .button(gtk::gdk::BUTTON_MIDDLE)
+            .build();
+        let weak = Rc::downgrade(&now_playing);
+        middle.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if let Some(now_playing) = weak.upgrade() {
+                now_playing.play_pause();
+            }
+        });
+        button.add_controller(middle);
+        Rc::new(Self {
+            button,
+            now_playing,
+        })
     }
 }
 

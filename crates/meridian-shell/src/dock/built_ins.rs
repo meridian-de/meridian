@@ -12,15 +12,19 @@ use super::{
 };
 use crate::{
     menu::Opens,
+    now_playing::{Look, NowPlaying, Size},
     system_monitor::{self, Card, Choice, Tile},
 };
+use meridian_i18n::gettext;
 
-pub(super) const KINDS: [&str; 1] = ["system-monitor"];
+pub(super) const KINDS: [&str; 2] = ["system-monitor", "now-playing"];
 
 /// A built-in applet's part on its item.
 pub struct Hosted {
     /// What shows in the icon's place.
     pub content: gtk::Widget,
+    /// Fits it to icons `size` pixels large.
+    pub fit: Box<dyn Fn(i32)>,
     /// Opened by a click.
     pub card: gtk::Popover,
     /// What a middle click does, if anything.
@@ -48,15 +52,15 @@ impl Dock {
                 shown.remove(at)
             } else {
                 let item = self.make_item(key, Kind::Applet);
-                if kind == "system-monitor" {
-                    self.host_monitor(&item, &instance);
+                match kind {
+                    "system-monitor" => self.host_monitor(&item, &instance),
+                    _ => self.host_now_playing(&item, &instance),
                 }
                 arrived.push(Rc::clone(&item));
                 item
             };
             if let Some(hosted) = item.hosted.borrow().as_ref() {
-                let size = self.image_size();
-                hosted.content.set_size_request(size, size);
+                (hosted.fit)(self.image_size());
             }
             built_ins.push(item);
         }
@@ -113,8 +117,10 @@ impl Dock {
             self.shell.monitor.follow(move || show())
         };
         let (instance, chosen) = (instance.to_owned(), Rc::clone(&choice));
+        let fitted = tile.widget.clone();
         item.host(Hosted {
             content: tile.widget.clone().upcast(),
+            fit: Box::new(move |size| fitted.set_size_request(size, size)),
             card: popover,
             middle: None,
             take_settings: Box::new(move |panel| {
@@ -125,6 +131,53 @@ impl Dock {
                 }
             }),
             _kept: Box::new((tile, card, following)),
+        });
+    }
+
+    fn host_now_playing(self: &Rc<Self>, item: &Rc<Item>, instance: &str) {
+        let panel = crate::motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
+        let now_playing = NowPlaying::new(
+            &self.shell,
+            Size::Dock,
+            Look::for_instance(panel.as_ref(), instance),
+            Opens::Upward,
+        );
+        now_playing.popover.set_parent(&item.button);
+        // The item comes and goes with the pill, and the lines beside it.
+        now_playing
+            .pill
+            .widget
+            .bind_property("visible", &item.button, "visible")
+            .sync_create()
+            .build();
+        let dock = Rc::downgrade(self);
+        now_playing.connect_shown(move || {
+            if let Some(dock) = dock.upgrade() {
+                dock.refresh();
+            }
+        });
+        item.set_name(&gettext("Now Playing"));
+        let (fitted, played, set) = (
+            Rc::clone(&now_playing),
+            Rc::downgrade(&now_playing),
+            Rc::downgrade(&now_playing),
+        );
+        let instance = instance.to_owned();
+        item.host(Hosted {
+            content: now_playing.pill.widget.clone().upcast(),
+            fit: Box::new(move |size| fitted.pill.set_height(size)),
+            card: now_playing.popover.clone(),
+            middle: Some(Box::new(move || {
+                if let Some(now_playing) = played.upgrade() {
+                    now_playing.play_pause();
+                }
+            })),
+            take_settings: Box::new(move |panel| {
+                if let Some(now_playing) = set.upgrade() {
+                    now_playing.set_look(Look::for_instance(Some(panel), &instance));
+                }
+            }),
+            _kept: Box::new(()),
         });
     }
 }

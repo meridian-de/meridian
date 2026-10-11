@@ -1,8 +1,9 @@
 //! What MPRIS players on the session bus play, for whatever shows it: the
-//! player playing, else the one that played last, and what it is asked.
+//! player chosen, else the one playing, else the one that played last, and
+//! what it is asked.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
 
@@ -30,6 +31,21 @@ pub struct Playing {
     pub can_play_pause: bool,
     pub can_go_next: bool,
     pub can_raise: bool,
+    /// In microseconds; 0 when the player does not tell.
+    pub length: i64,
+    pub can_seek: bool,
+    /// Whether it plays in a random order, when it tells.
+    pub shuffle: Option<bool>,
+    /// "None", "Track" or "Playlist", when it tells.
+    pub repeat: Option<String>,
+}
+
+/// A player on the bus, to choose among them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub player: String,
+    pub identity: String,
+    pub playing: bool,
 }
 
 struct Player {
@@ -57,10 +73,15 @@ fn flag(proxy: &gio::DBusProxy, name: &str) -> bool {
     cached(proxy, name).unwrap_or(false)
 }
 
+type Changed = Rc<dyn Fn()>;
+
 /// The players on the session bus, as they come, go and change.
 pub struct Players {
     players: RefCell<Vec<Player>>,
-    changed: Box<dyn Fn()>,
+    followers: RefCell<Vec<(u64, Changed)>>,
+    next_follower: Cell<u64>,
+    chosen: RefCell<Option<String>>,
+    jumps: Cell<u64>,
     watching: RefCell<Option<glib::JoinHandle<()>>>,
     subscription: RefCell<Option<gio::SignalSubscription>>,
 }
@@ -70,19 +91,71 @@ impl Players {
     pub fn watch(changed: impl Fn() + 'static) -> Rc<Self> {
         let players = Rc::new(Self {
             players: RefCell::default(),
-            changed: Box::new(changed),
+            followers: RefCell::new(vec![(0, Rc::new(changed))]),
+            next_follower: Cell::new(1),
+            chosen: RefCell::default(),
+            jumps: Cell::new(0),
             watching: RefCell::default(),
             subscription: RefCell::default(),
         });
-        let watching = glib::spawn_future_local(Self::follow(Rc::downgrade(&players)));
+        let watching = glib::spawn_future_local(Self::find(Rc::downgrade(&players)));
         players.watching.replace(Some(watching));
         players
     }
 
-    /// The one playing, else the one that played last.
+    /// Has `changed` run too whenever what is shown may have changed, until
+    /// [`Players::unfollow`] with what this returns.
+    pub fn follow(&self, changed: impl Fn() + 'static) -> u64 {
+        let id = self.next_follower.get();
+        self.next_follower.set(id + 1);
+        self.followers.borrow_mut().push((id, Rc::new(changed)));
+        id
+    }
+
+    pub fn unfollow(&self, id: u64) {
+        self.followers.borrow_mut().retain(|(kept, _)| *kept != id);
+    }
+
+    fn changed(&self) {
+        let followers: Vec<Changed> = self
+            .followers
+            .borrow()
+            .iter()
+            .map(|(_, changed)| Rc::clone(changed))
+            .collect();
+        for changed in followers {
+            changed();
+        }
+    }
+
+    /// Every player there is, the one shown first.
+    pub fn list(&self) -> Vec<Listed> {
+        let players = self.players.borrow();
+        let shown = self.front(&players).map(|player| player.name.clone());
+        let mut listed: Vec<Listed> = players
+            .iter()
+            .map(|player| Listed {
+                player: player.name.clone(),
+                identity: cached(&player.application, "Identity")
+                    .unwrap_or_else(|| player.name.clone()),
+                playing: player.playing(),
+            })
+            .collect();
+        listed.sort_by_key(|listed| Some(&listed.player) != shown.as_ref());
+        listed
+    }
+
+    /// Shows the player `name` from now on, while it is there.
+    pub fn choose(&self, name: &str) {
+        self.chosen.replace(Some(name.to_owned()));
+        self.changed();
+    }
+
+    /// The player chosen, else the one playing, else the one that played
+    /// last.
     pub fn shown(&self) -> Option<Playing> {
         let players = self.players.borrow();
-        let player = Self::front(&players)?;
+        let player = self.front(&players)?;
         let metadata: Option<glib::VariantDict> = cached(&player.player, "Metadata");
         let text = |key: &str| {
             metadata
@@ -116,13 +189,114 @@ impl Players {
             ),
             can_go_next: flag(&player.player, "CanGoNext"),
             can_raise: flag(&player.application, "CanRaise"),
+            length: metadata
+                .as_ref()
+                .and_then(|metadata| metadata.lookup_value("mpris:length", None))
+                .and_then(|length| {
+                    length.get::<i64>().or_else(|| {
+                        length
+                            .get::<u64>()
+                            .and_then(|length| i64::try_from(length).ok())
+                    })
+                })
+                .unwrap_or(0),
+            can_seek: flag(&player.player, "CanSeek"),
+            shuffle: cached(&player.player, "Shuffle"),
+            repeat: cached(&player.player, "LoopStatus"),
         })
+    }
+
+    /// Where the player shown is in its track, in microseconds, as it says
+    /// when asked: players do not tell as it goes.
+    pub async fn position(&self) -> Option<i64> {
+        let proxy = {
+            let players = self.players.borrow();
+            self.front(&players)?.player.clone()
+        };
+        let reply = proxy
+            .connection()
+            .call_future(
+                proxy.name().as_deref(),
+                PATH,
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                Some(&(PLAYER, "Position").to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+            )
+            .await
+            .ok()?;
+        let (position,): (glib::Variant,) = reply.get()?;
+        position.get::<i64>()
+    }
+
+    /// How many times a player has jumped in its track, which a position
+    /// asked for before does not tell.
+    pub fn jumps(&self) -> u64 {
+        self.jumps.get()
+    }
+
+    /// Takes the track of the player shown to `microseconds` into it.
+    pub fn seek_to(&self, microseconds: i64) {
+        let players = self.players.borrow();
+        let Some(player) = self.front(&players) else {
+            return;
+        };
+        let Some(track) = cached::<glib::VariantDict>(&player.player, "Metadata")
+            .and_then(|metadata| metadata.lookup_value("mpris:trackid", None))
+            .and_then(|id| id.str().map(str::to_owned))
+            .and_then(|id| glib::variant::ObjectPath::try_from(id).ok())
+        else {
+            return;
+        };
+        call_with(
+            &player.player,
+            "SetPosition",
+            Some((track, microseconds.max(0)).to_variant()),
+        );
+    }
+
+    /// Plays in a random order, or in order.
+    pub fn set_shuffle(&self, shuffle: bool) {
+        self.set_property("Shuffle", shuffle.to_variant());
+    }
+
+    /// Repeats as `repeat` says: "None", "Track" or "Playlist".
+    pub fn set_repeat(&self, repeat: &str) {
+        self.set_property("LoopStatus", repeat.to_variant());
+    }
+
+    fn set_property(&self, name: &'static str, value: glib::Variant) {
+        let players = self.players.borrow();
+        let Some(player) = self.front(&players) else {
+            return;
+        };
+        let proxy = player.player.clone();
+        glib::spawn_future_local(async move {
+            if let Err(error) = proxy
+                .connection()
+                .call_future(
+                    proxy.name().as_deref(),
+                    PATH,
+                    "org.freedesktop.DBus.Properties",
+                    "Set",
+                    Some(&(PLAYER, name, value).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    -1,
+                )
+                .await
+            {
+                tracing::warn!("setting {name} failed: {error}");
+            }
+        });
     }
 
     /// Brings the player's window up.
     pub fn raise(&self) {
         let players = self.players.borrow();
-        if let Some(player) = Self::front(&players) {
+        if let Some(player) = self.front(&players) {
             call(&player.application, "Raise");
         }
     }
@@ -131,18 +305,24 @@ impl Players {
     /// does: `PlayPause`, `Next`, `Previous`.
     pub fn call(&self, method: &str) {
         let players = self.players.borrow();
-        if let Some(player) = Self::front(&players) {
+        if let Some(player) = self.front(&players) {
             call(&player.player, method);
         }
     }
 
-    fn front(players: &[Player]) -> Option<&Player> {
+    fn front<'a>(&self, players: &'a [Player]) -> Option<&'a Player> {
+        let chosen = self.chosen.borrow();
         players
             .iter()
-            .max_by_key(|player| (player.playing(), player.last_played))
+            .find(|player| chosen.as_ref() == Some(&player.name))
+            .or_else(|| {
+                players
+                    .iter()
+                    .max_by_key(|player| (player.playing(), player.last_played))
+            })
     }
 
-    async fn follow(weak: Weak<Self>) {
+    async fn find(weak: Weak<Self>) {
         let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
             return;
         };
@@ -229,6 +409,18 @@ impl Players {
                 return;
             }
             let changed = Rc::downgrade(&players);
+            // A jump in the track, which the position asked for again tells.
+            let jumped = Rc::downgrade(&players);
+            player.connect_local("g-signal", false, move |values| {
+                let signal = values.get(2).and_then(|value| value.get::<String>().ok());
+                if signal.as_deref() == Some("Seeked")
+                    && let Some(players) = jumped.upgrade()
+                {
+                    players.jumps.set(players.jumps.get() + 1);
+                    players.changed();
+                }
+                None
+            });
             player.connect_local("g-properties-changed", false, move |_| {
                 if let Some(players) = changed.upgrade() {
                     let now = glib::monotonic_time();
@@ -237,7 +429,7 @@ impl Players {
                             player.last_played = now;
                         }
                     }
-                    (players.changed)();
+                    players.changed();
                 }
                 None
             });
@@ -252,7 +444,7 @@ impl Players {
                 application,
                 last_played,
             });
-            (players.changed)();
+            players.changed();
         });
     }
 
@@ -264,7 +456,7 @@ impl Players {
             players.len() != before
         };
         if removed {
-            (self.changed)();
+            self.changed();
         }
     }
 }
@@ -283,10 +475,14 @@ fn is_player(name: &str) -> bool {
 }
 
 fn call(proxy: &gio::DBusProxy, method: &str) {
+    call_with(proxy, method, None);
+}
+
+fn call_with(proxy: &gio::DBusProxy, method: &str, arguments: Option<glib::Variant>) {
     let (proxy, method) = (proxy.clone(), method.to_owned());
     glib::spawn_future_local(async move {
         if let Err(error) = proxy
-            .call_future(&method, None, gio::DBusCallFlags::NONE, -1)
+            .call_future(&method, arguments.as_ref(), gio::DBusCallFlags::NONE, -1)
             .await
         {
             tracing::warn!("{} {method} failed: {error}", proxy.interface_name());

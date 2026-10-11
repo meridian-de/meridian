@@ -35,6 +35,16 @@ pub fn spring_params(spring: Spring) -> adw::SpringParams {
     adw::SpringParams::new(1.0, 1.0, spring.at_speed(speed()).stiffness())
 }
 
+/// Whether what moves for its own sake, as bars dancing to a song, may
+/// move on `widget`: animations on, and no less motion asked for.
+pub fn may_move(widget: &impl IsA<gtk::Widget>) -> bool {
+    widget.settings().is_gtk_enable_animations() && !reduced()
+}
+
+/// Microseconds between two frames of what moves for its own sake: about
+/// thirty a second, which is smooth enough for it and spares the GPU.
+pub const IDLE_FRAME: i64 = 33_333;
+
 /// `msec` at the speed of meridian's animations.
 pub fn at_speed(msec: u32) -> u32 {
     (f64::from(msec) / speed().max(0.01)).round() as u32

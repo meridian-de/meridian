@@ -32,9 +32,72 @@ struct Shown {
     art_url: String,
     playing: bool,
 }
-const NO_COVER: &str = "audio-x-generic-symbolic";
 /// The glyph in the middle of the cover's place while there is none.
 const NO_COVER_SIZE: i32 = 18;
+
+/// Buttons to go back, play or pause, and go on, for the player shown.
+pub struct Transport {
+    previous: gtk::Button,
+    pub play_pause: gtk::Button,
+    next: gtk::Button,
+}
+
+impl Transport {
+    pub fn new(players: &Rc<Players>) -> Self {
+        let button = |icon: &str, tooltip: &str, method: &'static str| {
+            let button = gtk::Button::builder()
+                .icon_name(icon)
+                .tooltip_text(tooltip)
+                .valign(gtk::Align::Center)
+                .css_classes(["media-button"])
+                .build();
+            let players = Rc::downgrade(players);
+            button.connect_clicked(move |_| {
+                if let Some(players) = players.upgrade() {
+                    players.call(method);
+                }
+            });
+            button
+        };
+        Self {
+            previous: button(
+                "media-skip-backward-symbolic",
+                &gettext("Previous"),
+                "Previous",
+            ),
+            play_pause: button(
+                "media-playback-start-symbolic",
+                &gettext("Play"),
+                "PlayPause",
+            ),
+            next: button("media-skip-forward-symbolic", &gettext("Next"), "Next"),
+        }
+    }
+
+    pub fn buttons(&self) -> [&gtk::Button; 3] {
+        [&self.previous, &self.play_pause, &self.next]
+    }
+
+    /// Shows what `playing` can do, and whether it plays.
+    pub fn show(&self, playing: &Playing) {
+        symbol::replace_on(
+            &self.play_pause,
+            if playing.playing {
+                "media-playback-pause-symbolic"
+            } else {
+                "media-playback-start-symbolic"
+            },
+        );
+        self.play_pause.set_tooltip_text(Some(&if playing.playing {
+            gettext("Pause")
+        } else {
+            gettext("Play")
+        }));
+        self.previous.set_sensitive(playing.can_go_previous);
+        self.play_pause.set_sensitive(playing.can_play_pause);
+        self.next.set_sensitive(playing.can_go_next);
+    }
+}
 
 pub struct Media {
     tile: gtk::Box,
@@ -43,10 +106,9 @@ pub struct Media {
     cover: gtk::Image,
     title: gtk::Label,
     artist: gtk::Label,
-    previous: gtk::Button,
-    play_pause: gtk::Button,
-    next: gtk::Button,
+    transport: Transport,
     players: Rc<Players>,
+    following: std::cell::Cell<u64>,
     cover_url: RefCell<String>,
     cover_load: RefCell<Option<glib::JoinHandle<()>>>,
     song: RefCell<Option<Shown>>,
@@ -58,6 +120,7 @@ impl Media {
     /// player's window up, and `went_on` once the player shown plays
     /// another song, plays again after a pause, or its song's cover comes.
     pub fn new(
+        players: &Rc<Players>,
         tile: &gtk::Box,
         raised: impl Fn() + 'static,
         went_on: impl Fn(&Playing, Song) + 'static,
@@ -68,7 +131,7 @@ impl Media {
             .vexpand(true)
             .build();
         let cover = gtk::Image::builder()
-            .icon_name(NO_COVER)
+            .icon_name(crate::cover::NO_COVER)
             .pixel_size(NO_COVER_SIZE)
             .css_classes(["cover"])
             .overflow(gtk::Overflow::Hidden)
@@ -90,22 +153,19 @@ impl Media {
         about.append(&labels);
         tile.append(&about);
         let controls = gtk::Box::builder().homogeneous(true).build();
-        let button = |icon: &str, tooltip: &str| {
-            let button = gtk::Button::builder()
-                .icon_name(icon)
-                .tooltip_text(tooltip)
-                .css_classes(["media-button"])
-                .build();
-            controls.append(&button);
-            button
-        };
-        let previous = button("media-skip-backward-symbolic", &gettext("Previous"));
-        let play_pause = button("media-playback-start-symbolic", &gettext("Play"));
-        let next = button("media-skip-forward-symbolic", &gettext("Next"));
+        let transport = Transport::new(players);
+        for button in transport.buttons() {
+            controls.append(button);
+        }
         tile.append(&controls);
 
         let media = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
             let changed = weak.clone();
+            let following = players.follow(move || {
+                if let Some(media) = changed.upgrade() {
+                    media.show();
+                }
+            });
             Self {
                 tile: tile.clone(),
                 about: about.clone(),
@@ -113,32 +173,15 @@ impl Media {
                 cover,
                 title: heading,
                 artist,
-                previous,
-                play_pause,
-                next,
-                players: Players::watch(move || {
-                    if let Some(media) = changed.upgrade() {
-                        media.show();
-                    }
-                }),
+                transport,
+                players: Rc::clone(players),
+                following: std::cell::Cell::new(following),
                 cover_url: RefCell::default(),
                 cover_load: RefCell::default(),
                 song: RefCell::default(),
                 went_on: Box::new(went_on),
             }
         });
-        for (button, method) in [
-            (&media.previous, "Previous"),
-            (&media.play_pause, "PlayPause"),
-            (&media.next, "Next"),
-        ] {
-            let players = Rc::downgrade(&media.players);
-            button.connect_clicked(move |_| {
-                if let Some(players) = players.upgrade() {
-                    players.call(method);
-                }
-            });
-        }
         // A click on what is playing brings its player up.
         let click = gtk::GestureClick::new();
         let players = Rc::downgrade(&media.players);
@@ -209,23 +252,7 @@ impl Media {
                 .map(|playing| playing.art_url.clone())
                 .unwrap_or_default(),
         );
-        let playing = playing.unwrap_or_default();
-        symbol::replace_on(
-            &self.play_pause,
-            if playing.playing {
-                "media-playback-pause-symbolic"
-            } else {
-                "media-playback-start-symbolic"
-            },
-        );
-        self.play_pause.set_tooltip_text(Some(&if playing.playing {
-            gettext("Pause")
-        } else {
-            gettext("Play")
-        }));
-        self.previous.set_sensitive(playing.can_go_previous);
-        self.play_pause.set_sensitive(playing.can_play_pause);
-        self.next.set_sensitive(playing.can_go_next);
+        self.transport.show(&playing.unwrap_or_default());
     }
 
     fn follow_song(&self, playing: &Playing) {
@@ -255,22 +282,16 @@ impl Media {
         if let Some(loading) = self.cover_load.take() {
             loading.abort();
         }
-        self.cover.set_icon_name(Some(NO_COVER));
-        self.cover.set_pixel_size(NO_COVER_SIZE);
+        crate::cover::show(&self.cover, None, COVER_SIZE, NO_COVER_SIZE);
         if url.is_empty() {
             self.cover_url.replace(url);
             return;
         }
-        let cover = self.cover.clone();
-        let file = gio::File::for_uri(&url);
+        let (cover, read) = (self.cover.clone(), url.clone());
         self.cover_load
             .replace(Some(glib::spawn_future_local(async move {
-                let Ok((bytes, _)) = file.load_bytes_future().await else {
-                    return;
-                };
-                if let Ok(texture) = gtk::gdk::Texture::from_bytes(&bytes) {
-                    cover.set_paintable(Some(&texture));
-                    cover.set_pixel_size(COVER_SIZE);
+                if let Some(texture) = crate::cover::read(&read).await {
+                    crate::cover::show(&cover, Some(&texture), COVER_SIZE, NO_COVER_SIZE);
                 }
             })));
         self.cover_url.replace(url);
@@ -279,6 +300,7 @@ impl Media {
 
 impl Drop for Media {
     fn drop(&mut self) {
+        self.players.unfollow(self.following.get());
         if let Some(loading) = self.cover_load.take() {
             loading.abort();
         }

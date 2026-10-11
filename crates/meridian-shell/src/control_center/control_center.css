@@ -123,17 +123,38 @@ popover.shell-menu > contents {
     border-radius: 10px;
     background-color: var(--control-fill);
 }
-.control-center button.media-button {
+/* The buttons of what plays, on the media tile and on Now Playing's card:
+   here, as a sheet added after this one would lose to it. */
+.control-center button.media-button,
+.applet-card-content button.media-button {
     min-height: 28px;
     padding: 0;
     border-radius: 99px;
     background: none;
 }
-.control-center button.media-button:hover {
+.control-center button.media-button:hover,
+.applet-card-content button.media-button:hover {
     background-color: var(--control-fill);
 }
-.control-center button.media-button:disabled {
+.control-center button.media-button:disabled,
+.applet-card-content button.media-button:disabled {
     opacity: 0.4;
+}
+.applet-card-content.now-playing-card button.media-button {
+    min-width: 36px;
+    min-height: 36px;
+}
+.applet-card-content.now-playing-card button.media-button.play-pause {
+    min-width: 48px;
+    min-height: 48px;
+    background-color: var(--control-fill);
+}
+.applet-card-content.now-playing-card button.media-button.play-pause:hover {
+    background-color: var(--control-hover);
+}
+.applet-card-content.now-playing-card button.media-button:checked,
+.applet-card-content.now-playing-card button.media-button.on {
+    color: var(--accent-color);
 }
 .control-center .slider-card {
     padding: 10px 14px 8px;

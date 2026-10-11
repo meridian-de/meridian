@@ -23,7 +23,7 @@ use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use self::{
-    applets::{Applet, Clock, FocusedWindow},
+    applets::{Applet, Clock, FocusedWindow, PanelNowPlaying},
     layout::KeyboardLayout,
     privacy::Privacy,
     tray::Tray,
@@ -34,6 +34,7 @@ use crate::{
     control_center::ControlCenter,
     menu,
     motion::{self, has_key, settings_if_installed},
+    now_playing::Look,
     program::{self, Enabled, PanelButton, Program},
     question::{Answer, Question},
     room, session,
@@ -282,6 +283,9 @@ impl Panels {
                 for (placement, applet) in panel.placed.borrow().iter() {
                     match applet {
                         Applet::Program(button) => button.program.take_settings(settings),
+                        Applet::NowPlaying(playing) => playing
+                            .now_playing
+                            .set_look(Look::for_instance(Some(settings), &placement.instance)),
                         Applet::SystemMonitor(monitor) => {
                             monitor
                                 .choose(Choice::for_instance(Some(settings), &placement.instance));
@@ -842,6 +846,10 @@ fn make_applet(panels: &Panels, placement: &Placement) -> Option<Applet> {
         "control-center" => {
             return Some(Applet::ControlCenter(Rc::clone(&panels.control_center)));
         }
+        "now-playing" => Applet::NowPlaying(PanelNowPlaying::new(
+            shell,
+            Look::for_instance(panels.settings.as_ref(), &placement.instance),
+        )),
         "system-monitor" => Applet::SystemMonitor(PanelMonitor::new(
             shell,
             Choice::for_instance(panels.settings.as_ref(), &placement.instance),

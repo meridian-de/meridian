@@ -12,6 +12,7 @@ mod bus;
 mod client;
 mod clients;
 mod compositor;
+mod player;
 mod service;
 mod session;
 mod socket;
@@ -28,6 +29,7 @@ pub use self::{
     client::Client,
     clients::{Copier, Input, Locker, Locking, Window},
     compositor::Compositor,
+    player::{PLAYER_PATH, Song, player},
     service::{Answer, Call, FdAnswer, Properties, Reply, Service, ServiceBuilder},
     session::{Session, SessionBuilder},
     tailscale::Tailscaled,

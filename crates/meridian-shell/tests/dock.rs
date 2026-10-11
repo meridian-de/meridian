@@ -14,8 +14,8 @@ use std::{
 
 use glib::prelude::*;
 use meridian_testing::{
-    Client, Image, KeyAction, OutputInfo, Rect, Service, Session, SessionBuilder, Window, WindowId,
-    WindowInfo, wait_until,
+    Client, Image, KeyAction, OutputInfo, Rect, Service, Session, SessionBuilder, Song, Window,
+    WindowId, WindowInfo, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -1913,6 +1913,50 @@ fn the_system_monitor_in_the_dock_opens_its_card() {
     pause(2500);
     dock.settle();
     assert_eq!(size(), opened, "the card took another size");
+}
+
+#[test]
+fn now_playing_in_the_dock_shows_what_plays() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/meridian/dock",
+        "applets",
+        "['apps', 'separator', 'now-playing']",
+    ));
+    pause(1000);
+    dock.settle();
+    let (_, bare) = dock.plate_ends();
+    let cover = dock.session.directory().join("cover.png");
+    Image {
+        width: 8,
+        height: 8,
+        pixels: [255, 0, 0, 255].repeat(64),
+    }
+    .write_png(&cover)
+    .expect("the cover written");
+    let song = Song {
+        cover: Some(cover),
+        playing: false,
+        ..Song::new()
+    };
+    let player = meridian_testing::player(&dock.session, "Tester", &song);
+    let y = dock.dock_centre().1;
+    let red = || {
+        let image = dock.screenshot();
+        (bare - 20..dock.width).find(|&x| {
+            let [r, g, b] = image.pixel(x, y);
+            i32::from(r) > i32::from(g) + 60 && i32::from(r) > i32::from(b) + 60
+        })
+    };
+    wait_until("the pill", || red().is_some());
+    dock.settle();
+    assert!(dock.plate_ends().1 > bare + 60, "the plate kept its width");
+    let x = red().expect("the pill") + 10;
+    dock.session.compositor().middle_click(x, y);
+    wait_until("the player told to play", || {
+        !player.calls_to("PlayPause").is_empty()
+    });
+    dock.click((x, y));
+    wait_until("its card", || dock.card_width() > 0);
 }
 
 #[test]

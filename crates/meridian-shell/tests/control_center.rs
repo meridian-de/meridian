@@ -17,8 +17,8 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 use meridian_testing::{
-    Call, Client, Image, KeyAction, Properties, Service, ServiceBuilder, Session, Tailscaled,
-    Window, wait_until,
+    Call, Client, Image, KeyAction, PLAYER_PATH, Properties, Service, ServiceBuilder, Session,
+    Song, Tailscaled, Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -176,25 +176,6 @@ const AGENT_MANAGER_XML: &str = r#"<node><interface name="org.bluez.AgentManager
 </interface></node>"#;
 
 const PLAYER_NAME: &str = "org.mpris.MediaPlayer2.tester";
-const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
-const APPLICATION_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2">
-  <method name="Raise"/>
-  <property name="Identity" type="s" access="read"/>
-  <property name="DesktopEntry" type="s" access="read"/>
-  <property name="CanRaise" type="b" access="read"/>
-</interface></node>"#;
-const PLAYER_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2.Player">
-  <method name="PlayPause"/>
-  <method name="Next"/>
-  <method name="Previous"/>
-  <property name="PlaybackStatus" type="s" access="read"/>
-  <property name="Metadata" type="a{sv}" access="read"/>
-  <property name="CanPlay" type="b" access="read"/>
-  <property name="CanPause" type="b" access="read"/>
-  <property name="CanGoNext" type="b" access="read"/>
-  <property name="CanGoPrevious" type="b" access="read"/>
-</interface></node>"#;
-
 const LOGIND_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
   <method name="Suspend"><arg type="b" direction="in"/></method>
 </interface></node>"#;
@@ -491,41 +472,11 @@ fn bluez(session: &Session) -> Service {
 }
 
 fn player(session: &Session, cover: &std::path::Path) -> Service {
-    let metadata = HashMap::from([
-        ("xesam:title", "A Song".to_variant()),
-        ("xesam:artist", vec!["Someone"].to_variant()),
-        (
-            "mpris:artUrl",
-            glib::filename_to_uri(cover, None)
-                .expect("the cover's address")
-                .to_variant(),
-        ),
-    ]);
-    Service::builder(PLAYER_NAME)
-        .object_with_properties(
-            PLAYER_PATH,
-            APPLICATION_XML,
-            &[
-                ("Identity", "Tester".to_variant()),
-                ("DesktopEntry", "tester".to_variant()),
-                ("CanRaise", true.to_variant()),
-            ],
-            |_, _| Ok(None),
-        )
-        .object_with_properties(
-            PLAYER_PATH,
-            PLAYER_XML,
-            &[
-                ("PlaybackStatus", "Playing".to_variant()),
-                ("Metadata", metadata.to_variant()),
-                ("CanPlay", true.to_variant()),
-                ("CanPause", true.to_variant()),
-                ("CanGoNext", true.to_variant()),
-                ("CanGoPrevious", true.to_variant()),
-            ],
-            |_, _| Ok(None),
-        )
-        .start(session.session_bus().address())
+    let song = Song {
+        cover: Some(cover.to_owned()),
+        ..Song::new()
+    };
+    meridian_testing::player(session, "Tester", &song)
 }
 
 struct Notifier {

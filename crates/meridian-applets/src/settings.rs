@@ -144,6 +144,11 @@ pub fn built_in(kind: &str) -> Vec<Setting> {
             );
             settings
         }
+        "now-playing" => vec![
+            switch("visualizer", gettext("Moving Bars"), true),
+            switch("cover-color", gettext("Colored by the Cover"), true),
+            switch("always-shown", gettext("Shown While Nothing Plays"), false),
+        ],
         _ => Vec::new(),
     }
 }

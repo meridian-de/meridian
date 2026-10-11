@@ -1,0 +1,60 @@
+.now-playing-content {
+    padding: 0 10px 0 3px;
+}
+.now-playing-pill.dock .now-playing-content {
+    padding: 0 14px 0 6px;
+}
+.now-playing-pill .cover {
+    border-radius: 99px;
+    background-color: var(--control-fill);
+}
+.now-playing-pill.dock .cover {
+    border-radius: 22%;
+}
+.now-playing-pill .title {
+    font-weight: bold;
+}
+.now-playing-pill .artist {
+    opacity: 0.7;
+}
+.now-playing-pill.dock .artist {
+    font-size: smaller;
+}
+.now-playing-content.on-dark {
+    color: white;
+}
+.now-playing-content.on-light {
+    color: #1c1c20;
+}
+button.panel-now-playing > button {
+    padding: 0 2px;
+}
+.now-playing-card {
+    min-width: 280px;
+}
+.now-playing-card .cover {
+    border-radius: 14px;
+    background-color: var(--control-fill);
+}
+.now-playing-card .title {
+    font-weight: bold;
+    font-size: larger;
+}
+.now-playing-card .artist {
+    opacity: 0.7;
+}
+.now-playing-card .times {
+    font-size: smaller;
+    opacity: 0.7;
+    font-feature-settings: "tnum";
+}
+button.now-playing-player {
+    padding: 4px 12px;
+    border-radius: 99px;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+}
+button.now-playing-player.chosen {
+    background-color: var(--control-fill);
+}

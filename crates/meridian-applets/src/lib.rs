@@ -282,6 +282,12 @@ pub const BUILT_INS: &[BuiltIn] = &[
         places: &[Place::Panel, Place::Dock],
         once: false,
     },
+    BuiltIn {
+        id: "now-playing",
+        icon: "audio-x-generic-symbolic",
+        places: &[Place::Panel, Place::Dock],
+        once: true,
+    },
 ];
 
 impl BuiltIn {
@@ -300,6 +306,7 @@ impl BuiltIn {
             "keyboard-layout" => gettext("Keyboard Layout"),
             "control-center" => gettext("Control Center"),
             "system-monitor" => gettext("System Monitor"),
+            "now-playing" => gettext("Now Playing"),
             "show-apps" => gettext("Show Apps"),
             "apps" => gettext("Apps"),
             "separator" => gettext("Separator"),
@@ -322,6 +329,7 @@ impl BuiltIn {
             "keyboard-layout" => gettext("The layout in use, while there is more than one"),
             "control-center" => gettext("Quick settings, sound, brightness and power"),
             "system-monitor" => gettext("How busy the processor, memory and graphics are"),
+            "now-playing" => gettext("The song playing, with its cover"),
             "show-apps" => gettext("Every app, in pages of icons over the display"),
             "apps" => gettext("The apps pinned, then those with windows open"),
             "separator" => gettext("A line between what is on either side"),

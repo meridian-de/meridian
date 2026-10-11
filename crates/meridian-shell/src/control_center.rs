@@ -17,11 +17,11 @@ mod custom;
 mod edit_buttons;
 mod grid;
 mod layout;
-mod media;
+pub mod media;
 mod network;
 mod notifications;
 mod osd;
-mod parts;
+pub mod parts;
 
 use std::{
     cell::{Cell, RefCell},
@@ -308,6 +308,7 @@ impl ControlCenter {
         self.add_key_actions();
         let weak = Rc::downgrade(self);
         self.media.replace(Some(Media::new(
+            &self.shell.media,
             &self.media_tile,
             self.closer(),
             move |playing, song| {

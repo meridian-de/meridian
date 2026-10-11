@@ -12,7 +12,7 @@ use std::{
 
 use glib::variant::{Handle, ToVariant};
 use meridian_testing::{
-    Client, Image, KeyAction, OutputInfo, Reply, Service, Session, SessionBuilder, Window,
+    Client, Image, KeyAction, OutputInfo, Reply, Service, Session, SessionBuilder, Song, Window,
     WindowId, wait_until,
 };
 
@@ -2267,4 +2267,118 @@ fn the_system_monitor_shows_its_readings_and_its_card() {
         compositor.settle();
         panel.menu_top(x).is_some()
     });
+}
+
+#[test]
+fn now_playing_shows_what_plays_and_its_card() {
+    let panel = Panel::start_with(&[(
+        "org/meridian/panel",
+        "layouts",
+        "{'': [('end', 'now-playing')]}",
+    )]);
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let red = || {
+        let image = panel.screenshot();
+        (width - 300..width).find(|&x| {
+            let [r, g, b] = image.pixel(x, 16);
+            i32::from(r) > i32::from(g) + 60 && i32::from(r) > i32::from(b) + 60
+        })
+    };
+    let lit = || {
+        let image = panel.screenshot();
+        (width - 300..width).any(|x| Panel::lit(&image, x, 16))
+    };
+    compositor.settle();
+    assert!(!lit(), "a pill with nothing playing");
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "applet-settings",
+        "{'now-playing': {'always-shown': <true>}}",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the pill shown while nothing plays", lit);
+    let cover = panel.session.directory().join("cover.png");
+    Image {
+        width: 8,
+        height: 8,
+        pixels: [255, 0, 0, 255].repeat(64),
+    }
+    .write_png(&cover)
+    .expect("the cover written");
+    let song = Song {
+        cover: Some(cover),
+        playing: false,
+        ..Song::new()
+    };
+    let player = meridian_testing::player(&panel.session, "Tester", &song);
+    wait_until("the pill", || red().is_some());
+    let x = red().expect("the pill") + 10;
+    compositor.middle_click(x, 16);
+    wait_until("the player told to play", || {
+        !player.calls_to("PlayPause").is_empty()
+    });
+    wait_until("its card", || {
+        compositor.click(x, 16);
+        compositor.settle();
+        panel.menu_top(x).is_some()
+    });
+}
+
+#[test]
+fn now_playing_s_card_keeps_its_size() {
+    let panel = Panel::start_with(&[(
+        "org/meridian/panel",
+        "layouts",
+        "{'': [('end', 'now-playing')]}",
+    )]);
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let song = Song {
+        playing: false,
+        ..Song::new()
+    };
+    let _tester = meridian_testing::player(&panel.session, "Tester", &song);
+    let x = {
+        let mut found = None;
+        wait_until("the pill", || {
+            let image = panel.screenshot();
+            found = (width - 300..width).find(|&x| Panel::lit(&image, x, 16));
+            found.is_some()
+        });
+        found.expect("the pill") + 20
+    };
+    wait_until("its card", || {
+        compositor.click(x, 16);
+        compositor.settle();
+        panel.menu_top(x).is_some()
+    });
+    // Off the pill, whose tooltip would come over the card's top.
+    compositor.move_pointer(x, 300);
+    compositor.settle();
+    let size = || {
+        let top = panel.menu_top(x).expect("the card open");
+        let (left, right) = panel.card_ends(top + 40);
+        let image = panel.screenshot();
+        // Below its rounded corners.
+        let bottom = (top + 40..i32::try_from(image.height).expect("a height"))
+            .find(|&y| !Panel::on_card(&image, left + 4, y))
+            .expect("the card to end");
+        (right - left, bottom - top)
+    };
+    let before = size();
+    let long = Song {
+        title: "A Song Whose Title Runs On Far Longer Than The Card Is Wide".to_owned(),
+        length: Some(215_000_000),
+        position: 72_000_000,
+        playing: false,
+        ..Song::new()
+    };
+    let _music = meridian_testing::player(&panel.session, "Music", &long);
+    // Not settled: the long title slides along the pill for as long as it
+    // shows.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(size(), before, "the card took another size");
 }

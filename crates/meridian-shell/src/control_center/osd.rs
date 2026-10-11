@@ -16,6 +16,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use super::parts::with_louder_part;
 use crate::{
+    cover,
     motion::{self, Fade, Spring, Sprung, settings_if_installed},
     symbol,
 };
@@ -29,7 +30,6 @@ const STYLE: &str = include_str!("osd.css");
 const SHOWN_MSEC: u32 = 1500;
 const SONG_SHOWN_MSEC: u32 = 3000;
 const COVER_SIZE: i32 = 40;
-const NO_COVER: &str = "audio-x-generic-symbolic";
 const NO_COVER_SIZE: i32 = 20;
 /// How long a song waits for its cover to be read before it shows without
 /// it, the cover following.
@@ -207,13 +207,12 @@ impl Osd {
         let weak = Rc::downgrade(self);
         self.cover_load
             .replace(Some(glib::spawn_future_local(async move {
-                let file = gio::File::for_uri(&url);
-                let reading = pin!(file.load_bytes_future());
+                let reading = pin!(cover::read(&url));
                 let waiting = pin!(glib::timeout_future(COVER_WAIT));
                 match select(reading, waiting).await {
                     Either::Left((read, _)) => {
                         if let Some(osd) = weak.upgrade() {
-                            osd.set_cover(texture_of(read).as_ref(), &url);
+                            osd.set_cover(read.as_ref(), &url);
                             osd.put_song(&title, &artist);
                         }
                     }
@@ -225,7 +224,7 @@ impl Osd {
                             osd.cover.set_opacity(0.0);
                             osd.put_song(&title, &artist);
                         }
-                        let texture = texture_of(reading.await);
+                        let texture = reading.await;
                         if let Some(osd) = weak.upgrade() {
                             osd.set_cover(texture.as_ref(), &url);
                         }
@@ -264,11 +263,10 @@ impl Osd {
             self.set_cover(None, "");
             return;
         }
-        let file = gio::File::for_uri(&url);
         let (cover, cover_url) = (self.cover.clone(), Rc::clone(&self.cover_url));
         self.cover_load
             .replace(Some(glib::spawn_future_local(async move {
-                if let Some(texture) = texture_of(file.load_bytes_future().await) {
+                if let Some(texture) = cover::read(&url).await {
                     show_texture(&cover, Some(&texture));
                     cover_url.replace(url);
                 }
@@ -321,19 +319,7 @@ impl Osd {
 
 fn show_texture(cover: &gtk::Image, texture: Option<&gtk::gdk::Texture>) {
     cover.set_opacity(1.0);
-    if let Some(texture) = texture {
-        cover.set_paintable(Some(texture));
-        cover.set_pixel_size(COVER_SIZE);
-    } else {
-        cover.set_icon_name(Some(NO_COVER));
-        cover.set_pixel_size(NO_COVER_SIZE);
-    }
-}
-
-fn texture_of(
-    read: Result<(glib::Bytes, Option<glib::GString>), glib::Error>,
-) -> Option<gtk::gdk::Texture> {
-    gtk::gdk::Texture::from_bytes(&read.ok()?.0).ok()
+    cover::show(cover, texture, COVER_SIZE, NO_COVER_SIZE);
 }
 
 fn told(playing: &Playing) -> (String, String, String) {

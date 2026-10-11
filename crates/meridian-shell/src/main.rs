@@ -7,13 +7,16 @@ mod calculator;
 mod clipboard_history;
 mod color_picker;
 mod control_center;
+mod cover;
 mod cursor;
 mod dock;
 mod emoji_picker;
 mod graph;
+mod marquee;
 mod menu;
 mod monitor;
 mod motion;
+mod now_playing;
 mod overlays;
 mod painted;
 mod pairing;
@@ -72,6 +75,8 @@ pub struct Shell {
     pub overlays: Overlays,
     /// How busy the machine is, for every System Monitor.
     pub monitor: Rc<monitor::Monitor>,
+    /// What MPRIS players play, for all that shows it.
+    pub media: Rc<meridian_media::Players>,
     _style: Option<gio::Settings>,
 }
 
@@ -175,6 +180,7 @@ fn main() -> glib::ExitCode {
         motion::add_timed_style(include_str!("pointer.css"));
         symbol::load_style();
         system_monitor::load_style();
+        now_playing::load_style();
         let shell = Rc::new(Shell {
             screenshots: Screenshots::new(&wayland, &glass, application),
             glass,
@@ -182,6 +188,7 @@ fn main() -> glib::ExitCode {
             apps: Apps::new(),
             overlays: Overlays::default(),
             monitor: monitor::Monitor::new(),
+            media: meridian_media::Players::watch(|| ()),
             _style: style,
         });
         started.replace(Some(Started {
