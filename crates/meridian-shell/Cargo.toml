@@ -21,6 +21,7 @@ gtk = { workspace = true, features = ["v4_22"] }
 gtk4-layer-shell.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["gtk"] }
+meridian-applets.workspace = true
 meridian-apps.workspace = true
 meridian-capture.workspace = true
 meridian-glass.workspace = true

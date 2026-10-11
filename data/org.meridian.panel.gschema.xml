@@ -24,6 +24,11 @@
       <summary>How wide a floating or attached bar is</summary>
       <description>In percent of the display, the bar centred. At 100 its sides line up with tiled windows, as far from the display's sides as the room kept around tiles. The other styles always span the display.</description>
     </key>
+    <key name="layouts" type="a{sa(ss)}">
+      <default>{'': [('start', 'search'), ('start', 'workspaces'), ('start', 'window'), ('center', 'clock'), ('center', 'privacy'), ('end', 'tray'), ('end', 'keyboard-layout'), ('end', 'control-center')]}</default>
+      <summary>The applets on the bar of each display</summary>
+      <description>By the connector a display is plugged in at, such as "DP-1", and '' for every display without a layout of its own: each applet placed, in order, with the lane it is in ("start", "center" or "end"). An applet placed more than once is named "kind#2", "kind#3" and on.</description>
+    </key>
     <key name="show-workspaces" type="b">
       <default>true</default>
       <summary>Show the workspaces</summary>

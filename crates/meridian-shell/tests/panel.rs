@@ -1046,6 +1046,33 @@ fn an_attached_bar_is_glass_flares_and_all() {
 }
 
 #[test]
+fn the_bar_places_the_applets_as_the_layout_has_them() {
+    let panel = Panel::start();
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "layouts",
+        "{'': [('start', 'clock'), ('end', 'clock#2')]}",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    for x in [40, width - 40] {
+        wait_until(&format!("a calendar to open from {x}"), || {
+            compositor.click(x, 16);
+            compositor.settle();
+            panel.menu_top(x).is_some()
+        });
+        compositor.tap("Escape");
+        wait_until("the calendar to close", || panel.menu_top(x).is_none());
+    }
+    compositor.click(width / 2, 16);
+    compositor.settle();
+    assert_eq!(panel.menu_top(width / 2), None, "nothing in the middle");
+}
+
+#[test]
 fn the_calendar_hangs_under_the_clock_as_far_down_as_the_control_center() {
     let panel = Panel::start();
     let compositor = panel.session.compositor();

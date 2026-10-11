@@ -1,8 +1,11 @@
-//! The bar across the top of the display: Search, the workspaces and the
-//! focused window, whose app's menu it opens, on the left; the clock in the
-//! middle, and beside it what apps listen to or watch; the tray, the
-//! keyboard layout and the Control Center on the right.
+//! The bar across the top of the display, its applets in three lanes as
+//! the layout in `org.meridian.panel` places them: out of the box Search,
+//! the workspaces and the focused window, whose app's menu it opens, on the
+//! left; the clock in the middle, and beside it what apps listen to or
+//! watch; the tray, the keyboard layout and the Control Center on the
+//! right.
 
+mod applets;
 mod calendar;
 mod layout;
 mod privacy;
@@ -20,19 +23,24 @@ use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use self::{
-    calendar::Calendar, layout::KeyboardLayout, privacy::Privacy, tray::Tray, workspaces::Dots,
+    applets::{Applet, Clock, FocusedWindow},
+    layout::KeyboardLayout,
+    privacy::Privacy,
+    tray::Tray,
+    workspaces::Dots,
 };
 use crate::{
     Shell, apps,
     control_center::ControlCenter,
-    menu::{self, Opens},
+    menu,
     motion::{self, has_key, settings_if_installed},
     question::{Answer, Question},
-    room, search_card, session,
+    room, session,
     wayland::{Change, ListenerId, Window},
 };
+use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_glass::{Corners, Glass, Tier};
-use meridian_i18n::{gettext, gettext_f};
+use meridian_i18n::gettext;
 
 const STYLE: &str = include_str!("panel/panel.css");
 const FLOATING_PADDING: i32 = 4;
@@ -61,25 +69,16 @@ pub struct Panel {
     body: gtk::Overlay,
     solid: gtk::CssProvider,
     flares: Flares,
-    start: gtk::Box,
-    middle: gtk::Box,
-    end: gtk::Box,
-    app: gtk::MenuButton,
-    app_icon: gtk::Image,
-    app_name: gtk::Label,
-    dots: Rc<Dots>,
-    time: gtk::Label,
-    calendar: Rc<Calendar>,
+    lanes: [gtk::Box; 3],
+    placed: RefCell<Vec<(Placement, Applet)>>,
     tick: RefCell<Option<glib::SourceId>>,
     focused: RefCell<Option<Window>>,
     hovered: RefCell<Option<gtk::Widget>>,
     lensed: RefCell<Vec<(gtk::Widget, glib::SignalHandlerId)>>,
     listener: RefCell<Option<ListenerId>>,
     apps_listener: RefCell<Option<u64>>,
-    _privacy: Rc<Privacy>,
-    _keyboard_layout: Rc<KeyboardLayout>,
     tray: Rc<Tray>,
-    _control_center: Rc<ControlCenter>,
+    control_center: Rc<ControlCenter>,
 }
 
 impl Panel {
@@ -101,51 +100,24 @@ impl Panel {
         // the bar must leave it there.
         window.set_keyboard_mode(KeyboardMode::None);
 
-        let dots = Dots::new(&shell.wayland);
-        let app_icon = gtk::Image::new();
-        let app_name = gtk::Label::builder()
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(48)
-            .build();
-        // A child rather than a label, which would come with an arrow.
-        let app_content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        app_content.append(&app_icon);
-        app_content.append(&app_name);
-        let app = gtk::MenuButton::builder()
-            .has_frame(false)
-            .child(&app_content)
-            .css_classes(["panel-app"])
-            .build();
-        let start = start_island(&dots.widget, &app);
-
-        let time = gtk::Label::new(None);
         let settings = settings_if_installed("org.meridian.panel");
-        let calendar = Calendar::new(shell, settings.as_ref());
-        let clock = gtk::MenuButton::builder()
-            .has_frame(false)
-            .child(&time)
-            .popover(&calendar.popover)
-            .build();
         let control_center = ControlCenter::new(shell, application, &window);
-        let middle = gtk::Box::builder().css_classes(["panel-island"]).build();
-        let privacy = Privacy::new(shell);
-        middle.append(&privacy.balance);
-        middle.append(&clock);
-        middle.append(&privacy.widget);
-        let keyboard_layout = KeyboardLayout::new(shell);
         let tray = Tray::new(shell);
-        let end = gtk::Box::builder().css_classes(["panel-island"]).build();
-        end.append(&tray.widget);
-        end.append(&keyboard_layout.widget);
-        end.append(&control_center.button);
-
+        let lanes = Lane::ALL.map(|_| gtk::Box::builder().css_classes(["panel-island"]).build());
         let bar = gtk::CenterBox::builder()
             .css_classes(["panel-bar"])
-            .start_widget(&start)
-            .center_widget(&middle)
-            .end_widget(&end)
+            .start_widget(&lanes[0])
+            .center_widget(&lanes[1])
+            .end_widget(&lanes[2])
             .build();
-        menu::glass_tooltips(&shell.glass, bar.upcast_ref());
+        let parts: [&gtk::Widget; 3] = [
+            bar.upcast_ref(),
+            tray.widget.upcast_ref(),
+            control_center.button.upcast_ref(),
+        ];
+        for widget in parts {
+            menu::glass_tooltips(&shell.glass, widget);
+        }
 
         let panel = Rc::new(Self {
             shell: Rc::clone(shell),
@@ -157,25 +129,16 @@ impl Panel {
             body: framed(&window, &bar),
             window,
             bar,
-            start,
-            middle,
-            end,
-            app,
-            app_icon,
-            app_name,
-            dots,
-            time,
-            calendar,
+            lanes,
+            placed: RefCell::default(),
             tick: RefCell::default(),
             focused: RefCell::default(),
             hovered: RefCell::default(),
             lensed: RefCell::default(),
             listener: RefCell::default(),
             apps_listener: RefCell::default(),
-            _privacy: privacy,
-            _keyboard_layout: keyboard_layout,
             tray,
-            _control_center: control_center,
+            control_center,
         });
         panel.add_actions();
         panel.follow();
@@ -404,64 +367,90 @@ impl Panel {
             .windows()
             .into_iter()
             .find(|window| window.activated);
-        let Some(window) = &focused else {
-            self.focused.replace(None);
-            self.app.set_visible(false);
-            return;
-        };
-        let app = self.shell.apps.for_app_id(&window.app_id);
-        let name = app.as_ref().map_or_else(
-            || {
-                if window.app_id.is_empty() {
-                    window.title.clone()
-                } else {
-                    window.app_id.clone()
-                }
-            },
-            |app| gio::prelude::AppInfoExt::name(app).to_string(),
-        );
         let label = self.string("window-label", "title");
-        self.app_name.set_text(if label == "title" {
-            &window.title
-        } else {
-            &name
-        });
-        self.app_name.set_visible(label != "none");
-        // The installed app's icon first, as the dock shows it.
-        if let Some(icon) = app.as_ref().and_then(gio::prelude::AppInfoExt::icon) {
-            self.app_icon.set_from_gicon(&icon);
-        } else if let Some(image) = &window.icon_image {
-            self.app_icon.set_paintable(Some(image));
-        } else {
-            self.app_icon.set_icon_name(Some(
-                window
-                    .icon_name
-                    .as_deref()
-                    .unwrap_or("application-x-executable"),
-            ));
+        let with_icon = self.flag("window-icon", true);
+        for (_, applet) in self.placed.borrow().iter() {
+            if let Applet::Window(window) = applet {
+                window.show(&self.shell, focused.as_ref(), &label, with_icon);
+            }
         }
-        self.app_icon.set_visible(self.flag("window-icon", true));
-        let menu = gio::Menu::new();
-        if app.is_some() {
-            menu.append(Some(&gettext("New Window")), Some("app.new-window"));
-        }
-        menu.append(
-            Some(&gettext_f("Quit {app}", &[("app", &name)])),
-            Some("app.quit-app"),
-        );
-        self.app.set_menu_model(Some(&menu));
-        if let Some(popover) = self.app.popover() {
-            menu::dress(&self.shell, &popover, Opens::Downward);
-        }
-        self.app.set_visible(true);
         self.focused.replace(focused);
     }
 
     fn show_workspaces(&self) {
-        self.dots.show();
-        self.dots
-            .widget
-            .set_visible(self.shell.wayland.has_workspaces() && self.flag("show-workspaces", true));
+        let shown = self.shell.wayland.has_workspaces() && self.flag("show-workspaces", true);
+        for (_, applet) in self.placed.borrow().iter() {
+            if let Applet::Workspaces(dots) = applet {
+                dots.show();
+                dots.widget.set_visible(shown);
+            }
+        }
+    }
+
+    fn place_applets(&self) {
+        let layout = self
+            .settings
+            .as_ref()
+            .map_or_else(meridian_applets::default_layout, |settings| {
+                meridian_applets::layout(settings, meridian_applets::EVERY_DISPLAY)
+            });
+        let mut old = self.placed.take();
+        let mut placed: Vec<(Placement, Applet)> = Vec::new();
+        for placement in layout {
+            let once = BuiltIn::find(placement.kind()).is_some_and(|built_in| built_in.once);
+            if placed.iter().any(|(other, _)| {
+                other.instance == placement.instance || (once && other.kind() == placement.kind())
+            }) {
+                continue;
+            }
+            let kept = old
+                .iter()
+                .position(|(other, _)| other.instance == placement.instance)
+                .map(|at| old.remove(at).1);
+            let Some(applet) = kept.or_else(|| self.make_applet(placement.kind())) else {
+                tracing::warn!("no applet {:?} to place", placement.instance);
+                continue;
+            };
+            placed.push((placement, applet));
+        }
+        for lane in &self.lanes {
+            while let Some(child) = lane.first_child() {
+                lane.remove(&child);
+            }
+        }
+        for (placement, applet) in &placed {
+            let lane = &self.lanes[lane_index(placement.lane)];
+            if placement.lane == Lane::Center
+                && let Some(balance) = applet.balance()
+            {
+                lane.prepend(&balance);
+            }
+            lane.append(&applet.widget());
+        }
+        for (index, lane) in Lane::ALL.into_iter().enumerate() {
+            self.lanes[index]
+                .set_visible(placed.iter().any(|(placement, _)| placement.lane == lane));
+        }
+        self.placed.replace(placed);
+    }
+
+    fn make_applet(&self, kind: &str) -> Option<Applet> {
+        let shell = &self.shell;
+        let applet = match kind {
+            "search" => Applet::Search(applets::search()),
+            "workspaces" => Applet::Workspaces(Dots::new(&shell.wayland)),
+            "window" => Applet::Window(FocusedWindow::new()),
+            "clock" => Applet::Clock(Clock::new(shell, self.settings.as_ref())),
+            "privacy" => Applet::Privacy(Privacy::new(shell)),
+            "keyboard-layout" => Applet::KeyboardLayout(KeyboardLayout::new(shell)),
+            "tray" => return Some(Applet::Tray(Rc::clone(&self.tray))),
+            "control-center" => {
+                return Some(Applet::ControlCenter(Rc::clone(&self.control_center)));
+            }
+            _ => return None,
+        };
+        menu::glass_tooltips(&shell.glass, &applet.widget());
+        Some(applet)
     }
 
     fn apply_settings(&self) {
@@ -479,7 +468,7 @@ impl Panel {
             "window.panel.solid {{ background-color: {color}; color: {}; }}",
             text_on(&color)
         ));
-        for island in [&self.start, &self.middle, &self.end] {
+        for island in &self.lanes {
             if style == "floating" {
                 self.shell.glass.make(island, Corners::Pill, Tier::Bar);
             } else {
@@ -501,6 +490,10 @@ impl Panel {
                 .make(&self.window, Corners::Radius(0), Tier::Bar);
         } else {
             self.shell.glass.unmake(&self.window);
+        }
+        self.place_applets();
+        if let Ok(now) = glib::DateTime::now_local() {
+            self.show_clock(&now);
         }
         // A window keeps the size it had, and the bar gets shorter too.
         self.window.set_default_size(1, 1);
@@ -535,8 +528,11 @@ impl Panel {
         if twelve_hour {
             format.push_str(" %p");
         }
-        if let Ok(text) = now.format(&format) {
-            self.time.set_text(&text);
+        let text = now.format(&format).unwrap_or_default();
+        for (_, applet) in self.placed.borrow().iter() {
+            if let Applet::Clock(clock) = applet {
+                clock.tick(&text, now);
+            }
         }
     }
 
@@ -545,7 +541,6 @@ impl Panel {
             return;
         };
         self.show_clock(&now);
-        self.calendar.tick(&now);
         let into_second = u64::try_from(now.microsecond() / 1000).unwrap_or(0);
         let left = if self.clock_flag("clock-show-seconds", false) {
             1000 - into_second
@@ -738,20 +733,6 @@ fn framed(window: &gtk::Window, bar: &gtk::CenterBox) -> gtk::Overlay {
     body
 }
 
-fn start_island(workspaces: &impl IsA<gtk::Widget>, app: &gtk::MenuButton) -> gtk::Box {
-    let search = gtk::Button::builder()
-        .icon_name("system-search-symbolic")
-        .tooltip_text(gettext("Search"))
-        .action_name(format!("app.{}", search_card::ACTION))
-        .css_classes(["panel-search"])
-        .build();
-    let start = gtk::Box::builder().css_classes(["panel-island"]).build();
-    start.append(&search);
-    start.append(workspaces);
-    start.append(app);
-    start
-}
-
 impl Drop for Panel {
     fn drop(&mut self) {
         if let Some(tick) = self.tick.take() {
@@ -767,6 +748,14 @@ impl Drop for Panel {
             self.application.remove_action(name);
         }
         self.window.destroy();
+    }
+}
+
+fn lane_index(lane: Lane) -> usize {
+    match lane {
+        Lane::Start => 0,
+        Lane::Center => 1,
+        Lane::End => 2,
     }
 }
 
