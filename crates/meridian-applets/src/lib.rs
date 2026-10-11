@@ -2,6 +2,8 @@
 //! placed one is. The shell draws them and Settings arranges them, both
 //! from what is kept here.
 
+pub mod program;
+
 use std::{collections::HashMap, hash::BuildHasher};
 
 use gio::prelude::*;

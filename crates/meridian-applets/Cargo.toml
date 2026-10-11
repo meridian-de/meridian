@@ -14,5 +14,8 @@ glib.workspace = true
 meridian-i18n.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

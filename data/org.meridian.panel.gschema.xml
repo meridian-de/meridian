@@ -29,6 +29,11 @@
       <summary>The applets on the bar of each display</summary>
       <description>By the connector a display is plugged in at, such as "DP-1", and '' for every display without a layout of its own: each applet placed, in order, with the lane it is in ("start", "center" or "end"). An applet placed more than once is named "kind#2", "kind#3" and on.</description>
     </key>
+    <key name="enabled-applets" type="a{s(ss)}">
+      <default>{}</default>
+      <summary>The applets enabled to run</summary>
+      <description>By id, "author/name": the source each was enabled from, "local" for those put in the user's data folder, and the commit approved, empty for a folder. An applet runs only from where it was enabled, and from a repository only at the commit approved.</description>
+    </key>
     <key name="window-icon" type="b">
       <default>true</default>
       <summary>Show the focused window's icon</summary>

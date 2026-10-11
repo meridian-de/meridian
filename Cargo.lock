@@ -1896,6 +1896,7 @@ dependencies = [
  "gio",
  "glib",
  "meridian-i18n",
+ "tempfile",
  "tracing",
 ]
 

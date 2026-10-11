@@ -1,0 +1,268 @@
+//! Applets that are programs: a folder with a manifest, `applet.ini`, and
+//! the program it names, which the shell runs and talks to in lines of
+//! JSON. Found in a source, one runs only once enabled.
+//!
+//! The manifest is a key file:
+//!
+//! ```ini
+//! [Applet]
+//! Id=someone/weather
+//! Name=Weather
+//! Name[de]=Wetter
+//! Description=The weather where you are
+//! Icon=weather-clear-symbolic
+//! Exec=run
+//! Places=panel;dock;
+//! ```
+//!
+//! The id is the author and a name; placed more than once, each instance is
+//! the id and a number, "someone/weather#2". `Exec` is a path in the folder,
+//! run with the folder as its working directory, `MERIDIAN_APPLET_INSTANCE`
+//! set to the instance and `MERIDIAN_APPLET_PLACE` to "panel" or "dock".
+//! `Places` leaves out the dock unless it names it.
+//!
+//! The program writes what it shows to its standard output, one JSON
+//! object a line. A line says only what changed; a key left out stays as it
+//! was, and null clears it:
+//!
+//! ```json
+//! {"icon": "weather-few-clouds-symbolic", "label": "18°", "tooltip": "Kyiv",
+//!  "urgent": false,
+//!  "menu": [{"id": "refresh", "label": "Refresh"}, {"separator": true},
+//!           {"id": "metric", "label": "Metric", "checked": true},
+//!           {"label": "More", "submenu": [{"id": "about", "label": "About"}]}],
+//!  "card": {"title": "Kyiv", "widgets": [
+//!     {"type": "label", "text": "Partly cloudy", "style": "dim"},
+//!     {"type": "row", "icon": "...", "title": "...", "subtitle": "...",
+//!      "id": "alerts", "switch": true},
+//!     {"type": "row", "title": "...", "id": "open", "button": "Open"},
+//!     {"type": "slider", "id": "volume", "value": 0.4, "min": 0, "max": 1, "step": 0.01},
+//!     {"type": "progress", "value": 0.7},
+//!     {"type": "image", "path": "/a/picture.png"},
+//!     {"type": "buttons", "buttons": [{"id": "go", "label": "Go"}]},
+//!     {"type": "separator"},
+//!     {"type": "list", "id": "city", "items": [{"id": "lviv", "title": "Lviv", "subtitle": "16°"}]}
+//!  ]}}
+//! ```
+//!
+//! An icon is a name from the icon theme or the path of a picture. A
+//! primary click opens the card while there is one, else the menu; a
+//! secondary click opens the menu. What is done with it comes to the
+//! program's standard input, one JSON object a line:
+//!
+//! ```json
+//! {"event": "settings", "settings": {}}
+//! {"event": "click", "button": 1}
+//! {"event": "scroll", "dx": 0.0, "dy": 1.0}
+//! {"event": "menu", "id": "refresh"}
+//! {"event": "menu", "id": "metric", "checked": false}
+//! {"event": "opened"}
+//! {"event": "card", "id": "alerts", "active": false}
+//! {"event": "card", "id": "volume", "value": 0.55}
+//! {"event": "card", "id": "go"}
+//! {"event": "card", "id": "city", "item": "lviv"}
+//! {"event": "closed"}
+//! ```
+//!
+//! The settings come first, and again when they change. A click comes only
+//! while there is neither card nor menu to open, or with the middle button.
+//! A program that ends is started again after a second, then five; one
+//! that ends three times in a minute is left broken, its icon showing so
+//! and its tooltip the last line it wrote to its standard error.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use gio::prelude::*;
+use glib::Variant;
+
+use crate::Place;
+
+/// The applets enabled, by id, with the source each was enabled from and
+/// the commit approved, empty for a folder.
+pub const ENABLED: &str = "enabled-applets";
+/// The source every user has: applets put in their data folder.
+pub const LOCAL_SOURCE: &str = "local";
+const MANIFEST: &str = "applet.ini";
+const GROUP: &str = "Applet";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Manifest {
+    /// "author/name", which it is placed by.
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub icon: String,
+    /// The program, whose folder it runs in.
+    pub exec: PathBuf,
+    pub places: Vec<Place>,
+    pub folder: PathBuf,
+}
+
+impl Manifest {
+    /// The manifest in `folder`, translated as the locale has it.
+    ///
+    /// # Errors
+    /// When there is none, or it lacks an id, a name or a program, or the
+    /// id is not "author/name".
+    pub fn read(folder: &Path) -> Result<Self, String> {
+        let path = folder.join(MANIFEST);
+        let keyfile = glib::KeyFile::new();
+        keyfile
+            .load_from_file(&path, glib::KeyFileFlags::NONE)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let string = |key: &str| keyfile.string(GROUP, key).ok().map(String::from);
+        let localized = |key: &str| {
+            keyfile
+                .locale_string(GROUP, key, None)
+                .ok()
+                .map(String::from)
+        };
+        let missing = |key: &str| format!("{}: no {key}", path.display());
+        let id = string("Id").ok_or_else(|| missing("Id"))?;
+        let well_formed = id.split_once('/').is_some_and(|(author, name)| {
+            !author.is_empty()
+                && !name.is_empty()
+                && !name.contains('/')
+                && !id.contains('#')
+                && !id.chars().any(char::is_whitespace)
+        });
+        if !well_formed {
+            return Err(format!(
+                "{}: the id {id:?} is not author/name",
+                path.display()
+            ));
+        }
+        let exec = string("Exec").ok_or_else(|| missing("Exec"))?;
+        let places = keyfile.string_list(GROUP, "Places").map_or_else(
+            |_| vec![Place::Panel],
+            |places| {
+                places
+                    .iter()
+                    .filter_map(|place| match place.as_str() {
+                        "panel" => Some(Place::Panel),
+                        "dock" => Some(Place::Dock),
+                        _ => None,
+                    })
+                    .collect()
+            },
+        );
+        Ok(Self {
+            id,
+            name: localized("Name").ok_or_else(|| missing("Name"))?,
+            description: localized("Description").unwrap_or_default(),
+            icon: string("Icon").unwrap_or_else(|| "application-x-executable-symbolic".to_owned()),
+            exec: folder.join(exec),
+            places,
+            folder: folder.to_owned(),
+        })
+    }
+}
+
+/// Where applets put in by hand are: `meridian/applets` in the user's data
+/// folder.
+pub fn local_folder() -> PathBuf {
+    glib::user_data_dir().join("meridian").join("applets")
+}
+
+/// The applets in each folder under `source`, those whose manifest cannot
+/// be read left out.
+pub fn scan(source: &Path) -> Vec<Manifest> {
+    let Ok(entries) = std::fs::read_dir(source) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Manifest> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| {
+            Manifest::read(&entry.path())
+                .inspect_err(|error| tracing::warn!("leaving out an applet: {error}"))
+                .ok()
+        })
+        .collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found
+}
+
+/// Every applet found, with the source it is in.
+pub fn found() -> Vec<(String, Manifest)> {
+    scan(&local_folder())
+        .into_iter()
+        .map(|manifest| (LOCAL_SOURCE.to_owned(), manifest))
+        .collect()
+}
+
+/// The applets enabled, by id: the source and the commit approved.
+pub fn enabled(settings: &gio::Settings) -> HashMap<String, (String, String)> {
+    settings
+        .value(ENABLED)
+        .get::<HashMap<String, (String, String)>>()
+        .unwrap_or_default()
+}
+
+/// Enables the applet `id` as approved: from a source, at a commit; with
+/// none, disables it.
+pub fn set_enabled(settings: &gio::Settings, id: &str, approved: Option<(&str, &str)>) {
+    let mut enabled = enabled(settings);
+    match approved {
+        Some((source, commit)) => {
+            enabled.insert(id.to_owned(), (source.to_owned(), commit.to_owned()));
+        }
+        None => {
+            enabled.remove(id);
+        }
+    }
+    let value: Variant = enabled.to_variant();
+    if let Err(error) = settings.set_value(ENABLED, &value) {
+        tracing::warn!("keeping the applets enabled: {error}");
+    }
+}
+
+/// The applet `id`, where it is found and enabled from where it is.
+pub fn runnable(settings: &gio::Settings, id: &str) -> Option<Manifest> {
+    let (source, _) = enabled(settings).remove(id)?;
+    found()
+        .into_iter()
+        .find(|(found_in, manifest)| *found_in == source && manifest.id == id)
+        .map(|(_, manifest)| manifest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder_with(manifest: &str) -> tempfile::TempDir {
+        let folder = tempfile::tempdir().expect("a folder");
+        std::fs::write(folder.path().join(MANIFEST), manifest).expect("the manifest");
+        folder
+    }
+
+    #[test]
+    fn a_manifest_names_its_applet_and_program() {
+        let folder = folder_with(
+            "[Applet]\nId=someone/weather\nName=Weather\nIcon=weather-clear-symbolic\n\
+             Exec=run.sh\nPlaces=panel;dock;\n",
+        );
+        let manifest = Manifest::read(folder.path()).expect("a manifest");
+        assert_eq!(manifest.id, "someone/weather");
+        assert_eq!(manifest.name, "Weather");
+        assert_eq!(manifest.exec, folder.path().join("run.sh"));
+        assert_eq!(manifest.places, [Place::Panel, Place::Dock]);
+    }
+
+    #[test]
+    fn an_id_is_an_author_and_a_name() {
+        for id in [
+            "weather",
+            "someone/",
+            "a/b/c",
+            "someone/weather#2",
+            "some one/x",
+        ] {
+            let folder = folder_with(&format!("[Applet]\nId={id}\nName=X\nExec=run\n"));
+            assert!(Manifest::read(folder.path()).is_err(), "{id}");
+        }
+    }
+}
