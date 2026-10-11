@@ -2393,6 +2393,42 @@ mod panel_applets {
     }
 
     #[test]
+    fn adding_a_program_once_it_may_run() {
+        // In the list of applets to add, after those of the shell, then in
+        // the question.
+        const PICK_WEATHER: (i32, i32) = (480, 993);
+        const CANCEL: (i32, i32) = (395, 819);
+        const ENABLE: (i32, i32) = (563, 819);
+        let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
+            let folder = session.directory().join("data/meridian/applets/weather");
+            std::fs::create_dir_all(&folder).expect("the applet's folder");
+            std::fs::write(
+                folder.join("applet.ini"),
+                "[Applet]\nId=someone/weather\nName=Weather\n\
+                 Description=The weather where you are\nExec=run\n",
+            )
+            .expect("the manifest");
+        })
+        .tall(1500)
+        .at(Page::Panel);
+        settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
+        settings.click_to_open(PICK_WEATHER.0, PICK_WEATHER.1);
+        settings.click(CANCEL.0, CANCEL.1);
+        settings.session.compositor().settle();
+        assert!(!layout(&settings).contains("weather"));
+        settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
+        settings.click_to_open(PICK_WEATHER.0, PICK_WEATHER.1);
+        settings.click(ENABLE.0, ENABLE.1);
+        wait_until("the weather placed", || {
+            layout(&settings).contains("('center', 'someone/weather')")
+        });
+        assert_eq!(
+            settings.get(PANEL, "enabled-applets"),
+            "{'someone/weather': ('local', '')}"
+        );
+    }
+
+    #[test]
     fn dragging_one_to_another_lane() {
         let settings = settings();
         settings

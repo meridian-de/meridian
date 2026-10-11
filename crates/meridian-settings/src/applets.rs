@@ -6,10 +6,13 @@ use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
 use gtk::gdk;
-use meridian_applets::{BuiltIn, EVERY_DISPLAY, Lane, Place, Placement};
-use meridian_i18n::gettext;
+use meridian_applets::{
+    EVERY_DISPLAY, Lane, Place, Placement,
+    program::{self, Manifest},
+};
+use meridian_i18n::{gettext, gettext_f};
 
-use crate::rows::{object, row_button};
+use crate::rows::{installed_settings, object, row_button};
 
 pub struct Lanes {
     panel: gio::Settings,
@@ -342,15 +345,58 @@ impl DockApplets {
     }
 }
 
+struct Offered {
+    id: String,
+    name: String,
+    description: String,
+    icon: String,
+    once: bool,
+    program: Option<(String, Manifest)>,
+}
+
+fn offered(place: Place) -> Vec<Offered> {
+    let built_ins = meridian_applets::BUILT_INS
+        .iter()
+        .filter(|built_in| built_in.place == place)
+        .map(|built_in| Offered {
+            id: built_in.id.to_owned(),
+            name: built_in.name(),
+            description: built_in.description(),
+            icon: built_in.icon.to_owned(),
+            once: built_in.once,
+            program: None,
+        });
+    let programs = program::found()
+        .into_iter()
+        .filter(|(_, manifest)| manifest.places.contains(&place))
+        .map(|(source, manifest)| Offered {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            description: manifest.description.clone(),
+            icon: manifest.icon.clone(),
+            once: false,
+            program: Some((source, manifest)),
+        });
+    built_ins.chain(programs).collect()
+}
+
 fn applet_row(instance: &str, draggable: bool, remove: impl Fn() + 'static) -> adw::ActionRow {
     let kind = meridian_applets::kind(instance);
-    let built_in = BuiltIn::find(kind);
-    let name = built_in.map_or_else(|| kind.to_owned(), BuiltIn::name);
-    let row = adw::ActionRow::builder().title(&name).build();
+    let offered = [Place::Panel, Place::Dock]
+        .into_iter()
+        .flat_map(offered)
+        .find(|offered| offered.id == kind);
+    let row = adw::ActionRow::builder()
+        .use_markup(false)
+        .title(offered.as_ref().map_or(kind, |offered| &offered.name))
+        .subtitle(offered.as_ref().map_or_else(
+            || gettext("Not found"),
+            |offered| offered.description.clone(),
+        ))
+        .build();
     row.set_widget_name(instance);
-    if let Some(built_in) = built_in {
-        row.set_subtitle(&built_in.description());
-        row.add_prefix(&gtk::Image::from_icon_name(built_in.icon));
+    if let Some(offered) = &offered {
+        row.add_prefix(&gtk::Image::from_icon_name(&offered.icon));
     }
     row.add_prefix(
         &gtk::Image::builder()
@@ -398,39 +444,64 @@ fn accept_drops(
     group.add_controller(drop);
 }
 
-fn pick(
-    parent: &gtk::Widget,
-    place: Place,
-    placed: &[String],
-    picked: impl Fn(&'static str) + 'static,
-) {
+fn pick(parent: &gtk::Widget, place: Place, placed: &[String], picked: impl Fn(&str) + 'static) {
     let list = adw::PreferencesGroup::new();
     let dialog = adw::Dialog::builder()
         .title(gettext("Add Applet"))
         .content_width(420)
         .build();
     let picked = Rc::new(picked);
-    for built_in in meridian_applets::BUILT_INS
-        .iter()
-        .filter(|built_in| built_in.place == place)
-    {
-        let taken = built_in.once && placed.iter().any(|kind| kind == built_in.id);
+    let panel = installed_settings(meridian_applets::PANEL_SCHEMA);
+    let enabled = panel.as_ref().map(program::enabled).unwrap_or_default();
+    for offered in offered(place) {
+        let taken = offered.once && placed.contains(&offered.id);
         let row = adw::ActionRow::builder()
-            .title(built_in.name())
+            .use_markup(false)
+            .title(&offered.name)
             .subtitle(if taken {
                 gettext("Placed already")
             } else {
-                built_in.description()
+                offered.description.clone()
             })
             .activatable(true)
             .sensitive(!taken)
             .build();
-        row.add_prefix(&gtk::Image::from_icon_name(built_in.icon));
-        let (picked, dialog, id) = (Rc::clone(&picked), dialog.downgrade(), built_in.id);
+        row.add_prefix(&gtk::Image::from_icon_name(&offered.icon));
+        let to_enable = offered.program.clone().filter(|(source, _)| {
+            enabled
+                .get(&offered.id)
+                .is_none_or(|(enabled_from, _)| enabled_from != source)
+        });
+        let (picked, dialog, panel, id, parent) = (
+            Rc::clone(&picked),
+            dialog.downgrade(),
+            panel.clone(),
+            offered.id,
+            parent.clone(),
+        );
         row.connect_activated(move |_| {
-            picked(id);
-            if let Some(dialog) = dialog.upgrade() {
-                dialog.close();
+            let Some(dialog) = dialog.upgrade() else {
+                return;
+            };
+            dialog.close();
+            match (&to_enable, &panel) {
+                (Some((source, manifest)), Some(panel)) => {
+                    let (picked, panel, source, manifest, id, parent) = (
+                        Rc::clone(&picked),
+                        panel.clone(),
+                        source.clone(),
+                        manifest.clone(),
+                        id.clone(),
+                        parent.clone(),
+                    );
+                    glib::spawn_future_local(async move {
+                        if ask_to_enable(&manifest, &parent).await {
+                            program::set_enabled(&panel, &id, Some((&source, "")));
+                            picked(&id);
+                        }
+                    });
+                }
+                _ => picked(&id),
             }
         });
         list.add(&row);
@@ -442,6 +513,22 @@ fn pick(
     toolbar.set_content(Some(&page));
     dialog.set_child(Some(&toolbar));
     dialog.present(Some(parent));
+}
+
+async fn ask_to_enable(manifest: &Manifest, parent: &gtk::Widget) -> bool {
+    let alert = adw::AlertDialog::new(
+        Some(&gettext_f("Run “{applet}”?", &[("applet", &manifest.name)])),
+        Some(&gettext_f(
+            "It is a program in {folder}. It runs as you, and can reach what you can: \
+             enable only an applet you trust.",
+            &[("folder", &manifest.folder.display().to_string())],
+        )),
+    );
+    alert.add_response("cancel", &gettext("_Cancel"));
+    alert.add_response("enable", &gettext("_Enable"));
+    alert.set_response_appearance("enable", adw::ResponseAppearance::Suggested);
+    alert.set_close_response("cancel");
+    alert.choose_future(Some(parent)).await == "enable"
 }
 
 fn drag_from(row: &adw::ActionRow, instance: &str) {
