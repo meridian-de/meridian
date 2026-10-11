@@ -153,7 +153,8 @@ fn show_time(row: &adw::ActionRow) {
     glib::timeout_add_seconds_local(1, show);
 }
 
-fn describe_zone(zone: &str) -> String {
+/// Europe/Kyiv as "Kyiv, Europe (EEST, UTC+03:00)".
+pub fn describe_zone(zone: &str) -> String {
     let (region, city) = zone.rsplit_once('/').unwrap_or(("", zone));
     let place = if region.is_empty() {
         city.replace('_', " ")
@@ -207,6 +208,27 @@ fn show_clocks(group: &adw::PreferencesGroup, panel: &gio::Settings) {
     };
     show(panel);
     panel.connect_changed(Some(WORLD_CLOCKS), move |panel, _| show(panel));
+}
+
+/// Asks for a city in a dialog titled `title` over `parent`, handing its
+/// zone to `choose`.
+pub fn choose_zone(parent: &gtk::Widget, title: &str, choose: impl Fn(&str) + 'static) {
+    let (parent, title) = (parent.clone(), title.to_owned());
+    glib::spawn_future_local(async move {
+        match gio::DBusProxy::for_bus_future(
+            gio::BusType::System,
+            gio::DBusProxyFlags::NONE,
+            None,
+            TIMEDATED,
+            TIMEDATED_PATH,
+            TIMEDATED,
+        )
+        .await
+        {
+            Ok(proxy) => time_zone_dialog(&parent, &proxy, &title, choose),
+            Err(error) => tracing::warn!("no timedated to list the time zones: {error}"),
+        }
+    });
 }
 
 fn time_zone_dialog(

@@ -50,22 +50,6 @@ Adw.PreferencesPage page {
         };
       }
     }
-
-    Adw.SwitchRow window_icon {
-      title: _("Show the Focused Window's Icon");
-    }
-
-    Adw.ComboRow window_label {
-      title: _("Name the Focused Window By");
-
-      model: StringList {
-        strings [
-          _("Its Title"),
-          _("Its App"),
-          _("Nothing"),
-        ]
-      };
-    }
   }
 
   Adw.PreferencesGroup clock_group {

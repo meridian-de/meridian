@@ -37,22 +37,6 @@ pub fn page() -> gtk::Widget {
             };
             show_rows(&panel);
             panel.connect_changed(Some("style"), move |panel, _| show_rows(panel));
-            panel
-                .bind(
-                    "window-icon",
-                    &object::<adw::SwitchRow>(&builder, "window_icon"),
-                    "active",
-                )
-                .build();
-            bind_choices(
-                &object(&builder, "window_label"),
-                &panel,
-                "window-label",
-                ["title", "app-name", "none"]
-                    .map(ToVariant::to_variant)
-                    .into(),
-                None,
-            );
             let lanes = Lanes::new(&builder, &panel);
             // The lanes live as long as the page, which is as long as
             // Settings runs.

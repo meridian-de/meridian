@@ -2323,11 +2323,12 @@ mod panel_applets {
     use super::*;
 
     const PANEL: &str = "org.meridian.panel";
+    const PANEL_PATH: &str = "org/meridian/panel";
     // In a window 1500 high.
-    const REMOVE_SEARCH: (i32, i32) = (845, 782);
-    const SEARCH_HANDLE: (i32, i32) = (343, 782);
-    const ADD_TO_CENTER: (i32, i32) = (859, 960);
-    const ABOVE_TRAY: (i32, i32) = (343, 1165);
+    const REMOVE_SEARCH: (i32, i32) = (845, 672);
+    const SEARCH_HANDLE: (i32, i32) = (343, 672);
+    const ADD_TO_CENTER: (i32, i32) = (859, 850);
+    const ABOVE_TRAY: (i32, i32) = (343, 1055);
     // In the list of applets to add.
     const PICK_CLOCK: (i32, i32) = (480, 745);
     const PICK_TRAY: (i32, i32) = (480, 855);
@@ -2373,9 +2374,9 @@ mod panel_applets {
     #[test]
     fn a_display_with_applets_of_its_own() {
         // In a window 1500 high, on the first of two displays.
-        const DISPLAY: i32 = 718;
-        const OWN_LAYOUT: i32 = 773;
-        const REMOVE_SEARCH: (i32, i32) = (845, 891);
+        const DISPLAY: i32 = 608;
+        const OWN_LAYOUT: i32 = 663;
+        const REMOVE_SEARCH: (i32, i32) = (845, 781);
         let settings = Settings::start(Session::builder().size(1600, 1500).outputs(2))
             .tall(1500)
             .at(Page::Panel);
@@ -2429,6 +2430,59 @@ mod panel_applets {
     }
 
     #[test]
+    fn the_focused_window_shown_without_its_icon() {
+        const WINDOW_SETTINGS: (i32, i32) = (803, 783);
+        // In its settings.
+        const SHOW_ICON: (i32, i32) = (640, 745);
+        let settings = settings();
+        settings.click_to_open(WINDOW_SETTINGS.0, WINDOW_SETTINGS.1);
+        settings.click(SHOW_ICON.0, SHOW_ICON.1);
+        settings.wait_value(PANEL, "window-icon", "false");
+    }
+
+    #[test]
+    fn a_program_set_as_its_manifest_says() {
+        const WEATHER_SETTINGS: (i32, i32) = (803, 672);
+        // In its settings, after its city and its units.
+        const ALERTS: (i32, i32) = (640, 828);
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/weather')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/weather");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n\n\
+                     [Setting city]\nType=text\nName=City\nDefault=Kyiv\n\n\
+                     [Setting units]\nType=choice\nName=Units\nChoices=metric;imperial;\n\n\
+                     [Setting alerts]\nType=switch\nName=Alerts\nDefault=true\n",
+                )
+                .expect("the manifest");
+            },
+        )
+        .tall(1500)
+        .at(Page::Panel);
+        settings.click_to_open(WEATHER_SETTINGS.0, WEATHER_SETTINGS.1);
+        settings.click(ALERTS.0, ALERTS.1);
+        settings.wait_value(
+            PANEL,
+            "applet-settings",
+            "{'someone/weather': {'alerts': <false>}}",
+        );
+    }
+
+    #[test]
     fn dragging_one_to_another_lane() {
         let settings = settings();
         settings
@@ -2455,23 +2509,23 @@ mod clock {
     #[test]
     fn am_pm() {
         let settings = settings();
-        settings.pick(364, &["End"]);
+        settings.pick(254, &["End"]);
         settings.wait_value(INTERFACE, "clock-format", "'12h'");
     }
 
     #[test]
     fn no_date() {
         let settings = settings();
-        settings.click(SWITCH_X, 419);
+        settings.click(SWITCH_X, 309);
         settings.wait_value(INTERFACE, "clock-show-date", "false");
     }
 
     #[test]
     fn the_weekday_and_seconds() {
         let settings = settings();
-        settings.click(SWITCH_X, 474);
+        settings.click(SWITCH_X, 364);
         settings.wait_value(INTERFACE, "clock-show-weekday", "true");
-        settings.click(SWITCH_X, 529);
+        settings.click(SWITCH_X, 419);
         settings.wait_value(INTERFACE, "clock-show-seconds", "true");
     }
 }

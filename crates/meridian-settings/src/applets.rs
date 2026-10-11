@@ -9,10 +9,14 @@ use gtk::gdk;
 use meridian_applets::{
     EVERY_DISPLAY, Lane, Place, Placement,
     program::{self, Manifest},
+    settings::{self as applet_settings, Kind as SettingKind, Setting},
 };
 use meridian_i18n::{gettext, gettext_f};
 
-use crate::rows::{installed_settings, object, row_button};
+use crate::{
+    date_time,
+    rows::{bind_choices, installed_settings, object, row_button},
+};
 
 pub struct Lanes {
     panel: gio::Settings,
@@ -352,6 +356,7 @@ struct Offered {
     icon: String,
     once: bool,
     program: Option<(String, Manifest)>,
+    settings: Vec<Setting>,
 }
 
 fn offered(place: Place) -> Vec<Offered> {
@@ -365,6 +370,7 @@ fn offered(place: Place) -> Vec<Offered> {
             icon: built_in.icon.to_owned(),
             once: built_in.once,
             program: None,
+            settings: applet_settings::built_in(built_in.id),
         });
     let programs = program::found()
         .into_iter()
@@ -375,6 +381,7 @@ fn offered(place: Place) -> Vec<Offered> {
             description: manifest.description.clone(),
             icon: manifest.icon.clone(),
             once: false,
+            settings: manifest.settings.clone(),
             program: Some((source, manifest)),
         });
     built_ins.chain(programs).collect()
@@ -404,13 +411,233 @@ fn applet_row(instance: &str, draggable: bool, remove: impl Fn() + 'static) -> a
             .css_classes(["dim-label"])
             .build(),
     );
+    if let Some(offered) =
+        offered.filter(|offered| !offered.settings.is_empty() || offered.id == "window")
+    {
+        let button = row_button("emblem-system-symbolic", &gettext("Applet Settings"));
+        let instance = instance.to_owned();
+        button.connect_clicked(move |button| {
+            settings_dialog(button.upcast_ref(), &instance, &offered);
+        });
+        row.add_suffix(&button);
+    }
     let button = row_button("list-remove-symbolic", &gettext("Remove"));
-    button.connect_clicked(move |_| remove());
+    let gone = instance.to_owned();
+    button.connect_clicked(move |_| {
+        remove();
+        if let Some(panel) = installed_settings(meridian_applets::PANEL_SCHEMA) {
+            applet_settings::forget(&panel, &gone);
+        }
+    });
     row.add_suffix(&button);
     if draggable {
         drag_from(&row, instance);
     }
     row
+}
+
+fn settings_dialog(parent: &gtk::Widget, instance: &str, offered: &Offered) {
+    let Some(panel) = installed_settings(meridian_applets::PANEL_SCHEMA) else {
+        return;
+    };
+    let group = adw::PreferencesGroup::new();
+    if offered.id == "window" {
+        window_rows(&group, &panel);
+    }
+    let values = applet_settings::values(&panel, instance, &offered.settings);
+    for (setting, (_, value)) in offered.settings.iter().zip(values) {
+        group.add(&setting_row(&panel, instance, setting, &value));
+    }
+    let page = adw::PreferencesPage::new();
+    page.add(&group);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+    toolbar.set_content(Some(&page));
+    adw::Dialog::builder()
+        .title(&offered.name)
+        .content_width(420)
+        .child(&toolbar)
+        .build()
+        .present(Some(parent));
+}
+
+fn window_rows(group: &adw::PreferencesGroup, panel: &gio::Settings) {
+    let icon = adw::SwitchRow::builder()
+        .title(gettext("Show the Icon"))
+        .build();
+    panel.bind("window-icon", &icon, "active").build();
+    group.add(&icon);
+    let label = adw::ComboRow::builder()
+        .title(gettext("Name It By"))
+        .model(&gtk::StringList::new(&[
+            &gettext("Its Title"),
+            &gettext("Its App"),
+            &gettext("Nothing"),
+        ]))
+        .build();
+    bind_choices(
+        &label,
+        panel,
+        "window-label",
+        ["title", "app-name", "none"]
+            .map(ToVariant::to_variant)
+            .into(),
+        None,
+    );
+    group.add(&label);
+}
+
+fn setting_row(
+    panel: &gio::Settings,
+    instance: &str,
+    setting: &Setting,
+    value: &glib::Variant,
+) -> gtk::Widget {
+    let keep = {
+        let (panel, instance, key) = (panel.clone(), instance.to_owned(), setting.key.clone());
+        move |value: glib::Variant| applet_settings::set(&panel, &instance, &key, &value)
+    };
+    let text = value.str().unwrap_or_default().to_owned();
+    match &setting.kind {
+        SettingKind::Text => {
+            let row = adw::EntryRow::builder()
+                .title(&setting.name)
+                .text(&text)
+                .show_apply_button(true)
+                .build();
+            row.connect_apply(move |row| keep(row.text().to_variant()));
+            row.upcast()
+        }
+        SettingKind::Switch => {
+            let row = adw::SwitchRow::builder()
+                .title(&setting.name)
+                .active(value.get::<bool>().unwrap_or(false))
+                .build();
+            row.connect_active_notify(move |row| keep(row.is_active().to_variant()));
+            row.upcast()
+        }
+        SettingKind::Number(min, max) => {
+            let row = adw::SpinRow::with_range(f64::from(*min), f64::from(*max), 1.0);
+            row.set_title(&setting.name);
+            row.set_value(f64::from(value.get::<i32>().unwrap_or(*min)));
+            row.connect_value_notify(move |row| {
+                keep((row.value().round() as i32).to_variant());
+            });
+            row.upcast()
+        }
+        SettingKind::Choice(choices) => {
+            let names: Vec<&str> = choices.iter().map(|(_, name)| name.as_str()).collect();
+            let row = adw::ComboRow::builder()
+                .title(&setting.name)
+                .model(&gtk::StringList::new(&names))
+                .build();
+            let selected = choices
+                .iter()
+                .position(|(choice, _)| *choice == text)
+                .unwrap_or(0);
+            row.set_selected(u32::try_from(selected).unwrap_or(0));
+            let values: Vec<String> = choices.iter().map(|(choice, _)| choice.clone()).collect();
+            row.connect_selected_notify(move |row| {
+                if let Some(choice) = values.get(row.selected() as usize) {
+                    keep(choice.to_variant());
+                }
+            });
+            row.upcast()
+        }
+        SettingKind::Color => color_row(&setting.name, &text, keep),
+        SettingKind::File => file_row(&setting.name, &text, keep),
+        SettingKind::TimeZone => zone_row(&setting.name, &text, keep),
+    }
+}
+
+fn color_row(name: &str, text: &str, keep: impl Fn(glib::Variant) + 'static) -> gtk::Widget {
+    let button = gtk::ColorDialogButton::builder()
+        .dialog(&gtk::ColorDialog::builder().with_alpha(false).build())
+        .valign(gtk::Align::Center)
+        .build();
+    if let Ok(color) = gdk::RGBA::parse(text) {
+        button.set_rgba(&color);
+    }
+    button.connect_rgba_notify(move |button| {
+        let rgba = button.rgba();
+        let channel = |value: f32| (value * 255.0).round() as u8;
+        keep(
+            format!(
+                "#{:02x}{:02x}{:02x}",
+                channel(rgba.red()),
+                channel(rgba.green()),
+                channel(rgba.blue())
+            )
+            .to_variant(),
+        );
+    });
+    let row = adw::ActionRow::builder()
+        .title(name)
+        .activatable_widget(&button)
+        .build();
+    row.add_suffix(&button);
+    row.upcast()
+}
+
+fn file_row(name: &str, text: &str, keep: impl Fn(glib::Variant) + Clone + 'static) -> gtk::Widget {
+    let row = adw::ActionRow::builder()
+        .use_markup(false)
+        .title(name)
+        .subtitle(text)
+        .activatable(true)
+        .build();
+    row.connect_activated(move |row| {
+        let (keep, row) = (keep.clone(), row.clone());
+        gtk::FileDialog::new().open(
+            row.root().and_downcast_ref::<gtk::Window>(),
+            gio::Cancellable::NONE,
+            move |chosen| {
+                if let Some(path) = chosen.ok().and_then(|file| file.path()) {
+                    let path = path.display().to_string();
+                    row.set_subtitle(&path);
+                    keep(path.to_variant());
+                }
+            },
+        );
+    });
+    row.upcast()
+}
+
+fn zone_row(name: &str, text: &str, keep: impl Fn(glib::Variant) + Clone + 'static) -> gtk::Widget {
+    let describe = |zone: &str| {
+        if zone.is_empty() {
+            gettext("The Local Time")
+        } else {
+            date_time::describe_zone(zone)
+        }
+    };
+    let row = adw::ActionRow::builder()
+        .use_markup(false)
+        .title(name)
+        .subtitle(describe(text))
+        .activatable(true)
+        .build();
+    let local = row_button("edit-undo-symbolic", &gettext("The Local Time"));
+    local.set_visible(!text.is_empty());
+    row.add_suffix(&local);
+    {
+        let (keep, row, local) = (keep.clone(), row.clone(), local.clone());
+        local.clone().connect_clicked(move |_| {
+            keep("".to_variant());
+            row.set_subtitle(&describe(""));
+            local.set_visible(false);
+        });
+    }
+    let title = name.to_owned();
+    row.connect_activated(move |row| {
+        let (keep, shown, local) = (keep.clone(), row.clone(), local.clone());
+        date_time::choose_zone(row.upcast_ref(), &title, move |zone| {
+            keep(zone.to_variant());
+            shown.set_subtitle(&describe(zone));
+            local.set_visible(true);
+        });
+    });
+    row.upcast()
 }
 
 fn row_before(
