@@ -351,7 +351,8 @@ fn mix(from: Option<gdk::RGBA>, to: Option<gdk::RGBA>, share: f32) -> Option<gdk
     ))
 }
 
-fn time(microseconds: i64) -> String {
+/// `microseconds` as minutes and seconds, hours too when there are.
+pub fn time(microseconds: i64) -> String {
     let seconds = (microseconds / 1_000_000).max(0);
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {

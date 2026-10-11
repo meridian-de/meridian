@@ -288,6 +288,30 @@ pub const BUILT_INS: &[BuiltIn] = &[
         places: &[Place::Panel, Place::Dock],
         once: true,
     },
+    BuiltIn {
+        id: "record",
+        icon: "media-record-symbolic",
+        places: &[Place::Panel],
+        once: true,
+    },
+    BuiltIn {
+        id: "clipboard",
+        icon: "edit-paste-symbolic",
+        places: &[Place::Panel],
+        once: true,
+    },
+    BuiltIn {
+        id: "keep-awake",
+        icon: "preferences-desktop-screensaver-symbolic",
+        places: &[Place::Panel],
+        once: true,
+    },
+    BuiltIn {
+        id: "do-not-disturb",
+        icon: "notifications-disabled-symbolic",
+        places: &[Place::Panel],
+        once: true,
+    },
 ];
 
 impl BuiltIn {
@@ -307,6 +331,10 @@ impl BuiltIn {
             "control-center" => gettext("Control Center"),
             "system-monitor" => gettext("System Monitor"),
             "now-playing" => gettext("Now Playing"),
+            "record" => gettext("Record"),
+            "clipboard" => gettext("Clipboard"),
+            "keep-awake" => gettext("Keep Awake"),
+            "do-not-disturb" => gettext("Do Not Disturb"),
             "show-apps" => gettext("Show Apps"),
             "apps" => gettext("Apps"),
             "separator" => gettext("Separator"),
@@ -330,6 +358,10 @@ impl BuiltIn {
             "control-center" => gettext("Quick settings, sound, brightness and power"),
             "system-monitor" => gettext("How busy the processor, memory and graphics are"),
             "now-playing" => gettext("The song playing, with its cover"),
+            "record" => gettext("Records the screen, and the time while it does"),
+            "clipboard" => gettext("What was copied, to paste again"),
+            "keep-awake" => gettext("Keeps the screen from going dark"),
+            "do-not-disturb" => gettext("Mutes notifications, and shows while they are"),
             "show-apps" => gettext("Every app, in pages of icons over the display"),
             "apps" => gettext("The apps pinned, then those with windows open"),
             "separator" => gettext("A line between what is on either side"),

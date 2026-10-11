@@ -3,9 +3,13 @@
 //! is shared, as meridian-daemon tells them, and a remote desktop icon while
 //! an app controls input, as the portal tells it. Screen sharing and remote
 //! control can be stopped from a menu there, and the screen recording being
-//! made by the button that shows while it is.
+//! made by the button that shows while it is, unless the Record applet on
+//! the same bar shows it.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
@@ -15,6 +19,7 @@ use crate::{
     control_center::bus,
     menu::{self, Opens},
     reveal::Reveal,
+    screenshot::Following,
 };
 
 const PORTAL: &str = "org.freedesktop.impl.portal.desktop.meridian";
@@ -30,6 +35,9 @@ pub struct Privacy {
     screen: gtk::Image,
     remote: gtk::Image,
     recording: gtk::Button,
+    recorded: Cell<bool>,
+    recording_left: Cell<bool>,
+    following_recording: RefCell<Option<Following>>,
     daemon: RefCell<Option<gio::DBusProxy>>,
     portal: RefCell<Option<gio::DBusProxy>>,
 }
@@ -83,6 +91,9 @@ impl Privacy {
             screen,
             remote,
             recording,
+            recorded: Cell::new(shell.screenshots.recording()),
+            recording_left: Cell::new(false),
+            following_recording: RefCell::default(),
             daemon: RefCell::default(),
             portal: RefCell::default(),
         });
@@ -115,12 +126,13 @@ impl Privacy {
             }
         });
         let changed = Rc::downgrade(&privacy);
-        shell.screenshots.follow_recording(move |recording| {
+        let following = shell.screenshots.follow_recording(move |recording| {
             if let Some(privacy) = changed.upgrade() {
-                privacy.recording.set_visible(recording);
+                privacy.recorded.set(recording);
                 privacy.show();
             }
         });
+        privacy.following_recording.replace(Some(following));
         privacy.follow();
         privacy
     }
@@ -171,7 +183,15 @@ impl Privacy {
         });
     }
 
+    /// Leaves the recording to the Record applet to show, or takes it back.
+    pub fn leave_recording(&self, left: bool) {
+        self.recording_left.set(left);
+        self.show();
+    }
+
     fn show(&self) {
+        self.recording
+            .set_visible(self.recorded.get() && !self.recording_left.get());
         let daemon = self.daemon.borrow();
         let recording: Vec<String> = bus::cached(daemon.as_ref(), "Recording").unwrap_or_default();
         self.microphone.set_visible(!recording.is_empty());

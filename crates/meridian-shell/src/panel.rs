@@ -23,7 +23,7 @@ use gtk::gdk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use self::{
-    applets::{Applet, Clock, FocusedWindow, PanelNowPlaying},
+    applets::{Applet, Clock, FocusedWindow, PanelNowPlaying, Record},
     layout::KeyboardLayout,
     privacy::Privacy,
     tray::Tray,
@@ -764,6 +764,14 @@ impl Panel {
             self.lanes[index]
                 .set_visible(placed.iter().any(|(placement, _)| placement.lane == lane));
         }
+        let records = placed
+            .iter()
+            .any(|(_, applet)| matches!(applet, Applet::Record(_)));
+        for (_, applet) in &placed {
+            if let Applet::Privacy(privacy) = applet {
+                privacy.leave_recording(records);
+            }
+        }
         self.placed.replace(placed);
     }
 
@@ -849,6 +857,20 @@ fn make_applet(panels: &Panels, placement: &Placement) -> Option<Applet> {
         "now-playing" => Applet::NowPlaying(PanelNowPlaying::new(
             shell,
             Look::for_instance(panels.settings.as_ref(), &placement.instance),
+        )),
+        "record" => Applet::Record(Record::new(shell)),
+        "clipboard" => Applet::Clipboard(applets::clipboard()),
+        "keep-awake" => Applet::Toggle(applets::toggle(
+            panels.control_center.keep_awake(),
+            "preferences-desktop-screensaver-symbolic",
+            "preferences-desktop-screensaver-symbolic",
+            &gettext("Keep the Screen On"),
+        )),
+        "do-not-disturb" => Applet::Toggle(applets::toggle(
+            panels.control_center.do_not_disturb(),
+            "preferences-system-notifications-symbolic",
+            "notifications-disabled-symbolic",
+            &gettext("Do Not Disturb"),
         )),
         "system-monitor" => Applet::SystemMonitor(PanelMonitor::new(
             shell,

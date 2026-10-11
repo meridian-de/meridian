@@ -23,6 +23,7 @@ use adw::prelude::*;
 use gtk::{gdk, graphene, gsk};
 use wayland_client::protocol::wl_output::{Transform, WlOutput};
 
+pub use self::recording::Following;
 use self::{
     recording::{Recording, Source},
     tool::{Mode, Tool},
@@ -88,10 +89,11 @@ pub struct Screenshots {
     heard: RefCell<Option<gio::SignalSubscription>>,
     recording: RefCell<Option<Recording>>,
     starting_recording: Cell<bool>,
-    recording_followers: RefCell<Vec<Follower>>,
+    recording_followers: RefCell<Vec<(u64, Follower)>>,
+    next_follower: Cell<u64>,
 }
 
-type Follower = Box<dyn Fn(bool)>;
+type Follower = Rc<dyn Fn(bool)>;
 
 impl Screenshots {
     pub fn new(
@@ -113,6 +115,7 @@ impl Screenshots {
             recording: RefCell::default(),
             starting_recording: Cell::new(false),
             recording_followers: RefCell::default(),
+            next_follower: Cell::new(0),
         });
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&screenshots);

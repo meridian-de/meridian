@@ -2382,3 +2382,67 @@ fn now_playing_s_card_keeps_its_size() {
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(size(), before, "the card took another size");
 }
+
+#[test]
+fn do_not_disturb_on_the_bar_mutes_banners_and_shows_so() {
+    let panel = Panel::start_with(&[(
+        "org/meridian/panel",
+        "layouts",
+        "{'': [('end', 'do-not-disturb')]}",
+    )]);
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let banners = || {
+        let mut get = panel.session.command("gsettings");
+        get.args(["get", "org.gnome.desktop.notifications", "show-banners"]);
+        String::from_utf8_lossy(&get.output().expect("gsettings runs").stdout)
+            .trim()
+            .to_owned()
+    };
+    // On, its icon is in the accent color.
+    let on = || {
+        let image = panel.screenshot();
+        (width - 100..width).any(|x| {
+            let [red, _, blue] = image.pixel(x, 16);
+            blue > 200 && u16::from(blue) > u16::from(red) + 80
+        })
+    };
+    let x = (width - 100..width)
+        .rev()
+        .find(|&x| Panel::lit(&panel.screenshot(), x, 16))
+        .expect("the applet")
+        - 6;
+    assert!(!on());
+    compositor.click(x, 16);
+    wait_until("banners muted", || banners() == "false");
+    wait_until("it shown on", on);
+    let mut set = panel.session.command("gsettings");
+    set.args([
+        "set",
+        "org.gnome.desktop.notifications",
+        "show-banners",
+        "true",
+    ]);
+    assert!(set.status().expect("gsettings runs").success());
+    wait_until("it shown off", || !on());
+}
+
+#[test]
+fn clipboard_on_the_bar_opens_the_history() {
+    let panel = Panel::start_with(&[(
+        "org/meridian/panel",
+        "layouts",
+        "{'': [('end', 'clipboard')]}",
+    )]);
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let x = (width - 100..width)
+        .rev()
+        .find(|&x| Panel::lit(&panel.screenshot(), x, 16))
+        .expect("the applet")
+        - 6;
+    // Its card hangs from the pointer, kept on the display, to the left.
+    assert_eq!(panel.card_top(x - 100), None);
+    compositor.click(x, 16);
+    wait_until("the history", || panel.card_top(x - 100).is_some());
+}

@@ -57,6 +57,15 @@ window.panel.attached .panel-bar {
     box-shadow: none;
     transition: background-color var(--quick);
 }
+button.panel-record.recording image {
+    color: var(--error-bg-color);
+}
+.record-time {
+    font-feature-settings: "tnum";
+}
+button.panel-toggle:checked {
+    color: var(--accent-color);
+}
 .panel-bar .panel-keyboard-layout > button {
     padding: 2px 8px;
 }

@@ -977,6 +977,14 @@ impl ControlCenter {
 
     /// An icon in the bar, after the ones added before it and before the
     /// volume.
+    pub fn keep_awake(&self) -> &gtk::ToggleButton {
+        &self.keep_awake
+    }
+
+    pub fn do_not_disturb(&self) -> &gtk::ToggleButton {
+        &self.do_not_disturb
+    }
+
     pub fn add_indicator(&self) -> symbol::Symbol {
         let image = symbol::new(None);
         image.set_visible(false);

@@ -1,7 +1,7 @@
 //! The applets that come with the bar, each made for a place in a lane as
 //! the layout has it.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
@@ -11,10 +11,11 @@ use super::{
 };
 use crate::{
     Shell,
-    control_center::ControlCenter,
+    control_center::{ControlCenter, parts::set_class},
     menu::{self, Opens},
-    now_playing::{Look, NowPlaying, Size},
+    now_playing::{self, Look, NowPlaying, Size},
     program::PanelButton,
+    screenshot::{Following, Screenshots},
     search_card,
     system_monitor::PanelMonitor,
     wayland::Window,
@@ -31,6 +32,10 @@ pub enum Applet {
     ControlCenter(Rc<ControlCenter>),
     SystemMonitor(Rc<PanelMonitor>),
     NowPlaying(Rc<PanelNowPlaying>),
+    Record(Rc<Record>),
+    Clipboard(gtk::Button),
+    /// Keep Awake and Do Not Disturb.
+    Toggle(gtk::ToggleButton),
     /// One of the applets that are programs.
     Program(Rc<PanelButton>),
 }
@@ -38,7 +43,7 @@ pub enum Applet {
 impl Applet {
     pub fn widget(&self) -> gtk::Widget {
         match self {
-            Self::Search(button) => button.clone().upcast(),
+            Self::Search(button) | Self::Clipboard(button) => button.clone().upcast(),
             Self::Workspaces(dots) => dots.widget.clone().upcast(),
             Self::Window(window) => window.button.clone().upcast(),
             Self::Clock(clock) => clock.button.clone().upcast(),
@@ -48,6 +53,8 @@ impl Applet {
             Self::ControlCenter(center) => center.button.clone().upcast(),
             Self::SystemMonitor(monitor) => monitor.button.clone().upcast(),
             Self::NowPlaying(playing) => playing.button.clone().upcast(),
+            Self::Record(record) => record.button.clone().upcast(),
+            Self::Toggle(toggle) => toggle.clone().upcast(),
             Self::Program(program) => program.button.clone().upcast(),
         }
     }
@@ -193,6 +200,127 @@ impl PanelNowPlaying {
             now_playing,
         })
     }
+}
+
+/// Records the screen: opens the screenshot tool set to record, and while
+/// a recording is made shows how long it has run, and stops it.
+pub struct Record {
+    pub button: gtk::Button,
+    time: gtk::Label,
+    timer: RefCell<Option<glib::SourceId>>,
+    following: RefCell<Option<Following>>,
+}
+
+impl Record {
+    pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
+        let time = gtk::Label::builder()
+            .visible(false)
+            .css_classes(["record-time"])
+            .build();
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        content.append(&gtk::Image::from_icon_name("media-record-symbolic"));
+        content.append(&time);
+        let button = gtk::Button::builder()
+            .child(&content)
+            .css_classes(["panel-program", "panel-record"])
+            .build();
+        let record = Rc::new(Self {
+            button,
+            time,
+            timer: RefCell::default(),
+            following: RefCell::default(),
+        });
+        let screenshots = Rc::downgrade(&shell.screenshots);
+        record.button.connect_clicked(move |_| {
+            if let Some(screenshots) = screenshots.upgrade() {
+                if screenshots.recording() {
+                    screenshots.stop_recording();
+                } else {
+                    screenshots.open_to_record();
+                }
+            }
+        });
+        let (weak, screenshots) = (Rc::downgrade(&record), Rc::downgrade(&shell.screenshots));
+        let following = shell.screenshots.follow_recording(move |_| {
+            if let (Some(record), Some(screenshots)) = (weak.upgrade(), screenshots.upgrade()) {
+                record.show(&screenshots);
+            }
+        });
+        record.following.replace(Some(following));
+        record.show(&shell.screenshots);
+        record
+    }
+
+    fn show(self: &Rc<Self>, screenshots: &Rc<Screenshots>) {
+        let recording = screenshots.recording();
+        set_class(&self.button, "recording", recording);
+        self.time.set_visible(recording);
+        self.button.set_tooltip_text(Some(&if recording {
+            gettext("Stop Recording")
+        } else {
+            gettext("Record the Screen")
+        }));
+        if let Some(timer) = self.timer.take() {
+            timer.remove();
+        }
+        if !recording {
+            return;
+        }
+        let (weak, screenshots) = (Rc::downgrade(self), Rc::downgrade(screenshots));
+        let tick = move || {
+            let (Some(record), Some(screenshots)) = (weak.upgrade(), screenshots.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            record
+                .time
+                .set_text(&now_playing::time(screenshots.recorded_for().unwrap_or(0)));
+            glib::ControlFlow::Continue
+        };
+        tick();
+        self.timer
+            .replace(Some(glib::timeout_add_seconds_local(1, tick)));
+    }
+}
+
+/// Opens what was copied, to paste again.
+pub fn clipboard() -> gtk::Button {
+    gtk::Button::builder()
+        .icon_name("edit-paste-symbolic")
+        .tooltip_text(gettext("Clipboard"))
+        .action_name("app.clipboard-history")
+        .css_classes(["panel-program"])
+        .build()
+}
+
+/// On the bar, a toggle of the Control Center's: on and off with it, and
+/// shown while it is; `on_icon` shows while it is on.
+pub fn toggle(
+    shared: &gtk::ToggleButton,
+    icon: &str,
+    on_icon: &str,
+    tooltip: &str,
+) -> gtk::ToggleButton {
+    let toggle = gtk::ToggleButton::builder()
+        .icon_name(icon)
+        .tooltip_text(tooltip)
+        .css_classes(["panel-program", "panel-toggle"])
+        .build();
+    shared
+        .bind_property("active", &toggle, "active")
+        .bidirectional()
+        .sync_create()
+        .build();
+    shared
+        .bind_property("visible", &toggle, "visible")
+        .sync_create()
+        .build();
+    let (icon, on_icon) = (icon.to_owned(), on_icon.to_owned());
+    let show = move |toggle: &gtk::ToggleButton| {
+        toggle.set_icon_name(if toggle.is_active() { &on_icon } else { &icon });
+    };
+    show(&toggle);
+    toggle.connect_toggled(show);
+    toggle
 }
 
 /// The time, and the calendar under it.

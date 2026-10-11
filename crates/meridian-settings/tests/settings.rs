@@ -2385,8 +2385,8 @@ mod panel_applets {
     // Once Search has left the left lane, which closes up after it.
     const ABOVE_TRAY: (i32, i32) = (343, 1000);
     // In the list of applets to add.
-    const PICK_CLOCK: (i32, i32) = (480, 691);
-    const PICK_TRAY: (i32, i32) = (480, 801);
+    const PICK_CLOCK: (i32, i32) = (480, 581);
+    const PICK_TRAY: (i32, i32) = (480, 691);
 
     fn settings() -> Settings {
         Settings::start(Session::builder().size(1600, 1500))
@@ -2466,7 +2466,7 @@ mod panel_applets {
     fn adding_a_program_once_it_may_run() {
         // In the list of applets to add, after those of the shell, then in
         // the question.
-        const PICK_WEATHER: (i32, i32) = (480, 1047);
+        const PICK_WEATHER: (i32, i32) = (480, 1157);
         const CANCEL: (i32, i32) = (395, 819);
         const ENABLE: (i32, i32) = (563, 819);
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
@@ -2549,7 +2549,7 @@ mod panel_applets {
 
     #[test]
     fn a_program_from_a_repository_at_the_commit_approved() {
-        const PICK_WEATHER: (i32, i32) = (480, 1047);
+        const PICK_WEATHER: (i32, i32) = (480, 1157);
         const ENABLE: (i32, i32) = (563, 828);
         let mut commit = String::new();
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {

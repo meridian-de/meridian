@@ -5,14 +5,14 @@
 
 use std::{
     path::{Path, PathBuf},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use adw::prelude::*;
 use meridian_i18n::gettext;
 
 use super::{
-    MICROPHONE, QUALITY, RECORDING_FOLDER, SYSTEM_SOUND, Screenshots, ShotError, name_new,
+    Follower, MICROPHONE, QUALITY, RECORDING_FOLDER, SYSTEM_SOUND, Screenshots, ShotError, name_new,
 };
 
 pub(super) enum Source {
@@ -23,8 +23,26 @@ pub(super) enum Source {
     Window(String),
 }
 
+/// Something following recordings, until it is dropped.
+pub struct Following {
+    screenshots: Weak<Screenshots>,
+    id: u64,
+}
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        if let Some(screenshots) = self.screenshots.upgrade() {
+            screenshots
+                .recording_followers
+                .borrow_mut()
+                .retain(|(id, _)| *id != self.id);
+        }
+    }
+}
+
 pub(super) struct Recording {
     recorder: gio::Subprocess,
+    began: i64,
 }
 
 impl Recording {
@@ -83,16 +101,43 @@ impl Screenshots {
         self.recording.borrow().is_some()
     }
 
-    /// Calls `changed` whenever a recording starts or ends.
-    pub fn follow_recording(&self, changed: impl Fn(bool) + 'static) {
+    /// How long the recording being made has run, in microseconds.
+    pub fn recorded_for(&self) -> Option<i64> {
+        self.recording
+            .borrow()
+            .as_ref()
+            .map(|recording| glib::monotonic_time() - recording.began)
+    }
+
+    /// Opens the tool set to record, as a click to record asks.
+    pub fn open_to_record(self: &Rc<Self>) {
+        self.keep_setting(super::VIDEO, &true.to_variant());
+        self.open(None);
+    }
+
+    /// Calls `changed` whenever a recording starts or ends, until what this
+    /// returns is dropped.
+    pub fn follow_recording(self: &Rc<Self>, changed: impl Fn(bool) + 'static) -> Following {
+        let id = self.next_follower.get();
+        self.next_follower.set(id + 1);
         self.recording_followers
             .borrow_mut()
-            .push(Box::new(changed));
+            .push((id, Rc::new(changed)));
+        Following {
+            screenshots: Rc::downgrade(self),
+            id,
+        }
     }
 
     fn tell_followers(&self) {
         let recording = self.recording();
-        for changed in self.recording_followers.borrow().iter() {
+        let followers: Vec<Follower> = self
+            .recording_followers
+            .borrow()
+            .iter()
+            .map(|(_, changed)| Rc::clone(changed))
+            .collect();
+        for changed in followers {
             changed(recording);
         }
     }
@@ -139,6 +184,7 @@ impl Screenshots {
             };
             screenshots.recording.replace(Some(Recording {
                 recorder: recorder.clone(),
+                began: glib::monotonic_time(),
             }));
             screenshots.tell_followers();
             let ended = recorder.wait_check_future().await;

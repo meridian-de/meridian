@@ -943,6 +943,60 @@ fn a_selection_is_recorded_in_its_pixels_until_stopped_beside_the_clock() {
 }
 
 #[test]
+fn the_record_applet_opens_the_tool_to_record_and_stops_the_recording() {
+    let shots = Shots::start_with(Session::builder().setting(
+        "org/meridian/panel",
+        "layouts",
+        "{'': [('center', 'clock'), ('center', 'privacy'), ('end', 'record')]}",
+    ));
+    let compositor = shots.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let applet = (width - 100..width)
+        .rev()
+        .find(|&x| {
+            shots
+                .screenshot()
+                .pixel(x, 16)
+                .iter()
+                .all(|&channel| channel > 200)
+        })
+        .expect("the applet")
+        - 4;
+    compositor.click(applet, 16);
+    let (x, y) = shots.middle();
+    wait_until("the tool over the display", || {
+        let [red, green, blue] = shots.screenshot().pixel(x, y);
+        red < 20 && blue < 20 && (100..200).contains(&green)
+    });
+    let mut get = shots.session.command("gsettings");
+    get.args(["get", "org.meridian.behaviour", "screenshot-video"]);
+    let video = get.output().expect("gsettings runs");
+    assert_eq!(String::from_utf8_lossy(&video.stdout).trim(), "true");
+    compositor.tap("Escape");
+    compositor.settle();
+    compositor.chord(&["Control_L", "Shift_L", "Print"]);
+    shots.recorder_arguments();
+    let dot = || {
+        let image = shots.screenshot();
+        (width - 100..width).find(|&x| {
+            let [red, green, blue] = image.pixel(x, 16);
+            red > 0xA0
+                && u16::from(red) > u16::from(green) + 80
+                && u16::from(red) > u16::from(blue) + 80
+        })
+    };
+    wait_until("the applet recording", || dot().is_some());
+    compositor.settle();
+    assert!(
+        shots.pill_columns().is_empty(),
+        "a stop beside the clock too"
+    );
+    compositor.click(dot().expect("the applet") + 2, 16);
+    shots.recorded();
+    wait_until("the applet no longer recording", || dot().is_none());
+}
+
+#[test]
 fn a_window_is_recorded_by_its_identifier_with_what_is_heard() {
     let shots = Shots::start();
     shots.open();
