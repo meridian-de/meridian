@@ -113,6 +113,11 @@ impl Program {
         &self.manifest.name
     }
 
+    /// The folder it runs in, another one for each commit approved.
+    pub fn folder(&self) -> &std::path::Path {
+        &self.manifest.folder
+    }
+
     pub fn state(&self) -> Ref<'_, State> {
         self.state.borrow()
     }

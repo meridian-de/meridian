@@ -721,7 +721,8 @@ impl Panel {
             let kept = old
                 .iter()
                 .position(|(other, _)| other.instance == placement.instance)
-                .map(|at| old.remove(at).1);
+                .map(|at| old.remove(at).1)
+                .filter(|applet| runs_as_enabled(panels, &placement, applet));
             let Some(applet) = kept.or_else(|| make_applet(panels, &placement)) else {
                 tracing::warn!("no applet {:?} to place", placement.instance);
                 continue;
@@ -799,6 +800,17 @@ fn open_settings() {
         return;
     };
     apps::launch(&settings, false, &display);
+}
+
+fn runs_as_enabled(panels: &Panels, placement: &Placement, applet: &Applet) -> bool {
+    let Applet::Program(button) = applet else {
+        return true;
+    };
+    panels
+        .settings
+        .as_ref()
+        .and_then(|panel| meridian_applets::program::runnable(panel, placement.kind()))
+        .is_some_and(|manifest| manifest.folder == button.program.folder())
 }
 
 fn make_applet(panels: &Panels, placement: &Placement) -> Option<Applet> {

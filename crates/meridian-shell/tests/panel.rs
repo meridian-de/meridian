@@ -2036,3 +2036,60 @@ fn an_applet_that_is_a_program_hears_its_settings() {
         read(&events).contains("{\"event\":\"settings\",\"settings\":{\"units\":\"imperial\"}}")
     });
 }
+
+#[test]
+fn an_applet_from_a_repository_runs_at_the_commit_approved() {
+    const FIRST: &str = "1111111111111111111111111111111111111111";
+    const SECOND: &str = "2222222222222222222222222222222222222222";
+    let (panel, checkouts) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/weather')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "applet-sources",
+                "{'weather': ('git', 'https://example.org/weather.git')}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                &format!("{{'someone/weather': ('weather', '{FIRST}')}}"),
+            ),
+        |session| {
+            let checkouts = session.directory().join("state/meridian/applets/weather");
+            for commit in [FIRST, SECOND] {
+                let folder = checkouts.join(commit);
+                fs::create_dir_all(&folder).expect("the checkout");
+                fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n",
+                )
+                .expect("the manifest");
+                let run = folder.join("run");
+                fs::write(&run, "#!/bin/sh\ntouch ran\nexec cat > /dev/null\n")
+                    .expect("the program");
+                fs::set_permissions(&run, fs::Permissions::from_mode(0o755))
+                    .expect("the program runs");
+            }
+            checkouts
+        },
+    );
+    wait_until("the first commit run", || {
+        checkouts.join(FIRST).join("ran").is_file()
+    });
+    assert!(!checkouts.join(SECOND).join("ran").exists());
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "enabled-applets",
+        &format!("{{'someone/weather': ('weather', '{SECOND}')}}"),
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the second commit run", || {
+        checkouts.join(SECOND).join("ran").is_file()
+    });
+}
