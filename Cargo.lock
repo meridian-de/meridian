@@ -2215,6 +2215,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "meridian-accent",
+ "meridian-applets",
  "meridian-apps",
  "meridian-displays",
  "meridian-i18n",

@@ -51,11 +51,6 @@ Adw.PreferencesPage page {
       }
     }
 
-    Adw.SwitchRow workspaces {
-      title: _("Show Workspaces");
-      subtitle: _("A dot for each workspace, which switches to it");
-    }
-
     Adw.SwitchRow window_icon {
       title: _("Show the Focused Window's Icon");
     }
@@ -101,6 +96,65 @@ Adw.PreferencesPage page {
 
     Adw.SwitchRow week_numbers {
       title: _("Week Numbers in the Calendar");
+    }
+  }
+
+  Adw.PreferencesGroup applets_group {
+    title: _("Applets");
+    description: _("Drag an applet to move it, within a part of the panel or to another");
+
+    Adw.ComboRow applets_display {
+      title: _("Display");
+    }
+
+    Adw.SwitchRow own_layout {
+      title: _("Applets of Its Own");
+      subtitle: _("Otherwise it has those of every display");
+    }
+  }
+
+  Adw.PreferencesGroup lane_start {
+    title: _("Left");
+
+    [header-suffix]
+    Button add_start {
+      icon-name: "list-add-symbolic";
+      tooltip-text: _("Add Applet");
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    }
+  }
+
+  Adw.PreferencesGroup lane_center {
+    title: _("Center");
+
+    [header-suffix]
+    Button add_center {
+      icon-name: "list-add-symbolic";
+      tooltip-text: _("Add Applet");
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    }
+  }
+
+  Adw.PreferencesGroup lane_end {
+    title: _("Right");
+
+    [header-suffix]
+    Button add_end {
+      icon-name: "list-add-symbolic";
+      tooltip-text: _("Add Applet");
+      valign: center;
+
+      styles [
+        "flat",
+      ]
     }
   }
 }

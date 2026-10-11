@@ -2,7 +2,10 @@
 
 use adw::prelude::*;
 
-use crate::rows::{bind_choices, bind_color, builder, installed_settings, object};
+use crate::{
+    panel_applets::Lanes,
+    rows::{bind_choices, bind_color, builder, installed_settings, object},
+};
 
 pub fn page() -> gtk::Widget {
     let builder = builder("top-bar");
@@ -36,13 +39,6 @@ pub fn page() -> gtk::Widget {
             panel.connect_changed(Some("style"), move |panel, _| show_rows(panel));
             panel
                 .bind(
-                    "show-workspaces",
-                    &object::<adw::SwitchRow>(&builder, "workspaces"),
-                    "active",
-                )
-                .build();
-            panel
-                .bind(
                     "window-icon",
                     &object::<adw::SwitchRow>(&builder, "window_icon"),
                     "active",
@@ -57,8 +53,24 @@ pub fn page() -> gtk::Widget {
                     .into(),
                 None,
             );
+            let lanes = Lanes::new(&builder, &panel);
+            // The lanes live as long as the page, which is as long as
+            // Settings runs.
+            object::<gtk::Widget>(&builder, "page").connect_destroy(move |_| {
+                let _ = &lanes;
+            });
         }
-        None => object::<gtk::Widget>(&builder, "bar_group").set_visible(false),
+        None => {
+            for id in [
+                "bar_group",
+                "applets_group",
+                "lane_start",
+                "lane_center",
+                "lane_end",
+            ] {
+                object::<gtk::Widget>(&builder, id).set_visible(false);
+            }
+        }
     }
     match installed_settings("org.gnome.desktop.interface") {
         Some(interface) => {

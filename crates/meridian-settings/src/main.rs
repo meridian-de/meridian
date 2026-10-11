@@ -21,6 +21,7 @@ mod mouse;
 mod multitasking;
 mod network;
 mod notifications;
+mod panel_applets;
 mod passwords;
 mod power;
 mod privacy;

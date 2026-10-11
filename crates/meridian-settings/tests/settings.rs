@@ -2301,6 +2301,92 @@ fn the_panel_width() {
     settings.wait_value("org.meridian.panel", "width", "30");
 }
 
+mod panel_applets {
+    use super::*;
+
+    const PANEL: &str = "org.meridian.panel";
+    // In a window 1500 high.
+    const REMOVE_SEARCH: (i32, i32) = (845, 782);
+    const SEARCH_HANDLE: (i32, i32) = (343, 782);
+    const ADD_TO_CENTER: (i32, i32) = (859, 960);
+    const ABOVE_TRAY: (i32, i32) = (343, 1165);
+    // In the list of applets to add.
+    const PICK_CLOCK: (i32, i32) = (480, 745);
+    const PICK_TRAY: (i32, i32) = (480, 855);
+
+    fn settings() -> Settings {
+        Settings::start(Session::builder().size(1600, 1500))
+            .tall(1500)
+            .at(Page::Panel)
+    }
+
+    fn layout(settings: &Settings) -> String {
+        settings.get(PANEL, "layouts")
+    }
+
+    #[test]
+    fn removing_one() {
+        let settings = settings();
+        assert!(layout(&settings).contains("('start', 'search')"));
+        settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
+        wait_until("Search to go", || !layout(&settings).contains("'search'"));
+    }
+
+    #[test]
+    fn adding_a_second_clock() {
+        let settings = settings();
+        settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
+        settings.click(PICK_CLOCK.0, PICK_CLOCK.1);
+        wait_until("a second clock", || {
+            layout(&settings).contains("('center', 'privacy'), ('center', 'clock#2')")
+        });
+    }
+
+    #[test]
+    fn the_tray_is_not_added_twice() {
+        let settings = settings();
+        let before = layout(&settings);
+        settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
+        settings.click(PICK_TRAY.0, PICK_TRAY.1);
+        settings.keys(&["Escape"]);
+        assert_eq!(layout(&settings), before);
+    }
+
+    #[test]
+    fn a_display_with_applets_of_its_own() {
+        // In a window 1500 high, on the first of two displays.
+        const DISPLAY: i32 = 718;
+        const OWN_LAYOUT: i32 = 773;
+        const REMOVE_SEARCH: (i32, i32) = (845, 891);
+        let settings = Settings::start(Session::builder().size(1600, 1500).outputs(2))
+            .tall(1500)
+            .at(Page::Panel);
+        settings.pick(DISPLAY, &["End"]);
+        settings.click(SWITCH_X, OWN_LAYOUT);
+        wait_until("the second display's own layout", || {
+            layout(&settings).contains("'HEADLESS-2': [('start', 'search')")
+        });
+        settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
+        wait_until("Search to go from the second display only", || {
+            let layout = layout(&settings);
+            layout.contains("'HEADLESS-2': [('start', 'workspaces')")
+                && layout.contains("'': [('start', 'search')")
+        });
+    }
+
+    #[test]
+    fn dragging_one_to_another_lane() {
+        let settings = settings();
+        settings
+            .session
+            .compositor()
+            .drag(SEARCH_HANDLE, ABOVE_TRAY);
+        wait_until("Search to go before the tray", || {
+            layout(&settings).contains("('center', 'privacy'), ('end', 'search'), ('end', 'tray')")
+        });
+    }
+}
+
 mod clock {
     use super::*;
 
@@ -2315,23 +2401,23 @@ mod clock {
     #[test]
     fn am_pm() {
         let settings = settings();
-        settings.pick(419, &["End"]);
+        settings.pick(364, &["End"]);
         settings.wait_value(INTERFACE, "clock-format", "'12h'");
     }
 
     #[test]
     fn no_date() {
         let settings = settings();
-        settings.click(SWITCH_X, 474);
+        settings.click(SWITCH_X, 419);
         settings.wait_value(INTERFACE, "clock-show-date", "false");
     }
 
     #[test]
     fn the_weekday_and_seconds() {
         let settings = settings();
-        settings.click(SWITCH_X, 529);
+        settings.click(SWITCH_X, 474);
         settings.wait_value(INTERFACE, "clock-show-weekday", "true");
-        settings.click(SWITCH_X, 584);
+        settings.click(SWITCH_X, 529);
         settings.wait_value(INTERFACE, "clock-show-seconds", "true");
     }
 }

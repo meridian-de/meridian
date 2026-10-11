@@ -29,11 +29,6 @@
       <summary>The applets on the bar of each display</summary>
       <description>By the connector a display is plugged in at, such as "DP-1", and '' for every display without a layout of its own: each applet placed, in order, with the lane it is in ("start", "center" or "end"). An applet placed more than once is named "kind#2", "kind#3" and on.</description>
     </key>
-    <key name="show-workspaces" type="b">
-      <default>true</default>
-      <summary>Show the workspaces</summary>
-      <description>A dot for each workspace at the start of the bar, the one shown drawn long; clicking one switches to it.</description>
-    </key>
     <key name="window-icon" type="b">
       <default>true</default>
       <summary>Show the focused window's icon</summary>
