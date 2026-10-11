@@ -55,6 +55,13 @@ impl Lanes {
             });
         }
         lanes.accept_drops();
+        let weak = Rc::downgrade(&lanes);
+        show_found(move || {
+            if let Some(lanes) = weak.upgrade() {
+                lanes.show();
+            }
+        });
+        glib::spawn_future_local(look_for_programs());
         lanes.list_displays();
         if let Some(display) = gdk::Display::default() {
             let weak = Rc::downgrade(&lanes);
@@ -327,6 +334,13 @@ impl DockApplets {
             },
         );
         let weak = Rc::downgrade(&applets);
+        show_found(move || {
+            if let Some(applets) = weak.upgrade() {
+                applets.show();
+            }
+        });
+        glib::spawn_future_local(look_for_programs());
+        let weak = Rc::downgrade(&applets);
         dock.connect_changed(Some(meridian_applets::DOCK_APPLETS), move |_, _| {
             if let Some(applets) = weak.upgrade() {
                 applets.show();
@@ -386,6 +400,35 @@ struct Offered {
     settings: Vec<Setting>,
 }
 
+thread_local! {
+    static FOUND: RefCell<Vec<Found>> = RefCell::default();
+    static SHOW_FOUND: RefCell<Vec<Box<dyn Fn()>>> = RefCell::default();
+    static LOOKS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Looks for the programs again, off the main loop, and shows them.
+pub async fn look_for_programs() {
+    let Some(panel) = installed_settings(meridian_applets::PANEL_SCHEMA) else {
+        return;
+    };
+    let look = LOOKS.get() + 1;
+    LOOKS.set(look);
+    let found = program::found(&panel).await;
+    if LOOKS.get() != look {
+        return;
+    }
+    FOUND.replace(found);
+    SHOW_FOUND.with_borrow(|shows| {
+        for show in shows {
+            show();
+        }
+    });
+}
+
+fn show_found(show: impl Fn() + 'static) {
+    SHOW_FOUND.with_borrow_mut(|shows| shows.push(Box::new(show)));
+}
+
 fn offered(place: Place) -> Vec<Offered> {
     let built_ins = meridian_applets::BUILT_INS
         .iter()
@@ -399,9 +442,8 @@ fn offered(place: Place) -> Vec<Offered> {
             program: None,
             settings: applet_settings::built_in(built_in.id),
         });
-    let programs = installed_settings(meridian_applets::PANEL_SCHEMA)
-        .map(|panel| program::found(&panel))
-        .unwrap_or_default()
+    let programs = FOUND
+        .with_borrow(Clone::clone)
         .into_iter()
         .filter(|found| found.manifest.places.contains(&place))
         .map(|found| Offered {
@@ -892,6 +934,19 @@ impl Shuffle {
 }
 
 fn pick(parent: &gtk::Widget, place: Place, placed: &[String], picked: impl Fn(&str) + 'static) {
+    let (parent, placed) = (parent.clone(), placed.to_vec());
+    glib::spawn_future_local(async move {
+        look_for_programs().await;
+        show_picker(&parent, place, &placed, picked);
+    });
+}
+
+fn show_picker(
+    parent: &gtk::Widget,
+    place: Place,
+    placed: &[String],
+    picked: impl Fn(&str) + 'static,
+) {
     let list = adw::PreferencesGroup::new();
     let dialog = adw::Dialog::builder()
         .title(gettext("Add Applet"))

@@ -34,7 +34,7 @@ use crate::{
     control_center::ControlCenter,
     menu,
     motion::{self, has_key, settings_if_installed},
-    program::{self, PanelButton, Program},
+    program::{self, Enabled, PanelButton, Program},
     question::{Answer, Question},
     room, session,
     wayland::{Change, ListenerId, Window},
@@ -74,6 +74,7 @@ pub struct Panels {
     tick: RefCell<Option<glib::SourceId>>,
     listener: RefCell<Option<ListenerId>>,
     apps_listener: RefCell<Option<u64>>,
+    enabled: RefCell<Option<Rc<Enabled>>>,
 }
 
 impl Panels {
@@ -98,7 +99,16 @@ impl Panels {
             tick: RefCell::default(),
             listener: RefCell::default(),
             apps_listener: RefCell::default(),
+            enabled: RefCell::default(),
         });
+        if let Some(settings) = &panels.settings {
+            let weak = Rc::downgrade(&panels);
+            panels.enabled.replace(Some(Enabled::new(settings, move || {
+                if let Some(panels) = weak.upgrade() {
+                    panels.apply_settings();
+                }
+            })));
+        }
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(
                 &display,
@@ -210,6 +220,10 @@ impl Panels {
         }
     }
 
+    fn program(&self, kind: &str) -> Option<meridian_applets::program::Manifest> {
+        self.enabled.borrow().as_ref()?.get(kind)
+    }
+
     fn string(&self, key: &str, fallback: &str) -> String {
         self.settings.as_ref().map_or_else(
             || fallback.to_owned(),
@@ -252,9 +266,7 @@ impl Panels {
                         !built_in.once || !placed_once.iter().any(|kind| kind == built_in.id)
                     }
                     // A program goes once it is no longer enabled.
-                    None => self.settings.as_ref().is_some_and(|settings| {
-                        meridian_applets::program::runnable(settings, placement.kind()).is_some()
-                    }),
+                    None => self.program(placement.kind()).is_some(),
                 })
                 .collect();
             for placement in &layout {
@@ -807,9 +819,7 @@ fn runs_as_enabled(panels: &Panels, placement: &Placement, applet: &Applet) -> b
         return true;
     };
     panels
-        .settings
-        .as_ref()
-        .and_then(|panel| meridian_applets::program::runnable(panel, placement.kind()))
+        .program(placement.kind())
         .is_some_and(|manifest| manifest.folder == button.program.folder())
 }
 
@@ -828,7 +838,7 @@ fn make_applet(panels: &Panels, placement: &Placement) -> Option<Applet> {
         }
         kind => {
             let panel = panels.settings.as_ref()?;
-            let manifest = meridian_applets::program::runnable(panel, kind)?;
+            let manifest = panels.program(kind)?;
             let settings = program::settings_json(&meridian_applets::settings::values(
                 panel,
                 &placement.instance,

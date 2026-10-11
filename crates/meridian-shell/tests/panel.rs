@@ -2093,3 +2093,68 @@ fn an_applet_from_a_repository_runs_at_the_commit_approved() {
         checkouts.join(SECOND).join("ran").is_file()
     });
 }
+
+#[test]
+fn an_applet_that_is_a_program_writing_a_broken_line_is_still_heard() {
+    let (panel, _) = with_applet(
+        "broken",
+        "printf '\\377\\376\\n'\n\
+         echo '{\"label\": \"After\", \"menu\": [{\"id\": \"after\", \"label\": \"After\"}]}'\n\
+         exec cat > /dev/null\n",
+    );
+    let compositor = panel.session.compositor();
+    let x = 30;
+    wait_until("its menu, from the line after", || {
+        compositor.right_click(x, 16);
+        let open = panel.menu_top(x).is_some();
+        if !open {
+            compositor.tap("Escape");
+        }
+        open
+    });
+}
+
+#[test]
+fn an_applet_that_is_a_program_shows_a_picture_as_its_icon() {
+    let (panel, _) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/picture')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/picture': ('local', '')}",
+            ),
+        |session| {
+            let picture = session.directory().join("red.png");
+            meridian_testing::Image {
+                width: 64,
+                height: 64,
+                pixels: [0xE0, 0x20, 0x20, 0xFF].repeat(64 * 64),
+            }
+            .write_png(&picture)
+            .expect("the picture");
+            put_applet(
+                session,
+                "picture",
+                &format!(
+                    "echo '{{\"icon\": \"{}\"}}'\nexec cat > /dev/null\n",
+                    picture.display()
+                ),
+            )
+        },
+    );
+    let compositor = panel.session.compositor();
+    wait_until("the red picture on the bar", || {
+        let shown = compositor.screenshot();
+        (4..60).any(|x| {
+            (4..28).any(|y| {
+                let [red, green, blue] = shown.pixel(x, y);
+                red > 200 && green < 80 && blue < 80
+            })
+        })
+    });
+}

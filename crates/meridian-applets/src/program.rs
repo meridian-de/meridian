@@ -214,31 +214,98 @@ pub struct Found {
     pub manifest: Manifest,
 }
 
-/// Every applet found: in the user's folder, then in each source added.
-pub fn found(settings: &gio::Settings) -> Vec<Found> {
-    let in_folder = |source: &str, commit: &str, folder: &Path| {
-        scan(folder).into_iter().map({
-            let (source, commit) = (source.to_owned(), commit.to_owned());
-            move |manifest| Found {
-                source: source.clone(),
-                commit: commit.clone(),
-                manifest,
-            }
-        })
-    };
-    let mut found: Vec<Found> = in_folder(LOCAL_SOURCE, "", &local_folder()).collect();
-    for source in sources::sources(settings) {
-        let folder = source.folder();
-        let commit = match source.kind {
-            Kind::Git => match sources::head(&folder) {
-                Some(commit) => commit,
-                None => continue,
-            },
-            Kind::Folder => String::new(),
-        };
-        found.extend(in_folder(&source.name, &commit, &folder));
+/// Where applets are looked for, and which are enabled from where, as a
+/// thread can take it.
+#[derive(Debug, Clone)]
+pub struct Places {
+    local: PathBuf,
+    sources: Vec<sources::Source>,
+    enabled: HashMap<String, (String, String)>,
+}
+
+impl Places {
+    pub fn of(settings: &gio::Settings) -> Self {
+        Self {
+            local: local_folder(),
+            sources: sources::sources(settings),
+            enabled: enabled(settings),
+        }
     }
-    found
+
+    /// Every applet found: in the user's folder, then in each source added.
+    /// It reads them all, so is run off the main loop.
+    pub fn found(&self) -> Vec<Found> {
+        let in_folder = |source: &str, commit: &str, folder: &Path| {
+            scan(folder).into_iter().map({
+                let (source, commit) = (source.to_owned(), commit.to_owned());
+                move |manifest| Found {
+                    source: source.clone(),
+                    commit: commit.clone(),
+                    manifest,
+                }
+            })
+        };
+        let mut found: Vec<Found> = in_folder(LOCAL_SOURCE, "", &self.local).collect();
+        for source in &self.sources {
+            let folder = source.folder();
+            let commit = match source.kind {
+                Kind::Git => match sources::head(&folder) {
+                    Some(commit) => commit,
+                    None => continue,
+                },
+                Kind::Folder => String::new(),
+            };
+            found.extend(in_folder(&source.name, &commit, &folder));
+        }
+        found
+    }
+
+    /// The applets enabled, by id, as found where each was enabled from:
+    /// the user's folder, a folder added, or a repository at the commit
+    /// approved. Each folder is read once, off the main loop.
+    pub fn runnable(&self) -> HashMap<String, Manifest> {
+        let mut wanted: HashMap<PathBuf, Vec<&str>> = HashMap::new();
+        for (id, (source, commit)) in &self.enabled {
+            let folder = if source == LOCAL_SOURCE {
+                self.local.clone()
+            } else {
+                let Some(source) = self.sources.iter().find(|kept| kept.name == *source) else {
+                    continue;
+                };
+                match source.kind {
+                    Kind::Git if commit.is_empty() => continue,
+                    Kind::Git => sources::checkout_folder(&source.name, commit),
+                    Kind::Folder => source.folder(),
+                }
+            };
+            wanted.entry(folder).or_default().push(id);
+        }
+        wanted
+            .into_iter()
+            .flat_map(|(folder, ids)| {
+                scan(&folder)
+                    .into_iter()
+                    .filter(move |manifest| ids.contains(&manifest.id.as_str()))
+            })
+            .map(|manifest| (manifest.id.clone(), manifest))
+            .collect()
+    }
+}
+
+/// [`Places::found`], read on a thread.
+pub async fn found(settings: &gio::Settings) -> Vec<Found> {
+    let places = Places::of(settings);
+    gio::spawn_blocking(move || places.found())
+        .await
+        .unwrap_or_default()
+}
+
+/// [`Places::runnable`], read on a thread.
+pub async fn runnable(settings: &gio::Settings) -> HashMap<String, Manifest> {
+    let places = Places::of(settings);
+    gio::spawn_blocking(move || places.runnable())
+        .await
+        .unwrap_or_default()
 }
 
 /// The applets enabled, by id: the source and the commit approved.
@@ -265,25 +332,6 @@ pub fn set_enabled(settings: &gio::Settings, id: &str, approved: Option<(&str, &
     if let Err(error) = settings.set_value(ENABLED, &value) {
         tracing::warn!("keeping the applets enabled: {error}");
     }
-}
-
-/// The applet `id`, where it was enabled from: the user's folder, a
-/// folder added, or a repository at the commit approved.
-pub fn runnable(settings: &gio::Settings, id: &str) -> Option<Manifest> {
-    let (source, commit) = enabled(settings).remove(id)?;
-    let folder = if source == LOCAL_SOURCE {
-        local_folder()
-    } else {
-        let source = sources::sources(settings)
-            .into_iter()
-            .find(|kept| kept.name == source)?;
-        match source.kind {
-            Kind::Git if commit.is_empty() => return None,
-            Kind::Git => sources::checkout_folder(&source.name, &commit),
-            Kind::Folder => source.folder(),
-        }
-    };
-    scan(&folder).into_iter().find(|manifest| manifest.id == id)
 }
 
 #[cfg(test)]

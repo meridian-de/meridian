@@ -6,9 +6,9 @@
 
 use std::{
     cell::{Cell, Ref, RefCell},
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use adw::prelude::*;
@@ -31,9 +31,80 @@ const BACKOFF: [Duration; 3] = [
 ];
 const ENDS_TO_BREAK: usize = 3;
 const BROKEN_WITHIN: Duration = Duration::from_mins(1);
+/// The most pictures of applets kept read.
+const PICTURES_KEPT: usize = 64;
+
+thread_local! {
+    static PICTURES: RefCell<HashMap<(String, SystemTime), gtk::gdk::Texture>> =
+        RefCell::default();
+}
 
 pub fn load_style() {
     motion::add_timed_style(STYLE);
+}
+
+/// The applets enabled that can run, by id: looked for off the main loop,
+/// and again whenever which are enabled, or where from, changes.
+pub struct Enabled {
+    panel: gio::Settings,
+    found: RefCell<HashMap<String, Manifest>>,
+    looks: Cell<u64>,
+    handler: RefCell<Option<glib::SignalHandlerId>>,
+    changed: Box<dyn Fn()>,
+}
+
+impl Enabled {
+    pub fn new(panel: &gio::Settings, changed: impl Fn() + 'static) -> Rc<Self> {
+        let enabled = Rc::new(Self {
+            panel: panel.clone(),
+            found: RefCell::default(),
+            looks: Cell::new(0),
+            handler: RefCell::default(),
+            changed: Box::new(changed),
+        });
+        let weak = Rc::downgrade(&enabled);
+        let handler = panel.connect_changed(None, move |_, key| {
+            if let Some(enabled) = weak.upgrade()
+                && [
+                    meridian_applets::program::ENABLED,
+                    meridian_applets::sources::SOURCES,
+                ]
+                .contains(&key)
+            {
+                enabled.look();
+            }
+        });
+        enabled.handler.replace(Some(handler));
+        enabled.look();
+        enabled
+    }
+
+    pub fn get(&self, id: &str) -> Option<Manifest> {
+        self.found.borrow().get(id).cloned()
+    }
+
+    fn look(self: &Rc<Self>) {
+        let look = self.looks.get() + 1;
+        self.looks.set(look);
+        let (weak, panel) = (Rc::downgrade(self), self.panel.clone());
+        glib::spawn_future_local(async move {
+            let found = meridian_applets::program::runnable(&panel).await;
+            if let Some(enabled) = weak.upgrade()
+                && enabled.looks.get() == look
+            {
+                enabled.found.replace(found);
+                (enabled.changed)();
+            }
+        });
+    }
+}
+
+impl Drop for Enabled {
+    fn drop(&mut self) {
+        if let Some(handler) = self.handler.take() {
+            self.panel.disconnect(handler);
+        }
+    }
 }
 
 /// What the program last said it shows.
@@ -80,6 +151,7 @@ pub struct Program {
     error: RefCell<String>,
     restart: RefCell<Option<glib::SourceId>>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
+    noticing: Cell<bool>,
 }
 
 impl Program {
@@ -104,6 +176,7 @@ impl Program {
             error: RefCell::default(),
             restart: RefCell::default(),
             changed: RefCell::default(),
+            noticing: Cell::new(false),
         });
         program.spawn();
         program
@@ -131,6 +204,19 @@ impl Program {
         for changed in self.changed.borrow().iter() {
             changed();
         }
+    }
+
+    fn notify_soon(self: &Rc<Self>) {
+        if self.noticing.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(program) = weak.upgrade() {
+                program.noticing.set(false);
+                program.notify();
+            }
+        });
     }
 
     /// Tells it what its settings are now, as `panel` keeps them, unless
@@ -188,9 +274,7 @@ impl Program {
         if let Some(stdout) = process.stdout_pipe() {
             let (lines, weak) = (gio::DataInputStream::new(&stdout), Rc::downgrade(self));
             glib::spawn_future_local(async move {
-                while let Ok(Some(line)) =
-                    lines.read_line_utf8_future(glib::Priority::DEFAULT).await
-                {
+                while let Some(line) = read_line(&lines).await {
                     let Some(program) = weak.upgrade() else {
                         break;
                     };
@@ -201,9 +285,7 @@ impl Program {
         if let Some(stderr) = process.stderr_pipe() {
             let (lines, weak) = (gio::DataInputStream::new(&stderr), Rc::downgrade(self));
             glib::spawn_future_local(async move {
-                while let Ok(Some(line)) =
-                    lines.read_line_utf8_future(glib::Priority::DEFAULT).await
-                {
+                while let Some(line) = read_line(&lines).await {
                     let Some(program) = weak.upgrade() else {
                         break;
                     };
@@ -216,11 +298,11 @@ impl Program {
         }
     }
 
-    fn take_in(&self, line: &str) {
+    fn take_in(self: &Rc<Self>, line: &str) {
         match serde_json::from_str::<Value>(line) {
             Ok(Value::Object(update)) => {
                 self.state.borrow_mut().merge(&update);
-                self.notify();
+                self.notify_soon();
             }
             Ok(_) => tracing::warn!("applet {}: a line that is no object: {line}", self.instance),
             Err(error) => tracing::warn!("applet {}: {error}: {line}", self.instance),
@@ -256,21 +338,21 @@ impl Program {
             })));
     }
 
-    /// Writes `event` to the program, as a line, after those before it.
+    /// Writes `event` to the program, as a line, after those before it;
+    /// while it is not running, nothing is kept for it.
     pub fn send(self: &Rc<Self>, event: &Value) {
-        self.queue.borrow_mut().push_back(format!("{event}\n"));
-        if self.writing.replace(true) {
-            return;
-        }
         let Some(stdin) = self
             .process
             .borrow()
             .as_ref()
             .and_then(gio::Subprocess::stdin_pipe)
         else {
-            self.writing.set(false);
             return;
         };
+        self.queue.borrow_mut().push_back(format!("{event}\n"));
+        if self.writing.replace(true) {
+            return;
+        }
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             loop {
@@ -324,14 +406,56 @@ pub fn settings_json(values: &[(String, glib::Variant)]) -> Value {
     Value::Object(settings)
 }
 
+async fn read_line(lines: &gio::DataInputStream) -> Option<String> {
+    let line = lines
+        .read_line_future(glib::Priority::DEFAULT)
+        .await
+        .ok()??;
+    Some(String::from_utf8_lossy(&line).into_owned())
+}
+
 /// The picture `icon` names: a file when it is a path, else from the
 /// theme.
-pub fn set_icon(image: &gtk::Image, icon: Option<&str>, fallback: &str) {
+pub fn set_icon(image: &gtk::Image, icon: Option<&str>, fallback: &str, program: &Weak<Program>) {
     match icon.filter(|icon| !icon.is_empty()) {
-        Some(path) if path.starts_with('/') => image.set_from_file(Some(path)),
+        Some(path) if path.starts_with('/') => match picture(path, program) {
+            Some(texture) => image.set_paintable(Some(&texture)),
+            None => image.clear(),
+        },
         Some(name) => image.set_icon_name(Some(name)),
         None => image.set_icon_name(Some(fallback)),
     }
+}
+
+fn picture(path: &str, program: &Weak<Program>) -> Option<gtk::gdk::Texture> {
+    let changed = std::fs::metadata(path)
+        .and_then(|file| file.modified())
+        .ok()?;
+    let key = (path.to_owned(), changed);
+    if let Some(texture) = PICTURES.with_borrow(|pictures| pictures.get(&key).cloned()) {
+        return Some(texture);
+    }
+    let program = program.clone();
+    glib::spawn_future_local(async move {
+        let path = key.0.clone();
+        let read = gio::spawn_blocking(move || gtk::gdk::Texture::from_filename(&path)).await;
+        match read {
+            Ok(Ok(texture)) => {
+                PICTURES.with_borrow_mut(|pictures| {
+                    if pictures.len() >= PICTURES_KEPT {
+                        pictures.clear();
+                    }
+                    pictures.insert(key, texture);
+                });
+                if let Some(program) = program.upgrade() {
+                    program.notify_soon();
+                }
+            }
+            Ok(Err(error)) => tracing::warn!("reading the picture {}: {error}", key.0),
+            Err(_) => {}
+        }
+    });
+    None
 }
 
 /// The menu and the card of a program applet, opened from `on`: the card
@@ -661,9 +785,10 @@ impl Card {
                 .build()
                 .upcast(),
             "image" => {
-                let picture = gtk::Picture::for_filename(text("path"));
-                picture.set_can_shrink(true);
-                picture.upcast()
+                let shown = gtk::Picture::new();
+                shown.set_paintable(picture(text("path"), &self.program).as_ref());
+                shown.set_can_shrink(true);
+                shown.upcast()
             }
             "buttons" => {
                 let buttons = gtk::Box::builder().spacing(8).homogeneous(true).build();
@@ -703,7 +828,7 @@ impl Card {
             .build();
         if !text("icon").is_empty() {
             let icon = gtk::Image::new();
-            set_icon(&icon, Some(text("icon")), "");
+            set_icon(&icon, Some(text("icon")), "", &self.program);
             row.append(&icon);
         }
         row.append(&words(text("title"), text("subtitle"), true));
@@ -918,7 +1043,12 @@ impl PanelButton {
             } else {
                 state.icon.as_deref()
             };
-            set_icon(&self.icon, icon, "application-x-executable-symbolic");
+            set_icon(
+                &self.icon,
+                icon,
+                "application-x-executable-symbolic",
+                &Rc::downgrade(&self.popups.program),
+            );
             self.label.set_text(&state.label);
             let labelled = !broken && !state.label.is_empty();
             self.label.set_visible(labelled);

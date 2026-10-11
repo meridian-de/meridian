@@ -11,7 +11,10 @@ use meridian_applets::{
 };
 use meridian_i18n::{gettext, gettext_f};
 
-use crate::rows::{object, row_button};
+use crate::{
+    applets::look_for_programs,
+    rows::{object, row_button},
+};
 
 const LISTED: usize = 20;
 
@@ -57,6 +60,7 @@ impl Sources {
             if let Some(sources) = weak.upgrade() {
                 sources.list();
             }
+            glib::spawn_future_local(look_for_programs());
         });
         sources.list();
         sources
@@ -152,13 +156,14 @@ impl Sources {
             let url = entry.text().trim().to_owned();
             let source = sources::add(&sources.panel, Kind::Git, &url);
             let folder = sources::clone_folder(&source.name);
-            // Left from a source of the name removed while it was fetched.
-            let _ = std::fs::remove_dir_all(&folder);
             sources.set_fetching(&source.name, true);
+            // Left from a source of the name removed while it was fetched.
+            sources::delete(folder.clone()).await;
             let cloned = sources::clone(&url, &folder).await;
             sources.set_fetching(&source.name, false);
+            glib::spawn_future_local(look_for_programs());
             if let Err(error) = cloned {
-                sources::remove(&sources.panel, &source.name);
+                sources::remove(&sources.panel, &source.name).await;
                 show_error(
                     sources.group.upcast_ref(),
                     &gettext("Could Not Add the Repository"),
@@ -192,10 +197,10 @@ impl Sources {
         let fetched = if sources::head(&folder).is_some() {
             sources::fetch(&folder).await
         } else {
-            let _ = std::fs::remove_dir_all(&folder);
-            sources::clone(&source.location, &folder)
-                .await
-                .map(|_| Vec::new())
+            sources::delete(folder.clone()).await;
+            let cloned = sources::clone(&source.location, &folder).await;
+            glib::spawn_future_local(look_for_programs());
+            cloned.map(|_| Vec::new())
         };
         self.set_fetching(&source.name, false);
         let commits = match fetched {
@@ -239,7 +244,8 @@ impl Sources {
         for id in enabled {
             program::set_enabled(&self.panel, &id, Some((name, commit)));
         }
-        sources::remove_checkouts_but(name, commit);
+        glib::spawn_future_local(look_for_programs());
+        sources::remove_checkouts_but(name, commit).await;
         Ok(())
     }
 
@@ -255,7 +261,7 @@ impl Sources {
         alert.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
         alert.set_close_response("cancel");
         if alert.choose_future(Some(&self.group)).await == "remove" {
-            sources::remove(&self.panel, name);
+            sources::remove(&self.panel, name).await;
         }
     }
 }

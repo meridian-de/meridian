@@ -128,9 +128,9 @@ pub fn add(settings: &gio::Settings, kind: Kind, location: &str) -> Source {
     source
 }
 
-/// Takes the source `name` away, with its applets and what was fetched
-/// for it.
-pub fn remove(settings: &gio::Settings, name: &str) {
+/// Takes the source `name` away, with its applets, then deletes what was
+/// fetched for it.
+pub async fn remove(settings: &gio::Settings, name: &str) {
     let mut kept = sources(settings);
     kept.retain(|source| source.name != name);
     keep(settings, &kept);
@@ -139,12 +139,21 @@ pub fn remove(settings: &gio::Settings, name: &str) {
             program::set_enabled(settings, &id, None);
         }
     }
-    for folder in [clone_folder(name), checkouts_folder(name)] {
-        if let Err(error) = std::fs::remove_dir_all(&folder)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!("removing {}: {error}", folder.display());
+    delete(clone_folder(name)).await;
+    delete(checkouts_folder(name)).await;
+}
+
+/// Deletes `folder` and what is in it, on a thread: a clone can be large.
+pub async fn delete(folder: PathBuf) {
+    let deleted = gio::spawn_blocking(move || match std::fs::remove_dir_all(&folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("removing {}: {error}", folder.display()))
         }
+        _ => Ok(()),
+    })
+    .await;
+    if let Ok(Err(error)) = deleted {
+        tracing::warn!("{error}");
     }
 }
 
@@ -168,16 +177,14 @@ pub fn checkout_folder(name: &str, commit: &str) -> PathBuf {
     checkouts_folder(name).join(commit)
 }
 
-/// Removes the checkouts of the source `name` but the one at `commit`.
-pub fn remove_checkouts_but(name: &str, commit: &str) {
+/// Deletes the checkouts of the source `name` but the one at `commit`.
+pub async fn remove_checkouts_but(name: &str, commit: &str) {
     let Ok(entries) = std::fs::read_dir(checkouts_folder(name)) else {
         return;
     };
     for entry in entries.flatten() {
-        if entry.file_name() != OsStr::new(commit)
-            && let Err(error) = std::fs::remove_dir_all(entry.path())
-        {
-            tracing::warn!("removing {}: {error}", entry.path().display());
+        if entry.file_name() != OsStr::new(commit) {
+            delete(entry.path()).await;
         }
     }
 }
@@ -331,7 +338,7 @@ pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(
         .ok_or_else(|| format!("{}: no folder to check out in", into.display()))?;
     std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     let part = into.with_extension("part");
-    let _ = std::fs::remove_dir_all(&part);
+    delete(part.clone()).await;
     git(
         None,
         &[

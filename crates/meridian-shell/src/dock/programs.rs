@@ -28,10 +28,7 @@ impl Dock {
             if BuiltIn::find(kind).is_some() {
                 continue;
             }
-            let Some(manifest) = panel
-                .as_ref()
-                .and_then(|panel| meridian_applets::program::runnable(panel, kind))
-            else {
+            let Some(manifest) = self.program(kind) else {
                 continue;
             };
             let key = format!("{PROGRAM_KEY}{instance}");
@@ -79,6 +76,10 @@ impl Dock {
         (programs, shown)
     }
 
+    fn program(&self, kind: &str) -> Option<meridian_applets::program::Manifest> {
+        self.enabled.borrow().as_ref()?.get(kind)
+    }
+
     pub(super) fn programs_take_settings(&self, panel: &gio::Settings) {
         for item in self.programs.borrow().iter() {
             if let Some(popups) = item.popups.borrow().as_ref() {
@@ -93,7 +94,12 @@ impl Dock {
         };
         popups.show();
         let (icon, urgent) = popups.icon_and_urgent();
-        program::set_icon(&item.image, Some(icon.as_str()), "application-x-executable");
+        program::set_icon(
+            &item.image,
+            Some(icon.as_str()),
+            "application-x-executable",
+            &Rc::downgrade(popups.program()),
+        );
         item.image.set_pixel_size(self.image_size());
         item.set_name(&popups.tooltip());
         super::set_class(&item.dot, "attention", urgent);

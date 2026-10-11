@@ -38,6 +38,7 @@ use crate::{
     menu,
     motion::{self, Spring, Sprung},
     panel::workspaces,
+    program::Enabled,
     room, session,
     wayland::{Change, ListenerId, Rect, Window},
 };
@@ -186,6 +187,7 @@ pub struct Dock {
     input_area: Cell<Option<(i32, i32, i32, i32)>>,
     launcher_icon: RefCell<String>,
     listeners: RefCell<Listeners>,
+    enabled: RefCell<Option<Rc<Enabled>>>,
 }
 
 #[derive(Default)]
@@ -355,6 +357,7 @@ impl Dock {
             input_area: Cell::new(None),
             launcher_icon: RefCell::default(),
             listeners: RefCell::default(),
+            enabled: RefCell::default(),
         });
         dock.row.set_dock(Rc::downgrade(&dock));
         dock.build();
@@ -364,16 +367,20 @@ impl Dock {
     fn watch_applets(self: &Rc<Self>) -> Option<(gio::Settings, glib::SignalHandlerId)> {
         let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA)?;
         let weak = Rc::downgrade(self);
-        let handler = panel.connect_changed(None, move |panel, key| {
-            let Some(dock) = weak.upgrade() else {
-                return;
-            };
-            if key == meridian_applets::program::ENABLED {
+        let handler = panel.connect_changed(
+            Some(meridian_applets::settings::APPLET_SETTINGS),
+            move |panel, _| {
+                if let Some(dock) = weak.upgrade() {
+                    dock.programs_take_settings(panel);
+                }
+            },
+        );
+        let weak = Rc::downgrade(self);
+        self.enabled.replace(Some(Enabled::new(&panel, move || {
+            if let Some(dock) = weak.upgrade() {
                 dock.refresh();
-            } else if key == meridian_applets::settings::APPLET_SETTINGS {
-                dock.programs_take_settings(panel);
             }
-        });
+        })));
         Some((panel, handler))
     }
 
