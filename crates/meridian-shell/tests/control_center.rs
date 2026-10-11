@@ -3303,6 +3303,11 @@ fn notifications_are_listed_again_once_the_shell_starts_again() {
     wait_until("the notifications served", served);
     let empty = open_card();
     drop(Notifier::send(&session, false));
+    // Written down off the main loop, a moment after it came.
+    let kept = session.directory().join("state/meridian/notifications");
+    wait_until("the notification kept", || {
+        fs::read(&kept).is_ok_and(|kept| kept.windows(5).any(|word| word == b"Hello"))
+    });
     drop(shell);
     wait_until("the shell gone", || !served());
     let _shell = session.client(session.command(SHELL));
