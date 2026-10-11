@@ -169,3 +169,11 @@ button.flat.mute:not(:checked) > image {
   border-radius: 0 9999px 9999px 0;
   background: var(--destructive-bg-color);
 }
+
+/* An applet dragged shows where it goes by the others making way, not by
+   an outline. */
+.applet-lane:drop(active),
+.applet-lane :drop(active) {
+  box-shadow: none;
+  outline: none;
+}

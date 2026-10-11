@@ -2220,6 +2220,7 @@ dependencies = [
  "meridian-apps",
  "meridian-displays",
  "meridian-i18n",
+ "meridian-motion",
  "meridian-tailscale",
  "meridian-testing",
  "qrcode",

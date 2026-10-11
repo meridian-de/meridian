@@ -20,6 +20,7 @@ meridian-applets.workspace = true
 meridian-apps.workspace = true
 meridian-displays.workspace = true
 meridian-i18n.workspace = true
+meridian-motion = { workspace = true, features = ["gtk"] }
 meridian-tailscale.workspace = true
 qrcode = { version = "0.14", default-features = false }
 quick-xml = { version = "0.42", features = ["serialize"] }

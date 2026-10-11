@@ -2328,7 +2328,8 @@ mod panel_applets {
     const REMOVE_SEARCH: (i32, i32) = (845, 672);
     const SEARCH_HANDLE: (i32, i32) = (343, 672);
     const ADD_TO_CENTER: (i32, i32) = (859, 850);
-    const ABOVE_TRAY: (i32, i32) = (343, 1055);
+    // Once Search has left the left lane, which closes up after it.
+    const ABOVE_TRAY: (i32, i32) = (343, 1000);
     // In the list of applets to add.
     const PICK_CLOCK: (i32, i32) = (480, 745);
     const PICK_TRAY: (i32, i32) = (480, 855);
@@ -2630,6 +2631,39 @@ mod panel_applets {
             "applet-settings",
             "{'someone/weather': {'alerts': <false>}}",
         );
+    }
+
+    fn band(image: &meridian_testing::Image, top: i32, height: i32) -> Vec<[u8; 3]> {
+        (top..top + height)
+            .flat_map(|y| (380..700).map(move |x| (x, y)))
+            .map(|(x, y)| image.pixel(x, y))
+            .collect()
+    }
+
+    #[test]
+    fn the_rows_make_way_for_one_dragged() {
+        let settings = settings();
+        let compositor = settings.session.compositor();
+        // Workspaces, under Search.
+        let workspaces = band(&compositor.screenshot(), 705, 45);
+        compositor.hold_dragged(SEARCH_HANDLE, ABOVE_TRAY);
+        wait_until("Workspaces where Search was", || {
+            band(&compositor.screenshot(), 650, 45) == workspaces
+        });
+        compositor.release();
+    }
+
+    #[test]
+    fn one_let_go_of_nowhere_stays() {
+        let settings = settings();
+        let compositor = settings.session.compositor();
+        let before = layout(&settings);
+        let search = band(&compositor.screenshot(), 650, 45);
+        compositor.drag(SEARCH_HANDLE, (1250, 400));
+        wait_until("Search back in its place", || {
+            band(&compositor.screenshot(), 650, 45) == search
+        });
+        assert_eq!(layout(&settings), before);
     }
 
     #[test]

@@ -2,7 +2,10 @@
 //! display, or of one with a layout of its own, in its three lanes, and the
 //! dock's in one; applets added, taken off and dragged from place to place.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use adw::prelude::*;
 use gtk::gdk;
@@ -13,6 +16,7 @@ use meridian_applets::{
     sources,
 };
 use meridian_i18n::{gettext, gettext_f};
+use meridian_motion::{Spring, Sprung, travelling};
 
 use crate::{
     applet_sources::show_error,
@@ -26,7 +30,7 @@ pub struct Lanes {
     display: adw::ComboRow,
     own_layout: adw::SwitchRow,
     connectors: RefCell<Vec<String>>,
-    rows: RefCell<Vec<adw::ActionRow>>,
+    shuffle: Rc<Shuffle>,
 }
 
 impl Lanes {
@@ -37,7 +41,7 @@ impl Lanes {
             display: object(builder, "applets_display"),
             own_layout: object(builder, "own_layout"),
             connectors: RefCell::default(),
-            rows: RefCell::default(),
+            shuffle: Rc::default(),
         });
         for (lane, id) in Lane::ALL
             .into_iter()
@@ -50,9 +54,7 @@ impl Lanes {
                 }
             });
         }
-        for (lane, group) in Lane::ALL.into_iter().zip(&lanes.groups) {
-            lanes.accept_drops(lane, group);
-        }
+        lanes.accept_drops();
         lanes.list_displays();
         if let Some(display) = gdk::Display::default() {
             let weak = Rc::downgrade(&lanes);
@@ -168,7 +170,7 @@ impl Lanes {
         self.own_layout.set_visible(!connector.is_empty());
         self.own_layout.set_active(own);
         let editable = connector.is_empty() || own;
-        for row in self.rows.take() {
+        for row in self.shuffle.rows.take() {
             if let Some(group) = self.group_of(&row) {
                 group.remove(&row);
             }
@@ -183,7 +185,7 @@ impl Lanes {
         for group in &self.groups {
             group.set_sensitive(editable);
         }
-        self.rows.replace(rows);
+        self.shuffle.take_rows(rows);
     }
 
     fn group_of(&self, row: &adw::ActionRow) -> Option<&adw::PreferencesGroup> {
@@ -192,11 +194,15 @@ impl Lanes {
 
     fn row(self: &Rc<Self>, placement: &Placement, editable: bool) -> adw::ActionRow {
         let (weak, instance) = (Rc::downgrade(self), placement.instance.clone());
-        applet_row(&placement.instance, editable, move || {
-            if let Some(lanes) = weak.upgrade() {
-                lanes.change(|placements| placements.retain(|kept| kept.instance != instance));
-            }
-        })
+        applet_row(
+            &placement.instance,
+            editable.then_some(&self.shuffle),
+            move || {
+                if let Some(lanes) = weak.upgrade() {
+                    lanes.change(|placements| placements.retain(|kept| kept.instance != instance));
+                }
+            },
+        )
     }
 
     fn change(&self, change: impl FnOnce(&mut Vec<Placement>)) {
@@ -205,31 +211,43 @@ impl Lanes {
         meridian_applets::set_layout(&self.panel, &kept, placements);
     }
 
-    fn accept_drops(self: &Rc<Self>, lane: Lane, group: &adw::PreferencesGroup) {
+    fn accept_drops(self: &Rc<Self>) {
+        let Some(area) = self.groups[0].parent() else {
+            return;
+        };
         let weak = Rc::downgrade(self);
-        accept_drops(group, move |instance, y, group| {
-            let Some(lanes) = weak.upgrade() else {
-                return;
-            };
-            let before = row_before(&lanes.rows.borrow(), group, &instance, y);
-            lanes.change(|placements| {
-                let Some(at) = placements.iter().position(|kept| kept.instance == instance) else {
+        accept_drops(
+            &area,
+            &self.groups,
+            &self.shuffle,
+            move |lane, instance, before| {
+                let (Some(lanes), Some(&lane)) = (weak.upgrade(), Lane::ALL.get(lane)) else {
                     return;
                 };
-                let mut moved = placements.remove(at);
-                moved.lane = lane;
-                let to = before
-                    .and_then(|before| placements.iter().position(|kept| kept.instance == before))
-                    .or_else(|| {
-                        placements
-                            .iter()
-                            .rposition(|kept| kept.lane == lane)
-                            .map(|last| last + 1)
-                    })
-                    .unwrap_or(placements.len());
-                placements.insert(to, moved);
-            });
-        });
+                lanes.change(|placements| {
+                    let Some(at) = placements.iter().position(|kept| kept.instance == instance)
+                    else {
+                        return;
+                    };
+                    let mut moved = placements.remove(at);
+                    moved.lane = lane;
+                    let to = before
+                        .and_then(|before| {
+                            placements.iter().position(|kept| kept.instance == before)
+                        })
+                        .or_else(|| {
+                            placements
+                                .iter()
+                                .rposition(|kept| kept.lane == lane)
+                                .map(|last| last + 1)
+                        })
+                        .unwrap_or(placements.len());
+                    placements.insert(to, moved);
+                });
+                // Dropped where it was, the layout does not change.
+                lanes.show();
+            },
+        );
     }
 
     fn pick(self: &Rc<Self>, lane: Lane, parent: &gtk::Widget) {
@@ -261,7 +279,7 @@ impl Lanes {
 pub struct DockApplets {
     dock: gio::Settings,
     group: adw::PreferencesGroup,
-    rows: RefCell<Vec<adw::ActionRow>>,
+    shuffle: Rc<Shuffle>,
 }
 
 impl DockApplets {
@@ -269,7 +287,7 @@ impl DockApplets {
         let applets = Rc::new(Self {
             dock: dock.clone(),
             group: object(builder, "applets_group"),
-            rows: RefCell::default(),
+            shuffle: Rc::default(),
         });
         let weak = Rc::downgrade(&applets);
         object::<gtk::Button>(builder, "add_dock_applet").connect_clicked(move |button| {
@@ -288,19 +306,26 @@ impl DockApplets {
             }
         });
         let weak = Rc::downgrade(&applets);
-        accept_drops(&applets.group, move |instance, y, group| {
-            let Some(applets) = weak.upgrade() else {
-                return;
-            };
-            let before = row_before(&applets.rows.borrow(), group, &instance, y);
-            applets.change(|placed| {
-                placed.retain(|kept| *kept != instance);
-                let to = before
-                    .and_then(|before| placed.iter().position(|kept| *kept == before))
-                    .unwrap_or(placed.len());
-                placed.insert(to, instance);
-            });
-        });
+        let groups = [applets.group.clone()];
+        accept_drops(
+            applets.group.upcast_ref(),
+            &groups,
+            &applets.shuffle,
+            move |_, instance, before| {
+                let Some(applets) = weak.upgrade() else {
+                    return;
+                };
+                applets.change(|placed| {
+                    placed.retain(|kept| *kept != instance);
+                    let to = before
+                        .and_then(|before| placed.iter().position(|kept| *kept == before))
+                        .unwrap_or(placed.len());
+                    placed.insert(to, instance);
+                });
+                // Dropped where it was, the applets do not change.
+                applets.show();
+            },
+        );
         let weak = Rc::downgrade(&applets);
         dock.connect_changed(Some(meridian_applets::DOCK_APPLETS), move |_, _| {
             if let Some(applets) = weak.upgrade() {
@@ -330,7 +355,7 @@ impl DockApplets {
     }
 
     fn show(self: &Rc<Self>) {
-        for row in self.rows.take() {
+        for row in self.shuffle.rows.take() {
             self.group.remove(&row);
         }
         let rows = self
@@ -338,7 +363,7 @@ impl DockApplets {
             .into_iter()
             .map(|instance| {
                 let (weak, gone) = (Rc::downgrade(self), instance.clone());
-                let row = applet_row(&instance, true, move || {
+                let row = applet_row(&instance, Some(&self.shuffle), move || {
                     if let Some(applets) = weak.upgrade() {
                         applets.change(|placed| placed.retain(|kept| *kept != gone));
                     }
@@ -347,7 +372,7 @@ impl DockApplets {
                 row
             })
             .collect();
-        self.rows.replace(rows);
+        self.shuffle.take_rows(rows);
     }
 }
 
@@ -391,7 +416,11 @@ fn offered(place: Place) -> Vec<Offered> {
     built_ins.chain(programs).collect()
 }
 
-fn applet_row(instance: &str, draggable: bool, remove: impl Fn() + 'static) -> adw::ActionRow {
+fn applet_row(
+    instance: &str,
+    shuffle: Option<&Rc<Shuffle>>,
+    remove: impl Fn() + 'static,
+) -> adw::ActionRow {
     let kind = meridian_applets::kind(instance);
     let offered = [Place::Panel, Place::Dock]
         .into_iter()
@@ -434,8 +463,8 @@ fn applet_row(instance: &str, draggable: bool, remove: impl Fn() + 'static) -> a
         }
     });
     row.add_suffix(&button);
-    if draggable {
-        drag_from(&row, instance);
+    if let Some(shuffle) = shuffle {
+        drag_from(&row, instance, shuffle);
     }
     row
 }
@@ -644,35 +673,222 @@ fn zone_row(name: &str, text: &str, keep: impl Fn(glib::Variant) + Clone + 'stat
     row.upcast()
 }
 
-fn row_before(
-    rows: &[adw::ActionRow],
-    group: &gtk::Widget,
-    dragged: &str,
-    y: f64,
-) -> Option<String> {
-    rows.iter()
-        .filter(|row| row.is_ancestor(group) && row.widget_name() != dragged)
-        .find(|row| {
-            row.compute_bounds(group)
-                .is_some_and(|bounds| f64::from(bounds.y() + bounds.height() / 2.0) > y)
-        })
-        .map(|row| row.widget_name().to_string())
-}
-
 fn accept_drops(
-    group: &adw::PreferencesGroup,
-    dropped: impl Fn(String, f64, &gtk::Widget) + Clone + 'static,
+    area: &gtk::Widget,
+    groups: &[adw::PreferencesGroup],
+    shuffle: &Rc<Shuffle>,
+    dropped: impl Fn(usize, String, Option<String>) + Clone + 'static,
 ) {
+    area.add_css_class("applet-lane");
+    let groups: Rc<[adw::PreferencesGroup]> = groups.into();
+    let over =
+        move |shuffle: &Shuffle, area: &gtk::Widget, y: f64| -> Option<(usize, Option<Slot>)> {
+            let spans: Vec<(f64, f64)> = groups
+                .iter()
+                .map(|group| {
+                    group.compute_bounds(area).map_or((0.0, 0.0), |bounds| {
+                        (
+                            f64::from(bounds.y()),
+                            f64::from(bounds.y() + bounds.height()),
+                        )
+                    })
+                })
+                .collect();
+            let (first, last) = (spans.first()?.0, spans.last()?.1);
+            if y < first || y > last {
+                return None;
+            }
+            let (index, _) = spans.iter().enumerate().min_by(|(_, a), (_, b)| {
+                let away = |(top, bottom): &(f64, f64)| (top - y).max(y - bottom).max(0.0);
+                away(a).total_cmp(&away(b))
+            })?;
+            let group = &groups[index];
+            let point = area.compute_point(group, &gtk::graphene::Point::new(0.0, y as f32))?;
+            Some((
+                index,
+                shuffle.slot_at(group.upcast_ref(), f64::from(point.y())),
+            ))
+        };
+    let over = Rc::new(over);
     let drop = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
+    {
+        let (weak, over) = (Rc::downgrade(shuffle), Rc::clone(&over));
+        drop.connect_motion(move |target, _, y| {
+            if let (Some(shuffle), Some(area)) = (weak.upgrade(), target.widget()) {
+                shuffle.make_way(over(&shuffle, &area, y).and_then(|(_, slot)| slot));
+            }
+            gdk::DragAction::MOVE
+        });
+    }
+    let weak = Rc::downgrade(shuffle);
+    drop.connect_leave(move |_| {
+        if let Some(shuffle) = weak.upgrade() {
+            shuffle.make_way(None);
+        }
+    });
+    let weak = Rc::downgrade(shuffle);
     drop.connect_drop(move |target, value, _, y| {
-        let (Ok(instance), Some(group)) = (value.get::<String>(), target.widget()) else {
+        let (Ok(instance), Some(area), Some(shuffle)) =
+            (value.get::<String>(), target.widget(), weak.upgrade())
+        else {
             return false;
         };
+        let Some((index, slot)) = over(&shuffle, &area, y) else {
+            return false;
+        };
+        let before = match slot {
+            Some(Slot::Above(row)) => Some(row.widget_name().to_string()),
+            _ => None,
+        };
         let dropped = dropped.clone();
-        glib::idle_add_local_once(move || dropped(instance, y, &group));
+        glib::idle_add_local_once(move || dropped(index, instance, before));
         true
     });
-    group.add_controller(drop);
+    area.add_controller(drop);
+}
+
+#[derive(Clone, PartialEq)]
+enum Slot {
+    Above(adw::ActionRow),
+    Below(adw::ActionRow),
+}
+
+struct Gap {
+    slot: Slot,
+    open: Sprung,
+}
+
+#[derive(Default)]
+struct Shuffle {
+    rows: RefCell<Vec<adw::ActionRow>>,
+    dragged: RefCell<Option<(adw::ActionRow, i32)>>,
+    gaps: RefCell<Vec<Gap>>,
+}
+
+impl Shuffle {
+    fn take_rows(&self, rows: Vec<adw::ActionRow>) {
+        self.dragged.take();
+        self.gaps.take();
+        self.rows.replace(rows);
+    }
+
+    fn rows_of(&self, group: &gtk::Widget) -> Vec<adw::ActionRow> {
+        let dragged = self.dragged.borrow().as_ref().map(|(row, _)| row.clone());
+        self.rows
+            .borrow()
+            .iter()
+            .filter(|row| row.is_ancestor(group) && Some(*row) != dragged.as_ref())
+            .cloned()
+            .collect()
+    }
+
+    fn begin(self: &Rc<Self>, row: &adw::ActionRow) {
+        let height = row.height();
+        let group = row
+            .ancestor(adw::PreferencesGroup::static_type())
+            .unwrap_or_else(|| row.clone().upcast());
+        let siblings: Vec<adw::ActionRow> = self
+            .rows
+            .borrow()
+            .iter()
+            .filter(|kept| kept.is_ancestor(&group))
+            .cloned()
+            .collect();
+        let at = siblings.iter().position(|kept| kept == row);
+        let home = at.and_then(|at| {
+            siblings
+                .get(at + 1)
+                .map(|next| Slot::Above(next.clone()))
+                .or_else(|| {
+                    at.checked_sub(1)
+                        .map(|previous| Slot::Below(siblings[previous].clone()))
+                })
+        });
+        self.dragged.replace(Some((row.clone(), height)));
+        row.set_visible(false);
+        if let Some(home) = home {
+            self.make_way(Some(home));
+            if let Some(gap) = self.gaps.borrow().last() {
+                gap.open.set(1.0);
+            }
+        }
+    }
+
+    fn end(&self) {
+        for gap in self.gaps.take() {
+            gap.open.set(0.0);
+        }
+        if let Some((row, _)) = self.dragged.take() {
+            row.set_visible(true);
+        }
+    }
+
+    /// Where the row dragged goes dropped at `y` on `group`: above the
+    /// first row whose middle is below, else after the last. Rows are taken
+    /// where they would be without the room opened, so that room opening
+    /// does not move where it is.
+    fn slot_at(&self, group: &gtk::Widget, y: f64) -> Option<Slot> {
+        let rows = self.rows_of(group);
+        let mut apart = 0.0;
+        for row in &rows {
+            apart += f64::from(row.margin_top());
+            let Some(bounds) = row.compute_bounds(group) else {
+                continue;
+            };
+            let middle = f64::from(bounds.y() + bounds.height() / 2.0) - apart;
+            if middle > y {
+                return Some(Slot::Above(row.clone()));
+            }
+        }
+        rows.last().map(|last| Slot::Below(last.clone()))
+    }
+
+    fn make_way(self: &Rc<Self>, slot: Option<Slot>) {
+        let Some(height) = self.dragged.borrow().as_ref().map(|(_, height)| *height) else {
+            return;
+        };
+        for gap in self.gaps.borrow().iter() {
+            if Some(&gap.slot) != slot.as_ref() && gap.open.target() > 0.0 {
+                let (weak, closed) = (Rc::downgrade(self), gap.slot.clone());
+                gap.open.to(0.0, travelling(Spring::SWIFT), move || {
+                    if let Some(shuffle) = weak.upgrade() {
+                        shuffle.gaps.borrow_mut().retain(|gap| gap.slot != closed);
+                    }
+                });
+            }
+        }
+        let Some(slot) = slot else {
+            return;
+        };
+        let open = self
+            .gaps
+            .borrow()
+            .iter()
+            .find(|gap| gap.slot == slot)
+            .map(|gap| gap.open.clone());
+        let open = open.unwrap_or_else(|| {
+            let open = match &slot {
+                Slot::Above(row) => {
+                    let room = row.clone();
+                    Sprung::new(row, 0.0, move |open| {
+                        room.set_margin_top((open * f64::from(height)).round() as i32);
+                    })
+                }
+                Slot::Below(row) => {
+                    let room = row.clone();
+                    Sprung::new(row, 0.0, move |open| {
+                        room.set_margin_bottom((open * f64::from(height)).round() as i32);
+                    })
+                }
+            };
+            self.gaps.borrow_mut().push(Gap {
+                slot,
+                open: open.clone(),
+            });
+            open
+        });
+        open.to(1.0, travelling(Spring::SWIFT), || ());
+    }
 }
 
 fn pick(parent: &gtk::Widget, place: Place, placed: &[String], picked: impl Fn(&str) + 'static) {
@@ -798,16 +1014,44 @@ async fn check_out(found: &Found) -> Result<(), String> {
     .await
 }
 
-fn drag_from(row: &adw::ActionRow, instance: &str) {
+fn drag_from(row: &adw::ActionRow, instance: &str, shuffle: &Rc<Shuffle>) {
     let source = gtk::DragSource::builder()
         .actions(gdk::DragAction::MOVE)
-        .content(&gdk::ContentProvider::for_value(&instance.to_value()))
         .build();
-    let weak = row.downgrade();
-    source.connect_drag_begin(move |source, _| {
-        if let Some(row) = weak.upgrade() {
-            source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&row))), 0, 0);
+    let taken_at = Rc::new(Cell::new((0.0, 0.0)));
+    {
+        let (taken_at, instance) = (Rc::clone(&taken_at), instance.to_owned());
+        source.connect_prepare(move |_, x, y| {
+            taken_at.set((x, y));
+            Some(gdk::ContentProvider::for_value(&instance.to_value()))
+        });
+    }
+    let (weak, dragging) = (row.downgrade(), Rc::downgrade(shuffle));
+    source.connect_drag_begin(move |_, drag| {
+        let (Some(row), Some(shuffle)) = (weak.upgrade(), dragging.upgrade()) else {
+            return;
+        };
+        let picture =
+            gtk::Picture::for_paintable(&gtk::WidgetPaintable::new(Some(&row)).current_image());
+        picture.set_size_request(row.width(), row.height());
+        picture.set_overflow(gtk::Overflow::Hidden);
+        picture.add_css_class("card");
+        if let Ok(icon) = gtk::DragIcon::for_drag(drag).downcast::<gtk::DragIcon>() {
+            icon.set_child(Some(&picture));
         }
+        let (x, y) = taken_at.get();
+        drag.set_hotspot(x as i32, y as i32);
+        shuffle.begin(&row);
+    });
+    let weak = Rc::downgrade(shuffle);
+    source.connect_drag_end(move |_, _, _| {
+        // After a drop, whose rows shown anew come first.
+        let weak = weak.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(shuffle) = weak.upgrade() {
+                shuffle.end();
+            }
+        });
     });
     row.add_controller(source);
 }
