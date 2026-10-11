@@ -2288,6 +2288,19 @@ fn the_panel_style() {
     settings.wait_value("org.meridian.panel", "style", "'scheme'");
 }
 
+#[test]
+fn the_panel_width() {
+    const WIDTH_START: (i32, i32) = (677, 191);
+    let settings = Settings::start(Session::builder().size(1600, 900).setting(
+        "org/meridian/panel",
+        "style",
+        "'floating-bar'",
+    ))
+    .at(Page::Panel);
+    settings.click(WIDTH_START.0, WIDTH_START.1);
+    settings.wait_value("org.meridian.panel", "width", "30");
+}
+
 mod clock {
     use super::*;
 

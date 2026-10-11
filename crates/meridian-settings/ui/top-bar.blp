@@ -33,6 +33,24 @@ Adw.PreferencesPage page {
       }
     }
 
+    Adw.ActionRow width_row {
+      title: _("Width");
+
+      [suffix]
+      Scale width {
+        width-request: 200;
+        valign: center;
+        draw-value: false;
+
+        adjustment: Adjustment {
+          lower: 30;
+          upper: 100;
+          step-increment: 1;
+          page-increment: 10;
+        };
+      }
+    }
+
     Adw.SwitchRow workspaces {
       title: _("Show Workspaces");
       subtitle: _("A dot for each workspace, which switches to it");

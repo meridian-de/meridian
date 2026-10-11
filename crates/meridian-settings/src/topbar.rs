@@ -18,12 +18,22 @@ pub fn page() -> gtk::Widget {
                 None,
             );
             bind_color(&panel, "solid-color", &object(&builder, "solid_color"));
+            panel
+                .bind(
+                    "width",
+                    &object::<gtk::Scale>(&builder, "width").adjustment(),
+                    "value",
+                )
+                .build();
             let solid_color_row = object::<gtk::Widget>(&builder, "solid_color_row");
-            let show_color = move |panel: &gio::Settings| {
-                solid_color_row.set_visible(panel.string("style") == "solid");
+            let width_row = object::<gtk::Widget>(&builder, "width_row");
+            let show_rows = move |panel: &gio::Settings| {
+                let style = panel.string("style");
+                solid_color_row.set_visible(style == "solid");
+                width_row.set_visible(!["scheme", "solid"].contains(&style.as_str()));
             };
-            show_color(&panel);
-            panel.connect_changed(Some("style"), move |panel, _| show_color(panel));
+            show_rows(&panel);
+            panel.connect_changed(Some("style"), move |panel, _| show_rows(panel));
             panel
                 .bind(
                     "show-workspaces",
