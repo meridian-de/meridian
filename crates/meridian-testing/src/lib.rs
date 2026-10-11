@@ -36,7 +36,9 @@ pub use self::{
 };
 pub use meridian::{
     WindowId,
-    control::{Chassis, Fake, Image, KeyAction, LayerInfo, OutputInfo, Rect, WindowInfo},
+    control::{
+        Chassis, Fake, Image, KeyAction, LayerInfo, OutputInfo, Rect, TouchAction, WindowInfo,
+    },
 };
 
 /// How long a test waits for what it expects before failing.

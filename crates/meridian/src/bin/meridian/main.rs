@@ -367,6 +367,12 @@ enum InputDevice {
         #[arg(required = true, value_name = "ACTION")]
         words: Vec<String>,
     },
+    /// A finger on the touchscreen: down FINGER X Y, move FINGER X Y,
+    /// up FINGER, cancel FINGER.
+    Touch {
+        #[arg(required = true, value_name = "ACTION")]
+        words: Vec<String>,
+    },
     /// A key, by its keysym name, tapped unless told.
     Key {
         keysym: String,

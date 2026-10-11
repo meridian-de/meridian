@@ -125,6 +125,7 @@ impl State {
                 Response::Done
             }
             Request::Pen(action) => self.inject_pen(action),
+            Request::Touch(action) => self.inject_touch(action),
             Request::Priority => self.priority_request(),
             Request::Key { keysym, action } => self.inject_key(&keysym, action),
             Request::Type(text) => self.type_request(&text),

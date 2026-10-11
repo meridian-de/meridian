@@ -8,7 +8,12 @@ use smithay::{
     utils::{Logical, Point, SERIAL_COUNTER},
 };
 
-use crate::{pointer::BTN_LEFT, render::SurfaceHit, state::State};
+use crate::{
+    control::{Response, TouchAction},
+    pointer::BTN_LEFT,
+    render::SurfaceHit,
+    state::State,
+};
 
 /// What a finger down works.
 #[derive(Debug, Clone)]
@@ -146,6 +151,21 @@ impl State {
         if let Some(touch) = self.seat.get_touch() {
             touch.frame(self);
         }
+    }
+
+    pub(crate) fn inject_touch(&mut self, action: TouchAction) -> Response {
+        if self.touchscreens == 0 {
+            return Response::error("there is no touchscreen");
+        }
+        let time = InputTime::now();
+        match action {
+            TouchAction::Down { finger, x, y } => self.touch_down(finger, (x, y).into(), time),
+            TouchAction::Move { finger, x, y } => self.touch_moved(finger, (x, y).into(), time),
+            TouchAction::Up { finger } => self.touch_up(finger, time),
+            TouchAction::Cancel { finger } => self.touch_cancelled(finger),
+        }
+        self.touch_frame();
+        Response::Done
     }
 
     pub(crate) fn cancel_touches(&mut self) {

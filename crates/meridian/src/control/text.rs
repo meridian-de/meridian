@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     Action, Chassis, Fake, KeyAction, LayoutSwitch, PointerAction, Request, Response, SearchSignal,
-    Shot, Switch, WindowMatch, WorkspaceTarget, notation,
+    Shot, Switch, TouchAction, WindowMatch, WorkspaceTarget, notation,
 };
 use crate::window::WindowId;
 
@@ -108,6 +108,7 @@ pub fn parse(
         ("keyboard-layout", arguments) => keyboard_layout(arguments),
         ("screenshot", arguments) => screenshot(arguments),
         ("input", ["pointer", rest @ ..]) => pointer(rest),
+        ("input", ["touch", rest @ ..]) => touch(rest),
         ("input", ["key", rest @ ..]) => key(rest),
         ("input", ["type"]) => Err("input type needs text".into()),
         ("input", ["type", text @ ..]) => single(Request::Type(text.join(" "))),
@@ -492,6 +493,44 @@ fn pointer(arguments: &[&str]) -> Result<Line, ParseError> {
     })
 }
 
+fn touch(arguments: &[&str]) -> Result<Line, ParseError> {
+    let finger = |word: &str| {
+        word.parse::<u32>()
+            .map_err(|_| format!("{word} is no finger"))
+    };
+    let place = |x: &str, y: &str| match (x.parse::<f64>(), y.parse::<f64>()) {
+        (Ok(x), Ok(y)) => Ok((x, y)),
+        _ => Err(format!("{x} {y} is no place")),
+    };
+    let action = match arguments {
+        ["down", f, x, y] => {
+            let (x, y) = place(x, y)?;
+            TouchAction::Down {
+                finger: finger(f)?,
+                x,
+                y,
+            }
+        }
+        ["move", f, x, y] => {
+            let (x, y) = place(x, y)?;
+            TouchAction::Move {
+                finger: finger(f)?,
+                x,
+                y,
+            }
+        }
+        ["up", f] => TouchAction::Up { finger: finger(f)? },
+        ["cancel", f] => TouchAction::Cancel { finger: finger(f)? },
+        _ => {
+            return Err(
+                "input touch needs down FINGER X Y, move FINGER X Y, up FINGER or cancel FINGER"
+                    .into(),
+            );
+        }
+    };
+    Ok(Line::of(Request::Touch(action)))
+}
+
 pub fn encode(response: &Response) -> Value {
     match response {
         Response::Done => json!({ "ok": true }),
@@ -577,6 +616,23 @@ mod tests {
         );
         assert_eq!(split("window"), ["window"]);
         assert_eq!(split("window  focus 3"), ["window", "focus", "3"]);
+    }
+
+    #[test]
+    fn fingers_touch_down_move_and_lift() {
+        assert_eq!(
+            requests("input touch down 1 10 20.5"),
+            [Request::Touch(TouchAction::Down {
+                finger: 1,
+                x: 10.0,
+                y: 20.5
+            })]
+        );
+        assert_eq!(
+            requests("input touch up 1"),
+            [Request::Touch(TouchAction::Up { finger: 1 })]
+        );
+        assert_eq!(mistake("input touch down x 1 2"), "x is no finger");
     }
 
     #[test]

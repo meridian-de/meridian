@@ -77,6 +77,7 @@ keeps nothing, and `--dry-run` only checks it.
 | `meridian spawn CMD ...` | Starts a program as apps are started, in a scope of its own |
 | `meridian lock` | Locks the screen |
 | `meridian input` | The input devices |
+| `meridian input touch down\|move F X Y`, `up\|cancel F` | A finger on the touchscreen, as if there |
 | `meridian pointer` | Where the pointer is |
 | `meridian tablet` | Whether the desktop is in tablet mode |
 | `meridian priority` | Which app CPU time and VRAM are put first for |

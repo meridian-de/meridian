@@ -4,7 +4,7 @@ use meridian::{
     Config, Instance, WindowId,
     control::{
         Fake, Image, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, PointerAction, Request,
-        Response, Shot, Switch, WindowInfo, WorkspaceTarget,
+        Response, Shot, Switch, TouchAction, WindowInfo, WorkspaceTarget,
     },
 };
 
@@ -13,6 +13,9 @@ use crate::PATIENCE;
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
+
+/// Where a finger starts, and where it ends.
+pub type Path = ((i32, i32), (i32, i32));
 
 /// Meridian running in the test's process.
 pub struct Compositor {
@@ -283,6 +286,48 @@ impl Compositor {
     pub fn press(&self, x: i32, y: i32) {
         self.move_pointer(x, y);
         self.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    }
+
+    pub fn touch(&self, action: TouchAction) {
+        self.request(Request::Touch(action));
+    }
+
+    /// A finger down at a point and lifted.
+    pub fn tap_touch(&self, x: i32, y: i32) {
+        self.touch(TouchAction::Down {
+            finger: 0,
+            x: f64::from(x),
+            y: f64::from(y),
+        });
+        self.touch(TouchAction::Up { finger: 0 });
+    }
+
+    /// Fingers down together, each moved in steps from where it starts to
+    /// where it ends, and lifted unless `held`.
+    pub fn touch_drag(&self, fingers: &[Path], held: bool) {
+        const STEPS: i32 = 10;
+        let at = |(from, to): Path, step: i32| {
+            (
+                f64::from(from.0 + (to.0 - from.0) * step / STEPS),
+                f64::from(from.1 + (to.1 - from.1) * step / STEPS),
+            )
+        };
+        for (finger, &path) in (0..).zip(fingers) {
+            let (x, y) = at(path, 0);
+            self.touch(TouchAction::Down { finger, x, y });
+        }
+        for step in 1..=STEPS {
+            for (finger, &path) in (0..).zip(fingers) {
+                let (x, y) = at(path, step);
+                self.touch(TouchAction::Move { finger, x, y });
+            }
+            self.settle();
+        }
+        if !held {
+            for finger in (0..).take(fingers.len()) {
+                self.touch(TouchAction::Up { finger });
+            }
+        }
     }
 
     /// Drags from `from` to `to` in steps, the button still held there.

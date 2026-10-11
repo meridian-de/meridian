@@ -45,6 +45,8 @@ pub enum Request {
     Pointer(PointerAction),
     /// A drawing tablet's pen.
     Pen(PenAction),
+    /// A finger on the touchscreen.
+    Touch(TouchAction),
     /// Which app is prioritized for CPU time and for graphics memory.
     Priority,
     /// A key, found by its keysym in the keymap, with Shift when it is on the
@@ -233,6 +235,16 @@ pub enum PenAction {
     },
     /// Taken away from the tablet.
     Away,
+}
+
+/// A finger, numbered to tell it from others down at once, on the
+/// touchscreen at a point of the layout.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TouchAction {
+    Down { finger: u32, x: f64, y: f64 },
+    Move { finger: u32, x: f64, y: f64 },
+    Up { finger: u32 },
+    Cancel { finger: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
