@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-10 20:35+0300\n"
+"POT-Creation-Date: 2026-10-11 09:54+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1461,7 +1461,7 @@ msgstr ""
 #: crates/meridian-settings/src/window.rs:171
 #: crates/meridian-settings/ui/search.blp:6
 #: crates/meridian-shell/src/app_grid.rs:180
-#: crates/meridian-shell/src/panel.rs:695
+#: crates/meridian-shell/src/panel.rs:778
 #: crates/meridian-shell/src/search.rs:136
 #: crates/meridian-shell/src/search_card.rs:171
 #: crates/meridian-shell/src/search_card.rs:186
@@ -1779,7 +1779,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/window.rs:124
 #: crates/meridian-settings/ui/top-bar.blp:6
-#: crates/meridian-shell/src/panel.rs:99
+#: crates/meridian-shell/src/panel.rs:104
 #: crates/meridian-shell/src/search.rs:100
 msgid "Panel"
 msgstr ""
@@ -3468,62 +3468,67 @@ msgid "Attached"
 msgstr ""
 
 #: crates/meridian-settings/ui/top-bar.blp:37
+#: crates/meridian-settings/ui/window-rule.blp:96
+msgid "Width"
+msgstr ""
+
+#: crates/meridian-settings/ui/top-bar.blp:55
 msgid "Show Workspaces"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:38
+#: crates/meridian-settings/ui/top-bar.blp:56
 msgid "A dot for each workspace, which switches to it"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:42
+#: crates/meridian-settings/ui/top-bar.blp:60
 msgid "Show the Focused Window's Icon"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:46
+#: crates/meridian-settings/ui/top-bar.blp:64
 msgid "Name the Focused Window By"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:50
+#: crates/meridian-settings/ui/top-bar.blp:68
 msgid "Its Title"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:51
+#: crates/meridian-settings/ui/top-bar.blp:69
 msgid "Its App"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:52
+#: crates/meridian-settings/ui/top-bar.blp:70
 msgid "Nothing"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:59
+#: crates/meridian-settings/ui/top-bar.blp:77
 msgid "Clock"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:62
+#: crates/meridian-settings/ui/top-bar.blp:80
 msgid "Time Format"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:66
+#: crates/meridian-settings/ui/top-bar.blp:84
 msgid "24-Hour"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:67
+#: crates/meridian-settings/ui/top-bar.blp:85
 msgid "AM/PM"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:73
+#: crates/meridian-settings/ui/top-bar.blp:91
 msgid "Show the Date"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:77
+#: crates/meridian-settings/ui/top-bar.blp:95
 msgid "Show the Weekday"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:81
+#: crates/meridian-settings/ui/top-bar.blp:99
 msgid "Show Seconds"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:85
+#: crates/meridian-settings/ui/top-bar.blp:103
 msgid "Week Numbers in the Calendar"
 msgstr ""
 
@@ -3599,10 +3604,6 @@ msgstr ""
 
 #: crates/meridian-settings/ui/window-rule.blp:91
 msgid "Size"
-msgstr ""
-
-#: crates/meridian-settings/ui/window-rule.blp:96
-msgid "Width"
 msgstr ""
 
 #: crates/meridian-settings/ui/window-rule.blp:107
@@ -3729,7 +3730,7 @@ msgstr ""
 msgid "Sort by Name"
 msgstr ""
 
-#: crates/meridian-shell/src/apps.rs:291 crates/meridian-shell/src/panel.rs:428
+#: crates/meridian-shell/src/apps.rs:291 crates/meridian-shell/src/panel.rs:472
 msgid "New Window"
 msgstr ""
 
@@ -4085,36 +4086,36 @@ msgstr ""
 msgid "_Allow"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:431
+#: crates/meridian-shell/src/panel.rs:475
 #, rust-format
 msgid "Quit {app}"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:569
+#: crates/meridian-shell/src/panel.rs:608
 msgid "Restart?"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:569
+#: crates/meridian-shell/src/panel.rs:608
 msgid "_Restart"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:571
+#: crates/meridian-shell/src/panel.rs:610
 msgid "Shut Down?"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:571
+#: crates/meridian-shell/src/panel.rs:610
 msgid "_Shut Down"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:573
+#: crates/meridian-shell/src/panel.rs:612
 msgid "Log Out?"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:573
+#: crates/meridian-shell/src/panel.rs:612
 msgid "_Log Out"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:616
+#: crates/meridian-shell/src/panel.rs:655
 msgid "Open windows close, and whatever is unsaved in them is lost."
 msgstr ""
 
@@ -5399,7 +5400,7 @@ msgid ""
 "in solid-color whatever the style; \"floating\" leaves the bar clear, with "
 "its items on islands of their own; \"floating-bar\" rounds the whole bar and "
 "floats it clear of the edges; \"attached\" hangs the bar from the top edge, "
-"short of the display's sides, its upper corners curving out into the edge."
+"its upper corners curving out into the edge."
 msgstr ""
 
 #: data/org.meridian.panel.gschema.xml:18
@@ -5412,44 +5413,55 @@ msgid ""
 "it."
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:23
+#: data/org.meridian.panel.gschema.xml:24
+msgid "How wide a floating or attached bar is"
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:25
+msgid ""
+"In percent of the display, the bar centred. At 100 its sides line up with "
+"tiled windows, as far from the display's sides as the room kept around "
+"tiles. The other styles always span the display."
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:29
 msgid "Show the workspaces"
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:24
+#: data/org.meridian.panel.gschema.xml:30
 msgid ""
 "A dot for each workspace at the start of the bar, the one shown drawn long; "
 "clicking one switches to it."
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:28
+#: data/org.meridian.panel.gschema.xml:34
 msgid "Show the focused window's icon"
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:37
+#: data/org.meridian.panel.gschema.xml:43
 msgid "What names the focused window"
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:38
+#: data/org.meridian.panel.gschema.xml:44
 msgid ""
 "Its title, the name of its app, or nothing. Clicking it opens the app's menu."
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:42
+#: data/org.meridian.panel.gschema.xml:48
 msgid "Tray icons kept behind the chevron"
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:43
+#: data/org.meridian.panel.gschema.xml:49
 msgid ""
 "The ids the apps give their icons. Icons an app says are passive go there "
 "too."
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:47
+#: data/org.meridian.panel.gschema.xml:53
 msgid "Cities whose time the calendar shows"
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:48
+#: data/org.meridian.panel.gschema.xml:54
 msgid ""
 "Time zone names such as \"Asia/Tokyo\", each a row under the month with the "
 "city's time."
