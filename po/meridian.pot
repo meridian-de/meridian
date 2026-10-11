@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-11 12:25+0300\n"
+"POT-Creation-Date: 2026-10-11 12:53+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,7 +18,7 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
-#: crates/meridian-applets/src/lib.rs:252
+#: crates/meridian-applets/src/lib.rs:288
 #: crates/meridian-settings/src/shortcuts.rs:187
 #: crates/meridian-settings/src/window.rs:171
 #: crates/meridian-settings/ui/search.blp:6
@@ -31,94 +31,132 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:253
+#: crates/meridian-applets/src/lib.rs:289
 #: crates/meridian-settings/ui/multitasking.blp:6
 #: crates/meridian-settings/ui/shortcuts.blp:10
 msgid "Workspaces"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:254
+#: crates/meridian-applets/src/lib.rs:290
 msgid "Focused Window"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:255
+#: crates/meridian-applets/src/lib.rs:291
 #: crates/meridian-settings/ui/top-bar.blp:56
 msgid "Clock"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:256
+#: crates/meridian-applets/src/lib.rs:292
 msgid "Privacy Indicators"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:257
+#: crates/meridian-applets/src/lib.rs:293
 msgid "Tray"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:258
+#: crates/meridian-applets/src/lib.rs:294
 #: crates/meridian-shell/src/panel/layout.rs:40
 msgid "Keyboard Layout"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:259
+#: crates/meridian-applets/src/lib.rs:295
 #: crates/meridian-settings/src/window.rs:130
 #: crates/meridian-shell/src/control_center.rs:243
 msgid "Control Center"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:260
-#: crates/meridian-settings/ui/dock.blp:141
+#: crates/meridian-applets/src/lib.rs:296 crates/meridian-shell/src/dock.rs:428
+msgid "Show Apps"
+msgstr ""
+
+#: crates/meridian-applets/src/lib.rs:297
+#: crates/meridian-settings/src/sound.rs:238
+#: crates/meridian-settings/src/window.rs:167
+#: crates/meridian-settings/ui/notifications.blp:95
+#: crates/meridian-settings/ui/shortcuts.blp:41
+#: crates/meridian-settings/ui/sound.blp:189
+#: crates/meridian-shell/src/app_grid.rs:916
+msgid "Apps"
+msgstr ""
+
+#: crates/meridian-applets/src/lib.rs:298
+msgid "Separator"
+msgstr ""
+
+#: crates/meridian-applets/src/lib.rs:299
+msgid "Minimized Windows"
+msgstr ""
+
+#: crates/meridian-applets/src/lib.rs:300
+#: crates/meridian-settings/ui/dock.blp:102
 msgid "Folders"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:261
+#: crates/meridian-applets/src/lib.rs:301
 msgid "Drives"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:262 crates/meridian-shell/src/dock.rs:441
+#: crates/meridian-applets/src/lib.rs:302 crates/meridian-shell/src/dock.rs:431
 msgid "Trash"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:269
+#: crates/meridian-applets/src/lib.rs:309
 msgid "A magnifier that opens Search"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:270
+#: crates/meridian-applets/src/lib.rs:310
 msgid "A dot for each workspace, which switches to it"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:271
+#: crates/meridian-applets/src/lib.rs:311
 msgid "The focused window's app, and its menu"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:272
+#: crates/meridian-applets/src/lib.rs:312
 msgid "The time, and a calendar under it"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:273
+#: crates/meridian-applets/src/lib.rs:313
 msgid "Shows while apps record, film or share the screen"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:274
+#: crates/meridian-applets/src/lib.rs:314
 msgid "The icons apps keep running in the background"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:275
+#: crates/meridian-applets/src/lib.rs:315
 msgid "The layout in use, while there is more than one"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:276
+#: crates/meridian-applets/src/lib.rs:316
 msgid "Quick settings, sound, brightness and power"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:277
+#: crates/meridian-applets/src/lib.rs:317
+msgid "Every app, in pages of icons over the display"
+msgstr ""
+
+#: crates/meridian-applets/src/lib.rs:318
+msgid "The apps pinned, then those with windows open"
+msgstr ""
+
+#: crates/meridian-applets/src/lib.rs:319
+msgid "A line between what is on either side"
+msgstr ""
+
+#: crates/meridian-applets/src/lib.rs:320
+msgid "A picture of each window minimized"
+msgstr ""
+
+#: crates/meridian-applets/src/lib.rs:321
 msgid "Downloads and the folders added, each opening to what is newest"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:278
+#: crates/meridian-applets/src/lib.rs:322
 msgid "The drives plugged in, ejected from their menu"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:279
+#: crates/meridian-applets/src/lib.rs:323
 msgid "What was thrown away, to open or empty"
 msgstr ""
 
@@ -682,7 +720,7 @@ msgid "Add Git Repository…"
 msgstr ""
 
 #: crates/meridian-settings/src/applet_sources.rs:43
-#: crates/meridian-settings/ui/dock.blp:156
+#: crates/meridian-settings/ui/dock.blp:117
 msgid "Add Folder…"
 msgstr ""
 
@@ -695,11 +733,11 @@ msgid "Update"
 msgstr ""
 
 #: crates/meridian-settings/src/applet_sources.rs:101
-#: crates/meridian-settings/src/applets.rs:642
+#: crates/meridian-settings/src/applets.rs:671
 #: crates/meridian-settings/src/autostart.rs:187
 #: crates/meridian-settings/src/control_center.rs:105
 #: crates/meridian-settings/src/date_time.rs:195
-#: crates/meridian-settings/src/dock.rs:194
+#: crates/meridian-settings/src/dock.rs:151
 #: crates/meridian-settings/src/keyboard.rs:142
 #: crates/meridian-settings/src/shortcuts.rs:528
 #: crates/meridian-settings/src/shortcuts.rs:576
@@ -721,7 +759,8 @@ msgstr ""
 #: crates/meridian-settings/src/applet_sources.rs:139
 #: crates/meridian-settings/src/applet_sources.rs:265
 #: crates/meridian-settings/src/applet_sources.rs:313
-#: crates/meridian-settings/src/applets.rs:1225
+#: crates/meridian-settings/src/applets.rs:1251
+#: crates/meridian-settings/src/applets.rs:1288
 #: crates/meridian-settings/src/passwords.rs:351
 #: crates/meridian-settings/src/screen_time.rs:101
 #: crates/meridian-settings/ui/wifi-hidden.blp:16
@@ -789,60 +828,81 @@ msgstr ""
 msgid "_Update"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:117
+#: crates/meridian-settings/src/applets.rs:128
 msgid "All Displays"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:618
+#: crates/meridian-settings/src/applets.rs:646
 msgid "Not found"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:635
+#: crates/meridian-settings/src/applets.rs:664
 msgid "Applet Settings"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:686
+#: crates/meridian-settings/src/applets.rs:702
+msgid "Hide Their Apps"
+msgstr ""
+
+#: crates/meridian-settings/src/applets.rs:704
+msgid ""
+"Apps that cannot open another window go while all their windows are minimized"
+msgstr ""
+
+#: crates/meridian-settings/src/applets.rs:734
 msgid "Show the Icon"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:691
+#: crates/meridian-settings/src/applets.rs:739
 msgid "Name It By"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:693
+#: crates/meridian-settings/src/applets.rs:741
 msgid "Its Title"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:694
+#: crates/meridian-settings/src/applets.rs:742
 msgid "Its App"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:695
+#: crates/meridian-settings/src/applets.rs:743
 msgid "Nothing"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:832
-#: crates/meridian-settings/src/applets.rs:843
+#: crates/meridian-settings/src/applets.rs:880
+#: crates/meridian-settings/src/applets.rs:891
 msgid "The Local Time"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:1122
-#: crates/meridian-settings/ui/dock.blp:85
-#: crates/meridian-settings/ui/top-bar.blp:108
-#: crates/meridian-settings/ui/top-bar.blp:123
-#: crates/meridian-settings/ui/top-bar.blp:138
+#: crates/meridian-settings/src/applets.rs:1170
+#: crates/meridian-settings/ui/dock.blp:92
+#: crates/meridian-settings/ui/top-bar.blp:118
+#: crates/meridian-settings/ui/top-bar.blp:133
+#: crates/meridian-settings/ui/top-bar.blp:148
 msgid "Add Applet"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:1134
+#: crates/meridian-settings/src/applets.rs:1182
 msgid "Placed already"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:1173
+#: crates/meridian-settings/src/applets.rs:1221
 msgid "Could Not Enable the Applet"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:1204
+#: crates/meridian-settings/src/applets.rs:1246
+msgid "Reset the Applets?"
+msgstr ""
+
+#: crates/meridian-settings/src/applets.rs:1248
+msgid "The default applets go back in their places; those added are taken off."
+msgstr ""
+
+#: crates/meridian-settings/src/applets.rs:1252
+msgid "_Reset"
+msgstr ""
+
+#: crates/meridian-settings/src/applets.rs:1267
 #, rust-format
 msgid ""
 "It is a program from {repository}, at commit {commit}, and stays at that "
@@ -850,19 +910,19 @@ msgid ""
 "can: enable only an applet you trust."
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:1213
+#: crates/meridian-settings/src/applets.rs:1276
 #, rust-format
 msgid ""
 "It is a program in {folder}. It runs as you, and can reach what you can: "
 "enable only an applet you trust."
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:1220
+#: crates/meridian-settings/src/applets.rs:1283
 #, rust-format
 msgid "Run “{applet}”?"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:1226
+#: crates/meridian-settings/src/applets.rs:1289
 msgid "_Enable"
 msgstr ""
 
@@ -885,7 +945,7 @@ msgid "Add an App"
 msgstr ""
 
 #: crates/meridian-settings/src/behaviour.rs:186
-#: crates/meridian-settings/src/dock.rs:220
+#: crates/meridian-settings/src/dock.rs:177
 msgid "Choose a Folder"
 msgstr ""
 
@@ -1273,20 +1333,40 @@ msgstr ""
 msgid "The dock shows when the pointer reaches the bottom edge"
 msgstr ""
 
-#: crates/meridian-settings/src/dock.rs:53
+#: crates/meridian-settings/src/dock.rs:214
+msgid "Grid"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:215
+msgid "Squares"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:216
+msgid "Menu"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:220
 msgid "Distribution"
 msgstr ""
 
-#: crates/meridian-settings/src/dock.rs:55
+#: crates/meridian-settings/src/dock.rs:223
 #, rust-format
 msgid "{distribution} Logo"
 msgstr ""
 
-#: crates/meridian-settings/src/dock.rs:268
+#: crates/meridian-settings/src/dock.rs:236
+msgid "Choose Image…"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:240
+msgid "Icon"
+msgstr ""
+
+#: crates/meridian-settings/src/dock.rs:283
 msgid "Images"
 msgstr ""
 
-#: crates/meridian-settings/src/dock.rs:271
+#: crates/meridian-settings/src/dock.rs:286
 msgid "Choose an Image"
 msgstr ""
 
@@ -1866,15 +1946,6 @@ msgstr ""
 msgid "Recording"
 msgstr ""
 
-#: crates/meridian-settings/src/sound.rs:238
-#: crates/meridian-settings/src/window.rs:167
-#: crates/meridian-settings/ui/notifications.blp:95
-#: crates/meridian-settings/ui/shortcuts.blp:41
-#: crates/meridian-settings/ui/sound.blp:189
-#: crates/meridian-shell/src/app_grid.rs:916
-msgid "Apps"
-msgstr ""
-
 #: crates/meridian-settings/src/sound.rs:552
 #: crates/meridian-settings/ui/sound.blp:107
 msgid "Test Speakers"
@@ -2046,7 +2117,7 @@ msgid "Panel"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:136
-#: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:310
+#: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:313
 #: crates/meridian-shell/src/search.rs:106
 msgid "Dock"
 msgstr ""
@@ -2387,14 +2458,14 @@ msgstr ""
 #: crates/meridian-settings/ui/appearance.blp:477
 #: crates/meridian-settings/ui/mouse.blp:15
 #: crates/meridian-settings/ui/sound.blp:96
-#: crates/meridian-settings/ui/top-bar.blp:133
+#: crates/meridian-settings/ui/top-bar.blp:143
 msgid "Right"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:478
 #: crates/meridian-settings/ui/mouse.blp:14
 #: crates/meridian-settings/ui/sound.blp:74
-#: crates/meridian-settings/ui/top-bar.blp:103
+#: crates/meridian-settings/ui/top-bar.blp:113
 msgid "Left"
 msgstr ""
 
@@ -2921,67 +2992,32 @@ msgid "Pinned apps stay"
 msgstr ""
 
 #: crates/meridian-settings/ui/dock.blp:68
-msgid "Hide Minimized Apps"
-msgstr ""
-
-#: crates/meridian-settings/ui/dock.blp:69
-msgid ""
-"Apps that cannot open another window go while all their windows are minimized"
-msgstr ""
-
-#: crates/meridian-settings/ui/dock.blp:73
 msgid "Live Previews"
 msgstr ""
 
-#: crates/meridian-settings/ui/dock.blp:74
+#: crates/meridian-settings/ui/dock.blp:69
 msgid "Minimized windows keep drawing in the dock, which uses more power"
 msgstr ""
 
-#: crates/meridian-settings/ui/dock.blp:79
+#: crates/meridian-settings/ui/dock.blp:74
 #: crates/meridian-settings/ui/top-bar.blp:87
 msgid "Applets"
 msgstr ""
 
-#: crates/meridian-settings/ui/dock.blp:80
-msgid ""
-"Show Apps leads the dock, the others follow the apps and minimized windows. "
-"Drag one to move it."
+#: crates/meridian-settings/ui/dock.blp:75
+msgid "Everything on the dock, in order. Drag one to move it."
 msgstr ""
 
-#: crates/meridian-settings/ui/dock.blp:94
-#: crates/meridian-shell/src/dock.rs:438
-msgid "Show Apps"
+#: crates/meridian-settings/ui/dock.blp:83
+#: crates/meridian-settings/ui/top-bar.blp:92
+msgid "Reset to Defaults"
 msgstr ""
 
-#: crates/meridian-settings/ui/dock.blp:95
-msgid "Every app, in pages of icons over the display"
-msgstr ""
-
-#: crates/meridian-settings/ui/dock.blp:99
-msgid "Show Apps Icon"
-msgstr ""
-
-#: crates/meridian-settings/ui/dock.blp:108
-msgid "Grid"
-msgstr ""
-
-#: crates/meridian-settings/ui/dock.blp:114
-msgid "Squares"
-msgstr ""
-
-#: crates/meridian-settings/ui/dock.blp:120
-msgid "Menu"
-msgstr ""
-
-#: crates/meridian-settings/ui/dock.blp:127
-msgid "Choose Image…"
-msgstr ""
-
-#: crates/meridian-settings/ui/dock.blp:142
+#: crates/meridian-settings/ui/dock.blp:103
 msgid "Folders dropped on the dock are listed here too"
 msgstr ""
 
-#: crates/meridian-settings/ui/dock.blp:152
+#: crates/meridian-settings/ui/dock.blp:113
 msgid "Downloads"
 msgstr ""
 
@@ -3739,36 +3775,36 @@ msgid "Week Numbers in the Calendar"
 msgstr ""
 
 #: crates/meridian-settings/ui/top-bar.blp:88
-msgid "Drag an applet to move it, within a part of the panel or to another"
+msgid "Drag one to move it, within its part or to another"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:93
+#: crates/meridian-settings/ui/top-bar.blp:103
 #: crates/meridian-shell/src/control_center.rs:235
 #: crates/meridian-shell/src/control_center.rs:412
 msgid "Display"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:97
+#: crates/meridian-settings/ui/top-bar.blp:107
 msgid "Applets of Its Own"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:98
+#: crates/meridian-settings/ui/top-bar.blp:108
 msgid "Otherwise it has those of every display"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:118
+#: crates/meridian-settings/ui/top-bar.blp:128
 msgid "Center"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:147
+#: crates/meridian-settings/ui/top-bar.blp:157
 msgid "Sources"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:148
+#: crates/meridian-settings/ui/top-bar.blp:158
 msgid "Where applets are found besides the applets folder in your data folder"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:153
+#: crates/meridian-settings/ui/top-bar.blp:163
 msgid "Add Source"
 msgstr ""
 
@@ -3954,9 +3990,9 @@ msgid "Utilities"
 msgstr ""
 
 #: crates/meridian-shell/src/app_grid/menus.rs:154
-#: crates/meridian-shell/src/dock.rs:1541
-#: crates/meridian-shell/src/dock.rs:1546
-#: crates/meridian-shell/src/dock.rs:1558
+#: crates/meridian-shell/src/dock.rs:1610
+#: crates/meridian-shell/src/dock.rs:1615
+#: crates/meridian-shell/src/dock.rs:1627
 #: crates/meridian-shell/src/screenshot.rs:537
 #: crates/meridian-shell/src/search_card.rs:852
 msgid "Open"
@@ -4152,37 +4188,37 @@ msgstr ""
 msgid "Back"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1542
+#: crates/meridian-shell/src/dock.rs:1611
 msgid "Empty Trash…"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1551
+#: crates/meridian-shell/src/dock.rs:1620
 msgid "Remove from Dock"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1561
+#: crates/meridian-shell/src/dock.rs:1630
 msgid "Eject"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1565
+#: crates/meridian-shell/src/dock.rs:1634
 msgid "Unmount"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1578
+#: crates/meridian-shell/src/dock.rs:1647
 msgid "Restore"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1583
+#: crates/meridian-shell/src/dock.rs:1652
 #: crates/meridian-shell/src/screenshot/bars.rs:132
 #: crates/meridian-shell/src/window_menu.rs:208
 msgid "Close"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1609
+#: crates/meridian-shell/src/dock.rs:1678
 msgid "Quit All Windows"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1611
+#: crates/meridian-shell/src/dock.rs:1680
 msgid "Quit"
 msgstr ""
 
@@ -5272,113 +5308,113 @@ msgstr ""
 
 #: data/org.meridian.dock.gschema.xml:32
 msgid ""
-"The pictures of its windows stand for it, pinned or not. An app that can "
-"open another window stays, for that."
+"The pictures of its windows stand for it, pinned or not, while \"minimized\" "
+"is among the applets. An app that can open another window stays, for that."
 msgstr ""
 
 #: data/org.meridian.dock.gschema.xml:36
-msgid "Whether Show Apps is among the dock's applets"
-msgstr ""
-
-#: data/org.meridian.dock.gschema.xml:40
 msgid "How Show Apps looks in the dock"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:41
+#: data/org.meridian.dock.gschema.xml:37
 msgid "The name of an icon from the icon theme, or the URI of an image."
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:45
+#: data/org.meridian.dock.gschema.xml:41
 msgid "The order of the icons in Show Apps"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:46
+#: data/org.meridian.dock.gschema.xml:42
 msgid ""
 "Desktop file ids, and the folders as \"folder:\" and their id, in the order "
 "they were dragged into. What is not listed comes after the rest; empty, the "
 "folders come first and then the apps, each by name."
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:50
+#: data/org.meridian.dock.gschema.xml:46
 msgid "The apps started last from Search or Show Apps"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:51
+#: data/org.meridian.dock.gschema.xml:47
 msgid "Desktop file ids, the last one first."
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:55
+#: data/org.meridian.dock.gschema.xml:51
 msgid "How often each app was started from Search or Show Apps"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:56
+#: data/org.meridian.dock.gschema.xml:52
 msgid ""
 "Desktop file ids and the number of times each was started, which order the "
 "apps a search finds alike."
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:60
+#: data/org.meridian.dock.gschema.xml:56
 msgid "Whether Search works out sums typed into it"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:61
+#: data/org.meridian.dock.gschema.xml:57
 msgid "The result comes first, and Enter copies it."
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:65
+#: data/org.meridian.dock.gschema.xml:61
 msgid "Whether Search finds open windows by their titles"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:66
+#: data/org.meridian.dock.gschema.xml:62
 msgid "A window found is brought forward when chosen."
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:70
+#: data/org.meridian.dock.gschema.xml:66
 msgid "Whether Search finds the pages of Settings"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:74
-msgid "The applets after the apps and minimized windows"
+#: data/org.meridian.dock.gschema.xml:70
+msgid "Everything on the dock, in order"
+msgstr ""
+
+#: data/org.meridian.dock.gschema.xml:71
+msgid ""
+"\"show-apps\" for Show Apps, \"apps\" for the apps pinned and those with "
+"windows, \"separator\" (and \"separator#2\", and so on) for a line, "
+"\"minimized\" for the pictures of minimized windows, \"folders\" for "
+"Downloads and the folders added, \"drives\" for the drives plugged in, "
+"\"trash\" for the Trash, or the id of an applet that is a program. Without "
+"\"minimized\", a window minimizes into its app's icon."
 msgstr ""
 
 #: data/org.meridian.dock.gschema.xml:75
-msgid ""
-"In order: \"folders\" for Downloads and the folders added, \"drives\" for "
-"the drives plugged in, \"trash\" for the Trash."
-msgstr ""
-
-#: data/org.meridian.dock.gschema.xml:79
 msgid "Whether the Downloads folder is among the dock's folders"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:83
+#: data/org.meridian.dock.gschema.xml:79
 msgid "Folders among the dock's folders"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:84
+#: data/org.meridian.dock.gschema.xml:80
 msgid ""
 "URIs, in the order the dock shows them, each opening to what is newest in it."
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:88
+#: data/org.meridian.dock.gschema.xml:84
 msgid "Whether minimized windows keep drawing in the dock"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:89
+#: data/org.meridian.dock.gschema.xml:85
 msgid ""
 "Otherwise the dock shows each as it was minimized. Windows drawing while "
 "minimized use more power."
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:93
+#: data/org.meridian.dock.gschema.xml:89
 msgid "Whether icons grow under the pointer"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:98
+#: data/org.meridian.dock.gschema.xml:94
 msgid "How much an icon under the pointer grows"
 msgstr ""
 
-#: data/org.meridian.dock.gschema.xml:99
+#: data/org.meridian.dock.gschema.xml:95
 msgid ""
 "As a multiple of its size at rest; icons are never drawn larger than 128 "
 "pixels."
