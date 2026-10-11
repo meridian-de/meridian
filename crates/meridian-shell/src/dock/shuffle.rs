@@ -91,6 +91,7 @@ impl Dock {
             return gap.is_none();
         }
         let widget: &gtk::Widget = item.button.upcast_ref();
+        let after_apps = self.after_apps();
         let after = self
             .row
             .children()
@@ -99,12 +100,31 @@ impl Dock {
             .skip(1)
             .filter(WidgetExt::should_layout)
             .find(|child| {
-                child.is::<gtk::Separator>()
+                *child == after_apps
                     || self
                         .item_of(child)
                         .is_some_and(|item| item.kind == Kind::App)
             });
-        gap == Some(&after.unwrap_or_else(|| self.plate.clone().upcast()))
+        gap == Some(&after.unwrap_or(after_apps))
+    }
+
+    pub(super) fn after_apps(&self) -> gtk::Widget {
+        let end = self.apps_end.borrow().clone();
+        std::iter::successors(end.and_then(|end| end.next_sibling()), |widget| {
+            widget.next_sibling()
+        })
+        .find(|widget| {
+            widget.should_layout()
+                && self
+                    .arrivals
+                    .borrow()
+                    .get(widget)
+                    .is_none_or(|arrival| arrival.coming)
+                && !self
+                    .item_of(widget)
+                    .is_some_and(|item| item.kind == Kind::App)
+        })
+        .unwrap_or_else(|| self.plate.clone().upcast())
     }
 
     fn keep_place(&self, kept: bool) {
@@ -126,14 +146,19 @@ impl Dock {
     /// row. Past the apps, anywhere on the dock, it goes after the pinned
     /// ones, but for a running app not pinned, which keeps its place there
     /// and gets none. Icons are taken where they would be without the gaps,
-    /// so that a gap opening does not move where it is.
+    /// so that a gap opening does not move where it is. Nowhere without the
+    /// apps on the dock.
     pub(super) fn drop_place(&self, x: f64, id: &str) -> Option<(usize, Option<gtk::Widget>)> {
+        if !self.has_applet("apps") {
+            return None;
+        }
         let layout = self.lay_out(self.row.width());
+        let after_apps = self.after_apps();
         let (mut apart, mut before, mut next) = (0.0, 0, None);
         for slot in &layout.slots {
             apart += slot.gap;
             let centre = slot.x - apart + f64::from(slot.width) * slot.scale / 2.0;
-            if slot.separator {
+            if slot.widget == after_apps {
                 next.get_or_insert_with(|| slot.widget.clone());
                 if x > centre {
                     let unpinned = self
@@ -156,7 +181,7 @@ impl Dock {
                 next.get_or_insert_with(|| slot.widget.clone());
             }
         }
-        Some((before, next.or_else(|| Some(self.plate.clone().upcast()))))
+        Some((before, Some(next.unwrap_or(after_apps))))
     }
 
     fn open_gap(self: &Rc<Self>, before: Option<gtk::Widget>) {

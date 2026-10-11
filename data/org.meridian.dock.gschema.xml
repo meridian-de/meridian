@@ -29,11 +29,7 @@
     <key name="hide-minimized-apps" type="b">
       <default>true</default>
       <summary>Whether an app that cannot open another window leaves the dock while all its windows are minimized</summary>
-      <description>The pictures of its windows stand for it, pinned or not. An app that can open another window stays, for that.</description>
-    </key>
-    <key name="show-launcher" type="b">
-      <default>true</default>
-      <summary>Whether Show Apps is among the dock's applets</summary>
+      <description>The pictures of its windows stand for it, pinned or not, while "minimized" is among the applets. An app that can open another window stays, for that.</description>
     </key>
     <key name="launcher-icon" type="s">
       <default>'view-app-grid-symbolic'</default>
@@ -70,9 +66,9 @@
       <summary>Whether Search finds the pages of Settings</summary>
     </key>
     <key name="applets" type="as">
-      <default>['folders', 'drives', 'trash']</default>
-      <summary>The applets after the apps and minimized windows</summary>
-      <description>In order: "folders" for Downloads and the folders added, "drives" for the drives plugged in, "trash" for the Trash.</description>
+      <default>['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'drives', 'trash']</default>
+      <summary>Everything on the dock, in order</summary>
+      <description>"show-apps" for Show Apps, "apps" for the apps pinned and those with windows, "separator" (and "separator#2", and so on) for a line, "minimized" for the pictures of minimized windows, "folders" for Downloads and the folders added, "drives" for the drives plugged in, "trash" for the Trash, or the id of an applet that is a program. Without "minimized", a window minimizes into its app's icon.</description>
     </key>
     <key name="show-downloads" type="b">
       <default>true</default>

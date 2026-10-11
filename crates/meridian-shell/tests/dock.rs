@@ -51,6 +51,26 @@ struct Dock {
     height: i32,
 }
 
+/// What the tests have on the dock unless they say otherwise: all but Show
+/// Apps and the Trash.
+const APPLETS: [&str; 6] = [
+    "apps",
+    "separator",
+    "minimized",
+    "separator#2",
+    "folders",
+    "drives",
+];
+
+fn applets(more: &[&str]) -> String {
+    list(&APPLETS.iter().chain(more).copied().collect::<Vec<_>>())
+}
+
+fn list(items: &[&str]) -> String {
+    let quoted: Vec<String> = items.iter().map(|item| format!("'{item}'")).collect();
+    format!("[{}]", quoted.join(", "))
+}
+
 impl Dock {
     /// Icons at rest where they are measured, and the pinned app in the
     /// middle; tests turn the rest on.
@@ -64,9 +84,8 @@ impl Dock {
                 &format!("['{ALPHA}.desktop']"),
             )
             .setting("org/meridian/dock", "magnification", "false")
-            .setting("org/meridian/dock", "show-launcher", "false")
             .setting("org/meridian/dock", "show-downloads", "false")
-            .setting("org/meridian/dock", "applets", "['folders', 'drives']")
+            .setting("org/meridian/dock", "applets", &applets(&[]))
     }
 
     fn start() -> Self {
@@ -552,11 +571,7 @@ fn pictures_leaving_with_their_workspace_stay_before_the_trash() {
         Dock::builder()
             .setting("org/gnome/desktop/interface", "enable-animations", "true")
             .setting("org/meridian/dock", "current-workspace-only", "true")
-            .setting(
-                "org/meridian/dock",
-                "applets",
-                "['folders', 'drives', 'trash']",
-            ),
+            .setting("org/meridian/dock", "applets", &applets(&["trash"])),
     );
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
     pause(1000);
@@ -919,9 +934,8 @@ fn width_of_pins(pinned: Option<&str>, spiral: bool) -> i32 {
         .size(1280, 800)
         .dark()
         .setting("org/meridian/dock", "magnification", "false")
-        .setting("org/meridian/dock", "show-launcher", "false")
         .setting("org/meridian/dock", "show-downloads", "false")
-        .setting("org/meridian/dock", "applets", "['folders', 'drives']");
+        .setting("org/meridian/dock", "applets", &applets(&[]));
     if let Some(pinned) = pinned {
         builder = builder.setting("org/meridian/dock", "favorite-apps", pinned);
     }
@@ -1666,11 +1680,7 @@ fn the_trash_shows_something_is_in_it_and_a_click_opens_it() {
     handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
     let trash = dock.session.directory().join("data/Trash/files");
     fs::create_dir_all(&trash).expect("the Trash");
-    dock.gsettings(
-        "org.meridian.dock",
-        "applets",
-        "['folders', 'drives', 'trash']",
-    );
+    dock.gsettings("org.meridian.dock", "applets", &applets(&["trash"]));
     pause(1000);
     dock.settle();
 
@@ -1792,17 +1802,89 @@ fn the_applets_go_in_the_order_set() {
         "MimeType=x-scheme-handler/trash;\n",
     );
     handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
-    dock.gsettings("org.meridian.dock", "applets", "['folders', 'trash']");
+    let order = "['apps', 'separator', 'minimized', 'separator#2', 'folders', 'trash']";
+    dock.gsettings("org.meridian.dock", "applets", order);
     pause(1000);
     dock.settle();
     dock.click(stack.icon());
     dock.wait_launched("trash");
-    dock.gsettings("org.meridian.dock", "applets", "['trash', 'folders']");
+    let order = "['apps', 'separator', 'minimized', 'separator#2', 'trash', 'folders']";
+    dock.gsettings("org.meridian.dock", "applets", order);
     pause(1000);
     dock.settle();
     dock.click(stack.icon());
     wait_until("the folder's card", || dock.card_width() > 0);
     assert_eq!(dock.launches("trash"), 1, "the Trash opened again");
+}
+
+#[test]
+fn separators_draw_one_line_between_what_shows() {
+    let dock = Dock::start();
+    let width = |applets: &str| {
+        dock.gsettings("org.meridian.dock", "applets", applets);
+        pause(1000);
+        dock.settle();
+        let (left, right) = dock.plate_ends();
+        right - left
+    };
+    let one = width("['apps', 'separator', 'trash']");
+    assert!(width("['apps', 'trash']") < one);
+    for applets in [
+        "['apps', 'separator', 'separator#2', 'trash']",
+        "['apps', 'separator', 'minimized', 'separator#2', 'trash']",
+        "['separator', 'apps', 'separator#2', 'trash', 'separator#3']",
+    ] {
+        assert_eq!(width(applets), one, "{applets}");
+    }
+}
+
+#[test]
+fn show_apps_goes_where_it_is_placed() {
+    let dock = Dock::start_with(tall().setting(
+        "org/meridian/dock",
+        "applets",
+        "['apps', 'trash', 'show-apps']",
+    ));
+    dock.settle();
+    let (_, right) = dock.plate_ends();
+    dock.click((right - 30, dock.dock_centre().1));
+    wait_until("the apps to show", || grid_shown(&dock));
+}
+
+#[test]
+fn a_window_minimizes_into_its_icon_without_minimized_windows() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/meridian/dock",
+        "applets",
+        "['apps', 'separator', 'trash']",
+    ));
+    let (_green_window, green) = dock.open("green");
+    dock.settle();
+    let icon = dock.resting_icon(green.id);
+    let ends = dock.plate_ends();
+    dock.session.compositor().minimize(green.id, true);
+    pause(1000);
+    dock.settle();
+    assert!(dock.info(green.id).minimized);
+    assert_eq!(dock.icon_of(green.id), icon);
+    assert_eq!(dock.plate_ends(), ends);
+}
+
+#[test]
+fn without_the_apps_windows_go_to_the_middle_of_the_dock() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/meridian/dock",
+        "applets",
+        "['folders', 'trash']",
+    ));
+    let (_green_window, green) = dock.open("green");
+    dock.settle();
+    let icon = dock.resting_icon(green.id);
+    let (left, right) = dock.plate_ends();
+    assert!(
+        (centre(icon).0 - i32::midpoint(left, right)).abs() <= 2,
+        "{icon:?} on a plate from {left} to {right}"
+    );
 }
 
 #[test]
@@ -1910,7 +1992,9 @@ fn a_folder_leaves_the_dock_with_its_setting() {
 }
 
 fn show_apps(dock: &Dock) -> (i32, i32) {
-    dock.gsettings("org.meridian.dock", "show-launcher", "true");
+    let mut placed = vec!["show-apps"];
+    placed.extend(APPLETS);
+    dock.gsettings("org.meridian.dock", "applets", &list(&placed));
     pause(1000);
     dock.settle();
     let (left, _) = dock.plate_ends();
@@ -2346,7 +2430,6 @@ fn a_window_on_another_display_minimizes_to_the_one_dock() {
     let session = Session::builder()
         .outputs(2)
         .setting("org/meridian/dock", "favorite-apps", "@as []")
-        .setting("org/meridian/dock", "applets", "['folders', 'drives']")
         .start();
     let compositor = session.compositor();
     let _shell = session.client(session.command(SHELL));
@@ -3365,11 +3448,7 @@ fn a_pinned_icon_let_go_past_the_others_goes_to_their_end() {
     );
     handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
     fs::create_dir_all(dock.session.directory().join("data/Trash/files")).expect("the Trash");
-    dock.gsettings(
-        "org.meridian.dock",
-        "applets",
-        "['folders', 'drives', 'trash']",
-    );
+    dock.gsettings("org.meridian.dock", "applets", &applets(&["trash"]));
     let both = format!("['{ALPHA}.desktop', '{BETA}.desktop']");
     dock.gsettings("org.meridian.dock", "favorite-apps", &both);
     let (_alpha, alpha) = dock.open(ALPHA);
@@ -3586,7 +3665,11 @@ fn an_applet_that_is_a_program_hears_a_click_in_the_dock() {
     let mut folder = PathBuf::new();
     let dock = Dock::start_running(
         Dock::builder()
-            .setting("org/meridian/dock", "applets", "['someone/knock']")
+            .setting(
+                "org/meridian/dock",
+                "applets",
+                "['apps', 'separator', 'someone/knock']",
+            )
             .setting(
                 "org/meridian/panel",
                 "enabled-applets",

@@ -25,9 +25,6 @@ struct Dock {
     show_downloads: gtk::Widget,
     add_folder: adw::ButtonRow,
     _applets: Rc<DockApplets>,
-    launcher_icon: adw::ToggleGroup,
-    launcher_image: gtk::Image,
-    showing_icon: Cell<bool>,
 }
 
 pub fn page() -> gtk::Widget {
@@ -42,20 +39,6 @@ pub fn page() -> gtk::Widget {
 
     bind_rows(&builder, &settings);
 
-    let launcher_icon: adw::ToggleGroup = object(&builder, "launcher_icon");
-    if let Some(logo) = glib::os_info("LOGO") {
-        let name = glib::os_info("NAME");
-        let toggle = adw::Toggle::new();
-        toggle.set_name(Some(&logo));
-        toggle.set_icon_name(Some(&logo));
-        let distribution = name.map_or_else(|| gettext("Distribution"), Into::into);
-        toggle.set_tooltip(&gettext_f(
-            "{distribution} Logo",
-            &[("distribution", &distribution)],
-        ));
-        launcher_icon.add(toggle);
-    }
-
     let dock = Rc::new(Dock {
         page: page.clone(),
         folders: object(&builder, "folders"),
@@ -63,38 +46,16 @@ pub fn page() -> gtk::Widget {
         show_downloads: object(&builder, "show_downloads"),
         add_folder: object(&builder, "add_folder"),
         _applets: DockApplets::new(&builder, &settings),
-        launcher_image: object(&builder, "launcher_image_icon"),
-        launcher_icon,
-        showing_icon: Cell::new(false),
         settings,
     });
-    let weak = Rc::downgrade(&dock);
-    dock.launcher_icon.connect_active_name_notify(move |group| {
-        if let (Some(dock), Some(name)) = (weak.upgrade(), group.active_name())
-            && !dock.showing_icon.get()
-        {
-            write(&dock.settings, "launcher-icon", &name.to_variant());
-        }
-    });
-    let weak = Rc::downgrade(&dock);
-    object::<gtk::Button>(&builder, "launcher_image").connect_clicked(move |_| {
-        if let Some(dock) = weak.upgrade() {
-            dock.choose_launcher_image();
-        }
-    });
-    for key in ["launcher-icon", "folders", meridian_applets::DOCK_APPLETS] {
+    for key in ["folders", meridian_applets::DOCK_APPLETS] {
         let weak = Rc::downgrade(&dock);
-        dock.settings.connect_changed(Some(key), move |_, key| {
+        dock.settings.connect_changed(Some(key), move |_, _| {
             if let Some(dock) = weak.upgrade() {
-                if key == "launcher-icon" {
-                    dock.show_launcher_icon();
-                } else {
-                    dock.show_folders();
-                }
+                dock.show_folders();
             }
         });
     }
-    dock.show_launcher_icon();
     dock.show_folders();
     // The row keeps the rest for as long as the page is shown.
     let keeper = Rc::clone(&dock);
@@ -137,9 +98,7 @@ fn bind_rows(builder: &gtk::Builder, settings: &gio::Settings) {
         .build();
     for (key, id) in [
         ("current-workspace-only", "current_workspace_only"),
-        ("hide-minimized-apps", "hide_minimized_apps"),
         ("live-previews", "live_previews"),
-        ("show-launcher", "show_launcher"),
         ("show-downloads", "show_downloads"),
         ("magnification", "magnification"),
     ] {
@@ -147,15 +106,14 @@ fn bind_rows(builder: &gtk::Builder, settings: &gio::Settings) {
             .bind(key, &object::<adw::SwitchRow>(builder, id), "active")
             .build();
     }
-    for (key, id) in [
-        ("show-launcher", "launcher_icon_row"),
-        ("magnification", "magnification_size"),
-    ] {
-        settings
-            .bind(key, &object::<gtk::Widget>(builder, id), "sensitive")
-            .get()
-            .build();
-    }
+    settings
+        .bind(
+            "magnification",
+            &object::<gtk::Widget>(builder, "magnification_size"),
+            "sensitive",
+        )
+        .get()
+        .build();
 }
 
 impl Dock {
@@ -238,27 +196,86 @@ impl Dock {
         );
     }
 
-    fn show_launcher_icon(&self) {
-        let icon = self.settings.string("launcher-icon");
-        let preset = self.launcher_icon.toggle_by_name(&icon);
-        self.showing_icon.set(true);
-        self.launcher_icon.set_active(
-            preset
-                .as_ref()
-                .map_or(gtk::INVALID_LIST_POSITION, adw::Toggle::index),
-        );
-        self.showing_icon.set(false);
-        // The button shows the image chosen, while it is the one in the dock.
-        if preset.is_none() && glib::Uri::is_valid(&icon, glib::UriFlags::NONE).is_ok() {
-            self.launcher_image
-                .set_from_gicon(&gio::FileIcon::new(&gio::File::for_uri(&icon)));
-        } else {
-            self.launcher_image
-                .set_icon_name(Some("image-x-generic-symbolic"));
-        }
+    fn window(&self) -> Option<gtk::Window> {
+        self.page.root().and_downcast()
     }
+}
 
-    fn choose_launcher_image(self: &Rc<Self>) {
+/// A row choosing the icon of Show Apps in `dock`: one of a few, the
+/// distribution's logo, or an image.
+pub fn launcher_icon_row(dock: &gio::Settings) -> adw::ActionRow {
+    let icons = adw::ToggleGroup::builder()
+        .valign(gtk::Align::Center)
+        .build();
+    let mut presets = vec![
+        ("view-app-grid-symbolic".to_owned(), gettext("Grid")),
+        ("view-grid-symbolic".to_owned(), gettext("Squares")),
+        ("open-menu-symbolic".to_owned(), gettext("Menu")),
+    ];
+    if let Some(logo) = glib::os_info("LOGO") {
+        let distribution =
+            glib::os_info("NAME").map_or_else(|| gettext("Distribution"), Into::into);
+        presets.push((
+            logo.into(),
+            gettext_f("{distribution} Logo", &[("distribution", &distribution)]),
+        ));
+    }
+    for (icon, tooltip) in presets {
+        let toggle = adw::Toggle::new();
+        toggle.set_name(Some(&icon));
+        toggle.set_icon_name(Some(&icon));
+        toggle.set_tooltip(&tooltip);
+        icons.add(toggle);
+    }
+    let image = gtk::Image::builder().pixel_size(16).build();
+    let choose = gtk::Button::builder()
+        .valign(gtk::Align::Center)
+        .tooltip_text(gettext("Choose Image…"))
+        .css_classes(["flat"])
+        .child(&image)
+        .build();
+    let row = adw::ActionRow::builder().title(gettext("Icon")).build();
+    row.add_suffix(&icons);
+    row.add_suffix(&choose);
+
+    // Set while the toggles follow the setting rather than the user.
+    let showing = Rc::new(Cell::new(false));
+    let show = {
+        let (icons, image, showing) = (icons.downgrade(), image.downgrade(), Rc::clone(&showing));
+        move |dock: &gio::Settings| {
+            let (Some(icons), Some(image)) = (icons.upgrade(), image.upgrade()) else {
+                return;
+            };
+            let icon = dock.string("launcher-icon");
+            let preset = icons.toggle_by_name(&icon);
+            showing.set(true);
+            icons.set_active(
+                preset
+                    .as_ref()
+                    .map_or(gtk::INVALID_LIST_POSITION, adw::Toggle::index),
+            );
+            showing.set(false);
+            // The button shows the image chosen, while it is the one in the
+            // dock.
+            if preset.is_none() && glib::Uri::is_valid(&icon, glib::UriFlags::NONE).is_ok() {
+                image.set_from_gicon(&gio::FileIcon::new(&gio::File::for_uri(&icon)));
+            } else {
+                image.set_icon_name(Some("image-x-generic-symbolic"));
+            }
+        }
+    };
+    show(dock);
+    dock.connect_changed(Some("launcher-icon"), move |dock, _| show(dock));
+    let kept = dock.clone();
+    icons.connect_active_name_notify(move |icons| {
+        if let Some(name) = icons.active_name()
+            && !showing.get()
+        {
+            write(&kept, "launcher-icon", &name.to_variant());
+        }
+    });
+    let kept = dock.clone();
+    choose.connect_clicked(move |button| {
         let images = gtk::FileFilter::new();
         images.set_name(Some(&gettext("Images")));
         images.add_mime_type("image/*");
@@ -266,19 +283,16 @@ impl Dock {
             .title(gettext("Choose an Image"))
             .default_filter(&images)
             .build();
-        let weak = Rc::downgrade(self);
+        let kept = kept.clone();
         dialog.open(
-            self.window().as_ref(),
+            button.root().and_downcast::<gtk::Window>().as_ref(),
             gio::Cancellable::NONE,
             move |chosen| {
-                if let (Ok(file), Some(dock)) = (chosen, weak.upgrade()) {
-                    write(&dock.settings, "launcher-icon", &file.uri().to_variant());
+                if let Ok(file) = chosen {
+                    write(&kept, "launcher-icon", &file.uri().to_variant());
                 }
             },
         );
-    }
-
-    fn window(&self) -> Option<gtk::Window> {
-        self.page.root().and_downcast()
-    }
+    });
+    row
 }

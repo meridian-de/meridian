@@ -35,11 +35,10 @@ impl Dock {
                 return false;
             };
             // Text that is no installed app's id, as a folder of the app
-            // grid, is not pinned.
-            if value
-                .get::<String>()
-                .is_ok_and(|key| gio_unix::DesktopAppInfo::new(&key).is_none())
-            {
+            // grid, is not pinned, nor anything without the apps there.
+            if value.get::<String>().is_ok_and(|key| {
+                gio_unix::DesktopAppInfo::new(&key).is_none() || !dock.has_applet("apps")
+            }) {
                 dock.dropped();
                 return false;
             }

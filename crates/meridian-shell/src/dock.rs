@@ -145,8 +145,8 @@ pub struct Dock {
     window: gtk::Window,
     row: DockRow,
     plate: gtk::Box,
-    separator: gtk::Separator,
-    applet_separator: gtk::Separator,
+    separators: RefCell<Vec<(String, gtk::Separator)>>,
+    apps_end: RefCell<Option<gtk::Widget>>,
     show_apps: RefCell<Option<Rc<Item>>>,
     trash: RefCell<Option<Rc<Item>>>,
     trash_monitor: RefCell<Option<gio::FileMonitor>>,
@@ -291,20 +291,7 @@ impl Dock {
         }
         let row = DockRow::new();
         let plate = gtk::Box::builder().css_classes(["dock-plate"]).build();
-        // Hidden until there is something on either side to grow in with.
-        let separator = gtk::Separator::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["dock-separator"])
-            .visible(false)
-            .build();
-        let applet_separator = gtk::Separator::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["dock-separator"])
-            .visible(false)
-            .build();
         row.place(&plate, None);
-        row.place(&separator, Some(plate.upcast_ref()));
-        row.place(&applet_separator, Some(separator.upcast_ref()));
         window.set_child(Some(&row));
         let (sunk, zoom) = (laid_out_anew(&row, &window), laid_out_anew(&row, &window));
 
@@ -315,8 +302,8 @@ impl Dock {
             window,
             row,
             plate,
-            separator,
-            applet_separator,
+            separators: RefCell::default(),
+            apps_end: RefCell::default(),
             show_apps: RefCell::default(),
             trash: RefCell::default(),
             trash_monitor: RefCell::default(),
@@ -505,7 +492,11 @@ impl Dock {
             .as_ref()
             .filter(|settings| motion::has_key(settings, meridian_applets::DOCK_APPLETS))
             .map_or_else(
-                || ["folders", "drives", "trash"].map(String::from).into(),
+                || {
+                    meridian_applets::DEFAULT_DOCK_APPLETS
+                        .map(String::from)
+                        .into()
+                },
                 |settings| {
                     settings
                         .strv(meridian_applets::DOCK_APPLETS)
@@ -878,8 +869,8 @@ impl Dock {
     /// the order they came; and the minimized windows, in the order they
     /// were minimized. As set, only the windows on the workspace shown
     /// count, and an app that cannot have another window goes while all
-    /// its windows are minimized, pinned or not: their pictures stand for
-    /// it.
+    /// its windows are minimized, pinned or not, when their pictures are on
+    /// the dock to stand for it.
     fn wanted(&self, windows: &[Window]) -> (Vec<Wanted>, Vec<u32>) {
         let shown_here = here(windows);
         let windows: Vec<&Window> = if self.setting_flag("current-workspace-only", false) {
@@ -950,7 +941,7 @@ impl Dock {
                 minimized.push(window.id);
             }
         }
-        if self.setting_flag("hide-minimized-apps", true) {
+        if self.has_applet("minimized") && self.setting_flag("hide-minimized-apps", true) {
             wanted.retain(|entry| {
                 entry.windows.is_empty()
                     || !entry.windows.iter().all(|id| minimized.contains(id))
@@ -965,8 +956,17 @@ impl Dock {
 
     fn refresh(self: &Rc<Self>) {
         let windows = self.shell.wayland.windows();
-        let (wanted, minimized) = self.wanted(&windows);
+        let (mut wanted, mut minimized) = self.wanted(&windows);
         self.minimized_order.replace(minimized.clone());
+        let placed = self.applets();
+        let has = |kind: &str| placed.iter().any(|instance| instance == kind);
+        if !has("apps") {
+            wanted.clear();
+        }
+        // Without their pictures, minimized windows stay in their apps' icons.
+        if !has("minimized") {
+            minimized.clear();
+        }
 
         let factor = f64::from(self.image_size()) / f64::from(self.icon_size());
         if (factor - self.sizes_factor.replace(factor)).abs() > f64::EPSILON {
@@ -1011,6 +1011,7 @@ impl Dock {
         let (stacks, shown_stacks) = self.reuse_stacks(&mut arrived);
         let (devices, shown_devices) = self.reuse_devices(&mut arrived);
         let (programs, shown_programs) = self.reuse_programs(&mut arrived);
+        self.reuse_separators(&placed);
         // A window coming back out of its picture leaves it in place a
         // moment, and the line before it; a closed one takes it along.
         let mut line_kept = false;
@@ -1041,28 +1042,16 @@ impl Dock {
             self.arrive(item.button.upcast_ref());
         }
 
-        let trash = self.has_applet("trash");
-        let show_apps = self.setting_flag("show-launcher", true);
-        // A line only between two groups there are; Show Apps leads the
-        // apps.
-        let apps = show_apps || !self.items.borrow().is_empty();
-        let minimized = !self.minimized.borrow().is_empty();
-        self.show_line(&self.separator, apps && minimized, line_kept);
-        self.show_line(
-            &self.applet_separator,
-            (trash
-                || !self.stacks.borrow().is_empty()
-                || !self.devices.borrow().is_empty()
-                || !self.programs.borrow().is_empty())
-                && (apps || minimized),
-            line_kept,
-        );
+        let drawn = self.lines_drawn(&placed);
+        for (_, line) in self.separators.borrow().iter() {
+            self.show_line(line, drawn.contains(line), line_kept);
+        }
         if let Some(item) = self.show_apps.borrow().as_ref() {
-            item.button.set_visible(show_apps);
+            item.button.set_visible(has("show-apps"));
         }
         self.show_launcher_icon();
         if let Some(item) = self.trash.borrow().as_ref() {
-            item.button.set_visible(trash);
+            item.button.set_visible(has("trash"));
         }
         self.show_trash();
         // Windows can join an icon without anything on it changing.
@@ -1085,6 +1074,65 @@ impl Dock {
         item
     }
 
+    fn reuse_separators(self: &Rc<Self>, placed: &[String]) {
+        let mut shown = self.separators.take();
+        let mut lines = Vec::new();
+        for instance in placed
+            .iter()
+            .filter(|instance| meridian_applets::kind(instance) == "separator")
+        {
+            let line = match shown.iter().position(|(kept, _)| kept == instance) {
+                Some(index) => shown.remove(index).1,
+                None => gtk::Separator::builder()
+                    .orientation(gtk::Orientation::Vertical)
+                    .css_classes(["dock-separator"])
+                    .visible(false)
+                    .build(),
+            };
+            lines.push((instance.clone(), line));
+        }
+        self.separators.replace(lines);
+        for (_, line) in shown {
+            if line.is_visible() {
+                let gone = line.clone();
+                self.move_in_or_out(line.upcast_ref(), false, false, move || gone.unparent());
+            } else {
+                line.unparent();
+            }
+        }
+    }
+
+    fn lines_drawn(&self, placed: &[String]) -> Vec<gtk::Separator> {
+        let shows = |instance: &str| match instance {
+            "show-apps" | "trash" => true,
+            "apps" => !self.items.borrow().is_empty(),
+            "minimized" => !self.minimized.borrow().is_empty(),
+            "folders" => !self.stacks.borrow().is_empty(),
+            "drives" => !self.devices.borrow().is_empty(),
+            instance => self
+                .programs
+                .borrow()
+                .iter()
+                .any(|item| item.key.strip_prefix(PROGRAM_KEY) == Some(instance)),
+        };
+        let separators = self.separators.borrow();
+        let (mut after_one, mut waiting, mut drawn) = (false, None, Vec::new());
+        for instance in placed {
+            if meridian_applets::kind(instance) == "separator" {
+                if after_one && waiting.is_none() {
+                    waiting = separators
+                        .iter()
+                        .find(|(kept, _)| kept == instance)
+                        .map(|(_, line)| line.clone());
+                }
+            } else if shows(instance) {
+                drawn.extend(waiting.take());
+                after_one = true;
+            }
+        }
+        drawn
+    }
+
     fn order_row(&self) {
         // Going ones stay where they are, among the others, as they shrink:
         // each after the one it followed, put back first when that went too.
@@ -1093,34 +1141,37 @@ impl Dock {
                 .filter(|widget| {
                     self.arrivals.borrow().contains_key(widget)
                         && self.item_of(widget).is_none()
-                        && !widget.is::<gtk::Separator>()
+                        && !self
+                            .separators
+                            .borrow()
+                            .iter()
+                            .any(|(_, line)| line.upcast_ref::<gtk::Widget>() == widget)
                 })
                 .map(|widget| {
                     let previous = widget.prev_sibling();
                     (widget, previous)
                 })
                 .collect();
-        let mut previous: gtk::Widget = self.plate.clone().upcast();
-        let mut place = |widget: &gtk::Widget| {
-            self.row.place(widget, Some(&previous));
-            previous = widget.clone();
-        };
-        if let Some(item) = self.show_apps.borrow().as_ref() {
-            place(item.button.upcast_ref());
-        }
-        for item in self.items.borrow().iter() {
-            place(item.button.upcast_ref());
-        }
-        place(self.separator.upcast_ref());
-        for item in self.minimized.borrow().iter() {
-            place(item.button.upcast_ref());
-        }
-        place(self.applet_separator.upcast_ref());
+        let mut order: Vec<gtk::Widget> = Vec::new();
+        let mut apps_end = None;
         for applet in self.applets() {
             let items = match applet.as_str() {
+                "show-apps" => self.show_apps.borrow().iter().cloned().collect(),
+                "apps" => self.items.borrow().clone(),
+                "minimized" => self.minimized.borrow().clone(),
                 "folders" => self.stacks.borrow().clone(),
                 "drives" => self.devices.borrow().clone(),
                 "trash" => self.trash.borrow().iter().cloned().collect(),
+                instance if meridian_applets::kind(instance) == "separator" => {
+                    order.extend(
+                        self.separators
+                            .borrow()
+                            .iter()
+                            .filter(|(kept, _)| kept == instance)
+                            .map(|(_, line)| line.clone().upcast()),
+                    );
+                    Vec::new()
+                }
                 instance => self
                     .programs
                     .borrow()
@@ -1129,10 +1180,21 @@ impl Dock {
                     .cloned()
                     .collect(),
             };
-            for item in items {
-                place(item.button.upcast_ref());
+            order.extend(items.iter().map(|item| item.button.clone().upcast()));
+            if applet == "apps" {
+                apps_end = Some(order.len());
             }
         }
+        let mut previous: gtk::Widget = self.plate.clone().upcast();
+        for widget in &order {
+            self.row.place(widget, Some(&previous));
+            previous = widget.clone();
+        }
+        self.apps_end.replace(apps_end.map(|placed| {
+            placed
+                .checked_sub(1)
+                .map_or_else(|| self.plate.clone().upcast(), |last| order[last].clone())
+        }));
         for (widget, previous) in going {
             let previous = previous.filter(|previous| {
                 previous.parent().as_ref() == Some(self.row.upcast_ref::<gtk::Widget>())
@@ -1705,6 +1767,9 @@ impl Dock {
     /// row, falls on; one running and not pinned, let go past them, stays
     /// so.
     fn drop_app(&self, id: &str, x: f64) {
+        if !self.has_applet("apps") {
+            return;
+        }
         let mut ids = self.pinned();
         ids.retain(|kept| kept != id);
         if let Some((before, _)) = self.drop_place(x, id) {
@@ -1728,6 +1793,17 @@ impl Dock {
             let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
             let _ = settings.set_strv("folders", folders);
         }
+    }
+
+    fn middle_place(&self) -> Option<graphene::Rect> {
+        let plate = self.plate.compute_bounds(&self.window)?;
+        let size = self.image_size() as f32;
+        Some(graphene::Rect::new(
+            plate.x() + (plate.width() - size) / 2.0,
+            plate.y() + (plate.height() - size) / 2.0,
+            size,
+            size,
+        ))
     }
 
     fn send_rectangles(&self) {
@@ -1767,6 +1843,33 @@ impl Dock {
             for window in self.windows_of(&item) {
                 // A minimized window goes to its own place, not to its app's.
                 if item.kind == Kind::App && own_places.contains(&window.id) {
+                    continue;
+                }
+                shown.push(window.id);
+                if sent.get(&window.id) != Some(&rect) {
+                    self.shell.wayland.set_rectangle(window.id, &surface, rect);
+                    sent.insert(window.id, rect);
+                }
+            }
+        }
+        // Without the apps, the others go where a picture of them would, or
+        // toward the middle of the dock.
+        if !self.has_applet("apps")
+            && let Some(bounds) = self
+                .minimized
+                .borrow()
+                .last()
+                .and_then(|item| item.window_place(&self.window))
+                .or_else(|| self.middle_place())
+        {
+            let rect = Rect {
+                x: bounds.x().round() as i32,
+                y: bounds.y().round() as i32,
+                width: bounds.width().round() as i32,
+                height: bounds.height().round() as i32,
+            };
+            for window in self.shell.wayland.windows() {
+                if shown.contains(&window.id) {
                     continue;
                 }
                 shown.push(window.id);

@@ -1386,15 +1386,20 @@ mod dock {
     const ICON_SIZE_END: (i32, i32) = (849, 207);
     const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 317);
     const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 373);
-    const HIDE_MINIMIZED_APPS: (i32, i32) = (840, 428);
-    const LIVE_PREVIEWS: (i32, i32) = (840, 483);
-    // In a window 1150 high.
-    const SHOW_APPS: (i32, i32) = (840, 636);
-    const SHOW_APPS_SQUARES: (i32, i32) = (729, 690);
-    const REMOVE_DRIVES: (i32, i32) = (845, 801);
-    const ADD_APPLET: (i32, i32) = (859, 565);
-    const SHOW_DOWNLOADS: (i32, i32) = (840, 989);
-    const REMOVE_FOLDER: (i32, i32) = (845, 1044);
+    const LIVE_PREVIEWS: (i32, i32) = (840, 428);
+    // In a window 1250 high.
+    const ADD_APPLET: (i32, i32) = (860, 500);
+    const SHOW_APPS_SETTINGS: (i32, i32) = (803, 562);
+    const REMOVE_SHOW_APPS: (i32, i32) = (845, 562);
+    const MINIMIZED_SETTINGS: (i32, i32) = (803, 727);
+    const REMOVE_DRIVES: (i32, i32) = (845, 892);
+    const SHOW_DOWNLOADS: (i32, i32) = (840, 1080);
+    const REMOVE_FOLDER: (i32, i32) = (845, 1135);
+    // In the applet's settings, and in the list of applets to add.
+    const SHOW_APPS_SQUARES: (i32, i32) = (528, 647);
+    const HIDE_THEIR_APPS: (i32, i32) = (640, 647);
+    const PICK_SEPARATOR: (i32, i32) = (480, 593);
+    const PICK_DRIVES: (i32, i32) = (480, 758);
 
     fn settings() -> Settings {
         let settings = Settings::start(
@@ -1408,12 +1413,12 @@ mod dock {
     }
 
     fn applets() -> Settings {
-        let settings = Settings::start(Session::builder().size(1600, 1200).setting(
+        let settings = Settings::start(Session::builder().size(1600, 1300).setting(
             "org/meridian/dock",
             "folders",
             "['file:///home/someone/Projects']",
         ))
-        .tall(1150);
+        .tall(1250);
         settings.open(Page::Dock);
         settings
     }
@@ -1466,8 +1471,9 @@ mod dock {
 
     #[test]
     fn minimized_apps_kept() {
-        let settings = settings();
-        settings.click(HIDE_MINIMIZED_APPS.0, HIDE_MINIMIZED_APPS.1);
+        let settings = applets();
+        settings.click_to_open(MINIMIZED_SETTINGS.0, MINIMIZED_SETTINGS.1);
+        settings.click(HIDE_THEIR_APPS.0, HIDE_THEIR_APPS.1);
         settings.wait_value(DOCK, "hide-minimized-apps", "false");
     }
 
@@ -1481,13 +1487,18 @@ mod dock {
     #[test]
     fn show_apps_leaves_the_dock() {
         let settings = applets();
-        settings.click(SHOW_APPS.0, SHOW_APPS.1);
-        settings.wait_value(DOCK, "show-launcher", "false");
+        settings.click(REMOVE_SHOW_APPS.0, REMOVE_SHOW_APPS.1);
+        settings.wait_value(
+            DOCK,
+            "applets",
+            "['apps', 'separator', 'minimized', 'separator#2', 'folders', 'drives', 'trash']",
+        );
     }
 
     #[test]
     fn show_apps_takes_another_icon() {
         let settings = applets();
+        settings.click_to_open(SHOW_APPS_SETTINGS.0, SHOW_APPS_SETTINGS.1);
         settings.click(SHOW_APPS_SQUARES.0, SHOW_APPS_SQUARES.1);
         settings.wait_value(DOCK, "launcher-icon", "'view-grid-symbolic'");
     }
@@ -1501,26 +1512,51 @@ mod dock {
 
     #[test]
     fn drives_leave_the_dock_and_come_back_last() {
-        // In the list of applets to add.
-        const PICK_DRIVES: (i32, i32) = (480, 598);
         let settings = applets();
         settings.click(REMOVE_DRIVES.0, REMOVE_DRIVES.1);
-        settings.wait_value(DOCK, "applets", "['folders', 'trash']");
+        settings.wait_value(
+            DOCK,
+            "applets",
+            "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'trash']",
+        );
         settings.click_to_open(ADD_APPLET.0, ADD_APPLET.1);
         settings.click(PICK_DRIVES.0, PICK_DRIVES.1);
-        settings.wait_value(DOCK, "applets", "['folders', 'trash', 'drives']");
+        settings.wait_value(
+            DOCK,
+            "applets",
+            "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'trash', \
+             'drives']",
+        );
+    }
+
+    #[test]
+    fn another_separator_goes_last() {
+        let settings = applets();
+        settings.click_to_open(ADD_APPLET.0, ADD_APPLET.1);
+        settings.click(PICK_SEPARATOR.0, PICK_SEPARATOR.1);
+        settings.wait_value(
+            DOCK,
+            "applets",
+            "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'drives', \
+             'trash', 'separator#3']",
+        );
     }
 
     #[test]
     fn dragging_the_trash_first() {
-        const TRASH_HANDLE: (i32, i32) = (343, 856);
-        const ABOVE_FOLDERS: (i32, i32) = (343, 736);
+        const TRASH_HANDLE: (i32, i32) = (343, 947);
+        const ABOVE_FOLDERS: (i32, i32) = (343, 827);
         let settings = applets();
         settings
             .session
             .compositor()
             .drag(TRASH_HANDLE, ABOVE_FOLDERS);
-        settings.wait_value(DOCK, "applets", "['trash', 'folders', 'drives']");
+        settings.wait_value(
+            DOCK,
+            "applets",
+            "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'trash', 'folders', \
+             'drives']",
+        );
     }
 
     #[test]

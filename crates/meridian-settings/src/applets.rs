@@ -286,7 +286,7 @@ impl Lanes {
     }
 }
 
-/// The dock's applets, in the group after Show Apps.
+/// Everything on the dock, in one group.
 pub struct DockApplets {
     dock: gio::Settings,
     group: adw::PreferencesGroup,
@@ -304,16 +304,22 @@ impl DockApplets {
         object::<gtk::Button>(builder, "add_dock_applet").connect_clicked(move |button| {
             if let Some(applets) = weak.upgrade() {
                 let weak = Rc::downgrade(&applets);
-                pick(
-                    button.upcast_ref(),
-                    Place::Dock,
-                    &applets.placed(),
-                    move |kind| {
-                        if let Some(applets) = weak.upgrade() {
-                            applets.change(|placed| placed.push(kind.to_owned()));
-                        }
-                    },
-                );
+                let kinds: Vec<String> = applets
+                    .placed()
+                    .iter()
+                    .map(|instance| meridian_applets::kind(instance).to_owned())
+                    .collect();
+                pick(button.upcast_ref(), Place::Dock, &kinds, move |kind| {
+                    if let Some(applets) = weak.upgrade() {
+                        applets.change(|placed| {
+                            let instance = meridian_applets::new_instance(
+                                kind,
+                                placed.iter().map(String::as_str),
+                            );
+                            placed.push(instance);
+                        });
+                    }
+                });
             }
         });
         let weak = Rc::downgrade(&applets);
@@ -597,9 +603,10 @@ fn applet_row(
             .css_classes(["dim-label"])
             .build(),
     );
-    if let Some(offered) =
-        offered.filter(|offered| !offered.settings.is_empty() || offered.id == "window")
-    {
+    if let Some(offered) = offered.filter(|offered| {
+        !offered.settings.is_empty()
+            || ["window", "show-apps", "minimized"].contains(&offered.id.as_str())
+    }) {
         let button = row_button("emblem-system-symbolic", &gettext("Applet Settings"));
         let instance = instance.to_owned();
         button.connect_clicked(move |button| {
@@ -627,8 +634,27 @@ fn settings_dialog(parent: &gtk::Widget, instance: &str, offered: &Offered) {
         return;
     };
     let group = adw::PreferencesGroup::new();
-    if offered.id == "window" {
-        window_rows(&group, &panel);
+    match offered.id.as_str() {
+        "window" => window_rows(&group, &panel),
+        "show-apps" | "minimized" => {
+            let Some(dock) = installed_settings(meridian_applets::DOCK_SCHEMA) else {
+                return;
+            };
+            if offered.id == "show-apps" {
+                group.add(&crate::dock::launcher_icon_row(&dock));
+            } else {
+                let hide = adw::SwitchRow::builder()
+                    .title(gettext("Hide Their Apps"))
+                    .subtitle(gettext(
+                        "Apps that cannot open another window go while all their windows are \
+                         minimized",
+                    ))
+                    .build();
+                dock.bind("hide-minimized-apps", &hide, "active").build();
+                group.add(&hide);
+            }
+        }
+        _ => {}
     }
     let values = applet_settings::values(&panel, instance, &offered.settings);
     for (setting, (_, value)) in offered.settings.iter().zip(values) {

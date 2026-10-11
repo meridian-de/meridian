@@ -14,7 +14,7 @@ use meridian_i18n::gettext;
 
 pub const PANEL_SCHEMA: &str = "org.meridian.panel";
 pub const DOCK_SCHEMA: &str = "org.meridian.dock";
-/// The dock's applets, in order.
+/// The dock's applets, in order: everything on it.
 pub const DOCK_APPLETS: &str = "applets";
 /// The panel's layouts, by display.
 pub const LAYOUTS: &str = "layouts";
@@ -146,6 +146,18 @@ pub fn default_layout() -> Vec<Placement> {
     .collect()
 }
 
+/// The dock's applets out of the box, as the schema has them.
+pub const DEFAULT_DOCK_APPLETS: [&str; 8] = [
+    "show-apps",
+    "apps",
+    "separator",
+    "minimized",
+    "separator#2",
+    "folders",
+    "drives",
+    "trash",
+];
+
 /// Keeps `placements` as the layout of the display at `connector`, or of
 /// every display for [`EVERY_DISPLAY`].
 pub fn set_layout(settings: &gio::Settings, connector: &str, placements: Vec<Placement>) {
@@ -223,6 +235,30 @@ pub const BUILT_INS: &[BuiltIn] = &[
         once: true,
     },
     BuiltIn {
+        id: "show-apps",
+        icon: "view-app-grid-symbolic",
+        place: Place::Dock,
+        once: true,
+    },
+    BuiltIn {
+        id: "apps",
+        icon: "view-pin-symbolic",
+        place: Place::Dock,
+        once: true,
+    },
+    BuiltIn {
+        id: "separator",
+        icon: "view-dual-symbolic",
+        place: Place::Dock,
+        once: false,
+    },
+    BuiltIn {
+        id: "minimized",
+        icon: "window-minimize-symbolic",
+        place: Place::Dock,
+        once: true,
+    },
+    BuiltIn {
         id: "folders",
         icon: "folder-symbolic",
         place: Place::Dock,
@@ -257,6 +293,10 @@ impl BuiltIn {
             "tray" => gettext("Tray"),
             "keyboard-layout" => gettext("Keyboard Layout"),
             "control-center" => gettext("Control Center"),
+            "show-apps" => gettext("Show Apps"),
+            "apps" => gettext("Apps"),
+            "separator" => gettext("Separator"),
+            "minimized" => gettext("Minimized Windows"),
             "folders" => gettext("Folders"),
             "drives" => gettext("Drives"),
             "trash" => gettext("Trash"),
@@ -274,6 +314,10 @@ impl BuiltIn {
             "tray" => gettext("The icons apps keep running in the background"),
             "keyboard-layout" => gettext("The layout in use, while there is more than one"),
             "control-center" => gettext("Quick settings, sound, brightness and power"),
+            "show-apps" => gettext("Every app, in pages of icons over the display"),
+            "apps" => gettext("The apps pinned, then those with windows open"),
+            "separator" => gettext("A line between what is on either side"),
+            "minimized" => gettext("A picture of each window minimized"),
             "folders" => gettext("Downloads and the folders added, each opening to what is newest"),
             "drives" => gettext("The drives plugged in, ejected from their menu"),
             "trash" => gettext("What was thrown away, to open or empty"),

@@ -64,11 +64,6 @@ Adw.PreferencesPage page {
       subtitle: _("Pinned apps stay");
     }
 
-    Adw.SwitchRow hide_minimized_apps {
-      title: _("Hide Minimized Apps");
-      subtitle: _("Apps that cannot open another window go while all their windows are minimized");
-    }
-
     Adw.SwitchRow live_previews {
       title: _("Live Previews");
       subtitle: _("Minimized windows keep drawing in the dock, which uses more power");
@@ -77,7 +72,7 @@ Adw.PreferencesPage page {
 
   Adw.PreferencesGroup applets_group {
     title: _("Applets");
-    description: _("Show Apps leads the dock, the others follow the apps and minimized windows. Drag one to move it.");
+    description: _("Everything on the dock, in order. Drag one to move it.");
 
     [header-suffix]
     Button add_dock_applet {
@@ -88,52 +83,6 @@ Adw.PreferencesPage page {
       styles [
         "flat",
       ]
-    }
-
-    Adw.SwitchRow show_launcher {
-      title: _("Show Apps");
-      subtitle: _("Every app, in pages of icons over the display");
-    }
-
-    Adw.ActionRow launcher_icon_row {
-      title: _("Show Apps Icon");
-
-      [suffix]
-      Adw.ToggleGroup launcher_icon {
-        valign: center;
-
-        Adw.Toggle {
-          name: "view-app-grid-symbolic";
-          icon-name: "view-app-grid-symbolic";
-          tooltip: _("Grid");
-        }
-
-        Adw.Toggle {
-          name: "view-grid-symbolic";
-          icon-name: "view-grid-symbolic";
-          tooltip: _("Squares");
-        }
-
-        Adw.Toggle {
-          name: "open-menu-symbolic";
-          icon-name: "open-menu-symbolic";
-          tooltip: _("Menu");
-        }
-      }
-
-      [suffix]
-      Button launcher_image {
-        valign: center;
-        tooltip-text: _("Choose Image…");
-
-        styles [
-          "flat",
-        ]
-
-        Image launcher_image_icon {
-          pixel-size: 16;
-        }
-      }
     }
   }
 
