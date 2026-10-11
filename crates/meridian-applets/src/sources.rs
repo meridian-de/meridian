@@ -204,6 +204,8 @@ async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, String> {
     launcher.setenv("GIT_ASKPASS", "", true);
     launcher.unsetenv("SSH_ASKPASS");
     launcher.setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes", true);
+    // Nothing that runs a command of the address, as ext:: does.
+    launcher.setenv("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh", true);
     if let Some(folder) = folder {
         launcher.set_cwd(folder);
     }
