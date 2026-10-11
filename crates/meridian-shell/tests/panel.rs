@@ -1992,3 +1992,47 @@ fn an_applet_that_keeps_ending_is_given_up_on() {
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(read(&starts).lines().count(), 3);
 }
+
+#[test]
+fn an_applet_that_is_a_program_hears_its_settings() {
+    let (panel, folder) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/units')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/units': ('local', '')}",
+            ),
+        |session| {
+            let folder = put_applet(
+                session,
+                "units",
+                "echo '{\"label\": \"U\"}'\nwhile read -r line; do echo \"$line\" >> events; done\n",
+            );
+            let manifest = folder.join("applet.ini");
+            let mut text = fs::read_to_string(&manifest).expect("the manifest");
+            text.push_str("\n[Setting units]\nType=choice\nName=Units\nChoices=metric;imperial;\n");
+            fs::write(&manifest, text).expect("the manifest with a setting");
+            folder
+        },
+    );
+    let events = folder.join("events");
+    wait_until("the default settings", || {
+        read(&events).starts_with("{\"event\":\"settings\",\"settings\":{\"units\":\"metric\"}}")
+    });
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "applet-settings",
+        "{'someone/units': {'units': <'imperial'>}}",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the settings as set", || {
+        read(&events).contains("{\"event\":\"settings\",\"settings\":{\"units\":\"imperial\"}}")
+    });
+}

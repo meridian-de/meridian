@@ -128,6 +128,21 @@ impl Program {
         }
     }
 
+    /// Tells it what its settings are now, as `panel` keeps them, unless
+    /// it was told so already.
+    pub fn take_settings(self: &Rc<Self>, panel: &gio::Settings) {
+        let settings = settings_json(&meridian_applets::settings::values(
+            panel,
+            &self.instance,
+            &self.manifest.settings,
+        ));
+        if *self.settings.borrow() == settings {
+            return;
+        }
+        self.settings.replace(settings.clone());
+        self.send(&json!({"event": "settings", "settings": settings}));
+    }
+
     fn spawn(self: &Rc<Self>) {
         let launcher = gio::SubprocessLauncher::new(
             gio::SubprocessFlags::STDIN_PIPE
@@ -288,6 +303,22 @@ impl Drop for Program {
     }
 }
 
+/// The settings of an applet, as JSON: strings, booleans and numbers.
+pub fn settings_json(values: &[(String, glib::Variant)]) -> Value {
+    let mut settings = Map::new();
+    for (key, value) in values {
+        let value = if let Some(flag) = value.get::<bool>() {
+            json!(flag)
+        } else if let Some(number) = value.get::<i32>() {
+            json!(number)
+        } else {
+            json!(value.str().unwrap_or_default())
+        };
+        settings.insert(key.clone(), value);
+    }
+    Value::Object(settings)
+}
+
 /// The picture `icon` names: a file when it is a path, else from the
 /// theme.
 pub fn set_icon(image: &gtk::Image, icon: Option<&str>, fallback: &str) {
@@ -408,6 +439,10 @@ impl Popups {
     pub fn scroll(&self, dx: f64, dy: f64) {
         self.program
             .send(&json!({"event": "scroll", "dx": dx, "dy": dy}));
+    }
+
+    pub fn program(&self) -> &Rc<Program> {
+        &self.program
     }
 
     /// The icon it shows, a broken one once it ended too often, and
@@ -805,6 +840,7 @@ fn update_part(part: &gtk::Widget, widget: &Value) {
 /// has one, and its menu and card.
 pub struct PanelButton {
     pub button: gtk::Button,
+    pub program: Rc<Program>,
     icon: gtk::Image,
     label: gtk::Label,
     popups: Rc<Popups>,
@@ -824,6 +860,7 @@ impl PanelButton {
         let popups = Popups::new(shell, program, button.upcast_ref(), Opens::Downward);
         let applet = Rc::new(Self {
             button,
+            program: Rc::clone(program),
             icon,
             label,
             popups,

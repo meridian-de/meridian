@@ -34,7 +34,7 @@ use crate::{
     control_center::ControlCenter,
     menu,
     motion::{self, has_key, settings_if_installed},
-    program::{PanelButton, Program},
+    program::{self, PanelButton, Program},
     question::{Answer, Question},
     room, session,
     wayland::{Change, ListenerId, Window},
@@ -264,6 +264,15 @@ impl Panels {
             }
             panel.apply_settings(self, layout);
         }
+        if let Some(settings) = &self.settings {
+            for panel in panels.iter() {
+                for (_, applet) in panel.placed.borrow().iter() {
+                    if let Applet::Program(button) = applet {
+                        button.program.take_settings(settings);
+                    }
+                }
+            }
+        }
         drop(panels);
         if let Ok(now) = glib::DateTime::now_local() {
             self.show_clock(&now);
@@ -322,14 +331,41 @@ impl Panels {
         if twelve_hour {
             format.push_str(" %p");
         }
-        let text = now.format(&format).unwrap_or_default();
         for panel in self.panels.borrow().iter() {
-            for (_, applet) in panel.placed.borrow().iter() {
+            for (placement, applet) in panel.placed.borrow().iter() {
                 if let Applet::Clock(clock) = applet {
-                    clock.tick(&text, now);
+                    clock.tick(&self.clock_text(&placement.instance, now, &format), now);
                 }
             }
         }
+    }
+
+    fn clock_text(&self, instance: &str, now: &glib::DateTime, format: &str) -> String {
+        let zone = self
+            .settings
+            .as_ref()
+            .and_then(|settings| {
+                meridian_applets::settings::values(
+                    settings,
+                    instance,
+                    &meridian_applets::settings::built_in("clock"),
+                )
+                .into_iter()
+                .next()
+            })
+            .and_then(|(_, zone)| zone.str().map(str::to_owned))
+            .filter(|zone| !zone.is_empty());
+        let Some(zone) = zone else {
+            return now.format(format).unwrap_or_default().into();
+        };
+        let city = zone.rsplit('/').next().unwrap_or(&zone).replace('_', " ");
+        glib::TimeZone::from_identifier(Some(&zone))
+            .and_then(|there| now.to_timezone(&there).ok())
+            .and_then(|there| there.format(format).ok())
+            .map_or_else(
+                || now.format(format).unwrap_or_default().into(),
+                |time| format!("{city} {time}"),
+            )
     }
 
     fn tick_clock(self: &Rc<Self>) {
@@ -779,13 +815,14 @@ fn make_applet(panels: &Panels, placement: &Placement) -> Option<Applet> {
             return Some(Applet::ControlCenter(Rc::clone(&panels.control_center)));
         }
         kind => {
-            let manifest = meridian_applets::program::runnable(panels.settings.as_ref()?, kind)?;
-            let program = Program::start(
-                manifest,
+            let panel = panels.settings.as_ref()?;
+            let manifest = meridian_applets::program::runnable(panel, kind)?;
+            let settings = program::settings_json(&meridian_applets::settings::values(
+                panel,
                 &placement.instance,
-                "panel",
-                serde_json::json!({}),
-            );
+                &manifest.settings,
+            ));
+            let program = Program::start(manifest, &placement.instance, "panel", settings);
             Applet::Program(PanelButton::new(shell, &program))
         }
     };
