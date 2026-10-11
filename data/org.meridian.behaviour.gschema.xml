@@ -174,7 +174,7 @@
     <key name="emoji-recent" type="as">
       <default>[]</default>
       <summary>The emoji picked last</summary>
-      <description>The emoji picker's, the last one picked first.</description>
+      <description>The emoji picker's and the on-screen keyboard's, the last one picked first.</description>
     </key>
     <key name="idle-suspend-on-battery" type="u">
       <default>900</default>

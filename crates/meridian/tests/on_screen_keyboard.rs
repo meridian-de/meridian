@@ -250,3 +250,31 @@ fn a_floating_window_glides_up_to_keep_its_cursor_above_the_keys_and_back() {
         "the window back where it was",
     );
 }
+
+#[test]
+fn a_floating_keyboard_takes_no_room_and_moves_no_window() {
+    let session = Session::start();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let keys = session.open(
+        Solid::new("keyboard", KEYS)
+            .size(300, KEYS_HEIGHT)
+            .layered(Layered {
+                layer: Layer::Overlay,
+                anchor: Anchor::Left | Anchor::Bottom,
+                margin: 40,
+                ..Layered::default()
+            }),
+    );
+    keys.heard()
+        .wait_for("the keys drawn", |heard| *heard == Heard::Drawn);
+    let (_editor, editor) = editor(&session);
+    session.move_window(editor, 100, 400);
+    session.maximize(editor, Switch::On);
+    session.settle();
+    let full = session.window(editor);
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    std::thread::sleep(Duration::from_millis(700));
+    session.settle();
+    let up = session.window(editor);
+    assert_eq!((up.y, up.height), (full.y, full.height), "fitted or moved");
+}

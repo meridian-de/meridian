@@ -2058,6 +2058,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "libadwaita",
+ "meridian-emoji",
  "meridian-face",
  "meridian-glass",
  "meridian-i18n",

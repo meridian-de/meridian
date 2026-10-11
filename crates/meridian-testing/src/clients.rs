@@ -208,7 +208,7 @@ pub enum Input {
 /// session from going idle when asked, and closes when asked to.
 pub struct Window {
     input: Arc<Mutex<Vec<Input>>>,
-    typed: Arc<Mutex<String>>,
+    typed: Arc<Mutex<Typed>>,
     canvas: Arc<Mutex<Canvas>>,
     shm: WlShm,
     surface: WlSurface,
@@ -347,10 +347,11 @@ impl Window {
     }
 
     /// The text typed into it so far, by an input method into its field or
-    /// as keys, read with the keymap it was given; Backspace takes out the
-    /// last character.
+    /// as keys, read with the keymap it was given, at a cursor the arrows
+    /// move; Backspace takes out the character before the cursor, and the
+    /// word before it with Control.
     pub fn typed(&self) -> String {
-        self.typed.lock().expect("the text typed").clone()
+        self.typed.lock().expect("the text typed").text.clone()
     }
 
     /// Waits until the text typed into it is `text`.
@@ -451,7 +452,7 @@ struct WindowClient {
     shm: WlShm,
     canvas: Arc<Mutex<Canvas>>,
     input: Arc<Mutex<Vec<Input>>>,
-    typed: Arc<Mutex<String>>,
+    typed: Arc<Mutex<Typed>>,
     keymap: Option<String>,
     modifiers: [u32; 4],
     text_inputs: Option<ZwpTextInputManagerV3>,
@@ -750,13 +751,69 @@ impl WindowClient {
         keys.update_mask(depressed, latched, locked, 0, 0, group);
         let code = xkb::Keycode::new(key + 8);
         let mut typed = self.typed.lock().expect("the text typed");
-        if keys.key_get_one_sym(code) == xkb::Keysym::BackSpace {
-            typed.pop();
-            return;
+        let control = keys.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE);
+        match keys.key_get_one_sym(code) {
+            xkb::Keysym::BackSpace if control => typed.delete_word(),
+            xkb::Keysym::BackSpace => typed.delete(),
+            xkb::Keysym::Left => typed.cursor = typed.cursor.saturating_sub(1),
+            xkb::Keysym::Right => typed.cursor = (typed.cursor + 1).min(typed.len()),
+            _ => {
+                let text = keys.key_get_utf8(code);
+                if !text.chars().any(char::is_control) {
+                    typed.insert(&text);
+                }
+            }
         }
-        let text = keys.key_get_utf8(code);
-        if !text.chars().any(char::is_control) {
-            typed.push_str(&text);
+    }
+}
+
+#[derive(Default)]
+struct Typed {
+    text: String,
+    cursor: usize,
+}
+
+impl Typed {
+    fn len(&self) -> usize {
+        self.text.chars().count()
+    }
+
+    fn at(&self, cursor: usize) -> usize {
+        self.text
+            .char_indices()
+            .nth(cursor)
+            .map_or(self.text.len(), |(at, _)| at)
+    }
+
+    fn insert(&mut self, text: &str) {
+        let at = self.at(self.cursor);
+        self.text.insert_str(at, text);
+        self.cursor += text.chars().count();
+    }
+
+    fn delete(&mut self) {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            let at = self.at(self.cursor);
+            self.text.remove(at);
+        }
+    }
+
+    fn delete_word(&mut self) {
+        let before: Vec<char> = self.text.chars().take(self.cursor).collect();
+        let spaces = before
+            .iter()
+            .rev()
+            .take_while(|c| c.is_whitespace())
+            .count();
+        let word = before
+            .iter()
+            .rev()
+            .skip(spaces)
+            .take_while(|c| !c.is_whitespace())
+            .count();
+        for _ in 0..spaces + word {
+            self.delete();
         }
     }
 }
@@ -782,7 +839,7 @@ impl Dispatch<ZwpTextInputV3, ()> for WindowClient {
             zwp_text_input_v3::Event::CommitString { text } => client.committing = text,
             zwp_text_input_v3::Event::Done { .. } => {
                 if let Some(text) = client.committing.take() {
-                    client.typed.lock().expect("the text typed").push_str(&text);
+                    client.typed.lock().expect("the text typed").insert(&text);
                 }
             }
             _ => {}

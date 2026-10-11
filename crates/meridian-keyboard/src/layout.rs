@@ -96,7 +96,7 @@ pub struct Key {
 }
 
 impl Key {
-    fn new(action: Action, width: u32) -> Self {
+    pub fn new(action: Action, width: u32) -> Self {
         Self { action, width }
     }
 

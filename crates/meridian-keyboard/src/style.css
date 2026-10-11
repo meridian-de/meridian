@@ -46,3 +46,32 @@ popover.accents button.key {
     min-width: 44px;
     min-height: 52px;
 }
+
+/* Floating, with room around it for its shadow. */
+.keyboard-plate.floating {
+    margin: 12px 12px 20px;
+    border-radius: 16px;
+    box-shadow: inset 0 0 0 1px var(--card-rim), var(--shadow-card);
+}
+
+.keyboard-handle {
+    min-height: 20px;
+}
+
+.keyboard-handle-pill {
+    min-width: 48px;
+    min-height: 5px;
+    border-radius: 3px;
+    background: alpha(currentColor, 0.3);
+}
+
+.emoji-page gridview,
+.emoji-page scrolledwindow {
+    background: none;
+}
+
+.emoji-page label.emoji {
+    min-width: 48px;
+    min-height: 48px;
+    font-size: 28px;
+}

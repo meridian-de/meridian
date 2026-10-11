@@ -2,6 +2,7 @@
 //! text field wants it and down again; it types into the field through the
 //! input method, and as keys where there is none.
 
+mod emoji;
 mod keys;
 mod layout;
 mod seat;

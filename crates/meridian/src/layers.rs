@@ -230,7 +230,8 @@ impl Shell {
     /// touched at `now`: the on-screen keyboard as it slides.
     pub fn layer_lowered(&self, surface: &LayerSurface, height: i32, now: Instant) -> i32 {
         if surface.namespace() == on_screen_keyboard::NAMESPACE {
-            self.on_screen_keyboard.lowered(height, now)
+            let above = surface.cached_state().margin.bottom;
+            self.on_screen_keyboard.lowered(height, above, now)
         } else {
             0
         }
@@ -392,6 +393,9 @@ impl State {
             && self.overview_active()
         {
             self.close_overview(None);
+        }
+        if layer.namespace() == on_screen_keyboard::NAMESPACE {
+            self.keyboard_committed();
         }
         self.layers_changed(&output);
         true

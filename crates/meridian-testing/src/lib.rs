@@ -28,7 +28,7 @@ pub use self::{
     bus::Bus,
     client::Client,
     clients::{Copier, Input, Locker, Locking, Window},
-    compositor::Compositor,
+    compositor::{Compositor, Path},
     player::{PLAYER_PATH, Song, player},
     service::{Answer, Call, FdAnswer, Properties, Reply, Service, ServiceBuilder},
     session::{Session, SessionBuilder},

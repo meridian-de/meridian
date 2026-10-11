@@ -8,6 +8,8 @@
 //! text cursor is above the keys; once it is up, the room it takes comes off
 //! what windows may fill, and windows filling the display are fitted above
 //! it. Going down it gives the room back, and a floating window glides back.
+//! Made a small floating keyboard, no longer along the whole bottom, it takes
+//! no room and moves no window.
 
 use std::{
     cell::Cell,
@@ -25,6 +27,7 @@ use smithay::{
         wayland_server::Resource,
     },
     utils::Point,
+    wayland::shell::wlr_layer::Anchor,
 };
 
 use crate::{
@@ -91,11 +94,19 @@ impl OnScreenKeyboard {
         !self.shown.done(now)
     }
 
-    /// How far below its place its surface, `height` tall, is at `now`.
-    pub fn lowered(&self, height: i32, now: Instant) -> i32 {
+    /// How far below its place its surface, `height` tall and `above` the
+    /// bottom of its display, is at `now`.
+    pub fn lowered(&self, height: i32, above: i32, now: Instant) -> i32 {
         let hidden = 1.0 - self.shown.value(now).clamp(0.0, 1.0);
-        (hidden * f64::from(height)).round() as i32
+        (hidden * f64::from(height + above)).round() as i32
     }
+}
+
+fn docked(surface: &LayerSurface) -> bool {
+    surface
+        .cached_state()
+        .anchor
+        .contains(Anchor::LEFT | Anchor::RIGHT)
 }
 
 fn set_room(output: &Output, height: i32) {
@@ -150,9 +161,30 @@ impl State {
     fn keys_place(&self) -> Option<(Output, i32)> {
         self.shell.outputs.iter().find_map(|output| {
             let map = layer_map_for_output(output);
-            let layer = map.layers().find(|layer| layer.namespace() == NAMESPACE)?;
+            let layer = map
+                .layers()
+                .find(|layer| layer.namespace() == NAMESPACE && docked(layer))?;
             Some((output.clone(), map.layer_geometry(layer)?.size.h))
         })
+    }
+
+    pub(crate) fn keyboard_committed(&mut self) {
+        let keyboard = &self.shell.on_screen_keyboard;
+        if !keyboard.up() || keyboard.animating(Instant::now()) {
+            return;
+        }
+        let place = self.keys_place();
+        let roomed = keyboard
+            .roomed
+            .as_ref()
+            .map(|output| (output, keyboard_room(output)));
+        if roomed == place.as_ref().map(|(output, height)| (output, *height)) {
+            return;
+        }
+        if place.is_none() {
+            self.glide_back();
+        }
+        self.make_room(place);
     }
 
     fn glide_out_of_the_way(&mut self) {

@@ -3,9 +3,14 @@
 //! typing what it says through the seat. A long press on a letter offers its
 //! accented ones; Backspace held goes on deleting; shift tapped twice stays
 //! on.
+//!
+//! A swipe left across the keys deletes a word, one down sends them down,
+//! and a finger slid along the space bar moves the text cursor. Pinched,
+//! the plate becomes a small keyboard floating where its handle drags it;
+//! spread apart, it splits in two for the thumbs; each the other way back.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
     time::{Duration, Instant},
@@ -17,6 +22,7 @@ use meridian_glass::{Corners, Tier};
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 
 use crate::{
+    emoji::EmojiPage,
     layout::{self, Action, Control, Key, Modifier, Page},
     seat::{Purpose, Seat},
 };
@@ -28,6 +34,30 @@ const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT: Duration = Duration::from_millis(60);
 const RADIUS: i32 = 16;
 const ROWS: i32 = 4;
+const SWIPE_DOWN: f64 = 60.0;
+const CURSOR_STEP: f64 = 16.0;
+const PINCHED: f64 = 0.7;
+const SPREAD: f64 = 1.4;
+/// The floating keyboard: as wide as this at most, its rows this tall, and
+/// first this far above the bottom of the display.
+const FLOATING_WIDTH: i32 = 380;
+const FLOATING_ROW: i32 = 44;
+const FLOATING_ABOVE: i32 = 96;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Docked,
+    Floating,
+    Split,
+}
+
+struct Swipe {
+    sequence: gtk::gdk::EventSequence,
+    from: (f64, f64),
+    on_space: bool,
+    moved: i32,
+    done: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shift {
@@ -40,7 +70,18 @@ pub struct Keys {
     seat: Rc<Seat>,
     layouts: RefCell<Option<Rc<meridian_face::Keyboard>>>,
     window: gtk::Window,
+    plate: gtk::Box,
+    pages: gtk::Stack,
     grid: gtk::Grid,
+    emoji: OnceCell<Rc<EmojiPage>>,
+    handle: gtk::Box,
+    zoom: gtk::GestureZoom,
+    mode: Cell<Mode>,
+    floating_at: Cell<Option<(i32, i32)>>,
+    swipe: RefCell<Option<Swipe>>,
+    slid: Cell<bool>,
+    pinched: Cell<bool>,
+    dragged: Cell<Option<(f64, f64)>>,
     page: Cell<Page>,
     shift: Cell<Shift>,
     shift_tapped: Cell<Option<Instant>>,
@@ -50,7 +91,7 @@ pub struct Keys {
     shown: RefCell<Option<Shown>>,
 }
 
-type Shown = (Vec<Vec<Key>>, Shift, Vec<Modifier>, String);
+type Shown = (Vec<Vec<Key>>, Shift, Vec<Modifier>, String, Mode);
 
 impl Keys {
     pub fn new(application: &adw::Application, seat: Rc<Seat>) -> Rc<Self> {
@@ -72,19 +113,51 @@ impl Keys {
             .row_homogeneous(true)
             .hexpand(true)
             .build();
-        let plate = gtk::Box::builder().css_classes(["keyboard-plate"]).build();
-        plate.append(&grid);
-        window.set_child(Some(&plate));
-        meridian_glass::Glass::shared().make(
-            &plate,
-            Corners::Each([RADIUS, RADIUS, 0, 0]),
-            Tier::Bar,
+        let pages = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .hhomogeneous(true)
+            .vhomogeneous(true)
+            .build();
+        pages.add_named(&grid, Some("keys"));
+        let handle = gtk::Box::builder()
+            .css_classes(["keyboard-handle"])
+            .halign(gtk::Align::Fill)
+            .visible(false)
+            .build();
+        handle.append(
+            &gtk::Box::builder()
+                .css_classes(["keyboard-handle-pill"])
+                .halign(gtk::Align::Center)
+                .valign(gtk::Align::Center)
+                .hexpand(true)
+                .build(),
         );
+        let plate = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["keyboard-plate"])
+            .build();
+        plate.append(&pages);
+        plate.append(&handle);
+        window.set_child(Some(&plate));
+        let zoom = gtk::GestureZoom::new();
+        zoom.set_propagation_phase(gtk::PropagationPhase::Capture);
+        plate.add_controller(zoom.clone());
         let keys = Rc::new(Self {
             seat,
             layouts: RefCell::default(),
             window,
+            plate,
+            pages,
             grid,
+            emoji: OnceCell::new(),
+            handle,
+            zoom,
+            mode: Cell::new(Mode::Docked),
+            floating_at: Cell::new(None),
+            swipe: RefCell::default(),
+            slid: Cell::new(false),
+            pinched: Cell::new(false),
+            dragged: Cell::new(None),
             page: Cell::new(Page::Letters),
             shift: Cell::new(Shift::Off),
             shift_tapped: Cell::new(None),
@@ -106,26 +179,254 @@ impl Keys {
                 keys.follow_field();
             }
         });
+        keys.follows_swipes();
+        keys.follows_pinches();
+        keys.drags_by_handle();
         keys.fit_to_display();
         keys.show_page();
         keys.window.present();
+        keys.dress();
         keys
     }
 
     fn fit_to_display(self: &Rc<Self>) {
+        self.fit();
+        if let Some(monitor) = gdk_monitor() {
+            let weak = Rc::downgrade(self);
+            monitor.connect_geometry_notify(move |_| {
+                if let Some(keys) = weak.upgrade() {
+                    keys.fit();
+                }
+            });
+        }
+    }
+
+    fn fit(&self) {
         let Some(monitor) = gdk_monitor() else {
             return;
         };
-        let fit = {
-            let grid = self.grid.clone();
-            move |monitor: &gtk::gdk::Monitor| {
-                let height = monitor.geometry().height();
-                let row = (f64::from(height) * 0.07).clamp(44.0, 72.0) as i32;
-                grid.set_height_request(row * ROWS);
-            }
+        let display = monitor.geometry();
+        let floating = self.mode.get() == Mode::Floating;
+        let row = if floating {
+            FLOATING_ROW
+        } else {
+            (f64::from(display.height()) * 0.07).clamp(44.0, 72.0) as i32
         };
-        fit(&monitor);
-        monitor.connect_geometry_notify(fit);
+        self.pages.set_height_request(row * ROWS);
+        if let Some(page) = self.emoji.get() {
+            page.fit(row);
+        }
+        self.pages.set_width_request(if floating {
+            FLOATING_WIDTH.min(display.width() - 2 * RADIUS)
+        } else {
+            -1
+        });
+        if floating {
+            self.move_floating(0, 0);
+        }
+    }
+
+    fn dress(&self) {
+        let (corners, tier) = if self.mode.get() == Mode::Floating {
+            (Corners::Radius(RADIUS), Tier::Card)
+        } else {
+            (Corners::Each([RADIUS, RADIUS, 0, 0]), Tier::Bar)
+        };
+        meridian_glass::Glass::shared().make(&self.plate, corners, tier);
+    }
+
+    fn set_mode(self: &Rc<Self>, mode: Mode) {
+        if self.mode.replace(mode) == mode {
+            return;
+        }
+        let floating = mode == Mode::Floating;
+        self.window.set_anchor(Edge::Right, !floating);
+        if floating {
+            self.plate.add_css_class("floating");
+        } else {
+            self.plate.remove_css_class("floating");
+            self.window.set_margin(Edge::Left, 0);
+            self.window.set_margin(Edge::Bottom, 0);
+        }
+        self.handle.set_visible(floating);
+        // Left as wide as it was docked, it would stay so.
+        self.window.set_default_size(0, 0);
+        self.fit();
+        self.dress();
+        self.show_page();
+    }
+
+    fn move_floating(&self, dx: i32, dy: i32) {
+        let Some(display) = gdk_monitor().map(|monitor| monitor.geometry()) else {
+            return;
+        };
+        let (width, height) = self.floating_size(display);
+        let (left, bottom) = self
+            .floating_at
+            .get()
+            .unwrap_or(((display.width() - width) / 2, FLOATING_ABOVE));
+        let left = (left + dx).clamp(0, (display.width() - width).max(0));
+        let bottom = (bottom - dy).clamp(0, (display.height() - height).max(0));
+        self.floating_at.set(Some((left, bottom)));
+        self.window.set_margin(Edge::Left, left);
+        self.window.set_margin(Edge::Bottom, bottom);
+    }
+
+    fn floating_size(&self, display: gtk::gdk::Rectangle) -> (i32, i32) {
+        let (width, height) = (self.window.width(), self.window.height());
+        if width > 0 && width < display.width() {
+            (width, height)
+        } else {
+            (
+                FLOATING_WIDTH.min(display.width() - 2 * RADIUS),
+                FLOATING_ROW * ROWS,
+            )
+        }
+    }
+
+    /// The floating keyboard follows its handle dragged, moved once a frame
+    /// by as far as the finger went since: the handle moves with the
+    /// surface, so each time the finger is that much off where it took it.
+    fn drags_by_handle(self: &Rc<Self>) {
+        let drag = gtk::GestureDrag::new();
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_update(move |_, dx, dy| {
+            let Some(keys) = weak.upgrade() else {
+                return;
+            };
+            if keys.dragged.replace(Some((dx, dy))).is_some() {
+                return;
+            }
+            let weak = Rc::downgrade(&keys);
+            keys.window.add_tick_callback(move |_, _| {
+                if let Some(keys) = weak.upgrade()
+                    && let Some((dx, dy)) = keys.dragged.take()
+                {
+                    keys.move_floating(dx.round() as i32, dy.round() as i32);
+                }
+                glib::ControlFlow::Break
+            });
+        });
+        self.handle.add_controller(drag);
+    }
+
+    fn follows_swipes(self: &Rc<Self>) {
+        let fingers = gtk::EventControllerLegacy::new();
+        fingers.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        fingers.connect_event(move |_, event| {
+            if let Some(keys) = weak.upgrade() {
+                keys.finger(event);
+            }
+            glib::Propagation::Proceed
+        });
+        self.grid.add_controller(fingers);
+    }
+
+    fn finger(self: &Rc<Self>, event: &gtk::gdk::Event) {
+        let sequence = event.event_sequence();
+        let Some((x, y)) = event.position() else {
+            return;
+        };
+        let mut swipe = self.swipe.borrow_mut();
+        match event.event_type() {
+            gtk::gdk::EventType::TouchBegin if swipe.is_none() => {
+                let (dx, dy) = self.window.surface_transform();
+                let on_space = self
+                    .window
+                    .compute_point(
+                        &self.grid,
+                        &gtk::graphene::Point::new((x - dx) as f32, (y - dy) as f32),
+                    )
+                    .and_then(|at| {
+                        self.grid
+                            .pick(at.x().into(), at.y().into(), gtk::PickFlags::DEFAULT)
+                    })
+                    .and_then(|picked| picked.ancestor(gtk::Button::static_type()).or(Some(picked)))
+                    .is_some_and(|key| key.has_css_class("space"));
+                self.slid.set(false);
+                *swipe = Some(Swipe {
+                    sequence,
+                    from: (x, y),
+                    on_space,
+                    moved: 0,
+                    done: false,
+                });
+            }
+            // Two fingers pinch.
+            gtk::gdk::EventType::TouchBegin => {
+                if let Some(swipe) = swipe.as_mut() {
+                    swipe.done = true;
+                }
+            }
+            gtk::gdk::EventType::TouchUpdate => {
+                if let Some(swipe) = swipe.as_mut().filter(|swipe| swipe.sequence == sequence) {
+                    let (dx, dy) = (x - swipe.from.0, y - swipe.from.1);
+                    self.swiped(swipe, dx, dy);
+                }
+            }
+            gtk::gdk::EventType::TouchEnd | gtk::gdk::EventType::TouchCancel
+                if swipe
+                    .as_ref()
+                    .is_some_and(|swipe| swipe.sequence == sequence) =>
+            {
+                *swipe = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn swiped(self: &Rc<Self>, swipe: &mut Swipe, dx: f64, dy: f64) {
+        if swipe.done {
+            return;
+        }
+        if swipe.on_space {
+            let steps = (dx / CURSOR_STEP).trunc() as i32;
+            while swipe.moved != steps {
+                let (named, step) = if swipe.moved < steps {
+                    (Named::Right, 1)
+                } else {
+                    (Named::Left, -1)
+                };
+                self.seat.press(Pressed::Named(named), Modifiers::NONE);
+                swipe.moved += step;
+                self.slid.set(true);
+            }
+        } else if dy > SWIPE_DOWN && dy > 2.0 * dx.abs() {
+            swipe.done = true;
+            meridian_face::tell_meridian("on-screen-keyboard off");
+        } else if -dx > f64::from(self.grid.width()) / 3.0 && dx.abs() > 2.0 * dy.abs() {
+            swipe.done = true;
+            self.seat
+                .press(Pressed::Named(Named::BackSpace), Modifiers::CONTROL);
+        }
+    }
+
+    fn follows_pinches(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.zoom.connect_begin(move |_, _| {
+            if let Some(keys) = weak.upgrade() {
+                keys.pinched.set(false);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.zoom.connect_scale_changed(move |gesture, scale| {
+            let Some(keys) = weak.upgrade() else {
+                return;
+            };
+            if keys.pinched.get() {
+                return;
+            }
+            let mode = match (keys.mode.get(), scale < PINCHED, scale > SPREAD) {
+                (Mode::Docked, true, _) => Mode::Floating,
+                (Mode::Docked, _, true) => Mode::Split,
+                (Mode::Floating, _, true) | (Mode::Split, true, _) => Mode::Docked,
+                _ => return,
+            };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            keys.pinched.set(true);
+            keys.set_mode(mode);
+        });
     }
 
     fn follow_field(self: &Rc<Self>) {
@@ -135,6 +436,7 @@ impl Keys {
                 Purpose::Digits => Page::Numbers,
                 Purpose::Text => Page::Letters,
             });
+            self.pages.set_visible_child_name("keys");
         }
         self.active.set(field.active);
         if self.shift.get() != Shift::Locked {
@@ -164,7 +466,8 @@ impl Keys {
         let rows = layout::page(self.page.get(), &letters, layouts);
         let mut held: Vec<Modifier> = self.modifiers.borrow().iter().copied().collect();
         held.sort_by_key(|modifier| modifier.label());
-        let shown = (rows.clone(), self.shift.get(), held, short.clone());
+        let mode = self.mode.get();
+        let shown = (rows.clone(), self.shift.get(), held, short.clone(), mode);
         if self.shown.borrow().as_ref() == Some(&shown) {
             return;
         }
@@ -174,15 +477,57 @@ impl Keys {
             self.grid.remove(&child);
         }
         let widest = rows.iter().map(|row| layout::width(row)).max().unwrap_or(0);
+        let middle = widest / 2;
+        let gap = if mode == Mode::Split { widest / 2 } else { 0 };
+        if gap > 0 {
+            // The grid gives columns with nothing in them no room.
+            let between = gtk::Box::builder().can_target(false).build();
+            self.grid
+                .attach(&between, middle.cast_signed(), 0, gap.cast_signed(), ROWS);
+        }
         for (y, row) in (0..).zip(&rows) {
             let mut x = (widest - layout::width(row)) / 2;
             for key in row {
-                let button = self.button(key, &short);
-                self.grid
-                    .attach(&button, x.cast_signed(), y, key.width.cast_signed(), 1);
-                x += key.width;
+                let end = x + key.width;
+                // Split, a key across the middle goes to the half most of
+                // it is in, but for the space bar, which both halves have.
+                let pieces = if gap == 0 || end <= middle {
+                    vec![(x, key.width)]
+                } else if key.action == Action::Space && x < middle {
+                    vec![(x, middle - x), (middle + gap, end - middle)]
+                } else if x + key.width / 2 < middle {
+                    vec![(x, key.width)]
+                } else {
+                    vec![(x + gap, key.width)]
+                };
+                for (at, width) in pieces {
+                    let button = self.button(key, &short);
+                    self.grid
+                        .attach(&button, at.cast_signed(), y, width.cast_signed(), 1);
+                }
+                x = end;
             }
         }
+    }
+
+    fn show_emoji(self: &Rc<Self>) {
+        let page = self.emoji.get_or_init(|| {
+            let (_, _, short) = self.group();
+            let letters = self.button(&Key::new(Action::Page(Page::Letters), 0), &short);
+            let backspace = self.button(&Key::new(Action::Backspace, 0), &short);
+            let weak = Rc::downgrade(self);
+            let page = EmojiPage::new(letters.upcast_ref(), backspace.upcast_ref(), move |emoji| {
+                if let Some(keys) = weak.upgrade() {
+                    keys.type_text(emoji);
+                    meridian_emoji::keep_picked(emoji);
+                }
+            });
+            self.pages.add_named(&page.widget, Some("emoji"));
+            page
+        });
+        self.fit();
+        page.show();
+        self.pages.set_visible_child_name("emoji");
     }
 
     fn button(self: &Rc<Self>, key: &Key, layout_name: &str) -> gtk::Button {
@@ -213,7 +558,10 @@ impl Keys {
             }
             Action::Backspace => icon("edit-clear-symbolic"),
             Action::Enter => label("⏎"),
-            Action::Space => label(layout_name),
+            Action::Space => {
+                label(layout_name);
+                button.add_css_class("space");
+            }
             Action::Page(Page::Letters) => label("ABC"),
             Action::Page(Page::Numbers) => label("?123"),
             Action::Page(Page::Symbols) => label("=\\<"),
@@ -354,7 +702,11 @@ impl Keys {
                     self.let_go_of_modifiers();
                 }
             }
-            Action::Space => self.type_text(" "),
+            Action::Space => {
+                if !self.slid.take() {
+                    self.type_text(" ");
+                }
+            }
             Action::Backspace => self.backspace(),
             Action::Enter => self.press(Named::Return),
             Action::Control(control) => self.press(named(*control)),
@@ -370,12 +722,13 @@ impl Keys {
             Action::Page(page) => {
                 self.page.set(*page);
                 self.show_page();
+                self.pages.set_visible_child_name("keys");
             }
             Action::NextLayout => {
                 let (group, layouts, _) = self.group();
                 meridian_face::switch_layout((group as usize + 1) % layouts + 1);
             }
-            Action::Emoji => activate_shell_action("emoji-picker"),
+            Action::Emoji => self.show_emoji(),
             Action::Clipboard => activate_shell_action("clipboard-history"),
             Action::Hide => meridian_face::tell_meridian("on-screen-keyboard off"),
         }
