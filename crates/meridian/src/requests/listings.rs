@@ -119,6 +119,7 @@ impl State {
                 on: self.tablet_mode(),
                 device: self.tablet_device(),
             },
+            Request::OnScreenKeyboard(switch) => self.on_screen_keyboard_request(switch),
             Request::Fake(fake) => {
                 self.fake(fake);
                 Response::Done

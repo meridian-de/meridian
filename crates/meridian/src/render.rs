@@ -27,7 +27,7 @@ use smithay::{
         gles::{GlesRenderer, GlesTexture},
         utils::{CommitCounter, RendererSurfaceStateUserData},
     },
-    desktop::{PopupManager, WindowSurfaceType, layer_map_for_output},
+    desktop::{LayerMap, LayerSurface, PopupManager, WindowSurfaceType, layer_map_for_output},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
@@ -57,6 +57,7 @@ use crate::{
     glass::CardGlass,
     layers::{BELOW, stacked},
     lock::Locked,
+    on_screen_keyboard,
     overview::{self, CardShown, Overview, WorkspaceThumbnail},
     performance,
     settings::{BACKDROP, Look},
@@ -228,6 +229,9 @@ pub fn output_elements(
     );
     painter.back_arrow(output, shell.back_arrow.as_ref(), shell.desktop.glass);
     painter.theme_fade(output, shell.theme_fade.as_ref());
+    if shell.locked.is_some() {
+        painter.keyboard_over_lock(output, shell);
+    }
     if painter.lock(output, shell.locked.as_ref()) {
         let none = painter.elements.len();
         return (painter.elements, none);
@@ -1423,45 +1427,70 @@ impl Painter<'_> {
                 } else {
                     shell.layer_shown(surface.namespace(), self.now)
                 };
-                let Some(geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
-                    continue;
-                };
-                if self.blackout.is_some() && surface.user_data().get::<Prompt>().is_some() {
-                    self.elements.push(OutputElement::Shape(RoundedRect::new(
-                        Id::from_wayland_resource(surface.wl_surface()),
-                        &self.assets.shaders,
-                        geometry.to_f64(),
-                        BLACK,
-                        Radii::default(),
-                        alpha,
-                    )));
-                    continue;
-                }
-                let origin = (geometry.loc - surface.geometry().loc)
-                    .to_physical_precise_round(self.place.scale);
-                let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-                    if BELOW.contains(&layer) {
-                        render_elements_from_surface_tree(
-                            self.renderer,
-                            surface.wl_surface(),
-                            origin,
-                            self.place.scale,
-                            alpha,
-                            Kind::Unspecified,
-                        )
-                    } else {
-                        surface.render_elements(self.renderer, origin, self.place.scale, alpha)
-                    };
-                self.elements.extend(elements.into_iter().map(|element| {
-                    OutputElement::Surface(posed(
-                        element,
-                        Point::default(),
-                        Scale::from(1.0),
-                        Point::default(),
-                    ))
-                }));
+                self.layer_surface(&map, surface, layer, alpha, shell);
             }
         }
+    }
+
+    fn keyboard_over_lock(&mut self, output: &Output, shell: &Shell) {
+        if self.blackout.is_some() {
+            return;
+        }
+        let map = layer_map_for_output(output);
+        for surface in stacked(&map, Layer::Overlay)
+            .iter()
+            .filter(|surface| on_screen_keyboard::over_lock(surface))
+        {
+            let alpha = shell.layer_shown(surface.namespace(), self.now);
+            self.layer_surface(&map, surface, Layer::Overlay, alpha, shell);
+        }
+    }
+
+    fn layer_surface(
+        &mut self,
+        map: &LayerMap,
+        surface: &LayerSurface,
+        layer: Layer,
+        alpha: f32,
+        shell: &Shell,
+    ) {
+        let Some(mut geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
+            return;
+        };
+        geometry.loc.y += shell.layer_lowered(surface, geometry.size.h, self.now);
+        if self.blackout.is_some() && surface.user_data().get::<Prompt>().is_some() {
+            self.elements.push(OutputElement::Shape(RoundedRect::new(
+                Id::from_wayland_resource(surface.wl_surface()),
+                &self.assets.shaders,
+                geometry.to_f64(),
+                BLACK,
+                Radii::default(),
+                alpha,
+            )));
+            return;
+        }
+        let origin =
+            (geometry.loc - surface.geometry().loc).to_physical_precise_round(self.place.scale);
+        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = if BELOW.contains(&layer) {
+            render_elements_from_surface_tree(
+                self.renderer,
+                surface.wl_surface(),
+                origin,
+                self.place.scale,
+                alpha,
+                Kind::Unspecified,
+            )
+        } else {
+            surface.render_elements(self.renderer, origin, self.place.scale, alpha)
+        };
+        self.elements.extend(elements.into_iter().map(|element| {
+            OutputElement::Surface(posed(
+                element,
+                Point::default(),
+                Scale::from(1.0),
+                Point::default(),
+            ))
+        }));
     }
 
     fn card_layers(&mut self, output: &Output, shell: &Shell, card: &CardShown, cover: f32) {

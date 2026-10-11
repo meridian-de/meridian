@@ -318,6 +318,7 @@ pub struct Shell {
     /// In tablet mode: windows fill their displays, and the app grid takes
     /// the desktop icons' place.
     pub tablet: bool,
+    pub on_screen_keyboard: crate::on_screen_keyboard::OnScreenKeyboard,
     /// The arrow a finger going back from a side draws.
     pub back_arrow: Option<crate::touch_gestures::BackArrow>,
     /// The outputs as they were before the look changed, fading away.
@@ -429,6 +430,7 @@ impl Shell {
                 .into_iter()
                 .flatten()
                 .any(|layouts| layouts.animating(Instant::now()))
+            || self.on_screen_keyboard.animating(Instant::now())
             || self.theme_fade.is_some()
             || self.curtain.is_some()
             || self.wallpaper_fade.is_some()

@@ -32,6 +32,7 @@ mod keyboard;
 mod layers;
 mod lock;
 mod night_light;
+mod on_screen_keyboard;
 mod outputs;
 mod overview;
 mod pacing;

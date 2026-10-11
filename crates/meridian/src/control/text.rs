@@ -125,6 +125,9 @@ pub fn parse(
         ("test", ["keyboard", word]) => single(Request::Fake(Fake::Keyboard(plugged(word)?))),
         ("test", ["touchscreen", word]) => single(Request::Fake(Fake::Touchscreen(plugged(word)?))),
         ("tablet", []) => single(Request::TabletMode),
+        ("on-screen-keyboard", []) => single(Request::OnScreenKeyboard(None)),
+        ("on-screen-keyboard", [word]) => single(Request::OnScreenKeyboard(Some(switch(word)?))),
+        ("on-screen-keyboard", _) => Err("on-screen-keyboard takes on, off or toggle".into()),
         ("overview", []) => single(Request::Overview(None)),
         ("overview", [word]) => single(Request::Overview(Some(switch(word)?))),
         ("overview", _) => Err("overview takes on, off or toggle".into()),
@@ -579,6 +582,7 @@ pub fn encode(response: &Response) -> Value {
         Response::TabletMode { on, device } => {
             json!({ "ok": true, "tablet": on, "device": device })
         }
+        Response::OnScreenKeyboard { shown } => json!({ "ok": true, "shown": shown }),
         Response::Error(message) => json!({ "ok": false, "error": message }),
     }
 }
@@ -633,6 +637,18 @@ mod tests {
             [Request::Touch(TouchAction::Up { finger: 1 })]
         );
         assert_eq!(mistake("input touch down x 1 2"), "x is no finger");
+    }
+
+    #[test]
+    fn the_on_screen_keyboard_is_brought_up_and_sent_down() {
+        assert_eq!(
+            requests("on-screen-keyboard"),
+            [Request::OnScreenKeyboard(None)]
+        );
+        assert_eq!(
+            requests("on-screen-keyboard toggle"),
+            [Request::OnScreenKeyboard(Some(Switch::Toggle))]
+        );
     }
 
     #[test]

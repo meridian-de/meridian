@@ -80,6 +80,7 @@ keeps nothing, and `--dry-run` only checks it.
 | `meridian input touch down\|move F X Y`, `up\|cancel F` | A finger on the touchscreen, as if there |
 | `meridian pointer` | Where the pointer is |
 | `meridian tablet` | Whether the desktop is in tablet mode |
+| `meridian on-screen-keyboard [on\|off\|toggle]` | Brings the on-screen keyboard up or sends it down, or says whether it is up |
 | `meridian priority` | Which app CPU time and VRAM are put first for |
 | `meridian version` | This command's and the compositor's versions, warning when they differ |
 | `meridian quit [-y]` | Ends the session, asking first without `-y` |
@@ -108,6 +109,7 @@ kinds to keep only those, or a kind and one of its changes:
 | `lock` | Locked or unlocked |
 | `layer` | `mapped`, `unmapped` |
 | `tablet` | Tablet mode turned on or off, or the device changed what it has |
+| `on-screen-keyboard` | The on-screen keyboard came up or went down |
 
 `--state` prints everything there is as events first, so one connection is
 enough to keep a status bar up to date.

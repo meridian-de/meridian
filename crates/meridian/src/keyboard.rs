@@ -34,6 +34,9 @@ fn program_name(command: &str) -> &str {
 
 const KEYCODES: std::ops::RangeInclusive<u32> = 8..=767;
 const ABOVE_TAB: u32 = 49;
+const MUTE: u32 = 121;
+const POWER: u32 = 124;
+const COMPOSE: u32 = 135;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Taken {
@@ -57,6 +60,9 @@ pub enum KeyOrigin {
     Local,
     /// Remote control over EIS. It never switches virtual terminals.
     Remote,
+    /// Meridian's own for a gesture, as Escape for going back, which leaves
+    /// the on-screen keyboard up.
+    Gesture,
 }
 
 /// Super pressed and let go with nothing else in between opens and closes
@@ -86,6 +92,9 @@ impl State {
         let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         let serial = SERIAL_COUNTER.next_serial();
         let pressed = state == KeyState::Pressed;
+        if pressed && origin == KeyOrigin::Local && typing_key(code) {
+            self.hardware_key_pressed();
+        }
         let keyless_menus = self
             .popup_grab
             .as_ref()
@@ -544,6 +553,11 @@ pub(crate) fn xkb_config(layout: &KeyboardLayout) -> smithay::input::keyboard::X
     }
 }
 
+fn typing_key(code: Keycode) -> bool {
+    let code = code.raw();
+    code < MUTE || (POWER + 1..=COMPOSE).contains(&code)
+}
+
 fn taken_from_anyone(keysyms: &[Keysym], origin: KeyOrigin, held: Modifiers) -> Option<Taken> {
     if let Some(vt) = virtual_terminal(keysyms, origin) {
         Some(Taken::SwitchVt(vt))
@@ -558,7 +572,7 @@ fn taken_from_anyone(keysyms: &[Keysym], origin: KeyOrigin, held: Modifiers) -> 
 }
 
 fn virtual_terminal(keysyms: &[Keysym], origin: KeyOrigin) -> Option<i32> {
-    if origin == KeyOrigin::Remote {
+    if origin != KeyOrigin::Local {
         return None;
     }
     let first = Keysym::XF86_Switch_VT_1.raw();

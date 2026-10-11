@@ -76,6 +76,7 @@ impl State {
             Finger::Nothing => {}
         }
         self.touches.insert(id, finger);
+        self.pressed_by_finger(true);
     }
 
     pub(crate) fn touch_moved(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
@@ -218,6 +219,9 @@ impl State {
 
     pub(crate) fn finger_at(&mut self, at: Point<f64, Logical>) -> Finger {
         if self.locked() {
+            if let Some((_, hit)) = self.keyboard_over_lock_under(at) {
+                return Finger::Surface(hit, at);
+            }
             let hit = self.lock_surface_under(at);
             if hit.is_some() {
                 self.press_lock(at);

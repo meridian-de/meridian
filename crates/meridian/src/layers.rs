@@ -6,6 +6,7 @@ use std::{
     cell::Cell,
     cmp::Reverse,
     sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
 };
 
 use smithay::{
@@ -37,6 +38,7 @@ use crate::{
     animation::{Kind, Pose},
     blackout::Prompt,
     glass::glass_of,
+    on_screen_keyboard,
     render::SurfaceHit,
     shell::output_area,
     state::{Leaving, Shell, State},
@@ -71,16 +73,18 @@ fn restack(surface: &LayerSurface) {
     }
 }
 
-/// The surfaces on a layer of an output, topmost first.
+/// The surfaces on a layer of an output, topmost first: the on-screen
+/// keyboard over the others, as it is for typing into them.
 pub fn stacked(map: &LayerMap, layer: Layer) -> Vec<LayerSurface> {
     let mut surfaces: Vec<LayerSurface> = map.layers_on(layer).rev().cloned().collect();
     surfaces.sort_by_key(|surface| {
-        Reverse(
+        Reverse((
+            surface.namespace() == on_screen_keyboard::NAMESPACE,
             surface
                 .user_data()
                 .get::<Stacked>()
                 .map_or(0, |stacked| stacked.at.get()),
-        )
+        ))
     });
     surfaces
 }
@@ -201,9 +205,24 @@ impl Shell {
     }
 
     /// Whether the layer surfaces of `namespace` are out of sight and reach:
-    /// the desktop icons in tablet mode, where the app grid is the desktop.
+    /// the desktop icons in tablet mode, where the app grid is the desktop,
+    /// and the on-screen keyboard while it is down.
     pub fn layer_hidden(&self, namespace: &str) -> bool {
-        self.tablet && namespace == crate::desktop_icons::NAMESPACE
+        match namespace {
+            crate::desktop_icons::NAMESPACE => self.tablet,
+            on_screen_keyboard::NAMESPACE => self.on_screen_keyboard.down(Instant::now()),
+            _ => false,
+        }
+    }
+
+    /// How far below its place a layer surface `height` tall is drawn and
+    /// touched at `now`: the on-screen keyboard as it slides.
+    pub fn layer_lowered(&self, surface: &LayerSurface, height: i32, now: Instant) -> i32 {
+        if surface.namespace() == on_screen_keyboard::NAMESPACE {
+            self.on_screen_keyboard.lowered(height, now)
+        } else {
+            0
+        }
     }
 }
 
@@ -456,6 +475,7 @@ impl State {
                     &output,
                     self.shell.layers_above(&output),
                     point,
+                    |_| true,
                 )
             })
             .filter(|(surface, _)| {
@@ -463,12 +483,26 @@ impl State {
             })
     }
 
+    pub(crate) fn keyboard_over_lock_under(
+        &self,
+        point: Point<f64, Logical>,
+    ) -> Option<(LayerSurface, SurfaceHit)> {
+        let output = self.output_at(point)?;
+        layer_under(
+            &self.shell,
+            &output,
+            &[Layer::Overlay],
+            point,
+            on_screen_keyboard::over_lock,
+        )
+    }
+
     pub(crate) fn layer_below(
         &self,
         point: Point<f64, Logical>,
     ) -> Option<(LayerSurface, SurfaceHit)> {
         let output = self.output_at(point)?;
-        layer_under(&self.shell, &output, &BELOW, point)
+        layer_under(&self.shell, &output, &BELOW, point, |_| true)
     }
 
     pub(crate) fn exclusive_layer(&self) -> Option<LayerSurface> {
@@ -550,15 +584,19 @@ fn layer_under(
     output: &Output,
     layers: &[Layer],
     point: Point<f64, Logical>,
+    keep: impl Fn(&LayerSurface) -> bool,
 ) -> Option<(LayerSurface, SurfaceHit)> {
     let map = layer_map_for_output(output);
     let within = point - output.current_location().to_f64();
+    let now = Instant::now();
     layers.iter().find_map(|&layer| {
         stacked(&map, layer).into_iter().find_map(|surface| {
-            if shell.layer_hidden(surface.namespace()) {
+            if shell.layer_hidden(surface.namespace()) || !keep(&surface) {
                 return None;
             }
-            let location = map.layer_geometry(&surface)?.loc - surface.geometry().loc;
+            let geometry = map.layer_geometry(&surface)?;
+            let lowered = shell.layer_lowered(&surface, geometry.size.h, now);
+            let location = geometry.loc + Point::from((0, lowered)) - surface.geometry().loc;
             let (hit, at) =
                 surface.surface_under(within - location.to_f64(), WindowSurfaceType::ALL)?;
             let origin = (output.current_location() + location + at).to_f64();

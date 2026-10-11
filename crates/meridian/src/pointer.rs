@@ -262,6 +262,7 @@ impl State {
         }
         if state == ButtonState::Pressed {
             self.super_tap = SuperTap::Up;
+            self.pressed_by_finger(false);
             if self.close_menus_elsewhere(time) {
                 self.closing_press = Some(button);
                 return;

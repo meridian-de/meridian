@@ -121,6 +121,9 @@ enum Command {
     Pointer(Plain),
     /// Whether the desktop is in tablet mode.
     Tablet(Plain),
+    /// Brings the on-screen keyboard up or sends it down, or says whether
+    /// it is up.
+    OnScreenKeyboard(OverviewCommand),
     /// The version of this command and of the compositor running.
     Version(Plain),
     /// Ends the session.
@@ -610,6 +613,7 @@ fn main() -> ExitCode {
         | Command::Lock(Plain { client })
         | Command::Pointer(Plain { client })
         | Command::Tablet(Plain { client })
+        | Command::OnScreenKeyboard(OverviewCommand { client, .. })
         | Command::Test(TestCommand { client, .. }) => msg::ask(&client, &words),
     }
 }

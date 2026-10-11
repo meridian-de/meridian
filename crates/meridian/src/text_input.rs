@@ -182,8 +182,9 @@ impl State {
             return;
         };
         let said = std::mem::take(&mut field.pending);
+        let enabling = said.enabled == Some(true);
         // Enabled, a field starts over from what it says now.
-        field.state = if said.enabled == Some(true) {
+        field.state = if enabling {
             Said::default().then(said)
         } else {
             field.state.then(said)
@@ -211,6 +212,9 @@ impl State {
             (true, true) => self.tell_method(),
             _ => {}
         }
+        if enabling && self.shell.text_input.active.as_ref() == Some(id) {
+            self.text_field_enabled();
+        }
         self.place_method_popups();
     }
 
@@ -237,6 +241,7 @@ impl State {
             .text_input
             .active_field()
             .map(|field| field.state.clone());
+        self.text_field_in_use(said.is_some());
         let Some(method) = &mut self.shell.text_input.method else {
             return;
         };

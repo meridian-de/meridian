@@ -64,6 +64,13 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
     if let Some(Value::Bool(on)) = field("tablet") {
         return Some(format!("Tablet mode is {}", if on { "on" } else { "off" }));
     }
+    if request == "on-screen-keyboard" {
+        let shown = answer["shown"] == true;
+        return Some(format!(
+            "The on-screen keyboard is {}",
+            if shown { "up" } else { "down" }
+        ));
+    }
     if request == "overview" {
         let open = answer["active"] == true;
         return Some(format!(

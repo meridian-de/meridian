@@ -131,6 +131,9 @@ pub enum Request {
     DockReach(i32),
     /// Whether the desktop is in tablet mode.
     TabletMode,
+    /// Brings the on-screen keyboard up or sends it down, if asked, and
+    /// answers whether it is up.
+    OnScreenKeyboard(Option<Switch>),
     /// A device as if it were there, for tests.
     Fake(Fake),
 }
@@ -353,6 +356,9 @@ pub enum Response {
         on: bool,
         device: bool,
     },
+    OnScreenKeyboard {
+        shown: bool,
+    },
     Error(String),
 }
 
@@ -399,6 +405,9 @@ pub enum Event {
         on: bool,
         device: bool,
     },
+    OnScreenKeyboard {
+        shown: bool,
+    },
 }
 
 impl Event {
@@ -413,6 +422,7 @@ impl Event {
             Self::Lock { .. } => ("lock", None),
             Self::Layer { change, .. } => ("layer", Some(change.name())),
             Self::Tablet { .. } => ("tablet", None),
+            Self::OnScreenKeyboard { .. } => ("on-screen-keyboard", None),
         }
     }
 
@@ -502,7 +512,7 @@ impl LayerChange {
 }
 
 /// The kinds of event, as subscribers name them.
-pub const EVENT_KINDS: [&str; 8] = [
+pub const EVENT_KINDS: [&str; 9] = [
     "window",
     "workspace",
     "output",
@@ -511,6 +521,7 @@ pub const EVENT_KINDS: [&str; 8] = [
     "lock",
     "layer",
     "tablet",
+    "on-screen-keyboard",
 ];
 
 pub(crate) struct Subscriber {

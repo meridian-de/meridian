@@ -495,7 +495,7 @@ impl State {
         let dialog = focused.is_some_and(|window| window.parent().is_some());
         let frame = focused.map(crate::window::Window::frame);
         if grabbed || dialog {
-            self.inject_keysym(Keysym::Escape, KeyAction::Tap, KeyOrigin::Local);
+            self.inject_keysym(Keysym::Escape, KeyAction::Tap, KeyOrigin::Gesture);
             return;
         }
         let Some(frame) = frame else {
