@@ -105,7 +105,8 @@ Under the grid are the notifications.
   built-in control opens its page in Settings.
 - The pencil in the top row edits the card in place: drag controls to move
   them, resize them, remove them, add more with Add Controls (Glass, Mute
-  Microphone, Animations, Performance Overlay among them), or Reset to the
+  Microphone, Animations, Performance Overlay, Tablet Mode and Rotation Lock
+  among them), or Reset to the
   default layout. Reset asks for a second click within three seconds.
 - Tiles of your own, buttons and toggles that run commands, are made on the
   Control Center page of Settings and then placed like the others.

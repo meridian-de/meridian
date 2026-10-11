@@ -20,6 +20,8 @@ and install it, how to use it, how its parts fit together, and how to extend it.
   overview, workspaces, the Control Center, notifications and the calendar.
 - [Windows](windows.md): where windows open, moving, resizing, tiling, snap
   layouts, the scratchpad, window rules and X11 apps.
+- [Tablet and touch](tablet-and-touch.md): gestures on the touchscreen,
+  tablet mode, the on-screen keyboard and turning the screen.
 - [The panel and the dock](panel-and-dock.md): their styles and the applets
   placed on them.
 - [Keyboard shortcuts](shortcuts.md): every shortcut the session starts with.

@@ -1,0 +1,119 @@
+# Tablet and touch
+
+Meridian works on a touchscreen as well as with a mouse. A finger on an app
+reaches it as a touch, and the edges of the screen answer swipes. On a
+tablet, or a convertible folded back, tablet mode turns the desktop into one
+made for fingers: every window fills the screen, the app grid is the home
+screen, the screen turns with the device, and the on-screen keyboard comes up
+for any text field.
+
+## Tablet mode
+
+Left to follow the device, tablet mode turns on when a convertible's hinge
+says it is folded back, or when a tablet or a detachable has a touchscreen and
+no keyboard with letter keys attached. A laptop or a desktop never turns to it
+on its own, since a security key or a remote announces itself as a keyboard
+too. The Tablet Mode tile in the Control Center holds it on or off; clicked
+again where the device would have it anyway, it goes back to following the
+device. The setting underneath is `tablet-mode` in `org.meridian.behaviour`:
+`auto`, `on` or `off`.
+
+In tablet mode:
+
+- Every app window is maximized, and put back as it was when tablet mode ends.
+  Dialogs, pictures in picture and windows of a single size keep their size.
+- The app grid is the home screen, under the windows and always there. Going
+  home moves the windows aside to show it.
+- The desktop's icons are hidden.
+- The built-in display turns with the device, unless the rotation lock holds
+  it (see below).
+- The on-screen keyboard comes up for every text field that comes into use,
+  however it was focused.
+
+## Gestures on the touchscreen
+
+A finger landing on an edge of the screen waits until it is clear whether it
+swipes in. If it rests there instead, it reaches what is under it, so buttons
+along the edges still work.
+
+| Gesture | What it does |
+| --- | --- |
+| One finger down from the top | Opens the Control Center |
+| One finger up from the bottom, in tablet mode | Goes home |
+| One finger in from the left or right, in tablet mode | Goes back: Escape for a menu or a dialog, otherwise the back button over the window |
+| Two fingers up from the bottom | Brings out a hidden dock for a while |
+| Three or more fingers up or down | Opens or closes the overview, as on a touchpad |
+| Three or more fingers sideways | Moves between workspaces |
+
+Two fingers anywhere else reach the app, so pinching to zoom a picture or a
+map works as the app has it.
+
+## The on-screen keyboard
+
+`meridian-keyboard` shows the keys on a plate along the bottom of the screen,
+which slides up when a text field comes into use after a finger touched the
+screen, and for any text field in tablet mode. A key pressed on a hardware
+keyboard sends it down, as does the text field going out of use, the key with
+the arrow down, or a swipe down across the keys. It also shows over the lock
+screen, to type the password with.
+
+As it comes up, the window in use glides up with it, without being resized,
+until the text cursor is above the keys. Once the keys are up, a window that
+fills the screen is fitted into the room above them. Going down, the room is
+given back and a floating window glides back where it was.
+
+### Typing
+
+The letters are those of the keyboard layout in use, read from the session's
+layouts, so switching layout switches the keys too; with more than one layout,
+a key beside the smiley switches between them. Text goes into apps through the
+input method where the text field takes one, and as key presses everywhere
+else, such as in a terminal.
+
+- **Shift** gives one capital; tapped twice quickly it stays on. A field that
+  asks for it starts each sentence with a capital.
+- **A long press** on a letter offers its accented forms, ö or ñ or ł, above
+  it.
+- **Backspace** held goes on deleting.
+- **?123** turns to the numbers and the common symbols, and from there to more
+  symbols and to a page of keys with no text: Escape, Tab, the arrows, Home,
+  End, Page Up and Down, Delete, and Ctrl, Alt and Super held for the next key.
+  A field for numbers or a PIN opens on the numbers.
+- **The smiley** turns to a page of emoji, the ones picked last first, with a
+  button for each group along the bottom. The emoji picked are kept alike with
+  the shell's emoji picker.
+- **The clipboard key**, on the numbers page, opens the clipboard history.
+
+### Swipes on the keys
+
+| On the keys | What it does |
+| --- | --- |
+| A swipe left across them | Deletes the word before the cursor |
+| A swipe down | Sends the keyboard down |
+| A finger slid along the space bar | Moves the text cursor a character at a time |
+
+### Floating and split
+
+Pinched together with two fingers, the keyboard becomes a small one that
+floats over the windows and takes no room from them. The handle under its keys
+drags it anywhere on the screen, and spreading two fingers on it docks it along
+the bottom again. Spread apart while docked, the keys split into two halves
+at the sides, for typing with the thumbs; pinched, they come back together.
+
+From scripts or a shortcut, `meridian on-screen-keyboard on`, `off` or
+`toggle` brings the keyboard up or sends it down.
+
+## Turning the screen
+
+In tablet mode the built-in display follows the device's orientation as the
+accelerometer tells it, through iio-sensor-proxy on the system bus. With no
+built-in display, the only display turns instead. The picture from before
+stays where it was while the apps lay themselves out for the new orientation,
+then fades into it. Fingers on the touchscreen, and a pen drawing on the
+screen itself, turn with the display, and the keyboard and the home screen lay
+out their keys and pages for it. The accelerometer is only read while it can
+turn the display.
+
+The Rotation Lock tile in the Control Center holds the screen as it is, turned
+or not; its setting is `rotation-locked` in `org.meridian.behaviour`. Leaving
+tablet mode turns the display back to how it was before.
