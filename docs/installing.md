@@ -1,0 +1,124 @@
+# Installing
+
+Meridian is built from source with Cargo and installed with `just`. There are no
+releases or packages yet.
+
+## What the build needs
+
+- Rust 1.92 or newer, with Cargo
+- [`just`](https://github.com/casey/just)
+- `blueprint-compiler`, for the Settings app's interface
+- gettext (`msgfmt`, `xgettext`), for the translations and desktop entries
+- clang, for the bindings some crates generate
+- the development packages of GTK 4.22, libadwaita 1.9, gtk4-layer-shell,
+  libinput, libseat, libdrm, GBM, libdisplay-info, PipeWire, Opus, PAM,
+  systemd's libudev, Wayland and xkbcommon
+
+On Fedora these come from `dnf`; package names follow the libraries above
+(`gtk4-devel`, `libadwaita-devel`, `libinput-devel` and so on).
+
+At run time a few more things are used when they are there:
+
+- **Xwayland**, for X11 apps. Meridian starts and manages it itself.
+- **A Vulkan driver with video encoding**, for recording the screen on the
+  GPU in H.265 or H.264. Fedora's own Mesa leaves the encoders out; RPM
+  Fusion's `mesa-vulkan-drivers-freeworld` has them. Without them, recordings
+  are encoded in H.264 on the CPU by **openh264**, which then has to be
+  installed.
+- **The Meridian sound theme**, packaged on its own. Without it the
+  freedesktop sound theme plays.
+- **Spiral**, the file manager, which also draws the desktop's icons and
+  answers the file chooser portal. Without it, the GTK file chooser is used
+  and the desktop has no icons.
+- **evolution-data-server**, for events in the calendar.
+- **NetworkManager**, **BlueZ**, **UPower**, **power-profiles-daemon**,
+  **WirePlumber** and **logind**, behind the Control Center and Settings.
+  A page or control whose service is missing is left out rather than shown
+  broken.
+
+## Building
+
+    just build
+
+This is a release build of every program, `cargo build --release --locked`,
+told where the translations will be installed. It leaves everything in
+`target/release`.
+
+## Installing
+
+    sudo just install                          # prefix /usr
+    sudo systemctl enable --force meridian-dm  # the login screen, in place of the one there was
+
+`just install` only copies what the build left in `target/release`; it never
+builds. The two steps can therefore run as different users, for instance
+building in a container and installing on the host from the same folder.
+
+The default prefix is `/usr`. Another one is given as
+`sudo just prefix=/usr/local install`. The PAM files, the udev rule and the
+kernel module list go under `/etc` whatever the prefix, as nothing reads them
+from `/usr/local`. Distributions without `/usr/libexec` pass their own, as
+`libexec=/usr/lib/meridian`, and `PAM_MODULE_DIR` names where PAM looks for
+modules when it is not `/usr/lib64/security`.
+
+What gets installed:
+
+- the programs in the prefix's `bin`: `meridian` (the compositor and its
+  command), `mdm` (the display manager), `meridian-greeter`, `meridian-lock`,
+  `meridian-shell`, `meridian-settings` and `meridian-recorder`
+- the helpers in `libexec`: `meridian-daemon`, `meridian-dmem`,
+  `meridian-keyring`, `meridian-polkit-agent` and `xdg-desktop-portal-meridian`
+- the settings schemas, the portal configuration, the session's desktop entry
+  in `wayland-sessions`, the Settings app's desktop entry and the translations
+- the systemd units: `meridian-dm.service` and `meridian-dmem.service` for
+  the system, and for each user the session target, the parts of the session
+  and the keyring's sockets
+- the PAM services `meridian-login`, `meridian-greeter` and `meridian-lock`,
+  and the keyring's PAM module `pam_meridian_keyring.so`
+- the udev rule and module list that let the session's user set the
+  brightness of displays plugged in by cable (DDC/CI over `i2c-dev`)
+- shell completions for `meridian` in bash, zsh and fish
+
+`DESTDIR` stages an install for packaging; the caches (schemas, icons, desktop
+database) and the system steps (users, tmpfiles, enabling `meridian-dmem`) are
+then left to the package manager.
+
+## The login screen
+
+`systemctl enable --force meridian-dm` makes mdm, Meridian's display manager,
+the one the computer starts, in place of whichever was enabled. It shows the
+login screen on every display and starts the session of whoever logs in. If it
+fails to start, a text login takes its place on the first console.
+
+Meridian also appears as a session in other display managers, through
+`/usr/share/wayland-sessions/meridian.desktop`, which runs `meridian --session`.
+
+## Trying it without logging in
+
+From a text console, `meridian` runs on the displays directly. Inside another
+Wayland or X11 session it opens in a window instead, which is handy for trying
+things out:
+
+    just run
+
+runs the debug build that way, with the settings schemas compiled into
+`target/schemas` so nothing has to be installed. `meridian --outputs 2
+--output-size 1280x720` opens two windows, each standing in for a display.
+
+## After an install
+
+The parts of the session keep running the build they started with. A new
+build runs after the next login, or once each part is restarted:
+
+    systemctl --user restart meridian-shell meridian-polkit-agent meridian-daemon meridian-portal
+
+`meridian-lock` and `meridian-keyring` are better left until the next login:
+restarting the keyring locks every keyring until it is unlocked again. The
+compositor itself only changes with a new session. See [the session](session.md)
+for what each part is.
+
+## Uninstalling
+
+    sudo just uninstall
+
+removes what `install` put in place, with the same prefix. Before that,
+enable another display manager if mdm is the one in use.

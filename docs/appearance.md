@@ -1,0 +1,75 @@
+# Appearance
+
+The look is set on three pages of Settings: Appearance, Themes and Fonts.
+
+## Light and dark
+
+Appearance offers two cards, Light and Dark. "Dark Style on a Schedule" switches
+between them at the hours you set, by default dark from 20:00 to 07:00. Dark
+Style is also a control in the Control Center.
+
+**Always Dark**, under Shell, keeps the panel, the dock and their menus dark in
+the light style too.
+
+## Accent colour
+
+Pick one of nine colours, or **From Wallpaper**. From Wallpaper takes one accent
+from the light style's picture and one from the dark one's, and the accent
+follows the style. It keeps the picture's main hue but takes a lightness that
+stands apart from the picture, with text on it readable. Apps that only know
+the nine named accents are given the nearest one.
+
+## Wallpaper
+
+The Background grid lists the system's wallpapers and your own; Add Picture, or
+dropping image files on the grid, adds more. With "Different in Dark Style" on,
+each style has a picture of its own: the Light / Dark switch in the group's
+header picks which style's choice the grid shows. Picture Position decides how
+a picture that does not fill the display is placed, and Color what fills the
+rest. Spiral's menu of a picture can also set it as the wallpaper.
+
+Pictures added are copied into `~/.local/share/backgrounds`.
+
+## Glass
+
+The panel, the dock, the Control Center, menus, cards and the compositor's own
+surfaces (Alt+Tab, snap layouts, the scratchpad) are made of glass: frosted,
+tinted, with a thin rim. Under Shell on the Appearance page:
+
+- **Glass** on or off. Off, every surface takes an opaque look that follows
+  the style. Glass is also a control for the Control Center.
+- **Clarity**, from frosted to as clear as keeps text readable.
+- **Tint with Accent**, off by default, with a strength. The tint stays slight
+  even at full strength, and rims and text stay neutral.
+
+Apps can draw the same glass as the shell over Meridian's glass protocol; the
+colours they need are installed in `/usr/share/meridian/glass.css`.
+
+## Windows
+
+The Windows group sets which buttons titlebars show and on which side. By
+default they are minimize, maximize and close, at the right; the maximize
+button is where snap layouts open.
+
+## Themes
+
+The Themes page sets the icon theme, the theme of GTK 3 apps, and the cursor:
+its theme, shown as tiles of each theme's pointer, hand and text cursor, and its
+size. "Different in Dark Style" gives each style a cursor theme of its own.
+
+## Fonts
+
+The Fonts page sets the interface, document, monospace and titlebar fonts, each
+button showing its font, and hinting, antialiasing and a text scaling factor.
+
+## Animations
+
+The Animations group turns animations on or off, sets how fast they play, from
+half as fast to twice as fast, and how windows minimize: scale or magic lamp.
+Animations is also a control for the Control Center.
+
+Meridian's animations run on a few shared springs. Menus and cards are there at
+once and fade out; windows open at once and fade out when closed; dialogs fade
+in growing slightly. Nothing bounces past where it settles, and no animation
+holds up what you do while it plays. With animations off, glass is still there
+from a card's first frame and only what is on it fades.

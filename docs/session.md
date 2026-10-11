@@ -1,0 +1,103 @@
+# The session
+
+A Meridian session is the compositor, `meridian --session`, and a handful of
+programs it starts as systemd user units. Each runs as its own process, so a
+crash in one never takes the others down, and systemd brings it back.
+
+## From the login screen to the desktop
+
+1. **mdm**, the display manager, runs as a system service. It starts a
+   compositor of its own for the login screen, `meridian --greeter`, which
+   runs no shortcuts and no X11, and shows `meridian-greeter` on every
+   display.
+2. You log in. mdm checks the password through PAM (the `meridian-login`
+   service), opens a logind session, and starts the desktop chosen on the
+   login screen, Meridian unless you picked another.
+3. **The compositor** starts on the displays. It names the session in the
+   environment (`XDG_CURRENT_DESKTOP=meridian`, `WAYLAND_DISPLAY`,
+   `MERIDIAN_SOCKET`, `SSH_AUTH_SOCK` and a few more), hands that environment
+   to D-Bus and systemd so that apps they start can find the session, and
+   starts `meridian-session.target`.
+4. **The target** binds `graphical-session.target` and brings up the parts
+   below. The displays start black and the desktop comes out from under that
+   curtain, so one session never cuts straight to the next.
+5. **Autostart**: the desktop entries in `~/.config/autostart` and the
+   system's autostart folders that are meant for this desktop start, each in
+   a systemd scope of its own. An entry in your folder with the same name as
+   a system one stands in for it, which is how a system entry is turned off;
+   Settings > Autostart does this for you.
+
+## The parts
+
+| Unit | What it is |
+| --- | --- |
+| `meridian-shell` | The panel, the dock, the Control Center, Search, the app grid, notifications, the screenshot tool and the pickers |
+| `meridian-lock` | The lock screen, ready before it is needed |
+| `meridian-polkit-agent` | The password dialog polkit asks for, and the keyring's prompts |
+| `meridian-keyring` | The secret store and ssh agent; started by its sockets |
+| `meridian-daemon` | Sound, the desktop's sounds and display brightness, over D-Bus; started when first asked |
+| `meridian-portal` | `xdg-desktop-portal-meridian`, the portal backend; started when first asked |
+
+`meridian-dmem` is a system service rather than a part of the session: it is
+root's half of keeping graphics memory for the app in use (see
+[performance](performance.md)).
+
+Every part follows one policy, set in a drop-in shared by all of them:
+systemd is told when the part is ready, watches it while it runs (a part that
+stops answering for 30 seconds is restarted), and starts it again a second
+after it ends, however it ended. A part ending with status 1 is the exception:
+that is what a GTK program does when the compositor has gone, and it comes back
+with the next session.
+
+The compositor does not watch the parts itself. systemd already has the
+watchdog, the restart limits, a journal for each part and
+`systemctl --user restart`, all of which a compositor-made watcher would have
+to repeat.
+
+## Logs
+
+Each part logs to the journal under its own unit:
+
+    journalctl --user -u meridian-shell -b
+    journalctl --user -u meridian-keyring -f
+
+Started by mdm, the compositor writes to mdm's own log, along with the login
+screen:
+
+    journalctl -b -u meridian-dm
+
+Every program reads `RUST_LOG` for how much it says, as in
+`RUST_LOG=debug` or `RUST_LOG=meridian::render=trace`. For a part, set it in a
+drop-in made with `systemctl --user edit meridian-shell`.
+
+## Restarting a part
+
+    systemctl --user restart meridian-shell
+
+restarts a part with whichever build is installed. The keyring is the one to
+leave alone: restarting it locks every keyring until something unlocks it
+again. The lock screen can be restarted while unlocked.
+
+## How apps are started
+
+Apps started from the dock, Search, the app grid, shortcuts and
+`meridian spawn` each go into a systemd scope of their own,
+`app-meridian-<app id>-<pid>.scope`, as the freedesktop conventions name
+them. That is what lets Meridian give the app in use more CPU time and graphics
+memory than the apps next to it, and lets `systemctl --user` show and stop
+apps one by one. They are started by a small process Meridian forks before it
+takes realtime scheduling, so apps never inherit the compositor's limits.
+
+## X11 apps
+
+Meridian runs Xwayland itself and is its window manager. Xwayland starts with
+the session and draws at the largest scale of the displays; Meridian shows its
+buffers pixel for pixel, so X11 apps and games are sharp and at native
+resolution. An X11 app that reads neither `Xft.dpi` nor `GDK_SCALE` looks small
+on a scaled display. See [windows](windows.md#x11-apps) for how X11 windows are
+framed.
+
+## Ending the session
+
+Log Out in the Control Center or in Search, or `meridian quit`, ends it. The desktop goes under its curtain,
+the logout sound plays, and the parts stop with `graphical-session.target`.

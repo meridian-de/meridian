@@ -1,0 +1,123 @@
+# Settings
+
+The Settings app, `meridian-settings`, has a sidebar of pages in five sections.
+`meridian-settings PAGE` opens one directly, by the name given after each page
+below, as in `meridian-settings window-rules`. Search finds the pages too.
+
+## Devices
+
+- **Displays** (`displays`): resolution, refresh rate, scale, orientation,
+  arrangement, VRR, night light and brightness. See [displays](displays.md).
+- **Wi-Fi** (`wifi`): the switch, networks in reach, known networks, Other
+  Network to join a hidden one, and for each network its details: address,
+  router, DNS, signal, band, auto-join, metered, private address, the password
+  and a QR code to join from a phone.
+- **Network** (`network`): wired connections, mobile broadband and VPNs, each
+  with its details; Tailscale (status, exit node, this machine's address on the
+  tailnet, peers online); the virtual networks of libvirt, read only; and the
+  proxy, which apps read from the desktop's proxy settings.
+- **Bluetooth** (`bluetooth`): devices, with their battery where they report
+  it, pairing, and for each device rename, connect, trust and forget. The
+  computer's own Bluetooth name can be changed, and it is visible to others
+  while the page is open. Pairing requests are answered by the shell, so they
+  show whoever started the pairing.
+- **Sound** (`sound`): output and input devices with their volume, a live
+  level inside each slider while the page is shown, balance, Test Speakers
+  for each channel, the device profile (as HDMI or analog, A2DP or HFP), and
+  Louder Than 100%. Under Alerts: the desktop's sounds, the sound theme, their
+  volume and apps' bells; under Volume Keys, how far each press goes. The Apps row
+  opens a dialog of the apps playing and recording, each with its volume,
+  mute and the device it plays on, remembered for that app.
+- **Power** (`power`): the power mode, the battery percentage in the panel,
+  when the screen blanks, when the computer suspends (on battery after 15
+  minutes by default, never while plugged in), and what the power button
+  does.
+- **Keyboard** (`keyboard`): layouts, in the order the layout shortcut goes
+  through them, and key repeat.
+- **Keyboard Shortcuts** (`shortcuts`): every shortcut, your own and those
+  apps asked for. See [shortcuts](shortcuts.md).
+- **Mouse & Touchpad** (`mouse`): the primary button, pointer speed,
+  acceleration and natural scrolling for the mouse; for the touchpad, disable
+  while typing, tap to click, scrolling and the secondary click.
+
+## Look
+
+- **Appearance** (`appearance`), **Themes** (`themes`) and **Fonts** (`fonts`):
+  see [appearance](appearance.md).
+
+## Desktop
+
+- **Panel** (`panel`) and **Dock** (`dock`): their styles and applets. See
+  [the panel and the dock](panel-and-dock.md).
+- **Control Center** (`control-center`): tiles of your own, each a button
+  that runs a command or a toggle with an on command, an off command and a
+  command that tells whether it is on (on while it exits with 0; the first
+  line it prints shows under the title). The card itself is arranged in the
+  Control Center.
+- **Notifications** (`notifications`): Do Not Disturb, by hand and on a
+  schedule, notifications on the lock screen, and what each app may do.
+- **Behaviour** (`behaviour`): how windows answer the pointer (edge tiling,
+  snap layouts, cascading, the Super button bindings, tile gaps), terminal
+  swallowing, the hot corner and what the overview shows, desktop icons, Num
+  Lock at start, the performance overlay, putting the focused app first, and
+  where and how screenshots and recordings are saved.
+- **Multitasking** (`multitasking`): workspaces as many as are used, or a
+  fixed number.
+- **Window Rules** (`window-rules`): see [windows](windows.md#window-rules).
+
+## Apps
+
+- **Search** (`search`): whether Search works out sums, finds windows, and
+  finds pages of Settings.
+- **Default Apps** (`default-apps`): the app for links, mail, events, music,
+  videos, pictures, folders and text, and the terminal.
+- **Autostart** (`autostart`): what starts at login. Add your own from the
+  installed apps; turning off a system entry hides it for you alone.
+
+## System
+
+- **Date & Time** (`date-time`): the clock, set from the network or by hand,
+  the time zone, and the world clocks the calendar shows.
+- **Screen Time** (`screen-time`): off by default. Once on, how long the screen
+  is in use each day and how long each app is in front, for the last seven
+  days. It counts only while a display is lit and the session unlocked, keeps
+  four weeks, and forgets everything when turned off.
+- **Privacy & Security** (`privacy`): Screen Lock (automatic lock, its delay,
+  and Lock When Switching Away), the screen sharing and remote control apps
+  may start again without asking, each to be forgotten, the keyrings, saved
+  passwords and ssh keys. See
+  [keyring](keyring.md).
+
+## Underneath: GSettings
+
+Settings writes everything to GSettings; Meridian has no configuration file.
+Its own schemas are:
+
+| Schema | What it holds |
+| --- | --- |
+| `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
+| `org.meridian.behaviour` | Windows, tiling, the overview, screenshots, recording, idle suspend, window rules |
+| `org.meridian.control-center` | The Control Center's layout and custom tiles |
+| `org.meridian.displays` | Kept display setups, VRR, night light, brightness |
+| `org.meridian.dock` | Pinned apps, visibility, the dock's applets, the app grid's order, Search |
+| `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
+| `org.meridian.notifications` | The Do Not Disturb schedule |
+| `org.meridian.panel` | The panel's style, width and layouts, applets enabled and their settings |
+| `org.meridian.sound` | Volume step, louder than 100%, the desktop's sounds' volume |
+| `org.meridian.workspaces` | Dynamic workspaces |
+
+Next to them, the session reads and writes the desktop's shared schemas
+(`org.gnome.desktop.interface`, `org.gnome.desktop.wm.keybindings`,
+`org.gnome.desktop.sound` and others) that apps already follow, so the colour
+scheme, fonts, cursor and the like reach every app. A Meridian session changes
+two of their defaults: the Meridian sound theme, and titlebars with minimize,
+maximize and close.
+
+Any key can be read or set from a terminal, and the session follows at once:
+
+    gsettings list-recursively org.meridian.dock
+    gsettings set org.meridian.behaviour tile-gap-inner 12
+    gsettings reset org.meridian.panel style
+
+`gsettings describe SCHEMA KEY` explains a key. Keys are never renamed once
+they exist, so what you set survives updates.

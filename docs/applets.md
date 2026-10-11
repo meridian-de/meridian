@@ -1,0 +1,192 @@
+# Writing applets
+
+An applet of your own is a folder with a manifest, `applet.ini`, and a program
+in any language. The shell runs the program and reads what it shows as lines of
+JSON on its standard output; clicks, menu picks and the applet's settings come
+to it as lines of JSON on its standard input. The program runs in a process of
+its own, so a crash stays in the applet.
+
+Applets go on the panel, and in the dock if the manifest says so. Each placed
+instance runs its own copy of the program, with its own settings.
+
+## A first applet
+
+`~/.local/share/meridian/applets/uptime/applet.ini`:
+
+    [Applet]
+    Id=someone/uptime
+    Name=Uptime
+    Description=How long the computer has been on
+    Icon=preferences-system-time-symbolic
+    Exec=uptime.py
+
+    [Setting minutes]
+    Type=switch
+    Name=Show Minutes
+    Default=true
+
+`~/.local/share/meridian/applets/uptime/uptime.py`, made executable:
+
+    #!/usr/bin/python3
+    import json, os, sys, threading, time
+
+    minutes = True
+
+    def show():
+        seconds = float(open("/proc/uptime").read().split()[0])
+        hours, rest = divmod(int(seconds) // 60, 60)
+        label = f"{hours}h {rest}m" if minutes else f"{hours}h"
+        print(json.dumps({"label": label, "tooltip": "Up since boot"}), flush=True)
+
+    def listen():
+        global minutes
+        for line in sys.stdin:
+            event = json.loads(line)
+            if event["event"] == "settings":
+                minutes = event["settings"]["minutes"]
+                show()
+        os._exit(0)  # standard input closed: the applet was removed
+
+    threading.Thread(target=listen, daemon=True).start()
+    while True:
+        show()
+        time.sleep(30)
+
+In Settings > Panel, the applet is listed under the local folder's source.
+Enable it, then Add Applet and place it. Applets put in that folder by hand show
+up once Settings or the shell looks again, at the latest after a restart.
+
+## The manifest
+
+`applet.ini` is a key file, as desktop entries are:
+
+| Key | |
+| --- | --- |
+| `Id` | `author/name`, unique; required. A second instance is `author/name#2`. |
+| `Name` | Shown in Settings and as the tooltip by default; required. `Name[de]=` and the like translate it. |
+| `Description` | Shown in the Add Applet list; translatable. |
+| `Icon` | An icon name from the theme, shown until the program says otherwise. |
+| `Exec` | The program, a path inside the folder; required. |
+| `Places` | `panel;` (the default) or `panel;dock;`. |
+
+Each setting is a group `[Setting KEY]`, drawn as a row of the applet's settings
+in the order the groups come:
+
+| `Type` | Value | Other keys |
+| --- | --- | --- |
+| `text` | a string | |
+| `switch` | `true` or `false` | |
+| `number` | a whole number | `Min`, `Max` (0 and 100 unless given) |
+| `choice` | one of `Choices` | `Choices=a;b;c;`, `ChoiceNames=A;B;C;` (translatable) |
+| `color` | `#rrggbb` | |
+| `file` | a path, chosen in a file dialog | |
+| `timezone` | an identifier such as `Asia/Tokyo`, empty for local time | |
+
+Every setting takes `Name` (translatable) and `Default`. A value kept that the
+setting does not take, a number out of range say, is replaced by the default.
+
+## Running
+
+The program runs with its folder as the working directory, and with:
+
+- `MERIDIAN_APPLET_INSTANCE`: the instance, as `someone/uptime#2`;
+- `MERIDIAN_APPLET_PLACE`: `panel` or `dock`.
+
+It inherits the session's environment otherwise. It is started when placed on
+any display, stopped when removed, and stopped when standard input closes, which
+it should take as the sign to exit.
+
+A program that ends is started again after a second, then after five. One that
+ends three times in a minute is left broken: its icon shows an error, and its
+tooltip the last line it wrote to standard error. Write errors there.
+
+## What it shows
+
+Each line on standard output is a JSON object, at most a mebibyte long, saying
+what changed. A key left out stays as it was; `null` clears it.
+
+| Key | |
+| --- | --- |
+| `icon` | An icon name, or the absolute path of a picture |
+| `label` | Text beside the icon on the panel |
+| `tooltip` | Shown while the pointer rests on it |
+| `urgent` | `true` asks for attention |
+| `menu` | A list of menu items |
+| `card` | A card, drawn in the shell's own look |
+
+A menu item is `{"id": "refresh", "label": "Refresh"}`, with `"checked": true`
+or `false` for a check item, `{"separator": true}`, or
+`{"label": "More", "submenu": [...]}`.
+
+A card is `{"title": "...", "widgets": [...]}`, its widgets one under the
+other:
+
+| `type` | Fields |
+| --- | --- |
+| `label` | `text`, `style`: `title` or `dim` |
+| `row` | `icon`, `title`, `subtitle`, `id`, and `switch` (true or false) or `button` (its label) |
+| `slider` | `id`, `value`, `min`, `max`, `step` |
+| `progress` | `value`, from 0 to 1 |
+| `image` | `path` |
+| `buttons` | `buttons`: a list of `{"id", "label"}` |
+| `separator` | |
+| `list` | `id`, `items`: a list of `{"id", "title", "subtitle"}` |
+
+A primary click opens the card while there is one, else the menu; a secondary
+click opens the menu.
+
+## What it hears
+
+One JSON object a line on standard input:
+
+    {"event": "settings", "settings": {"minutes": true}}
+    {"event": "click", "button": 2}
+    {"event": "scroll", "dx": 0.0, "dy": 1.0}
+    {"event": "menu", "id": "refresh"}
+    {"event": "menu", "id": "metric", "checked": false}
+    {"event": "opened"}
+    {"event": "card", "id": "alerts", "active": false}
+    {"event": "card", "id": "volume", "value": 0.55}
+    {"event": "card", "id": "go"}
+    {"event": "card", "id": "city", "item": "lviv"}
+    {"event": "closed"}
+
+The settings come first, and again whenever they change. A `click` comes only
+while there is neither a card nor a menu to open, and for the middle button.
+`opened` and `closed` follow the card, so the program can refresh what it shows
+while someone looks.
+
+## Sources and trust
+
+Applets are found in sources, listed in Settings > Panel:
+
+- `~/.local/share/meridian/applets`, always: a folder of applet folders,
+  which run as they are;
+- folders you add, each a folder of applets or itself one applet;
+- git repositories you add. A repository is cloned into
+  `~/.cache/meridian/applets`, without git ever asking for a password.
+
+Being found does not run an applet. Enabling one asks once, showing where it
+comes from and, for a repository, the commit. An applet from a repository runs
+from a checkout of the commit you approved, in
+`~/.local/state/meridian/applets`. Update fetches the repository and lists the
+new commits; approving them moves every applet enabled from it to the newest
+commit. Nothing is fetched in the background.
+
+Applets are not sandboxed: they run as you, with your files and network.
+Useful applets need that, and a sandbox from manifest permissions would mostly
+be asked to allow everything. Read an applet before enabling it.
+
+Removing a source disables its applets; their places stay, shown as not found.
+
+## Making an applet easy to install
+
+- Keep it in its own folder, or one folder per applet in a repository, so it
+  can be added as a source as it is.
+- Ship what it runs: nothing is built or installed when it is enabled. An
+  interpreted program needing only what the system has (`python3` and its
+  standard library, the shell) runs everywhere at once.
+- Translate the manifest with `Name[xx]=`, and what the program says by the
+  locale in `LC_ALL`, `LC_MESSAGES` or `LANG`.
+- Print only when something changed, and keep lines small: each one is read
+  and drawn by the shell.

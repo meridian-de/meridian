@@ -8,6 +8,8 @@ screen sharing and remote input, a polkit agent, and small daemons for sound,
 brightness and how much video memory the focused app keeps. X11 apps run in Xwayland,
 which the compositor starts and manages.
 
+The [documentation](docs/README.md) covers installing, using and extending it.
+
 ## Building and installing
 
     just build

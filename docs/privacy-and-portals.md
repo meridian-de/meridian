@@ -1,0 +1,69 @@
+# Privacy and portals
+
+Sandboxed apps reach the screen, input and secrets only through portals, which
+ask you first. Meridian's portal backend, `xdg-desktop-portal-meridian`, answers
+these for the Meridian session:
+
+| Portal | What it does here |
+| --- | --- |
+| Screenshot | A screenshot, through Meridian's screenshot tool, and picking a colour |
+| ScreenCast | Sharing a display, a window or an area, with a picker to choose |
+| RemoteDesktop | Letting an app control the keyboard and pointer, alongside screen sharing |
+| InputCapture | Handing the keyboard and pointer to an app once the pointer crosses the edge of the layout, as apps sharing them with another computer do |
+| GlobalShortcuts | Shortcuts an app gets whatever window is in front, after you choose the keys |
+| Clipboard | The clipboard, for remote desktop sessions |
+| Secret | A secret of the app's own, kept in the [keyring](keyring.md) |
+| Settings | The colour scheme, the accent colour and other appearance settings |
+| Access | Asking whether an app may do something |
+
+File choosers are Spiral's where it is installed, else GTK's.
+
+## Screen sharing
+
+When an app asks to share the screen, a picker offers the displays and windows.
+"Remember this selection" is off each time: turned on, the app may share the
+same again later without asking. Remembered choices are listed in Settings >
+Privacy & Security, each with Forget; an app's own selector (OBS's Open
+Selector, say) changes what it shares.
+
+While the screen is shared, the panel shows a display among the privacy
+indicators. Its menu offers Stop, which ends every screen cast and remote
+desktop session the portal holds.
+
+## Remote control
+
+While an app controls input through the portal, the panel shows a remote control
+icon beside the screen sharing one, with the same Stop.
+
+Emulated input never switches virtual terminals, so a remote session cannot
+reach another session's terminal. Devices made with uinput look like real
+hardware to Meridian and behave as real keyboards do.
+
+## What captures leave out
+
+Meridian's password prompts (the keyring and polkit) and the lock screen are
+black in every capture: screenshots, recordings, screen sharing, and remote
+desktop, which then types into them blind. The display itself still shows them.
+
+A window rule's "Hidden From Screen Captures" does the same for any app, as for
+a password manager. See [window rules](windows.md#window-rules).
+
+## Microphone and camera
+
+The panel shows a microphone while any app records sound and a camera while one
+films. While an app records, the Control Center's sound slider gains a
+microphone row with mute and the input volume. Settings > Sound lists the apps
+recording.
+
+## The clipboard
+
+The clipboard history keeps text only, in memory only, and leaves out what
+password managers copy. Clients that may manage the clipboard for everyone
+(clipboard managers) reach it only when unsandboxed.
+
+## Wayland globals
+
+The Wayland interfaces that reach beyond an app's own windows, screen capture,
+the session lock, input methods, display power, gamma and clipboard managers
+among them, are offered only to unsandboxed clients. A Flatpak app does not see
+them at all, and goes through the portals above instead.
