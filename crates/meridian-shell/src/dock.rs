@@ -9,6 +9,7 @@ mod devices;
 mod dot;
 mod items;
 mod preview;
+mod programs;
 mod row;
 mod shuffle;
 mod stack;
@@ -48,6 +49,7 @@ const MINIMIZED_KEY: &str = "minimized:";
 const STACK_KEY: &str = "stack:";
 const LAUNCHER_KEY: &str = "launcher:";
 const TRASH_KEY: &str = "trash:";
+const PROGRAM_KEY: &str = "program:";
 const HIDE_DELAY_MSEC: u64 = 400;
 const SPACING: f64 = 2.0;
 const PLATE_PADDING: i32 = 4;
@@ -153,6 +155,7 @@ pub struct Dock {
     minimized: RefCell<Vec<Rc<Item>>>,
     stacks: RefCell<Vec<Rc<Item>>>,
     devices: RefCell<Vec<Rc<Item>>>,
+    programs: RefCell<Vec<Rc<Item>>>,
     minimized_order: RefCell<Vec<u32>>,
     shown_here: RefCell<Vec<u32>>,
     sent: RefCell<HashMap<u32, Rect>>,
@@ -320,6 +323,7 @@ impl Dock {
             minimized: RefCell::default(),
             stacks: RefCell::default(),
             devices: RefCell::default(),
+            programs: RefCell::default(),
             minimized_order: RefCell::default(),
             shown_here: RefCell::default(),
             sent: RefCell::default(),
@@ -551,12 +555,18 @@ impl Dock {
     }
 
     fn all_items(&self) -> Vec<Rc<Item>> {
-        [&self.items, &self.minimized, &self.stacks, &self.devices]
-            .into_iter()
-            .flat_map(|items| items.borrow().clone())
-            .chain(self.show_apps.borrow().clone())
-            .chain(self.trash.borrow().clone())
-            .collect()
+        [
+            &self.items,
+            &self.minimized,
+            &self.stacks,
+            &self.devices,
+            &self.programs,
+        ]
+        .into_iter()
+        .flat_map(|items| items.borrow().clone())
+        .chain(self.show_apps.borrow().clone())
+        .chain(self.trash.borrow().clone())
+        .collect()
     }
 
     fn app_at(&self, x: f64) -> Option<Rc<Item>> {
@@ -975,6 +985,7 @@ impl Dock {
         }
         let (stacks, shown_stacks) = self.reuse_stacks(&mut arrived);
         let (devices, shown_devices) = self.reuse_devices(&mut arrived);
+        let (programs, shown_programs) = self.reuse_programs(&mut arrived);
         // A window coming back out of its picture leaves it in place a
         // moment, and the line before it; a closed one takes it along.
         let mut line_kept = false;
@@ -983,6 +994,7 @@ impl Dock {
             .chain(shown_minimized)
             .chain(shown_stacks)
             .chain(shown_devices)
+            .chain(shown_programs)
         {
             let restored = gone.kind == Kind::Minimized
                 && gone
@@ -998,6 +1010,7 @@ impl Dock {
         self.minimized.replace(pictures);
         self.stacks.replace(stacks);
         self.devices.replace(devices);
+        self.programs.replace(programs);
         self.order_row();
         for item in arrived {
             self.arrive(item.button.upcast_ref());
@@ -1012,7 +1025,10 @@ impl Dock {
         self.show_line(&self.separator, apps && minimized, line_kept);
         self.show_line(
             &self.applet_separator,
-            (trash || !self.stacks.borrow().is_empty() || !self.devices.borrow().is_empty())
+            (trash
+                || !self.stacks.borrow().is_empty()
+                || !self.devices.borrow().is_empty()
+                || !self.programs.borrow().is_empty())
                 && (apps || minimized),
             line_kept,
         );
@@ -1080,7 +1096,13 @@ impl Dock {
                 "folders" => self.stacks.borrow().clone(),
                 "drives" => self.devices.borrow().clone(),
                 "trash" => self.trash.borrow().iter().cloned().collect(),
-                _ => Vec::new(),
+                instance => self
+                    .programs
+                    .borrow()
+                    .iter()
+                    .filter(|item| item.key.strip_prefix(PROGRAM_KEY) == Some(instance))
+                    .cloned()
+                    .collect(),
             };
             for item in items {
                 place(item.button.upcast_ref());
@@ -1280,6 +1302,13 @@ impl Dock {
                 self.toggle_apps();
                 return;
             }
+            Kind::Program => {
+                item.name.popdown();
+                if let Some(popups) = item.popups.borrow().as_ref() {
+                    popups.press(1);
+                }
+                return;
+            }
             Kind::App | Kind::Minimized => {}
         }
         self.app_grid.close();
@@ -1408,6 +1437,13 @@ impl Dock {
         let windows = self.windows_of(item);
         match item.kind {
             Kind::Launcher => return,
+            Kind::Program => {
+                item.name.popdown();
+                if let Some(popups) = item.popups.borrow().as_ref() {
+                    popups.press(3);
+                }
+                return;
+            }
             Kind::Trash => {
                 menu.append(Some(&gettext("Open")), Some("dock.open-trash"));
                 menu.append(Some(&gettext("Empty Trash…")), Some("dock.empty-trash"));

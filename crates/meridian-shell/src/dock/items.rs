@@ -1,6 +1,6 @@
 //! An icon on the dock: an app, a minimized window's picture, a folder, a
-//! drive, Show Apps or the Trash, with its name over it while the pointer is on
-//! it, a dot under it while its app runs, and the clicks, drags and menus
+//! drive, Show Apps, the Trash or an applet that is a program, with its name
+//! over it while the pointer is on it, a dot under it while its app runs, and the clicks, drags and menus
 //! it takes.
 
 use std::{
@@ -15,6 +15,7 @@ use gtk::{gdk, graphene};
 use super::{Dock, dot::Dot, preview::Preview, stack::Folder};
 use crate::{
     motion::{self, Fade, Spring, Sprung},
+    program::Popups,
     slide::{Pose, Slide},
     wayland::Window,
 };
@@ -41,14 +42,15 @@ pub enum Kind {
     Stack,
     Device,
     Trash,
+    Program,
 }
 
 pub struct Item {
     pub kind: Kind,
     /// The desktop file id; for windows of no installed app "window:" and
     /// their app id, "minimized:" and the window's id, "stack:" and a
-    /// folder's URI, "device:" and a drive's, "launcher:" for Show Apps or
-    /// "trash:" for the Trash.
+    /// folder's URI, "device:" and a drive's, "launcher:" for Show Apps,
+    /// "trash:" for the Trash or "program:" and an applet's instance.
     pub key: String,
     pub button: gtk::Button,
     /// The icon, over the corner of the picture for a minimized window.
@@ -72,6 +74,8 @@ pub struct Item {
     /// When its last leap ends, once the dock stops waiting for it.
     pub lands_at: Cell<Option<i64>>,
     pub folder: Option<Folder>,
+    /// An applet's menu and card, and through them its program.
+    pub popups: RefCell<Option<Rc<Popups>>>,
 }
 
 impl Item {
@@ -202,7 +206,9 @@ impl Dock {
                 column.append(&overlay);
                 badge = Some(corner);
             }
-            Kind::App | Kind::Launcher | Kind::Device | Kind::Trash => column.append(&image),
+            Kind::App | Kind::Launcher | Kind::Device | Kind::Trash | Kind::Program => {
+                column.append(&image);
+            }
         }
         column.append(&dot);
         button.set_child(Some(&column));
@@ -241,6 +247,7 @@ impl Dock {
             windows_at_launch: Cell::new(0),
             lands_at: Cell::new(None),
             folder,
+            popups: RefCell::default(),
         });
         self.take_clicks(&item);
         self.take_drags(&item);

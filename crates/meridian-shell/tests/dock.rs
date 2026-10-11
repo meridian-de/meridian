@@ -3580,3 +3580,45 @@ fn an_icon_dragged_in_a_folder_draws_no_outline_around_its_icons() {
         .find(|&[red, _, blue]| blue > red.saturating_add(60));
     assert_eq!(blue, None);
 }
+
+#[test]
+fn an_applet_that_is_a_program_hears_a_click_in_the_dock() {
+    let mut folder = PathBuf::new();
+    let dock = Dock::start_running(
+        Dock::builder()
+            .setting("org/meridian/dock", "applets", "['someone/knock']")
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/knock': ('local', '')}",
+            ),
+        |session| {
+            folder = session.directory().join("data/meridian/applets/knock");
+            fs::create_dir_all(&folder).expect("the applet's folder");
+            fs::write(
+                folder.join("applet.ini"),
+                "[Applet]\nId=someone/knock\nName=Knock\nExec=run\nPlaces=dock;\n",
+            )
+            .expect("the manifest");
+            let run = folder.join("run");
+            fs::write(
+                &run,
+                "#!/bin/sh\necho '{\"icon\": \"emblem-ok-symbolic\", \"tooltip\": \"Knock\"}'\n\
+                 while read -r line; do echo \"$line\" >> events; done\n",
+            )
+            .expect("the program");
+            fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).expect("it runs");
+            session.command(SHELL)
+        },
+    );
+    let events = folder.join("events");
+    wait_until("the applet running", || {
+        fs::read_to_string(&events).is_ok_and(|events| !events.is_empty())
+    });
+    let (_, right) = dock.plate_ends();
+    dock.click((right - 30, dock.dock_centre().1));
+    wait_until("the click heard", || {
+        fs::read_to_string(&events)
+            .is_ok_and(|events| events.contains("{\"button\":1,\"event\":\"click\"}"))
+    });
+}
