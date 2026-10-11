@@ -34,8 +34,10 @@ impl Places {
     }
 
     /// The GPU memory the controller keeps count of: a line of
-    /// `dmem.capacity` for each device's region, as `drm/DEVICE/REGION
-    /// BYTES`. Some drivers list regions of none.
+    /// `dmem.capacity` for each device's region, as `DRIVER/DEVICE/REGION
+    /// BYTES`. The kernel leaves the name to the driver: amdgpu and xe give
+    /// `drm/…`, NVIDIA's open modules `nvidia/…/vidmem`. Some drivers list
+    /// regions of none.
     pub fn regions(&self) -> Vec<Region> {
         let capacity = fs::read_to_string(self.cgroups.join("dmem.capacity")).unwrap_or_default();
         capacity
@@ -43,7 +45,8 @@ impl Places {
             .filter_map(|line| {
                 let (name, bytes) = line.split_once(' ')?;
                 let bytes = bytes.trim().parse().ok()?;
-                (name.starts_with("drm/") && bytes > 0).then(|| Region {
+                let of_a_device = name.split('/').map(str::is_empty).eq([false; 3]);
+                (of_a_device && bytes > 0).then(|| Region {
                     name: name.to_owned(),
                     bytes,
                 })
@@ -226,19 +229,26 @@ mod tests {
     }
 
     #[test]
-    fn only_drm_regions_with_memory_count() {
+    fn only_regions_of_a_device_with_memory_count() {
         let (_directory, places) = tree();
         fs::write(
             places.cgroups.join("dmem.capacity"),
-            "drm/0000:03:00.0/vram0 8589934592\ndrm/0000:03:00.0/stolen 0\nttm/system 100\n",
+            "drm/0000:03:00.0/vram0 8589934592\ndrm/0000:03:00.0/stolen 0\nttm/system 100\n\
+             drm/0000:03:00.0 100\nsystem 100\nnvidia/00000000:01:00.0/vidmem 12884901888\n",
         )
         .unwrap();
         assert_eq!(
             places.regions(),
-            [Region {
-                name: "drm/0000:03:00.0/vram0".to_owned(),
-                bytes: 8_589_934_592
-            }]
+            [
+                Region {
+                    name: "drm/0000:03:00.0/vram0".to_owned(),
+                    bytes: 8_589_934_592
+                },
+                Region {
+                    name: "nvidia/00000000:01:00.0/vidmem".to_owned(),
+                    bytes: 12_884_901_888
+                }
+            ]
         );
     }
 

@@ -53,7 +53,11 @@ to it:
   controller and the `meridian-dmem` system service, which keeps memory for
   the login session and the user's services and hands the rest out as the
   focused app changes. On a kernel without the controller the service does
-  not start and nothing changes.
+  not start and nothing changes. amdgpu counts VRAM there from Linux 6.15,
+  and so do Intel's xe and NVIDIA's open kernel modules (driver 615 and
+  later). NVIDIA's driver, going by its source, heeds only what is held
+  outright, the login session's share, and not what is kept for the focused
+  app.
 
 Both are switches on the Behaviour page. `meridian priority` shows which app is
 put first and its unit.

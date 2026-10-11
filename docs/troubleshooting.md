@@ -59,9 +59,11 @@ from `~/.ssh/*.pub`; a key without its `.pub` beside it is not offered.
 
 ## Graphics memory is not prioritized
 
-That needs the kernel's dmem cgroup controller. Without it `meridian-dmem` does
-not start, which `systemctl status meridian-dmem` shows; the CPU priority still
-works.
+That needs the kernel's dmem cgroup controller and a driver that counts VRAM
+there: amdgpu from Linux 6.15, Intel's xe, or NVIDIA's open kernel modules from
+driver 615. `/sys/fs/cgroup/dmem.capacity` lists what is counted. Without it
+`meridian-dmem` does not start, which `systemctl status meridian-dmem` shows;
+the CPU priority still works.
 
 ## Games judder under VRR
 
