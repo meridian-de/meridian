@@ -1,0 +1,45 @@
+button.panel-program {
+    min-height: 0;
+    min-width: 0;
+    padding: 2px 10px;
+    margin: 4px 1px;
+    border-radius: 99px;
+    color: inherit;
+    background: none;
+    box-shadow: none;
+    transition: background-color var(--quick);
+}
+button.panel-program:hover {
+    background-color: var(--control-hover);
+}
+button.panel-program:active,
+button.panel-program:checked {
+    background-color: var(--control-pressed);
+}
+button.panel-program.urgent {
+    color: var(--accent-color);
+}
+.applet-card-content {
+    padding: 14px;
+    min-width: 260px;
+    font-weight: normal;
+}
+.applet-card-title {
+    font-weight: bold;
+}
+button.applet-card-button,
+button.applet-card-item {
+    border-radius: 99px;
+    background-color: var(--control-fill);
+    box-shadow: none;
+    color: inherit;
+}
+button.applet-card-item {
+    border-radius: 10px;
+    background: none;
+    padding: 6px 10px;
+}
+button.applet-card-button:hover,
+button.applet-card-item:hover {
+    background-color: var(--control-hover);
+}

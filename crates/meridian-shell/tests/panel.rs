@@ -2,7 +2,13 @@
 //! a system bus of the session's own; its menus' actions are run over
 //! D-Bus, as the shell exports them.
 
-use std::{collections::HashMap, fs, os::unix::net::UnixStream, time::Duration};
+use std::{
+    collections::HashMap,
+    fs,
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    path::PathBuf,
+    time::Duration,
+};
 
 use glib::variant::{Handle, ToVariant};
 use meridian_testing::{
@@ -1894,4 +1900,95 @@ fn today_is_set_into_the_calendar_s_glass_chosen_or_not() {
         rim > 0.02,
         "today's rim {rim:.3} lighter than its fill, another day chosen"
     );
+}
+
+fn put_applet(session: &Session, name: &str, script: &str) -> PathBuf {
+    let folder = session.directory().join("data/meridian/applets").join(name);
+    fs::create_dir_all(&folder).expect("the applet's folder");
+    fs::write(
+        folder.join("applet.ini"),
+        format!("[Applet]\nId=someone/{name}\nName={name}\nExec=run\n"),
+    )
+    .expect("the manifest");
+    let run = folder.join("run");
+    fs::write(&run, format!("#!/bin/sh\n{script}")).expect("the program");
+    fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).expect("the program runs");
+    folder
+}
+
+fn with_applet(name: &str, script: &str) -> (Panel, PathBuf) {
+    Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                &format!("{{'': [('start', 'someone/{name}')]}}"),
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                &format!("{{'someone/{name}': ('local', '')}}"),
+            ),
+        |session| put_applet(session, name, script),
+    )
+}
+
+fn read(path: &std::path::Path) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+#[test]
+fn an_applet_that_is_a_program_hears_what_is_done_with_it() {
+    let (panel, folder) = with_applet(
+        "echo",
+        "echo '{\"icon\": \"weather-clear-symbolic\", \"label\": \"Hi\", \
+         \"menu\": [{\"id\": \"refresh\", \"label\": \"Refresh\"}]}'\n\
+         while read -r line; do echo \"$line\" >> events; done\n",
+    );
+    let events = folder.join("events");
+    wait_until("the settings sent first", || {
+        read(&events).starts_with("{\"event\":\"settings\"")
+    });
+    let compositor = panel.session.compositor();
+    let x = 30;
+    compositor.right_click(x, 16);
+    wait_until("its menu", || panel.menu_top(x).is_some());
+    let top = panel.menu_top(x).expect("a menu");
+    compositor.click(x, top + 22);
+    wait_until("the pick heard", || {
+        read(&events).contains("{\"event\":\"menu\",\"id\":\"refresh\"}")
+    });
+}
+
+#[test]
+fn an_applet_that_is_a_program_shows_its_card() {
+    let (panel, folder) = with_applet(
+        "card",
+        "echo '{\"label\": \"Card\", \"card\": {\"widgets\": [{\"type\": \"buttons\", \
+         \"buttons\": [{\"id\": \"go\", \"label\": \"Go\"}]}]}}'\n\
+         while read -r line; do echo \"$line\" >> events; done\n",
+    );
+    let events = folder.join("events");
+    wait_until("the applet running", || !read(&events).is_empty());
+    let compositor = panel.session.compositor();
+    compositor.click(30, 16);
+    wait_until("its card", || panel.menu_top(30).is_some());
+    let top = panel.menu_top(30).expect("a card");
+    let (left, right) = panel.card_ends(top + 30);
+    compositor.click(left.midpoint(right), top + 30);
+    wait_until("the button heard", || {
+        read(&events).contains("{\"event\":\"card\",\"id\":\"go\"}")
+    });
+}
+
+#[test]
+fn an_applet_that_keeps_ending_is_given_up_on() {
+    let (_panel, folder) = with_applet(
+        "ending",
+        "echo start >> starts\necho '{\"label\": \"x\"}'\necho oops >&2\nexit 1\n",
+    );
+    let starts = folder.join("starts");
+    wait_until("three starts", || read(&starts).lines().count() == 3);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(read(&starts).lines().count(), 3);
 }

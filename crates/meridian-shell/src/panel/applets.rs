@@ -13,6 +13,7 @@ use crate::{
     Shell,
     control_center::ControlCenter,
     menu::{self, Opens},
+    program::PanelButton,
     search_card,
     wayland::Window,
 };
@@ -26,6 +27,8 @@ pub enum Applet {
     KeyboardLayout(Rc<KeyboardLayout>),
     Tray(Rc<Tray>),
     ControlCenter(Rc<ControlCenter>),
+    /// One of the applets that are programs.
+    Program(Rc<PanelButton>),
 }
 
 impl Applet {
@@ -39,6 +42,7 @@ impl Applet {
             Self::KeyboardLayout(layout) => layout.widget.clone().upcast(),
             Self::Tray(tray) => tray.widget.clone().upcast(),
             Self::ControlCenter(center) => center.button.clone().upcast(),
+            Self::Program(program) => program.button.clone().upcast(),
         }
     }
 

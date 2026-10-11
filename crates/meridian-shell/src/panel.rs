@@ -34,6 +34,7 @@ use crate::{
     control_center::ControlCenter,
     menu,
     motion::{self, has_key, settings_if_installed},
+    program::{PanelButton, Program},
     question::{Answer, Question},
     room, session,
     wayland::{Change, ListenerId, Window},
@@ -246,10 +247,14 @@ impl Panels {
             let layout: Vec<Placement> = self
                 .layout(&panel.connector)
                 .into_iter()
-                .filter(|placement| {
-                    let once =
-                        BuiltIn::find(placement.kind()).is_some_and(|built_in| built_in.once);
-                    !once || !placed_once.iter().any(|kind| kind == placement.kind())
+                .filter(|placement| match BuiltIn::find(placement.kind()) {
+                    Some(built_in) => {
+                        !built_in.once || !placed_once.iter().any(|kind| kind == built_in.id)
+                    }
+                    // A program goes once it is no longer enabled.
+                    None => self.settings.as_ref().is_some_and(|settings| {
+                        meridian_applets::program::runnable(settings, placement.kind()).is_some()
+                    }),
                 })
                 .collect();
             for placement in &layout {
@@ -634,7 +639,9 @@ impl Panel {
         let mut ancestors = std::iter::successors(Some(picked.clone()), gtk::Widget::parent);
         if button == gdk::BUTTON_PRIMARY
             && let Some(opener) = ancestors.find(|widget| {
-                widget.is::<gtk::MenuButton>() || widget.has_css_class("panel-search")
+                widget.is::<gtk::MenuButton>()
+                    || widget.has_css_class("panel-search")
+                    || widget.has_css_class("panel-program")
             })
         {
             match opener.downcast::<gtk::MenuButton>() {
@@ -679,7 +686,7 @@ impl Panel {
                 .iter()
                 .position(|(other, _)| other.instance == placement.instance)
                 .map(|at| old.remove(at).1);
-            let Some(applet) = kept.or_else(|| make_applet(panels, placement.kind())) else {
+            let Some(applet) = kept.or_else(|| make_applet(panels, &placement)) else {
                 tracing::warn!("no applet {:?} to place", placement.instance);
                 continue;
             };
@@ -758,9 +765,9 @@ fn open_settings() {
     apps::launch(&settings, false, &display);
 }
 
-fn make_applet(panels: &Panels, kind: &str) -> Option<Applet> {
+fn make_applet(panels: &Panels, placement: &Placement) -> Option<Applet> {
     let shell = &panels.shell;
-    let applet = match kind {
+    let applet = match placement.kind() {
         "search" => Applet::Search(applets::search()),
         "workspaces" => Applet::Workspaces(Dots::new(&shell.wayland)),
         "window" => Applet::Window(FocusedWindow::new()),
@@ -771,7 +778,16 @@ fn make_applet(panels: &Panels, kind: &str) -> Option<Applet> {
         "control-center" => {
             return Some(Applet::ControlCenter(Rc::clone(&panels.control_center)));
         }
-        _ => return None,
+        kind => {
+            let manifest = meridian_applets::program::runnable(panels.settings.as_ref()?, kind)?;
+            let program = Program::start(
+                manifest,
+                &placement.instance,
+                "panel",
+                serde_json::json!({}),
+            );
+            Applet::Program(PanelButton::new(shell, &program))
+        }
     };
     menu::glass_tooltips(&shell.glass, &applet.widget());
     Some(applet)
