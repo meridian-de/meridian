@@ -48,7 +48,9 @@ systemd is told when the part is ready, watches it while it runs (a part that
 stops answering for 30 seconds is restarted), and starts it again a second
 after it ends, however it ended. A part ending with status 1 is the exception:
 that is what a GTK program does when the compositor has gone, and it comes back
-with the next session.
+with the next session. When memory pressure makes systemd-oomd kill among the
+user's services, apps go before any part. A kill for running out of swap is
+decided for the whole system and does not take this into account.
 
 The compositor does not watch the parts itself. systemd already has the
 watchdog, the restart limits, a journal for each part and
