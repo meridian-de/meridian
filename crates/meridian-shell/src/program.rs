@@ -540,11 +540,8 @@ impl Popups {
         let actions = gio::SimpleActionGroup::new();
         on.insert_action_group("applet", Some(&actions));
         let card = Card::new(program);
-        let card_popover = gtk::Popover::builder().child(&card.content).build();
+        let card_popover = menu::applet_card(shell, &card.content, opens);
         card_popover.set_parent(on);
-        if let Some(dressed) = menu::dress(shell, &card_popover, opens) {
-            dressed.add_css_class("applet-card");
-        }
         let popups = Rc::new(Self {
             program: Rc::clone(program),
             on: on.clone(),

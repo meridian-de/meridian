@@ -1399,8 +1399,8 @@ mod dock {
     // In the applet's settings, and in the list of applets to add.
     const SHOW_APPS_SQUARES: (i32, i32) = (528, 647);
     const HIDE_THEIR_APPS: (i32, i32) = (640, 647);
-    const PICK_SEPARATOR: (i32, i32) = (480, 593);
-    const PICK_DRIVES: (i32, i32) = (480, 758);
+    const PICK_SEPARATOR: (i32, i32) = (480, 566);
+    const PICK_DRIVES: (i32, i32) = (480, 731);
     const DEFAULT_APPLETS: &str = "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'drives', 'trash']";
 
     fn settings() -> Settings {
@@ -2385,8 +2385,8 @@ mod panel_applets {
     // Once Search has left the left lane, which closes up after it.
     const ABOVE_TRAY: (i32, i32) = (343, 1000);
     // In the list of applets to add.
-    const PICK_CLOCK: (i32, i32) = (480, 745);
-    const PICK_TRAY: (i32, i32) = (480, 855);
+    const PICK_CLOCK: (i32, i32) = (480, 718);
+    const PICK_TRAY: (i32, i32) = (480, 828);
 
     fn settings() -> Settings {
         Settings::start(Session::builder().size(1600, 1500))
@@ -2466,7 +2466,7 @@ mod panel_applets {
     fn adding_a_program_once_it_may_run() {
         // In the list of applets to add, after those of the shell, then in
         // the question.
-        const PICK_WEATHER: (i32, i32) = (480, 993);
+        const PICK_WEATHER: (i32, i32) = (480, 1020);
         const CANCEL: (i32, i32) = (395, 819);
         const ENABLE: (i32, i32) = (563, 819);
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
@@ -2549,7 +2549,7 @@ mod panel_applets {
 
     #[test]
     fn a_program_from_a_repository_at_the_commit_approved() {
-        const PICK_WEATHER: (i32, i32) = (480, 993);
+        const PICK_WEATHER: (i32, i32) = (480, 1020);
         const ENABLE: (i32, i32) = (563, 828);
         let mut commit = String::new();
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {

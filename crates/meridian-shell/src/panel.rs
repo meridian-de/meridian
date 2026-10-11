@@ -37,6 +37,7 @@ use crate::{
     program::{self, Enabled, PanelButton, Program},
     question::{Answer, Question},
     room, session,
+    system_monitor::{Choice, PanelMonitor},
     wayland::{Change, ListenerId, Window},
 };
 use meridian_applets::{BuiltIn, Lane, Placement};
@@ -278,9 +279,14 @@ impl Panels {
         }
         if let Some(settings) = &self.settings {
             for panel in panels.iter() {
-                for (_, applet) in panel.placed.borrow().iter() {
-                    if let Applet::Program(button) = applet {
-                        button.program.take_settings(settings);
+                for (placement, applet) in panel.placed.borrow().iter() {
+                    match applet {
+                        Applet::Program(button) => button.program.take_settings(settings),
+                        Applet::SystemMonitor(monitor) => {
+                            monitor
+                                .choose(Choice::for_instance(Some(settings), &placement.instance));
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -836,6 +842,10 @@ fn make_applet(panels: &Panels, placement: &Placement) -> Option<Applet> {
         "control-center" => {
             return Some(Applet::ControlCenter(Rc::clone(&panels.control_center)));
         }
+        "system-monitor" => Applet::SystemMonitor(PanelMonitor::new(
+            shell,
+            Choice::for_instance(panels.settings.as_ref(), &placement.instance),
+        )),
         kind => {
             let panel = panels.settings.as_ref()?;
             let manifest = panels.program(kind)?;

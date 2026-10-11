@@ -20,8 +20,9 @@ fn main() {
     assert!(status.success(), "the blueprints did not compile");
     println!("cargo::rerun-if-changed=ui");
     println!("cargo::rerun-if-changed=data");
+    println!("cargo::rerun-if-changed=../../data/icons");
     glib_build_tools::compile_resources(
-        &[interfaces.as_path(), "data".as_ref()],
+        &[interfaces.as_path(), "data".as_ref(), "../../data".as_ref()],
         "data/settings.gresource.xml",
         "settings.gresource",
     );

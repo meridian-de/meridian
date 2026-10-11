@@ -571,7 +571,7 @@ fn show_found(show: impl Fn() + 'static) {
 fn offered(place: Place) -> Vec<Offered> {
     let built_ins = meridian_applets::BUILT_INS
         .iter()
-        .filter(|built_in| built_in.place == place)
+        .filter(|built_in| built_in.places.contains(&place))
         .map(|built_in| Offered {
             id: built_in.id.to_owned(),
             name: built_in.name(),

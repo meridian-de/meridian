@@ -120,7 +120,40 @@ pub fn built_in(kind: &str) -> Vec<Setting> {
             kind: Kind::TimeZone,
             default: "".to_variant(),
         }],
+        "system-monitor" => {
+            let mut settings = vec![Setting {
+                key: "shown-as".to_owned(),
+                name: gettext("Shown As"),
+                kind: Kind::Choice(vec![
+                    ("numbers".to_owned(), gettext("Numbers")),
+                    ("graphs".to_owned(), gettext("Graphs")),
+                ]),
+                default: "numbers".to_variant(),
+            }];
+            settings.push(switch("labels", gettext("Show Labels"), true));
+            settings.extend(
+                [
+                    ("cpu", gettext("Processor"), true),
+                    ("memory", gettext("Memory"), true),
+                    ("gpu", gettext("Graphics"), true),
+                    ("vram", gettext("Video Memory"), false),
+                    ("temperature", gettext("Temperature"), false),
+                    ("network", gettext("Network"), false),
+                ]
+                .map(|(key, name, on)| switch(key, name, on)),
+            );
+            settings
+        }
         _ => Vec::new(),
+    }
+}
+
+fn switch(key: &str, name: String, on: bool) -> Setting {
+    Setting {
+        key: key.to_owned(),
+        name,
+        kind: Kind::Switch,
+        default: on.to_variant(),
     }
 }
 
@@ -153,6 +186,27 @@ pub fn values(
             (spec.key.clone(), value)
         })
         .collect()
+}
+
+/// The value of each setting of the built-in applet `instance` is of, as
+/// `panel` keeps them, or the defaults without it.
+pub fn built_in_values(panel: Option<&gio::Settings>, instance: &str) -> Vec<(String, Variant)> {
+    let specs = built_in(crate::kind(instance));
+    match panel {
+        Some(panel) => values(panel, instance, &specs),
+        None => specs
+            .into_iter()
+            .map(|spec| (spec.key, spec.default))
+            .collect(),
+    }
+}
+
+/// The value of `key` among `values`.
+pub fn find<'a>(values: &'a [(String, Variant)], key: &str) -> Option<&'a Variant> {
+    values
+        .iter()
+        .find(|(kept, _)| kept == key)
+        .map(|(_, value)| value)
 }
 
 /// Keeps `value` as the setting `key` of `instance`.

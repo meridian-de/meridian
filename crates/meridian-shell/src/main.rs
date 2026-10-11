@@ -10,7 +10,9 @@ mod control_center;
 mod cursor;
 mod dock;
 mod emoji_picker;
+mod graph;
 mod menu;
+mod monitor;
 mod motion;
 mod overlays;
 mod painted;
@@ -34,6 +36,7 @@ mod slide;
 mod sounds;
 mod swatch;
 mod symbol;
+mod system_monitor;
 mod uncovering;
 mod wayland;
 mod window_menu;
@@ -67,6 +70,8 @@ pub struct Shell {
     pub apps: Rc<Apps>,
     pub screenshots: Rc<Screenshots>,
     pub overlays: Overlays,
+    /// How busy the machine is, for every System Monitor.
+    pub monitor: Rc<monitor::Monitor>,
     _style: Option<gio::Settings>,
 }
 
@@ -169,12 +174,14 @@ fn main() -> glib::ExitCode {
         question::load_style();
         motion::add_timed_style(include_str!("pointer.css"));
         symbol::load_style();
+        system_monitor::load_style();
         let shell = Rc::new(Shell {
             screenshots: Screenshots::new(&wayland, &glass, application),
             glass,
             wayland,
             apps: Apps::new(),
             overlays: Overlays::default(),
+            monitor: monitor::Monitor::new(),
             _style: style,
         });
         started.replace(Some(Started {

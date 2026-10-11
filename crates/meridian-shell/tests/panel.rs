@@ -2206,3 +2206,65 @@ fn an_applet_that_is_a_program_writing_without_end_takes_no_memory_for_it() {
         open
     });
 }
+
+#[test]
+fn the_system_monitor_shows_its_readings_and_its_card() {
+    let panel = Panel::start_with(&[(
+        "org/meridian/panel",
+        "layouts",
+        "{'': [('end', 'system-monitor')]}",
+    )]);
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let end = || {
+        let image = panel.screenshot();
+        (0..30)
+            .flat_map(|y| (width - 300..width).map(move |x| (x, y)))
+            .map(|(x, y)| image.pixel(x, y))
+            .collect::<Vec<_>>()
+    };
+    // Graphs are in color, numbers are not.
+    let coloured = |pixels: &[[u8; 3]]| {
+        pixels
+            .iter()
+            .any(|pixel| i32::from(pixel[2]) > i32::from(pixel[0]) + 60)
+    };
+    wait_until("the readings", || end().iter().any(|pixel| pixel[0] > 200));
+    assert!(!coloured(&end()), "numbers in colour");
+    // Where the readout starts, the short names first.
+    let start = || {
+        let image = panel.screenshot();
+        (width - 300..width).find(|&x| (0..30).any(|y| Panel::lit(&image, x, y)))
+    };
+    let labelled = start().expect("the readout");
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "applet-settings",
+        "{'system-monitor': {'labels': <false>}}",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the names gone", || {
+        start().is_some_and(|start| start > labelled + 40)
+    });
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "applet-settings",
+        "{'system-monitor': {'shown-as': <'graphs'>}}",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the graphs", || coloured(&end()));
+    let x = (width - 300..width)
+        .rev()
+        .find(|&x| (0..30).any(|y| Panel::lit(&panel.screenshot(), x, y)))
+        .expect("the readout")
+        - 10;
+    wait_until("its card", || {
+        compositor.click(x, 16);
+        compositor.settle();
+        panel.menu_top(x).is_some()
+    });
+}

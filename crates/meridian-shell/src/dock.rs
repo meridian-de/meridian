@@ -5,6 +5,7 @@
 //! starts it or brings its windows forward.
 
 mod actions;
+mod built_ins;
 mod devices;
 mod dot;
 mod items;
@@ -51,6 +52,7 @@ const STACK_KEY: &str = "stack:";
 const LAUNCHER_KEY: &str = "launcher:";
 const TRASH_KEY: &str = "trash:";
 const PROGRAM_KEY: &str = "program:";
+const APPLET_KEY: &str = "applet:";
 const HIDE_DELAY_MSEC: u64 = 400;
 const SPACING: f64 = 2.0;
 const PLATE_PADDING: i32 = 4;
@@ -157,6 +159,7 @@ pub struct Dock {
     stacks: RefCell<Vec<Rc<Item>>>,
     devices: RefCell<Vec<Rc<Item>>>,
     programs: RefCell<Vec<Rc<Item>>>,
+    built_ins: RefCell<Vec<Rc<Item>>>,
     minimized_order: RefCell<Vec<u32>>,
     shown_here: RefCell<Vec<u32>>,
     sent: RefCell<HashMap<u32, Rect>>,
@@ -314,6 +317,7 @@ impl Dock {
             stacks: RefCell::default(),
             devices: RefCell::default(),
             programs: RefCell::default(),
+            built_ins: RefCell::default(),
             minimized_order: RefCell::default(),
             shown_here: RefCell::default(),
             sent: RefCell::default(),
@@ -359,6 +363,7 @@ impl Dock {
             move |panel, _| {
                 if let Some(dock) = weak.upgrade() {
                     dock.programs_take_settings(panel);
+                    dock.built_ins_take_settings(panel);
                 }
             },
         );
@@ -577,6 +582,7 @@ impl Dock {
             &self.stacks,
             &self.devices,
             &self.programs,
+            &self.built_ins,
         ]
         .into_iter()
         .flat_map(|items| items.borrow().clone())
@@ -1011,6 +1017,7 @@ impl Dock {
         let (stacks, shown_stacks) = self.reuse_stacks(&mut arrived);
         let (devices, shown_devices) = self.reuse_devices(&mut arrived);
         let (programs, shown_programs) = self.reuse_programs(&mut arrived);
+        let (built_ins, shown_built_ins) = self.reuse_built_ins(&mut arrived);
         self.reuse_separators(&placed);
         // A window coming back out of its picture leaves it in place a
         // moment, and the line before it; a closed one takes it along.
@@ -1021,6 +1028,7 @@ impl Dock {
             .chain(shown_stacks)
             .chain(shown_devices)
             .chain(shown_programs)
+            .chain(shown_built_ins)
         {
             let restored = gone.kind == Kind::Minimized
                 && gone
@@ -1037,6 +1045,7 @@ impl Dock {
         self.stacks.replace(stacks);
         self.devices.replace(devices);
         self.programs.replace(programs);
+        self.built_ins.replace(built_ins);
         self.order_row();
         for item in arrived {
             self.arrive(item.button.upcast_ref());
@@ -1109,6 +1118,9 @@ impl Dock {
             "minimized" => !self.minimized.borrow().is_empty(),
             "folders" => !self.stacks.borrow().is_empty(),
             "drives" => !self.devices.borrow().is_empty(),
+            instance if built_ins::KINDS.contains(&meridian_applets::kind(instance)) => self
+                .built_in(instance)
+                .is_some_and(|item| item.button.is_visible()),
             instance => self
                 .programs
                 .borrow()
@@ -1162,6 +1174,9 @@ impl Dock {
                 "folders" => self.stacks.borrow().clone(),
                 "drives" => self.devices.borrow().clone(),
                 "trash" => self.trash.borrow().iter().cloned().collect(),
+                instance if built_ins::KINDS.contains(&meridian_applets::kind(instance)) => {
+                    self.built_in(instance).into_iter().collect()
+                }
                 instance if meridian_applets::kind(instance) == "separator" => {
                     order.extend(
                         self.separators
@@ -1396,6 +1411,10 @@ impl Dock {
                 }
                 return;
             }
+            Kind::Applet => {
+                item.open_card();
+                return;
+            }
             Kind::App | Kind::Minimized => {}
         }
         self.app_grid.close();
@@ -1529,6 +1548,10 @@ impl Dock {
                 if let Some(popups) = item.popups.borrow().as_ref() {
                     popups.press(3);
                 }
+                return;
+            }
+            Kind::Applet => {
+                item.open_card();
                 return;
             }
             Kind::Trash => {

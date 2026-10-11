@@ -43,6 +43,20 @@
     --control-hover: var(--plain-control-hover);
     --control-pressed: var(--plain-control-pressed);
     --row-hover: alpha(currentColor, 0.06);
+    /* The System Monitor's readings, each in a colour of its own, and in
+       the dark style, which the dock's always dark tile takes too. */
+    --reading-cpu: #1c71d8;
+    --reading-memory: #9141ac;
+    --reading-gpu: #26a269;
+    --reading-vram: #2190a4;
+    --reading-temperature: #e66100;
+    --reading-network: #c88800;
+    --reading-cpu-dark: #62a0ea;
+    --reading-memory-dark: #dc8add;
+    --reading-gpu-dark: #57e389;
+    --reading-vram-dark: #5bc8af;
+    --reading-temperature-dark: #ffa348;
+    --reading-network-dark: #f9f06b;
 }
 @media (prefers-color-scheme: dark) {
     :root {
@@ -53,6 +67,12 @@
         --backdrop-text-shadow: 0 1px 3px alpha(black, 0.5);
         --backdrop-tile: alpha(white, 0.2);
         --backdrop-tile-shine: inset 0 1px alpha(white, 0.2);
+        --reading-cpu: var(--reading-cpu-dark);
+        --reading-memory: var(--reading-memory-dark);
+        --reading-gpu: var(--reading-gpu-dark);
+        --reading-vram: var(--reading-vram-dark);
+        --reading-temperature: var(--reading-temperature-dark);
+        --reading-network: var(--reading-network-dark);
     }
 }
 

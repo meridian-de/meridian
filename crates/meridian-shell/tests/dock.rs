@@ -1888,6 +1888,34 @@ fn without_the_apps_windows_go_to_the_middle_of_the_dock() {
 }
 
 #[test]
+fn the_system_monitor_in_the_dock_opens_its_card() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/meridian/dock",
+        "applets",
+        "['apps', 'separator', 'system-monitor']",
+    ));
+    pause(1000);
+    dock.settle();
+    let (_, right) = dock.plate_ends();
+    dock.click((right - 30, dock.dock_centre().1));
+    wait_until("its card", || dock.card_width() > 0);
+    dock.settle();
+    // Its size, kept as the readings go on.
+    let size = || {
+        let image = dock.screenshot();
+        let x = right - 30;
+        let top = (dock.usable().y..dock.usable_bottom())
+            .find(|&y| close_to(image.pixel(x, y), CARD, 8))
+            .expect("the card");
+        (dock.card_width(), top)
+    };
+    let opened = size();
+    pause(2500);
+    dock.settle();
+    assert_eq!(size(), opened, "the card took another size");
+}
+
+#[test]
 fn a_folder_shows_what_came_last() {
     let stack = Stack::start();
     let before = stack.dock.screenshot();

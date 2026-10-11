@@ -15,6 +15,7 @@ use crate::{
     menu::{self, Opens},
     program::PanelButton,
     search_card,
+    system_monitor::PanelMonitor,
     wayland::Window,
 };
 
@@ -27,6 +28,7 @@ pub enum Applet {
     KeyboardLayout(Rc<KeyboardLayout>),
     Tray(Rc<Tray>),
     ControlCenter(Rc<ControlCenter>),
+    SystemMonitor(Rc<PanelMonitor>),
     /// One of the applets that are programs.
     Program(Rc<PanelButton>),
 }
@@ -42,6 +44,7 @@ impl Applet {
             Self::KeyboardLayout(layout) => layout.widget.clone().upcast(),
             Self::Tray(tray) => tray.widget.clone().upcast(),
             Self::ControlCenter(center) => center.button.clone().upcast(),
+            Self::SystemMonitor(monitor) => monitor.button.clone().upcast(),
             Self::Program(program) => program.button.clone().upcast(),
         }
     }

@@ -12,7 +12,7 @@ use std::{
 use adw::prelude::*;
 use gtk::{gdk, graphene};
 
-use super::{Dock, dot::Dot, preview::Preview, stack::Folder};
+use super::{Dock, built_ins::Hosted, dot::Dot, preview::Preview, stack::Folder};
 use crate::{
     motion::{self, Fade, Spring, Sprung},
     program::Popups,
@@ -43,6 +43,8 @@ pub enum Kind {
     Device,
     Trash,
     Program,
+    /// One that comes with the shell and shows more than an icon.
+    Applet,
 }
 
 pub struct Item {
@@ -76,6 +78,8 @@ pub struct Item {
     pub folder: Option<Folder>,
     /// An applet's menu and card, and through them its program.
     pub popups: RefCell<Option<Rc<Popups>>>,
+    /// What a built-in applet shows in the icon's place, and its card.
+    pub hosted: RefCell<Option<Hosted>>,
 }
 
 impl Item {
@@ -83,6 +87,23 @@ impl Item {
         self.name_label.set_text(name);
         self.button
             .update_property(&[gtk::accessible::Property::Label(name)]);
+    }
+
+    /// Shows what `hosted` shows in the icon's place, and holds it.
+    pub fn host(&self, hosted: Hosted) {
+        self.image.set_visible(false);
+        if let Some(column) = self.button.child().and_downcast::<gtk::Box>() {
+            column.prepend(&hosted.content);
+        }
+        self.hosted.replace(Some(hosted));
+    }
+
+    /// Opens a built-in applet's card, its name going.
+    pub fn open_card(&self) {
+        self.name.popdown();
+        if let Some(hosted) = self.hosted.borrow().as_ref() {
+            hosted.card.popup();
+        }
     }
 
     pub fn label_text(&self) -> String {
@@ -206,7 +227,12 @@ impl Dock {
                 column.append(&overlay);
                 badge = Some(corner);
             }
-            Kind::App | Kind::Launcher | Kind::Device | Kind::Trash | Kind::Program => {
+            Kind::App
+            | Kind::Launcher
+            | Kind::Device
+            | Kind::Trash
+            | Kind::Program
+            | Kind::Applet => {
                 column.append(&image);
             }
         }
@@ -248,6 +274,7 @@ impl Dock {
             lands_at: Cell::new(None),
             folder,
             popups: RefCell::default(),
+            hosted: RefCell::default(),
         });
         self.take_clicks(&item);
         self.take_drags(&item);
@@ -273,6 +300,16 @@ impl Dock {
                 return;
             };
             match gesture.current_button() {
+                gdk::BUTTON_MIDDLE if item.kind == Kind::Applet => {
+                    if let Some(middle) = item
+                        .hosted
+                        .borrow()
+                        .as_ref()
+                        .and_then(|hosted| hosted.middle.as_ref())
+                    {
+                        middle();
+                    }
+                }
                 gdk::BUTTON_MIDDLE => dock.launch(&item, true),
                 gdk::BUTTON_SECONDARY => dock.show_menu(&item),
                 _ => return,

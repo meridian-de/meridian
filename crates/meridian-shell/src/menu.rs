@@ -32,6 +32,20 @@ pub enum Opens {
     Downward,
 }
 
+/// A popover holding `content`, an applet's card, dressed as the shell's
+/// menus are.
+pub fn applet_card(
+    shell: &Rc<Shell>,
+    content: &impl IsA<gtk::Widget>,
+    opens: Opens,
+) -> gtk::Popover {
+    let popover = gtk::Popover::builder().child(content).build();
+    if let Some(dressed) = dress(shell, &popover, opens) {
+        dressed.add_css_class("applet-card");
+    }
+    popover
+}
+
 /// Makes `popover`, with its child in it, one of the shell's menus: its
 /// child on a card. The card is returned, for more style classes.
 pub fn dress(shell: &Rc<Shell>, popover: &gtk::Popover, opens: Opens) -> Option<gtk::Widget> {
