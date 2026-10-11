@@ -52,6 +52,9 @@ pub enum Action {
     Overview,
     /// Moves the windows aside to show the desktop, or brings them back.
     ShowDesktop,
+    /// Moves the windows aside to show the desktop, as a finger up from the
+    /// bottom of a touchscreen does in tablet mode.
+    Home,
     /// Calls the scratchpad up, or sends it away.
     Scratchpad,
     /// Sends the focused window into the scratchpad, or back out of it.
@@ -106,7 +109,7 @@ impl Action {
 }
 
 /// What `meridian action` runs, each with the word it takes, if any.
-pub const ACTION_NAMES: [&str; 38] = [
+pub const ACTION_NAMES: [&str; 39] = [
     "close",
     "minimize",
     "maximize",
@@ -122,6 +125,7 @@ pub const ACTION_NAMES: [&str; 38] = [
     "performance-overlay",
     "overview",
     "show-desktop",
+    "home",
     "scratchpad",
     "move-to-scratchpad",
     "switch-workspace WORKSPACE",
@@ -168,6 +172,7 @@ impl Action {
             ["performance-overlay"] => Self::PerformanceOverlay,
             ["overview"] => Self::Overview,
             ["show-desktop"] => Self::ShowDesktop,
+            ["home"] => Self::Home,
             ["scratchpad"] => Self::Scratchpad,
             ["move-to-scratchpad"] => Self::MoveToScratchpad,
             ["switch-workspace", target] => {
@@ -209,6 +214,7 @@ impl Action {
             Self::PerformanceOverlay => "performance-overlay",
             Self::Overview => "overview",
             Self::ShowDesktop => "show-desktop",
+            Self::Home => "home",
             Self::Scratchpad => "scratchpad",
             Self::MoveToScratchpad => "move-to-scratchpad",
             Self::SwitchWorkspace(target) => return format!("switch-workspace {}", target.name()),

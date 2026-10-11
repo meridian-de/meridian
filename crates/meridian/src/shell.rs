@@ -1034,7 +1034,9 @@ impl State {
         let Some(window) = self.shell.window(id) else {
             return;
         };
-        if window.fit == fit && window.fullscreen_on == fullscreen {
+        // Held maximized, it stays so, its client told again.
+        let held = !matches!(fit, Fit::Maximized { .. }) && self.held_maximized(id);
+        if held || window.fit == fit && window.fullscreen_on == fullscreen {
             if window.configured() {
                 window.configure_anyway();
             }

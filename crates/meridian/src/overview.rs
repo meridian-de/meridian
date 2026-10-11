@@ -1501,6 +1501,7 @@ impl Shell {
     /// far as the overview is shown when it hides it.
     pub fn layer_shown(&self, namespace: &str, now: Instant) -> f32 {
         match &self.overview {
+            _ if self.layer_hidden(namespace) => 0.0,
             Some(overview) if self.overview_hides(namespace) => 1.0 - overview.progress(now) as f32,
             _ => 1.0,
         }
@@ -1511,6 +1512,7 @@ impl Shell {
     /// unless it hides it.
     pub fn layer_uncovered(&self, namespace: &str, now: Instant) -> f32 {
         match &self.overview {
+            _ if self.layer_hidden(namespace) => 0.0,
             Some(overview) if !self.overview_hides(namespace) => overview.progress(now) as f32,
             _ => 0.0,
         }

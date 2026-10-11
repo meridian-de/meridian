@@ -5,7 +5,12 @@
 
 use std::{collections::HashSet, fs};
 
-use crate::{control::Fake, settings::TabletSetting, state::State};
+use crate::{
+    control::Fake,
+    settings::TabletSetting,
+    state::State,
+    window::{Window, WindowId},
+};
 
 /// What kind of computer this is, as far as tablet mode cares.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -66,8 +71,8 @@ pub(crate) struct TabletMode {
     switches: HashSet<String>,
     switched: HashSet<String>,
     keyboards: HashSet<String>,
-    on: bool,
     device: bool,
+    maximized: HashSet<WindowId>,
 }
 
 impl TabletMode {
@@ -77,8 +82,8 @@ impl TabletMode {
             switches: HashSet::new(),
             switched: HashSet::new(),
             keyboards: HashSet::new(),
-            on: false,
             device: false,
+            maximized: HashSet::new(),
         }
     }
 }
@@ -105,7 +110,7 @@ fn wanted(
 
 impl State {
     pub(crate) fn tablet_mode(&self) -> bool {
-        self.tablet_mode.on
+        self.shell.tablet
     }
 
     pub(crate) fn tablet_device(&self) -> bool {
@@ -175,10 +180,55 @@ impl State {
         if std::mem::replace(&mut self.tablet_mode.device, device) != device {
             self.queue_frame();
         }
-        if std::mem::replace(&mut self.tablet_mode.on, on) != on {
+        if std::mem::replace(&mut self.shell.tablet, on) != on {
             tracing::info!("tablet mode {}", if on { "on" } else { "off" });
+            if on {
+                self.fill_for_tablet();
+            } else {
+                self.unfill_after_tablet();
+            }
             // Subscribers are told after a frame.
             self.queue_frame();
+        }
+    }
+}
+
+fn fills_in_tablet_mode(window: &Window) -> bool {
+    window.parent().is_none()
+        && !window.modal()
+        && !window.picture_in_picture
+        && !window.fixed_size()
+}
+
+impl State {
+    pub(crate) fn held_maximized(&self, id: WindowId) -> bool {
+        self.tablet_mode() && self.shell.window(id).is_some_and(fills_in_tablet_mode)
+    }
+
+    pub(crate) fn maximize_for_tablet(&mut self, id: WindowId) {
+        let maximized = self
+            .shell
+            .window(id)
+            .is_none_or(|window| window.maximized() || window.fullscreen());
+        if maximized || !self.held_maximized(id) {
+            return;
+        }
+        self.set_maximized(id, true);
+        self.tablet_mode.maximized.insert(id);
+    }
+
+    fn fill_for_tablet(&mut self) {
+        let ids: Vec<WindowId> = self.shell.windows.iter().map(|window| window.id).collect();
+        for id in ids {
+            self.maximize_for_tablet(id);
+        }
+    }
+
+    fn unfill_after_tablet(&mut self) {
+        for id in std::mem::take(&mut self.tablet_mode.maximized) {
+            if self.shell.window(id).is_some_and(Window::maximized) {
+                self.set_maximized(id, false);
+            }
         }
     }
 }

@@ -2660,6 +2660,39 @@ const TOOLS: (i32, i32) = (212, 360);
 const TOOLS_ALPHA: (i32, i32) = (721, 605);
 const TOOLS_BETA: (i32, i32) = (879, 605);
 
+fn app_grid_layer(dock: &Dock) -> Option<String> {
+    dock.session
+        .compositor()
+        .layers()
+        .into_iter()
+        .find(|layer| layer.namespace == "app-grid")
+        .map(|layer| layer.layer)
+}
+
+#[test]
+fn in_tablet_mode_the_apps_are_the_home_screen_under_the_windows() {
+    let dock = with_a_folder();
+    let compositor = dock.session.compositor();
+    dock.gsettings("org.meridian.behaviour", "tablet-mode", "on");
+    wait_until("the home screen under the windows", || {
+        app_grid_layer(&dock).as_deref() == Some("bottom")
+    });
+    wait_until("the apps shown", || grid_shown(&dock));
+
+    let (_alpha, window) = dock.open(ALPHA);
+    wait_until("the window maximized", || dock.info(window.id).maximized);
+    dock.settle();
+    let covered = dock.screenshot().pixel(40, dock.height / 2);
+    compositor.chord(&["Super_L", "a"]);
+    wait_until("the window put aside", || {
+        dock.screenshot().pixel(40, dock.height / 2) != covered && grid_shown(&dock)
+    });
+    assert_eq!(app_grid_layer(&dock).as_deref(), Some("bottom"));
+
+    dock.gsettings("org.meridian.behaviour", "tablet-mode", "off");
+    wait_until("the home screen gone", || app_grid_layer(&dock).is_none());
+}
+
 #[test]
 fn show_apps_finds_an_app_typed_and_starts_it() {
     let dock = with_a_folder();

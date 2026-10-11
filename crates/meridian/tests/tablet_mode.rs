@@ -3,11 +3,14 @@ mod support;
 use std::time::Duration;
 
 use meridian::{
-    control::{Chassis, Event, Fake, Request, Response},
+    control::{Chassis, Event, Fake, Request, Response, Switch},
     settings::TabletSetting,
 };
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
+};
 
-use support::Session;
+use support::{BACKGROUND, Heard, Session, Solid, close_to, frame, solid::Layered, wait_until};
 
 fn tablet_mode(session: &Session) -> bool {
     match session.request(Request::TabletMode) {
@@ -85,4 +88,97 @@ fn subscribers_hear_tablet_mode_turn() {
         }),
         "{heard:?}"
     );
+}
+
+fn hold_tablet_mode(session: &Session, on: bool) {
+    let setting = if on {
+        TabletSetting::On
+    } else {
+        TabletSetting::Off
+    };
+    session.change_settings(|desktop| desktop.behaviour.tablet_mode = setting);
+    session.settle();
+}
+
+#[test]
+fn windows_fill_their_display_in_tablet_mode_and_are_put_back_after() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("app", 0x3584E4).size(300, 200));
+    session.move_window(window.id, 100, 80);
+    session.settle();
+    let before = frame(&session.window(window.id));
+    hold_tablet_mode(&session, true);
+    wait_until(
+        || session.window(window.id).maximized,
+        "the window maximized",
+    );
+    hold_tablet_mode(&session, false);
+    wait_until(
+        || {
+            let window = session.window(window.id);
+            !window.maximized && frame(&window) == before
+        },
+        "the window back where it was",
+    );
+}
+
+#[test]
+fn a_window_opening_in_tablet_mode_is_maximized_and_stays_so() {
+    let session = Session::start();
+    hold_tablet_mode(&session, true);
+    let (_client, window) = session.open_window(Solid::new("app", 0x3584E4).size(300, 200));
+    assert!(session.window(window.id).maximized);
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    assert!(
+        session.window(window.id).maximized,
+        "put back in tablet mode"
+    );
+}
+
+#[test]
+fn dialogs_and_windows_of_one_size_keep_their_own_in_tablet_mode() {
+    let session = Session::start();
+    hold_tablet_mode(&session, true);
+    let _family = session.open(Solid::new("family", 0x3584E4).size(500, 400).with_child());
+    session.wait_count(2);
+    session.settle();
+    let windows = session.windows();
+    let dialog = windows
+        .iter()
+        .max_by_key(|window| window.id)
+        .expect("a dialog");
+    assert!(!dialog.maximized, "the dialog maximized");
+    let fixed = Solid {
+        min_size: Some((300, 200)),
+        max_size: Some((300, 200)),
+        ..Solid::new("fixed", 0x30A040).size(300, 200)
+    };
+    let (_client, window) = session.open_window(fixed);
+    assert!(!session.window(window.id).maximized, "one size maximized");
+}
+
+#[test]
+fn the_desktop_icons_are_out_of_sight_in_tablet_mode() {
+    const ICONS: u32 = 0x30A040;
+    let session = Session::start();
+    let icons = session.open(
+        Solid::new("spiral-desktop", ICONS)
+            .size(100, 0)
+            .layered(Layered {
+                layer: Layer::Bottom,
+                anchor: Anchor::Left | Anchor::Top | Anchor::Bottom,
+                ..Layered::default()
+            }),
+    );
+    icons
+        .heard()
+        .wait_for("the icons drawn", |heard| *heard == Heard::Drawn);
+    session.settle();
+    let at = |session: &Session| session.screenshot().pixel(50, 320);
+    assert!(close_to(at(&session), [0x30, 0xA0, 0x40]), "no icons");
+    hold_tablet_mode(&session, true);
+    assert!(close_to(at(&session), BACKGROUND), "the icons shown");
+    hold_tablet_mode(&session, false);
+    assert!(close_to(at(&session), [0x30, 0xA0, 0x40]), "the icons gone");
 }

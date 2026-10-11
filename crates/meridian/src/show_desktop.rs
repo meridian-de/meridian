@@ -136,6 +136,7 @@ impl State {
             BELOW.iter().find_map(|&layer| {
                 stacked(&map, layer).into_iter().find(|surface| {
                     surface.cached_state().keyboard_interactivity != KeyboardInteractivity::None
+                        && !self.shell.layer_hidden(surface.namespace())
                 })
             })
         };

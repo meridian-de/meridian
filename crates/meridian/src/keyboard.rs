@@ -358,6 +358,7 @@ impl State {
             }
             Action::Overview => self.toggle_overview(),
             Action::ShowDesktop => self.toggle_show_desktop(),
+            Action::Home => self.go_home(),
             Action::SwitchWorkspace(target) => self.workspace_shortcut(target, false),
             Action::MoveToWorkspace(target) => self.workspace_shortcut(target, true),
             Action::Command(command) => self.spawn_app(&command, program_name(&command)),

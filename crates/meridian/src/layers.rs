@@ -199,6 +199,12 @@ impl Shell {
     pub fn desktop_shows(&self, output: &Output) -> bool {
         self.overview.is_none() && self.layers_above(output).len() == ABOVE.len()
     }
+
+    /// Whether the layer surfaces of `namespace` are out of sight and reach:
+    /// the desktop icons in tablet mode, where the app grid is the desktop.
+    pub fn layer_hidden(&self, namespace: &str) -> bool {
+        self.tablet && namespace == crate::desktop_icons::NAMESPACE
+    }
 }
 
 impl WlrLayerShellHandler for State {
@@ -346,8 +352,9 @@ impl State {
             layer.layer_surface().send_configure();
         }
         // Show Apps opened over the overview takes its place: the overview
-        // closes under it.
+        // closes under it. As the home screen, under the windows, it stays.
         if layer.namespace().starts_with("app-grid")
+            && layer.layer() == Layer::Overlay
             && has_buffer(surface)
             && self.overview_active()
         {
@@ -440,10 +447,17 @@ impl State {
         let menus = self
             .shell
             .desktop_shows(&output)
-            .then(|| desktop_menu_under(&output, point))
+            .then(|| desktop_menu_under(&self.shell, &output, point))
             .flatten();
         menus
-            .or_else(|| layer_under(&output, self.shell.layers_above(&output), point))
+            .or_else(|| {
+                layer_under(
+                    &self.shell,
+                    &output,
+                    self.shell.layers_above(&output),
+                    point,
+                )
+            })
             .filter(|(surface, _)| {
                 !(self.overview_active() && self.shell.overview_hides(surface.namespace()))
             })
@@ -454,7 +468,7 @@ impl State {
         point: Point<f64, Logical>,
     ) -> Option<(LayerSurface, SurfaceHit)> {
         let output = self.output_at(point)?;
-        layer_under(&output, &BELOW, point)
+        layer_under(&self.shell, &output, &BELOW, point)
     }
 
     pub(crate) fn exclusive_layer(&self) -> Option<LayerSurface> {
@@ -509,6 +523,7 @@ impl State {
 }
 
 fn desktop_menu_under(
+    shell: &Shell,
     output: &Output,
     point: Point<f64, Logical>,
 ) -> Option<(LayerSurface, SurfaceHit)> {
@@ -516,6 +531,9 @@ fn desktop_menu_under(
     let within = point - output.current_location().to_f64();
     BELOW.iter().find_map(|&layer| {
         stacked(&map, layer).into_iter().find_map(|surface| {
+            if shell.layer_hidden(surface.namespace()) {
+                return None;
+            }
             let location = map.layer_geometry(&surface)?.loc - surface.geometry().loc;
             let (hit, at) = surface.surface_under(
                 within - location.to_f64(),
@@ -528,6 +546,7 @@ fn desktop_menu_under(
 }
 
 fn layer_under(
+    shell: &Shell,
     output: &Output,
     layers: &[Layer],
     point: Point<f64, Logical>,
@@ -536,6 +555,9 @@ fn layer_under(
     let within = point - output.current_location().to_f64();
     layers.iter().find_map(|&layer| {
         stacked(&map, layer).into_iter().find_map(|surface| {
+            if shell.layer_hidden(surface.namespace()) {
+                return None;
+            }
             let location = map.layer_geometry(&surface)?.loc - surface.geometry().loc;
             let (hit, at) =
                 surface.surface_under(within - location.to_f64(), WindowSurfaceType::ALL)?;
