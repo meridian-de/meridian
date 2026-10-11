@@ -241,6 +241,16 @@ fn the_focused_apps_unit_keeps_most_of_the_graphics_memory() {
 }
 
 #[test]
+fn an_app_moved_into_its_unit_after_its_window_is_focused_is_put_first() {
+    let tree = Tree::new(true, false);
+    let session = tree.session(None);
+    // In no unit yet, as an app is until it is moved into one once started.
+    let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
+    tree.put_in("a");
+    wait_kept(&tree.unit("a"), 900);
+}
+
+#[test]
 fn without_the_system_service_no_graphics_memory_is_kept() {
     let tree = Tree::new(false, false);
     let session = tree.session(None);

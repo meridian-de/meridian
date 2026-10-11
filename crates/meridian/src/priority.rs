@@ -1,8 +1,15 @@
 //! The app in use put first: the focused window's systemd unit gets more of
 //! the CPU and keeps more of the graphics memory than the apps next to it,
 //! each as the settings ask and where the system lets it.
+//!
+//! An app is moved into a unit of its own only once it started, so a window
+//! focused as it opens may be of a process in no unit yet; its unit is
+//! looked for again a few times while it stays focused.
+
+use std::time::Duration;
 
 use meridian_dmem::Places;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     control::{Prioritized, Response},
@@ -12,12 +19,21 @@ use crate::{
     window::WindowId,
 };
 
+/// How long after the focus, and after each look before, the focused
+/// window's unit is looked for again while it has none.
+const LOOKED_FOR_AGAIN: [Duration; 3] = [
+    Duration::from_millis(250),
+    Duration::from_secs(1),
+    Duration::from_secs(4),
+];
+
 pub struct Priority {
     places: Places,
     uid: u32,
     cpu: Option<Cpu>,
     vram: Option<Vram>,
     app: Option<(String, String)>,
+    looking_for: Option<WindowId>,
 }
 
 impl Priority {
@@ -31,6 +47,7 @@ impl Priority {
             places,
             uid,
             app: None,
+            looking_for: None,
         }
     }
 
@@ -75,6 +92,37 @@ impl State {
     }
 
     pub(crate) fn prioritize(&mut self, focused: Option<WindowId>) {
+        if !self.put_first(focused) {
+            return;
+        }
+        let Some((id, priority)) = focused.zip(self.priority.as_mut()) else {
+            return;
+        };
+        if priority.looking_for.replace(id) == Some(id) {
+            return;
+        }
+        let mut looks = LOOKED_FOR_AGAIN.into_iter().skip(1);
+        let looking = self.loop_handle.insert_source(
+            Timer::from_duration(LOOKED_FOR_AGAIN[0]),
+            move |_, (), state| {
+                let again = state.focused() == Some(id) && state.put_first(Some(id));
+                if let Some(wait) = looks.next().filter(|_| again) {
+                    return TimeoutAction::ToDuration(wait);
+                }
+                if let Some(priority) = &mut state.priority {
+                    priority.looking_for.take_if(|looked_for| *looked_for == id);
+                }
+                TimeoutAction::Drop
+            },
+        );
+        if looking.is_err()
+            && let Some(priority) = &mut self.priority
+        {
+            priority.looking_for = None;
+        }
+    }
+
+    fn put_first(&mut self, focused: Option<WindowId>) -> bool {
         let behaviour = &self.shell.desktop.behaviour;
         let (cpu_wanted, vram_wanted) = (
             behaviour.cpu_for_focused_app,
@@ -86,7 +134,7 @@ impl State {
             .and_then(|window| self.app_pid(window))
             .and_then(|pid| u32::try_from(pid).ok());
         let Some(priority) = &mut self.priority else {
-            return;
+            return false;
         };
         // Nothing focused, as over the desktop: the app last used keeps it.
         let unit = match pid {
@@ -100,7 +148,8 @@ impl State {
             cpu.weigh_for(unit.clone().filter(|_| cpu_wanted));
         }
         if let Some(vram) = &mut priority.vram {
-            vram.keep_for(unit.filter(|_| vram_wanted));
+            vram.keep_for(unit.clone().filter(|_| vram_wanted));
         }
+        pid.is_some() && unit.is_none()
     }
 }
