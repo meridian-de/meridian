@@ -18,6 +18,7 @@ use self::{
 };
 use crate::{
     Shell,
+    control_center::parts::set_class,
     menu::{self, Opens},
     motion::{has_key, settings_if_installed},
     swatch,
@@ -472,14 +473,6 @@ fn event_row(event: &Event, when: &str) -> gtk::Box {
 
 fn midnight(year: i32, month: i32, day: i32) -> Option<glib::DateTime> {
     glib::DateTime::from_local(year, month, day, 0, 0, 0.0).ok()
-}
-
-fn set_class(widget: &impl IsA<gtk::Widget>, name: &str, set: bool) {
-    if set {
-        widget.add_css_class(name);
-    } else {
-        widget.remove_css_class(name);
-    }
 }
 
 #[expect(

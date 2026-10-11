@@ -36,6 +36,7 @@ use crate::{
     Shell,
     app_grid::AppGrid,
     apps::{self, Apps},
+    control_center::parts::set_class,
     menu,
     motion::{self, Spring, Sprung},
     panel::workspaces,
@@ -1997,14 +1998,6 @@ fn here(windows: &[Window]) -> Vec<u32> {
         })
         .map(|window| window.id)
         .collect()
-}
-
-fn set_class(widget: &impl IsA<gtk::Widget>, name: &str, set: bool) {
-    if set {
-        widget.add_css_class(name);
-    } else {
-        widget.remove_css_class(name);
-    }
 }
 
 fn laid_out_anew(row: &DockRow, moving: &impl IsA<gtk::Widget>) -> Sprung {
