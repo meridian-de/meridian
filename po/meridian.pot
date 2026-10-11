@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-11 11:21+0300\n"
+"POT-Creation-Date: 2026-10-11 12:25+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -74,7 +74,7 @@ msgstr ""
 msgid "Drives"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:262 crates/meridian-shell/src/dock.rs:433
+#: crates/meridian-applets/src/lib.rs:262 crates/meridian-shell/src/dock.rs:441
 msgid "Trash"
 msgstr ""
 
@@ -677,25 +677,25 @@ msgstr ""
 msgid "Add Picture…"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:37
+#: crates/meridian-settings/src/applet_sources.rs:40
 msgid "Add Git Repository…"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:40
+#: crates/meridian-settings/src/applet_sources.rs:43
 #: crates/meridian-settings/ui/dock.blp:156
 msgid "Add Folder…"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:84
+#: crates/meridian-settings/src/applet_sources.rs:88
 msgid "Fetching…"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:87
+#: crates/meridian-settings/src/applet_sources.rs:91
 msgid "Update"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:97
-#: crates/meridian-settings/src/applets.rs:447
+#: crates/meridian-settings/src/applet_sources.rs:101
+#: crates/meridian-settings/src/applets.rs:642
 #: crates/meridian-settings/src/autostart.rs:187
 #: crates/meridian-settings/src/control_center.rs:105
 #: crates/meridian-settings/src/date_time.rs:195
@@ -709,160 +709,160 @@ msgstr ""
 msgid "Remove"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:129
+#: crates/meridian-settings/src/applet_sources.rs:133
 msgid "Add Git Repository"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:131
+#: crates/meridian-settings/src/applet_sources.rs:135
 msgid ""
 "The applets in it are offered with the others; none runs until you enable it."
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:135
-#: crates/meridian-settings/src/applet_sources.rs:259
-#: crates/meridian-settings/src/applet_sources.rs:304
-#: crates/meridian-settings/src/applets.rs:817
+#: crates/meridian-settings/src/applet_sources.rs:139
+#: crates/meridian-settings/src/applet_sources.rs:265
+#: crates/meridian-settings/src/applet_sources.rs:313
+#: crates/meridian-settings/src/applets.rs:1225
 #: crates/meridian-settings/src/passwords.rs:351
 #: crates/meridian-settings/src/screen_time.rs:101
 #: crates/meridian-settings/ui/wifi-hidden.blp:16
 msgid "_Cancel"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:136
+#: crates/meridian-settings/src/applet_sources.rs:140
 msgid "_Add"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:166
+#: crates/meridian-settings/src/applet_sources.rs:171
 msgid "Could Not Add the Repository"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:208
-#: crates/meridian-settings/src/applet_sources.rs:228
+#: crates/meridian-settings/src/applet_sources.rs:213
+#: crates/meridian-settings/src/applet_sources.rs:233
 #, rust-format
 msgid "Could Not Update “{source}”"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:215
+#: crates/meridian-settings/src/applet_sources.rs:220
 #, rust-format
 msgid "“{source}” Is Up to Date"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:220
-#: crates/meridian-settings/src/applet_sources.rs:314
+#: crates/meridian-settings/src/applet_sources.rs:225
+#: crates/meridian-settings/src/applet_sources.rs:323
 #: crates/meridian-settings/src/network.rs:541
 #: crates/meridian-settings/src/passwords.rs:428
 msgid "_Close"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:254
+#: crates/meridian-settings/src/applet_sources.rs:260
 #, rust-format
 msgid "Remove “{source}”?"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:256
+#: crates/meridian-settings/src/applet_sources.rs:262
 msgid "Its applets stop running, and what was fetched for it is deleted."
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:260
+#: crates/meridian-settings/src/applet_sources.rs:266
 msgid "_Remove"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:279
+#: crates/meridian-settings/src/applet_sources.rs:286
 #, rust-format
 msgid "And {count} more"
-msgstr ""
+msgid_plural "And {count} more"
+msgstr[0] ""
+msgstr[1] ""
 
-#: crates/meridian-settings/src/applet_sources.rs:290
+#: crates/meridian-settings/src/applet_sources.rs:299
 #, rust-format
 msgid "Update “{source}”?"
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:292
+#: crates/meridian-settings/src/applet_sources.rs:301
 msgid ""
 "These commits are new. Its applets run as you: update only if you trust what "
 "they bring."
 msgstr ""
 
-#: crates/meridian-settings/src/applet_sources.rs:305
+#: crates/meridian-settings/src/applet_sources.rs:314
 msgid "_Update"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:102
+#: crates/meridian-settings/src/applets.rs:117
 msgid "All Displays"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:423
+#: crates/meridian-settings/src/applets.rs:618
 msgid "Not found"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:440
+#: crates/meridian-settings/src/applets.rs:635
 msgid "Applet Settings"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:491
+#: crates/meridian-settings/src/applets.rs:686
 msgid "Show the Icon"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:496
+#: crates/meridian-settings/src/applets.rs:691
 msgid "Name It By"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:498
+#: crates/meridian-settings/src/applets.rs:693
 msgid "Its Title"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:499
+#: crates/meridian-settings/src/applets.rs:694
 msgid "Its App"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:500
+#: crates/meridian-settings/src/applets.rs:695
 msgid "Nothing"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:637
-#: crates/meridian-settings/src/applets.rs:648
+#: crates/meridian-settings/src/applets.rs:832
+#: crates/meridian-settings/src/applets.rs:843
 msgid "The Local Time"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:714
+#: crates/meridian-settings/src/applets.rs:1122
 #: crates/meridian-settings/ui/dock.blp:85
-#: crates/meridian-settings/ui/top-bar.blp:106
-#: crates/meridian-settings/ui/top-bar.blp:121
-#: crates/meridian-settings/ui/top-bar.blp:136
+#: crates/meridian-settings/ui/top-bar.blp:108
+#: crates/meridian-settings/ui/top-bar.blp:123
+#: crates/meridian-settings/ui/top-bar.blp:138
 msgid "Add Applet"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:726
+#: crates/meridian-settings/src/applets.rs:1134
 msgid "Placed already"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:765
+#: crates/meridian-settings/src/applets.rs:1173
 msgid "Could Not Enable the Applet"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:791
-msgid ""
-"It runs as you, and can reach what you can: enable only an applet you trust."
-msgstr ""
-
-#: crates/meridian-settings/src/applets.rs:798
+#: crates/meridian-settings/src/applets.rs:1204
 #, rust-format
 msgid ""
 "It is a program from {repository}, at commit {commit}, and stays at that "
-"commit until the source is updated."
+"commit until the source is updated. It runs as you, and can reach what you "
+"can: enable only an applet you trust."
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:806
+#: crates/meridian-settings/src/applets.rs:1213
 #, rust-format
-msgid "It is a program in {folder}."
+msgid ""
+"It is a program in {folder}. It runs as you, and can reach what you can: "
+"enable only an applet you trust."
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:812
+#: crates/meridian-settings/src/applets.rs:1220
 #, rust-format
 msgid "Run “{applet}”?"
 msgstr ""
 
-#: crates/meridian-settings/src/applets.rs:818
+#: crates/meridian-settings/src/applets.rs:1226
 msgid "_Enable"
 msgstr ""
 
@@ -2040,13 +2040,13 @@ msgstr ""
 
 #: crates/meridian-settings/src/window.rs:124
 #: crates/meridian-settings/ui/top-bar.blp:6
-#: crates/meridian-shell/src/panel.rs:534
+#: crates/meridian-shell/src/panel.rs:548
 #: crates/meridian-shell/src/search.rs:100
 msgid "Panel"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:136
-#: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:307
+#: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:310
 #: crates/meridian-shell/src/search.rs:106
 msgid "Dock"
 msgstr ""
@@ -2387,14 +2387,14 @@ msgstr ""
 #: crates/meridian-settings/ui/appearance.blp:477
 #: crates/meridian-settings/ui/mouse.blp:15
 #: crates/meridian-settings/ui/sound.blp:96
-#: crates/meridian-settings/ui/top-bar.blp:131
+#: crates/meridian-settings/ui/top-bar.blp:133
 msgid "Right"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:478
 #: crates/meridian-settings/ui/mouse.blp:14
 #: crates/meridian-settings/ui/sound.blp:74
-#: crates/meridian-settings/ui/top-bar.blp:101
+#: crates/meridian-settings/ui/top-bar.blp:103
 msgid "Left"
 msgstr ""
 
@@ -2949,7 +2949,7 @@ msgid ""
 msgstr ""
 
 #: crates/meridian-settings/ui/dock.blp:94
-#: crates/meridian-shell/src/dock.rs:430
+#: crates/meridian-shell/src/dock.rs:438
 msgid "Show Apps"
 msgstr ""
 
@@ -3742,33 +3742,33 @@ msgstr ""
 msgid "Drag an applet to move it, within a part of the panel or to another"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:91
+#: crates/meridian-settings/ui/top-bar.blp:93
 #: crates/meridian-shell/src/control_center.rs:235
 #: crates/meridian-shell/src/control_center.rs:412
 msgid "Display"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:95
+#: crates/meridian-settings/ui/top-bar.blp:97
 msgid "Applets of Its Own"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:96
+#: crates/meridian-settings/ui/top-bar.blp:98
 msgid "Otherwise it has those of every display"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:116
+#: crates/meridian-settings/ui/top-bar.blp:118
 msgid "Center"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:145
+#: crates/meridian-settings/ui/top-bar.blp:147
 msgid "Sources"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:146
+#: crates/meridian-settings/ui/top-bar.blp:148
 msgid "Where applets are found besides the applets folder in your data folder"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:151
+#: crates/meridian-settings/ui/top-bar.blp:153
 msgid "Add Source"
 msgstr ""
 
@@ -3954,9 +3954,9 @@ msgid "Utilities"
 msgstr ""
 
 #: crates/meridian-shell/src/app_grid/menus.rs:154
-#: crates/meridian-shell/src/dock.rs:1533
-#: crates/meridian-shell/src/dock.rs:1538
-#: crates/meridian-shell/src/dock.rs:1550
+#: crates/meridian-shell/src/dock.rs:1541
+#: crates/meridian-shell/src/dock.rs:1546
+#: crates/meridian-shell/src/dock.rs:1558
 #: crates/meridian-shell/src/screenshot.rs:537
 #: crates/meridian-shell/src/search_card.rs:852
 msgid "Open"
@@ -4152,37 +4152,37 @@ msgstr ""
 msgid "Back"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1534
+#: crates/meridian-shell/src/dock.rs:1542
 msgid "Empty Trash…"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1543
+#: crates/meridian-shell/src/dock.rs:1551
 msgid "Remove from Dock"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1553
+#: crates/meridian-shell/src/dock.rs:1561
 msgid "Eject"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1557
+#: crates/meridian-shell/src/dock.rs:1565
 msgid "Unmount"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1570
+#: crates/meridian-shell/src/dock.rs:1578
 msgid "Restore"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1575
+#: crates/meridian-shell/src/dock.rs:1583
 #: crates/meridian-shell/src/screenshot/bars.rs:132
 #: crates/meridian-shell/src/window_menu.rs:208
 msgid "Close"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1601
+#: crates/meridian-shell/src/dock.rs:1609
 msgid "Quit All Windows"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1603
+#: crates/meridian-shell/src/dock.rs:1611
 msgid "Quit"
 msgstr ""
 
@@ -4322,31 +4322,31 @@ msgstr ""
 msgid "_Allow"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:434
+#: crates/meridian-shell/src/panel.rs:448
 msgid "Restart?"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:434
+#: crates/meridian-shell/src/panel.rs:448
 msgid "_Restart"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:436
+#: crates/meridian-shell/src/panel.rs:450
 msgid "Shut Down?"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:436
+#: crates/meridian-shell/src/panel.rs:450
 msgid "_Shut Down"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:438
+#: crates/meridian-shell/src/panel.rs:452
 msgid "Log Out?"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:438
+#: crates/meridian-shell/src/panel.rs:452
 msgid "_Log Out"
 msgstr ""
 
-#: crates/meridian-shell/src/panel.rs:473
+#: crates/meridian-shell/src/panel.rs:487
 msgid "Open windows close, and whatever is unsaved in them is lost."
 msgstr ""
 
@@ -4419,12 +4419,12 @@ msgstr ""
 msgid "The power button does what Settings ask"
 msgstr ""
 
-#: crates/meridian-shell/src/program.rs:481
+#: crates/meridian-shell/src/program.rs:673
 #, rust-format
 msgid "{applet} stopped working"
 msgstr ""
 
-#: crates/meridian-shell/src/program.rs:485
+#: crates/meridian-shell/src/program.rs:677
 #, rust-format
 msgid "{applet} stopped working: {error}"
 msgstr ""
