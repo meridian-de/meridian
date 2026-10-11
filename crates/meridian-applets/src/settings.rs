@@ -1,0 +1,231 @@
+//! The settings of each applet placed, as its kind lists them: a city for
+//! a clock, what a program's manifest asks for. Kept by instance, so that
+//! two of a kind each have their own.
+
+use std::collections::HashMap;
+
+use gio::prelude::*;
+use glib::Variant;
+use meridian_i18n::gettext;
+
+/// The settings of every instance, by instance.
+pub const APPLET_SETTINGS: &str = "applet-settings";
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Text,
+    Switch,
+    /// A whole number between the two.
+    Number(i32, i32),
+    /// One of these values, each with the name shown for it.
+    Choice(Vec<(String, String)>),
+    /// As "#rrggbb".
+    Color,
+    /// The path of a file.
+    File,
+    /// A time zone identifier, such as "Asia/Tokyo"; empty for the local
+    /// time.
+    TimeZone,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Setting {
+    pub key: String,
+    pub name: String,
+    pub kind: Kind,
+    /// A string, a boolean or a 32-bit integer, as the kind keeps.
+    pub default: Variant,
+}
+
+impl Setting {
+    /// The setting the key file group `[Setting <key>]` of a manifest
+    /// describes, its names translated as the locale has them.
+    pub fn read(keyfile: &glib::KeyFile, group: &str) -> Option<Self> {
+        let key = group.strip_prefix("Setting ")?.trim().to_owned();
+        let string = |name: &str| keyfile.string(group, name).ok().map(String::from);
+        let default = string("Default").unwrap_or_default();
+        let kind = match string("Type")?.as_str() {
+            "text" => Kind::Text,
+            "switch" => Kind::Switch,
+            "number" => Kind::Number(
+                keyfile.integer(group, "Min").unwrap_or(0),
+                keyfile.integer(group, "Max").unwrap_or(100),
+            ),
+            "choice" => {
+                let values = keyfile.string_list(group, "Choices").ok()?;
+                let names = keyfile.locale_string_list(group, "ChoiceNames", None).ok();
+                Kind::Choice(
+                    values
+                        .iter()
+                        .enumerate()
+                        .map(|(index, value)| {
+                            let name = names
+                                .as_ref()
+                                .and_then(|names| names.get(index))
+                                .map_or_else(|| value.to_string(), ToString::to_string);
+                            (value.to_string(), name)
+                        })
+                        .collect(),
+                )
+            }
+            "color" => Kind::Color,
+            "file" => Kind::File,
+            "timezone" => Kind::TimeZone,
+            _ => return None,
+        };
+        let default = match &kind {
+            Kind::Switch => (default == "true").to_variant(),
+            Kind::Number(min, max) => default
+                .parse::<i32>()
+                .unwrap_or(*min)
+                .clamp(*min, *max)
+                .to_variant(),
+            Kind::Choice(choices) if !choices.iter().any(|(value, _)| *value == default) => choices
+                .first()
+                .map(|(value, _)| value.clone())
+                .unwrap_or_default()
+                .to_variant(),
+            _ => default.to_variant(),
+        };
+        Some(Self {
+            name: keyfile
+                .locale_string(group, "Name", None)
+                .map_or_else(|_| key.clone(), String::from),
+            key,
+            kind,
+            default,
+        })
+    }
+
+    fn takes(&self, value: &Variant) -> bool {
+        match &self.kind {
+            Kind::Switch => value.get::<bool>().is_some(),
+            Kind::Number(min, max) => value
+                .get::<i32>()
+                .is_some_and(|number| (*min..=*max).contains(&number)),
+            Kind::Choice(choices) => value
+                .str()
+                .is_some_and(|chosen| choices.iter().any(|(choice, _)| choice == chosen)),
+            _ => value.str().is_some(),
+        }
+    }
+}
+
+/// The settings of the applets that come with the shell, by kind.
+pub fn built_in(kind: &str) -> Vec<Setting> {
+    match kind {
+        "clock" => vec![Setting {
+            key: "timezone".to_owned(),
+            name: gettext("City"),
+            kind: Kind::TimeZone,
+            default: "".to_variant(),
+        }],
+        _ => Vec::new(),
+    }
+}
+
+/// What `instance` keeps, by key.
+pub fn kept(settings: &gio::Settings, instance: &str) -> HashMap<String, Variant> {
+    settings
+        .value(APPLET_SETTINGS)
+        .get::<HashMap<String, HashMap<String, Variant>>>()
+        .unwrap_or_default()
+        .remove(instance)
+        .unwrap_or_default()
+}
+
+/// The value of each of `specs` for `instance`: what it keeps where that is
+/// one the setting takes, else the default.
+pub fn values(
+    settings: &gio::Settings,
+    instance: &str,
+    specs: &[Setting],
+) -> Vec<(String, Variant)> {
+    let kept = kept(settings, instance);
+    specs
+        .iter()
+        .map(|spec| {
+            let value = kept
+                .get(&spec.key)
+                .filter(|value| spec.takes(value))
+                .cloned()
+                .unwrap_or_else(|| spec.default.clone());
+            (spec.key.clone(), value)
+        })
+        .collect()
+}
+
+/// Keeps `value` as the setting `key` of `instance`.
+pub fn set(settings: &gio::Settings, instance: &str, key: &str, value: &Variant) {
+    change(settings, |all| {
+        all.entry(instance.to_owned())
+            .or_default()
+            .insert(key.to_owned(), value.clone());
+    });
+}
+
+/// Forgets what `instance` kept, once it is no longer placed.
+pub fn forget(settings: &gio::Settings, instance: &str) {
+    change(settings, |all| {
+        all.remove(instance);
+    });
+}
+
+fn change(
+    settings: &gio::Settings,
+    change: impl FnOnce(&mut HashMap<String, HashMap<String, Variant>>),
+) {
+    let mut all = settings
+        .value(APPLET_SETTINGS)
+        .get::<HashMap<String, HashMap<String, Variant>>>()
+        .unwrap_or_default();
+    change(&mut all);
+    if let Err(error) = settings.set_value(APPLET_SETTINGS, &all.to_variant()) {
+        tracing::warn!("keeping the applets' settings: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(group: &str) -> Option<Setting> {
+        let keyfile = glib::KeyFile::new();
+        keyfile
+            .load_from_data(group, glib::KeyFileFlags::NONE)
+            .expect("a key file");
+        let name = keyfile.groups().first()?.to_string();
+        Setting::read(&keyfile, &name)
+    }
+
+    #[test]
+    fn a_setting_is_typed_with_a_default_of_its_type() {
+        let units = read(
+            "[Setting units]\nType=choice\nName=Units\nChoices=metric;imperial;\n\
+             ChoiceNames=Metric;Imperial;\nDefault=imperial\n",
+        )
+        .expect("a setting");
+        assert_eq!(units.key, "units");
+        assert_eq!(
+            units.kind,
+            Kind::Choice(vec![
+                ("metric".to_owned(), "Metric".to_owned()),
+                ("imperial".to_owned(), "Imperial".to_owned())
+            ])
+        );
+        assert_eq!(units.default, "imperial".to_variant());
+        let every =
+            read("[Setting every]\nType=number\nMin=5\nMax=60\nDefault=600\n").expect("a setting");
+        assert_eq!(every.default, 60.to_variant());
+        assert!(read("[Setting odd]\nType=sound\n").is_none());
+    }
+
+    #[test]
+    fn a_value_kept_that_the_setting_does_not_take_is_its_default() {
+        let every =
+            read("[Setting every]\nType=number\nMin=5\nMax=60\nDefault=10\n").expect("a setting");
+        assert!(every.takes(&30.to_variant()));
+        assert!(!every.takes(&90.to_variant()));
+        assert!(!every.takes(&"30".to_variant()));
+    }
+}

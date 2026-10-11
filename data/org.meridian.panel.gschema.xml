@@ -34,6 +34,11 @@
       <summary>The applets enabled to run</summary>
       <description>By id, "author/name": the source each was enabled from, "local" for those put in the user's data folder, and the commit approved, empty for a folder. An applet runs only from where it was enabled, and from a repository only at the commit approved.</description>
     </key>
+    <key name="applet-settings" type="a{sa{sv}}">
+      <default>{}</default>
+      <summary>What each applet placed is set to</summary>
+      <description>By instance, as the layouts name them: each setting the applet's kind has, such as a clock's "timezone", or those an applet's manifest lists.</description>
+    </key>
     <key name="window-icon" type="b">
       <default>true</default>
       <summary>Show the focused window's icon</summary>

@@ -78,7 +78,7 @@ use std::{
 use gio::prelude::*;
 use glib::Variant;
 
-use crate::Place;
+use crate::{Place, settings::Setting};
 
 /// The applets enabled, by id, with the source each was enabled from and
 /// the commit approved, empty for a folder.
@@ -99,6 +99,9 @@ pub struct Manifest {
     pub exec: PathBuf,
     pub places: Vec<Place>,
     pub folder: PathBuf,
+    /// What each instance can be set to, as its `[Setting <key>]` groups
+    /// say.
+    pub settings: Vec<Setting>,
 }
 
 impl Manifest {
@@ -157,6 +160,11 @@ impl Manifest {
             exec: folder.join(exec),
             places,
             folder: folder.to_owned(),
+            settings: keyfile
+                .groups()
+                .iter()
+                .filter_map(|group| Setting::read(&keyfile, group))
+                .collect(),
         })
     }
 }

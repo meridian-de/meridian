@@ -3,6 +3,7 @@
 //! from what is kept here.
 
 pub mod program;
+pub mod settings;
 
 use std::{collections::HashMap, hash::BuildHasher};
 
