@@ -55,6 +55,7 @@ const TRASH_KEY: &str = "trash:";
 const PROGRAM_KEY: &str = "program:";
 const APPLET_KEY: &str = "applet:";
 const HIDE_DELAY_MSEC: u64 = 400;
+const REVEALED_MSEC: u64 = 3000;
 const SPACING: f64 = 2.0;
 const PLATE_PADDING: i32 = 4;
 const REACH: f64 = 2.5;
@@ -237,6 +238,14 @@ impl Dock {
             }
         });
         application.add_action(&overview);
+        let reveal = gio::SimpleAction::new("reveal-dock", None);
+        let weak = Rc::downgrade(&dock);
+        reveal.connect_activate(move |_, _| {
+            if let Some(dock) = weak.upgrade() {
+                dock.reveal_a_while();
+            }
+        });
+        application.add_action(&reveal);
         let weak = Rc::downgrade(&dock);
         app_grid.connect_shown(move |shown| {
             if let Some(dock) = weak.upgrade() {
@@ -1698,6 +1707,18 @@ impl Dock {
         } else {
             self.keep_clear();
         }
+    }
+
+    /// Out as two fingers rising from the bottom of the touchscreen ask,
+    /// then hidden again as it hides otherwise, unless held.
+    fn reveal_a_while(self: &Rc<Self>) {
+        self.reveal(true);
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(REVEALED_MSEC), move || {
+            if let Some(dock) = weak.upgrade() {
+                dock.keep_clear();
+            }
+        });
     }
 
     fn keep_clear(self: &Rc<Self>) {

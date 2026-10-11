@@ -66,6 +66,7 @@ use crate::{
     switcher::{self, Switcher},
     theme_fade::ThemeFade,
     tiling::Snapping,
+    touch_gestures::{self, BackArrow},
     window::{CORNER_RADIUS, Window, WindowId},
     workspaces::{Row, SCRATCHPAD, WorkspaceId},
 };
@@ -157,6 +158,31 @@ impl Place {
     }
 }
 
+/// The ids a card Meridian draws itself is drawn by: its fill, which its
+/// glass goes under, its rim and shines, and its shadow.
+#[derive(Debug)]
+pub struct CardIds {
+    pub fill: Id,
+    pub rims: [Id; 3],
+    pub shadow: SliceIds,
+}
+
+impl CardIds {
+    pub fn new() -> Self {
+        Self {
+            fill: Id::new(),
+            rims: std::array::from_fn(|_| Id::new()),
+            shadow: std::array::from_fn(|_| Id::new()),
+        }
+    }
+}
+
+impl Default for CardIds {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// What an output shows, the cursor too when `cursor`, and where among it
 /// the wallpaper starts.
 #[expect(
@@ -200,6 +226,7 @@ pub fn output_elements(
         shell.performance.panel.as_ref(),
         shell.desktop.glass,
     );
+    painter.back_arrow(output, shell.back_arrow.as_ref(), shell.desktop.glass);
     painter.theme_fade(output, shell.theme_fade.as_ref());
     if painter.lock(output, shell.locked.as_ref()) {
         let none = painter.elements.len();
@@ -747,20 +774,77 @@ impl Painter<'_> {
                 )));
             }
         }
-        self.card_shadow(
-            &switcher.shadow_ids,
+        self.card(
+            &switcher.card,
             switcher.panel,
-            switcher::PANEL_RADIUS as i32,
+            switcher::PANEL_RADIUS,
             alpha,
+            glass,
         );
-        let panel = Rectangle::new(switcher.panel.loc - origin, switcher.panel.size);
-        let radii = Radii::all(switcher::PANEL_RADIUS);
-        let ids = (&switcher.panel_id, &switcher.rim_ids);
+    }
+
+    fn back_arrow(&mut self, output: &Output, arrow: Option<&BackArrow>, glass: bool) {
+        let Some(arrow) = arrow.filter(|arrow| &arrow.output == output) else {
+            return;
+        };
+        let shown = arrow.shown() as f32;
+        if shown <= 0.0 {
+            return;
+        }
+        let frame = arrow.frame();
+        let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
+        let icon = self.assets.titlebar.icon(
+            self.renderer,
+            &self.look.icon_theme,
+            "go-previous-symbolic",
+            pixels,
+        );
+        if let Some(texture) = icon {
+            let middle = frame.loc + Point::from((frame.size.w / 2.0, frame.size.h / 2.0));
+            let corner = middle - Point::from((ICON_SIZE / 2.0, ICON_SIZE / 2.0));
+            let color = if self.look.dark {
+                [1.0, 1.0, 1.0, 1.0]
+            } else {
+                [0.0, 0.0, 0.0, 0.8]
+            };
+            self.elements.push(OutputElement::Icon(ButtonIcon::new(
+                arrow.icon.clone(),
+                CommitCounter::default(),
+                &self.assets.titlebar,
+                texture,
+                Rectangle::new(
+                    corner - self.place.origin.to_f64(),
+                    (ICON_SIZE, ICON_SIZE).into(),
+                ),
+                color,
+                shown,
+            )));
+        }
+        self.card(
+            &arrow.card,
+            frame,
+            touch_gestures::ARROW_SIZE / 2.0,
+            shown,
+            glass,
+        );
+    }
+
+    fn card(
+        &mut self,
+        ids: &CardIds,
+        frame: Rectangle<f64, Logical>,
+        radius: f64,
+        alpha: f32,
+        glass: bool,
+    ) {
+        self.card_shadow(&ids.shadow, frame, radius as i32, alpha);
+        let area = Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size);
+        let radii = Radii::all(radius);
         if glass {
             let tint = CardGlass::for_look(self.look).tint;
-            self.glass_pane(ids, panel, radii, tint, alpha);
+            self.glass_pane((&ids.fill, &ids.rims), area, radii, tint, alpha);
         } else {
-            self.plain_card(ids, panel, radii, alpha);
+            self.plain_card((&ids.fill, &ids.rims), area, radii, alpha);
         }
     }
 
@@ -869,21 +953,13 @@ impl Painter<'_> {
                 alpha,
             )));
         }
-        self.card_shadow(
-            &layouts.shadow_ids,
+        self.card(
+            &layouts.card,
             layouts.panel,
-            snap_layouts::PANEL_RADIUS as i32,
+            snap_layouts::PANEL_RADIUS,
             alpha,
+            glass,
         );
-        let panel = Rectangle::new(layouts.panel.loc - origin, layouts.panel.size);
-        let radii = Radii::all(snap_layouts::PANEL_RADIUS);
-        let ids = (&layouts.panel_id, &layouts.rim_ids);
-        if glass {
-            let tint = CardGlass::for_look(self.look).tint;
-            self.glass_pane(ids, panel, radii, tint, alpha);
-        } else {
-            self.plain_card(ids, panel, radii, alpha);
-        }
     }
 
     fn curtain(&mut self, output: &Output, curtain: Option<&Curtain>) {

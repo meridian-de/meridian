@@ -2162,6 +2162,15 @@ fn the_tablet_mode_control_holds_it_and_lets_it_follow_the_device_again() {
     });
 }
 
+#[test]
+fn a_finger_down_from_the_top_of_the_touchscreen_opens_the_card() {
+    let center = Center::start();
+    let compositor = center.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    compositor.touch_drag(&[((600, 3), (600, 150))], false);
+    wait_until("the menu to open", || center.menu_shown());
+}
+
 fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
     let image = center.screenshot();
     let lit: Vec<i32> = (560..760)

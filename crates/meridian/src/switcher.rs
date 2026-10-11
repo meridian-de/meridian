@@ -19,7 +19,7 @@ use crate::{
     glass::{CardGlass, Glass},
     layers::usable_area,
     overview::{DARK_INK, Title, WHITE_INK, draw_title},
-    render::shadow::SliceIds,
+    render::CardIds,
     settings::Modifiers,
     state::State,
     window::{Window, WindowId},
@@ -55,13 +55,10 @@ pub struct Switcher {
     /// In the order of the windows.
     pub thumbnails: Vec<Thumbnail>,
     pub title: Option<Title>,
-    pub panel_id: Id,
+    pub card: CardIds,
     pub highlight_id: Id,
-    /// Of its rim on glass, and the shine at its top and bottom; and the
-    /// highlight's.
-    pub rim_ids: [Id; 3],
+    /// Of the highlight's rim on glass, and the shine at its top and bottom.
     pub highlight_rim_ids: [Id; 3],
-    pub shadow_ids: SliceIds,
 }
 
 /// A window's picture in the row.
@@ -175,11 +172,9 @@ impl State {
             panel,
             thumbnails,
             title: None,
-            panel_id: Id::new(),
+            card: CardIds::new(),
             highlight_id: Id::new(),
-            rim_ids: [Id::new(), Id::new(), Id::new()],
             highlight_rim_ids: [Id::new(), Id::new(), Id::new()],
-            shadow_ids: std::array::from_fn(|_| Id::new()),
         });
         self.title_switcher();
     }

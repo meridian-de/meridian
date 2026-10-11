@@ -69,6 +69,7 @@ mod titlebar;
 mod toplevel_drag;
 mod toplevels;
 mod touch;
+mod touch_gestures;
 mod virtual_pointer;
 mod vram;
 mod wallpaper;

@@ -195,6 +195,8 @@ pub struct State {
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
     pub(crate) tablet_mode: crate::tablet_mode::TabletMode,
+    pub(crate) finger_places: HashMap<u32, Point<f64, Logical>>,
+    pub(crate) touch_gesture: Option<crate::touch_gestures::TouchGesture>,
     pub(crate) devices: Vec<(String, crate::control::DeviceInfo)>,
     pub pen: Pen,
     /// CPU time and graphics memory prioritized for the focused app, where
@@ -313,6 +315,8 @@ pub struct Shell {
     /// let go of, fading out.
     pub switcher: Option<Switcher>,
     pub switcher_leaving: Option<Switcher>,
+    /// The arrow a finger going back from a side draws.
+    pub back_arrow: Option<crate::touch_gestures::BackArrow>,
     /// The outputs as they were before the look changed, fading away.
     pub theme_fade: Option<ThemeFade>,
     /// Black over everything, as the session starts, comes back or ends.
@@ -695,6 +699,8 @@ impl State {
             touches: HashMap::new(),
             touchscreens: 0,
             tablet_mode: crate::tablet_mode::TabletMode::new(),
+            finger_places: HashMap::new(),
+            touch_gesture: None,
             devices: Vec::new(),
             pen: Pen::default(),
             spawner: None,

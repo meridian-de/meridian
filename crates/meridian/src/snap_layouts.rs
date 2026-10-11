@@ -12,7 +12,7 @@ use smithay::{
 
 use crate::{
     animation::{Animated, Spring},
-    render::shadow::SliceIds,
+    render::CardIds,
     settings::{TileGaps, WindowButton},
     shell::output_area,
     state::State,
@@ -58,10 +58,7 @@ pub struct SnapLayouts {
     pub panel: Rectangle<f64, Logical>,
     pub parts: Vec<Part>,
     pub hovered: Option<usize>,
-    pub panel_id: Id,
-    /// Of its rim on glass, and the shine at its top and bottom.
-    pub rim_ids: [Id; 3],
-    pub shadow_ids: SliceIds,
+    pub card: CardIds,
 }
 
 /// A part of a layout's picture, which lays the window over that tile.
@@ -91,9 +88,7 @@ impl SnapLayouts {
             panel,
             parts: parts(panel),
             hovered: None,
-            panel_id: Id::new(),
-            rim_ids: [Id::new(), Id::new(), Id::new()],
-            shadow_ids: std::array::from_fn(|_| Id::new()),
+            card: CardIds::new(),
         }
     }
 

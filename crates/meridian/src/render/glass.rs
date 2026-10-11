@@ -120,7 +120,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
         .flatten()
         .filter(|switcher| &switcher.output == output)
         .map(|switcher| Panel {
-            id: &switcher.panel_id,
+            id: &switcher.card.fill,
             glass: switcher.glass(shell.desktop.look.dark),
             size: switcher.panel.size,
         });
@@ -129,7 +129,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
         .flatten()
         .filter(|layouts| &layouts.output == output)
         .map(|layouts| Panel {
-            id: &layouts.panel_id,
+            id: &layouts.card.fill,
             glass: card.under(
                 layouts.panel.size.to_i32_round(),
                 crate::snap_layouts::PANEL_RADIUS as i32,
@@ -160,6 +160,21 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
                 size,
             }
         });
+    let back = shell
+        .back_arrow
+        .as_ref()
+        .filter(|arrow| &arrow.output == output)
+        .map(|arrow| {
+            let size = arrow.frame().size;
+            Panel {
+                id: &arrow.card.fill,
+                glass: card.under(
+                    size.to_i32_round(),
+                    (crate::touch_gestures::ARROW_SIZE / 2.0) as i32,
+                ),
+                size,
+            }
+        });
     let performance = shell.performance.panel.as_ref().map(|panel| {
         let size = panel.card_size();
         Panel {
@@ -173,6 +188,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
         .chain(scratchpad)
         .chain(snapping)
         .chain(performance)
+        .chain(back)
         .collect()
 }
 

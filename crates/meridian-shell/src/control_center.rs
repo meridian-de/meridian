@@ -1538,6 +1538,17 @@ impl ControlCenter {
     }
 
     fn add_key_actions(self: &Rc<Self>) {
+        // As a finger down from the top of the touchscreen opens it.
+        let open = gio::SimpleAction::new("control-center", None);
+        let weak = Rc::downgrade(self);
+        open.connect_activate(move |_, _| {
+            if let Some(center) = weak.upgrade()
+                && !center.popover.is_visible()
+            {
+                center.button.popup();
+            }
+        });
+        self.application.add_action(&open);
         for &name in KEY_ACTIONS {
             let action = gio::SimpleAction::new(name, None);
             let weak = Rc::downgrade(self);

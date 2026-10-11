@@ -46,9 +46,16 @@ impl State {
 
     pub(crate) fn touch_down(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
         self.seat_used();
-        if self.touches.contains_key(&id) {
+        if self.touches.contains_key(&id) || self.finger_places.contains_key(&id) {
             return;
         }
+        self.finger_places.insert(id, at);
+        if !self.touch_gesture_down(id, at, time) {
+            self.deliver_down(id, at, time);
+        }
+    }
+
+    pub(crate) fn deliver_down(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
         let finger = self.finger_at(at);
         match &finger {
             Finger::Pointer => {
@@ -73,6 +80,15 @@ impl State {
 
     pub(crate) fn touch_moved(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
         self.seat_used();
+        if let Some(place) = self.finger_places.get_mut(&id) {
+            *place = at;
+        }
+        if !self.touch_gesture_moved(id, at, time) {
+            self.deliver_moved(id, at, time);
+        }
+    }
+
+    pub(crate) fn deliver_moved(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
         match self.touches.get_mut(&id) {
             Some(Finger::Pointer) => self.pointer_moved(at, time),
             Some(Finger::Surface(hit, last)) => {
@@ -97,6 +113,13 @@ impl State {
 
     pub(crate) fn touch_up(&mut self, id: u32, time: InputTime) {
         self.seat_used();
+        self.finger_places.remove(&id);
+        if !self.touch_gesture_up(id, time) {
+            self.deliver_up(id, time);
+        }
+    }
+
+    pub(crate) fn deliver_up(&mut self, id: u32, time: InputTime) {
         match self.touches.remove(&id) {
             Some(Finger::Pointer) => self.pointer_button(BTN_LEFT, ButtonState::Released, time),
             Some(Finger::Surface(..)) => {
@@ -118,6 +141,15 @@ impl State {
     /// goes. The seat only cancels fingers with something new since the
     /// last frame, so each is told again where it is first.
     pub(crate) fn touch_cancelled(&mut self, id: u32) {
+        if self.touch_gesture_cancelled(id) {
+            self.finger_places.clear();
+            return;
+        }
+        self.finger_places.remove(&id);
+        self.withdraw_touch(id);
+    }
+
+    fn withdraw_touch(&mut self, id: u32) {
         match self.touches.get(&id) {
             Some(Finger::Pointer) => {
                 self.touches.remove(&id);
@@ -169,9 +201,18 @@ impl State {
     }
 
     pub(crate) fn cancel_touches(&mut self) {
+        let held = self.finger_places.keys().copied().collect::<Vec<_>>();
+        if let Some(&id) = held.first() {
+            self.touch_gesture_cancelled(id);
+        }
+        self.finger_places.clear();
+        self.withdraw_touches();
+    }
+
+    pub(crate) fn withdraw_touches(&mut self) {
         let ids: Vec<u32> = self.touches.keys().copied().collect();
         for id in ids {
-            self.touch_cancelled(id);
+            self.withdraw_touch(id);
         }
     }
 
