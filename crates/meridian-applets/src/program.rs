@@ -1,6 +1,7 @@
 //! Applets that are programs: a folder with a manifest, `applet.ini`, and
 //! the program it names, which the shell runs and talks to in lines of
-//! JSON. Found in a source, one runs only once enabled.
+//! JSON. Found in a source, one runs only once enabled. A source is a
+//! folder of applets, or itself an applet's folder.
 //!
 //! The manifest is a key file:
 //!
@@ -78,7 +79,11 @@ use std::{
 use gio::prelude::*;
 use glib::Variant;
 
-use crate::{Place, settings::Setting};
+use crate::{
+    Place,
+    settings::Setting,
+    sources::{self, Kind},
+};
 
 /// The applets enabled, by id, with the source each was enabled from and
 /// the commit approved, empty for a folder.
@@ -175,9 +180,15 @@ pub fn local_folder() -> PathBuf {
     glib::user_data_dir().join("meridian").join("applets")
 }
 
-/// The applets in each folder under `source`, those whose manifest cannot
-/// be read left out.
+/// The applet in `source`, or those in each folder under it, those whose
+/// manifest cannot be read left out.
 pub fn scan(source: &Path) -> Vec<Manifest> {
+    if source.join(MANIFEST).is_file() {
+        return Manifest::read(source)
+            .inspect_err(|error| tracing::warn!("leaving out an applet: {error}"))
+            .into_iter()
+            .collect();
+    }
     let Ok(entries) = std::fs::read_dir(source) else {
         return Vec::new();
     };
@@ -194,12 +205,40 @@ pub fn scan(source: &Path) -> Vec<Manifest> {
     found
 }
 
-/// Every applet found, with the source it is in.
-pub fn found() -> Vec<(String, Manifest)> {
-    scan(&local_folder())
-        .into_iter()
-        .map(|manifest| (LOCAL_SOURCE.to_owned(), manifest))
-        .collect()
+/// An applet found in a source.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub source: String,
+    /// The commit a repository offers it at, empty in a folder.
+    pub commit: String,
+    pub manifest: Manifest,
+}
+
+/// Every applet found: in the user's folder, then in each source added.
+pub fn found(settings: &gio::Settings) -> Vec<Found> {
+    let in_folder = |source: &str, commit: &str, folder: &Path| {
+        scan(folder).into_iter().map({
+            let (source, commit) = (source.to_owned(), commit.to_owned());
+            move |manifest| Found {
+                source: source.clone(),
+                commit: commit.clone(),
+                manifest,
+            }
+        })
+    };
+    let mut found: Vec<Found> = in_folder(LOCAL_SOURCE, "", &local_folder()).collect();
+    for source in sources::sources(settings) {
+        let folder = source.folder();
+        let commit = match source.kind {
+            Kind::Git => match sources::head(&folder) {
+                Some(commit) => commit,
+                None => continue,
+            },
+            Kind::Folder => String::new(),
+        };
+        found.extend(in_folder(&source.name, &commit, &folder));
+    }
+    found
 }
 
 /// The applets enabled, by id: the source and the commit approved.
@@ -228,13 +267,23 @@ pub fn set_enabled(settings: &gio::Settings, id: &str, approved: Option<(&str, &
     }
 }
 
-/// The applet `id`, where it is found and enabled from where it is.
+/// The applet `id`, where it was enabled from: the user's folder, a
+/// folder added, or a repository at the commit approved.
 pub fn runnable(settings: &gio::Settings, id: &str) -> Option<Manifest> {
-    let (source, _) = enabled(settings).remove(id)?;
-    found()
-        .into_iter()
-        .find(|(found_in, manifest)| *found_in == source && manifest.id == id)
-        .map(|(_, manifest)| manifest)
+    let (source, commit) = enabled(settings).remove(id)?;
+    let folder = if source == LOCAL_SOURCE {
+        local_folder()
+    } else {
+        let source = sources::sources(settings)
+            .into_iter()
+            .find(|kept| kept.name == source)?;
+        match source.kind {
+            Kind::Git if commit.is_empty() => return None,
+            Kind::Git => sources::checkout_folder(&source.name, &commit),
+            Kind::Folder => source.folder(),
+        }
+    };
+    scan(&folder).into_iter().find(|manifest| manifest.id == id)
 }
 
 #[cfg(test)]

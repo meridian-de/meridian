@@ -4,6 +4,7 @@
 
 pub mod program;
 pub mod settings;
+pub mod sources;
 
 use std::{collections::HashMap, hash::BuildHasher};
 

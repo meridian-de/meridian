@@ -34,6 +34,11 @@
       <summary>The applets enabled to run</summary>
       <description>By id, "author/name": the source each was enabled from, "local" for those put in the user's data folder, and the commit approved, empty for a folder. An applet runs only from where it was enabled, and from a repository only at the commit approved.</description>
     </key>
+    <key name="applet-sources" type="a{s(ss)}">
+      <default>{}</default>
+      <summary>Where else applets are found</summary>
+      <description>By name: "git" and the address of a repository, or "folder" and its path. Applets in the user's data folder are always found. Nothing is fetched from a repository but when a source is added or updated.</description>
+    </key>
     <key name="applet-settings" type="a{sa{sv}}">
       <default>{}</default>
       <summary>What each applet placed is set to</summary>

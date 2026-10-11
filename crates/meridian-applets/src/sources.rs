@@ -1,0 +1,432 @@
+//! Where applets that are programs are found besides the user's own
+//! folder: git repositories and other folders, added in Settings.
+//!
+//! A repository is cloned into the user's cache and kept there at the
+//! commit last offered; an applet enabled from it runs from a checkout of
+//! the commit approved, in the user's state folder. Nothing is fetched but
+//! when a source is added or updated, and git never asks for a password.
+
+use std::{
+    collections::HashMap,
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
+
+use gio::prelude::*;
+use glib::Variant;
+
+use crate::program;
+
+/// The sources added, by name: the kind and where it is.
+pub const SOURCES: &str = "applet-sources";
+const GIT: &str = "git";
+const FOLDER: &str = "folder";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Git,
+    Folder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub name: String,
+    pub kind: Kind,
+    /// A repository's address, or a folder's path.
+    pub location: String,
+}
+
+impl Source {
+    /// Where its applets are offered from: a repository's clone, or the
+    /// folder.
+    pub fn folder(&self) -> PathBuf {
+        match self.kind {
+            Kind::Git => clone_folder(&self.name),
+            Kind::Folder => PathBuf::from(&self.location),
+        }
+    }
+}
+
+/// The sources added, by name.
+pub fn sources(settings: &gio::Settings) -> Vec<Source> {
+    let mut sources: Vec<Source> = settings
+        .value(SOURCES)
+        .get::<HashMap<String, (String, String)>>()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(name, (kind, location))| {
+            let kind = match kind.as_str() {
+                GIT => Kind::Git,
+                FOLDER => Kind::Folder,
+                _ => return None,
+            };
+            Some(Source {
+                name,
+                kind,
+                location,
+            })
+        })
+        .collect();
+    sources.sort_by(|a, b| a.name.cmp(&b.name));
+    sources
+}
+
+fn keep(settings: &gio::Settings, sources: &[Source]) {
+    let value: Variant = sources
+        .iter()
+        .map(|source| {
+            let kind = match source.kind {
+                Kind::Git => GIT,
+                Kind::Folder => FOLDER,
+            };
+            (
+                source.name.clone(),
+                (kind.to_owned(), source.location.clone()),
+            )
+        })
+        .collect::<HashMap<_, _>>()
+        .to_variant();
+    if let Err(error) = settings.set_value(SOURCES, &value) {
+        tracing::warn!("keeping the applet sources: {error}");
+    }
+}
+
+/// Adds the source at `location`, named after its last part, and returns
+/// it.
+pub fn add(settings: &gio::Settings, kind: Kind, location: &str) -> Source {
+    let mut kept = sources(settings);
+    let last = location
+        .trim_end_matches('/')
+        .rsplit(['/', ':'])
+        .next()
+        .unwrap_or_default();
+    let last = last.strip_suffix(".git").unwrap_or(last);
+    let base: String = last
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || "-_.".contains(*character))
+        .collect();
+    let base = if base.is_empty() || base.starts_with('.') {
+        "source".to_owned()
+    } else {
+        base
+    };
+    let taken =
+        |name: &str| name == program::LOCAL_SOURCE || kept.iter().any(|source| source.name == name);
+    let mut name = base.clone();
+    let mut number = 1;
+    while taken(&name) {
+        number += 1;
+        name = format!("{base}-{number}");
+    }
+    let source = Source {
+        name,
+        kind,
+        location: location.to_owned(),
+    };
+    kept.push(source.clone());
+    keep(settings, &kept);
+    source
+}
+
+/// Takes the source `name` away, with its applets and what was fetched
+/// for it.
+pub fn remove(settings: &gio::Settings, name: &str) {
+    let mut kept = sources(settings);
+    kept.retain(|source| source.name != name);
+    keep(settings, &kept);
+    for (id, (source, _)) in program::enabled(settings) {
+        if source == name {
+            program::set_enabled(settings, &id, None);
+        }
+    }
+    for folder in [clone_folder(name), checkouts_folder(name)] {
+        if let Err(error) = std::fs::remove_dir_all(&folder)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("removing {}: {error}", folder.display());
+        }
+    }
+}
+
+/// Where the repository of the source `name` is cloned.
+pub fn clone_folder(name: &str) -> PathBuf {
+    glib::user_cache_dir()
+        .join("meridian")
+        .join("applets")
+        .join(name)
+}
+
+fn checkouts_folder(name: &str) -> PathBuf {
+    glib::user_state_dir()
+        .join("meridian")
+        .join("applets")
+        .join(name)
+}
+
+/// Where applets of the source `name` approved at `commit` run from.
+pub fn checkout_folder(name: &str, commit: &str) -> PathBuf {
+    checkouts_folder(name).join(commit)
+}
+
+/// Removes the checkouts of the source `name` but the one at `commit`.
+pub fn remove_checkouts_but(name: &str, commit: &str) {
+    let Ok(entries) = std::fs::read_dir(checkouts_folder(name)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name() != OsStr::new(commit)
+            && let Err(error) = std::fs::remove_dir_all(entry.path())
+        {
+            tracing::warn!("removing {}: {error}", entry.path().display());
+        }
+    }
+}
+
+/// A commit, as an update lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    pub id: String,
+    pub subject: String,
+}
+
+impl Commit {
+    /// Its id, as short as people write one.
+    pub fn short(id: &str) -> &str {
+        id.get(..12).unwrap_or(id)
+    }
+}
+
+async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, String> {
+    let launcher = gio::SubprocessLauncher::new(
+        gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE,
+    );
+    launcher.setenv("GIT_TERMINAL_PROMPT", "0", true);
+    launcher.setenv("GIT_ASKPASS", "", true);
+    launcher.unsetenv("SSH_ASKPASS");
+    launcher.setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes", true);
+    if let Some(folder) = folder {
+        launcher.set_cwd(folder);
+    }
+    let mut command = vec![OsStr::new("git")];
+    command.extend_from_slice(args);
+    let process = launcher
+        .spawn(&command)
+        .map_err(|error| format!("git: {error}"))?;
+    let (out, err) = process
+        .communicate_utf8_future(None)
+        .await
+        .map_err(|error| format!("git: {error}"))?;
+    if process.is_successful() {
+        Ok(out.map(String::from).unwrap_or_default())
+    } else {
+        let err = err.map(String::from).unwrap_or_default();
+        Err(err
+            .lines()
+            .rfind(|line| !line.trim().is_empty())
+            .unwrap_or("git failed")
+            .to_owned())
+    }
+}
+
+/// Clones the repository at `url` into `into`, and returns the commit it
+/// is at.
+///
+/// # Errors
+/// What git says when it cannot.
+pub async fn clone(url: &str, into: &Path) -> Result<String, String> {
+    if let Some(parent) = into.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    git(
+        None,
+        &[
+            "clone".as_ref(),
+            "--quiet".as_ref(),
+            "--".as_ref(),
+            url.as_ref(),
+            into.as_os_str(),
+        ],
+    )
+    .await?;
+    git(
+        Some(into),
+        &["checkout".as_ref(), "--quiet".as_ref(), "--detach".as_ref()],
+    )
+    .await?;
+    head(into).ok_or_else(|| format!("{}: no commit checked out", into.display()))
+}
+
+/// The commit the clone at `repository` is at.
+pub fn head(repository: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(repository.join(".git").join("HEAD")).ok()?;
+    let head = head.trim();
+    (head.len() >= 40 && head.chars().all(|character| character.is_ascii_hexdigit()))
+        .then(|| head.to_owned())
+}
+
+/// Fetches what is new for the clone at `repository`, and returns the
+/// commits it has not, the newest first.
+///
+/// # Errors
+/// What git says when it cannot.
+pub async fn fetch(repository: &Path) -> Result<Vec<Commit>, String> {
+    git(
+        Some(repository),
+        &["fetch".as_ref(), "--quiet".as_ref(), "origin".as_ref()],
+    )
+    .await?;
+    let log = git(
+        Some(repository),
+        &[
+            "log".as_ref(),
+            "--format=%H%x09%s".as_ref(),
+            "HEAD..origin/HEAD".as_ref(),
+        ],
+    )
+    .await?;
+    Ok(log
+        .lines()
+        .filter_map(|line| {
+            let (id, subject) = line.split_once('\t')?;
+            Some(Commit {
+                id: id.to_owned(),
+                subject: subject.to_owned(),
+            })
+        })
+        .collect())
+}
+
+/// Moves the clone at `repository` to `commit`, one it has fetched.
+///
+/// # Errors
+/// What git says when it cannot.
+pub async fn move_to(repository: &Path, commit: &str) -> Result<(), String> {
+    git(
+        Some(repository),
+        &[
+            "checkout".as_ref(),
+            "--quiet".as_ref(),
+            "--detach".as_ref(),
+            commit.as_ref(),
+        ],
+    )
+    .await
+    .map(drop)
+}
+
+/// Checks `commit` of the clone at `repository` out into `into`, unless
+/// it is there already.
+///
+/// # Errors
+/// What git says when it cannot.
+pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(), String> {
+    if into.is_dir() {
+        return Ok(());
+    }
+    let parent = into
+        .parent()
+        .ok_or_else(|| format!("{}: no folder to check out in", into.display()))?;
+    std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    let part = into.with_extension("part");
+    let _ = std::fs::remove_dir_all(&part);
+    git(
+        None,
+        &[
+            "clone".as_ref(),
+            "--quiet".as_ref(),
+            "--no-checkout".as_ref(),
+            repository.as_os_str(),
+            part.as_os_str(),
+        ],
+    )
+    .await?;
+    git(
+        Some(&part),
+        &[
+            "checkout".as_ref(),
+            "--quiet".as_ref(),
+            "--detach".as_ref(),
+            commit.as_ref(),
+        ],
+    )
+    .await?;
+    std::fs::rename(&part, into).map_err(|error| format!("{}: {error}", into.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    fn run(folder: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .args(["-c", "user.name=A", "-c", "user.email=a@example.org"])
+            .args(args)
+            .current_dir(folder)
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    fn commit(repository: &Path, name: &str) {
+        std::fs::write(
+            repository.join("applet.ini"),
+            format!("[Applet]\nId=someone/x\nName={name}\nExec=run\n"),
+        )
+        .expect("the manifest");
+        run(repository, &["add", "."]);
+        run(repository, &["commit", "--quiet", "-m", name]);
+    }
+
+    #[test]
+    fn a_repository_cloned_checked_out_and_updated() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let origin = folder.path().join("origin");
+        std::fs::create_dir(&origin).expect("the origin");
+        run(&origin, &["init", "--quiet"]);
+        commit(&origin, "First");
+        let clone_into = folder.path().join("clone");
+        let context = glib::MainContext::default();
+        let first = context
+            .block_on(clone(origin.to_str().expect("a path"), &clone_into))
+            .expect("a clone");
+        assert_eq!(head(&clone_into).as_deref(), Some(first.as_str()));
+        assert_eq!(context.block_on(fetch(&clone_into)), Ok(Vec::new()));
+
+        let approved = folder.path().join("checkouts").join(&first);
+        context
+            .block_on(check_out(&clone_into, &first, &approved))
+            .expect("a checkout");
+        let manifest = program::Manifest::read(&approved).expect("its manifest");
+        assert_eq!(manifest.name, "First");
+
+        commit(&origin, "Second");
+        let new = context.block_on(fetch(&clone_into)).expect("a fetch");
+        assert_eq!(new.len(), 1);
+        assert_eq!(new[0].subject, "Second");
+        assert_eq!(head(&clone_into).as_deref(), Some(first.as_str()));
+        context
+            .block_on(move_to(&clone_into, &new[0].id))
+            .expect("the update");
+        assert_eq!(head(&clone_into).as_deref(), Some(new[0].id.as_str()));
+        assert_eq!(
+            program::Manifest::read(&approved)
+                .expect("its manifest")
+                .name,
+            "First"
+        );
+    }
+
+    #[test]
+    fn a_repository_that_is_not_there() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let missing = folder.path().join("missing");
+        let result = glib::MainContext::default().block_on(clone(
+            missing.to_str().expect("a path"),
+            &folder.path().join("clone"),
+        ));
+        assert!(result.is_err());
+    }
+}
