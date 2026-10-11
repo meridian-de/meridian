@@ -1,0 +1,18 @@
+[package]
+name = "meridian-applets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "What can be placed on Meridian's panel and in its dock, and where each is placed"
+repository.workspace = true
+publish = false
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+meridian-i18n.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

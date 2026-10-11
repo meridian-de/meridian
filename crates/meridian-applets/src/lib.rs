@@ -1,0 +1,300 @@
+//! Applets: what can be placed on the panel and in the dock, and where each
+//! placed one is. The shell draws them and Settings arranges them, both
+//! from what is kept here.
+
+use std::{collections::HashMap, hash::BuildHasher};
+
+use gio::prelude::*;
+use glib::Variant;
+use meridian_i18n::gettext;
+
+pub const PANEL_SCHEMA: &str = "org.meridian.panel";
+/// The panel's layouts, by display.
+pub const LAYOUTS: &str = "layouts";
+/// The layout of every display without one of its own.
+pub const EVERY_DISPLAY: &str = "";
+
+/// A third of the panel: its start, its middle or its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Lane {
+    Start,
+    Center,
+    End,
+}
+
+impl Lane {
+    pub const ALL: [Self; 3] = [Self::Start, Self::Center, Self::End];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Center => "center",
+            Self::End => "end",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|lane| lane.name() == name)
+    }
+
+    /// Where it is in [`Lane::ALL`].
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// An applet placed in a lane. One kind can be placed more than once, each
+/// an instance with settings of its own: "clock", then "clock#2".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    pub lane: Lane,
+    pub instance: String,
+}
+
+impl Placement {
+    pub fn new(lane: Lane, instance: &str) -> Self {
+        Self {
+            lane,
+            instance: instance.to_owned(),
+        }
+    }
+
+    pub fn kind(&self) -> &str {
+        kind(&self.instance)
+    }
+}
+
+/// The kind of applet `instance` is an instance of.
+pub fn kind(instance: &str) -> &str {
+    instance.split_once('#').map_or(instance, |(kind, _)| kind)
+}
+
+/// A name for another instance of `kind` that none of `taken` has.
+pub fn new_instance<'a>(kind: &str, taken: impl IntoIterator<Item = &'a str>) -> String {
+    let taken: Vec<&str> = taken.into_iter().collect();
+    // One of as many names as are taken, and one more, is free.
+    std::iter::once(kind.to_owned())
+        .chain((2..=taken.len() + 1).map(|number| format!("{kind}#{number}")))
+        .find(|name| !taken.contains(&name.as_str()))
+        .unwrap_or_else(|| kind.to_owned())
+}
+
+/// The layouts in `value`, an `a{sa(ss)}`, by display; placements in a lane
+/// that is not one left out.
+pub fn layouts_from(value: &Variant) -> HashMap<String, Vec<Placement>> {
+    value
+        .get::<HashMap<String, Vec<(String, String)>>>()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(display, placements)| {
+            let placements = placements
+                .into_iter()
+                .filter_map(|(lane, instance)| {
+                    Lane::from_name(&lane).map(|lane| Placement { lane, instance })
+                })
+                .collect();
+            (display, placements)
+        })
+        .collect()
+}
+
+pub fn layouts_to<S: BuildHasher>(layouts: &HashMap<String, Vec<Placement>, S>) -> Variant {
+    layouts
+        .iter()
+        .map(|(display, placements)| {
+            let placements: Vec<(String, String)> = placements
+                .iter()
+                .map(|placement| (placement.lane.name().to_owned(), placement.instance.clone()))
+                .collect();
+            (display.clone(), placements)
+        })
+        .collect::<HashMap<_, _>>()
+        .to_variant()
+}
+
+/// The layout of the display plugged in at `connector`: its own, or else
+/// that of every display.
+pub fn layout(settings: &gio::Settings, connector: &str) -> Vec<Placement> {
+    let mut layouts = layouts_from(&settings.value(LAYOUTS));
+    layouts
+        .remove(connector)
+        .or_else(|| layouts.remove(EVERY_DISPLAY))
+        .unwrap_or_default()
+}
+
+/// The layout out of the box, as the schema has it.
+pub fn default_layout() -> Vec<Placement> {
+    [
+        (Lane::Start, "search"),
+        (Lane::Start, "workspaces"),
+        (Lane::Start, "window"),
+        (Lane::Center, "clock"),
+        (Lane::Center, "privacy"),
+        (Lane::End, "tray"),
+        (Lane::End, "keyboard-layout"),
+        (Lane::End, "control-center"),
+    ]
+    .into_iter()
+    .map(|(lane, instance)| Placement::new(lane, instance))
+    .collect()
+}
+
+/// Keeps `placements` as the layout of the display at `connector`, or of
+/// every display for [`EVERY_DISPLAY`].
+pub fn set_layout(settings: &gio::Settings, connector: &str, placements: Vec<Placement>) {
+    let mut layouts = layouts_from(&settings.value(LAYOUTS));
+    layouts.insert(connector.to_owned(), placements);
+    if let Err(error) = settings.set_value(LAYOUTS, &layouts_to(&layouts)) {
+        tracing::warn!("keeping the panel layout of {connector:?}: {error}");
+    }
+}
+
+/// Where an applet can be placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Panel,
+    Dock,
+}
+
+/// An applet that comes with the shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltIn {
+    pub id: &'static str,
+    pub icon: &'static str,
+    pub place: Place,
+    /// Placed once at most, on one display: there is one of it to show.
+    pub once: bool,
+}
+
+pub const BUILT_INS: &[BuiltIn] = &[
+    BuiltIn {
+        id: "search",
+        icon: "system-search-symbolic",
+        place: Place::Panel,
+        once: false,
+    },
+    BuiltIn {
+        id: "workspaces",
+        icon: "view-grid-symbolic",
+        place: Place::Panel,
+        once: false,
+    },
+    BuiltIn {
+        id: "window",
+        icon: "focus-windows-symbolic",
+        place: Place::Panel,
+        once: false,
+    },
+    BuiltIn {
+        id: "clock",
+        icon: "preferences-system-time-symbolic",
+        place: Place::Panel,
+        once: false,
+    },
+    BuiltIn {
+        id: "privacy",
+        icon: "security-high-symbolic",
+        place: Place::Panel,
+        once: false,
+    },
+    BuiltIn {
+        id: "tray",
+        icon: "view-more-horizontal-symbolic",
+        place: Place::Panel,
+        once: true,
+    },
+    BuiltIn {
+        id: "keyboard-layout",
+        icon: "input-keyboard-symbolic",
+        place: Place::Panel,
+        once: false,
+    },
+    BuiltIn {
+        id: "control-center",
+        icon: "emblem-system-symbolic",
+        place: Place::Panel,
+        once: true,
+    },
+];
+
+impl BuiltIn {
+    pub fn find(id: &str) -> Option<&'static Self> {
+        BUILT_INS.iter().find(|built_in| built_in.id == id)
+    }
+
+    pub fn name(&self) -> String {
+        match self.id {
+            "search" => gettext("Search"),
+            "workspaces" => gettext("Workspaces"),
+            "window" => gettext("Focused Window"),
+            "clock" => gettext("Clock"),
+            "privacy" => gettext("Privacy Indicators"),
+            "tray" => gettext("Tray"),
+            "keyboard-layout" => gettext("Keyboard Layout"),
+            "control-center" => gettext("Control Center"),
+            id => id.to_owned(),
+        }
+    }
+
+    pub fn description(&self) -> String {
+        match self.id {
+            "search" => gettext("A magnifier that opens Search"),
+            "workspaces" => gettext("A dot for each workspace, which switches to it"),
+            "window" => gettext("The focused window's app, and its menu"),
+            "clock" => gettext("The time, and a calendar under it"),
+            "privacy" => gettext("Shows while apps record, film or share the screen"),
+            "tray" => gettext("The icons apps keep running in the background"),
+            "keyboard-layout" => gettext("The layout in use, while there is more than one"),
+            "control-center" => gettext("Quick settings, sound, brightness and power"),
+            _ => String::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_instance_takes_the_first_free_number() {
+        assert_eq!(new_instance("clock", []), "clock");
+        assert_eq!(new_instance("clock", ["clock"]), "clock#2");
+        assert_eq!(new_instance("clock", ["clock", "clock#3"]), "clock#2");
+        assert_eq!(kind("clock#2"), "clock");
+        assert_eq!(kind("someone/weather#2"), "someone/weather");
+    }
+
+    #[test]
+    fn layouts_go_through_a_variant_and_back() {
+        let layouts = HashMap::from([
+            (
+                EVERY_DISPLAY.to_owned(),
+                vec![
+                    Placement::new(Lane::Start, "search"),
+                    Placement::new(Lane::End, "clock#2"),
+                ],
+            ),
+            (
+                "DP-1".to_owned(),
+                vec![Placement::new(Lane::Center, "clock")],
+            ),
+        ]);
+        assert_eq!(layouts_from(&layouts_to(&layouts)), layouts);
+    }
+
+    #[test]
+    fn a_placement_in_no_known_lane_is_left_out() {
+        let value = HashMap::from([(
+            String::new(),
+            vec![
+                ("middle".to_owned(), "clock".to_owned()),
+                ("end".to_owned(), "tray".to_owned()),
+            ],
+        )])
+        .to_variant();
+        assert_eq!(
+            layouts_from(&value)[EVERY_DISPLAY],
+            [Placement::new(Lane::End, "tray")]
+        );
+    }
+}

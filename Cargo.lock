@@ -1890,6 +1890,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-applets"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "meridian-i18n",
+ "tracing",
+]
+
+[[package]]
 name = "meridian-apps"
 version = "0.1.0"
 dependencies = [
@@ -2236,6 +2246,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "meridian-accent",
+ "meridian-applets",
  "meridian-apps",
  "meridian-capture",
  "meridian-glass",
