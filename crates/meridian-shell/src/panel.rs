@@ -48,6 +48,10 @@ use meridian_i18n::gettext;
 const STYLE: &str = include_str!("panel/panel.css");
 const FLOATING_PADDING: i32 = 4;
 const FLOATING: [&str; 2] = ["floating", "floating-bar"];
+const CASTING: [&str; 3] = ["floating", "floating-bar", "attached"];
+/// Under a bar that casts a shadow, for the bar tier's (0 2px 8px in
+/// glass.css) to fade out in rather than end at the window's edge.
+const SHADOW_ROOM: i32 = 10;
 const GLASS: [&str; 4] = ["scheme", "floating", "floating-bar", "attached"];
 const ATTACHED_RADIUS: i32 = 12;
 
@@ -646,17 +650,28 @@ impl Panel {
     }
 
     fn fit_zone(&self) {
-        if !FLOATING
-            .iter()
-            .any(|&style| self.window.has_css_class(style))
-        {
+        let styled = |styles: &[&str]| styles.iter().any(|&style| self.window.has_css_class(style));
+        let surface = self.window.surface();
+        if !styled(&CASTING) {
             self.window.auto_exclusive_zone_enable();
+            if let Some(surface) = surface {
+                surface.set_input_region(None);
+            }
             return;
         }
-        let height = self.window.height();
-        if height > 0 {
-            self.window
-                .set_exclusive_zone(height - room::given_to_tiles(FLOATING_PADDING));
+        let (width, height) = (self.window.width(), self.window.height());
+        if height <= 0 {
+            return;
+        }
+        let clear = if styled(&FLOATING) {
+            room::given_to_tiles(FLOATING_PADDING)
+        } else {
+            0
+        };
+        self.window.set_exclusive_zone(height - SHADOW_ROOM - clear);
+        if let Some(surface) = surface {
+            let bar = gtk::cairo::RectangleInt::new(0, 0, width, height - SHADOW_ROOM);
+            surface.set_input_region(Some(&gtk::cairo::Region::create_rectangle(&bar)));
         }
     }
 
@@ -807,6 +822,12 @@ impl Panel {
         } else {
             self.shell.glass.unmake(&self.window);
         }
+        self.body
+            .set_margin_bottom(if CASTING.contains(&style.as_str()) {
+                SHADOW_ROOM
+            } else {
+                0
+            });
         self.place_applets(panels, layout);
         // A window keeps the size it had, and the bar gets shorter too.
         self.window.set_default_size(1, 1);

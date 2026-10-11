@@ -12,8 +12,8 @@ use std::{
 
 use glib::variant::{Handle, ToVariant};
 use meridian_testing::{
-    Client, Image, KeyAction, OutputInfo, Reply, Service, Session, SessionBuilder, Song, Window,
-    WindowId, wait_until,
+    Client, Image, Input, KeyAction, LayerInfo, OutputInfo, Reply, Service, Session,
+    SessionBuilder, Song, Window, WindowId, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -2471,3 +2471,74 @@ fn clipboard_on_the_bar_opens_the_history() {
     wait_until("the history", || panel.card_top(x - 100).is_some());
 }
 
+fn casting(style: &str, glass: &str) -> (Panel, LayerInfo, Image) {
+    let panel = Panel::start_with(&[
+        ("org/meridian/appearance", "glass", glass),
+        ("org/meridian/panel", "style", &format!("'{style}'")),
+        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    ]);
+    let compositor = panel.session.compositor();
+    let layer = || {
+        compositor
+            .layers()
+            .into_iter()
+            .find(|layer| layer.namespace == "panel")
+    };
+    wait_until("the bar", || layer().is_some());
+    compositor.settle();
+    let (layer, image) = (layer().expect("the bar"), panel.screenshot());
+    (panel, layer, image)
+}
+
+#[test]
+fn a_bar_s_shadow_fades_out_inside_its_window() {
+    let light = |image: &Image, x: i32, y: i32| -> u32 {
+        image
+            .pixel(x, y)
+            .iter()
+            .map(|&channel| u32::from(channel))
+            .sum()
+    };
+    for style in ["floating", "attached"] {
+        let mut casts = Vec::new();
+        for glass in ["true", "false"] {
+            let (_panel, layer, image) = casting(style, glass);
+            let below = layer.height + 4;
+            let background = light(&image, layer.width / 2, below);
+            // Under the bar or its first island, by the start.
+            let x = (0..layer.width / 2)
+                .find(|&x| light(&image, x, layer.height / 3).abs_diff(background) > 30)
+                .expect("the bar")
+                + 30;
+            let column: Vec<u32> = (0..below).map(|y| light(&image, x, y)).collect();
+            let edge = column[layer.height as usize - 1];
+            assert!(
+                edge.abs_diff(background) <= 3,
+                "{style}, glass {glass}: {column:?} down to {background}"
+            );
+            casts.push(column.iter().copied().min().unwrap_or(background));
+        }
+        assert!(
+            casts.iter().all(|&darkest| darkest + 20 < 624),
+            "{style} casts {casts:?}"
+        );
+    }
+}
+
+#[test]
+fn clicks_under_a_bar_s_shadow_reach_the_window_there() {
+    let (panel, layer, _) = casting("floating", "false");
+    let compositor = panel.session.compositor();
+    let window = Window::open(compositor, "under");
+    let under = compositor.wait_window("under");
+    compositor.resize_window(under.id, 400, 300);
+    compositor.move_window(under.id, 0, 0);
+    compositor.settle();
+    compositor.click(200, layer.height - 3);
+    wait_until("the click on the window", || {
+        window
+            .input()
+            .iter()
+            .any(|input| matches!(input, Input::Button { pressed: true, .. }))
+    });
+}
