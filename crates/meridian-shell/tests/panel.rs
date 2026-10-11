@@ -2158,3 +2158,51 @@ fn an_applet_that_is_a_program_shows_a_picture_as_its_icon() {
         })
     });
 }
+
+fn resident(pid: u32) -> u64 {
+    fs::read_to_string(format!("/proc/{pid}/status"))
+        .expect("the process's status")
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))
+        .and_then(|value| value.trim().trim_end_matches("kB").trim().parse().ok())
+        .expect("its resident memory")
+}
+
+#[test]
+fn an_applet_that_is_a_program_writing_without_end_takes_no_memory_for_it() {
+    let (panel, folder) = with_applet(
+        "endless",
+        "while [ ! -e stop ]; do head -c 1048576 /dev/zero | tr '\\0' x; done\n\
+         echo\n\
+         echo '{\"label\": \"After\", \"menu\": [{\"id\": \"after\", \"label\": \"After\"}]}'\n\
+         exec cat > /dev/null\n",
+    );
+    let pid = panel.shell.id();
+    // Past what the shell takes as it starts, a couple of seconds in, which
+    // is the same with an applet writing nothing.
+    std::thread::sleep(Duration::from_secs(4));
+    let mut before = resident(pid);
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_secs(1));
+        let now = resident(pid);
+        let settled = now.abs_diff(before) < 4 * 1024;
+        before = now;
+        if settled {
+            break;
+        }
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let grown = resident(pid).saturating_sub(before);
+    fs::write(folder.join("stop"), "").expect("the program told to stop");
+    assert!(grown < 64 * 1024, "the shell grew by {grown} kB");
+    let compositor = panel.session.compositor();
+    let x = 30;
+    wait_until("its menu, from the line after", || {
+        compositor.right_click(x, 16);
+        let open = panel.menu_top(x).is_some();
+        if !open {
+            compositor.tap("Escape");
+        }
+        open
+    });
+}

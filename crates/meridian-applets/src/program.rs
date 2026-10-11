@@ -23,8 +23,9 @@
 //! `Places` leaves out the dock unless it names it.
 //!
 //! The program writes what it shows to its standard output, one JSON
-//! object a line. A line says only what changed; a key left out stays as it
-//! was, and null clears it:
+//! object a line, of at most a mebibyte; a longer one is passed over. A
+//! line says only what changed; a key left out stays as it was, and null
+//! clears it:
 //!
 //! ```json
 //! {"icon": "weather-few-clouds-symbolic", "label": "18°", "tooltip": "Kyiv",

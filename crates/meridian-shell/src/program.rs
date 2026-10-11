@@ -31,6 +31,9 @@ const BACKOFF: [Duration; 3] = [
 ];
 const ENDS_TO_BREAK: usize = 3;
 const BROKEN_WITHIN: Duration = Duration::from_mins(1);
+/// The longest line read from a program; one longer is passed over.
+const LONGEST_LINE: usize = 1 << 20;
+const CHUNK: usize = 64 * 1024;
 /// The most pictures of applets kept read.
 const PICTURES_KEPT: usize = 64;
 
@@ -272,9 +275,9 @@ impl Program {
 
     fn read_lines(self: &Rc<Self>, process: &gio::Subprocess) {
         if let Some(stdout) = process.stdout_pipe() {
-            let (lines, weak) = (gio::DataInputStream::new(&stdout), Rc::downgrade(self));
+            let (mut lines, weak) = (Lines::new(stdout, &self.instance), Rc::downgrade(self));
             glib::spawn_future_local(async move {
-                while let Some(line) = read_line(&lines).await {
+                while let Some(line) = lines.next().await {
                     let Some(program) = weak.upgrade() else {
                         break;
                     };
@@ -283,9 +286,9 @@ impl Program {
             });
         }
         if let Some(stderr) = process.stderr_pipe() {
-            let (lines, weak) = (gio::DataInputStream::new(&stderr), Rc::downgrade(self));
+            let (mut lines, weak) = (Lines::new(stderr, &self.instance), Rc::downgrade(self));
             glib::spawn_future_local(async move {
-                while let Some(line) = read_line(&lines).await {
+                while let Some(line) = lines.next().await {
                     let Some(program) = weak.upgrade() else {
                         break;
                     };
@@ -406,12 +409,64 @@ pub fn settings_json(values: &[(String, glib::Variant)]) -> Value {
     Value::Object(settings)
 }
 
-async fn read_line(lines: &gio::DataInputStream) -> Option<String> {
-    let line = lines
-        .read_line_future(glib::Priority::DEFAULT)
-        .await
-        .ok()??;
-    Some(String::from_utf8_lossy(&line).into_owned())
+/// The lines a program writes, not held up by bytes that are no UTF-8,
+/// each read up to [`LONGEST_LINE`]: one longer is passed over, so that a
+/// program writing without end cannot fill the shell's memory.
+struct Lines {
+    stream: gio::InputStream,
+    instance: String,
+    read: Vec<u8>,
+    searched: usize,
+    skipping: bool,
+}
+
+impl Lines {
+    fn new(stream: impl IsA<gio::InputStream>, instance: &str) -> Self {
+        Self {
+            stream: stream.upcast(),
+            instance: instance.to_owned(),
+            read: Vec::new(),
+            searched: 0,
+            skipping: false,
+        }
+    }
+
+    async fn next(&mut self) -> Option<String> {
+        loop {
+            let unsearched = &self.read[self.searched..];
+            if let Some(end) = unsearched.iter().position(|&byte| byte == b'\n') {
+                let end = self.searched + end;
+                self.searched = 0;
+                let line: Vec<u8> = self.read.drain(..=end).collect();
+                if std::mem::take(&mut self.skipping) {
+                    continue;
+                }
+                return Some(String::from_utf8_lossy(&line[..end]).into_owned());
+            }
+            if self.read.len() > LONGEST_LINE {
+                if !self.skipping {
+                    tracing::warn!(
+                        "applet {}: passing over a line longer than {LONGEST_LINE} bytes",
+                        self.instance
+                    );
+                }
+                self.read.clear();
+                self.skipping = true;
+            }
+            self.searched = self.read.len();
+            let chunk = self
+                .stream
+                .read_bytes_future(CHUNK, glib::Priority::DEFAULT)
+                .await
+                .ok()?;
+            if chunk.is_empty() {
+                let last = std::mem::take(&mut self.read);
+                return (!last.is_empty() && !self.skipping)
+                    .then(|| String::from_utf8_lossy(&last).into_owned());
+            }
+            self.read.extend_from_slice(&chunk);
+        }
+    }
 }
 
 /// The picture `icon` names: a file when it is a path, else from the
