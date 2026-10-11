@@ -57,6 +57,17 @@ impl Lanes {
                 }
             });
         }
+        let weak = Rc::downgrade(&lanes);
+        object::<gtk::Button>(builder, "reset_applets").connect_clicked(move |button| {
+            let (weak, button) = (weak.clone(), button.clone());
+            glib::spawn_future_local(async move {
+                if ask_to_reset(button.upcast_ref()).await
+                    && let Some(lanes) = weak.upgrade()
+                {
+                    lanes.change(|placements| *placements = meridian_applets::default_layout());
+                }
+            });
+        });
         lanes.accept_drops();
         let weak = Rc::downgrade(&lanes);
         show_found(move || {
@@ -321,6 +332,17 @@ impl DockApplets {
                     }
                 });
             }
+        });
+        let weak = Rc::downgrade(&applets);
+        object::<gtk::Button>(builder, "reset_applets").connect_clicked(move |button| {
+            let (weak, button) = (weak.clone(), button.clone());
+            glib::spawn_future_local(async move {
+                if ask_to_reset(button.upcast_ref()).await
+                    && let Some(applets) = weak.upgrade()
+                {
+                    applets.dock.reset(meridian_applets::DOCK_APPLETS);
+                }
+            });
         });
         let weak = Rc::downgrade(&applets);
         let groups = [applets.group.clone()];
@@ -1157,6 +1179,20 @@ fn show_picker(
     toolbar.set_content(Some(&page));
     dialog.set_child(Some(&toolbar));
     dialog.present(Some(parent));
+}
+
+async fn ask_to_reset(parent: &gtk::Widget) -> bool {
+    let alert = adw::AlertDialog::new(
+        Some(&gettext("Reset the Applets?")),
+        Some(&gettext(
+            "The default applets go back in their places; those added are taken off.",
+        )),
+    );
+    alert.add_response("cancel", &gettext("_Cancel"));
+    alert.add_response("reset", &gettext("_Reset"));
+    alert.set_response_appearance("reset", adw::ResponseAppearance::Destructive);
+    alert.set_close_response("cancel");
+    alert.choose_future(Some(parent)).await == "reset"
 }
 
 async fn ask_to_enable(panel: &gio::Settings, found: &Found, parent: &gtk::Widget) -> bool {

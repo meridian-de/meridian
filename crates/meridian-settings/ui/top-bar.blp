@@ -85,7 +85,17 @@ Adw.PreferencesPage page {
 
   Adw.PreferencesGroup applets_group {
     title: _("Applets");
-    description: _("Drag an applet to move it, within a part of the panel or to another");
+    description: _("Drag one to move it, within its part or to another");
+
+    [header-suffix]
+    Button reset_applets {
+      label: _("Reset to Defaults");
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    }
   }
 
   Adw.PreferencesGroup applets_display_group {

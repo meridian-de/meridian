@@ -75,14 +75,26 @@ Adw.PreferencesPage page {
     description: _("Everything on the dock, in order. Drag one to move it.");
 
     [header-suffix]
-    Button add_dock_applet {
-      icon-name: "list-add-symbolic";
-      tooltip-text: _("Add Applet");
+    Box {
+      spacing: 6;
       valign: center;
 
-      styles [
-        "flat",
-      ]
+      Button reset_applets {
+        label: _("Reset to Defaults");
+
+        styles [
+          "flat",
+        ]
+      }
+
+      Button add_dock_applet {
+        icon-name: "list-add-symbolic";
+        tooltip-text: _("Add Applet");
+
+        styles [
+          "flat",
+        ]
+      }
     }
   }
 

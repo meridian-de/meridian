@@ -1388,6 +1388,7 @@ mod dock {
     const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 373);
     const LIVE_PREVIEWS: (i32, i32) = (840, 428);
     // In a window 1250 high.
+    const RESET_APPLETS: (i32, i32) = (762, 500);
     const ADD_APPLET: (i32, i32) = (860, 500);
     const SHOW_APPS_SETTINGS: (i32, i32) = (803, 562);
     const REMOVE_SHOW_APPS: (i32, i32) = (845, 562);
@@ -1400,6 +1401,7 @@ mod dock {
     const HIDE_THEIR_APPS: (i32, i32) = (640, 647);
     const PICK_SEPARATOR: (i32, i32) = (480, 593);
     const PICK_DRIVES: (i32, i32) = (480, 758);
+    const DEFAULT_APPLETS: &str = "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'drives', 'trash']";
 
     fn settings() -> Settings {
         let settings = Settings::start(
@@ -1540,6 +1542,22 @@ mod dock {
             "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'drives', \
              'trash', 'separator#3']",
         );
+    }
+
+    #[test]
+    fn the_applets_reset_to_their_defaults() {
+        const RESET: (i32, i32) = (563, 675);
+        let settings = applets();
+        settings.click(REMOVE_DRIVES.0, REMOVE_DRIVES.1);
+        settings.click(REMOVE_SHOW_APPS.0, REMOVE_SHOW_APPS.1);
+        settings.wait_value(
+            DOCK,
+            "applets",
+            "['apps', 'separator', 'minimized', 'separator#2', 'folders', 'trash']",
+        );
+        settings.click_to_open(RESET_APPLETS.0, RESET_APPLETS.1);
+        settings.click(RESET.0, RESET.1);
+        settings.wait_value(DOCK, "applets", DEFAULT_APPLETS);
     }
 
     #[test]
@@ -2386,6 +2404,20 @@ mod panel_applets {
         assert!(layout(&settings).contains("('start', 'search')"));
         settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
         wait_until("Search to go", || !layout(&settings).contains("'search'"));
+    }
+
+    #[test]
+    fn resetting_them() {
+        const RESET_APPLETS: (i32, i32) = (802, 547);
+        const RESET: (i32, i32) = (563, 800);
+        let settings = settings();
+        settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
+        wait_until("Search to go", || !layout(&settings).contains("'search'"));
+        settings.click_to_open(RESET_APPLETS.0, RESET_APPLETS.1);
+        settings.click(RESET.0, RESET.1);
+        wait_until("Search back first", || {
+            layout(&settings).contains("'': [('start', 'search')")
+        });
     }
 
     #[test]
