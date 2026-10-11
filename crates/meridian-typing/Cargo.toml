@@ -1,0 +1,21 @@
+[package]
+name = "meridian-typing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Types any text, and keys with no text, through a virtual keyboard"
+repository.workspace = true
+publish = false
+
+[dependencies]
+rustix = { workspace = true, features = ["fs"] }
+tracing.workspace = true
+wayland-client.workspace = true
+wayland-protocols-misc.workspace = true
+
+[dev-dependencies]
+xkbcommon.workspace = true
+
+[lints]
+workspace = true

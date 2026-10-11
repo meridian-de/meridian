@@ -2258,6 +2258,7 @@ dependencies = [
  "meridian-motion",
  "meridian-tailscale",
  "meridian-testing",
+ "meridian-typing",
  "meridian-watchdog",
  "png",
  "rrule",
@@ -2298,6 +2299,17 @@ dependencies = [
  "tempfile",
  "wayland-client",
  "wayland-protocols",
+]
+
+[[package]]
+name = "meridian-typing"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.5",
+ "tracing",
+ "wayland-client",
+ "wayland-protocols-misc",
+ "xkbcommon",
 ]
 
 [[package]]

@@ -230,7 +230,7 @@ pub struct Wayland {
     idle_inhibit: Option<ZwpIdleInhibitManagerV1>,
     capture: Option<Capture>,
     clipboard: Option<Clipboard>,
-    keyboard: Option<ZwpVirtualKeyboardV1>,
+    typist: Option<RefCell<meridian_typing::Typist>>,
     listeners: RefCell<Vec<(ListenerId, Listener)>>,
     next_listener: std::cell::Cell<u64>,
 }
@@ -274,11 +274,15 @@ impl Wayland {
                 .ok()
                 .zip(seat.as_ref())
                 .map(|(manager, seat)| Clipboard::new(manager, seat, &handle)),
-            keyboard: globals
+            typist: globals
                 .bind::<ZwpVirtualKeyboardManagerV1, _, _>(&handle, 1..=1, ())
                 .ok()
                 .zip(seat.as_ref())
-                .map(|(manager, seat)| manager.create_virtual_keyboard(seat, &handle, ())),
+                .map(|(manager, seat)| {
+                    let keyboard: ZwpVirtualKeyboardV1 =
+                        manager.create_virtual_keyboard(seat, &handle, ());
+                    RefCell::new(meridian_typing::Typist::new(keyboard))
+                }),
             connection,
             queue: RefCell::new(queue),
             state: RefCell::new(state),
