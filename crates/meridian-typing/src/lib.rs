@@ -25,6 +25,13 @@ const FIRST_MODIFIER: u32 = 9;
 const FIRST_NAMED: u32 = FIRST_MODIFIER + MODIFIERS.len() as u32;
 const FIRST_CHARACTER: u32 = FIRST_NAMED + Named::ALL.len() as u32;
 const MOST_CHARACTERS: usize = 200;
+const NAME: &str = "meridian-typing";
+
+/// Whether the keymap text is a dedicated typing map (false for the
+/// session's map).
+pub fn typing_keymap(keymap: &str) -> bool {
+    keymap.contains(&format!("xkb_keycodes \"{NAME}\""))
+}
 
 /// A key with no text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,7 +253,7 @@ fn keymap(characters: &[char]) -> String {
     let last = FIRST_CHARACTER + u32::try_from(characters.len()).unwrap_or(0);
     format!(
         "xkb_keymap {{\n\
-         xkb_keycodes {{ minimum = 8; maximum = {last}; {codes} }};\n\
+         xkb_keycodes \"{NAME}\" {{ minimum = 8; maximum = {last}; {codes} }};\n\
          xkb_types {{ include \"complete\" }};\n\
          xkb_compatibility {{ include \"complete\" }};\n\
          xkb_symbols {{ {symbols} }};\n\
@@ -281,6 +288,7 @@ mod tests {
             state.key_get_one_sym(xkb::Keycode::new(Named::BackSpace.code())),
             xkb::Keysym::BackSpace
         );
+        assert!(typing_keymap(&super::keymap(&[])));
         let control = keymap.mod_get_index(xkb::MOD_NAME_CTRL);
         assert_eq!(1 << control, Modifiers::CONTROL.0);
         let shift = keymap.mod_get_index(xkb::MOD_NAME_SHIFT);

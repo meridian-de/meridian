@@ -1,0 +1,48 @@
+/* The keyboard: a plate along the bottom, a card's colours without glass,
+   and keys set into it with the controls' fills. */
+window.keyboard {
+    background: none;
+}
+
+.keyboard-plate {
+    background: var(--card-background);
+    color: var(--card-foreground);
+    border-radius: 16px 16px 0 0;
+    padding: 6px 6px 8px;
+    box-shadow: var(--shadow-bar);
+}
+
+.keyboard-plate button.key,
+popover.accents button.key {
+    margin: 3px;
+    padding: 0;
+    min-height: 0;
+    min-width: 0;
+    border-radius: 8px;
+    background: var(--control-fill);
+    box-shadow: none;
+    font-size: 20px;
+}
+
+.keyboard-plate button.key:hover {
+    background: var(--control-hover);
+}
+
+.keyboard-plate button.key:active,
+popover.accents button.key:active {
+    background: var(--control-pressed);
+}
+
+.keyboard-plate button.key.function {
+    font-size: 15px;
+}
+
+.keyboard-plate button.key.on {
+    background: var(--accent-bg-color);
+    color: var(--accent-fg-color);
+}
+
+popover.accents button.key {
+    min-width: 44px;
+    min-height: 52px;
+}

@@ -35,7 +35,7 @@ schema_dir := "target/schemas"
 check_dir := "target/check"
 programs := "mdm meridian meridian-greeter meridian-lock meridian-recorder meridian-settings meridian-shell"
 pam_module := "libpam_meridian_keyring.so"
-helpers := "meridian-daemon meridian-dmem meridian-keyring meridian-polkit-agent xdg-desktop-portal-meridian"
+helpers := "meridian-daemon meridian-dmem meridian-keyboard meridian-keyring meridian-polkit-agent xdg-desktop-portal-meridian"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
 # A desktop entry with the translations of po/ merged in, on standard output.
@@ -136,7 +136,7 @@ install:
     # first asks for them. systemd watches every part and starts it again.
     install -Dm644 data/meridian-session.target {{userunitdir}}/meridian-session.target
     install -Dm644 data/meridian-.service.d/part.conf {{userunitdir}}/meridian-.service.d/part.conf
-    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-daemon meridian-portal; do {{paths}} data/$part.service.in > {{userunitdir}}/$part.service; done
+    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal; do {{paths}} data/$part.service.in > {{userunitdir}}/$part.service; done
     # Autostart entries an earlier install left would start them twice.
     rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
     # The keyring, started by the session, by the login handing it the
@@ -192,7 +192,7 @@ uninstall:
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     rm -f {{datadir}}/meridian/glass.css
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
-    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-daemon meridian-portal; do rm -f {{userunitdir}}/$part.service; done
+    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal; do rm -f {{userunitdir}}/$part.service; done
     rm -f {{userunitdir}}/meridian-keyring.service
     for socket in meridian-keyring meridian-keyring-ssh; do rm -f {{userunitdir}}/$socket.socket {{userunitdir}}/sockets.target.wants/$socket.socket; done
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service

@@ -14,7 +14,10 @@ use meridian_i18n::gettext;
 use meridian_motion::{Fade, Spring};
 
 use crate::look::{Feedback, column, label};
-pub use crate::{battery::Battery, keyboard::Keyboard};
+pub use crate::{
+    battery::Battery,
+    keyboard::{Keyboard, switch_layout, tell_meridian},
+};
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";

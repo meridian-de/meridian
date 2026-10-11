@@ -17,6 +17,7 @@ rustix = { workspace = true, features = ["fs", "process"] }
 tempfile.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
+xkbcommon.workspace = true
 
 [lints]
 workspace = true

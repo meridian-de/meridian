@@ -1,0 +1,35 @@
+[package]
+name = "meridian-keyboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The on-screen keyboard of the Meridian session"
+repository.workspace = true
+publish = false
+
+[dependencies]
+adw = { workspace = true, features = ["v1_6"] }
+gio.workspace = true
+glib.workspace = true
+glib-unix.workspace = true
+gtk = { workspace = true, features = ["v4_22"] }
+gtk4-layer-shell.workspace = true
+meridian-face.workspace = true
+meridian-glass.workspace = true
+meridian-i18n.workspace = true
+meridian-motion = { workspace = true, features = ["gtk"] }
+meridian-typing.workspace = true
+meridian-watchdog.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["unstable"] }
+wayland-protocols-misc.workspace = true
+xkbcommon.workspace = true
+
+[dev-dependencies]
+meridian-testing.workspace = true
+
+[lints]
+workspace = true

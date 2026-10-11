@@ -140,17 +140,25 @@ impl Drop for Keyboard {
 
 /// Asks meridian to type in the layout numbered `number`, from 1.
 pub fn switch_layout(number: usize) {
+    tell_meridian(&format!("keyboard-layout {number}"));
+}
+
+/// Tells meridian to do what `command` says, as a line of its control
+/// socket's words.
+pub fn tell_meridian(command: &str) {
     let Some(socket) = std::env::var_os("MERIDIAN_SOCKET") else {
+        tracing::warn!("MERIDIAN_SOCKET is not set, so meridian cannot be told {command}");
         return;
     };
+    let command = command.to_owned();
     glib::spawn_future_local(async move {
-        let line = format!("keyboard-layout {number}\n");
+        let line = format!("{command}\n");
         let sent = gio::spawn_blocking(move || {
             UnixStream::connect(&socket).and_then(|mut stream| stream.write_all(line.as_bytes()))
         })
         .await;
         if let Ok(Err(error)) = sent {
-            tracing::warn!("could not switch to keyboard layout {number}: {error}");
+            tracing::warn!("meridian was not told {command}: {error}");
         }
     });
 }

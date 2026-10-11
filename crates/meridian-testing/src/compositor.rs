@@ -202,6 +202,15 @@ impl Compositor {
         self.request(Request::Fake(fake));
     }
 
+    /// Whether the on-screen keyboard is up, brought up or sent down
+    /// first as `switch` says.
+    pub fn on_screen_keyboard(&self, switch: Option<Switch>) -> bool {
+        match self.request(Request::OnScreenKeyboard(switch)) {
+            Response::OnScreenKeyboard { shown } => shown,
+            other => panic!("on-screen keyboard: {other:?}"),
+        }
+    }
+
     pub fn tablet_mode(&self) -> bool {
         match self.request(Request::TabletMode) {
             Response::TabletMode { on, .. } => on,

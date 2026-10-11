@@ -1,11 +1,14 @@
 //! Wayland clients a test runs in its own process, each on a thread and a
-//! connection of its own: a window that keeps the input that reaches it, a
-//! screen locker, and an app copying text.
+//! connection of its own: a window that keeps the input that reaches it and
+//! the text typed into it, a screen locker, and an app copying text.
 
 use std::{
     io::Write,
     net::Shutdown,
-    os::{fd::AsFd, unix::net::UnixStream},
+    os::{
+        fd::AsFd,
+        unix::{fs::FileExt, net::UnixStream},
+    },
     sync::{Arc, Mutex},
     thread::{self, JoinHandle},
 };
@@ -43,6 +46,10 @@ use wayland_protocols::{
         zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
         zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
     },
+    wp::text_input::zv3::client::{
+        zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+        zwp_text_input_v3::{self, ZwpTextInputV3},
+    },
     xdg::decoration::zv1::client::{
         zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
         zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
@@ -58,6 +65,8 @@ use wayland_protocols::{
         xdg_toplevel_icon_v1::XdgToplevelIconV1,
     },
 };
+
+use xkbcommon::xkb;
 
 use crate::{Compositor, wait_until};
 
@@ -199,6 +208,7 @@ pub enum Input {
 /// session from going idle when asked, and closes when asked to.
 pub struct Window {
     input: Arc<Mutex<Vec<Input>>>,
+    typed: Arc<Mutex<String>>,
     canvas: Arc<Mutex<Canvas>>,
     shm: WlShm,
     surface: WlSurface,
@@ -216,15 +226,21 @@ pub struct Window {
 impl Window {
     /// Opens it, titled `title`, and waits until the compositor has it.
     pub fn open(compositor: &Compositor, title: &str) -> Self {
-        Self::open_framed(compositor, title, false)
+        Self::open_framed(compositor, title, false, false)
     }
 
     /// Opens it in a titlebar of the compositor's.
     pub fn open_decorated(compositor: &Compositor, title: &str) -> Self {
-        Self::open_framed(compositor, title, true)
+        Self::open_framed(compositor, title, true, false)
     }
 
-    fn open_framed(compositor: &Compositor, title: &str, decorated: bool) -> Self {
+    /// Opens it with a text field, which it takes into use as it gets the
+    /// keyboard, for an input method to type into.
+    pub fn open_with_text_field(compositor: &Compositor, title: &str) -> Self {
+        Self::open_framed(compositor, title, false, true)
+    }
+
+    fn open_framed(compositor: &Compositor, title: &str, decorated: bool, field: bool) -> Self {
         let (connection, stream, globals, queue) = connect::<WindowClient>(compositor);
         let handle = queue.handle();
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
@@ -255,6 +271,12 @@ impl Window {
             .bind(&handle, 1..=1, ())
             .expect("xdg_system_bell_v1");
         let input = Arc::default();
+        let typed = Arc::default();
+        let text_inputs = field.then(|| {
+            globals
+                .bind::<ZwpTextInputManagerV3, _, _>(&handle, 1..=1, ())
+                .expect("zwp_text_input_manager_v3")
+        });
         let canvas = Arc::new(Mutex::new(Canvas {
             size: WINDOW_SIZE,
             color: 0x3070B0,
@@ -264,6 +286,11 @@ impl Window {
             shm: shm.clone(),
             canvas: Arc::clone(&canvas),
             input: Arc::clone(&input),
+            typed: Arc::clone(&typed),
+            keymap: None,
+            modifiers: [0; 4],
+            text_inputs,
+            committing: None,
             keyboard: None,
             pointer: None,
             touch: None,
@@ -277,6 +304,7 @@ impl Window {
         compositor.wait_window(title);
         Self {
             input,
+            typed,
             canvas,
             shm,
             surface,
@@ -316,6 +344,21 @@ impl Window {
     /// Everything that reached it so far.
     pub fn input(&self) -> Vec<Input> {
         self.input.lock().expect("the input heard").clone()
+    }
+
+    /// The text typed into it so far, by an input method into its field or
+    /// as keys, read with the keymap it was given; Backspace takes out the
+    /// last character.
+    pub fn typed(&self) -> String {
+        self.typed.lock().expect("the text typed").clone()
+    }
+
+    /// Waits until the text typed into it is `text`.
+    #[track_caller]
+    pub fn wait_typed(&self, text: &str) {
+        wait_until(&format!("{text:?} typed into the window"), || {
+            self.typed() == text
+        });
     }
 
     /// The evdev codes of the keys pressed on it so far.
@@ -408,6 +451,11 @@ struct WindowClient {
     shm: WlShm,
     canvas: Arc<Mutex<Canvas>>,
     input: Arc<Mutex<Vec<Input>>>,
+    typed: Arc<Mutex<String>>,
+    keymap: Option<String>,
+    modifiers: [u32; 4],
+    text_inputs: Option<ZwpTextInputManagerV3>,
+    committing: Option<String>,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
     touch: Option<WlTouch>,
@@ -555,6 +603,9 @@ impl Dispatch<WlSeat, ()> for WindowClient {
         {
             if capabilities.contains(wl_seat::Capability::Keyboard) && client.keyboard.is_none() {
                 client.keyboard = Some(seat.get_keyboard(handle, ()));
+                if let Some(text_inputs) = &client.text_inputs {
+                    text_inputs.get_text_input(seat, handle, ());
+                }
             }
             if capabilities.contains(wl_seat::Capability::Pointer) && client.pointer.is_none() {
                 client.pointer = Some(seat.get_pointer(handle, ()));
@@ -647,17 +698,107 @@ impl Dispatch<WlKeyboard, ()> for WindowClient {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_keyboard::Event::Key {
-            key,
-            state: WEnum::Value(state),
-            ..
-        } = event
-        {
-            client.heard(Input::Key {
-                code: key,
-                pressed: state == wl_keyboard::KeyState::Pressed,
-            });
+        match event {
+            wl_keyboard::Event::Keymap { fd, size, .. } => {
+                // Every client is handed the same file, and so its offset.
+                let mut text = vec![0; size as usize];
+                let _ = std::fs::File::from(fd).read_exact_at(&mut text, 0);
+                client.keymap = Some(
+                    String::from_utf8_lossy(&text)
+                        .trim_end_matches('\0')
+                        .to_owned(),
+                );
+            }
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => client.modifiers = [mods_depressed, mods_latched, mods_locked, group],
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(state),
+                ..
+            } => {
+                let pressed = state == wl_keyboard::KeyState::Pressed;
+                client.heard(Input::Key { code: key, pressed });
+                if pressed {
+                    client.type_key(key);
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+impl WindowClient {
+    fn type_key(&self, key: u32) {
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let Some(keymap) = self.keymap.clone().and_then(|text| {
+            xkb::Keymap::new_from_string(
+                &context,
+                text,
+                xkb::KEYMAP_FORMAT_TEXT_V1,
+                xkb::KEYMAP_COMPILE_NO_FLAGS,
+            )
+        }) else {
+            return;
+        };
+        let mut keys = xkb::State::new(&keymap);
+        let [depressed, latched, locked, group] = self.modifiers;
+        keys.update_mask(depressed, latched, locked, 0, 0, group);
+        let code = xkb::Keycode::new(key + 8);
+        let mut typed = self.typed.lock().expect("the text typed");
+        if keys.key_get_one_sym(code) == xkb::Keysym::BackSpace {
+            typed.pop();
+            return;
+        }
+        let text = keys.key_get_utf8(code);
+        if !text.chars().any(char::is_control) {
+            typed.push_str(&text);
+        }
+    }
+}
+
+impl Dispatch<ZwpTextInputV3, ()> for WindowClient {
+    fn event(
+        client: &mut Self,
+        text_input: &ZwpTextInputV3,
+        event: zwp_text_input_v3::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_text_input_v3::Event::Enter { .. } => {
+                text_input.enable();
+                text_input.set_content_type(
+                    zwp_text_input_v3::ContentHint::None,
+                    zwp_text_input_v3::ContentPurpose::Normal,
+                );
+                text_input.commit();
+            }
+            zwp_text_input_v3::Event::CommitString { text } => client.committing = text,
+            zwp_text_input_v3::Event::Done { .. } => {
+                if let Some(text) = client.committing.take() {
+                    client.typed.lock().expect("the text typed").push_str(&text);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZwpTextInputManagerV3, ()> for WindowClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwpTextInputManagerV3,
+        _: <ZwpTextInputManagerV3 as wayland_client::Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
     }
 }
 
