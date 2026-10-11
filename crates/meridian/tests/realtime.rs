@@ -28,7 +28,8 @@ enum Ask {
     Nice(u64, i32),
 }
 
-fn fake_rtkit(bus: &Bus) -> mpsc::Receiver<Ask> {
+fn fake_rtkit(bus: &Bus, refusing: usize) -> mpsc::Receiver<Ask> {
+    let refusing = std::cell::Cell::new(refusing);
     let (told, heard) = mpsc::channel();
     let (ready, readied) = mpsc::channel();
     let address = bus.address.clone();
@@ -57,8 +58,17 @@ fn fake_rtkit(bus: &Bus) -> mpsc::Receiver<Ask> {
                             let (thread, nice) = arguments.get().unwrap();
                             Ask::Nice(thread, nice)
                         };
+                        let refused = matches!(ask, Ask::Realtime(..)) && refusing.get() > 0;
                         let _ = told.send(ask);
-                        invocation.return_value(None);
+                        if refused {
+                            refusing.set(refusing.get() - 1);
+                            invocation.return_dbus_error(
+                                "org.freedesktop.DBus.Error.AccessDenied",
+                                "starving",
+                            );
+                        } else {
+                            invocation.return_value(None);
+                        }
                     })
                     .build()
                     .unwrap();
@@ -92,12 +102,24 @@ fn start() -> (
     mpsc::Receiver<Ask>,
     Session,
 ) {
+    start_refusing(0)
+}
+
+fn start_refusing(
+    refusing: usize,
+) -> (
+    MutexGuard<'static, ()>,
+    tempfile::TempDir,
+    Bus,
+    mpsc::Receiver<Ask>,
+    Session,
+) {
     let turn = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let directory = tempfile::tempdir().unwrap();
     let bus = Bus::start(directory.path());
-    let heard = fake_rtkit(&bus);
+    let heard = fake_rtkit(&bus, refusing);
     let address = bus.address.clone();
     let session = Session::configured(|config| {
         config.realtime = true;
@@ -184,10 +206,47 @@ fn the_loop_asks_again_a_while_after_it_ran_too_long() {
     let (_turn, _directory, _bus, heard, session) = start();
     let thread = asked(&heard);
     run_too_long(thread);
+    session.settle();
     assert!(
-        heard.recv_timeout(Duration::from_secs(5)).is_err(),
+        heard.recv_timeout(Duration::from_secs(1)).is_err(),
         "asked again at once"
     );
+    std::thread::sleep(Duration::from_millis(1500));
+    session.settle();
     assert_eq!(asked(&heard), thread);
     assert!(session.alive());
+}
+
+#[test]
+fn the_loop_running_too_long_again_soon_waits_longer_to_ask() {
+    let (_turn, _directory, _bus, heard, session) = start();
+    let thread = asked(&heard);
+    run_too_long(thread);
+    session.settle();
+    std::thread::sleep(Duration::from_millis(2500));
+    session.settle();
+    asked(&heard);
+    run_too_long(thread);
+    session.settle();
+    assert!(
+        heard.recv_timeout(Duration::from_secs(3)).is_err(),
+        "asked again as soon as the first time"
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    session.settle();
+    assert_eq!(asked(&heard), thread);
+}
+
+#[test]
+fn refused_at_first_the_loop_asks_again_a_while_after() {
+    let (_turn, _directory, _bus, heard, session) = start_refusing(1);
+    let thread = asked(&heard);
+    session.settle();
+    assert!(
+        heard.recv_timeout(Duration::from_secs(3)).is_err(),
+        "asked again at once"
+    );
+    std::thread::sleep(Duration::from_millis(2500));
+    session.settle();
+    assert_eq!(asked(&heard), thread);
 }

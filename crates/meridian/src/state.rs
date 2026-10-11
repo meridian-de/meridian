@@ -730,7 +730,7 @@ impl State {
         spawner::raise_open_files();
         let system_bus = session::bus_address(&config.environment, gio::BusType::System);
         if config.realtime {
-            realtime::start(&state.loop_handle, system_bus.clone());
+            realtime::start(system_bus.clone());
         }
         // Only on a system bus of its own outside the desktop session, as
         // in tests.
@@ -1015,6 +1015,7 @@ impl State {
         most: Option<Duration>,
     ) -> anyhow::Result<()> {
         let now = Instant::now();
+        realtime::keep();
         // While every display is about to show a frame, the next waits for
         // one to say it has; the deadline after that is only there in case
         // none ever does.

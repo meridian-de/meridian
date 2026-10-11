@@ -66,8 +66,10 @@ put first and its unit.
 
 The compositor itself runs at realtime priority, asked of rtkit, below audio's,
 so input and frames never wait for apps. If its loop runs too long without
-sleeping it drops back to normal scheduling for a moment, so it can never hold
-a CPU from everything else.
+sleeping it drops back to normal scheduling for a moment, longer each time it
+does so again soon, so it can never hold a CPU from everything else. Should
+realtime priority be taken from it, as rtkit does when the system starves, it
+asks again, less often each time it is refused.
 
 ## Measuring
 
