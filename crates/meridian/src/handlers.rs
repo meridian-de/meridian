@@ -274,11 +274,10 @@ impl DndGrabHandler for State {
         _seat: Seat<Self>,
         _location: Point<f64, Logical>,
     ) {
-        let taken = validated
-            || self
-                .drag_ending
-                .as_ref()
-                .is_some_and(|ending| ending.taken.load(Ordering::Relaxed));
+        let taken = self.drag_ending.as_ref().is_some_and(|ending| {
+            (validated && ending.accepted.load(Ordering::Relaxed))
+                || ending.taken.load(Ordering::Relaxed)
+        });
         if !taken {
             self.play_drag_icon_leaving();
         }

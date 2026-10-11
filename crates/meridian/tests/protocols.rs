@@ -475,6 +475,18 @@ fn the_icon_of_a_drag_follows_the_pointer_until_it_drops() {
 }
 
 #[test]
+fn a_drag_let_go_over_a_window_that_takes_none_is_cancelled() {
+    let session = Session::start();
+    let [(source, source_id), (_other, other_id)] = side_by_side(&session);
+    session.settle();
+    let dragging = start_drag(&session, &source, source_id, None);
+    pointer_to(&session, center(&session, other_id));
+    session.settle();
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    dragging.wait_for("the drag cancelled", |heard| *heard == Dragged::Cancelled);
+}
+
+#[test]
 fn the_icon_of_a_drag_nothing_takes_goes_back_where_it_was_taken_from() {
     const GREEN: [u8; 3] = [0x30, 0xC0, 0x60];
     let session = Session::start();

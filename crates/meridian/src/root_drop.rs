@@ -1,7 +1,9 @@
 //! A drag let go where no window is, of data that says the desktop may
 //! take it, counts as dropped there rather than canceled: apps read that
 //! as a tab or a toolbar dragged out of their window, and make it a window
-//! of its own.
+//! of its own. One let go over a window whose app took none of it counts
+//! as canceled, which smithay misses for an app with no data device: it
+//! takes an offer never made as accepted.
 
 use std::{
     any::Any,
@@ -28,6 +30,8 @@ pub struct Ending {
     /// Taken by the desktop there: set by the source once it is told
     /// nothing else took the drag.
     pub taken: AtomicBool,
+    /// The app under the pointer took one of its types, and an action.
+    pub accepted: AtomicBool,
 }
 
 /// A drag's source, told whether it was let go where no window is.
@@ -74,10 +78,16 @@ impl<S: Source> Source for RootDrop<S> {
     }
 
     fn accepted(&self, mime_type: Option<String>) {
+        self.ending
+            .accepted
+            .store(mime_type.is_some(), Ordering::Relaxed);
         self.source.accepted(mime_type);
     }
 
     fn choose_action(&self, action: DndAction) {
+        if action == DndAction::None {
+            self.ending.accepted.store(false, Ordering::Relaxed);
+        }
         self.source.choose_action(action);
     }
 
@@ -86,7 +96,11 @@ impl<S: Source> Source for RootDrop<S> {
     }
 
     fn drop_performed(&self) {
-        self.source.drop_performed();
+        if self.ending.accepted.load(Ordering::Relaxed) {
+            self.source.drop_performed();
+        } else {
+            self.cancel();
+        }
     }
 
     fn cancel(&self) {
