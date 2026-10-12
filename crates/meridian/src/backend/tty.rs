@@ -87,7 +87,14 @@ type Allocator = GbmAllocator<DrmDeviceFd>;
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
 
 const KEY_A_CODE: u32 = 30;
-const COLOR_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Abgr8888];
+/// Formats the displays are scanned out in, preferred first: ten bits a
+/// channel where the GPU and display take them, eight where not.
+const COLOR_FORMATS: [Fourcc; 4] = [
+    Fourcc::Argb2101010,
+    Fourcc::Abgr2101010,
+    Fourcc::Argb8888,
+    Fourcc::Abgr8888,
+];
 
 const CONNECTOR_STATE: &[&str] = &["CRTC_ID"];
 const CRTC_STATE: &[&str] = &["ACTIVE", "VRR_ENABLED"];
