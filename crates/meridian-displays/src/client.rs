@@ -1,6 +1,7 @@
 //! The displays as a Wayland client sees them through wlr-output-management,
-//! and meridian's HDR protocol where the compositor has it, set up one
-//! request at a time, each waited for.
+//! and meridian's HDR protocol where the compositor has it for high dynamic
+//! range and 10 bits a channel, set up one request at a time, each waited
+//! for.
 
 use std::{
     fmt, io,
@@ -24,7 +25,7 @@ use wayland_protocols_wlr::output_management::v1::client::{
 
 use crate::{
     arrangement::{Head, Mode, Setup},
-    layouts,
+    eight_bit, layouts,
     protocols::hdr::{
         meridian_hdr_display_v1::{self, MeridianHdrDisplayV1},
         meridian_hdr_manager_v1::MeridianHdrManagerV1,
@@ -65,7 +66,8 @@ struct HeadEntry {
     current: Option<ObjectId>,
     hdr: Option<MeridianHdrDisplayV1>,
     hdr_wanted: Option<bool>,
-    hdr_answer: Option<bool>,
+    ten_bit_wanted: Option<bool>,
+    answer: Option<bool>,
 }
 
 impl HeadEntry {
@@ -140,7 +142,7 @@ impl Outputs {
         let manager: ZwlrOutputManagerV1 = globals
             .bind(&handle, 1..=VERSION, ())
             .map_err(|_| Error::Unmanaged)?;
-        let hdr = globals.bind(&handle, 1..=1, ()).ok();
+        let hdr = globals.bind(&handle, 1..=2, ()).ok();
         let mut state = State {
             manager,
             hdr,
@@ -191,12 +193,18 @@ impl Outputs {
     /// Keeps how the displays are, for when they are plugged in together
     /// again. False when there are no settings to keep them in.
     pub fn keep(&self, primary: Option<&str>) -> bool {
+        let setups = self.setups();
+        let ten_bit: Vec<_> = setups
+            .iter()
+            .filter(|setup| setup.head.ten_bit_capable)
+            .map(|setup| (setup.head.identity(), setup.head.ten_bit))
+            .collect();
         layouts::save(
-            self.setups()
+            setups
                 .iter()
                 .map(|setup| setup.kept(Some(setup.head.name.as_str()) == primary))
                 .collect(),
-        )
+        ) && (ten_bit.is_empty() || eight_bit::save(&ten_bit))
     }
 
     /// Asks whether the setups would be taken, changing nothing.
@@ -207,21 +215,26 @@ impl Outputs {
         self.send(setups, false)
     }
 
-    /// Every display changes at once or none does. High dynamic range goes
-    /// after the rest, a display at a time.
+    /// Every display changes at once or none does. High dynamic range and
+    /// 10 bits a channel go after the rest, a display at a time.
     ///
     /// # Errors
     /// When the connection to the compositor is lost.
     pub fn apply(&mut self, setups: &[Setup]) -> Result<bool, Error> {
-        let hdr: Vec<(String, bool)> = setups
-            .iter()
-            .filter(|setup| setup.enabled && setup.hdr != setup.head.hdr)
-            .map(|setup| (setup.head.name.clone(), setup.hdr))
-            .collect();
+        let changed = |differs: fn(&Setup) -> Option<bool>| -> Vec<(String, bool)> {
+            setups
+                .iter()
+                .filter(|setup| setup.enabled)
+                .filter_map(|setup| Some((setup.head.name.clone(), differs(setup)?)))
+                .collect()
+        };
+        let hdr = changed(|setup| (setup.hdr != setup.head.hdr).then_some(setup.hdr));
+        let ten_bit =
+            changed(|setup| (setup.ten_bit != setup.head.ten_bit).then_some(setup.ten_bit));
         if !self.send(setups, true)? {
             return Ok(false);
         }
-        self.switch_hdr(&hdr)
+        Ok(self.switch(&hdr, ask_hdr)? & self.switch(&ten_bit, ask_ten_bit)?)
     }
 
     /// Whether a display can have a variable refresh rate, which the
@@ -337,7 +350,11 @@ impl Outputs {
         Ok(answer)
     }
 
-    fn switch_hdr(&mut self, changes: &[(String, bool)]) -> Result<bool, Error> {
+    fn switch(
+        &mut self,
+        changes: &[(String, bool)],
+        ask: fn(&mut HeadEntry, bool) -> bool,
+    ) -> Result<bool, Error> {
         let mut succeeded = true;
         let mut waiting = Vec::new();
         for (name, wanted) in changes {
@@ -350,14 +367,11 @@ impl Outputs {
                 succeeded = false;
                 continue;
             };
-            match &entry.hdr {
-                Some(display) if !*wanted || entry.head.hdr_capable => {
-                    display.set_enabled(u32::from(*wanted));
-                    entry.hdr_wanted = Some(*wanted);
-                    entry.hdr_answer = None;
-                    waiting.push(entry.proxy.id());
-                }
-                _ => succeeded = false,
+            entry.answer = None;
+            if ask(entry, *wanted) {
+                waiting.push(entry.proxy.id());
+            } else {
+                succeeded = false;
             }
         }
         for id in waiting {
@@ -370,7 +384,7 @@ impl Outputs {
                 match entry {
                     None => break false,
                     Some(entry) => {
-                        if let Some(answer) = entry.hdr_answer.take() {
+                        if let Some(answer) = entry.answer.take() {
                             break answer;
                         }
                     }
@@ -382,6 +396,28 @@ impl Outputs {
             succeeded &= answer;
         }
         Ok(succeeded)
+    }
+}
+
+fn ask_hdr(entry: &mut HeadEntry, wanted: bool) -> bool {
+    match &entry.hdr {
+        Some(display) if !wanted || entry.head.hdr_capable => {
+            display.set_enabled(u32::from(wanted));
+            entry.hdr_wanted = Some(wanted);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn ask_ten_bit(entry: &mut HeadEntry, wanted: bool) -> bool {
+    match &entry.hdr {
+        Some(display) if display.version() >= 2 && entry.head.ten_bit_capable => {
+            display.set_ten_bit(u32::from(wanted));
+            entry.ten_bit_wanted = Some(wanted);
+            true
+        }
+        _ => false,
     }
 }
 
@@ -446,7 +482,8 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for State {
                 current: None,
                 hdr: None,
                 hdr_wanted: None,
-                hdr_answer: None,
+                ten_bit_wanted: None,
+                answer: None,
             }),
             zwlr_output_manager_v1::Event::Done { serial } => {
                 state.serial = serial;
@@ -613,23 +650,30 @@ impl Dispatch<MeridianHdrDisplayV1, ObjectId> for State {
         match event {
             Event::Capable { capable } => entry.head.hdr_capable = capable != 0,
             Event::Enabled { enabled } => entry.head.hdr = enabled != 0,
+            Event::TenBitCapable { capable } => entry.head.ten_bit_capable = capable != 0,
+            Event::TenBit { enabled } => entry.head.ten_bit = enabled != 0,
             Event::Done => {
                 if entry.hdr_wanted == Some(entry.head.hdr) {
                     entry.hdr_wanted = None;
-                    entry.hdr_answer = Some(true);
+                    entry.answer = Some(true);
+                }
+                if entry.ten_bit_wanted == Some(entry.head.ten_bit) {
+                    entry.ten_bit_wanted = None;
+                    entry.answer = Some(true);
                 }
             }
             Event::Failed => {
-                if entry.hdr_wanted.take().is_some() {
-                    entry.hdr_answer = Some(false);
+                if entry.hdr_wanted.take().is_some() | entry.ten_bit_wanted.take().is_some() {
+                    entry.answer = Some(false);
                 }
             }
             Event::Gone => {
                 proxy.destroy();
                 entry.hdr = None;
                 entry.head.hdr_capable = false;
-                if entry.hdr_wanted.take().is_some() {
-                    entry.hdr_answer = Some(false);
+                entry.head.ten_bit_capable = false;
+                if entry.hdr_wanted.take().is_some() | entry.ten_bit_wanted.take().is_some() {
+                    entry.answer = Some(false);
                 }
             }
         }

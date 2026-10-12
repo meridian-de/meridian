@@ -284,6 +284,7 @@ fn outputs_text(outputs: &[OutputInfo]) -> String {
                     (output.pointer, "pointer here"),
                     (output.adaptive_sync, "adaptive sync"),
                     (output.hdr, "HDR"),
+                    (output.ten_bit, "10-bit"),
                     (output.tearing, "tearing"),
                     (output.app_gamma, "gamma set by an app"),
                 ]

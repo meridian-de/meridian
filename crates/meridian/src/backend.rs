@@ -246,6 +246,25 @@ impl Backend {
         }
     }
 
+    /// Whether an output shows 10 bits a color channel; none where it
+    /// cannot.
+    pub fn ten_bit(&self, output: &Output) -> Option<bool> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.ten_bit(output),
+        }
+    }
+
+    /// Shows 10 bits a color channel on an output, or 8.
+    pub fn set_ten_bit(&mut self, output: &Output, on: bool) -> anyhow::Result<()> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => {
+                bail!("{} cannot show 10 bits a channel", output.name())
+            }
+            Self::Tty(tty) => tty.set_ten_bit(output, on),
+        }
+    }
+
     /// Flips an output's display at its next frame even if nothing in it
     /// changed.
     pub fn flip_next_frame(&mut self, output: &Output) {

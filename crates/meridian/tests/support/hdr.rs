@@ -34,6 +34,8 @@ mod protocol {
 pub enum Heard {
     Capable(bool),
     Enabled(bool),
+    TenBitCapable(bool),
+    TenBit(bool),
     Done,
     Failed,
     Gone,
@@ -54,7 +56,7 @@ impl Follower {
         let connection = Connection::from_socket(stream).expect("a connection");
         let (globals, queue) = registry_queue_init::<Heards>(&connection).expect("the globals");
         let manager: MeridianHdrManagerV1 = globals
-            .bind(&queue.handle(), 1..=1, ())
+            .bind(&queue.handle(), 2..=2, ())
             .expect("meridian_hdr_manager_v1");
         let display = manager.get_display(name.to_owned(), &queue.handle(), ());
         Self {
@@ -66,6 +68,10 @@ impl Follower {
 
     pub fn set_enabled(&self, enabled: bool) {
         self.display.set_enabled(u32::from(enabled));
+    }
+
+    pub fn set_ten_bit(&self, enabled: bool) {
+        self.display.set_ten_bit(u32::from(enabled));
     }
 
     /// What was heard since last asked, once the compositor has answered
@@ -88,6 +94,10 @@ impl Dispatch<MeridianHdrDisplayV1, ()> for Heards {
         heards.0.push(match event {
             meridian_hdr_display_v1::Event::Capable { capable } => Heard::Capable(capable != 0),
             meridian_hdr_display_v1::Event::Enabled { enabled } => Heard::Enabled(enabled != 0),
+            meridian_hdr_display_v1::Event::TenBitCapable { capable } => {
+                Heard::TenBitCapable(capable != 0)
+            }
+            meridian_hdr_display_v1::Event::TenBit { enabled } => Heard::TenBit(enabled != 0),
             meridian_hdr_display_v1::Event::Done => Heard::Done,
             meridian_hdr_display_v1::Event::Failed => Heard::Failed,
             meridian_hdr_display_v1::Event::Gone => Heard::Gone,

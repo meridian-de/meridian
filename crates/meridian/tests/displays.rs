@@ -103,7 +103,7 @@ fn show() {
     );
     assert!(
         listing.contains(
-            "  scale 1\n  transform normal\n  variable refresh rate unsupported\n  hdr unsupported"
+            "  scale 1\n  transform normal\n  variable refresh rate unsupported\n  hdr unsupported\n  10-bit colour unsupported"
         ),
         "{listing}"
     );
@@ -135,6 +135,22 @@ fn a_display_that_cannot_show_hdr_refuses_it() {
         (1, format!("meridian: {left} cannot show HDR").as_str())
     );
     assert!(!displays.session.compositor().output(left).hdr);
+    assert_eq!(layouts(&displays.session), NO_LAYOUTS);
+}
+
+#[test]
+fn a_display_that_cannot_show_ten_bits_refuses_them() {
+    let displays = Displays::start();
+    let left = &displays.left;
+    let (status, said) = failure(&displays.run(&[left, "ten-bit", "on"]));
+    assert_eq!(
+        (status, said.trim()),
+        (
+            1,
+            format!("meridian: {left} cannot show 10 bits a channel").as_str()
+        )
+    );
+    assert!(!displays.session.compositor().output(left).ten_bit);
     assert_eq!(layouts(&displays.session), NO_LAYOUTS);
 }
 

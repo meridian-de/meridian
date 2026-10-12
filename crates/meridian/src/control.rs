@@ -648,6 +648,9 @@ pub struct OutputInfo {
     pub adaptive_sync: bool,
     /// Whether it shows high dynamic range.
     pub hdr: bool,
+    /// Whether it shows 10 bits a color channel.
+    #[serde(default)]
+    pub ten_bit: bool,
     /// Whether it shows frames as soon as they are drawn.
     pub tearing: bool,
     /// Whether the pointer is on it.

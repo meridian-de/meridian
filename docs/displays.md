@@ -66,3 +66,15 @@ From a terminal:
 
 Settings has an HDR switch for each display, but no display can show HDR yet:
 the renderer draws in sRGB only.
+
+## 10-bit colour
+
+Displays are shown in 10 bits a colour channel wherever the GPU can, and 8
+where not, which smooths gradients, shadows and glass. A display that says it
+takes 10 bits gets a 10-Bit Color switch in Settings. Turning it off goes back
+to 8 bits and also holds the link to the display to 8 bits, which frees
+bandwidth: a display, dock or cable that flickers or will not take a refresh
+rate at 10 bits may work at 8. The display goes blank for a moment as it
+switches. The choice is kept for the display wherever it is plugged in.
+
+    meridian output DP-1 ten-bit off

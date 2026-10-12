@@ -101,6 +101,6 @@ any client or compositor can implement them:
 | `meridian_shortcuts_v1` | Keys taken from the session for the global shortcuts portal |
 | `meridian_input_capture_v1` | The keyboard and pointer taken for the input capture portal |
 | `meridian_eis_v1` | EIS connections for the remote desktop portal's input |
-| `meridian_hdr_v1` | High dynamic range on the displays, for display settings |
+| `meridian_hdr_v1` | High dynamic range and 10-bit colour on the displays, for display settings |
 
 The privileged ones are offered only to unsandboxed clients.

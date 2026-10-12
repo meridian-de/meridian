@@ -250,6 +250,7 @@ impl Store {
                 DISPLAYS,
                 &[
                     "layouts",
+                    "eight-bit",
                     "variable-refresh-rate",
                     "night-light",
                     "night-light-temperature",
@@ -367,6 +368,9 @@ impl Store {
         self.read_shortcuts(input);
         if let Some(displays) = &self.displays {
             desktop.layouts = read_layouts(&displays.value("layouts"));
+            desktop.eight_bit =
+                super::eight_bit::from_variant(&displays.value(super::eight_bit::KEY))
+                    .unwrap_or_default();
             desktop.variable_refresh_rate_always =
                 displays.string("variable-refresh-rate") == "always";
             desktop.full_rate_pointer = displays.boolean("full-rate-pointer");

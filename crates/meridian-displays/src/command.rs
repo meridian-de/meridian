@@ -20,13 +20,14 @@ pub const TRANSFORMS: [&str; 8] = [
 ];
 
 /// The words a display is set up with, those that take a value first.
-pub const SETTINGS: [&str; 8] = [
+pub const SETTINGS: [&str; 9] = [
     "mode",
     "scale",
     "position",
     "transform",
     "vrr",
     "hdr",
+    "ten-bit",
     "on",
     "off",
 ];
@@ -76,6 +77,7 @@ struct Request {
     position: Option<(i32, i32)>,
     variable_refresh_rate: Option<bool>,
     hdr: Option<bool>,
+    ten_bit: Option<bool>,
 }
 
 fn parse_settings(words: &[String], names: &[String]) -> Result<Vec<Request>, Failure> {
@@ -92,7 +94,7 @@ fn parse_settings(words: &[String], names: &[String]) -> Result<Vec<Request>, Fa
         let Some(request) = requests.last_mut() else {
             return Err(Failure::failed(format!("no display {word}")));
         };
-        let takes_value = SETTINGS[..6].contains(&word.as_str());
+        let takes_value = SETTINGS[..7].contains(&word.as_str());
         let value = if takes_value {
             words
                 .next()
@@ -134,6 +136,7 @@ fn parse_settings(words: &[String], names: &[String]) -> Result<Vec<Request>, Fa
             }
             "vrr" => request.variable_refresh_rate = Some(switch(value)?),
             "hdr" => request.hdr = Some(switch(value)?),
+            "ten-bit" => request.ten_bit = Some(switch(value)?),
             _ => {
                 return Err(Failure::usage(format!(
                     "{word} is neither a display nor a setting"
@@ -149,6 +152,7 @@ fn parse_settings(words: &[String], names: &[String]) -> Result<Vec<Request>, Fa
             && request.position.is_none()
             && request.variable_refresh_rate.is_none()
             && request.hdr.is_none()
+            && request.ten_bit.is_none()
     }) {
         return Err(Failure::usage(format!("nothing to set on {}", bare.name)));
     }
@@ -263,6 +267,12 @@ fn print_heads(outputs: &mut Outputs, only: Option<&str>, modes: bool) -> Result
                     "unsupported"
                 };
                 println!("  hdr {hdr}");
+                let ten_bit = match (head.ten_bit_capable, head.ten_bit) {
+                    (false, _) => "unsupported",
+                    (true, true) => "on",
+                    (true, false) => "off",
+                };
+                println!("  10-bit colour {ten_bit}");
             }
         }
         if modes {
@@ -358,6 +368,9 @@ fn set_up(outputs: &Outputs, requests: &[Request]) -> Result<Vec<Setup>, Failure
         if let Some(hdr) = request.hdr {
             setup.hdr = hdr;
         }
+        if let Some(ten_bit) = request.ten_bit {
+            setup.ten_bit = ten_bit;
+        }
         if !placed {
             let after = setups[index].clone();
             arrangement::keep_touching(&mut setups, &before, &after);
@@ -408,6 +421,12 @@ fn change(
         }
         if setup.hdr && !head.hdr && !head.hdr_capable {
             return Err(Failure::failed(format!("{} cannot show HDR", head.name)));
+        }
+        if setup.ten_bit != head.ten_bit && !head.ten_bit_capable {
+            return Err(Failure::failed(format!(
+                "{} cannot show 10 bits a channel",
+                head.name
+            )));
         }
     }
     if dry_run {

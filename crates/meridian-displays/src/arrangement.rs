@@ -34,6 +34,9 @@ pub struct Head {
     /// High dynamic range, where the compositor tells.
     pub hdr_capable: bool,
     pub hdr: bool,
+    /// 10 bits a color channel, where the compositor tells.
+    pub ten_bit_capable: bool,
+    pub ten_bit: bool,
 }
 
 impl Head {
@@ -86,6 +89,7 @@ pub struct Setup {
     pub scale: f64,
     pub variable_refresh_rate: bool,
     pub hdr: bool,
+    pub ten_bit: bool,
 }
 
 impl Setup {
@@ -104,6 +108,7 @@ impl Setup {
             scale: head.scale,
             variable_refresh_rate: head.variable_refresh_rate,
             hdr: head.hdr,
+            ten_bit: head.ten_bit,
         }
     }
 

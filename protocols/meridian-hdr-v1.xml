@@ -22,10 +22,11 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_hdr_manager_v1" version="1">
+  <interface name="meridian_hdr_manager_v1" version="2">
     <description summary="high dynamic range on the displays">
       For display settings: which displays can show high dynamic range, and
-      switching it on and off. wlr-output-management has no word for it.
+      switching it on and off; from version 2, the same for showing 10 bits
+      a colour channel. wlr-output-management has no word for either.
     </description>
 
     <request name="destroy" type="destructor">
@@ -44,11 +45,12 @@
     </request>
   </interface>
 
-  <interface name="meridian_hdr_display_v1" version="1">
+  <interface name="meridian_hdr_display_v1" version="2">
     <description summary="high dynamic range on one display">
-      Sends capable and enabled, then done, at once and whenever either
-      changes. A display that is not there, or goes away, sends gone and
-      nothing after it.
+      Sends capable and enabled, from version 2 ten_bit_capable and ten_bit
+      as well, then done, at once and whenever any of them changes. A
+      display that is not there, or goes away, sends gone and nothing after
+      it.
     </description>
 
     <request name="destroy" type="destructor"/>
@@ -77,11 +79,32 @@
     </event>
 
     <event name="failed">
-      <description summary="the last set_enabled was not taken"/>
+      <description summary="the last set_enabled or set_ten_bit was not taken"/>
     </event>
 
     <event name="gone">
       <description summary="there is no such display any more"/>
+    </event>
+
+    <request name="set_ten_bit" since="2">
+      <description summary="show 10 bits a colour channel, or 8">
+        Eight means the link to the display is held to 8 bits a channel as
+        well, which frees bandwidth; switching either way can make the
+        display blank for a moment. Answered by ten_bit and done when the
+        display took it, or by failed when it did not and is left as it was.
+      </description>
+      <arg name="enabled" type="uint"/>
+    </request>
+
+    <event name="ten_bit_capable" since="2">
+      <description summary="whether the display can show 10 bits a channel">
+        Both the display and the GPU have to.
+      </description>
+      <arg name="capable" type="uint"/>
+    </event>
+
+    <event name="ten_bit" since="2">
+      <arg name="enabled" type="uint"/>
     </event>
   </interface>
 </protocol>

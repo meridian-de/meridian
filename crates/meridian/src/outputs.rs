@@ -22,7 +22,10 @@ use tracing::info;
 use crate::{
     backend::Backend,
     content_type::content_of,
-    settings::displays::{Identity, Kept, kept_in, layout_for},
+    settings::{
+        displays::{Identity, Kept, kept_in, layout_for},
+        eight_bit,
+    },
     shell::output_area,
     state::State,
     window::{Window, WindowId, center},
@@ -168,6 +171,29 @@ impl State {
         if let Err(error) = self.configure_outputs(settings, false) {
             tracing::warn!("the displays cannot be set up as they were kept: {error}");
         }
+    }
+
+    /// Shows 10 bits a color channel on each display that can, but those
+    /// held to 8. A display already at its depth is set again all the same,
+    /// for the link to it, which another session may have left otherwise.
+    pub(crate) fn restore_ten_bit(&mut self) {
+        let outputs: Vec<Output> = self.heads.iter().map(|head| head.output.clone()).collect();
+        for output in outputs {
+            let Some(on) = self.backend.ten_bit(&output) else {
+                continue;
+            };
+            let wanted = !eight_bit::is_held(&self.shell.desktop.eight_bit, &identity(&output));
+            match self.backend.set_ten_bit(&output, wanted) {
+                Ok(()) if wanted != on => {
+                    info!(name = output.name(), ten_bit = wanted, "colour depth");
+                    self.backend.flip_next_frame(&output);
+                    self.queue_frame();
+                }
+                Ok(()) => {}
+                Err(error) => tracing::warn!("{} keeps its colour depth: {error}", output.name()),
+            }
+        }
+        self.hdr_refresh();
     }
 
     /// The display kept as the primary one, while it is in the layout.

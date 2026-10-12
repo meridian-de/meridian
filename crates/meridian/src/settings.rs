@@ -11,6 +11,7 @@ pub use self::shortcuts::{
     ACTION_NAMES, Action, Modifiers, ShellAction, Shortcut, Side, WorkspaceTarget,
     default_shortcuts, lower, parse_accelerator,
 };
+pub use meridian_displays::eight_bit;
 /// How each set of displays was kept, which `meridian output` and the
 /// settings app keep too.
 pub use meridian_displays::layouts as displays;
@@ -26,6 +27,8 @@ pub struct Desktop {
     pub workspaces: WorkspaceCount,
     /// How each set of displays was kept.
     pub layouts: Vec<displays::Layout>,
+    /// Displays held to 8 bits a color channel though they could show 10.
+    pub eight_bit: Vec<displays::Identity>,
     /// Displays that have a variable refresh rate turned on use it all the
     /// time, not only while a window fills them.
     pub variable_refresh_rate_always: bool,

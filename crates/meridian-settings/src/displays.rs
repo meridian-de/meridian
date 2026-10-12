@@ -62,6 +62,7 @@ struct Rows {
     full_rate_pointer: adw::SwitchRow,
     hdr: adw::SwitchRow,
     sdr_brightness: adw::SpinRow,
+    ten_bit: adw::SwitchRow,
     scale: adw::ComboRow,
     orientation: adw::ComboRow,
     brightness: adw::SwitchRow,
@@ -389,6 +390,12 @@ impl Displays {
                 .subtitle(gettext("White of what is not made for HDR, in cd/m²"))
                 .adjustment(&gtk::Adjustment::new(80.0, 80.0, 480.0, 10.0, 10.0, 0.0))
                 .build(),
+            ten_bit: adw::SwitchRow::builder()
+                .title(gettext("10-Bit Color"))
+                .subtitle(gettext(
+                    "Smoother gradients; off can help a display that flickers",
+                ))
+                .build(),
             scale: combo_row(&gettext("Scale")),
             orientation: combo_row(&gettext("Orientation")),
             brightness: adw::SwitchRow::builder()
@@ -423,7 +430,7 @@ impl Displays {
                 .bind(FULL_RATE_POINTER, &rows.full_rate_pointer, "active")
                 .build();
         }
-        let widgets: [&gtk::Widget; 11] = [
+        let widgets: [&gtk::Widget; 12] = [
             rows.enabled.upcast_ref(),
             rows.resolution.upcast_ref(),
             rows.refresh.upcast_ref(),
@@ -432,6 +439,7 @@ impl Displays {
             rows.full_rate_pointer.upcast_ref(),
             rows.hdr.upcast_ref(),
             rows.sdr_brightness.upcast_ref(),
+            rows.ten_bit.upcast_ref(),
             rows.scale.upcast_ref(),
             rows.orientation.upcast_ref(),
             rows.brightness.upcast_ref(),
@@ -450,7 +458,7 @@ impl Displays {
     }
 
     fn connect_rows(self: &Rc<Self>, rows: &Rc<Rows>) {
-        let switches: [(&adw::SwitchRow, Edit); 3] = [
+        let switches: [(&adw::SwitchRow, Edit); 4] = [
             (&rows.enabled, |setups, index, on| {
                 if on {
                     arrangement::turn_on(setups, index);
@@ -462,6 +470,9 @@ impl Displays {
                 setups[index].variable_refresh_rate = on;
             }),
             (&rows.hdr, |setups, index, on| setups[index].hdr = on),
+            (&rows.ten_bit, |setups, index, on| {
+                setups[index].ten_bit = on;
+            }),
         ];
         for (switch, edit) in switches {
             let (weak, owner) = (Rc::downgrade(self), Rc::downgrade(rows));
@@ -500,6 +511,17 @@ impl Displays {
         }
     }
 
+    fn show_color(&self, rows: &Rows, head: &Head) {
+        rows.hdr.set_active(head.hdr);
+        rows.hdr
+            .set_visible(head.enabled && (head.hdr_capable || head.hdr));
+        rows.sdr_brightness
+            .set_visible(head.enabled && head.hdr && self.settings.is_some());
+        rows.ten_bit.set_active(head.ten_bit);
+        rows.ten_bit
+            .set_visible(head.enabled && head.ten_bit_capable);
+    }
+
     fn show(&self, rows: &Rows, head: &Head, only_enabled: bool) {
         rows.group.set_title(&title_of(head));
         rows.enabled.set_active(head.enabled);
@@ -532,11 +554,7 @@ impl Displays {
             .set_visible(head.enabled && head.variable_refresh_rate && self.settings.is_some());
         rows.full_rate_pointer
             .set_visible(head.enabled && head.variable_refresh_rate && self.settings.is_some());
-        rows.hdr.set_active(head.hdr);
-        rows.hdr
-            .set_visible(head.enabled && (head.hdr_capable || head.hdr));
-        rows.sdr_brightness
-            .set_visible(head.enabled && head.hdr && self.settings.is_some());
+        self.show_color(rows, head);
         rows.brightness
             .set_visible(head.enabled && self.settings.is_some());
         rows.brightness.set_active(!self.brightness_off(&head.name));

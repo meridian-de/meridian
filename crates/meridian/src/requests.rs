@@ -580,6 +580,7 @@ impl State {
                     },
                     adaptive_sync: head.refresh_following,
                     hdr: false,
+                    ten_bit: self.backend.ten_bit(output) == Some(true),
                     tearing: self.tearing(output),
                     pointer: under_pointer.as_ref() == Some(output),
                     pointer_at: pointer

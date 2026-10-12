@@ -90,11 +90,13 @@ const KEY_A_CODE: u32 = 30;
 /// Formats the displays are scanned out in, preferred first: ten bits a
 /// channel where the GPU and display take them, eight where not.
 const COLOR_FORMATS: [Fourcc; 4] = [
-    Fourcc::Argb2101010,
-    Fourcc::Abgr2101010,
-    Fourcc::Argb8888,
-    Fourcc::Abgr8888,
+    TEN_BIT_FORMATS[0],
+    TEN_BIT_FORMATS[1],
+    EIGHT_BIT_FORMATS[0],
+    EIGHT_BIT_FORMATS[1],
 ];
+const TEN_BIT_FORMATS: [Fourcc; 2] = [Fourcc::Argb2101010, Fourcc::Abgr2101010];
+const EIGHT_BIT_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Abgr8888];
 
 const CONNECTOR_STATE: &[&str] = &["CRTC_ID"];
 const CRTC_STATE: &[&str] = &["ACTIVE", "VRR_ENABLED"];
@@ -162,6 +164,7 @@ struct Screen {
     scanout: Option<DmabufFeedback>,
     dark: bool,
     gamma: Option<Ramps>,
+    ten_bit: Option<bool>,
     captures: Vec<Capture>,
     panes: Panes,
     game: Option<(WindowId, u64)>,
@@ -532,6 +535,61 @@ impl Tty {
             .with_compositor(|compositor| compositor.use_vrr(on))
             .inspect_err(|error| warn!("{} kept its refresh rate: {error}", output.name()))
             .is_ok()
+    }
+
+    /// Whether an output shows 10 bits a color channel; none where it
+    /// cannot.
+    pub fn ten_bit(&self, output: &Output) -> Option<bool> {
+        self.screens
+            .iter()
+            .find(|screen| screen.output == *output)?
+            .ten_bit
+    }
+
+    /// Shows 10 bits a color channel on an output, or 8, the link to its
+    /// display held to 8 as well.
+    pub fn set_ten_bit(&mut self, output: &Output, on: bool) -> anyhow::Result<()> {
+        if !self.session.is_active() {
+            return Err(anyhow!("the displays are with another session"));
+        }
+        let screen = self
+            .screens
+            .iter_mut()
+            .find(|screen| screen.output == *output)
+            .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
+        if screen.ten_bit.is_none() {
+            return Err(anyhow!("{} cannot show 10 bits a channel", output.name()));
+        }
+        let formats = if on {
+            TEN_BIT_FORMATS
+        } else {
+            EIGHT_BIT_FORMATS
+        };
+        if !formats.contains(&screen.drm.format()) {
+            let rendered = self.gpu.renderer.egl_context().dmabuf_render_formats();
+            let switched = formats.into_iter().any(|code| {
+                let modifiers = rendered
+                    .iter()
+                    .filter(|format| format.code == code)
+                    .map(|format| format.modifier);
+                screen
+                    .drm
+                    .with_compositor(|compositor| {
+                        compositor.set_format(self.outputs.allocator().clone(), code, modifiers)
+                    })
+                    .is_ok()
+            });
+            if !switched {
+                return Err(anyhow!(
+                    "{} cannot be shown in {} bits a channel",
+                    output.name(),
+                    if on { 10 } else { 8 }
+                ));
+            }
+        }
+        screen.ten_bit = Some(on);
+        hold_link(self.outputs.device(), screen, on);
+        Ok(())
     }
 
     /// Flips a display at its next frame even if nothing in it changed:
@@ -1073,6 +1131,7 @@ impl State {
         }
         if !plugged.is_empty() {
             self.restore_layout();
+            self.restore_ten_bit();
         }
     }
 
@@ -1158,6 +1217,10 @@ impl State {
                     screen.forget_queued();
                     screen.drm.reset_buffers();
                     shade(tty.outputs.device(), screen, tty.warmth);
+                    // Another session may have left the link otherwise.
+                    if let Some(on) = screen.ten_bit {
+                        hold_link(tty.outputs.device(), screen, on);
+                    }
                 }
                 tty.hold_leases(false);
                 self.tty_scan();
@@ -1186,6 +1249,7 @@ impl State {
         }
         if !plugged.is_empty() {
             self.restore_layout();
+            self.restore_ten_bit();
         }
     }
 
@@ -1324,6 +1388,9 @@ impl Tty {
             .inspect_err(|error| warn!("{} cannot be driven: {error}", output.name()))
             .ok()?;
         warm(self.outputs.device(), crtc, self.warmth);
+        let ten_bit = (takes_ten_bits(self.outputs.device(), connector.handle())
+            && TEN_BIT_FORMATS.contains(&drm.format()))
+        .then_some(true);
         let scanout = self.scanout_feedback(&drm);
         self.screens.push(Screen {
             output: output.clone(),
@@ -1336,6 +1403,7 @@ impl Tty {
             scanout,
             dark: false,
             gamma: None,
+            ten_bit,
             captures: Vec::new(),
             panes: Panes::default(),
             game: None,
@@ -1562,6 +1630,48 @@ fn clear_planes(device: &DrmDevice, crtc: crtc::Handle, planes: &Planes) {
     }
     if let Err(error) = device.atomic_commit(AtomicCommitFlags::empty(), request) {
         warn!("the planes left lit on {crtc:?} stay: {error}");
+    }
+}
+
+fn takes_ten_bits(device: &DrmDevice, connector: connector::Handle) -> bool {
+    display_info::for_connector(device, connector)
+        .and_then(|info| info.edid()?.video_input_digital()?.color_bit_depth)
+        .is_some_and(|bits| bits >= 10)
+}
+
+fn hold_link(device: &DrmDevice, screen: &Screen, ten_bit: bool) {
+    if !device.is_atomic() {
+        return;
+    }
+    let connectors: Vec<connector::Handle> = screen
+        .drm
+        .with_compositor(|compositor| compositor.current_connectors().into_iter().collect());
+    for connector in connectors {
+        let Ok(found) = device.get_properties(connector) else {
+            continue;
+        };
+        let max_bpc = found.into_iter().find_map(|(property, value)| {
+            let info = device.get_property(property).ok()?;
+            (info.name().to_str() == Ok("max bpc")).then_some((property, info, value))
+        });
+        let Some((property, info, value)) = max_bpc else {
+            continue;
+        };
+        let property::ValueType::UnsignedRange(min, max) = info.value_type() else {
+            continue;
+        };
+        let wanted = if ten_bit { max } else { 8.clamp(min, max) };
+        if value == wanted {
+            continue;
+        }
+        let mut request = AtomicModeReq::new();
+        request.add_property(connector, property, property::Value::UnsignedRange(wanted));
+        if let Err(error) = device.atomic_commit(AtomicCommitFlags::ALLOW_MODESET, request) {
+            warn!(
+                "the link to {} stays at up to {value} bits a channel: {error}",
+                screen.output.name()
+            );
+        }
     }
 }
 

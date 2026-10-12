@@ -1,4 +1,5 @@
-//! High dynamic range on the displays, as display settings switch it.
+//! High dynamic range and 10 bits a color channel on the displays, as
+//! display settings switch them.
 
 mod support;
 
@@ -8,21 +9,33 @@ use support::{
     hdr::{Follower, Heard},
 };
 
+const DESCRIBED: [Heard; 5] = [
+    Heard::Capable(false),
+    Heard::Enabled(false),
+    Heard::TenBitCapable(false),
+    Heard::TenBit(false),
+    Heard::Done,
+];
+
 #[test]
 fn a_display_says_it_cannot_show_hdr_and_refuses_it() {
     let session = Session::start();
     let mut display = Follower::follow(session.connect(), "HEADLESS-1");
-    assert_eq!(
-        display.heard(),
-        [Heard::Capable(false), Heard::Enabled(false), Heard::Done]
-    );
+    assert_eq!(display.heard(), DESCRIBED);
     display.set_enabled(true);
     assert_eq!(display.heard(), [Heard::Failed]);
     display.set_enabled(false);
-    assert_eq!(
-        display.heard(),
-        [Heard::Capable(false), Heard::Enabled(false), Heard::Done]
-    );
+    assert_eq!(display.heard(), DESCRIBED);
+}
+
+#[test]
+fn a_display_says_it_cannot_show_ten_bits_and_refuses_them() {
+    let session = Session::start();
+    let mut display = Follower::follow(session.connect(), "HEADLESS-1");
+    assert_eq!(display.heard(), DESCRIBED);
+    display.set_ten_bit(true);
+    assert_eq!(display.heard(), [Heard::Failed]);
+    assert!(!session.output("HEADLESS-1").ten_bit);
 }
 
 #[test]
@@ -38,7 +51,7 @@ fn a_display_unplugged_is_gone() {
         config.backend = BackendKind::Headless { outputs: 2 };
     });
     let mut display = Follower::follow(session.connect(), "HEADLESS-2");
-    assert_eq!(display.heard().len(), 3);
+    assert_eq!(display.heard().len(), DESCRIBED.len());
     session.request(Request::Unplug("HEADLESS-2".to_owned()));
     assert_eq!(display.heard(), [Heard::Gone]);
 }

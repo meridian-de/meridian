@@ -829,6 +829,9 @@ impl State {
             self.restore_layout();
             self.rehome_layers();
         }
+        if previous.eight_bit != self.shell.desktop.eight_bit {
+            self.restore_ten_bit();
+        }
         if previous.workspaces != self.shell.desktop.workspaces {
             self.tidy_workspaces();
         }

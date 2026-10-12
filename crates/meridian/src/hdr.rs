@@ -1,11 +1,15 @@
 //! `meridian_hdr_v1`: which displays can show high dynamic range, and switching
 //! it, for display settings. No display can yet: the renderer draws in sRGB
 //! alone, and a display takes PQ-encoded BT.2020 only from one that encodes it.
+//! From version 2 the same of 10 bits a color channel, which displays can.
 
 use smithay::{
-    reexports::wayland_server::{Client, DataInit, DisplayHandle, New, backend::ClientId},
+    reexports::wayland_server::{
+        Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+    },
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use tracing::{info, warn};
 
 use crate::{
     protocols::hdr::{
@@ -16,7 +20,7 @@ use crate::{
     state::State,
 };
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// The displays clients follow, as they were last told of them.
 #[derive(Debug, Default)]
@@ -28,7 +32,14 @@ pub struct Hdr {
 struct Display {
     resource: MeridianHdrDisplayV1,
     name: String,
-    told: Option<(bool, bool)>,
+    told: Option<Told>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Told {
+    capable: bool,
+    enabled: bool,
+    ten_bit: Option<bool>,
 }
 
 pub fn create_global(display: &DisplayHandle) {
@@ -39,26 +50,78 @@ impl State {
     /// Tells every client following a display what changed of it since it
     /// was last told; a display gone is let go of.
     pub(crate) fn hdr_refresh(&mut self) {
-        let names: Vec<String> = self.heads.iter().map(|head| head.output.name()).collect();
+        let heads: Vec<(String, Option<bool>)> = self
+            .heads
+            .iter()
+            .map(|head| (head.output.name(), self.backend.ten_bit(&head.output)))
+            .collect();
         self.hdr.displays.retain_mut(|display| {
-            if !names.contains(&display.name) {
+            let Some((_, ten_bit)) = heads.iter().find(|(name, _)| *name == display.name) else {
                 display.resource.gone();
                 return false;
-            }
-            tell(display, false);
+            };
+            tell(display, *ten_bit, false);
             true
         });
     }
+
+    fn ten_bit_of(&self, name: &str) -> Option<bool> {
+        let head = self.heads.iter().find(|head| head.output.name() == name)?;
+        self.backend.ten_bit(&head.output)
+    }
+
+    fn switch_ten_bit(&mut self, resource: &MeridianHdrDisplayV1, name: &str, on: bool) {
+        let output = self
+            .heads
+            .iter()
+            .find(|head| head.output.name() == name)
+            .map(|head| head.output.clone());
+        let switched = match output {
+            Some(output) => self.backend.set_ten_bit(&output, on).map(|()| output),
+            None => Err(anyhow::anyhow!("{name} is gone")),
+        };
+        match switched {
+            Ok(output) => {
+                info!(name, ten_bit = on, "colour depth");
+                self.backend.flip_next_frame(&output);
+                self.queue_frame();
+                let ten_bit = self.ten_bit_of(name);
+                if let Some(display) = self
+                    .hdr
+                    .displays
+                    .iter_mut()
+                    .find(|display| display.resource == *resource)
+                {
+                    tell(display, ten_bit, true);
+                }
+                self.hdr_refresh();
+            }
+            Err(error) => {
+                warn!("{name} keeps its colour depth: {error}");
+                resource.failed();
+            }
+        }
+    }
 }
 
-fn tell(display: &mut Display, always: bool) {
-    let now = (false, false);
+fn tell(display: &mut Display, ten_bit: Option<bool>, always: bool) {
+    let now = Told {
+        capable: false,
+        enabled: false,
+        ten_bit,
+    };
     if !always && display.told == Some(now) {
         return;
     }
     display.told = Some(now);
-    display.resource.capable(u32::from(now.0));
-    display.resource.enabled(u32::from(now.1));
+    display.resource.capable(u32::from(now.capable));
+    display.resource.enabled(u32::from(now.enabled));
+    if display.resource.version() >= 2 {
+        display
+            .resource
+            .ten_bit_capable(u32::from(ten_bit.is_some()));
+        display.resource.ten_bit(u32::from(ten_bit == Some(true)));
+    }
     display.resource.done();
 }
 
@@ -107,7 +170,8 @@ impl Dispatch2<MeridianHdrManagerV1, State> for Manager {
                 .iter()
                 .any(|head| head.output.name() == display.name)
             {
-                tell(&mut display, true);
+                let ten_bit = state.ten_bit_of(&display.name);
+                tell(&mut display, ten_bit, true);
                 state.hdr.displays.push(display);
             } else {
                 display.resource.gone();
@@ -129,21 +193,32 @@ impl Dispatch2<MeridianHdrDisplayV1, State> for Followed {
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, State>,
     ) {
-        let meridian_hdr_display_v1::Request::SetEnabled { enabled } = request else {
-            return;
-        };
-        let Some(display) = state
+        let Some(name) = state
             .hdr
             .displays
-            .iter_mut()
+            .iter()
             .find(|display| display.resource == *resource)
+            .map(|display| display.name.clone())
         else {
             return;
         };
-        if enabled == 0 {
-            tell(display, true);
-        } else {
-            resource.failed();
+        match request {
+            meridian_hdr_display_v1::Request::SetEnabled { enabled: 0 } => {
+                let ten_bit = state.ten_bit_of(&name);
+                if let Some(display) = state
+                    .hdr
+                    .displays
+                    .iter_mut()
+                    .find(|display| display.resource == *resource)
+                {
+                    tell(display, ten_bit, true);
+                }
+            }
+            meridian_hdr_display_v1::Request::SetEnabled { .. } => resource.failed(),
+            meridian_hdr_display_v1::Request::SetTenBit { enabled } => {
+                state.switch_ten_bit(resource, &name, enabled != 0);
+            }
+            _ => {}
         }
     }
 

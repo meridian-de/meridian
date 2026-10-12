@@ -5,5 +5,6 @@
 pub mod arrangement;
 pub mod client;
 pub mod command;
+pub mod eight_bit;
 pub mod layouts;
 mod protocols;

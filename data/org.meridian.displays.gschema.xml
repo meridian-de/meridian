@@ -6,6 +6,11 @@
       <summary>How each set of displays was kept</summary>
       <description>One layout per set of displays that were plugged in together, applied whenever that set is plugged in again. Each display is its connector, make, model and serial number, whether it is on, its width, height and refresh rate in mHz, its position, its wl_output transform, its scale, whether it is the primary display, whether its refresh rate is variable, and whether it shows high dynamic range.</description>
     </key>
+    <key name="eight-bit" type="a(ssss)">
+      <default>[]</default>
+      <summary>Displays held to 8 bits a colour channel</summary>
+      <description>Each by its connector, make, model and serial number. A display that can show 10 bits a channel does unless it is listed here, which holds the link to it to 8 bits as well.</description>
+    </key>
     <key name="sdr-brightness" type="d">
       <range min="80" max="480"/>
       <default>203</default>
