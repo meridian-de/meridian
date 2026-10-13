@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-13 11:47+0300\n"
+"POT-Creation-Date: 2026-10-13 16:15+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -22,7 +22,7 @@ msgstr ""
 #: crates/meridian-settings/src/shortcuts.rs:187
 #: crates/meridian-settings/src/window.rs:171
 #: crates/meridian-settings/ui/search.blp:6
-#: crates/meridian-shell/src/app_grid.rs:186
+#: crates/meridian-shell/src/app_grid.rs:195
 #: crates/meridian-shell/src/panel/applets.rs:76
 #: crates/meridian-shell/src/search.rs:136
 #: crates/meridian-shell/src/search_card.rs:171
@@ -98,7 +98,7 @@ msgstr ""
 msgid "Do Not Disturb"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:338 crates/meridian-shell/src/dock.rs:445
+#: crates/meridian-applets/src/lib.rs:338 crates/meridian-shell/src/dock.rs:453
 msgid "Show Apps"
 msgstr ""
 
@@ -108,7 +108,7 @@ msgstr ""
 #: crates/meridian-settings/ui/notifications.blp:95
 #: crates/meridian-settings/ui/shortcuts.blp:41
 #: crates/meridian-settings/ui/sound.blp:189
-#: crates/meridian-shell/src/app_grid.rs:1009
+#: crates/meridian-shell/src/app_grid.rs:1119
 msgid "Apps"
 msgstr ""
 
@@ -129,7 +129,7 @@ msgstr ""
 msgid "Drives"
 msgstr ""
 
-#: crates/meridian-applets/src/lib.rs:344 crates/meridian-shell/src/dock.rs:448
+#: crates/meridian-applets/src/lib.rs:344 crates/meridian-shell/src/dock.rs:456
 msgid "Trash"
 msgstr ""
 
@@ -365,6 +365,66 @@ msgstr ""
 
 #: crates/meridian-greeter/src/main.rs:419
 msgid "No one can log in"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:21
+msgid "Resize"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:29
+#: crates/meridian-shell/src/emoji_picker.rs:85
+msgid "Emoji"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:40
+#: crates/meridian-shell/src/clipboard_history.rs:54
+msgid "Clipboard History"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:44
+#: crates/meridian-shell/src/panel/tray.rs:711
+#: crates/meridian-shell/src/screenshot/bars.rs:216
+msgid "Hide"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:51
+#: crates/meridian-settings/ui/set-shortcut.blp:24
+#: crates/meridian-shell/src/control_center/edit_buttons.rs:34
+#: crates/meridian-shell/src/control_center/edit_buttons.rs:36
+msgid "Reset"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:58
+#: crates/meridian-shell/src/control_center.rs:555
+msgid "Done"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:83
+msgid "Docked"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:84
+msgid "Floating"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:85
+msgid "Split"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:86
+msgid "One-Handed"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:118
+msgid "Keyboard Mode"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:131
+msgid "Full Width"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:138
+msgid "Other Side"
 msgstr ""
 
 #: crates/meridian-keyring/src/prompt.rs:182
@@ -2290,7 +2350,7 @@ msgid "Panel"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:136
-#: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:328
+#: crates/meridian-settings/ui/dock.blp:6 crates/meridian-shell/src/dock.rs:336
 #: crates/meridian-shell/src/search.rs:106
 msgid "Dock"
 msgstr ""
@@ -3718,12 +3778,6 @@ msgstr ""
 msgid "Press the new shortcut, Esc to cancel, or Backspace to turn it off"
 msgstr ""
 
-#: crates/meridian-settings/ui/set-shortcut.blp:24
-#: crates/meridian-shell/src/control_center/edit_buttons.rs:34
-#: crates/meridian-shell/src/control_center/edit_buttons.rs:36
-msgid "Reset"
-msgstr ""
-
 #: crates/meridian-settings/ui/set-shortcut.blp:33
 msgid "Replace"
 msgstr ""
@@ -4153,20 +4207,20 @@ msgstr ""
 msgid "Utilities"
 msgstr ""
 
-#: crates/meridian-shell/src/app_grid/menus.rs:154
-#: crates/meridian-shell/src/dock.rs:1645
-#: crates/meridian-shell/src/dock.rs:1650
-#: crates/meridian-shell/src/dock.rs:1662
+#: crates/meridian-shell/src/app_grid/menus.rs:218
+#: crates/meridian-shell/src/dock.rs:1653
+#: crates/meridian-shell/src/dock.rs:1658
+#: crates/meridian-shell/src/dock.rs:1670
 #: crates/meridian-shell/src/screenshot.rs:540
 #: crates/meridian-shell/src/search_card.rs:852
 msgid "Open"
 msgstr ""
 
-#: crates/meridian-shell/src/app_grid/menus.rs:161
+#: crates/meridian-shell/src/app_grid/menus.rs:225
 msgid "Remove from Folder"
 msgstr ""
 
-#: crates/meridian-shell/src/app_grid/menus.rs:172
+#: crates/meridian-shell/src/app_grid/menus.rs:236
 msgid "Sort by Name"
 msgstr ""
 
@@ -4181,10 +4235,6 @@ msgstr ""
 
 #: crates/meridian-shell/src/apps.rs:302
 msgid "Pin to Dock"
-msgstr ""
-
-#: crates/meridian-shell/src/clipboard_history.rs:54
-msgid "Clipboard History"
 msgstr ""
 
 #: crates/meridian-shell/src/clipboard_history.rs:65
@@ -4238,10 +4288,6 @@ msgstr ""
 
 #: crates/meridian-shell/src/control_center.rs:526
 msgid "Log Out…"
-msgstr ""
-
-#: crates/meridian-shell/src/control_center.rs:555
-msgid "Done"
 msgstr ""
 
 #: crates/meridian-shell/src/control_center.rs:628
@@ -4369,37 +4415,37 @@ msgstr ""
 msgid "Back"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1646
+#: crates/meridian-shell/src/dock.rs:1654
 msgid "Empty Trash…"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1655
+#: crates/meridian-shell/src/dock.rs:1663
 msgid "Remove from Dock"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1665
+#: crates/meridian-shell/src/dock.rs:1673
 msgid "Eject"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1669
+#: crates/meridian-shell/src/dock.rs:1677
 msgid "Unmount"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1682
+#: crates/meridian-shell/src/dock.rs:1690
 msgid "Restore"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1687
+#: crates/meridian-shell/src/dock.rs:1695
 #: crates/meridian-shell/src/screenshot/bars.rs:132
 #: crates/meridian-shell/src/window_menu.rs:208
 msgid "Close"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1713
+#: crates/meridian-shell/src/dock.rs:1721
 msgid "Quit All Windows"
 msgstr ""
 
-#: crates/meridian-shell/src/dock.rs:1715
+#: crates/meridian-shell/src/dock.rs:1723
 msgid "Quit"
 msgstr ""
 
@@ -4421,10 +4467,6 @@ msgstr ""
 
 #: crates/meridian-shell/src/dock/trash.rs:119
 msgid "_Empty Trash"
-msgstr ""
-
-#: crates/meridian-shell/src/emoji_picker.rs:85
-msgid "Emoji"
 msgstr ""
 
 #: crates/meridian-shell/src/emoji_picker.rs:87
@@ -4598,11 +4640,6 @@ msgstr ""
 
 #: crates/meridian-shell/src/panel/tray.rs:127
 msgid "More Icons"
-msgstr ""
-
-#: crates/meridian-shell/src/panel/tray.rs:711
-#: crates/meridian-shell/src/screenshot/bars.rs:216
-msgid "Hide"
 msgstr ""
 
 #: crates/meridian-shell/src/power_button.rs:40
@@ -5878,6 +5915,65 @@ msgid ""
 "shortcut such as '<Control><Alt>m'; an empty shortcut leaves it unbound. An "
 "app is asked about once, the first time it asks for a shortcut through the "
 "portal."
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:12
+msgid "The on-screen keyboard's mode in landscape"
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:13
+msgid ""
+"Along the bottom of the display, floating where it was dragged, split in two "
+"halves for the thumbs, or narrowed to one side for one hand."
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:17
+msgid "The on-screen keyboard's mode in portrait"
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:18
+msgid ""
+"As in landscape, kept apart since what suits one rarely suits the other."
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:23
+msgid "How tall the keys are along the bottom in landscape"
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:24
+#: data/org.meridian.keyboard.gschema.xml:30
+msgid "Docked, split or one-handed, of the height that suits the display."
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:29
+msgid "How tall the keys are along the bottom in portrait"
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:34
+msgid "Where the floating keyboard is in landscape, and its size"
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:35
+msgid ""
+"How far it is from the left and the bottom of the display, how wide it is "
+"and how tall its rows are, in pixels; -1 where it has not been moved or "
+"resized."
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:39
+msgid "Where the floating keyboard is in portrait, and its size"
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:40
+msgid "As in landscape."
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:48
+msgid "The side the one-handed keyboard keeps to"
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:49
+msgid "Its keys are narrowed to this side of the display."
 msgstr ""
 
 #: data/org.meridian.notifications.gschema.xml:6
