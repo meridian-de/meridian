@@ -40,7 +40,9 @@ A right-click on the titlebar also opens the window menu.
 - **Snap layouts**: rest the pointer on a window's maximize button and the
   ways it can lie on its display show under it, halves, thirds and quarters.
   Click a part to put the window there.
-- **Fullscreen** with Super+F, or as the app asks.
+- **Fullscreen** with Super+F, three fingers spread apart on a touchpad or
+  a touchscreen, or as the app asks. Three fingers pinched together, or
+  Super+F again, put it back.
 - **Minimize** with the titlebar's button or Super+H. Windows shrink into the
   dock, or, with the magic lamp effect chosen in Settings > Appearance, pour
   into it.

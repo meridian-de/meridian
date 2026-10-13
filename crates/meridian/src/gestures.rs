@@ -1,7 +1,8 @@
 //! Touchpad gestures: apps zoom with a pinch and go back and forth with a
 //! four finger swipe, handed to the window under the pointer. Three fingers
-//! belong to the desktop: across, they take the workspaces with them, and up
-//! or down, the overview.
+//! belong to the desktop: across, they take the workspaces with them, up or
+//! down, the overview, and spread apart or pinched, the window in use into
+//! fullscreen and out.
 
 use std::{
     collections::VecDeque,
@@ -25,6 +26,11 @@ use crate::{animation::Spring, shell::output_area, state::State};
 /// up and down.
 const DECIDING: f64 = 16.0;
 const OVERVIEW_TRAVEL: f64 = 300.0;
+
+/// How far three fingers spread apart, or pinch together, before the window
+/// in use goes fullscreen, or leaves it.
+const SPREAD: f64 = 1.25;
+const PINCHED: f64 = 0.8;
 
 /// How far the offset is taken past the ends of the row at most, in
 /// workspaces, however far the fingers go.
@@ -161,9 +167,21 @@ enum Along {
     Nothing,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct Pinch {
+    done: bool,
+}
+
 impl State {
     fn swiped(&mut self, gesture: Gesture) -> bool {
         match gesture {
+            Gesture::PinchBegin { fingers: 3 }
+                if !self.locked() && !self.desktop_out_of_reach() =>
+            {
+                self.pinch = Some(Pinch::default());
+            }
+            Gesture::PinchUpdate { scale, .. } if self.pinch.is_some() => self.pinched(scale),
+            Gesture::PinchEnd { .. } if self.pinch.is_some() => self.pinch = None,
             Gesture::SwipeBegin { fingers: 3 }
                 if !self.locked() && !self.desktop_out_of_reach() =>
             {
@@ -174,6 +192,29 @@ impl State {
             _ => return false,
         }
         true
+    }
+
+    fn pinched(&mut self, scale: f64) {
+        let fullscreen = if scale >= SPREAD {
+            true
+        } else if scale <= PINCHED {
+            false
+        } else {
+            return;
+        };
+        if let Some(pinch) = self.pinch.as_mut().filter(|pinch| !pinch.done) {
+            pinch.done = true;
+        } else {
+            return;
+        }
+        if let Some(id) = self.focused()
+            && self
+                .shell
+                .window(id)
+                .is_some_and(|window| window.fullscreen() != fullscreen)
+        {
+            self.set_fullscreen(id, fullscreen);
+        }
     }
 
     fn swipe_moved(&mut self, delta: Point<f64, Logical>) {

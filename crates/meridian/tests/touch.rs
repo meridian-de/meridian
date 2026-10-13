@@ -236,6 +236,50 @@ fn three_fingers_across_go_to_the_next_workspace() {
     );
 }
 
+fn spread(probe: &Probe, from: f64, to: f64) {
+    const STEPS: u32 = 8;
+    let middle = probe.at(WIDTH / 2, HEIGHT / 2);
+    let offsets = [(-60.0, -30.0), (60.0, -30.0), (0.0, 60.0)];
+    let place = |scale: f64, (dx, dy): (f64, f64)| (middle.0 + dx * scale, middle.1 + dy * scale);
+    for (finger, &offset) in (1..).zip(&offsets) {
+        probe.down(finger, place(from, offset));
+    }
+    for step in 1..=STEPS {
+        let scale = from + (to - from) * f64::from(step) / f64::from(STEPS);
+        for (finger, &offset) in (1..).zip(&offsets) {
+            probe.to(finger, place(scale, offset));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for finger in 1..=3 {
+        probe.up(finger);
+    }
+    probe.session.settle();
+}
+
+#[test]
+fn three_fingers_spread_make_the_window_in_use_fullscreen_and_a_pinch_takes_it_back() {
+    let probe = Probe::start();
+    let id = probe.session.windows()[0].id;
+    let mark = probe.client.heard().mark();
+    spread(&probe, 1.0, 2.0);
+    assert!(
+        probe.session.window(id).fullscreen,
+        "spread: not fullscreen"
+    );
+    assert!(
+        !overview_active(&probe.session),
+        "spread: the overview open"
+    );
+    spread(&probe, 2.0, 1.0);
+    assert!(
+        !probe.session.window(id).fullscreen,
+        "pinched: still fullscreen"
+    );
+    let touches = probe.touches_since(mark);
+    assert!(touches.contains(&Touching::Cancel), "{touches:?}");
+}
+
 #[test]
 fn a_tap_on_the_top_edge_still_reaches_the_window_there() {
     let probe = Probe::start();

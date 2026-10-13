@@ -44,6 +44,7 @@ along the edges still work.
 | Two fingers up from the bottom | Brings out a hidden dock for a while |
 | Three or more fingers up or down | Opens or closes the overview, as on a touchpad |
 | Three or more fingers sideways | Moves between workspaces |
+| Three fingers spread apart, or pinched together | Makes the window in use fullscreen, or puts it back |
 
 Two fingers anywhere else reach the app, so pinching to zoom a picture or a
 map works as the app has it.

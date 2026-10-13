@@ -1,5 +1,6 @@
 //! Touchpad gestures over a window reach its app, as pinching to zoom and
-//! swiping back with four fingers do; three belong to the desktop.
+//! swiping back with four fingers do; three belong to the desktop, and
+//! spread apart or pinched take the window in use into fullscreen and out.
 
 mod support;
 
@@ -106,5 +107,43 @@ fn a_pinch_over_a_window_reaches_its_app() {
             },
             end,
         ]
+    );
+}
+
+#[test]
+fn three_fingers_spread_make_the_window_in_use_fullscreen_and_a_pinch_takes_it_back() {
+    let session = Session::start();
+    let client = over_a_window(&session);
+    let window = session.windows()[0].id;
+    let mark = client.heard().mark();
+    let pinch = |scale| {
+        session.request(Request::Pointer(PointerAction::Pinch {
+            fingers: 3,
+            scale,
+            rotation: 0.0,
+        }));
+        session.settle();
+    };
+    pinch(1.6);
+    assert!(session.window(window).fullscreen, "spread: not fullscreen");
+    pinch(1.6);
+    assert!(session.window(window).fullscreen, "spread again: left it");
+    pinch(0.6);
+    assert!(
+        !session.window(window).fullscreen,
+        "pinched: still fullscreen"
+    );
+    pinch(1.05);
+    assert!(!session.window(window).fullscreen, "a small spread fired");
+    session.request(Request::Pointer(PointerAction::Pinch {
+        fingers: 2,
+        scale: 1.5,
+        rotation: 0.0,
+    }));
+    let end = Gesturing::PinchEnd { cancelled: false };
+    assert_eq!(
+        gestures_since(&client, mark, &end)[0],
+        Gesturing::PinchBegin { fingers: 2 },
+        "the app heard three fingers"
     );
 }

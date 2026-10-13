@@ -154,6 +154,7 @@ pub struct State {
     /// workspaces, short of one.
     pub workspace_scroll: f64,
     pub(crate) swipe: Option<crate::gestures::Swipe>,
+    pub(crate) pinch: Option<crate::gestures::Pinch>,
     /// How the drag under way ends.
     pub drag_ending: Option<std::sync::Arc<crate::root_drop::Ending>>,
     /// Toplevel drags clients made, and the one whose drag is on.
@@ -687,6 +688,7 @@ impl State {
             hot_corner: HotCorner::default(),
             workspace_scroll: 0.0,
             swipe: None,
+            pinch: None,
             drag_ending: None,
             toplevel_drags: Vec::new(),
             carried: None,
