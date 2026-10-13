@@ -1507,6 +1507,40 @@ fn a_long_network_name_leaves_the_menu_its_width() {
 }
 
 #[test]
+fn notifications_with_long_buttons_leave_the_menu_its_width() {
+    let center = Center::start();
+    center.open_menu();
+    let edges = center.card_edges();
+    center.key("Escape");
+    wait_until("the menu to close", || !center.menu_shown());
+    // Two from it, for the list to offer the one under the other by the
+    // app's name.
+    let app = "A Tester Whose Name Goes On Well Past Where Any Card Ends";
+    let _first = Notifier::send_from(&center.session, app, false);
+    let _notifier = Notifier::send_offering(
+        &center.session,
+        app,
+        "https://www.example.com/share/r/a-place-far-down-a-long-way",
+        &[
+            "default",
+            "Open",
+            "read",
+            "Mark as Read Right Away",
+            "reply",
+            "Reply to Everyone in It",
+        ],
+        false,
+    );
+    // Over its right end, wherever its left one is.
+    center.click(STATUS);
+    wait_until("the menu to open", || {
+        center.shows((edges.1 - 8, MENU.1), MENU_COLOR)
+    });
+    center.session.compositor().settle();
+    assert_eq!(center.card_edges(), edges);
+}
+
+#[test]
 fn a_click_under_the_menu_closes_it() {
     let center = Center::start();
     center.open_menu();

@@ -689,8 +689,15 @@ impl Notifications {
         links: &[String],
         opened: &Rc<dyn Fn()>,
         reply: Option<&(gtk::Box, gtk::Entry)>,
-    ) -> gtk::Box {
-        let buttons = gtk::Box::builder().spacing(6).margin_top(6).build();
+    ) -> adw::WrapBox {
+        // On further lines where they do not fit on one, rather than each
+        // cut short.
+        let buttons = adw::WrapBox::builder()
+            .child_spacing(6)
+            .line_spacing(6)
+            .natural_line_length(0)
+            .margin_top(6)
+            .build();
         if let Some(code) = code_of(&notification.summary, &notification.body) {
             buttons.append(&self.copy_button(code));
         }
@@ -701,11 +708,8 @@ impl Notifications {
             } else {
                 gettext_f("Open {place}", &[("place", place)])
             };
-            let open = gtk::Button::builder()
-                .label(label)
-                .css_classes(["action"])
-                .tooltip_text(link.as_str())
-                .build();
+            let open = action_button(&label);
+            open.set_tooltip_text(Some(link.as_str()));
             menu::glass_tooltips(&self.glass, open.upcast_ref());
             let (link, opened) = (link.clone(), Rc::clone(opened));
             open.connect_clicked(move |open| {
@@ -718,10 +722,7 @@ impl Notifications {
             if key == "default" {
                 continue;
             }
-            let action = gtk::Button::builder()
-                .label(label)
-                .css_classes(["action"])
-                .build();
+            let action = action_button(label);
             let id = notification.id;
             if key == INLINE_REPLY {
                 if let Some((field, entry)) = reply {
@@ -838,10 +839,7 @@ impl Notifications {
     }
 
     fn copy_button(self: &Rc<Self>, code: String) -> gtk::Button {
-        let copy = gtk::Button::builder()
-            .label(gettext_f("Copy {code}", &[("code", &code)]))
-            .css_classes(["action"])
-            .build();
+        let copy = action_button(&gettext_f("Copy {code}", &[("code", &code)]));
         let wayland = Rc::clone(&self.wayland);
         copy.connect_clicked(move |copy| {
             wayland.copy(&code);
@@ -1124,6 +1122,7 @@ impl Notifications {
             .halign(gtk::Align::Center)
             .css_classes(["more"])
             .build();
+        cut_short(&button);
         let (weak, app) = (Rc::downgrade(self), app.to_owned());
         button.connect_clicked(move |_| {
             if let Some(notifications) = weak.upgrade() {
@@ -1436,6 +1435,21 @@ fn text_of(notification: &Notification, markup: &str) -> (gtk::Box, gtk::Label, 
         text.append(label);
     }
     (text, when, body)
+}
+
+fn action_button(label: &str) -> gtk::Button {
+    let button = gtk::Button::builder()
+        .label(label)
+        .css_classes(["action"])
+        .build();
+    cut_short(&button);
+    button
+}
+
+fn cut_short(button: &gtk::Button) {
+    if let Some(label) = button.child().and_downcast::<gtk::Label>() {
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    }
 }
 
 fn inset_when_shown(glass: &Rc<Glass>, widget: &impl IsA<gtk::Widget>) {
