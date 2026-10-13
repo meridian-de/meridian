@@ -848,3 +848,42 @@ fn tiles_resized_together_stop_at_the_smallest_size_one_of_them_allows() {
         (beside.0 + 20, beside.1, beside.2 - 20, beside.3)
     );
 }
+
+#[test]
+fn a_tile_slow_to_shrink_from_its_left_is_cut_from_there_and_ends_where_resized() {
+    let session = Session::start();
+    let ((x, _, width, _), beside) = (tile((0, 3), (0, 6)), tile((3, 6), (0, 6)));
+    let (_left_client, _, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    let (_lagging_client, lagging) =
+        session.open_window(Solid::new("lagging", 0x0000FF).lagging(60).size(300, 200));
+    session.move_window(lagging.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (WIDTH - 1, 300));
+    support::wait_until(
+        || frame(&session.window(lagging.id)) == beside,
+        "the lagging window in its tile",
+    );
+    session.focus(lagging.id);
+    session.settle();
+
+    session.drag((x + width + 3, HEIGHT / 2), (x + width + 63, HEIGHT / 2));
+    thread::sleep(Duration::from_millis(100));
+    let shot = session.screenshot();
+    assert_eq!(
+        session.window(lagging.id).width,
+        beside.2,
+        "it took its size at once"
+    );
+    support::assert_color(&shot, (x + width + 30, HEIGHT / 2), [0xFF, 0x00, 0x00]);
+    support::assert_color(
+        &shot,
+        (beside.0 + beside.2 - 20, HEIGHT / 2),
+        [0x00, 0x00, 0xFF],
+    );
+    support::wait_until(
+        || frame(&session.window(lagging.id)) == (beside.0 + 60, beside.1, beside.2 - 60, beside.3),
+        "the lagging window in its tile resized",
+    );
+}

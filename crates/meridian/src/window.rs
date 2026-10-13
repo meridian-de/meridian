@@ -420,7 +420,8 @@ impl Window {
     /// Whether a resize by hand is over and the client has drawn its end:
     /// the size last asked, no longer resizing. A commit for a configure
     /// sent before the last one, as a client drawing on while it catches
-    /// up, is not the size that ends it.
+    /// up, is not the size that ends it; nor one that answers the last
+    /// configure still at the size before, as browsers do.
     pub fn resize_settled(&self) -> bool {
         let Some(toplevel) = self.toplevel() else {
             return !self.has_state(XdgState::Resizing) && self.caught_up();
@@ -430,7 +431,7 @@ impl Window {
         let taken = toplevel.with_committed_state(|state| {
             state.map(|state| (state.size, state.states.contains(XdgState::Resizing)))
         });
-        taken == Some(asked) && !asked.1
+        taken == Some(asked) && !asked.1 && asked.0 == Some(self.surface.geometry().size)
     }
 
     /// Tells an X11 window where it now is, when that moved: X11 apps
@@ -540,7 +541,12 @@ impl Window {
     pub fn asked_content(&self) -> Option<Rectangle<i32, Logical>> {
         self.tile()?;
         let size = self.asked_size()?;
-        Some(Rectangle::new(self.content_origin(), size))
+        // Resized from its left or top, it shrinks toward the other side.
+        let origin = match self.resize_anchor {
+            Some(_) => self.asked_frame().loc + Point::from((0, self.titlebar_height())),
+            None => self.content_origin(),
+        };
+        Some(Rectangle::new(origin, size))
     }
 
     /// Being resized by hand.
