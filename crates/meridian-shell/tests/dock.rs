@@ -2732,6 +2732,20 @@ fn the_home_screen_s_icons_lie_on_the_bare_wallpaper_glass_or_not() {
 }
 
 #[test]
+fn the_home_screen_is_on_the_display_built_in() {
+    let dock = with_a_folder();
+    let built_in = dock.session.compositor().plug("eDP-1");
+    dock.gsettings("org.meridian.behaviour", "tablet-mode", "on");
+    wait_until("the home screen on the display built in", || {
+        dock.session.compositor().layers().iter().any(|layer| {
+            layer.namespace == "app-grid"
+                && layer.output == built_in.name
+                && layer.width == built_in.width
+        })
+    });
+}
+
+#[test]
 fn a_folder_s_icon_on_the_home_screen_is_glass() {
     for glass in [true, false] {
         let dock = Dock::start_with(in_a_folder(tall()).setting(

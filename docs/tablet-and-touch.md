@@ -23,8 +23,9 @@ In tablet mode:
 - Every app window is maximized, and put back as it was when tablet mode ends.
   Dialogs, pictures in picture and windows of a single size keep their size.
 - The app grid is the home screen, its icons on the bare wallpaper, under the
-  windows and always there. Going home moves the windows aside to show it, and
-  they come back when tablet mode ends.
+  windows and always there, on the built-in display (or the first one, with
+  none built in). Going home moves the windows aside to show it, and they come
+  back when tablet mode ends.
 - The desktop's icons are hidden.
 - The built-in display turns with the device, unless the rotation lock holds
   it (see below).

@@ -532,20 +532,39 @@ impl AppGrid {
         if self.shell.tablet.on() {
             self.be_home(true);
         }
-        // The home screen's pages are laid out again as the display turns.
-        let first = gdk::Display::default()
-            .and_then(|display| display.monitors().item(0))
-            .and_then(|monitor| monitor.downcast::<gdk::Monitor>().ok());
-        if let Some(monitor) = first {
-            let weak = Rc::downgrade(self);
+        // The home screen's pages are laid out again as its display turns,
+        // and it moves as displays come and go.
+        let Some(display) = gdk::Display::default() else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        let follow = move |monitor: &gdk::Monitor| {
+            let weak = weak.clone();
             monitor.connect_geometry_notify(move |monitor| {
                 if let Some(grid) = weak.upgrade()
                     && grid.home.get()
+                    && home_monitor().as_ref() == Some(monitor)
                 {
                     grid.lay_out(Some(monitor));
                 }
             });
-        }
+        };
+        let monitors = display.monitors();
+        monitors
+            .iter::<gdk::Monitor>()
+            .flatten()
+            .for_each(|monitor| follow(&monitor));
+        let weak = Rc::downgrade(self);
+        monitors.connect_items_changed(move |monitors, at, _, added| {
+            (at..at + added)
+                .filter_map(|index| monitors.item(index).and_downcast::<gdk::Monitor>())
+                .for_each(|monitor| follow(&monitor));
+            if let Some(grid) = weak.upgrade()
+                && grid.home.get()
+            {
+                grid.lay_out(home_monitor().as_ref());
+            }
+        });
     }
 
     fn be_home(self: &Rc<Self>, home: bool) {
@@ -575,10 +594,7 @@ impl AppGrid {
             self.folder_window.set_visible(false);
             return;
         }
-        let monitor = gdk::Display::default()
-            .and_then(|display| display.monitors().item(0))
-            .and_then(|monitor| monitor.downcast::<gdk::Monitor>().ok());
-        self.lay_out(monitor.as_ref());
+        self.lay_out(home_monitor().as_ref());
         self.window.present();
         if let Some(surface) = self.window.surface() {
             surface.set_input_region(None);
@@ -1018,6 +1034,21 @@ impl AppGrid {
         }
         self.close();
     }
+}
+
+fn home_monitor() -> Option<gdk::Monitor> {
+    const BUILT_IN: [&str; 3] = ["eDP", "LVDS", "DSI"];
+    let monitors: Vec<gdk::Monitor> = gdk::Display::default()?
+        .monitors()
+        .iter::<gdk::Monitor>()
+        .flatten()
+        .collect();
+    let built_in = monitors.iter().find(|monitor| {
+        monitor
+            .connector()
+            .is_some_and(|connector| BUILT_IN.iter().any(|prefix| connector.starts_with(prefix)))
+    });
+    built_in.or(monitors.first()).cloned()
 }
 
 fn window_over_all(application: &adw::Application, namespace: &str) -> gtk::Window {
