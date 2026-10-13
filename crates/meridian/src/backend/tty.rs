@@ -986,6 +986,11 @@ impl Tty {
                 }
                 continue;
             }
+            // Its last frame not shown yet, a display draws nothing now: what
+            // it would show, glass blurred and all, is only for captures.
+            if screen.queued && !screen.dark && screen.captures.is_empty() {
+                continue;
+            }
             let started = Instant::now();
             let clear: Color32F = screen
                 .target
