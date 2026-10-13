@@ -337,6 +337,33 @@ fn a_finger_up_from_the_bottom_let_go_on_its_way_goes_home_in_tablet_mode_or_not
 }
 
 #[test]
+fn over_a_fullscreen_window_a_finger_up_from_the_bottom_shows_a_handle_first() {
+    let probe = Probe::start();
+    let id = probe.session.windows()[0].id;
+    probe.session.fullscreen(id, Switch::On);
+    probe.session.settle();
+    let mark = probe.client.heard().mark();
+    rise(&probe, 250.0);
+    probe.up(1);
+    probe.session.settle();
+    assert!(
+        matches!(
+            probe.touches_since(mark).first(),
+            Some(Touching::Down { .. })
+        ),
+        "the window not touched"
+    );
+    let [_, red, green, blue] = COLOR.to_be_bytes();
+    let handle = probe.session.screenshot().pixel(480, BOTTOM as i32 - 5);
+    assert!(!close_to(handle, [red, green, blue]), "no handle");
+    assert!(probe.shows_window(), "the window put aside");
+
+    rise(&probe, 250.0);
+    probe.up(1);
+    wait_until(|| probe.shows(BACKGROUND), "the window aside");
+}
+
+#[test]
 fn a_short_finger_up_from_the_bottom_shows_the_dock_and_leaves_the_window() {
     let with = WithShell::start();
     let probe = &with.probe;

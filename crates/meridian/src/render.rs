@@ -69,7 +69,7 @@ use crate::{
     switcher::{self, Switcher},
     theme_fade::{self, ThemeFade},
     tiling::Snapping,
-    touch_gestures::{self, BackArrow},
+    touch_gestures::{self, BackArrow, BottomHandle},
     window::{CORNER_RADIUS, Window, WindowId},
     workspaces::{Row, SCRATCHPAD, WorkspaceId},
 };
@@ -240,6 +240,7 @@ pub fn output_elements(
         shell.desktop.glass,
     );
     painter.back_arrow(output, shell.back_arrow.as_ref(), shell.desktop.glass);
+    painter.bottom_handle(output, shell.bottom_handle.as_ref());
     painter.theme_fade(output, shell.theme_fade.as_ref());
     if shell.locked.is_some() {
         painter.keyboard_over_lock(output, shell);
@@ -853,6 +854,26 @@ impl Painter<'_> {
             shown,
             glass,
         );
+    }
+
+    fn bottom_handle(&mut self, output: &Output, handle: Option<&BottomHandle>) {
+        let Some(handle) = handle.filter(|handle| &handle.output == output) else {
+            return;
+        };
+        let frame = handle.frame();
+        let color = if self.look.dark {
+            [1.0, 1.0, 1.0, 1.0]
+        } else {
+            [0.0, 0.0, 0.0, 0.8]
+        };
+        self.elements.push(OutputElement::Shape(RoundedRect::new(
+            handle.id.clone(),
+            &self.assets.shaders,
+            Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size),
+            color,
+            Radii::all(frame.size.h / 2.0),
+            1.0,
+        )));
     }
 
     fn card(

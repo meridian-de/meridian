@@ -42,7 +42,9 @@ A finger up from the bottom takes the window in front with it, smaller the
 higher it goes, so what letting go will do shows on the way: just above the
 edge a hidden dock rises with the finger and comes out as it lets go, further
 up the window goes home, and held still up there the overview opens around
-it.
+it. Over a window that covers the display, as a game or a video does, the
+first finger up is the window's and only shows a handle at the bottom; one
+up from there while the handle shows, within three seconds, does the above.
 
 | Gesture | What it does |
 | --- | --- |

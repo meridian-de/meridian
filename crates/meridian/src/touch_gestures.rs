@@ -53,6 +53,10 @@ const CONTROL_CENTER: f64 = 48.0;
 const DOCK_RISE: f64 = 32.0;
 const DOCK_HOLD: Duration = Duration::from_millis(250);
 const TOGETHER: Duration = Duration::from_millis(250);
+const HANDLE_SHOWN: Duration = Duration::from_secs(3);
+const HANDLE_WIDTH: f64 = 120.0;
+const HANDLE_HEIGHT: f64 = 5.0;
+const HANDLE_MARGIN: f64 = 8.0;
 /// The back arrow's round card, and how far in from the edge it comes.
 pub(crate) const ARROW_SIZE: f64 = 48.0;
 const ARROW_MARGIN: f64 = 12.0;
@@ -193,6 +197,28 @@ impl BackArrow {
         let y =
             (self.y - ARROW_SIZE / 2.0).clamp(area.loc.y, area.loc.y + area.size.h - ARROW_SIZE);
         Rectangle::new((x, y).into(), (ARROW_SIZE, ARROW_SIZE).into())
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct BottomHandle {
+    pub output: Output,
+    shown: Instant,
+    pub id: Id,
+}
+
+impl BottomHandle {
+    /// Where it is in the layout: in the middle of the display's bottom.
+    pub fn frame(&self) -> Rectangle<f64, Logical> {
+        let area = output_area(&self.output).to_f64();
+        Rectangle::new(
+            (
+                area.loc.x + (area.size.w - HANDLE_WIDTH) / 2.0,
+                area.loc.y + area.size.h - HANDLE_MARGIN - HANDLE_HEIGHT,
+            )
+                .into(),
+            (HANDLE_WIDTH, HANDLE_HEIGHT).into(),
+        )
     }
 }
 
@@ -397,7 +423,10 @@ impl State {
                 let (edge, start) = (*edge, *start);
                 let (inward, along) = edge.travel(start, at);
                 let swipes_in = inward >= DECIDING && inward > along.abs();
-                if swipes_in && edge == Edge::Bottom {
+                if swipes_in && edge == Edge::Bottom && self.bottom_covered(start) {
+                    self.show_bottom_handle(start);
+                    self.release_resting();
+                } else if swipes_in && edge == Edge::Bottom {
                     self.start_rising(id, start, at);
                 } else if swipes_in && self.swipes_alone(edge) {
                     self.start_edge_swipe(id, edge, start, at);
@@ -482,7 +511,55 @@ impl State {
         self.edge_swipe_moved();
     }
 
+    fn bottom_covered(&self, at: Point<f64, Logical>) -> bool {
+        let Some(output) = self.output_at(at) else {
+            return false;
+        };
+        let handled = self
+            .shell
+            .bottom_handle
+            .as_ref()
+            .is_some_and(|handle| handle.output == output);
+        !handled
+            && self
+                .front_on(&output.name())
+                .and_then(|id| self.shell.window(id))
+                .is_some_and(|window| window.covers(&output))
+    }
+
+    fn show_bottom_handle(&mut self, at: Point<f64, Logical>) {
+        let Some(output) = self.output_at(at) else {
+            return;
+        };
+        let shown = Instant::now();
+        self.shell.bottom_handle = Some(BottomHandle {
+            output,
+            shown,
+            id: Id::new(),
+        });
+        let timer = self.loop_handle.insert_source(
+            Timer::from_duration(HANDLE_SHOWN),
+            move |_, (), state: &mut State| {
+                if state
+                    .shell
+                    .bottom_handle
+                    .as_ref()
+                    .is_some_and(|handle| handle.shown == shown)
+                {
+                    state.shell.bottom_handle = None;
+                    state.queue_frame();
+                }
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(error) = timer {
+            warn!("the handle at the bottom is not timed: {error}");
+        }
+        self.queue_frame();
+    }
+
     fn start_rising(&mut self, finger: u32, start: Point<f64, Logical>, at: Point<f64, Logical>) {
+        self.shell.bottom_handle = None;
         let window = self
             .output_at(start)
             .and_then(|output| self.front_on(&output.name()));
