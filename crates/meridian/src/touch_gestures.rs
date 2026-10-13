@@ -23,8 +23,12 @@ use smithay::{
 use tracing::warn;
 
 use crate::{
-    control::KeyAction, gestures::Gesture, keyboard::KeyOrigin, render::CardIds,
-    shell::output_area, state::State,
+    control::{Event, KeyAction},
+    gestures::Gesture,
+    keyboard::KeyOrigin,
+    render::CardIds,
+    shell::output_area,
+    state::State,
 };
 
 const BAND: f64 = 20.0;
@@ -584,6 +588,8 @@ impl State {
         if !self.shell.windows.iter().any(|window| window.aside) {
             self.toggle_show_desktop();
         }
+        self.subscribers
+            .retain_mut(|subscriber| subscriber.tell(&Event::Home));
     }
 
     /// What apps take as going back: Escape for a menu or a dialog, which

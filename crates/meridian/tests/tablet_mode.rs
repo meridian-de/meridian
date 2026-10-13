@@ -90,6 +90,21 @@ fn subscribers_hear_tablet_mode_turn() {
     );
 }
 
+#[test]
+fn subscribers_hear_each_going_home() {
+    let session = Session::start();
+    let events = session.subscribe(&["home"]);
+    session.settle();
+    for _ in 0..2 {
+        session.request(Request::Action(Action::Home));
+    }
+    let mut heard = Vec::new();
+    while let Ok(event) = events.recv_timeout(Duration::from_millis(500)) {
+        heard.push(event);
+    }
+    assert_eq!(heard, [Event::Home, Event::Home]);
+}
+
 fn hold_tablet_mode(session: &Session, on: bool) {
     let setting = if on {
         TabletSetting::On

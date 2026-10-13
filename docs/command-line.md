@@ -111,6 +111,7 @@ kinds to keep only those, or a kind and one of its changes:
 | `layer` | `mapped`, `unmapped` |
 | `tablet` | Tablet mode turned on or off, or the device changed what it has |
 | `on-screen-keyboard` | The on-screen keyboard came up or went down |
+| `home` | Home was gone to, by a gesture or a shortcut |
 
 `--state` prints everything there is as events first, so one connection is
 enough to keep a status bar up to date.

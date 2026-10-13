@@ -408,6 +408,8 @@ pub enum Event {
     OnScreenKeyboard {
         shown: bool,
     },
+    /// Home was gone to, whether or not anything was in the way.
+    Home,
 }
 
 impl Event {
@@ -423,6 +425,7 @@ impl Event {
             Self::Layer { change, .. } => ("layer", Some(change.name())),
             Self::Tablet { .. } => ("tablet", None),
             Self::OnScreenKeyboard { .. } => ("on-screen-keyboard", None),
+            Self::Home => ("home", None),
         }
     }
 
@@ -512,7 +515,7 @@ impl LayerChange {
 }
 
 /// The kinds of event, as subscribers name them.
-pub const EVENT_KINDS: [&str; 9] = [
+pub const EVENT_KINDS: [&str; 10] = [
     "window",
     "workspace",
     "output",
@@ -522,6 +525,7 @@ pub const EVENT_KINDS: [&str; 9] = [
     "layer",
     "tablet",
     "on-screen-keyboard",
+    "home",
 ];
 
 pub(crate) struct Subscriber {
