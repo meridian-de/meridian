@@ -887,3 +887,34 @@ fn a_tile_slow_to_shrink_from_its_left_is_cut_from_there_and_ends_where_resized(
         "the lagging window in its tile resized",
     );
 }
+
+#[test]
+fn untiled_and_tiled_again_a_window_takes_all_the_room_the_tiles_beside_it_leave() {
+    let session = Session::start();
+    let windows = main_and_two_beside(&session);
+    let main = &windows[0].1;
+    let (x, y, width, height) = tile((0, 3), (0, 6));
+    point_at(&session, (x + width + 3, HEIGHT / 4));
+    session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    point_at(&session, (x + width + 193, HEIGHT / 4));
+    session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    session.settle();
+    let wide = (x, y, width + 190, height);
+    assert_eq!(frame(&session.window(main.id)), wide);
+
+    session.focus(main.id);
+    session.chord(&["Super_L", "Down"]);
+    session.settle();
+    assert_ne!(frame(&session.window(main.id)), wide);
+    session.chord(&["Super_L", "Left"]);
+    session.settle();
+    assert_eq!(frame(&session.window(main.id)), wide);
+
+    let floating = session.window(main.id);
+    session.chord(&["Super_L", "Down"]);
+    session.settle();
+    let floating = session.window(floating.id);
+    session.drag((floating.x + 100, floating.y + 20), (0, HEIGHT / 2));
+    session.settle();
+    assert_eq!(frame(&session.window(main.id)), wide);
+}

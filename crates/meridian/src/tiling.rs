@@ -182,10 +182,12 @@ impl Tile {
 
     /// Cut back so as not to cover those of `others` it would share an
     /// edge with: from the side of one reaching across all of it, as far as
-    /// that one's edge. One covering all of it, it covers as it is.
+    /// that one's edge. One covering all of it, it covers as it is. Then
+    /// grown to meet those facing it across the room they leave.
     #[must_use]
     pub fn beside(mut self, others: impl IntoIterator<Item = Self>) -> Self {
-        for other in others {
+        let others: Vec<Self> = others.into_iter().collect();
+        for &other in &others {
             let overlaps = self.left.share() < other.right.share()
                 && other.left.share() < self.right.share()
                 && self.top.share() < other.bottom.share()
@@ -215,6 +217,46 @@ impl Tile {
                 self = cut;
             }
         }
+        self.grown(&others)
+    }
+
+    fn grown(mut self, others: &[Self]) -> Self {
+        let level = |tile: Self, other: &Self| {
+            tile.top.share() < other.bottom.share() && other.top.share() < tile.bottom.share()
+        };
+        let above = |tile: Self, other: &Self| {
+            tile.left.share() < other.right.share() && other.left.share() < tile.right.share()
+        };
+        if self.right.share() < 1.0 {
+            let facing = others.iter().filter(|other| level(self, other));
+            let edges = facing.map(|other| other.left);
+            self.right = nearest(
+                edges.filter(|edge| edge.share() >= self.right.share()),
+                false,
+            )
+            .unwrap_or(self.right);
+        }
+        if self.left.share() > 0.0 {
+            let facing = others.iter().filter(|other| level(self, other));
+            let edges = facing.map(|other| other.right);
+            self.left = nearest(edges.filter(|edge| edge.share() <= self.left.share()), true)
+                .unwrap_or(self.left);
+        }
+        if self.bottom.share() < 1.0 {
+            let facing = others.iter().filter(|other| above(self, other));
+            let edges = facing.map(|other| other.top);
+            self.bottom = nearest(
+                edges.filter(|edge| edge.share() >= self.bottom.share()),
+                false,
+            )
+            .unwrap_or(self.bottom);
+        }
+        if self.top.share() > 0.0 {
+            let facing = others.iter().filter(|other| above(self, other));
+            let edges = facing.map(|other| other.bottom);
+            self.top = nearest(edges.filter(|edge| edge.share() <= self.top.share()), true)
+                .unwrap_or(self.top);
+        }
         self
     }
 
@@ -238,6 +280,15 @@ impl Tile {
             bottom: edges.bottom && self.bottom.share() < 1.0,
             centred: false,
         }
+    }
+}
+
+fn nearest(cuts: impl Iterator<Item = Cut>, last: bool) -> Option<Cut> {
+    let along = |a: &Cut, b: &Cut| a.share().total_cmp(&b.share());
+    if last {
+        cuts.max_by(along)
+    } else {
+        cuts.min_by(along)
     }
 }
 
@@ -642,6 +693,28 @@ mod tests {
         let above = Tile::TOP_RIGHT.area(area, gaps);
         assert_eq!(quarter.loc.y - (above.loc.y + above.size.h), 8);
         assert_eq!(quarter.loc.y + quarter.size.h, 792);
+    }
+
+    #[test]
+    fn a_half_takes_the_room_tiles_facing_it_leave() {
+        let column = Cut::of(7, 10);
+        let narrow = [Tile::TOP_RIGHT, Tile::BOTTOM_RIGHT].map(|tile| Tile {
+            left: column,
+            ..tile
+        });
+        assert_eq!(Tile::LEFT.beside(narrow), Tile::across(Cut::START, column));
+        // Facing nothing, it stays a half; beside a quarter, it grows only
+        // where that quarter is.
+        assert_eq!(Tile::LEFT.beside([]), Tile::LEFT);
+        assert_eq!(
+            Tile::LEFT.beside([narrow[0]]),
+            Tile::across(Cut::START, column)
+        );
+        let below = Tile::BOTTOM_LEFT.down(Cut::of(6, 10), Cut::END);
+        assert_eq!(
+            Tile::TOP_LEFT.beside([below]),
+            Tile::LEFT.down(Cut::START, Cut::of(6, 10))
+        );
     }
 
     #[test]
