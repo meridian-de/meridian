@@ -430,8 +430,8 @@ enum TestVerb {
         #[arg(required = true, value_name = "window TEXT|idle")]
         words: Vec<String>,
     },
-    /// Adds a display.
-    Plug,
+    /// Adds a display, named NAME (as eDP-1 for one built in) or numbered.
+    Plug { name: Option<String> },
     /// Takes a display away.
     Unplug {
         #[arg(add = ArgValueCandidates::new(completions::outputs))]

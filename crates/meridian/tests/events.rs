@@ -88,7 +88,7 @@ fn subscribers_hear_only_the_kinds_and_changes_they_name() {
     session.settle();
     session.request(Request::Overview(Some(Switch::On)));
     session.settle();
-    session.request(Request::Plug);
+    session.request(Request::Plug(None));
     session.settle();
     let heard = heard(&events);
     assert_eq!(window_changes(&heard, window.id), [WindowChange::Open]);

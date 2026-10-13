@@ -97,6 +97,14 @@ impl Compositor {
         }
     }
 
+    /// Plugs in a display named `name`.
+    pub fn plug(&self, name: &str) -> OutputInfo {
+        match self.request(Request::Plug(Some(name.to_owned()))) {
+            Response::Output(output) => output,
+            other => panic!("plug: {other:?}"),
+        }
+    }
+
     pub fn output(&self, name: &str) -> OutputInfo {
         self.outputs()
             .into_iter()

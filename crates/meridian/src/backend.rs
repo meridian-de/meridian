@@ -60,11 +60,15 @@ impl Backend {
     }
 
     /// Makes an output of the given size, or a default one, where outputs
-    /// are memory or windows.
-    pub fn add_output(&mut self, size: Option<Size<i32, Physical>>) -> anyhow::Result<Output> {
+    /// are memory or windows, named `name` or numbered.
+    pub fn add_output(
+        &mut self,
+        size: Option<Size<i32, Physical>>,
+        name: Option<&str>,
+    ) -> anyhow::Result<Output> {
         match self {
-            Self::Headless(headless) => headless.add_output(size),
-            Self::Nested(nested) => Ok(nested.add_output(size)),
+            Self::Headless(headless) => headless.add_output(size, name),
+            Self::Nested(nested) => Ok(nested.add_output(size, name)),
             Self::Tty(_) => bail!("displays are plugged in, not made"),
         }
     }

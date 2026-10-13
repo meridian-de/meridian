@@ -234,12 +234,12 @@ impl Nested {
     }
 
     /// Opens a window on the host of the given size, or a default one, as
-    /// an output.
-    pub fn add_output(&mut self, size: Option<Size<i32, Physical>>) -> Output {
+    /// an output named `name` or numbered.
+    pub fn add_output(&mut self, size: Option<Size<i32, Physical>>, name: Option<&str>) -> Output {
         self.made += 1;
         let id = self.made;
         let size = size.unwrap_or_else(|| DEFAULT_SIZE.into());
-        let name = format!("WL-{id}");
+        let name = name.map_or_else(|| format!("WL-{id}"), str::to_owned);
         let output = Output::new(
             name.clone(),
             PhysicalProperties {

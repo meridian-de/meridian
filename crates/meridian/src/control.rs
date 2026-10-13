@@ -89,9 +89,9 @@ pub enum Request {
     WaitIdle {
         timeout: Duration,
     },
-    /// A new output, as a display plugged in; only a headless session has
-    /// them to give.
-    Plug,
+    /// A new output, as a display plugged in, named as asked or numbered;
+    /// only a headless session has them to give.
+    Plug(Option<String>),
     /// Takes an output away, as unplugging its display does.
     Unplug(String),
     Quit,

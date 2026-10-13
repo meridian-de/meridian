@@ -93,9 +93,13 @@ pub enum Setting {
 
 impl State {
     /// Makes an output of the given size, or a default one, to the right of
-    /// the others.
-    pub fn add_output(&mut self, size: Option<Size<i32, Physical>>) -> anyhow::Result<Output> {
-        let output = self.backend.add_output(size)?;
+    /// the others, named `name` or as the backend numbers them.
+    pub fn add_output(
+        &mut self,
+        size: Option<Size<i32, Physical>>,
+        name: Option<&str>,
+    ) -> anyhow::Result<Output> {
+        let output = self.backend.add_output(size, name)?;
         self.output_plugged(&output);
         Ok(output)
     }

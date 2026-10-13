@@ -47,7 +47,7 @@ impl State {
         let response = match request {
             Request::Windows(matching) => Response::Windows(self.windows_info(matching.as_ref())),
             Request::Outputs => Response::Outputs(self.outputs_info()),
-            Request::Plug => self.plug(),
+            Request::Plug(name) => self.plug(name.as_deref()),
             Request::Unplug(name) => self.unplug(&name),
             Request::Quit => {
                 self.stop();
@@ -179,8 +179,8 @@ impl State {
         }
     }
 
-    fn plug(&mut self) -> Response {
-        let output = match self.add_output(None) {
+    fn plug(&mut self, name: Option<&str>) -> Response {
+        let output = match self.add_output(None, name) {
             Ok(output) => output,
             Err(error) => return Response::error(format!("no output to plug in: {error:#}")),
         };

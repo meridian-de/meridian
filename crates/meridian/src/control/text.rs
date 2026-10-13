@@ -113,7 +113,8 @@ pub fn parse(
         ("input", ["type"]) => Err("input type needs text".into()),
         ("input", ["type", text @ ..]) => single(Request::Type(text.join(" "))),
         ("test", ["wait", rest @ ..]) => wait(rest),
-        ("test", ["plug"]) => single(Request::Plug),
+        ("test", ["plug"]) => single(Request::Plug(None)),
+        ("test", ["plug", name]) => single(Request::Plug(Some((*name).to_owned()))),
         ("test", ["unplug", name]) => single(Request::Unplug((*name).to_owned())),
         ("test", ["unplug", ..]) => Err("test unplug needs an output name".into()),
         ("test", ["tablet-switch", word]) => {

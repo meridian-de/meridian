@@ -69,12 +69,17 @@ impl Headless {
         self.log.is_some()
     }
 
-    /// Makes an output of the given size, or a default one.
-    pub fn add_output(&mut self, size: Option<Size<i32, Physical>>) -> anyhow::Result<Output> {
+    /// Makes an output of the given size, or a default one, named `name` or
+    /// numbered.
+    pub fn add_output(
+        &mut self,
+        size: Option<Size<i32, Physical>>,
+        name: Option<&str>,
+    ) -> anyhow::Result<Output> {
         self.made += 1;
         let size = size.unwrap_or_else(|| DEFAULT_SIZE.into());
         let output = Output::new(
-            format!("HEADLESS-{}", self.made),
+            name.map_or_else(|| format!("HEADLESS-{}", self.made), str::to_owned),
             PhysicalProperties {
                 size: (0, 0).into(),
                 subpixel: Subpixel::Unknown,
