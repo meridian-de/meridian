@@ -29,6 +29,9 @@ wayland-protocols = { workspace = true, features = ["unstable"] }
 wayland-protocols-misc.workspace = true
 xkbcommon.workspace = true
 
+[build-dependencies]
+glib-build-tools = "0.22"
+
 [dev-dependencies]
 meridian-testing.workspace = true
 

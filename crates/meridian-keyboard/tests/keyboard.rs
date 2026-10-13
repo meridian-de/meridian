@@ -1,40 +1,100 @@
-use std::time::Duration;
+use std::{cell::RefCell, time::Duration};
 
-use meridian_testing::{Client, Fake, LayerInfo, Path, Session, Switch, Window, wait_until};
+use meridian_testing::{
+    Client, Fake, LayerInfo, Path, Session, SessionBuilder, Switch, TouchAction, Window, wait_until,
+};
 
 const Q: (usize, f64) = (0, 2.0);
 const W: (usize, f64) = (0, 6.0);
+const E: (usize, f64) = (0, 10.0);
+const T: (usize, f64) = (0, 18.0);
 const SHIFT: (usize, f64) = (2, 3.0);
 const BACKSPACE: (usize, f64) = (2, 37.0);
 const NUMBERS: (usize, f64) = (3, 3.0);
-const EMOJI: (usize, f64) = (3, 8.0);
 const SPACE: (usize, f64) = (3, 20.0);
-const HIDE: (usize, f64) = (3, 32.0);
 const ONE: (usize, f64) = (0, 2.0);
 const WIDEST: f64 = 40.0;
 const ROWS: f64 = 4.0;
-/// Between the surface's edges and the keys' grid: the plate's padding.
-const PADDING: (i32, i32, i32) = (6, 6, 8);
+/// Between the plate's edges and the keys: its padding, and above them the
+/// toolbar.
+const SIDE: i32 = 6;
+const ABOVE: i32 = 42;
+const BELOW: i32 = 8;
+const TOOL: i32 = 44;
+const FIRST_TOOL: i32 = 29;
+const TOOLS_DOWN: i32 = 22;
+const MODES: i32 = 0;
+const RESIZE: i32 = 1;
+const EMOJI: i32 = 2;
+const FIRST_MODE: i32 = -118;
+const MODE: i32 = 32;
+const FIRST_ACCENT: i32 = 175;
+const ACCENT: i32 = 50;
+const ACCENTS_UP: i32 = 60;
+/// Floating, the room round the plate for its shadow, and its handle.
+const FLOATING_MARGIN: (i32, i32, i32) = (12, 12, 20);
+const HANDLE: i32 = 20;
+const ONE_HANDED: i32 = 480;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Docked,
+    Floating,
+    Split,
+    OneHanded,
+}
+
+impl Mode {
+    fn item(self) -> i32 {
+        match self {
+            Self::Docked => 0,
+            Self::Floating => 1,
+            Self::Split => 2,
+            Self::OneHanded => 3,
+        }
+    }
+}
 
 struct Keyboard {
     session: Session,
-    keys: Client,
+    keys: RefCell<Client>,
 }
 
 impl Keyboard {
     fn start() -> Self {
-        let session = Session::start();
-        let compositor = session.compositor();
-        compositor.fake(Fake::Touchscreen(true));
-        let keys = session.client(session.command(env!("CARGO_BIN_EXE_meridian-keyboard")));
+        Self::start_with(Session::builder())
+    }
+
+    fn start_with(builder: SessionBuilder) -> Self {
+        let session = builder.start();
+        session.compositor().fake(Fake::Touchscreen(true));
+        let keys =
+            RefCell::new(session.client(session.command(env!("CARGO_BIN_EXE_meridian-keyboard"))));
         let keyboard = Self { session, keys };
+        keyboard.wait_for_surface();
+        keyboard
+    }
+
+    fn wait_for_surface(&self) {
         for _ in 0..50 {
-            if keyboard.surface().is_some() {
-                return keyboard;
+            if self.surface().is_some() {
+                return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        panic!("no surface: {:?}", keyboard.keys.heard());
+        panic!("no surface: {:?}", self.keys.borrow().heard());
+    }
+
+    fn restart(&self) {
+        self.keys.borrow_mut().terminate();
+        wait_until("the surface gone", || self.surface().is_none());
+        self.keys.replace(
+            self.session.client(
+                self.session
+                    .command(env!("CARGO_BIN_EXE_meridian-keyboard")),
+            ),
+        );
+        self.wait_for_surface();
     }
 
     fn surface(&self) -> Option<LayerInfo> {
@@ -57,20 +117,87 @@ impl Keyboard {
         self.session.compositor().settle();
     }
 
-    fn at(&self, (row, across): (usize, f64)) -> (i32, i32) {
+    fn display_width(&self) -> i32 {
+        self.session.compositor().outputs()[0].width
+    }
+
+    fn plate(&self) -> (i32, i32, i32, i32) {
         let surface = self.surface().expect("the keyboard's surface");
-        let (side, top, bottom) = PADDING;
-        let width = f64::from(surface.width - 2 * side);
-        let height = f64::from(surface.height - top - bottom);
-        let x = surface.x + side + (across / WIDEST * width) as i32;
-        let y = surface.y + top + ((row as f64 + 0.5) / ROWS * height) as i32;
-        (x, y)
+        let (mut left, mut top) = (surface.x, surface.y);
+        let (mut right, mut bottom) = (left + surface.width, top + surface.height);
+        if surface.width < self.display_width() {
+            let (side, above, below) = FLOATING_MARGIN;
+            (left, top, right, bottom) = (left + side, top + above, right - side, bottom - below);
+        }
+        (left, top, right, bottom)
+    }
+
+    fn keys(&self, mode: Mode) -> (i32, i32, i32, i32) {
+        let (left, top, right, bottom) = self.plate();
+        let handle = if mode == Mode::Floating { HANDLE } else { 0 };
+        let (x, width) = if mode == Mode::OneHanded {
+            (right - SIDE - ONE_HANDED, ONE_HANDED)
+        } else {
+            (left + SIDE, right - left - 2 * SIDE)
+        };
+        (x, top + ABOVE, width, bottom - top - ABOVE - BELOW - handle)
+    }
+
+    fn at_in(&self, mode: Mode, (row, across): (usize, f64)) -> (i32, i32) {
+        let (x, y, width, height) = self.keys(mode);
+        (
+            x + (across / WIDEST * f64::from(width)) as i32,
+            y + ((row as f64 + 0.5) / ROWS * f64::from(height)) as i32,
+        )
+    }
+
+    fn at(&self, key: (usize, f64)) -> (i32, i32) {
+        self.at_in(Mode::Docked, key)
     }
 
     fn tap(&self, key: (usize, f64)) {
-        let (x, y) = self.at(key);
+        self.tap_in(Mode::Docked, key);
+    }
+
+    fn tap_in(&self, mode: Mode, key: (usize, f64)) {
+        let (x, y) = self.at_in(mode, key);
+        self.tap_at((x, y));
+    }
+
+    fn tap_at(&self, (x, y): (i32, i32)) {
         let compositor = self.session.compositor();
         compositor.tap_touch(x, y);
+        compositor.settle();
+    }
+
+    fn tool(&self, index: i32) -> (i32, i32) {
+        let (left, top, _, _) = self.plate();
+        (left + FIRST_TOOL + TOOL * index, top + TOOLS_DOWN)
+    }
+
+    fn last_tool(&self) -> (i32, i32) {
+        let (_, top, right, _) = self.plate();
+        (right - FIRST_TOOL - 8, top + TOOLS_DOWN)
+    }
+
+    fn choose(&self, mode: Mode) {
+        self.tap_at(self.tool(MODES));
+        std::thread::sleep(Duration::from_millis(300));
+        let (left, top, _, _) = self.plate();
+        self.tap_at((left + 60, top + FIRST_MODE + MODE * mode.item()));
+        std::thread::sleep(Duration::from_millis(300));
+        self.session.compositor().settle();
+    }
+
+    fn hold(&self, key: (usize, f64)) {
+        let (x, y) = self.at(key);
+        let compositor = self.session.compositor();
+        compositor.touch(TouchAction::Down {
+            finger: 0,
+            x: f64::from(x),
+            y: f64::from(y),
+        });
+        std::thread::sleep(Duration::from_millis(700));
         compositor.settle();
     }
 
@@ -84,12 +211,15 @@ impl Keyboard {
         self.surface().expect("the keyboard's surface").width
     }
 
-    fn pinch(&self, from: i32, to: i32) {
-        let (middle, y) = self.at((1, WIDEST / 2.0));
-        self.swipe(&[
-            ((middle - from / 2, y), (middle - to / 2, y)),
-            ((middle + from / 2, y), (middle + to / 2, y)),
-        ]);
+    fn height(&self) -> i32 {
+        self.surface().expect("the keyboard's surface").height
+    }
+
+    fn setting(&self, key: &str) -> String {
+        let mut command = self.session.command("gsettings");
+        command.args(["get", "org.meridian.keyboard", key]);
+        let output = command.output().expect("gsettings runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 }
 
@@ -137,10 +267,40 @@ fn the_numbers_page_types_digits() {
 }
 
 #[test]
-fn the_hide_key_sends_it_down() {
+fn a_key_types_as_the_finger_lifts_though_it_drifted_onto_another() {
+    let keyboard = Keyboard::start();
+    let window = Window::open(keyboard.session.compositor(), "terminal");
+    keyboard.bring_up();
+    keyboard.swipe(&[(keyboard.at(Q), keyboard.at(W))]);
+    window.wait_typed("q");
+}
+
+#[test]
+fn a_second_finger_down_types_the_first_finger_s_key_at_once() {
+    let keyboard = Keyboard::start();
+    let window = Window::open(keyboard.session.compositor(), "terminal");
+    keyboard.bring_up();
+    let compositor = keyboard.session.compositor();
+    let down = |finger, (x, y): (i32, i32)| {
+        compositor.touch(TouchAction::Down {
+            finger,
+            x: f64::from(x),
+            y: f64::from(y),
+        });
+    };
+    down(0, keyboard.at(Q));
+    down(1, keyboard.at(W));
+    compositor.touch(TouchAction::Up { finger: 1 });
+    compositor.touch(TouchAction::Up { finger: 0 });
+    compositor.settle();
+    window.wait_typed("qw");
+}
+
+#[test]
+fn the_toolbar_s_hide_button_sends_it_down() {
     let keyboard = Keyboard::start();
     keyboard.bring_up();
-    keyboard.tap(HIDE);
+    keyboard.tap_at(keyboard.last_tool());
     wait_until("the keyboard down", || {
         !keyboard.session.compositor().on_screen_keyboard(None)
     });
@@ -186,27 +346,136 @@ fn a_finger_slid_along_the_space_bar_moves_the_cursor() {
 }
 
 #[test]
-fn pinched_the_keyboard_floats_and_spread_it_docks_again() {
+fn the_menu_floats_the_keys_and_they_float_still_when_started_again() {
     let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
     keyboard.bring_up();
-    let display = keyboard.width();
-    keyboard.pinch(400, 60);
+    let display = keyboard.display_width();
+    keyboard.choose(Mode::Floating);
     wait_until("the keyboard floating", || keyboard.width() < display / 2);
-    keyboard.pinch(60, 300);
+    keyboard.tap_in(Mode::Floating, Q);
+    editor.wait_typed("q");
+    assert_eq!(keyboard.setting("mode-landscape"), "'floating'");
+
+    keyboard.restart();
+    keyboard.bring_up();
+    wait_until("the keyboard floating again", || {
+        keyboard.width() < display / 2
+    });
+    keyboard.choose(Mode::Docked);
     wait_until("the keyboard docked", || keyboard.width() == display);
 }
 
 #[test]
-fn spread_apart_the_keys_split_and_leave_the_middle_empty() {
+fn split_the_keys_leave_the_middle_empty() {
     let keyboard = Keyboard::start();
     let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
     keyboard.bring_up();
-    keyboard.pinch(60, 400);
-    std::thread::sleep(Duration::from_millis(300));
-    // T, docked.
-    keyboard.tap((0, 18.0));
+    keyboard.choose(Mode::Split);
+    // T, docked, falls in the gap split.
+    keyboard.tap(T);
     keyboard.tap(Q);
     editor.wait_typed("q");
+}
+
+#[test]
+fn one_handed_the_keys_keep_to_a_side_and_go_over_to_the_other() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.choose(Mode::OneHanded);
+    std::thread::sleep(Duration::from_millis(300));
+    keyboard.tap_in(Mode::OneHanded, Q);
+    editor.wait_typed("q");
+
+    // Beside the keys on the right: back to full width, then the other
+    // side.
+    let (x, y, _, height) = keyboard.keys(Mode::OneHanded);
+    let middle = x / 2;
+    keyboard.tap_at((middle, y + height / 2 + 22));
+    wait_until("the side kept", || {
+        keyboard.setting("one-handed-side") == "'left'"
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let (left, ..) = keyboard.plate();
+    let (x, y) = keyboard.at_in(Mode::Docked, W);
+    // W, one-handed on the left, is as far in as Q would be on a whole
+    // row a third as wide.
+    let narrowed = left + SIDE + 6 * ONE_HANDED / 40;
+    keyboard.tap_at((narrowed, y));
+    editor.wait_typed("qw");
+    assert!(x > narrowed, "{x} {narrowed}");
+}
+
+#[test]
+fn resized_the_keys_along_the_bottom_grow_taller_and_stay_so() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    let before = keyboard.height();
+    keyboard.tap_at(keyboard.tool(RESIZE));
+    std::thread::sleep(Duration::from_millis(300));
+    // Nothing types while the plate is framed.
+    keyboard.tap(Q);
+    // The handle on the frame's top, over the keys' top edge.
+    let (x, y, width, _) = keyboard.keys(Mode::Docked);
+    let handle = (x + width / 2, y + 20);
+    keyboard.swipe(&[(handle, (handle.0, handle.1 - 60))]);
+    wait_until("the keys as much taller as the finger went", || {
+        (keyboard.height() - before - 60).abs() <= 4
+    });
+    keyboard.tap_at(keyboard.last_tool());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(editor.typed(), "", "a key typed while resized");
+    let kept: f64 = keyboard
+        .setting("height-landscape")
+        .parse()
+        .expect("a height");
+    assert!(kept > 1.2, "{kept}");
+    keyboard.tap(W);
+    editor.wait_typed("w");
+}
+
+#[test]
+fn resized_with_the_pointer_the_keys_grow_only_as_far_as_it_went() {
+    let keyboard = Keyboard::start();
+    keyboard.bring_up();
+    let before = keyboard.height();
+    keyboard.tap_at(keyboard.tool(RESIZE));
+    std::thread::sleep(Duration::from_millis(300));
+    let (x, y, width, _) = keyboard.keys(Mode::Docked);
+    let handle = (x + width / 2, y + 20);
+    let compositor = keyboard.session.compositor();
+    compositor.drag(handle, (handle.0, handle.1 - 60));
+    compositor.settle();
+    // Held still, the pointer is told again where it is as the keys grow.
+    std::thread::sleep(Duration::from_millis(500));
+    let grew = keyboard.height() - before;
+    assert!((grew - 60).abs() <= 4, "{grew}");
+}
+
+#[test]
+fn resized_the_floating_keys_grow_from_the_corner_dragged() {
+    let keyboard = Keyboard::start_with(Session::builder().setting(
+        "org/meridian/keyboard",
+        "mode-landscape",
+        "'floating'",
+    ));
+    keyboard.bring_up();
+    let (width, height) = (keyboard.width(), keyboard.height());
+    keyboard.tap_at(keyboard.tool(RESIZE));
+    std::thread::sleep(Duration::from_millis(300));
+    // The frame's bottom right corner, at the keys' bottom right.
+    let (x, y, keys_width, keys_height) = keyboard.keys(Mode::Floating);
+    let corner = (x + keys_width - 20, y + keys_height - 20);
+    keyboard.swipe(&[(corner, (corner.0 + 100, corner.1 + 40))]);
+    wait_until("the keys as much larger as the finger went", || {
+        (keyboard.width() - width - 100).abs() <= 4 && (keyboard.height() - height - 40).abs() <= 4
+    });
+    keyboard.tap_at(keyboard.last_tool());
+    wait_until("the size kept", || {
+        keyboard.setting("floating-landscape") != "(-1, -1, -1, -1)"
+    });
 }
 
 #[test]
@@ -214,18 +483,114 @@ fn the_emoji_page_types_an_emoji() {
     let keyboard = Keyboard::start();
     let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
     keyboard.bring_up();
-    keyboard.tap(EMOJI);
+    keyboard.tap_at(keyboard.tool(EMOJI));
     std::thread::sleep(Duration::from_millis(300));
-    let surface = keyboard.surface().expect("the keyboard's surface");
-    let (side, top, _) = PADDING;
-    let compositor = keyboard.session.compositor();
-    compositor.tap_touch(surface.x + side + 24, surface.y + top + 24);
-    compositor.settle();
+    let (x, y, _, _) = keyboard.keys(Mode::Docked);
+    keyboard.tap_at((x + 24, y + 24));
     wait_until("an emoji typed", || {
         editor
             .typed()
             .chars()
             .next()
             .is_some_and(|c| u32::from(c) > 0x2000)
+    });
+}
+
+#[test]
+fn a_letter_held_offers_its_accents_and_types_nothing_itself() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    let compositor = keyboard.session.compositor();
+    let (x, y) = keyboard.at(E);
+    let before = compositor.screenshot();
+    keyboard.hold(E);
+    // The accents over the row above the key.
+    let shot = compositor.screenshot();
+    let offered = (x - 60..x + 60)
+        .step_by(4)
+        .any(|across| shot.pixel(across, y - 50) != before.pixel(across, y - 50));
+    compositor.touch(TouchAction::Up { finger: 0 });
+    compositor.settle();
+    assert!(offered, "no accents offered");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(editor.typed(), "", "the letter held typed");
+    // Lifted where it was held, they stay to be tapped.
+    keyboard.tap_at((x - FIRST_ACCENT, y - ACCENTS_UP));
+    editor.wait_typed("è");
+}
+
+#[test]
+fn a_letter_held_and_slid_onto_an_accent_types_it() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    let compositor = keyboard.session.compositor();
+    let (x, y) = keyboard.at(E);
+    keyboard.hold(E);
+    // Onto the third, ê.
+    let left = FIRST_ACCENT - 2 * ACCENT;
+    for step in 1..=5 {
+        compositor.touch(TouchAction::Move {
+            finger: 0,
+            x: f64::from(x - left * step / 5),
+            y: f64::from(y - ACCENTS_UP * step / 5),
+        });
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    compositor.touch(TouchAction::Up { finger: 0 });
+    compositor.settle();
+    editor.wait_typed("ê");
+    // And they are put away.
+    keyboard.tap(Q);
+    editor.wait_typed("êq");
+}
+
+#[test]
+fn the_floating_keys_follow_their_handle_and_stay_where_let_go() {
+    let keyboard = Keyboard::start_with(Session::builder().setting(
+        "org/meridian/keyboard",
+        "mode-landscape",
+        "'floating'",
+    ));
+    keyboard.bring_up();
+    let before = keyboard.surface().expect("the keyboard's surface");
+    let (left, _, right, bottom) = keyboard.plate();
+    let handle = (i32::midpoint(left, right), bottom - HANDLE / 2);
+    keyboard.swipe(&[(handle, (handle.0 - 150, handle.1 - 80))]);
+    wait_until("the keys moved as far as the finger", || {
+        let after = keyboard.surface().expect("the keyboard's surface");
+        (after.x - before.x + 150).abs() <= 2 && (after.y - before.y + 80).abs() <= 2
+    });
+    wait_until("the place kept", || {
+        keyboard.setting("floating-landscape") != "(-1, -1, -1, -1)"
+    });
+}
+
+#[test]
+fn gone_over_to_a_built_in_display_the_floating_keys_still_follow_their_handle() {
+    let keyboard = Keyboard::start_with(Session::builder().setting(
+        "org/meridian/keyboard",
+        "mode-landscape",
+        "'floating'",
+    ));
+    let compositor = keyboard.session.compositor();
+    let built_in = compositor.plug("eDP-1");
+    wait_until("the keys on the built-in display", || {
+        keyboard
+            .surface()
+            .is_some_and(|surface| surface.output == built_in.name)
+    });
+    keyboard.bring_up();
+    let before = keyboard.surface().expect("the keyboard's surface");
+    let (_, _, below) = FLOATING_MARGIN;
+    let handle = (
+        before.x + before.width / 2,
+        before.y + before.height - below - HANDLE / 2,
+    );
+    compositor.drag(handle, (handle.0 - 150, handle.1 - 80));
+    wait_until("the keys moved as far as the pointer", || {
+        let after = keyboard.surface().expect("the keyboard's surface");
+        (after.x - before.x + 150).abs() <= 2 && (after.y - before.y + 80).abs() <= 2
     });
 }

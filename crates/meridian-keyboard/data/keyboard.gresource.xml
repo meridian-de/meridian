@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/org/meridian/Keyboard">
+    <file alias="icons/scalable/actions/keyboard-floating-symbolic.svg">icons/keyboard-floating-symbolic.svg</file>
+  </gresource>
+</gresources>

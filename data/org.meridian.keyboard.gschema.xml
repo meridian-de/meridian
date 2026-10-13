@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="meridian">
+  <enum id="org.meridian.keyboard.Mode">
+    <value nick="docked" value="0"/>
+    <value nick="floating" value="1"/>
+    <value nick="split" value="2"/>
+    <value nick="one-handed" value="3"/>
+  </enum>
+  <schema id="org.meridian.keyboard" path="/org/meridian/keyboard/">
+    <key name="mode-landscape" enum="org.meridian.keyboard.Mode">
+      <default>'docked'</default>
+      <summary>The on-screen keyboard's mode in landscape</summary>
+      <description>Along the bottom of the display, floating where it was dragged, split in two halves for the thumbs, or narrowed to one side for one hand.</description>
+    </key>
+    <key name="mode-portrait" enum="org.meridian.keyboard.Mode">
+      <default>'docked'</default>
+      <summary>The on-screen keyboard's mode in portrait</summary>
+      <description>As in landscape, kept apart since what suits one rarely suits the other.</description>
+    </key>
+    <key name="height-landscape" type="d">
+      <range min="0.7" max="1.5"/>
+      <default>1</default>
+      <summary>How tall the keys are along the bottom in landscape</summary>
+      <description>Docked, split or one-handed, of the height that suits the display.</description>
+    </key>
+    <key name="height-portrait" type="d">
+      <range min="0.7" max="1.5"/>
+      <default>1</default>
+      <summary>How tall the keys are along the bottom in portrait</summary>
+      <description>Docked, split or one-handed, of the height that suits the display.</description>
+    </key>
+    <key name="floating-landscape" type="(iiii)">
+      <default>(-1, -1, -1, -1)</default>
+      <summary>Where the floating keyboard is in landscape, and its size</summary>
+      <description>How far it is from the left and the bottom of the display, how wide it is and how tall its rows are, in pixels; -1 where it has not been moved or resized.</description>
+    </key>
+    <key name="floating-portrait" type="(iiii)">
+      <default>(-1, -1, -1, -1)</default>
+      <summary>Where the floating keyboard is in portrait, and its size</summary>
+      <description>As in landscape.</description>
+    </key>
+    <key name="one-handed-side" type="s">
+      <choices>
+        <choice value="left"/>
+        <choice value="right"/>
+      </choices>
+      <default>'right'</default>
+      <summary>The side the one-handed keyboard keeps to</summary>
+      <description>Its keys are narrowed to this side of the display.</description>
+    </key>
+  </schema>
+</schemalist>

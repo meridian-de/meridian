@@ -67,11 +67,11 @@ page. Anything an app lets you drag, a finger drags as well.
 
 ## The on-screen keyboard
 
-`meridian-keyboard` shows the keys on a plate along the bottom of the screen,
-which slides up when a text field comes into use after a finger touched the
+`meridian-keyboard` shows the keys on a plate along the bottom of the built-in
+screen (or the first one, with none built in), which slides up when a text field comes into use after a finger touched the
 screen, and for any text field in tablet mode. A key pressed on a hardware
-keyboard sends it down, as does the text field going out of use, the key with
-the arrow down, or a swipe down across the keys. It also shows over the lock
+keyboard sends it down, as does the text field going out of use, the button
+with the arrow down, or a swipe down across the keys. It also shows over the lock
 screen, to type the password with.
 
 As it comes up, the window in use glides up with it, without being resized,
@@ -83,23 +83,33 @@ given back and a floating window glides back where it was.
 
 The letters are those of the keyboard layout in use, read from the session's
 layouts, so switching layout switches the keys too; with more than one layout,
-a key beside the smiley switches between them. Text goes into apps through the
+a key beside ?123 switches between them. Text goes into apps through the
 input method where the text field takes one, and as key presses everywhere
 else, such as in a terminal.
 
 - **Shift** gives one capital; tapped twice quickly it stays on. A field that
   asks for it starts each sentence with a capital.
 - **A long press** on a letter offers its accented forms, ö or ñ or ł, above
-  it.
+  it; slide the finger onto one and lift to type it, or lift where it is and
+  tap one.
 - **Backspace** held goes on deleting.
 - **?123** turns to the numbers and the common symbols, and from there to more
   symbols and to a page of keys with no text: Escape, Tab, the arrows, Home,
   End, Page Up and Down, Delete, and Ctrl, Alt and Super held for the next key.
   A field for numbers or a PIN opens on the numbers.
+
+A key types as the finger lifts, the one it came down on even if it slid onto
+another meanwhile, and a letter shows larger above the finger while it is
+pressed. A second finger coming down types the first finger's key at once, so
+typing fast with two thumbs keeps the letters in order.
+
+Along the top of the keys is a row of buttons: the keyboard's mode (below), a
+button to resize it, the smiley, the clipboard and the arrow down.
+
 - **The smiley** turns to a page of emoji, the ones picked last first, with a
   button for each group along the bottom. The emoji picked are kept alike with
   the shell's emoji picker.
-- **The clipboard key**, on the numbers page, opens the clipboard history.
+- **The clipboard** opens the clipboard history.
 
 ### Swipes on the keys
 
@@ -109,13 +119,29 @@ else, such as in a terminal.
 | A swipe down | Sends the keyboard down |
 | A finger slid along the space bar | Moves the text cursor a character at a time |
 
-### Floating and split
+### Modes and size
 
-Pinched together with two fingers, the keyboard becomes a small one that
-floats over the windows and takes no room from them. The handle under its keys
-drags it anywhere on the screen, and spreading two fingers on it docks it along
-the bottom again. Spread apart while docked, the keys split into two halves
-at the sides, for typing with the thumbs; pinched, they come back together.
+The keyboard button at the left of the row opens a menu of four ways to set
+the keys out:
+
+- **Docked**: along the bottom of the screen, as wide as it.
+- **Floating**: a small keyboard over the windows that takes no room from
+  them. The handle under its keys drags it anywhere on the screen.
+- **Split**: along the bottom in two halves at the sides, for the thumbs.
+- **One-handed**: along the bottom, the keys narrowed to one side. Beside them,
+  one button makes them full width again and the arrow moves them to the other
+  side.
+
+The resize button puts a frame with handles around the keys, and nothing types
+while it is there. Floating, the corners and sides of the frame make the
+keyboard wider, narrower, taller or shorter; along the bottom, the handle on
+its top edge makes the keys taller or shorter. Reset puts the size back as it
+was at first, and Done keeps it. Windows fitted above the keys follow once the
+size stops changing, rather than at every step.
+
+The mode, the sizes and where the floating keyboard was are kept, in the
+`org.meridian.keyboard` settings, separately for landscape and portrait, so a
+tablet turned round comes back to how its keyboard was that way.
 
 From scripts or a shortcut, `meridian on-screen-keyboard on`, `off` or
 `toggle` brings the keyboard up or sends it down.

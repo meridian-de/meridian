@@ -3,6 +3,7 @@
 //! input method, and as keys where there is none.
 
 mod emoji;
+mod kept;
 mod keys;
 mod layout;
 mod seat;
@@ -14,6 +15,7 @@ use adw::prelude::*;
 fn main() -> glib::ExitCode {
     log();
     meridian_i18n::init();
+    gio::resources_register_include!("keyboard.gresource").expect("the resources are built in");
     let application = adw::Application::builder()
         .application_id("org.meridian.Keyboard")
         .build();

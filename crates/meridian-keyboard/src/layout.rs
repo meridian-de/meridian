@@ -21,9 +21,6 @@ pub enum Action {
     Space,
     Page(Page),
     NextLayout,
-    Emoji,
-    Clipboard,
-    Hide,
     /// A key with no text: Tab, Escape, the arrows and the like.
     Control(Control),
     /// Held down for the next key.
@@ -281,7 +278,7 @@ fn bottom_row(page: Page, layouts: bool) -> Vec<Key> {
     let space = Key::new(Action::Space, 0);
     match page {
         Page::Letters => {
-            let mut row = vec![wide(Action::Page(Page::Numbers)), key(Action::Emoji)];
+            let mut row = vec![wide(Action::Page(Page::Numbers))];
             if layouts {
                 row.push(key(Action::NextLayout));
             }
@@ -289,7 +286,6 @@ fn bottom_row(page: Page, layouts: bool) -> Vec<Key> {
                 Key::symbol(","),
                 space,
                 Key::symbol("."),
-                key(Action::Hide),
                 wide(Action::Enter),
             ]);
             row
@@ -297,7 +293,6 @@ fn bottom_row(page: Page, layouts: bool) -> Vec<Key> {
         Page::Numbers | Page::Symbols => vec![
             wide(Action::Page(Page::Letters)),
             key(Action::Page(Page::Controls)),
-            key(Action::Clipboard),
             Key::symbol(","),
             space,
             Key::symbol("."),
@@ -307,7 +302,6 @@ fn bottom_row(page: Page, layouts: bool) -> Vec<Key> {
             wide(Action::Page(Page::Letters)),
             key(Action::Page(Page::Numbers)),
             space,
-            key(Action::Hide),
             wide(Action::Enter),
         ],
     }

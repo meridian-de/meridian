@@ -1,0 +1,189 @@
+//! What the keyboard keeps of how it was set out: its mode, how tall its
+//! keys are along the bottom and where the floating one is, apart for
+//! landscape and portrait, and the side the one-handed one keeps to.
+
+use gio::prelude::*;
+
+const SCHEMA: &str = "org.meridian.keyboard";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Along the bottom of the display.
+    Docked,
+    Floating,
+    /// Along the bottom, in two halves.
+    Split,
+    /// Along the bottom, narrowed to one side.
+    OneHanded,
+}
+
+impl Mode {
+    pub const ALL: [Self; 4] = [Self::Docked, Self::Floating, Self::Split, Self::OneHanded];
+
+    fn nick(self) -> &'static str {
+        match self {
+            Self::Docked => "docked",
+            Self::Floating => "floating",
+            Self::Split => "split",
+            Self::OneHanded => "one-handed",
+        }
+    }
+
+    fn from_nick(nick: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.nick() == nick)
+            .unwrap_or(Self::Docked)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Orientation {
+    Landscape,
+    Portrait,
+}
+
+impl Orientation {
+    pub fn of(width: i32, height: i32) -> Self {
+        if width >= height {
+            Self::Landscape
+        } else {
+            Self::Portrait
+        }
+    }
+
+    fn key(self, name: &str) -> String {
+        match self {
+            Self::Landscape => format!("{name}-landscape"),
+            Self::Portrait => format!("{name}-portrait"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+/// The floating keyboard's place and size: how far from the left and the
+/// bottom of the display, how wide its keys and how tall their rows; each
+/// none until moved or resized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Floating {
+    pub left: Option<i32>,
+    pub bottom: Option<i32>,
+    pub width: Option<i32>,
+    pub row: Option<i32>,
+}
+
+/// The keyboard's settings, or defaults kept in memory where they are not
+/// installed.
+pub struct Kept {
+    settings: Option<gio::Settings>,
+}
+
+impl Kept {
+    pub fn new() -> Self {
+        let installed = gio::SettingsSchemaSource::default()
+            .and_then(|source| source.lookup(SCHEMA, true))
+            .is_some();
+        if !installed {
+            tracing::warn!("{SCHEMA} is not installed, so nothing is kept");
+        }
+        Self {
+            settings: installed.then(|| gio::Settings::new(SCHEMA)),
+        }
+    }
+
+    pub fn mode(&self, orientation: Orientation) -> Mode {
+        self.settings.as_ref().map_or(Mode::Docked, |settings| {
+            Mode::from_nick(&settings.string(&orientation.key("mode")))
+        })
+    }
+
+    pub fn set_mode(&self, orientation: Orientation, mode: Mode) {
+        self.write(&orientation.key("mode"), &mode.nick().to_variant());
+    }
+
+    /// How tall the keys are along the bottom, of the height that suits
+    /// the display.
+    pub fn height(&self, orientation: Orientation) -> f64 {
+        self.settings
+            .as_ref()
+            .map_or(1.0, |settings| settings.double(&orientation.key("height")))
+    }
+
+    pub fn set_height(&self, orientation: Orientation, height: f64) {
+        self.write(&orientation.key("height"), &height.to_variant());
+    }
+
+    pub fn floating(&self, orientation: Orientation) -> Floating {
+        let Some(settings) = &self.settings else {
+            return Floating::default();
+        };
+        let (left, bottom, width, row): (i32, i32, i32, i32) =
+            settings.get(&orientation.key("floating"));
+        let set = |value: i32| (value >= 0).then_some(value);
+        Floating {
+            left: set(left),
+            bottom: set(bottom),
+            width: set(width),
+            row: set(row),
+        }
+    }
+
+    pub fn set_floating(&self, orientation: Orientation, floating: Floating) {
+        let unset = |value: Option<i32>| value.unwrap_or(-1);
+        let value = (
+            unset(floating.left),
+            unset(floating.bottom),
+            unset(floating.width),
+            unset(floating.row),
+        );
+        self.write(&orientation.key("floating"), &value.to_variant());
+    }
+
+    pub fn side(&self) -> Side {
+        match self
+            .settings
+            .as_ref()
+            .map(|settings| settings.string("one-handed-side"))
+        {
+            Some(side) if side == "left" => Side::Left,
+            _ => Side::Right,
+        }
+    }
+
+    pub fn set_side(&self, side: Side) {
+        let nick = match side {
+            Side::Left => "left",
+            Side::Right => "right",
+        };
+        self.write("one-handed-side", &nick.to_variant());
+    }
+
+    /// Runs `changed` as any of it changes, here or elsewhere.
+    pub fn connect_changed(&self, changed: impl Fn() + 'static) {
+        if let Some(settings) = &self.settings {
+            settings.connect_changed(None, move |_, _| changed());
+        }
+    }
+
+    fn write(&self, key: &str, value: &glib::Variant) {
+        if let Some(settings) = &self.settings
+            && let Err(error) = settings.set_value(key, value)
+        {
+            tracing::warn!("cannot keep the keyboard's {key}: {error}");
+        }
+    }
+}
