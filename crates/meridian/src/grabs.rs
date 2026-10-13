@@ -298,7 +298,14 @@ impl PointerGrab<State> for ResizeGrab {
         event: &MotionEvent,
     ) {
         handle.motion(state, None, event);
-        let delta = (event.location - self.start.location).to_i32_round();
+        let mut delta = (event.location - self.start.location).to_i32_round();
+        if !self.neighbours.is_empty() {
+            let resized = (self.window, self.edges, self.grabbed);
+            delta = state.held_delta(
+                std::iter::once(resized).chain(self.neighbours.iter().copied()),
+                delta,
+            );
+        }
         state.resize(self.window, self.edges.resized(self.grabbed.size, delta));
         for &(neighbour, edges, grabbed) in &self.neighbours {
             state.resize(neighbour, edges.resized(grabbed.size, delta));

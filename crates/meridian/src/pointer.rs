@@ -27,6 +27,7 @@ use crate::{
     shell::output_area,
     state::State,
     tiling::{self, Fit, Snap, Snapping, Tile, along_edges},
+    titlebar::Titlebar,
     window::{Window, WindowId},
 };
 
@@ -705,6 +706,46 @@ impl State {
                 })
                 .collect(),
         )
+    }
+
+    /// `delta` held so that none of the windows resized together at their
+    /// edges from their frames when grabbed goes past the smallest or
+    /// largest size its client allows, for their edges to keep meeting.
+    pub(crate) fn held_delta(
+        &self,
+        resized: impl IntoIterator<Item = Following>,
+        delta: Point<i32, Logical>,
+    ) -> Point<i32, Logical> {
+        let narrowest = Titlebar::minimum_width(&self.shell.desktop.look);
+        let (mut low, mut high) = ([i32::MIN; 2], [i32::MAX; 2]);
+        for (id, edges, grabbed) in resized {
+            let Some(window) = self.shell.window(id) else {
+                continue;
+            };
+            let (min, max) = window.frame_bounds(narrowest);
+            let axes = [
+                (edges.left, edges.right, grabbed.size.w, min.w, max.w),
+                (edges.top, edges.bottom, grabbed.size.h, min.h, max.h),
+            ];
+            for (axis, (start, end, size, min, max)) in axes.into_iter().enumerate() {
+                let (from, to) = match (start, end) {
+                    (true, _) => (size - max, size - min),
+                    (_, true) => (min - size, max - size),
+                    _ => continue,
+                };
+                low[axis] = low[axis].max(from);
+                high[axis] = high[axis].min(to);
+            }
+        }
+        // Grabbed past what one allows already, they go as the pointer does.
+        let hold = |delta: i32, axis: usize| {
+            if low[axis] <= high[axis] {
+                delta.clamp(low[axis], high[axis])
+            } else {
+                delta
+            }
+        };
+        (hold(delta.x, 0), hold(delta.y, 1)).into()
     }
 
     pub(crate) fn end_resize(&mut self, id: WindowId, neighbours: &[WindowId]) {

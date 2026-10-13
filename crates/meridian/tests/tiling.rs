@@ -820,3 +820,31 @@ fn a_window_maximized_from_a_tile_goes_back_to_it_after_the_room_around_tiles_ch
     session.settle();
     assert_eq!(frame(&session.window(window.id)), tile((0, 3), (0, 6)));
 }
+
+#[test]
+fn tiles_resized_together_stop_at_the_smallest_size_one_of_them_allows() {
+    let session = Session::start();
+    let ((x, y, width, height), beside) = (tile((0, 3), (0, 6)), tile((3, 6), (0, 6)));
+    let (_left_client, left, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    let (_right_client, right) = session.open_window(
+        Solid::new("beside", 0x00FF00)
+            .size(300, 200)
+            .min_size(beside.2 - 20, 100),
+    );
+    session.move_window(right.id, 400, 300);
+    session.settle();
+    let opened = session.window(right.id);
+    session.drag((opened.x + 100, opened.y + 20), (WIDTH - 1, 300));
+    session.settle();
+    assert_eq!(frame(&session.window(right.id)), beside);
+
+    session.drag((x + width + 3, HEIGHT / 2), (x + width + 63, HEIGHT / 2));
+    session.settle();
+    assert_eq!(frame(&session.window(left.id)), (x, y, width + 20, height));
+    assert_eq!(
+        frame(&session.window(right.id)),
+        (beside.0 + 20, beside.1, beside.2 - 20, beside.3)
+    );
+}

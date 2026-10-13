@@ -766,6 +766,17 @@ impl Window {
         (clamp(size.w, min.w, max.w), clamp(size.h, min.h, max.h)).into()
     }
 
+    /// The smallest and largest frame, titlebar included, that
+    /// [`Window::bounded_size`] leaves it.
+    pub fn frame_bounds(&self, narrowest: i32) -> (Size<i32, Logical>, Size<i32, Logical>) {
+        let titlebar = Size::from((0, self.titlebar_height()));
+        let largest = i32::MAX / 2;
+        (
+            self.bounded_size((1, 1).into(), narrowest) + titlebar,
+            self.bounded_size((largest, largest).into(), narrowest) + titlebar,
+        )
+    }
+
     /// A size for the client's surface, held within what it asked for and
     /// what keeps the window usable.
     pub fn bounded_size(&self, size: Size<i32, Logical>, narrowest: i32) -> Size<i32, Logical> {
