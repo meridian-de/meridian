@@ -9,7 +9,8 @@
 //! folder and then the whole.
 //!
 //! In tablet mode it is the home screen instead: under the windows, there
-//! for as long as tablet mode is, where the desktop's icons are otherwise.
+//! for as long as tablet mode is, where the desktop's icons are otherwise,
+//! its icons on the bare wallpaper.
 
 mod drags;
 mod folders;
@@ -518,6 +519,7 @@ impl AppGrid {
         }
         self.home.set(home);
         self.closing.set(false);
+        self.bare(home);
         let (layer, keys) = if home {
             (Layer::Bottom, KeyboardMode::OnDemand)
         } else {
@@ -543,6 +545,20 @@ impl AppGrid {
             surface.set_input_region(None);
         }
         self.unfold.to(true, || ());
+    }
+
+    fn bare(&self, bare: bool) {
+        let Some(backdrop) = self.root.child() else {
+            return;
+        };
+        if bare {
+            self.shell.glass.unmake(&backdrop);
+        } else {
+            self.shell
+                .glass
+                .make(&backdrop, Corners::Radius(0), Tier::Backdrop);
+        }
+        backdrop.set_opacity(if bare { 0.0 } else { 1.0 });
     }
 
     fn list_apps(&self) {

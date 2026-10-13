@@ -2669,28 +2669,66 @@ fn app_grid_layer(dock: &Dock) -> Option<String> {
         .map(|layer| layer.layer)
 }
 
+const WALLPAPER: u32 = 0xd0_d0_d0;
+
+fn home_shown(dock: &Dock) -> bool {
+    let shot = dock.screenshot();
+    (-48..48).step_by(4).any(|dx| {
+        (-48..48)
+            .step_by(4)
+            .any(|dy| !close_to(shot.pixel(TOOLS.0 + dx, TOOLS.1 + dy), WALLPAPER, 40))
+    })
+}
+
+fn go_tablet(dock: &Dock) {
+    dock.gsettings("org.meridian.behaviour", "tablet-mode", "on");
+    wait_until("the home screen under the windows", || {
+        app_grid_layer(dock).as_deref() == Some("bottom")
+    });
+    wait_until("the apps shown", || home_shown(dock));
+    dock.settle();
+}
+
 #[test]
 fn in_tablet_mode_the_apps_are_the_home_screen_under_the_windows() {
     let dock = with_a_folder();
     let compositor = dock.session.compositor();
-    dock.gsettings("org.meridian.behaviour", "tablet-mode", "on");
-    wait_until("the home screen under the windows", || {
-        app_grid_layer(&dock).as_deref() == Some("bottom")
-    });
-    wait_until("the apps shown", || grid_shown(&dock));
+    go_tablet(&dock);
 
     let (_alpha, window) = dock.open(ALPHA);
     wait_until("the window maximized", || dock.info(window.id).maximized);
     dock.settle();
-    let covered = dock.screenshot().pixel(40, dock.height / 2);
+    let covered = dock.screenshot().pixel(TOOLS.0, TOOLS.1);
     compositor.chord(&["Super_L", "a"]);
     wait_until("the window put aside", || {
-        dock.screenshot().pixel(40, dock.height / 2) != covered && grid_shown(&dock)
+        dock.screenshot().pixel(TOOLS.0, TOOLS.1) != covered && home_shown(&dock)
     });
     assert_eq!(app_grid_layer(&dock).as_deref(), Some("bottom"));
 
     dock.gsettings("org.meridian.behaviour", "tablet-mode", "off");
     wait_until("the home screen gone", || app_grid_layer(&dock).is_none());
+}
+
+#[test]
+fn the_home_screen_s_icons_lie_on_the_bare_wallpaper_glass_or_not() {
+    for glass in [true, false] {
+        let dock = Dock::start_with(in_a_folder(tall()).setting(
+            "org/meridian/appearance",
+            "glass",
+            &glass.to_string(),
+        ));
+        go_tablet(&dock);
+        let beside = dock.screenshot().pixel(40, dock.height / 2);
+        assert!(
+            close_to(beside, WALLPAPER, 6),
+            "with glass {glass}: {:06x} beside the icons",
+            color_of(beside)
+        );
+        // Out of tablet mode, the grid covers the wallpaper again.
+        dock.gsettings("org.meridian.behaviour", "tablet-mode", "off");
+        wait_until("the home screen gone", || app_grid_layer(&dock).is_none());
+        open_grid(&dock);
+    }
 }
 
 #[test]
