@@ -9,6 +9,7 @@ mod ddc;
 mod external;
 mod levels;
 mod mixer;
+mod picture;
 mod sounds;
 
 use std::{cell::RefCell, rc::Rc};

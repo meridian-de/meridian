@@ -2,7 +2,8 @@
 //! for the top bar, the brightness keys and `meridian output brightness`. A
 //! built-in display's backlight is read from sysfs and set through logind,
 //! which lets the session's user set it; displays plugged in by cable are
-//! set over DDC/CI, when `org.meridian.displays` allows. What changes, here or
+//! set over DDC/CI, when `org.meridian.displays` allows; one in HDR with
+//! neither is dimmed in the picture by the compositor. What changes, here or
 //! by the firmware's own keys, is announced by `PropertiesChanged`.
 
 use std::{
@@ -24,6 +25,7 @@ use crate::{
     bus,
     ddc::{self, Found},
     external::External,
+    picture::Picture,
 };
 
 const PATH: &str = "/org/meridian/Brightness";
@@ -189,6 +191,7 @@ struct Shared {
     misses: RefCell<HashMap<String, u32>>,
     given_up: RefCell<HashMap<String, Instant>>,
     scan: Cell<Option<SourceId>>,
+    picture: RefCell<Option<Rc<Picture>>>,
 }
 
 impl Brightness {
@@ -213,6 +216,7 @@ impl Brightness {
             misses: RefCell::default(),
             given_up: RefCell::default(),
             scan: Cell::default(),
+            picture: RefCell::default(),
         });
         let interface = bus::interface(INTROSPECTION, INTERFACE)?;
         let called = Rc::downgrade(&shared);
@@ -323,7 +327,8 @@ impl Shared {
     }
 
     fn displays(&self) -> Vec<(String, f64, bool)> {
-        self.backlight()
+        let mut displays: Vec<(String, f64, bool)> = self
+            .backlight()
             .map(|backlight| {
                 (
                     backlight.connector.clone(),
@@ -338,7 +343,48 @@ impl Shared {
                     .iter()
                     .map(|external| (external.connector.clone(), external.level(), true)),
             )
+            .collect();
+        for (name, level) in self.pictured() {
+            if !displays.iter().any(|(listed, _, _)| *listed == name) {
+                displays.push((name, level, true));
+            }
+        }
+        displays
+    }
+
+    fn pictured(&self) -> Vec<(String, f64)> {
+        let Some(picture) = self.picture.borrow().clone() else {
+            return Vec::new();
+        };
+        let plugged = self.plugged.borrow();
+        let given_up = self.given_up.borrow();
+        picture
+            .displays()
+            .into_iter()
+            .filter(|(name, _)| {
+                let probing = plugged.iter().any(|found| found.connector == *name)
+                    && !given_up.contains_key(name);
+                !probing && !self.left_alone(name)
+            })
             .collect()
+    }
+
+    fn follow_picture(self: &Rc<Self>) {
+        if self
+            .picture
+            .borrow()
+            .as_ref()
+            .is_some_and(|picture| !picture.lost())
+        {
+            return;
+        }
+        let shared = Rc::downgrade(self);
+        let picture = Picture::connect(move || {
+            if let Some(shared) = shared.upgrade() {
+                shared.announce();
+            }
+        });
+        self.picture.replace(picture);
     }
 
     fn main_level(&self) -> f64 {
@@ -352,10 +398,16 @@ impl Shared {
             return false;
         };
         let externals = self.externals.borrow().clone();
+        let built_in = self
+            .backlight()
+            .map(|backlight| backlight.connector.as_str());
         for name in chosen {
-            match externals.iter().find(|external| external.connector == name) {
-                Some(external) => external.set(level),
-                None => self.set_backlight(level),
+            if let Some(external) = externals.iter().find(|external| external.connector == name) {
+                external.set(level);
+            } else if built_in == Some(name) {
+                self.set_backlight(level);
+            } else if let Some(picture) = self.picture.borrow().as_ref() {
+                picture.set(name, level);
             }
         }
         self.announce();
@@ -421,6 +473,11 @@ impl Shared {
             let level = self.backlight_level(backlight);
             for external in self.externals.borrow().iter() {
                 external.set(level);
+            }
+            if let Some(picture) = self.picture.borrow().as_ref() {
+                for (name, _) in self.pictured() {
+                    picture.set(&name, level);
+                }
             }
         }
         self.announce();
@@ -501,6 +558,7 @@ impl Shared {
         self.given_up.borrow_mut().clear();
         self.externals.take();
         if !self.flag("external-brightness") {
+            self.picture.take();
             return;
         }
         self.scan_once();
@@ -518,6 +576,7 @@ impl Shared {
     }
 
     fn scan_once(self: &Rc<Self>) {
+        self.follow_picture();
         for connector in due(&self.given_up.borrow(), Instant::now()) {
             self.misses.borrow_mut().remove(&connector);
             self.plugged
