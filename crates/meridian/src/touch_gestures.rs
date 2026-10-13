@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use glib::prelude::*;
 use smithay::{
     backend::input::{ButtonState, InputTime},
     backend::renderer::element::Id,
@@ -115,6 +116,7 @@ pub(crate) enum TouchGesture {
         still: (Point<f64, Logical>, Instant),
         window: Option<WindowId>,
         overview: bool,
+        dock: bool,
     },
     Dock {
         start: HashMap<u32, Point<f64, Logical>>,
@@ -491,8 +493,8 @@ impl State {
             still: (at, Instant::now()),
             window,
             overview: false,
+            dock: false,
         });
-        self.shell_actions.activate("reveal-dock");
         self.rising_moved();
     }
 
@@ -503,12 +505,23 @@ impl State {
             still,
             window,
             overview,
+            dock,
             ..
         }) = self.touch_gesture.as_mut()
         else {
             return;
         };
         let (start, at, window, overview) = (*start, *at, *window, *overview);
+        let rise = start.y - at.y;
+        if !*dock {
+            if rise > DOCK_ZONE {
+                *dock = true;
+                self.shell_actions.activate("reveal-dock");
+            } else {
+                self.shell_actions
+                    .activate_with("dock-risen", Some(rise.max(0.0).to_variant()));
+            }
+        }
         if overview {
             return;
         }
@@ -689,8 +702,12 @@ impl State {
                 at,
                 window,
                 overview,
+                dock,
                 ..
             }) => {
+                if !dock {
+                    self.shell_actions.activate("reveal-dock");
+                }
                 if !overview && start.y - at.y > DOCK_ZONE {
                     self.go_home();
                 }
@@ -724,7 +741,12 @@ impl State {
             Some(TouchGesture::Fingers { doing, .. }) => {
                 self.fingers_ended(doing, true, InputTime::now());
             }
-            Some(TouchGesture::Rising { window, .. }) => self.let_go_of_picture(window),
+            Some(TouchGesture::Rising { window, dock, .. }) => {
+                if !dock {
+                    self.shell_actions.activate("reveal-dock");
+                }
+                self.let_go_of_picture(window);
+            }
             _ => {}
         }
         self.shell.back_arrow = None;

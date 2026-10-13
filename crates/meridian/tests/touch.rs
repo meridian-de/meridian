@@ -341,8 +341,16 @@ fn a_short_finger_up_from_the_bottom_shows_the_dock_and_leaves_the_window() {
     let with = WithShell::start();
     let probe = &with.probe;
     rise(probe, 60.0);
-    with.wait_told("reveal-dock");
+    wait_until(
+        || with.risen().is_some_and(|rise| (rise - 60.0).abs() < 1.0),
+        "the dock risen with the finger",
+    );
+    assert!(
+        !with.told().iter().any(|told| told == "reveal-dock"),
+        "the dock sent out before the finger let go"
+    );
     probe.up(1);
+    with.wait_told("reveal-dock");
     std::thread::sleep(Duration::from_millis(300));
     probe.session.settle();
     assert!(probe.shows_window(), "the window put aside");
@@ -510,6 +518,19 @@ impl WithShell {
                 action
             })
             .collect()
+    }
+
+    fn risen(&self) -> Option<f64> {
+        self.shell
+            .calls_to("Activate")
+            .iter()
+            .rev()
+            .find_map(|call| {
+                let (action, parameters, _) =
+                    call.parameters
+                        .get::<(String, Vec<glib::Variant>, HashMap<String, glib::Variant>)>()?;
+                (action == "dock-risen").then(|| parameters.first()?.get::<f64>())?
+            })
     }
 
     #[track_caller]

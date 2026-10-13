@@ -246,6 +246,14 @@ impl Dock {
             }
         });
         application.add_action(&reveal);
+        let risen = gio::SimpleAction::new("dock-risen", Some(glib::VariantTy::DOUBLE));
+        let weak = Rc::downgrade(&dock);
+        risen.connect_activate(move |_, rise| {
+            if let (Some(dock), Some(rise)) = (weak.upgrade(), rise.and_then(f64::from_variant)) {
+                dock.follow_finger(rise);
+            }
+        });
+        application.add_action(&risen);
         let weak = Rc::downgrade(&dock);
         app_grid.connect_shown(move |shown| {
             if let Some(dock) = weak.upgrade() {
@@ -1719,6 +1727,25 @@ impl Dock {
                 dock.keep_clear();
             }
         });
+    }
+
+    fn follow_finger(&self, rise: f64) {
+        if self.revealed.get() {
+            return;
+        }
+        if let Some(timeout) = self.hide_timeout.take() {
+            timeout.remove();
+        }
+        // From the layout rather than the plate's bounds, which lag the
+        // spring until it is laid out again. The plate stands on the row's
+        // bottom.
+        let Some(row) = self.row.compute_bounds(&self.window) else {
+            return;
+        };
+        let plate = self.lay_out(self.row.width()).rest_height + 2 * PLATE_PADDING;
+        let height = f64::from(self.window.height());
+        let reach = height - f64::from(row.y() + row.height()) + f64::from(plate);
+        self.sunk.set((reach - rise).clamp(0.0, height));
     }
 
     fn keep_clear(self: &Rc<Self>) {

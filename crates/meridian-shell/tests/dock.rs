@@ -919,6 +919,48 @@ fn two_fingers_held_up_from_the_bottom_bring_a_hidden_dock_out_a_while() {
 }
 
 #[test]
+fn a_hidden_dock_rises_with_a_finger_up_from_the_bottom() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, window) = dock.open(ALPHA);
+    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    compositor.fake(Fake::Touchscreen(true));
+    dock.move_pointer(dock.width / 2, dock.height / 2);
+    let hidden = || dock.icon_of(window.id).y >= dock.height;
+    wait_until("the dock to hide", hidden);
+
+    let middle = f64::from(dock.width / 2);
+    let bottom = f64::from(dock.height - 2);
+    // At a finger's pace: one resting on the edge a while is the app's.
+    compositor.touch(TouchAction::Down {
+        finger: 0,
+        x: middle,
+        y: bottom,
+    });
+    for rise in [10.0, 20.0, 30.0, 40.0] {
+        compositor.touch(TouchAction::Move {
+            finger: 0,
+            x: middle,
+            y: bottom - rise,
+        });
+    }
+    let part_way = || {
+        let icon = dock.icon_of(window.id);
+        icon.y < dock.height && icon.y + icon.height > dock.height
+    };
+    wait_until("the dock part of the way out", part_way);
+    // Held there, not sent on out.
+    pause(1000);
+    assert!(part_way(), "the dock not where the finger holds it");
+    compositor.touch(TouchAction::Up { finger: 0 });
+    wait_until("the dock out", || {
+        let icon = dock.icon_of(window.id);
+        icon.y + icon.height <= dock.height
+    });
+    wait_until("the dock to hide again", hidden);
+}
+
+#[test]
 fn the_overview_keeps_its_card_above_the_dock_that_comes_out_for_it() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();

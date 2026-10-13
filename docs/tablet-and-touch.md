@@ -40,8 +40,9 @@ along the edges still work.
 
 A finger up from the bottom takes the window in front with it, smaller the
 higher it goes, so what letting go will do shows on the way: just above the
-edge the dock comes out, further up the window goes home, and held still up
-there the overview opens around it.
+edge a hidden dock rises with the finger and comes out as it lets go, further
+up the window goes home, and held still up there the overview opens around
+it.
 
 | Gesture | What it does |
 | --- | --- |
