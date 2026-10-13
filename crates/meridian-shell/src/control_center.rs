@@ -16,6 +16,7 @@ pub(crate) mod bus;
 mod custom;
 mod edit_buttons;
 mod grid;
+mod hdr;
 mod layout;
 pub mod media;
 mod network;
@@ -194,6 +195,7 @@ pub struct ControlCenter {
     network: RefCell<Option<Rc<Network>>>,
     bluetooth: RefCell<Option<Rc<Bluetooth>>>,
     custom: RefCell<Option<Rc<Custom>>>,
+    hdr: Option<Rc<hdr::Hdr>>,
 }
 
 impl ControlCenter {
@@ -296,6 +298,7 @@ impl ControlCenter {
             network: RefCell::default(),
             bluetooth: RefCell::default(),
             custom: RefCell::default(),
+            hdr: hdr::Hdr::new(),
         });
         center.build(&brightness_row, &sound_row);
         center.start();
@@ -375,6 +378,7 @@ impl ControlCenter {
         self.build_editing();
         self.build_toggles();
         self.build_brightness(brightness_row);
+        self.build_hdr();
         self.add_item(
             Item::new(
                 "display",
@@ -635,6 +639,42 @@ impl ControlCenter {
                 );
             }
         });
+    }
+
+    fn build_hdr(self: &Rc<Self>) {
+        let Some(hdr) = &self.hdr else {
+            return;
+        };
+        let (title, icon) = (gettext("HDR"), "video-display-symbolic");
+        let (sized, _) = plain_tile(&hdr.button, &symbol::new(Some(icon)), &title);
+        self.add_item(
+            Item::new("hdr", (&title, icon), BUTTON_SIZES, &hdr.button, sized),
+            Some("displays"),
+        );
+        self.add_page(&hdr.page);
+        let weak = Rc::downgrade(self);
+        hdr.button.connect_clicked(move |button| {
+            let Some(center) = weak.upgrade() else {
+                return;
+            };
+            let Some(hdr) = &center.hdr else {
+                return;
+            };
+            if let [head] = hdr.capable().as_slice() {
+                hdr.switch(&head.name, !head.hdr);
+            } else {
+                hdr.show_list(display_title);
+                center.open_page(&hdr.page, button);
+            }
+        });
+        self.display.append(&hdr.peaks);
+        let weak = Rc::downgrade(self);
+        hdr.peaks.connect_visible_notify(move |_| {
+            if let Some(center) = weak.upgrade() {
+                center.show_brightness();
+            }
+        });
+        self.show_brightness();
     }
 
     fn build_tablet_mode(self: &Rc<Self>) {
@@ -1288,7 +1328,9 @@ impl ControlCenter {
                 bus::owned(backlight) && bus::flag(backlight, "Available") && level.is_some();
             (shown, level, displays)
         };
-        self.display.set_visible(shown);
+        // Its peak sliders keep it there for a display in HDR.
+        let peaks = self.hdr.as_ref().is_some_and(|hdr| hdr.peaks.get_visible());
+        self.display.set_visible(shown || peaks);
         let apart = shown && displays.len() > 1 && !self.same_brightness();
         self.brightness_row.set_visible(shown && !apart);
         self.each_display.set_visible(apart);
