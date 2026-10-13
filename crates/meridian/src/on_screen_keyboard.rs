@@ -44,6 +44,9 @@ use meridian_motion::Animated;
 pub const NAMESPACE: &str = "keyboard";
 const ABOVE_CURSOR: i32 = 16;
 const NEXT_FIELD: Duration = Duration::from_millis(150);
+/// How long the keys keep a height before windows are fitted to it, so a
+/// height dragged is not fitted to frame by frame.
+const ROOM_SETTLES: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Default)]
 struct KeyboardRoom(Cell<i32>);
@@ -64,6 +67,7 @@ pub struct OnScreenKeyboard {
     next_field: Option<RegistrationToken>,
     glided: Option<(WindowId, i32)>,
     roomed: Option<Output>,
+    settling: Option<(RegistrationToken, i32)>,
 }
 
 impl Default for OnScreenKeyboard {
@@ -75,6 +79,7 @@ impl Default for OnScreenKeyboard {
             next_field: None,
             glided: None,
             roomed: None,
+            settling: None,
         }
     }
 }
@@ -181,10 +186,38 @@ impl State {
         if roomed == place.as_ref().map(|(output, height)| (output, *height)) {
             return;
         }
-        if place.is_none() {
+        let Some(height) = place.as_ref().map(|(_, height)| *height) else {
             self.glide_back();
+            self.make_room(None);
+            return;
+        };
+        // Committed again only as it is drawn, it keeps the wait it started.
+        match self.shell.on_screen_keyboard.settling.take() {
+            Some((waiting, settling)) if settling == height => {
+                self.shell.on_screen_keyboard.settling = Some((waiting, settling));
+                return;
+            }
+            Some((waiting, _)) => self.loop_handle.remove(waiting),
+            None => {}
         }
-        self.make_room(place);
+        let timer = self.loop_handle.insert_source(
+            Timer::from_duration(ROOM_SETTLES),
+            |_, (), state: &mut State| {
+                state.shell.on_screen_keyboard.settling = None;
+                if state.shell.on_screen_keyboard.up() {
+                    let place = state.keys_place();
+                    state.make_room(place);
+                }
+                TimeoutAction::Drop
+            },
+        );
+        match timer {
+            Ok(waiting) => self.shell.on_screen_keyboard.settling = Some((waiting, height)),
+            Err(error) => {
+                tracing::warn!("the keys' height does not settle: {error}");
+                self.make_room(place);
+            }
+        }
     }
 
     fn glide_out_of_the_way(&mut self) {

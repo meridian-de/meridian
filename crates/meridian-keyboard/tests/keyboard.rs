@@ -547,6 +547,77 @@ fn a_letter_held_and_slid_onto_an_accent_types_it() {
 }
 
 #[test]
+fn a_window_filling_the_display_is_fitted_once_the_keys_are_resized_not_on_the_way() {
+    let keyboard = Keyboard::start();
+    let compositor = keyboard.session.compositor();
+    let _editor = Window::open_with_text_field(compositor, "editor");
+    let editor = compositor.wait_window("editor").id;
+    compositor.maximize(editor, true);
+    keyboard.bring_up();
+    let fitted = compositor.window(editor).height;
+    keyboard.tap_at(keyboard.tool(RESIZE));
+    std::thread::sleep(Duration::from_millis(300));
+    let (x, y, width, _) = keyboard.keys(Mode::Docked);
+    let (x, y) = (f64::from(x + width / 2), f64::from(y + 20));
+    compositor.touch(TouchAction::Down { finger: 0, x, y });
+    for step in 1..=12 {
+        compositor.touch(TouchAction::Move {
+            finger: 0,
+            x,
+            y: y - f64::from(step * 5),
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            compositor.window(editor).height,
+            fitted,
+            "fitted on the way, at step {step}"
+        );
+    }
+    compositor.touch(TouchAction::Up { finger: 0 });
+    wait_until("the window fitted above the taller keys", || {
+        compositor.window(editor).height < fitted - 40
+    });
+}
+
+#[test]
+fn keys_typed_on_after_a_resize_do_not_hold_the_window_back_from_fitting() {
+    let keyboard = Keyboard::start();
+    let compositor = keyboard.session.compositor();
+    let _editor = Window::open_with_text_field(compositor, "editor");
+    let editor = compositor.wait_window("editor").id;
+    compositor.maximize(editor, true);
+    keyboard.bring_up();
+    let fitted = compositor.window(editor).height;
+    keyboard.tap_at(keyboard.tool(RESIZE));
+    std::thread::sleep(Duration::from_millis(300));
+    let (x, y, width, _) = keyboard.keys(Mode::Docked);
+    let (x, y) = (f64::from(x + width / 2), f64::from(y + 20));
+    let done = keyboard.last_tool();
+    let q = keyboard.at(Q);
+    compositor.touch(TouchAction::Down { finger: 0, x, y });
+    for step in 1..=6 {
+        compositor.touch(TouchAction::Move {
+            finger: 0,
+            x,
+            y: y - f64::from(step * 10),
+        });
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    compositor.touch(TouchAction::Up { finger: 0 });
+    // Done and typed on at once, each key pressed drawing the keys anew at
+    // the height they settled on.
+    compositor.tap_touch(done.0, done.1 - 60);
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(50));
+        compositor.tap_touch(q.0, q.1 - 60);
+    }
+    assert!(
+        compositor.window(editor).height < fitted - 40,
+        "not fitted while typing"
+    );
+}
+
+#[test]
 fn the_floating_keys_follow_their_handle_and_stay_where_let_go() {
     let keyboard = Keyboard::start_with(Session::builder().setting(
         "org/meridian/keyboard",
