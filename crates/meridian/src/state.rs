@@ -338,6 +338,7 @@ pub struct Shell {
     pub performance: Performance,
     pub screen_time: ScreenTime,
     pub window_sizes: WindowSizes,
+    pub disk: crate::disk::Disk,
     pub warmth: Warmth,
     /// Where a game that locked the pointer wants it once it lets go, in
     /// the layout.
@@ -873,7 +874,7 @@ impl State {
             self.follow_desktop_icons();
         }
         if previous.behaviour.screen_time && !self.shell.desktop.behaviour.screen_time {
-            self.shell.screen_time.forget();
+            self.shell.screen_time.forget(&mut self.shell.disk);
         }
         self.count_screen_time();
         if previous.behaviour.cpu_for_focused_app

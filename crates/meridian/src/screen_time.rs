@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{state::State, window::Window};
+use crate::{disk::Disk, state::State, window::Window};
 
 /// The key a day's time in all is kept under, beside its apps' ids.
 pub const TOTAL: &str = "total";
@@ -60,18 +60,15 @@ impl ScreenTime {
         }
     }
 
-    pub fn forget(&mut self) {
+    pub fn forget(&mut self, disk: &mut Disk) {
         self.days.clear();
         self.counting = None;
-        if let Some(file) = &self.file
-            && let Err(error) = std::fs::remove_file(file)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!("cannot forget screen time in {}: {error}", file.display());
+        if let Some(file) = &self.file {
+            disk.remove(file, "screen time");
         }
     }
 
-    fn save(&mut self, now: Instant, today: &glib::DateTime) {
+    fn save(&mut self, now: Instant, today: &glib::DateTime, disk: &mut Disk) {
         if self
             .saved
             .is_some_and(|saved| now.saturating_duration_since(saved) < SAVE_AGAIN)
@@ -95,15 +92,7 @@ impl ScreenTime {
                 keyfile.set_uint64(day, app, *seconds as u64);
             }
         }
-        if let Some(folder) = file.parent()
-            && let Err(error) = std::fs::create_dir_all(folder)
-        {
-            tracing::warn!("cannot make {}: {error}", folder.display());
-            return;
-        }
-        if let Err(error) = keyfile.save_to_file(file) {
-            tracing::warn!("cannot keep screen time in {}: {error}", file.display());
-        }
+        disk.save(file, keyfile.to_data().as_bytes(), "screen time");
     }
 }
 
@@ -173,7 +162,7 @@ impl State {
         let counted = screen_time.counting.is_some();
         screen_time.count(now, &day, counting, front);
         if counted {
-            screen_time.save(now, &today);
+            screen_time.save(now, &today, &mut self.shell.disk);
         }
     }
 }

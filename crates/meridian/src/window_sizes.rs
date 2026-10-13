@@ -10,6 +10,7 @@ use std::{
 use smithay::utils::{Logical, Size};
 
 use crate::{
+    disk::Disk,
     layers::usable_area,
     state::State,
     window::{Window, WindowId},
@@ -35,7 +36,7 @@ impl WindowSizes {
         Self { file, by_app }
     }
 
-    fn save(&self) {
+    fn save(&self, disk: &mut Disk) {
         let Some(file) = &self.file else {
             return;
         };
@@ -49,15 +50,7 @@ impl WindowSizes {
             }
             keyfile.set_boolean(app, "maximized", kept.maximized);
         }
-        if let Some(folder) = file.parent()
-            && let Err(error) = std::fs::create_dir_all(folder)
-        {
-            tracing::warn!("cannot make {}: {error}", folder.display());
-            return;
-        }
-        if let Err(error) = keyfile.save_to_file(file) {
-            tracing::warn!("cannot keep window sizes in {}: {error}", file.display());
-        }
+        disk.save(file, keyfile.to_data().as_bytes(), "window sizes");
     }
 }
 
@@ -100,7 +93,7 @@ fn kept_app(window: &Window) -> Option<String> {
 impl State {
     pub(crate) fn remember_window_size(&mut self, id: WindowId) {
         if self.keep_window_size(id) {
-            self.shell.window_sizes.save();
+            self.shell.window_sizes.save(&mut self.shell.disk);
         }
     }
 
@@ -111,7 +104,7 @@ impl State {
             kept |= self.keep_window_size(id);
         }
         if kept {
-            self.shell.window_sizes.save();
+            self.shell.window_sizes.save(&mut self.shell.disk);
         }
     }
 

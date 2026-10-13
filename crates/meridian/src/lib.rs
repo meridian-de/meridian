@@ -14,6 +14,7 @@ mod cursor;
 mod curtain;
 mod desktop_icons;
 mod dialogs;
+mod disk;
 mod eis;
 mod events;
 mod gestures;

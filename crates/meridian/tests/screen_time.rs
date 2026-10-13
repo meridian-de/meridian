@@ -6,7 +6,7 @@ mod support;
 
 use std::{path::Path, thread, time::Duration};
 
-use support::{Session, Solid, locker::Locker, solid::Running};
+use support::{Session, Solid, locker::Locker, solid::Running, wait_until};
 
 const TOTAL: &str = "total";
 
@@ -41,8 +41,10 @@ fn the_time_an_app_is_in_front_is_kept() {
     let _mail = open(&session, "org.example.Mail");
     thread::sleep(Duration::from_millis(1200));
     let _web = open(&session, "org.example.Web");
-    assert!(kept(&file, "org.example.Mail") >= Some(1), "{file:?}");
-    assert!(kept(&file, TOTAL) >= Some(1));
+    wait_until(
+        || kept(&file, "org.example.Mail") >= Some(1) && kept(&file, TOTAL) >= Some(1),
+        "the mail app's time kept",
+    );
     assert_eq!(kept(&file, "org.example.Web"), None);
 }
 
@@ -58,6 +60,7 @@ fn time_locked_is_not_counted() {
     locker.unlock();
     session.settle();
     let _web = open(&session, "org.example.Web");
+    wait_until(|| kept(&file, TOTAL).is_some(), "the time kept");
     assert_eq!(kept(&file, TOTAL), Some(0));
 }
 
@@ -69,8 +72,8 @@ fn stopping_forgets_what_was_kept() {
     let _mail = open(&session, "org.example.Mail");
     thread::sleep(Duration::from_millis(1200));
     let _web = open(&session, "org.example.Web");
-    assert!(file.exists());
+    wait_until(|| file.exists(), "the time kept");
     session.change_settings(|desktop| desktop.behaviour.screen_time = false);
     session.settle();
-    assert!(!file.exists(), "still kept in {}", file.display());
+    wait_until(|| !file.exists(), "the time forgotten");
 }
