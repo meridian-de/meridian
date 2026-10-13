@@ -2,12 +2,17 @@
 //! thread, asked of rtkit on the system bus, so input and frames wait for
 //! nothing the apps run. At the lowest realtime priority, below audio's.
 //!
+//! The GPU driver's own threads, which the loop hands its drawing to and
+//! waits on every frame, are asked for with it: left behind the apps, they
+//! would hold the loop up behind them anyway.
+//!
 //! A realtime thread that never sleeps would hold its CPU from everything
-//! else. The kernel counts how long the loop runs without sleeping; at a
-//! soft limit it goes back to normal scheduling, well before the hard limit,
-//! where the kernel would kill it, and asks again a little later, later each
-//! time it keeps running too long. Back to normal, it still runs ahead of
-//! the apps at a raised nice level, which realtime scheduling keeps for it.
+//! else. The kernel counts how long each runs without sleeping; at a soft
+//! limit the loop and the driver's threads go back to normal scheduling,
+//! well before the hard limit, where the kernel would kill them, and ask
+//! again a little later, later each time one keeps running too long. Back
+//! to normal, the loop still runs ahead of the apps at a raised nice level,
+//! which realtime scheduling keeps for it.
 //!
 //! rtkit takes realtime scheduling back without a signal when its watchdog
 //! finds the system starved, and refuses it for a while after. The loop
@@ -60,7 +65,15 @@ const REFUSED_MOST: Duration = Duration::from_secs(320);
 /// How often at most the loop looks whether it still is realtime.
 const LOOK: Duration = Duration::from_secs(1);
 
-static LOOP_THREAD: AtomicI32 = AtomicI32::new(0);
+/// Mesa's threads the loop waits on, by the name Mesa gives them after the
+/// process's, as in `meridian:gdrv0`: GL calls passed on (`gl`), Gallium's
+/// driver (`gdrv`) and submission to the kernel (`cs`). Its shader
+/// compilers are left out: they run long, and the loop seldom waits on them.
+const DRIVER_THREADS: [&str; 3] = ["gl", "gdrv", "cs"];
+
+const MOST_THREADS: usize = 8;
+
+static THREADS: [AtomicI32; MOST_THREADS] = [const { AtomicI32::new(0) }; MOST_THREADS];
 static SOFT_LIMIT: AtomicU64 = AtomicU64::new(HARD / 2);
 static HARD_LIMIT: AtomicU64 = AtomicU64::new(HARD);
 static RAN_LONG: AtomicBool = AtomicBool::new(false);
@@ -74,7 +87,7 @@ enum Answer {
 }
 
 struct Keeper {
-    tid: i32,
+    threads: Vec<i32>,
     address: Option<String>,
     asking: bool,
     had: bool,
@@ -92,8 +105,12 @@ pub fn start(address: Option<String>) {
         warn!("the loop is not realtime: the time it may run is not limited: {error}");
         return;
     }
-    let tid = rustix::thread::gettid().as_raw_nonzero().get();
-    LOOP_THREAD.store(tid, Ordering::Relaxed);
+    let mut threads = vec![rustix::thread::gettid().as_raw_nonzero().get()];
+    threads.extend(driver_threads());
+    threads.truncate(MOST_THREADS);
+    for (index, kept) in THREADS.iter().enumerate() {
+        kept.store(threads.get(index).copied().unwrap_or(0), Ordering::Relaxed);
+    }
     if let Err(error) = put_back_when_too_long() {
         warn!("the loop is not realtime: nothing puts it back once it runs too long: {error}");
         return;
@@ -101,7 +118,7 @@ pub fn start(address: Option<String>) {
     RAN_LONG.store(false, Ordering::Relaxed);
     let now = Instant::now();
     *keeper() = Some(Keeper {
-        tid,
+        threads: threads.clone(),
         address: address.clone(),
         asking: true,
         had: false,
@@ -111,7 +128,24 @@ pub fn start(address: Option<String>) {
         ran_long: None,
         refused: 0,
     });
-    ask(tid, address);
+    ask(&threads, address);
+}
+
+fn driver_threads() -> Vec<i32> {
+    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+        return Vec::new();
+    };
+    tasks
+        .flatten()
+        .filter_map(|task| {
+            let tid = task.file_name().to_str()?.parse().ok()?;
+            let name = std::fs::read_to_string(task.path().join("comm")).ok()?;
+            let (_, own) = name.trim_end().rsplit_once(':')?;
+            DRIVER_THREADS
+                .contains(&own.trim_end_matches(|c: char| c.is_ascii_digit()))
+                .then_some(tid)
+        })
+        .collect()
 }
 
 /// Called as the loop turns: asks again once that is due, a while after the
@@ -143,7 +177,7 @@ pub fn keep() {
         return;
     }
     keeper.looked = now;
-    let has = realtime(keeper.tid);
+    let has = keeper.threads.iter().all(|&tid| realtime(tid));
     if keeper.had && !has && !keeper.due {
         warn!("the loop lost realtime priority, asking again");
         keeper.due = true;
@@ -152,7 +186,7 @@ pub fn keep() {
     if keeper.due && !has {
         keeper.due = false;
         keeper.asking = true;
-        ask(keeper.tid, keeper.address.clone());
+        ask(&keeper.threads, keeper.address.clone());
     }
 }
 
@@ -179,13 +213,16 @@ fn limit_time(hard: u64) -> rustix::io::Result<()> {
     Ok(())
 }
 
-fn ask(tid: i32, address: Option<String>) {
-    let thread = u64::from(tid.unsigned_abs());
+fn ask(threads: &[i32], address: Option<String>) {
+    let threads: Vec<u64> = threads
+        .iter()
+        .map(|tid| u64::from(tid.unsigned_abs()))
+        .collect();
     let asked = thread::Builder::new()
         .name("realtime".to_owned())
         .spawn(move || {
             let answer = session::system_bus(address.as_deref())
-                .map_or(Answer::Absent, |bus| ask_rtkit(&bus, thread));
+                .map_or(Answer::Absent, |bus| ask_rtkit(&bus, &threads));
             answered(answer);
         });
     if let Err(error) = asked {
@@ -194,7 +231,7 @@ fn ask(tid: i32, address: Option<String>) {
     }
 }
 
-fn ask_rtkit(bus: &gio::DBusConnection, thread: u64) -> Answer {
+fn ask_rtkit(bus: &gio::DBusConnection, threads: &[u64]) -> Answer {
     let call = |interface, method, arguments: glib::Variant| {
         bus.call_sync(
             Some(RTKIT),
@@ -227,29 +264,46 @@ fn ask_rtkit(bus: &gio::DBusConnection, thread: u64) -> Answer {
         warn!("the loop is not realtime: rtkit wants it to run {hard}µs at most: {error}");
         return Answer::Absent;
     }
-    if let Err(error) = call(RTKIT, "MakeThreadHighPriority", (thread, nice).to_variant()) {
+    let Some((&looping, driver)) = threads.split_first() else {
+        return Answer::Absent;
+    };
+    if let Err(error) = call(
+        RTKIT,
+        "MakeThreadHighPriority",
+        (looping, nice).to_variant(),
+    ) {
         warn!("the loop runs at normal priority out of realtime: {error}");
     }
-    match call(RTKIT, "MakeThreadRealtime", (thread, PRIORITY).to_variant()) {
-        Ok(_) => {
-            info!("the loop runs at realtime priority");
-            Answer::Granted
+    let realtime = |thread: u64| call(RTKIT, "MakeThreadRealtime", (thread, PRIORITY).to_variant());
+    if let Err(error) = realtime(looping) {
+        warn!("the loop is not realtime: {error}");
+        return refusal(&error);
+    }
+    for &thread in driver {
+        if let Err(error) = realtime(thread) {
+            warn!("the GPU driver's thread {thread} is not realtime: {error}");
+            return refusal(&error);
         }
-        Err(error) => {
-            warn!("the loop is not realtime: {error}");
-            let absent = matches!(
-                gio::DBusError::remote_error(&error).as_deref(),
-                Some(
-                    "org.freedesktop.DBus.Error.ServiceUnknown"
-                        | "org.freedesktop.DBus.Error.NameHasNoOwner"
-                )
-            );
-            if absent {
-                Answer::Absent
-            } else {
-                Answer::Refused
-            }
-        }
+    }
+    info!(
+        "the loop and {} of the GPU driver's threads run at realtime priority",
+        driver.len()
+    );
+    Answer::Granted
+}
+
+fn refusal(error: &glib::Error) -> Answer {
+    let absent = matches!(
+        gio::DBusError::remote_error(error).as_deref(),
+        Some(
+            "org.freedesktop.DBus.Error.ServiceUnknown"
+                | "org.freedesktop.DBus.Error.NameHasNoOwner"
+        )
+    );
+    if absent {
+        Answer::Absent
+    } else {
+        Answer::Refused
     }
 }
 
@@ -303,11 +357,16 @@ extern "C" fn put_back(_: libc::c_int) {
     // errno is kept for whatever the signal interrupted.
     unsafe {
         let errno = *libc::__errno_location();
-        libc::sched_setscheduler(
-            LOOP_THREAD.load(Ordering::Relaxed),
-            libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK,
-            &raw const normal,
-        );
+        for thread in &THREADS {
+            let tid = thread.load(Ordering::Relaxed);
+            if tid != 0 {
+                libc::sched_setscheduler(
+                    tid,
+                    libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK,
+                    &raw const normal,
+                );
+            }
+        }
         libc::setrlimit(libc::RLIMIT_RTTIME, &raw const limit);
         *libc::__errno_location() = errno;
     }

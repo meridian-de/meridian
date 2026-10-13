@@ -131,6 +131,25 @@ fn start_refusing(
 }
 
 fn asked(heard: &mpsc::Receiver<Ask>) -> u64 {
+    let thread = asked_for_loop(heard);
+    let mut driver: Vec<u64> = driver_threads()
+        .iter()
+        .map(|_| {
+            let Ask::Realtime(thread, 1) = heard.recv_timeout(WAIT).expect("a driver's thread")
+            else {
+                panic!("not realtime priority for a driver's thread");
+            };
+            thread
+        })
+        .collect();
+    driver.sort_unstable();
+    assert_eq!(driver, driver_threads());
+    thread
+}
+
+/// The loop's thread, asked for its nice level and then for realtime
+/// priority, as far as an ask goes that rtkit refuses.
+fn asked_for_loop(heard: &mpsc::Receiver<Ask>) -> u64 {
     let Ask::Nice(thread, -11) = heard.recv_timeout(WAIT).expect("an ask of rtkit") else {
         panic!("not first a nice level of -11");
     };
@@ -139,6 +158,22 @@ fn asked(heard: &mpsc::Receiver<Ask>) -> u64 {
         Ask::Realtime(thread, 1)
     );
     thread
+}
+
+fn driver_threads() -> Vec<u64> {
+    let mut threads: Vec<u64> = fs::read_dir("/proc/self/task")
+        .unwrap()
+        .flatten()
+        .filter(|task| {
+            let name = fs::read_to_string(task.path().join("comm")).unwrap_or_default();
+            name.trim_end().rsplit_once(':').is_some_and(|(_, own)| {
+                ["gl", "gdrv", "cs"].contains(&own.trim_end_matches(|c: char| c.is_ascii_digit()))
+            })
+        })
+        .map(|task| task.file_name().to_str().unwrap().parse().unwrap())
+        .collect();
+    threads.sort_unstable();
+    threads
 }
 
 #[test]
@@ -193,6 +228,11 @@ fn the_loop_running_too_long_goes_back_to_normal_rather_than_ending() {
     let policy = unsafe { libc::sched_getscheduler(i32::try_from(thread).unwrap()) };
     // Threads it starts from then on start at normal priority.
     assert_eq!(policy, libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK);
+    for driver in driver_threads() {
+        // SAFETY: a plain system call.
+        let policy = unsafe { libc::sched_getscheduler(i32::try_from(driver).unwrap()) };
+        assert_eq!(policy, libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK);
+    }
     // So that the next time it runs too long, it goes back again.
     let limit = getrlimit(Resource::Rttime);
     assert_eq!(
@@ -240,7 +280,7 @@ fn the_loop_running_too_long_again_soon_waits_longer_to_ask() {
 #[test]
 fn refused_at_first_the_loop_asks_again_a_while_after() {
     let (_turn, _directory, _bus, heard, session) = start_refusing(1);
-    let thread = asked(&heard);
+    let thread = asked_for_loop(&heard);
     session.settle();
     assert!(
         heard.recv_timeout(Duration::from_secs(3)).is_err(),
