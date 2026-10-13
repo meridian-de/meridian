@@ -3338,6 +3338,91 @@ fn an_icon_let_go_goes_from_the_pointer_into_its_place() {
     ));
 }
 
+fn long_press(dock: &Dock, at: (i32, i32), to: (i32, i32)) {
+    let compositor = dock.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let point = |(x, y): (i32, i32)| (f64::from(x), f64::from(y));
+    let (x, y) = point(at);
+    compositor.touch(TouchAction::Down { finger: 0, x, y });
+    pause(900);
+    dock.settle();
+    for step in 1..=10 {
+        let (x, y) = point((
+            at.0 + (to.0 - at.0) * step / 10,
+            at.1 + (to.1 - at.1) * step / 10,
+        ));
+        compositor.touch(TouchAction::Move { finger: 0, x, y });
+        pause(16);
+    }
+    compositor.touch(TouchAction::Up { finger: 0 });
+    dock.settle();
+}
+
+#[test]
+fn a_long_press_on_a_tile_opens_its_menu_rather_than_its_app() {
+    let dock = two_pages();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    long_press(&dock, TOOLS, TOOLS);
+    pause(300);
+    assert_eq!(dock.launches("00page00"), 0, "the app started");
+    // A tap beside it closes the menu alone.
+    compositor.tap_touch(800, 1000);
+    dock.settle();
+    assert!(grid_shown(&dock), "the apps closed");
+    long_press(&dock, TOOLS, TOOLS);
+    pause(300);
+    compositor.tap_touch(TOOLS.0, TOOLS.1 + MENU_FIRST);
+    dock.wait_launched("00page00");
+    assert_eq!(
+        dock.launches("00page08"),
+        0,
+        "the tile under the menu started"
+    );
+}
+
+#[test]
+fn a_finger_flicked_from_a_tile_turns_the_page_and_carries_nothing() {
+    let dock = two_pages();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let (x, y) = tile(5, 1);
+    compositor.touch(TouchAction::Down {
+        finger: 0,
+        x: f64::from(x),
+        y: f64::from(y),
+    });
+    for step in 1..=12 {
+        pause(8);
+        compositor.touch(TouchAction::Move {
+            finger: 0,
+            x: f64::from(x - step * 40),
+            y: f64::from(y),
+        });
+    }
+    compositor.touch(TouchAction::Up { finger: 0 });
+    pause(800);
+    dock.settle();
+    assert_eq!(grid_order(&dock), "@as []", "a tile was carried");
+    compositor.tap_touch(TOOLS.0, TOOLS.1);
+    dock.wait_launched("00page32");
+}
+
+#[test]
+fn a_finger_held_on_a_tile_and_moved_carries_it_elsewhere() {
+    let dock = two_pages();
+    open_grid(&dock);
+    let (x, y) = tile(2, 0);
+    long_press(&dock, tile(0, 0), (x + 50, y));
+    wait_until("the order kept", || {
+        grid_order(&dock).starts_with(
+            "['00page01.desktop', '00page02.desktop', '00page00.desktop', '00page03.desktop'",
+        )
+    });
+    assert_eq!(dock.launches("00page00"), 0, "the app started");
+}
+
 #[test]
 fn the_icons_come_in_the_order_kept_with_the_rest_after_them() {
     let dock = two_pages_kept("['00page05.desktop', '00page03.desktop']");

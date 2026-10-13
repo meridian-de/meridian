@@ -12,6 +12,11 @@ use super::{AppGrid, Placed, drags::Board};
 
 impl AppGrid {
     pub(super) fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
+        // A menu a long press left open holds no keys of its own.
+        if self.menu_open.get() && key == gdk::Key::Escape {
+            self.close_menu();
+            return glib::Propagation::Stop;
+        }
         if self.folder_title.is_editing() || self.menu_open.get() {
             return glib::Propagation::Proceed;
         }

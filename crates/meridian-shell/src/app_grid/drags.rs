@@ -55,8 +55,15 @@ impl AppGrid {
         let source = gtk::DragSource::new();
         source.set_actions(gdk::DragAction::MOVE);
         let dragged = key.clone();
-        source.connect_prepare(move |_, _, _| {
-            Some(gdk::ContentProvider::for_value(&dragged.to_value()))
+        // A finger picks a tile up only once held long on it; moved at once,
+        // it turns the pages.
+        let weak = Rc::downgrade(self);
+        source.connect_prepare(move |source, _, _| {
+            let touch = source
+                .current_event_device()
+                .is_some_and(|device| device.source() == gdk::InputSource::Touchscreen);
+            let held = weak.upgrade().is_some_and(|grid| grid.held.get());
+            (!touch || held).then(|| gdk::ContentProvider::for_value(&dragged.to_value()))
         });
         let weak = Rc::downgrade(self);
         source.connect_drag_begin(move |source, _| {
@@ -72,7 +79,11 @@ impl AppGrid {
                 source.set_icon(Some(&drawn), ICON_SIZE / 2, ICON_SIZE / 2);
             }
             button.add_css_class("dragged");
-            if let (Some(grid), Some(board)) = (weak.upgrade(), board) {
+            let Some(grid) = weak.upgrade() else {
+                return;
+            };
+            grid.close_menu();
+            if let Some(board) = board {
                 grid.take_up(&key, board);
             }
         });

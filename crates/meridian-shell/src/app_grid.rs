@@ -110,6 +110,9 @@ pub struct AppGrid {
     folder_page: Cell<usize>,
     chosen: RefCell<Option<gtk::Button>>,
     menu_open: Cell<bool>,
+    menu: RefCell<Option<gtk::Popover>>,
+    held: Cell<bool>,
+    long_pressed: Cell<bool>,
     carried: RefCell<Option<Carried>>,
     turning: RefCell<Option<(bool, glib::SourceId)>>,
     opening: RefCell<Option<(String, glib::SourceId)>>,
@@ -223,6 +226,9 @@ impl AppGrid {
             folder_page: Cell::new(0),
             chosen: RefCell::default(),
             menu_open: Cell::new(false),
+            menu: RefCell::default(),
+            held: Cell::new(false),
+            long_pressed: Cell::new(false),
             carried: RefCell::default(),
             turning: RefCell::default(),
             opening: RefCell::default(),
@@ -319,12 +325,20 @@ impl AppGrid {
             window.add_controller(keys);
         }
 
+        self.takes_clicks_beside();
+    }
+
+    fn takes_clicks_beside(self: &Rc<Self>) {
         let clicks = gtk::GestureClick::builder().button(0).build();
         let weak = Rc::downgrade(self);
         clicks.connect_released(move |clicks, _, x, y| {
             let Some(grid) = weak.upgrade() else {
                 return;
             };
+            if grid.menu_open.get() {
+                grid.close_menu();
+                return;
+            }
             let Some(picked) = grid.root.pick(x, y, gtk::PickFlags::DEFAULT) else {
                 return;
             };
@@ -344,8 +358,12 @@ impl AppGrid {
         let clicks = gtk::GestureClick::builder().button(0).build();
         let weak = Rc::downgrade(self);
         clicks.connect_released(move |_, _, x, y| {
-            if let Some(grid) = weak.upgrade()
-                && let Some(picked) = grid.folder_layer.pick(x, y, gtk::PickFlags::DEFAULT)
+            let Some(grid) = weak.upgrade() else {
+                return;
+            };
+            if grid.menu_open.get() {
+                grid.close_menu();
+            } else if let Some(picked) = grid.folder_layer.pick(x, y, gtk::PickFlags::DEFAULT)
                 && picked != grid.folder_card
                 && !picked.is_ancestor(&grid.folder_card)
             {
@@ -689,7 +707,9 @@ impl AppGrid {
             Tile::App(app) => {
                 let app = app.clone();
                 button.connect_clicked(move |_| {
-                    if let Some(grid) = weak.upgrade() {
+                    if let Some(grid) = weak.upgrade()
+                        && grid.tile_clicked()
+                    {
                         grid.start(&app);
                     }
                 });
@@ -697,7 +717,9 @@ impl AppGrid {
             Tile::Folder(folder) => {
                 let folder = Rc::clone(folder);
                 button.connect_clicked(move |_| {
-                    if let Some(grid) = weak.upgrade() {
+                    if let Some(grid) = weak.upgrade()
+                        && grid.tile_clicked()
+                    {
                         grid.open_folder(&folder, 0);
                     }
                 });

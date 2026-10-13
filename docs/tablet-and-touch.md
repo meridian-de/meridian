@@ -22,8 +22,9 @@ In tablet mode:
 
 - Every app window is maximized, and put back as it was when tablet mode ends.
   Dialogs, pictures in picture and windows of a single size keep their size.
-- The app grid is the home screen, under the windows and always there. Going
-  home moves the windows aside to show it.
+- The app grid is the home screen, its icons on the bare wallpaper, under the
+  windows and always there. Going home moves the windows aside to show it, and
+  they come back when tablet mode ends.
 - The desktop's icons are hidden.
 - The built-in display turns with the device, unless the rotation lock holds
   it (see below).
@@ -48,6 +49,10 @@ along the edges still work.
 
 Two fingers anywhere else reach the app, so pinching to zoom a picture or a
 map works as the app has it.
+
+In the app grid, a long press on an icon opens its menu; held and then moved,
+the finger picks the icon up to put it elsewhere, while a quick swipe turns the
+page. Anything an app lets you drag, a finger drags as well.
 
 ## The on-screen keyboard
 

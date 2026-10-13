@@ -1,7 +1,7 @@
-//! The menus of Show Apps: a secondary click on a tile opens the tile's own,
-//! with what its app's desktop entry offers, pinning to the dock, and
-//! leaving the folder it is in; one on nothing, a menu to sort the tiles by
-//! name again.
+//! The menus of Show Apps: a secondary click or a long press on a tile opens
+//! the tile's own, with what its app's desktop entry offers, pinning to the
+//! dock, and leaving the folder it is in; one on nothing, a menu to sort the
+//! tiles by name again.
 
 use std::rc::Rc;
 
@@ -121,17 +121,74 @@ impl AppGrid {
         let click = gtk::GestureClick::builder()
             .button(gdk::BUTTON_SECONDARY)
             .build();
-        let (weak, tile) = (Rc::downgrade(self), tile.clone());
+        let (weak, menu_tile) = (Rc::downgrade(self), tile.clone());
         click.connect_pressed(move |click, _, _, _| {
             if let (Some(grid), Some(button)) = (weak.upgrade(), click.widget()) {
                 click.set_state(gtk::EventSequenceState::Claimed);
-                let popover = gtk::PopoverMenu::from_model(Some(&grid.menu_of(&tile, in_folder)));
-                popover.set_parent(&button);
-                popover.set_position(gtk::PositionType::Bottom);
-                grid.show_menu(popover.upcast_ref());
+                grid.open_menu(&button, &menu_tile, in_folder, true);
             }
         });
         button.add_controller(click);
+
+        let press = gtk::GestureLongPress::builder().touch_only(true).build();
+        let (weak, tile) = (Rc::downgrade(self), tile.clone());
+        press.connect_pressed(move |press, _, _| {
+            if let (Some(grid), Some(button)) = (weak.upgrade(), press.widget()) {
+                grid.held.set(true);
+                grid.long_pressed.set(true);
+                grid.pages_of(in_folder).set_interactive(false);
+                grid.open_menu(&button, &tile, in_folder, false);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        press.connect_end(move |_, _| {
+            if let Some(grid) = weak.upgrade()
+                && grid.held.replace(false)
+            {
+                grid.pages_of(in_folder).set_interactive(true);
+                // Once the click of the finger lifting would have come.
+                let weak = Rc::downgrade(&grid);
+                glib::idle_add_local_once(move || {
+                    if let Some(grid) = weak.upgrade() {
+                        grid.long_pressed.set(false);
+                    }
+                });
+            }
+        });
+        button.add_controller(press);
+    }
+
+    fn pages_of(&self, in_folder: bool) -> &adw::Carousel {
+        if in_folder {
+            &self.folder_pages
+        } else {
+            &self.carousel
+        }
+    }
+
+    fn open_menu(self: &Rc<Self>, button: &gtk::Widget, tile: &Tile, in_folder: bool, grabs: bool) {
+        let popover = gtk::PopoverMenu::from_model(Some(&self.menu_of(tile, in_folder)));
+        popover.set_autohide(grabs);
+        popover.set_parent(button);
+        popover.set_position(gtk::PositionType::Bottom);
+        self.show_menu(popover.upcast_ref());
+    }
+
+    pub(super) fn tile_clicked(&self) -> bool {
+        if self.long_pressed.replace(false) {
+            return false;
+        }
+        if self.menu_open.get() {
+            self.close_menu();
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn close_menu(&self) {
+        if let Some(popover) = self.menu.take() {
+            popover.popdown();
+        }
     }
 
     fn menu_of(&self, tile: &Tile, in_folder: bool) -> gio::Menu {
@@ -176,6 +233,7 @@ impl AppGrid {
         popover.connect_closed(move |popover| {
             if let Some(grid) = weak.upgrade() {
                 grid.menu_open.set(false);
+                grid.menu.take();
             }
             let popover = popover.clone();
             glib::idle_add_local_once(move || {
@@ -185,6 +243,7 @@ impl AppGrid {
             });
         });
         self.menu_open.set(true);
+        self.menu.replace(Some(popover.clone()));
         menu::dress(&self.shell, popover, Opens::Downward);
         popover.popup();
     }
