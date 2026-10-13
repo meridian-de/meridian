@@ -252,7 +252,7 @@ pub fn output_elements(
         );
     }
     if let Some(icon) = &shell.drag_icon {
-        painter.drag_icon(icon, shell.pointer);
+        painter.drag_icon(icon, shell.drag_finger.map_or(shell.pointer, |(_, at)| at));
     }
     for placed in shell.method_popups() {
         painter.method_popup(&placed.popup.surface, placed.place.loc);

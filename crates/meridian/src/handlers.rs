@@ -21,7 +21,7 @@ use smithay::{
         Seat, SeatHandler, SeatState,
         dnd::{DnDGrab, DndGrabHandler, DndTarget, GrabType, Source},
         keyboard::LedState,
-        pointer::{CursorImageStatus, Focus, PointerHandle},
+        pointer::{CursorImageStatus, Focus},
     },
     output::Output,
     reexports::{
@@ -282,6 +282,7 @@ impl DndGrabHandler for State {
             self.play_drag_icon_leaving();
         }
         self.shell.drag_icon = None;
+        self.shell.drag_finger = None;
         self.drag_ending = None;
         self.carried = None;
     }
@@ -289,6 +290,7 @@ impl DndGrabHandler for State {
     fn cancelled(&mut self, _seat: Seat<Self>, _location: Point<f64, Logical>) {
         self.play_drag_icon_leaving();
         self.shell.drag_icon = None;
+        self.shell.drag_finger = None;
         self.drag_ending = None;
         self.carried = None;
     }
@@ -303,9 +305,18 @@ impl WaylandDndGrabHandler for State {
         serial: Serial,
         grab: GrabType,
     ) {
-        let pointer = seat.get_pointer();
-        let start = pointer.as_ref().and_then(PointerHandle::grab_start_data);
-        let (GrabType::Pointer, Some(pointer), Some(start)) = (grab, pointer, start) else {
+        // Taken by the pointer or a finger, from where it went down.
+        let start = match grab {
+            GrabType::Pointer => seat
+                .get_pointer()
+                .and_then(|pointer| pointer.grab_start_data())
+                .map(|start| (start.location, None)),
+            GrabType::Touch => seat
+                .get_touch()
+                .and_then(|touch| touch.grab_start_data())
+                .map(|start| (start.location, Some(start))),
+        };
+        let Some((from, touch_start)) = start else {
             source.cancel();
             return;
         };
@@ -318,8 +329,9 @@ impl WaylandDndGrabHandler for State {
         self.shell.drag_icon = icon.map(|surface| DragIcon {
             surface,
             offset: Point::default(),
-            home: (!thrown_away).then_some(start.location),
+            home: (!thrown_away).then_some(from),
         });
+        self.shell.drag_finger = touch_start.as_ref().map(|start| (start.slot, from));
         // The drag holds the pointer now, not the menus it came out of.
         self.menu_press = None;
         if let Some(source) = (&source as &dyn std::any::Any).downcast_ref::<smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource>() {
@@ -327,8 +339,17 @@ impl WaylandDndGrabHandler for State {
         }
         let (source, ending) = RootDrop::new(source);
         self.drag_ending = Some(ending);
-        let grab = DnDGrab::new_pointer(&self.display, start, source, seat);
-        pointer.set_grab(self, grab, serial, Focus::Keep);
+        if let Some(start) = touch_start {
+            if let Some(touch) = seat.get_touch() {
+                let grab = DnDGrab::new_touch(&self.display, start, source, seat);
+                touch.set_grab(self, grab, serial);
+            }
+        } else if let Some(pointer) = seat.get_pointer()
+            && let Some(start) = pointer.grab_start_data()
+        {
+            let grab = DnDGrab::new_pointer(&self.display, start, source, seat);
+            pointer.set_grab(self, grab, serial, Focus::Keep);
+        }
     }
 }
 
@@ -632,7 +653,10 @@ impl State {
         if !self.shell.desktop.animations.enabled || self.locked() {
             return;
         }
-        let pointer = self.shell.pointer;
+        let pointer = self
+            .shell
+            .drag_finger
+            .map_or(self.shell.pointer, |(_, at)| at);
         let origin = (pointer + icon.offset.to_f64()).to_i32_round();
         let Some(snapshot) =
             self.backend

@@ -106,6 +106,10 @@ pub enum Heard {
     Pressed {
         serial: u32,
     },
+    /// A finger came down on one of its windows.
+    Touched {
+        serial: u32,
+    },
     /// It holds idle off, until the test lets go of this.
     HoldingIdle(ZwpIdleInhibitorV1),
     /// What the pointer did over its windows, when it listens for that.

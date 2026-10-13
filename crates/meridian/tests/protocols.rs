@@ -3,7 +3,7 @@ mod support;
 use std::collections::BTreeSet;
 
 use meridian::{
-    control::{PointerAction, Request, Sandbox as Identity},
+    control::{Fake, PointerAction, Request, Sandbox as Identity, TouchAction},
     settings::Animations,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -317,6 +317,42 @@ fn text_dragged_from_one_window_drops_on_another() {
     });
     session.settle();
     pointer(&session, PointerAction::Release(BTN_LEFT));
+    dropped.wait_for("the drop", |heard| {
+        *heard == Dragged::Dropped("meridian-drag".to_owned())
+    });
+    dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+}
+
+#[test]
+fn text_dragged_by_a_finger_drops_on_another_window() {
+    let session = Session::start();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let [(source, source_id), (target, target_id)] = side_by_side(&session);
+    session.settle();
+    let dropped = dnd::accept(&surface(&target));
+    let (from, to) = (center(&session, source_id), center(&session, target_id));
+    let at = |(x, y): (i32, i32)| (f64::from(x), f64::from(y));
+    let mark = source.heard().mark();
+    let (x, y) = at(from);
+    session.request(Request::Touch(TouchAction::Down { finger: 0, x, y }));
+    let Heard::Touched { serial } = source.heard().wait_since(mark, "the finger", |heard| {
+        matches!(heard, Heard::Touched { .. })
+    }) else {
+        unreachable!()
+    };
+    let dragging = dnd::drag_offering(&surface(&source), serial, "meridian-drag", None, &[]);
+    for step in 1..=8 {
+        let (x, y) = at((
+            from.0 + (to.0 - from.0) * step / 8,
+            from.1 + (to.1 - from.1) * step / 8,
+        ));
+        session.request(Request::Touch(TouchAction::Move { finger: 0, x, y }));
+    }
+    dropped.wait_for("the drag over the target", |heard| {
+        *heard == Dragged::Entered
+    });
+    session.settle();
+    session.request(Request::Touch(TouchAction::Up { finger: 0 }));
     dropped.wait_for("the drop", |heard| {
         *heard == Dragged::Dropped("meridian-drag".to_owned())
     });

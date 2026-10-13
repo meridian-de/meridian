@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
-    backend::renderer::element::RenderElementStates,
+    backend::{input::TouchSlot, renderer::element::RenderElementStates},
     desktop::{
         LayerSurface, PopupGrab, PopupManager, layer_map_for_output,
         utils::{
@@ -288,8 +288,10 @@ pub struct Shell {
     pub locked: Option<Locked>,
     /// Where the pointer is, in the layout.
     pub pointer: Point<f64, Logical>,
-    /// What a client drags, drawn at the pointer.
+    /// What a client drags, drawn at the pointer, or at the finger carrying
+    /// the drag while one does.
     pub drag_icon: Option<DragIcon>,
+    pub drag_finger: Option<(TouchSlot, Point<f64, Logical>)>,
     /// X11 menus and tooltips shown, bottom to top, drawn over the windows
     /// where they put themselves.
     pub x11_menus: Vec<X11Surface>,

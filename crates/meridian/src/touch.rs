@@ -102,13 +102,26 @@ impl State {
     }
 
     fn touch_motion(&mut self, id: u32, hit: SurfaceHit, at: Point<f64, Logical>, time: InputTime) {
+        // A finger carrying a drag is over whatever is under it now.
+        let carrying = self
+            .shell
+            .drag_finger
+            .as_mut()
+            .filter(|(slot, _)| *slot == Some(id).into());
+        let hit = if let Some((_, finger)) = carrying {
+            *finger = at;
+            self.queue_frame();
+            self.surface_under(at)
+        } else {
+            Some(hit)
+        };
         if let Some(touch) = self.seat.get_touch() {
             let event = MotionEvent {
                 slot: Some(id).into(),
                 location: at,
                 time,
             };
-            touch.motion(self, Some(hit), &event);
+            touch.motion(self, hit, &event);
         }
     }
 

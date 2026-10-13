@@ -2064,6 +2064,9 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wl_touch::Event::Down { serial, .. } = event {
+            client.hear(Heard::Touched { serial });
+        }
         let touching = match event {
             wl_touch::Event::Down { id, x, y, .. } => Touching::Down { id, x, y },
             wl_touch::Event::Motion { id, x, y, .. } => Touching::Motion { id, x, y },
