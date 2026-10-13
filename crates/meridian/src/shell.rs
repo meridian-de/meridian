@@ -1034,9 +1034,33 @@ impl State {
         let Some(window) = self.shell.window(id) else {
             return;
         };
-        // Held maximized, it stays so, its client told again.
-        let held = !matches!(fit, Fit::Maximized { .. }) && self.held_maximized(id);
-        if held || window.fit == fit && window.fullscreen_on == fullscreen {
+        // Held maximized, it stays or becomes so, whatever else is asked:
+        // one fullscreen as tablet mode began is maximized coming out.
+        let fit = if !matches!(fit, Fit::Maximized { .. }) && self.held_maximized(id) {
+            let held = match &window.fit {
+                Fit::Maximized { .. } => Some(window.fit.clone()),
+                Fit::Tiled { output, tile } => Some(Fit::Maximized {
+                    output: output.clone(),
+                    from: Some(*tile),
+                }),
+                Fit::Floating => self
+                    .home_output(window)
+                    .map(|output| Fit::Maximized { output, from: None }),
+            };
+            let Some(held) = held else {
+                return;
+            };
+            if !window.maximized() {
+                self.maximized_for_tablet(id);
+            }
+            held
+        } else {
+            fit
+        };
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        if window.fit == fit && window.fullscreen_on == fullscreen {
             if window.configured() {
                 window.configure_anyway();
             }

@@ -215,6 +215,10 @@ impl State {
             return;
         }
         self.set_maximized(id, true);
+        self.maximized_for_tablet(id);
+    }
+
+    pub(crate) fn maximized_for_tablet(&mut self, id: WindowId) {
         self.tablet_mode.maximized.insert(id);
     }
 

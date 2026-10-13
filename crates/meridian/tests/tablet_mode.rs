@@ -1,10 +1,10 @@
 mod support;
 
-use std::time::Duration;
+use std::{thread, time::Duration};
 
 use meridian::{
-    control::{Chassis, Event, Fake, Request, Response, Switch},
-    settings::TabletSetting,
+    control::{Chassis, Event, Fake, PointerAction, Request, Response, Switch},
+    settings::{TabletSetting, WindowButton},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
@@ -181,4 +181,54 @@ fn the_desktop_icons_are_out_of_sight_in_tablet_mode() {
     assert!(close_to(at(&session), BACKGROUND), "the icons shown");
     hold_tablet_mode(&session, false);
     assert!(close_to(at(&session), [0x30, 0xA0, 0x40]), "the icons gone");
+}
+
+#[test]
+fn a_window_fullscreen_as_tablet_mode_begins_comes_out_of_it_maximized() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("app", 0x3584E4).size(300, 200));
+    session.move_window(window.id, 100, 80);
+    session.settle();
+    let before = frame(&session.window(window.id));
+    session.fullscreen(window.id, Switch::On);
+    session.settle();
+    hold_tablet_mode(&session, true);
+    session.fullscreen(window.id, Switch::Off);
+    session.settle();
+    let shown = session.window(window.id);
+    assert!(!shown.fullscreen && shown.maximized);
+    hold_tablet_mode(&session, false);
+    wait_until(
+        || {
+            let window = session.window(window.id);
+            !window.maximized && frame(&window) == before
+        },
+        "the window back where it was",
+    );
+}
+
+#[test]
+fn a_window_held_maximized_in_tablet_mode_offers_no_snap_layouts() {
+    let session = Session::start();
+    session.change_settings(|desktop| {
+        desktop.look.buttons.right = vec![WindowButton::Close, WindowButton::Maximize];
+    });
+    hold_tablet_mode(&session, true);
+    let (_client, window) = session.open_window(Solid::new("app", 0x3584E4).size(300, 200));
+    session.settle();
+    let (x, y, width, _) = frame(&session.window(window.id));
+    let maximize = (x + width - 52, y + 20);
+    // Where the layouts under the button would show.
+    let under = (maximize.0 - 40, maximize.1 + 80);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(maximize.0),
+        y: f64::from(maximize.1),
+    }));
+    thread::sleep(Duration::from_millis(500));
+    session.settle();
+    let shown = session.screenshot().pixel(under.0, under.1);
+    assert!(
+        close_to(shown, [0x35, 0x84, 0xE4]),
+        "layouts shown: {shown:?}"
+    );
 }
