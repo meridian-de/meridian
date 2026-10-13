@@ -579,7 +579,7 @@ impl State {
                         height: usable.size.h,
                     },
                     adaptive_sync: head.refresh_following,
-                    hdr: false,
+                    hdr: self.backend.hdr(output) == Some(true),
                     ten_bit: self.backend.ten_bit(output) == Some(true),
                     tearing: self.tearing(output),
                     pointer: under_pointer.as_ref() == Some(output),

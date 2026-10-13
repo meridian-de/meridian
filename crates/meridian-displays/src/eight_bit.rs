@@ -5,7 +5,7 @@
 use gio::prelude::*;
 use glib::Variant;
 
-use crate::layouts::{Identity, SCHEMA};
+use crate::layouts::{Identity, settings_with};
 
 pub const KEY: &str = "eight-bit";
 
@@ -49,15 +49,9 @@ pub fn is_held(held: &[Identity], identity: &Identity) -> bool {
 /// Keeps whether each display shows 10 bits. False when the schema is not
 /// installed.
 pub fn save(ten_bit: &[(Identity, bool)]) -> bool {
-    let Some(schema) =
-        gio::SettingsSchemaSource::default().and_then(|source| source.lookup(SCHEMA, true))
-    else {
+    let Some(settings) = settings_with(KEY) else {
         return false;
     };
-    if !schema.has_key(KEY) {
-        return false;
-    }
-    let settings = gio::Settings::new(SCHEMA);
     let mut held = from_variant(&settings.value(KEY)).unwrap_or_default();
     for (identity, on) in ten_bit {
         held.retain(|kept| !kept.same_as(identity));

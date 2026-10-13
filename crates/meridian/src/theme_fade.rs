@@ -14,7 +14,7 @@ use smithay::{
 
 use crate::{
     animation::{Animated, Spring},
-    render::glass::Panes,
+    render::{glass::Panes, target::Target},
     settings::Look,
     state::State,
 };
@@ -79,8 +79,14 @@ impl State {
         for output in outputs {
             let gpu = self.backend.gpu_mut();
             // Glass drawn afresh, as the picture is drawn once.
-            let elements =
-                gpu.output_elements(&output, &mut self.shell, now, false, &mut Panes::default());
+            let elements = gpu.output_elements(
+                &output,
+                &Target::SDR,
+                &mut self.shell,
+                now,
+                false,
+                &mut Panes::default(),
+            );
             let clear = self.shell.desktop.look.wallpaper.primary.into();
             if let Some(texture) = gpu.output_texture(&output, clear, &elements) {
                 pictures.push(Picture {

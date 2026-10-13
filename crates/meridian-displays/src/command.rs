@@ -6,6 +6,7 @@ use std::fmt;
 use crate::{
     arrangement::{self, Head, Setup},
     client::{Error, Outputs},
+    hdr_peak,
 };
 
 pub const TRANSFORMS: [&str; 8] = [
@@ -20,13 +21,14 @@ pub const TRANSFORMS: [&str; 8] = [
 ];
 
 /// The words a display is set up with, those that take a value first.
-pub const SETTINGS: [&str; 9] = [
+pub const SETTINGS: [&str; 10] = [
     "mode",
     "scale",
     "position",
     "transform",
     "vrr",
     "hdr",
+    "hdr-peak",
     "ten-bit",
     "on",
     "off",
@@ -77,7 +79,14 @@ struct Request {
     position: Option<(i32, i32)>,
     variable_refresh_rate: Option<bool>,
     hdr: Option<bool>,
+    hdr_peak: Option<HdrPeak>,
     ten_bit: Option<bool>,
+}
+
+#[derive(Clone, Copy)]
+enum HdrPeak {
+    Edid,
+    Set(f64),
 }
 
 fn parse_settings(words: &[String], names: &[String]) -> Result<Vec<Request>, Failure> {
@@ -94,7 +103,7 @@ fn parse_settings(words: &[String], names: &[String]) -> Result<Vec<Request>, Fa
         let Some(request) = requests.last_mut() else {
             return Err(Failure::failed(format!("no display {word}")));
         };
-        let takes_value = SETTINGS[..7].contains(&word.as_str());
+        let takes_value = SETTINGS[..8].contains(&word.as_str());
         let value = if takes_value {
             words
                 .next()
@@ -136,6 +145,15 @@ fn parse_settings(words: &[String], names: &[String]) -> Result<Vec<Request>, Fa
             }
             "vrr" => request.variable_refresh_rate = Some(switch(value)?),
             "hdr" => request.hdr = Some(switch(value)?),
+            "hdr-peak" if value == "edid" => request.hdr_peak = Some(HdrPeak::Edid),
+            "hdr-peak" => {
+                let peak = value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|peak| (100.0..=10_000.0).contains(peak))
+                    .ok_or_else(|| Failure::usage(format!("not a peak in cd/m²: {value}")))?;
+                request.hdr_peak = Some(HdrPeak::Set(peak));
+            }
             "ten-bit" => request.ten_bit = Some(switch(value)?),
             _ => {
                 return Err(Failure::usage(format!(
@@ -152,6 +170,7 @@ fn parse_settings(words: &[String], names: &[String]) -> Result<Vec<Request>, Fa
             && request.position.is_none()
             && request.variable_refresh_rate.is_none()
             && request.hdr.is_none()
+            && request.hdr_peak.is_none()
             && request.ten_bit.is_none()
     }) {
         return Err(Failure::usage(format!("nothing to set on {}", bare.name)));
@@ -185,7 +204,41 @@ pub fn set(words: &[String], dry_run: bool, keep: bool) -> Result<(), Failure> {
     let names: Vec<String> = outputs.heads().into_iter().map(|head| head.name).collect();
     let requests = parse_settings(words, &names)?;
     let setups = set_up(&outputs, &requests)?;
-    change(&mut outputs, &setups, dry_run, keep)
+    let mut peaks = Vec::new();
+    for request in &requests {
+        let Some(peak) = request.hdr_peak else {
+            continue;
+        };
+        let head = setups
+            .iter()
+            .map(|setup| &setup.head)
+            .find(|head| head.name == request.name)
+            .ok_or_else(|| Failure::failed(format!("no display {}", request.name)))?;
+        if !head.hdr_capable {
+            return Err(Failure::failed(format!("{} cannot show HDR", head.name)));
+        }
+        // The peak is only ever kept: the compositor follows its key.
+        if !keep {
+            return Err(Failure::usage(
+                "hdr-peak is kept, so it cannot be set --once",
+            ));
+        }
+        let peak = match peak {
+            HdrPeak::Edid => None,
+            HdrPeak::Set(peak) => Some(peak),
+        };
+        peaks.push((head.identity(), peak));
+    }
+    change(&mut outputs, &setups, dry_run, keep)?;
+    if dry_run {
+        return Ok(());
+    }
+    for (identity, peak) in peaks {
+        if !hdr_peak::save(&identity, peak) {
+            return Err(Failure::failed("there are no settings to keep the peak in"));
+        }
+    }
+    Ok(())
 }
 
 /// Every display showing the same, at a resolution they all have.
@@ -267,6 +320,15 @@ fn print_heads(outputs: &mut Outputs, only: Option<&str>, modes: bool) -> Result
                     "unsupported"
                 };
                 println!("  hdr {hdr}");
+                if let Some(peak) = head.hdr_peak {
+                    let note = match (peak.drawn == peak.default, peak.from_edid) {
+                        (true, true) => String::new(),
+                        (true, false) => " (assumed, the EDID gives none)".to_owned(),
+                        (false, true) => format!(" (EDID {})", peak.default),
+                        (false, false) => " (the EDID gives none)".to_owned(),
+                    };
+                    println!("  hdr peak {} cd/m²{note}", peak.drawn);
+                }
                 let ten_bit = match (head.ten_bit_capable, head.ten_bit) {
                     (false, _) => "unsupported",
                     (true, true) => "on",

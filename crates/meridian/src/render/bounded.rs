@@ -30,6 +30,14 @@ impl Bounded {
         self.bounds
     }
 
+    /// The same bounds around what `change` makes of the element.
+    pub fn map(self, change: impl FnOnce(OutputElement) -> OutputElement) -> Self {
+        Self {
+            element: Box::new(change(*self.element)),
+            bounds: self.bounds,
+        }
+    }
+
     fn from(&self, origin: Point<i32, Physical>) -> Rectangle<i32, Physical> {
         Rectangle::new(self.bounds.loc - origin, self.bounds.size)
     }

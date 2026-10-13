@@ -73,11 +73,13 @@ use super::{
     gpu::{Capture, Gpu},
     lease::Leases,
     rhythm::Rhythm,
+    signal::{self, HdrInfo},
 };
 use crate::{
+    color::Description,
     night_light,
     outputs::gamma::Ramps,
-    render::{OutputElement, glass::Panes},
+    render::{OutputElement, glass::Panes, target::Target},
     settings::{AccelProfile, ClickMethod, Input, SendEvents},
     state::{FRAME, Shell, State, refresh_period},
     window::WindowId,
@@ -87,6 +89,7 @@ type Allocator = GbmAllocator<DrmDeviceFd>;
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
 
 const KEY_A_CODE: u32 = 30;
+const SDR_WHITE: f64 = 203.0;
 /// Formats the displays are scanned out in, preferred first: ten bits a
 /// channel where the GPU and display take them, eight where not.
 const COLOR_FORMATS: [Fourcc; 4] = [
@@ -98,7 +101,7 @@ const COLOR_FORMATS: [Fourcc; 4] = [
 const TEN_BIT_FORMATS: [Fourcc; 2] = [Fourcc::Argb2101010, Fourcc::Abgr2101010];
 const EIGHT_BIT_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Abgr8888];
 
-const CONNECTOR_STATE: &[&str] = &["CRTC_ID"];
+const CONNECTOR_STATE: &[&str] = &["CRTC_ID", "Colorspace", "HDR_OUTPUT_METADATA"];
 const CRTC_STATE: &[&str] = &["ACTIVE", "VRR_ENABLED"];
 const PLANE_STATE: &[&str] = &[
     "FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H",
@@ -137,6 +140,7 @@ pub struct Tty {
     devices: Vec<libinput::Device>,
     console: Console,
     warmth: f64,
+    sdr_white: f64,
     held: Option<Instant>,
     log: Option<FlipLog>,
 }
@@ -165,6 +169,8 @@ struct Screen {
     dark: bool,
     gamma: Option<Ramps>,
     ten_bit: Option<bool>,
+    hdr: Option<ScreenHdr>,
+    target: Target,
     captures: Vec<Capture>,
     panes: Panes,
     game: Option<(WindowId, u64)>,
@@ -179,6 +185,94 @@ struct Screen {
     sequence: Option<u64>,
     rhythm: Rhythm,
     longest: Duration,
+}
+
+#[derive(Debug)]
+struct ScreenHdr {
+    info: HdrInfo,
+    peak: Option<f64>,
+    on: bool,
+    picture: f64,
+}
+
+impl ScreenHdr {
+    fn of(device: &DrmDevice, connector: connector::Handle) -> Option<Self> {
+        Some(Self {
+            info: signal::hdr_info(device, connector)?,
+            peak: None,
+            on: false,
+            picture: 1.0,
+        })
+    }
+
+    fn levels(&self) -> (f64, f64) {
+        (self.info.black, self.peak.unwrap_or(self.info.peak))
+    }
+}
+
+impl Screen {
+    fn hdr_on(&self) -> bool {
+        self.hdr.as_ref().is_some_and(|hdr| hdr.on)
+    }
+
+    /// Takes the signal as whoever had the display last left it, so that
+    /// going between the login screen and a session does not blank it: HDR
+    /// stays HDR where it is shown at 10 bits, else goes back to SDR. While
+    /// in front, the signal is set and the display shaded at `warmth`.
+    fn adopt(&mut self, device: &DrmDevice, sdr_white: f64, warmth: Option<f64>) {
+        let connectors = self.connectors();
+        let signalled = connectors
+            .iter()
+            .any(|&connector| signal::signalled(device, connector));
+        let shown = signalled && self.ten_bit == Some(true);
+        if let Some(hdr) = &mut self.hdr {
+            hdr.on = shown;
+        }
+        self.retarget(sdr_white);
+        let Some(warmth) = warmth else {
+            return;
+        };
+        if signalled && !self.hdr_on() {
+            for &connector in &connectors {
+                if let Err(error) = signal::signal(device, connector, None) {
+                    warn!("{} may stay in HDR: {error}", self.output.name());
+                }
+            }
+        }
+        shade(device, self, warmth);
+    }
+
+    fn let_go(&self, device: &DrmDevice) {
+        let neutral = f64::from(night_light::NEUTRAL);
+        match self.hdr.as_ref().filter(|hdr| hdr.on) {
+            Some(hdr) => {
+                if let Err(error) = signal::pq_lut(device, self.crtc, hdr.levels(), [1.0; 3]) {
+                    warn!("{} is left without HDR: {error}", self.output.name());
+                }
+            }
+            None => warm(device, self.crtc, neutral),
+        }
+    }
+
+    fn connectors(&self) -> Vec<connector::Handle> {
+        self.drm
+            .with_compositor(|compositor| compositor.current_connectors().into_iter().collect())
+    }
+
+    fn retarget(&mut self, sdr_white: f64) {
+        let target = match self.hdr.as_ref().filter(|hdr| hdr.on) {
+            Some(hdr) => {
+                let (black, peak) = hdr.levels();
+                Target::of(Description::hdr(black, peak, sdr_white.min(peak)))
+            }
+            None => Target::SDR,
+        };
+        if target != self.target {
+            self.target = target;
+            // What is drawn changes color without changing otherwise.
+            self.drm.reset_buffers();
+        }
+    }
 }
 
 #[derive(Default, PartialEq)]
@@ -300,6 +394,9 @@ fn kind(element: &OutputElement) -> &'static str {
         OutputElement::Lamp(_) => "lamp",
         OutputElement::Loupe(_) => "loupe",
         OutputElement::Bounded(_) => "bounded",
+        OutputElement::TargetedSurface(_) => "surface:targeted",
+        OutputElement::TargetedBuffer(_) => "buffer:targeted",
+        OutputElement::TargetedTexture(_) => "texture:targeted",
         OutputElement::_GenericCatcher(_) => "other",
     }
 }
@@ -413,6 +510,7 @@ impl Tty {
             devices: Vec::new(),
             console,
             warmth: f64::from(night_light::NEUTRAL),
+            sdr_white: SDR_WHITE,
             held: None,
             log,
         })
@@ -425,8 +523,8 @@ impl Tty {
         if !self.session.is_active() {
             return;
         }
-        for screen in self.screens.iter().filter(|screen| screen.gamma.is_none()) {
-            warm(self.outputs.device(), screen.crtc, kelvin);
+        for screen in &self.screens {
+            shade(self.outputs.device(), screen, kelvin);
         }
     }
 
@@ -445,7 +543,8 @@ impl Tty {
     }
 
     /// Shows a display through an app's gamma ramps, or with none at the
-    /// night light's warmth again.
+    /// night light's warmth again. Refused in HDR, whose LUT makes the
+    /// signal.
     pub fn set_gamma(&mut self, output: &Output, ramps: Option<Ramps>) -> bool {
         let Some(screen) = self
             .screens
@@ -454,6 +553,9 @@ impl Tty {
         else {
             return false;
         };
+        if ramps.is_some() && screen.hdr_on() {
+            return false;
+        }
         screen.gamma = ramps;
         !self.session.is_active() || shade(self.outputs.device(), screen, self.warmth)
     }
@@ -560,6 +662,9 @@ impl Tty {
         if screen.ten_bit.is_none() {
             return Err(anyhow!("{} cannot show 10 bits a channel", output.name()));
         }
+        if !on && screen.hdr_on() {
+            return Err(anyhow!("{} shows HDR, which needs 10 bits", output.name()));
+        }
         let formats = if on {
             TEN_BIT_FORMATS
         } else {
@@ -590,6 +695,114 @@ impl Tty {
         screen.ten_bit = Some(on);
         hold_link(self.outputs.device(), screen, on);
         Ok(())
+    }
+
+    pub fn target(&self, output: &Output) -> Target {
+        self.screens
+            .iter()
+            .find(|screen| screen.output == *output)
+            .map_or(Target::SDR, |screen| screen.target)
+    }
+
+    /// Whether an output shows HDR; none where it cannot.
+    pub fn hdr(&self, output: &Output) -> Option<bool> {
+        self.screens
+            .iter()
+            .find(|screen| screen.output == *output)?
+            .hdr
+            .as_ref()
+            .map(|hdr| hdr.on)
+    }
+
+    /// The peak an output in HDR is drawn up to, in cd/m², the one it is
+    /// drawn up to without one set, and whether its EDID gives that; none
+    /// where it cannot show HDR.
+    pub fn hdr_peak(&self, output: &Output) -> Option<(f64, f64, bool)> {
+        let screen = self
+            .screens
+            .iter()
+            .find(|screen| screen.output == *output)?;
+        let hdr = screen.hdr.as_ref()?;
+        Some((hdr.levels().1, hdr.info.peak, hdr.info.peak_said))
+    }
+
+    /// How much of its light an output in HDR shows, from 0 to 1; none
+    /// where it cannot show HDR.
+    pub fn picture_brightness(&self, output: &Output) -> Option<f64> {
+        let screen = self
+            .screens
+            .iter()
+            .find(|screen| screen.output == *output)?;
+        Some(screen.hdr.as_ref()?.picture)
+    }
+
+    /// Dims the picture of an output in HDR to `level` of its light.
+    pub fn set_picture_brightness(&mut self, output: &Output, level: f64) -> anyhow::Result<()> {
+        let active = self.session.is_active();
+        let device = self.outputs.device();
+        let screen = self
+            .screens
+            .iter_mut()
+            .find(|screen| screen.output == *output)
+            .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
+        let Some(hdr) = &mut screen.hdr else {
+            return Err(anyhow!("{} cannot show HDR", output.name()));
+        };
+        hdr.picture = level.clamp(0.0, 1.0);
+        if active && screen.hdr_on() {
+            shade(device, screen, self.warmth);
+        }
+        Ok(())
+    }
+
+    /// Switches an output to HDR, 10 bits a channel and all, or back. A
+    /// modeset.
+    pub fn set_hdr(&mut self, output: &Output, on: bool) -> anyhow::Result<()> {
+        if !self.session.is_active() {
+            return Err(anyhow!("the displays are with another session"));
+        }
+        let index = self
+            .screens
+            .iter()
+            .position(|screen| screen.output == *output)
+            .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
+        let Some(info) = self.screens[index].hdr.as_ref().map(|hdr| hdr.info) else {
+            return Err(anyhow!("{} cannot show HDR", output.name()));
+        };
+        if on {
+            self.set_ten_bit(output, true)?;
+        }
+        let device = self.outputs.device();
+        let screen = &mut self.screens[index];
+        for connector in screen.connectors() {
+            signal::signal(device, connector, on.then_some(&info))?;
+        }
+        if let Some(hdr) = &mut screen.hdr {
+            hdr.on = on;
+        }
+        screen.retarget(self.sdr_white);
+        shade(device, screen, self.warmth);
+        Ok(())
+    }
+
+    /// Where SDR white sits on the outputs in HDR, in cd/m², and the peak
+    /// each is drawn up to in place of its EDID's, as `peak` has it.
+    pub fn set_hdr_levels(&mut self, sdr_white: f64, peak: impl Fn(&Output) -> Option<f64>) {
+        self.sdr_white = sdr_white;
+        let active = self.session.is_active();
+        for screen in &mut self.screens {
+            let wanted = peak(&screen.output);
+            let Some(hdr) = &mut screen.hdr else {
+                continue;
+            };
+            let changed = hdr.peak != wanted;
+            hdr.peak = wanted;
+            let target = screen.target;
+            screen.retarget(sdr_white);
+            if active && (changed || target != screen.target) && screen.hdr_on() {
+                shade(self.outputs.device(), screen, self.warmth);
+            }
+        }
     }
 
     /// Flips a display at its next frame even if nothing in it changed:
@@ -749,6 +962,10 @@ impl Tty {
     /// Queues a frame on every display that shows what it did and has
     /// shown its last one, and hands out the pictures waiting for a frame.
     /// The outputs whose picture changed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each display drawn, held or left dark, and its captures handed out"
+    )]
     pub fn render(&mut self, shell: &mut Shell, now: Instant) -> Vec<Output> {
         let mut changed = Vec::new();
         let active = self.session.is_active();
@@ -770,7 +987,10 @@ impl Tty {
                 continue;
             }
             let started = Instant::now();
-            let clear: Color32F = shell.desktop.look.wallpaper.primary.into();
+            let clear: Color32F = screen
+                .target
+                .color(Color32F::from(shell.desktop.look.wallpaper.primary).components())
+                .into();
             let period = refresh_period(&screen.output).unwrap_or(FRAME);
             let following = screen
                 .drm
@@ -778,9 +998,14 @@ impl Tty {
             // Drawn as it will be when shown, so motion keeps an even pace
             // however late after a refresh drawing starts.
             let at = shown_at(now, screen.refreshed, period, following);
-            let elements =
-                self.gpu
-                    .output_elements(&screen.output, shell, at, true, &mut screen.panes);
+            let elements = self.gpu.output_elements(
+                &screen.output,
+                &screen.target,
+                shell,
+                at,
+                true,
+                &mut screen.panes,
+            );
             if screen.dark {
                 screen.dark = false;
                 screen.forget_queued();
@@ -844,6 +1069,7 @@ impl Tty {
             self.gpu.hand_out(
                 &mut screen.captures,
                 &screen.output,
+                &screen.target,
                 shell,
                 at,
                 &elements,
@@ -911,12 +1137,18 @@ impl Drop for Tty {
     fn drop(&mut self) {
         let active = self.session.is_active();
         if active {
+            // The console is handed the displays in SDR.
+            let console = !self.console.values.is_empty();
             for screen in &self.screens {
-                warm(
-                    self.outputs.device(),
-                    screen.crtc,
-                    f64::from(night_light::NEUTRAL),
-                );
+                if console {
+                    warm(
+                        self.outputs.device(),
+                        screen.crtc,
+                        f64::from(night_light::NEUTRAL),
+                    );
+                } else {
+                    screen.let_go(self.outputs.device());
+                }
             }
         }
         // Away, the frames shown may still be ours, whoever has the displays
@@ -1033,8 +1265,13 @@ impl Screen {
         // covers it changes flickers on some drivers, cursor and all. Any
         // format the primary plane takes, as games drawing opaque hand over
         // XRGB buffers, never the ARGB ones composited into.
-        let flags =
-            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY | FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT;
+        // In HDR nothing is shown as a client drew it: it is converted as it
+        // is drawn, and the CRTC's LUT takes what is drawn as gamma 2.2.
+        let flags = if self.target.sdr.is_some() {
+            FrameFlags::empty()
+        } else {
+            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY | FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
+        };
         let drawn = match self.drm.render_frame(renderer, elements, clear, flags) {
             Ok(frame) => {
                 if frame.needs_sync()
@@ -1130,8 +1367,9 @@ impl State {
             self.output_plugged(output);
         }
         if !plugged.is_empty() {
-            self.restore_layout();
+            self.follow_hdr_levels();
             self.restore_ten_bit();
+            self.restore_layout();
         }
     }
 
@@ -1196,11 +1434,7 @@ impl State {
                 tty.hold_leases(true);
                 // Whoever has the displays next finds them as they are.
                 for screen in &tty.screens {
-                    warm(
-                        tty.outputs.device(),
-                        screen.crtc,
-                        f64::from(night_light::NEUTRAL),
-                    );
+                    screen.let_go(tty.outputs.device());
                 }
                 tty.outputs.pause();
             }
@@ -1216,16 +1450,16 @@ impl State {
                 for screen in &mut tty.screens {
                     screen.forget_queued();
                     screen.drm.reset_buffers();
-                    shade(tty.outputs.device(), screen, tty.warmth);
-                    // Another session may have left the link otherwise.
-                    if let Some(on) = screen.ten_bit {
-                        hold_link(tty.outputs.device(), screen, on);
-                    }
+                    screen.adopt(tty.outputs.device(), tty.sdr_white, Some(tty.warmth));
                 }
                 tty.hold_leases(false);
                 self.tty_scan();
                 self.tty_take_up_undriven();
                 self.curtain_returning();
+                // Another session may have left the link otherwise, and one
+                // started away from the front could not set it.
+                self.restore_ten_bit();
+                self.restore_hdr();
             }
         }
     }
@@ -1248,8 +1482,9 @@ impl State {
             self.output_plugged(output);
         }
         if !plugged.is_empty() {
-            self.restore_layout();
+            self.follow_hdr_levels();
             self.restore_ten_bit();
+            self.restore_layout();
         }
     }
 
@@ -1322,6 +1557,10 @@ impl State {
 }
 
 impl Tty {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a display's output, its driving, depth and signal, set up in turn"
+    )]
     fn connect(&mut self, connector: &connector::Info, crtc: crtc::Handle) -> Option<Output> {
         let name = format!(
             "{}-{}",
@@ -1387,12 +1626,13 @@ impl Tty {
             )
             .inspect_err(|error| warn!("{} cannot be driven: {error}", output.name()))
             .ok()?;
-        warm(self.outputs.device(), crtc, self.warmth);
-        let ten_bit = (takes_ten_bits(self.outputs.device(), connector.handle())
+        let device = self.outputs.device();
+        let ten_bit = (takes_ten_bits(device, connector.handle())
             && TEN_BIT_FORMATS.contains(&drm.format()))
         .then_some(true);
+        let hdr = ten_bit.and_then(|_| ScreenHdr::of(device, connector.handle()));
         let scanout = self.scanout_feedback(&drm);
-        self.screens.push(Screen {
+        let mut screen = Screen {
             output: output.clone(),
             crtc,
             modes,
@@ -1404,6 +1644,8 @@ impl Tty {
             dark: false,
             gamma: None,
             ten_bit,
+            hdr,
+            target: Target::SDR,
             captures: Vec::new(),
             panes: Panes::default(),
             game: None,
@@ -1418,7 +1660,10 @@ impl Tty {
             sequence: None,
             rhythm: Rhythm::default(),
             longest: longest_wait(self.outputs.device(), connector.handle()),
-        });
+        };
+        let warmth = self.session.is_active().then_some(self.warmth);
+        screen.adopt(self.outputs.device(), self.sdr_white, warmth);
+        self.screens.push(screen);
         Some(output)
     }
 
@@ -1486,6 +1731,12 @@ fn longest_wait(device: &DrmDevice, connector: connector::Handle) -> Duration {
 }
 
 fn shade(device: &DrmDevice, screen: &Screen, kelvin: f64) -> bool {
+    if let Some(hdr) = screen.hdr.as_ref().filter(|hdr| hdr.on) {
+        let gains = night_light::gains(kelvin).map(|gain| gain * hdr.picture);
+        return signal::pq_lut(device, screen.crtc, hdr.levels(), gains)
+            .inspect_err(|error| warn!("{} is shown without HDR: {error}", screen.output.name()))
+            .is_ok();
+    }
     let Some([red, green, blue]) = &screen.gamma else {
         warm(device, screen.crtc, kelvin);
         return true;

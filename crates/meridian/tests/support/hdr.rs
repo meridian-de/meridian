@@ -36,6 +36,8 @@ pub enum Heard {
     Enabled(bool),
     TenBitCapable(bool),
     TenBit(bool),
+    Peak(u32, u32, bool),
+    PictureBrightness(u32),
     Done,
     Failed,
     Gone,
@@ -56,7 +58,7 @@ impl Follower {
         let connection = Connection::from_socket(stream).expect("a connection");
         let (globals, queue) = registry_queue_init::<Heards>(&connection).expect("the globals");
         let manager: MeridianHdrManagerV1 = globals
-            .bind(&queue.handle(), 2..=2, ())
+            .bind(&queue.handle(), 3..=3, ())
             .expect("meridian_hdr_manager_v1");
         let display = manager.get_display(name.to_owned(), &queue.handle(), ());
         Self {
@@ -68,6 +70,10 @@ impl Follower {
 
     pub fn set_enabled(&self, enabled: bool) {
         self.display.set_enabled(u32::from(enabled));
+    }
+
+    pub fn set_picture_brightness(&self, level: u32) {
+        self.display.set_picture_brightness(level);
     }
 
     pub fn set_ten_bit(&self, enabled: bool) {
@@ -98,6 +104,14 @@ impl Dispatch<MeridianHdrDisplayV1, ()> for Heards {
                 Heard::TenBitCapable(capable != 0)
             }
             meridian_hdr_display_v1::Event::TenBit { enabled } => Heard::TenBit(enabled != 0),
+            meridian_hdr_display_v1::Event::Peak {
+                peak,
+                default_peak,
+                from_edid,
+            } => Heard::Peak(peak, default_peak, from_edid != 0),
+            meridian_hdr_display_v1::Event::PictureBrightness { level } => {
+                Heard::PictureBrightness(level)
+            }
             meridian_hdr_display_v1::Event::Done => Heard::Done,
             meridian_hdr_display_v1::Event::Failed => Heard::Failed,
             meridian_hdr_display_v1::Event::Gone => Heard::Gone,

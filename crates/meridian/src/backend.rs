@@ -6,6 +6,7 @@ pub mod headless;
 mod lease;
 pub mod nested;
 mod rhythm;
+mod signal;
 pub mod tty;
 
 use std::time::{Duration, Instant};
@@ -25,7 +26,7 @@ use headless::Headless;
 use nested::Nested;
 use tty::Tty;
 
-use crate::{outputs::gamma::Ramps, settings::Input, state::Shell};
+use crate::{outputs::gamma::Ramps, render::target::Target, settings::Input, state::Shell};
 
 pub enum Backend {
     Headless(Box<Headless>),
@@ -262,6 +263,66 @@ impl Backend {
                 bail!("{} cannot show 10 bits a channel", output.name())
             }
             Self::Tty(tty) => tty.set_ten_bit(output, on),
+        }
+    }
+
+    /// Whether an output shows HDR; none where it cannot.
+    pub fn hdr(&self, output: &Output) -> Option<bool> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.hdr(output),
+        }
+    }
+
+    /// The peak an output in HDR is drawn up to and the one without one
+    /// set, in cd/m², and whether its EDID gives that; none where it cannot
+    /// show HDR.
+    pub fn hdr_peak(&self, output: &Output) -> Option<(f64, f64, bool)> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.hdr_peak(output),
+        }
+    }
+
+    /// What an output is drawn in.
+    pub fn target(&self, output: &Output) -> Target {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => Target::SDR,
+            Self::Tty(tty) => tty.target(output),
+        }
+    }
+
+    /// How much of its light an output in HDR shows, from 0 to 1; none
+    /// where it cannot show HDR.
+    pub fn picture_brightness(&self, output: &Output) -> Option<f64> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.picture_brightness(output),
+        }
+    }
+
+    /// Dims the picture of an output in HDR, for a display whose own
+    /// brightness cannot be set.
+    pub fn set_picture_brightness(&mut self, output: &Output, level: f64) -> anyhow::Result<()> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => bail!("{} cannot show HDR", output.name()),
+            Self::Tty(tty) => tty.set_picture_brightness(output, level),
+        }
+    }
+
+    /// Switches an output to HDR or back.
+    pub fn set_hdr(&mut self, output: &Output, on: bool) -> anyhow::Result<()> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => bail!("{} cannot show HDR", output.name()),
+            Self::Tty(tty) => tty.set_hdr(output, on),
+        }
+    }
+
+    /// Where SDR white sits in HDR, in cd/m², and the peak each output is
+    /// drawn up to in place of its EDID's.
+    pub fn set_hdr_levels(&mut self, sdr_white: f64, peak: impl Fn(&Output) -> Option<f64>) {
+        if let Self::Tty(tty) = self {
+            tty.set_hdr_levels(sdr_white, peak);
         }
     }
 

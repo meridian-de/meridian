@@ -24,7 +24,7 @@ use crate::{
     content_type::content_of,
     settings::{
         displays::{Identity, Kept, kept_in, layout_for},
-        eight_bit,
+        eight_bit, hdr_peak,
     },
     shell::output_area,
     state::State,
@@ -171,18 +171,76 @@ impl State {
         if let Err(error) = self.configure_outputs(settings, false) {
             tracing::warn!("the displays cannot be set up as they were kept: {error}");
         }
+        self.restore_hdr();
+    }
+
+    pub(crate) fn restore_hdr(&mut self) {
+        let connected: Vec<Identity> = self
+            .heads
+            .iter()
+            .map(|head| identity(&head.output))
+            .collect();
+        let Some(layout) = layout_for(&self.shell.desktop.layouts, &connected).cloned() else {
+            return;
+        };
+        if !self.backend.showing() {
+            return;
+        }
+        let outputs: Vec<Output> = self.heads.iter().map(|head| head.output.clone()).collect();
+        for output in outputs {
+            let Some(kept) = kept_in(&layout, &identity(&output)) else {
+                continue;
+            };
+            if self.backend.hdr(&output) == Some(!kept.hdr)
+                && let Err(error) = self.switch_hdr(&output, kept.hdr)
+            {
+                tracing::warn!("{} keeps its dynamic range: {error}", output.name());
+            }
+        }
+        self.hdr_refresh();
+    }
+
+    pub(crate) fn switch_hdr(&mut self, output: &Output, on: bool) -> anyhow::Result<()> {
+        if !on && self.backend.hdr(output) != Some(true) {
+            return Ok(());
+        }
+        self.backend.set_hdr(output, on)?;
+        info!(name = output.name(), hdr = on, "dynamic range");
+        if !on && eight_bit::is_held(&self.shell.desktop.eight_bit, &identity(output)) {
+            self.backend.set_ten_bit(output, false)?;
+        }
+        self.backend.flip_next_frame(output);
+        self.queue_frame();
+        Ok(())
+    }
+
+    pub(crate) fn follow_hdr_levels(&mut self) {
+        let desktop = &self.shell.desktop;
+        if let Some(white) = desktop.sdr_brightness {
+            let peaks = &desktop.hdr_peaks;
+            self.backend
+                .set_hdr_levels(white, |output| hdr_peak::peak_of(peaks, &identity(output)));
+        }
+        self.queue_frame();
+        self.hdr_refresh();
     }
 
     /// Shows 10 bits a color channel on each display that can, but those
     /// held to 8. A display already at its depth is set again all the same,
     /// for the link to it, which another session may have left otherwise.
+    /// The login screen leaves the link as it finds it.
     pub(crate) fn restore_ten_bit(&mut self) {
+        if !self.sets_depth || !self.backend.showing() {
+            return;
+        }
         let outputs: Vec<Output> = self.heads.iter().map(|head| head.output.clone()).collect();
         for output in outputs {
             let Some(on) = self.backend.ten_bit(&output) else {
                 continue;
             };
-            let wanted = !eight_bit::is_held(&self.shell.desktop.eight_bit, &identity(&output));
+            // HDR holds it to 10.
+            let wanted = self.backend.hdr(&output) == Some(true)
+                || !eight_bit::is_held(&self.shell.desktop.eight_bit, &identity(&output));
             match self.backend.set_ten_bit(&output, wanted) {
                 Ok(()) if wanted != on => {
                     info!(name = output.name(), ten_bit = wanted, "colour depth");

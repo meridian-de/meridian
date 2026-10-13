@@ -11,6 +11,11 @@
       <summary>Displays held to 8 bits a colour channel</summary>
       <description>Each by its connector, make, model and serial number. A display that can show 10 bits a channel does unless it is listed here, which holds the link to it to 8 bits as well.</description>
     </key>
+    <key name="hdr-peak" type="a(ssssd)">
+      <default>[]</default>
+      <summary>How bright displays in HDR get at most</summary>
+      <description>Each display by its connector, make, model and serial number, with the peak in cd/m² it is drawn up to in place of the one its EDID says, for displays whose EDID is wrong. What is brighter is eased into that peak.</description>
+    </key>
     <key name="sdr-brightness" type="d">
       <range min="80" max="480"/>
       <default>203</default>

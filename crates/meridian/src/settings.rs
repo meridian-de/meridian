@@ -11,10 +11,10 @@ pub use self::shortcuts::{
     ACTION_NAMES, Action, Modifiers, ShellAction, Shortcut, Side, WorkspaceTarget,
     default_shortcuts, lower, parse_accelerator,
 };
-pub use meridian_displays::eight_bit;
 /// How each set of displays was kept, which `meridian output` and the
 /// settings app keep too.
 pub use meridian_displays::layouts as displays;
+pub use meridian_displays::{eight_bit, hdr_peak};
 
 use crate::animation::Spring;
 
@@ -29,6 +29,12 @@ pub struct Desktop {
     pub layouts: Vec<displays::Layout>,
     /// Displays held to 8 bits a color channel though they could show 10.
     pub eight_bit: Vec<displays::Identity>,
+    /// Where SDR white sits on displays in HDR, in cd/m²; none without the
+    /// displays' settings.
+    pub sdr_brightness: Option<f64>,
+    /// Displays in HDR drawn up to a peak, in cd/m², in place of their
+    /// EDID's.
+    pub hdr_peaks: Vec<(displays::Identity, f64)>,
     /// Displays that have a variable refresh rate turned on use it all the
     /// time, not only while a window fills them.
     pub variable_refresh_rate_always: bool,

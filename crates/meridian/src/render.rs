@@ -7,6 +7,7 @@ pub mod loupe;
 pub mod rounded;
 pub mod shadow;
 pub mod snapshot;
+pub mod target;
 pub mod titlebar;
 pub mod wallpaper;
 
@@ -45,6 +46,7 @@ use self::{
     loupe::{LoupeElement, LoupeShader},
     rounded::{Radii, RoundedRect, RoundedSurface, RoundedTexture, Shaders},
     shadow::{Cast, Shadows, SliceIds},
+    target::{Target, Targeted},
     titlebar::{ButtonIcon, ICON_SIZE, TitlebarShader, TitlebarShape},
     wallpaper::WallpaperShaders,
 };
@@ -94,6 +96,9 @@ smithay::backend::renderer::element::render_elements! {
     Lamp = LampElement,
     Loupe = LoupeElement,
     Bounded = Bounded,
+    TargetedSurface = Targeted<Posed<WaylandSurfaceRenderElement<GlesRenderer>>>,
+    TargetedBuffer = Targeted<MemoryRenderBufferRenderElement<GlesRenderer>>,
+    TargetedTexture = Targeted<TextureRenderElement<GlesTexture>>,
 }
 
 /// What drawing windows takes besides the renderer.
@@ -190,10 +195,15 @@ impl Default for CardIds {
     clippy::too_many_lines,
     reason = "the layers of an output, bottom to top, in the order they stack"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the renderer, the output, what it shows and what it is drawn in"
+)]
 pub fn output_elements(
     renderer: &mut GlesRenderer,
     assets: &Assets,
     output: &Output,
+    target: &Target,
     shell: &mut Shell,
     now: Instant,
     cursor: bool,
@@ -214,9 +224,11 @@ pub fn output_elements(
         assets,
         look: &shell.desktop.look,
         place,
+        target,
         now,
         elements: Vec::new(),
         blackout,
+        spaces: Vec::new(),
     };
     painter.curtain(output, shell.curtain.as_ref());
     if cursor {
@@ -234,7 +246,10 @@ pub fn output_elements(
     }
     if painter.lock(output, shell.locked.as_ref()) {
         let none = painter.elements.len();
-        return (painter.elements, none);
+        return (
+            target::convert(painter.elements, target, &assets.shaders, &painter.spaces),
+            none,
+        );
     }
     if let Some(icon) = &shell.drag_icon {
         painter.drag_icon(icon, shell.pointer);
@@ -383,7 +398,10 @@ pub fn output_elements(
     }
     let wallpaper = painter.elements.len();
     painter.wallpaper(output, shell, bounds);
-    (painter.elements, wallpaper)
+    (
+        target::convert(painter.elements, target, &assets.shaders, &painter.spaces),
+        wallpaper,
+    )
 }
 
 /// The pointer's image by itself, its top left corner at the origin.
@@ -406,6 +424,7 @@ pub fn cursor_image(
         renderer,
         assets,
         look: &shell.desktop.look,
+        target: &Target::SDR,
         place: Place {
             origin: Point::default(),
             scale,
@@ -413,6 +432,7 @@ pub fn cursor_image(
         now,
         elements: Vec::new(),
         blackout: None,
+        spaces: Vec::new(),
     };
     painter.cursor(&shell.cursor, Point::default());
     let area = painter
@@ -481,9 +501,11 @@ struct Painter<'a> {
     assets: &'a Assets,
     look: &'a Look,
     place: Place,
+    target: &'a Target,
     now: Instant,
     elements: Vec<OutputElement>,
     blackout: Option<&'a [WindowId]>,
+    spaces: Vec<(Id, Conversion)>,
 }
 
 const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
@@ -1477,6 +1499,10 @@ impl Painter<'_> {
         }
         let origin =
             (geometry.loc - surface.geometry().loc).to_physical_precise_round(self.place.scale);
+        self.keep_spaces(surface.wl_surface());
+        for (popup, _) in PopupManager::popups_for_surface(surface.wl_surface()) {
+            self.keep_spaces(popup.wl_surface());
+        }
         let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = if BELOW.contains(&layer) {
             render_elements_from_surface_tree(
                 self.renderer,
@@ -1530,7 +1556,14 @@ impl Painter<'_> {
                     );
                 self.elements.extend(elements.into_iter().map(|element| {
                     OutputElement::Content(posed(
-                        RoundedSurface::new(element, shaders, shape, radii, in_place, None),
+                        RoundedSurface::new(
+                            element,
+                            shaders,
+                            shape,
+                            radii,
+                            in_place,
+                            self.target.sdr,
+                        ),
                         Point::default(),
                         stretch,
                         moved,
@@ -1594,6 +1627,7 @@ impl Painter<'_> {
             return true;
         }
         if let Some(surface) = locked.surface_on(output) {
+            self.keep_spaces(surface);
             let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                 render_elements_from_surface_tree(
                     self.renderer,
@@ -1642,6 +1676,7 @@ impl Painter<'_> {
                     .place
                     .physical(pointer - hotspot.to_f64())
                     .to_i32_round();
+                self.keep_spaces(surface);
                 let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                     render_elements_from_surface_tree(
                         self.renderer,
@@ -1684,6 +1719,7 @@ impl Painter<'_> {
         let place = self.place;
         let origin = (pointer - place.origin.to_f64() + icon.offset.to_f64())
             .to_physical_precise_round(place.scale);
+        self.keep_spaces(&icon.surface);
         let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
             render_elements_from_surface_tree(
                 self.renderer,
@@ -1704,6 +1740,7 @@ impl Painter<'_> {
     }
 
     fn method_popup(&mut self, surface: &WlSurface, at: Point<i32, Logical>) {
+        self.keep_spaces(surface);
         let place = self.place;
         let origin = (at - place.origin).to_physical_precise_round(place.scale);
         let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
@@ -1745,6 +1782,7 @@ impl Painter<'_> {
         };
 
         for (popup, offset) in PopupManager::popups_for_surface(window.wl_surface()) {
+            self.keep_spaces(popup.wl_surface());
             let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                 render_elements_from_surface_tree(
                     self.renderer,
@@ -1787,7 +1825,7 @@ impl Painter<'_> {
             alpha,
         );
         let shaders = &self.assets.shaders;
-        let conversions = conversions(window.wl_surface());
+        let conversions = conversions(window.wl_surface(), self.target);
         let own = Id::from_wayland_resource(window.wl_surface());
         let real_shape = place
             .physical_rect(framing.real_content.to_f64())
@@ -1930,19 +1968,25 @@ impl Painter<'_> {
     }
 }
 
-fn conversions(root: &WlSurface) -> Vec<(Id, Conversion)> {
+impl Painter<'_> {
+    fn keep_spaces(&mut self, root: &WlSurface) {
+        self.spaces.extend(conversions(root, self.target));
+    }
+}
+
+fn conversions(root: &WlSurface, target: &Target) -> Vec<(Id, Conversion)> {
     let mut found = Vec::new();
     with_surface_tree_downward(
         root,
         (),
         |_, _, ()| TraversalAction::DoChildren(()),
         |surface, states, ()| {
-            let conversion = states
+            let description = states
                 .cached_state
                 .get::<SurfaceColor>()
                 .current()
-                .conversion;
-            if let Some(conversion) = conversion {
+                .description;
+            if let Some(conversion) = target.conversion(description.as_ref()) {
                 found.push((Id::from_wayland_resource(surface), conversion));
             }
         },

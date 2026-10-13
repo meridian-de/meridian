@@ -18,7 +18,10 @@ use super::{
     flip_log::FlipLog,
     gpu::{Capture, Gpu},
 };
-use crate::{render::glass::Panes, state::Shell};
+use crate::{
+    render::{glass::Panes, target::Target},
+    state::Shell,
+};
 
 const DEFAULT_SIZE: (i32, i32) = (1280, 720);
 const REFRESH_MILLIHERTZ: i32 = 60_000;
@@ -162,9 +165,14 @@ impl Headless {
             // Only memory, the output shows the cursor only where a picture
             // of it asks for it.
             let cursor = screen.captures.iter().any(|capture| capture.cursor);
-            let elements =
-                self.gpu
-                    .output_elements(&screen.output, shell, now, cursor, &mut screen.panes);
+            let elements = self.gpu.output_elements(
+                &screen.output,
+                &Target::SDR,
+                shell,
+                now,
+                cursor,
+                &mut screen.panes,
+            );
             let age = usize::from(screen.drawn);
             let Ok(mut framebuffer) = self.gpu.renderer.bind(&mut screen.target) else {
                 continue;
@@ -187,6 +195,7 @@ impl Headless {
                 self.gpu.hand_out(
                     &mut screen.captures,
                     &screen.output,
+                    &Target::SDR,
                     shell,
                     now,
                     &elements,

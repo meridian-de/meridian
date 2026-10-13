@@ -17,6 +17,9 @@ uniform vec4 radii;
 uniform float contrast;
 // How clear the glass is, from 0 for frosted to 1 for as clear as it gets.
 uniform float clarity;
+// SDR white in the blur's light: 1, but for a display in HDR, where what
+// shows through is toned as SDR and its highlights kept to SDR white.
+uniform float white;
 
 // Rec. 709 weights, for linear light.
 const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
@@ -105,7 +108,7 @@ void main() {
     vec2 p = pixel - shape_origin;
     vec4 color = at(pixel);
     if (contrast > 0.5 && color.a > 0.0)
-        color = vec4(through_glass(color.rgb / color.a, contrast > 1.5) * color.a, color.a);
+        color = vec4(through_glass(color.rgb / (color.a * white), contrast > 1.5) * white * color.a, color.a);
     color = to_encoded(color) * alpha * shape_coverage(p);
 
     gl_FragColor = dithered(debug_tinted(color));

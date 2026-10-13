@@ -13,9 +13,10 @@ use adw::prelude::*;
 use meridian_displays::{
     arrangement::{self, Head, Setup},
     client::Outputs,
-    layouts,
+    hdr_peak,
+    layouts::{self, Identity},
 };
-use meridian_i18n::{gettext, gettext_noop, ngettext_f};
+use meridian_i18n::{gettext, gettext_f, gettext_noop, ngettext_f};
 
 use crate::{
     arrangement::Arrangement,
@@ -62,6 +63,8 @@ struct Rows {
     full_rate_pointer: adw::SwitchRow,
     hdr: adw::SwitchRow,
     sdr_brightness: adw::SpinRow,
+    hdr_peak: adw::SpinRow,
+    default_peak: RefCell<Option<(Identity, u32)>>,
     ten_bit: adw::SwitchRow,
     scale: adw::ComboRow,
     orientation: adw::ComboRow,
@@ -390,6 +393,13 @@ impl Displays {
                 .subtitle(gettext("White of what is not made for HDR, in cd/m²"))
                 .adjustment(&gtk::Adjustment::new(80.0, 80.0, 480.0, 10.0, 10.0, 0.0))
                 .build(),
+            hdr_peak: adw::SpinRow::builder()
+                .title(gettext("Peak Brightness"))
+                .adjustment(&gtk::Adjustment::new(
+                    400.0, 100.0, 10_000.0, 10.0, 100.0, 0.0,
+                ))
+                .build(),
+            default_peak: RefCell::default(),
             ten_bit: adw::SwitchRow::builder()
                 .title(gettext("10-Bit Color"))
                 .subtitle(gettext(
@@ -430,7 +440,7 @@ impl Displays {
                 .bind(FULL_RATE_POINTER, &rows.full_rate_pointer, "active")
                 .build();
         }
-        let widgets: [&gtk::Widget; 12] = [
+        let widgets: [&gtk::Widget; 13] = [
             rows.enabled.upcast_ref(),
             rows.resolution.upcast_ref(),
             rows.refresh.upcast_ref(),
@@ -439,6 +449,7 @@ impl Displays {
             rows.full_rate_pointer.upcast_ref(),
             rows.hdr.upcast_ref(),
             rows.sdr_brightness.upcast_ref(),
+            rows.hdr_peak.upcast_ref(),
             rows.ten_bit.upcast_ref(),
             rows.scale.upcast_ref(),
             rows.orientation.upcast_ref(),
@@ -487,6 +498,18 @@ impl Displays {
             });
         }
         let (weak, owner) = (Rc::downgrade(self), Rc::downgrade(rows));
+        rows.hdr_peak.connect_value_notify(move |row| {
+            if let (Some(displays), Some(rows)) = (weak.upgrade(), owner.upgrade())
+                && !displays.showing.get()
+                && let Some((identity, default)) = &*rows.default_peak.borrow()
+            {
+                // Its default peak again is no peak of its own.
+                let peak = row.value().round();
+                let own = (peak - f64::from(*default)).abs() >= 1.0;
+                hdr_peak::save(identity, own.then_some(peak));
+            }
+        });
+        let (weak, owner) = (Rc::downgrade(self), Rc::downgrade(rows));
         rows.brightness.connect_active_notify(move |switch| {
             if let (Some(displays), Some(rows)) = (weak.upgrade(), owner.upgrade())
                 && !displays.showing.get()
@@ -517,9 +540,27 @@ impl Displays {
             .set_visible(head.enabled && (head.hdr_capable || head.hdr));
         rows.sdr_brightness
             .set_visible(head.enabled && head.hdr && self.settings.is_some());
+        if let Some(peak) = head.hdr_peak {
+            rows.hdr_peak.set_value(f64::from(peak.drawn));
+            rows.hdr_peak.set_subtitle(&if peak.from_edid {
+                gettext_f(
+                    "Brightest HDR is drawn, in cd/m²; the display says {peak}",
+                    &[("peak", &peak.default.to_string())],
+                )
+            } else {
+                gettext("Brightest HDR is drawn, in cd/m²; the display does not say")
+            });
+        }
+        rows.default_peak
+            .replace(head.hdr_peak.map(|peak| (head.identity(), peak.default)));
+        rows.hdr_peak.set_visible(
+            head.enabled && head.hdr && head.hdr_peak.is_some() && self.settings.is_some(),
+        );
         rows.ten_bit.set_active(head.ten_bit);
         rows.ten_bit
             .set_visible(head.enabled && head.ten_bit_capable);
+        // HDR holds it to 10 bits.
+        rows.ten_bit.set_sensitive(!head.hdr);
     }
 
     fn show(&self, rows: &Rows, head: &Head, only_enabled: bool) {

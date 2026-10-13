@@ -13,6 +13,16 @@ pub struct Mode {
     pub preferred: bool,
 }
 
+/// How bright a display in HDR is drawn at most, in cd/m².
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Peak {
+    pub drawn: u32,
+    /// What it is drawn up to without one set.
+    pub default: u32,
+    /// Whether its EDID provides the default (false when assumed).
+    pub from_edid: bool,
+}
+
 /// A display.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Head {
@@ -34,6 +44,11 @@ pub struct Head {
     /// High dynamic range, where the compositor tells.
     pub hdr_capable: bool,
     pub hdr: bool,
+    /// How bright it is drawn in HDR at most, where the compositor tells.
+    pub hdr_peak: Option<Peak>,
+    /// How much of its light it shows in HDR, from 0 to 1000, where the
+    /// compositor tells.
+    pub picture_brightness: Option<u32>,
     /// 10 bits a color channel, where the compositor tells.
     pub ten_bit_capable: bool,
     pub ten_bit: bool,

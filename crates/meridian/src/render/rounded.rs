@@ -31,6 +31,11 @@ pub struct Shaders {
 }
 
 impl Shaders {
+    /// The texture program that converts colors, for what smithay draws.
+    pub fn converted(&self) -> &GlesTexProgram {
+        &self.converted
+    }
+
     /// # Errors
     /// When the GPU driver refuses a shader.
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
@@ -297,21 +302,7 @@ impl RenderElement<GlesRenderer> for RoundedSurface {
             Uniform::new("radii", self.radii.uniform()),
         ];
         if let Some(conversion) = &self.conversion {
-            let [low, high, reference] = conversion.source;
-            let [out_low, out_high, out_reference] = conversion.output;
-            uniforms.extend([
-                Uniform::new("tf", conversion.transfer.0),
-                Uniform::new("tf_power", conversion.transfer.1),
-                Uniform::new("source_lum", (low, high, reference)),
-                Uniform::new("output_lum", (out_low, out_high, out_reference)),
-                Uniform::new(
-                    "to_output",
-                    UniformValue::Matrix3x3 {
-                        matrices: vec![conversion.matrix],
-                        transpose: false,
-                    },
-                ),
-            ]);
+            uniforms.extend(conversion_uniforms(conversion));
         }
         frame.override_default_tex_program(self.program.clone(), uniforms);
         let drawn = self
@@ -367,6 +358,7 @@ pub struct RoundedTexture {
     inner: TextureRenderElement<GlesTexture>,
     texture: GlesTexture,
     program: GlesTexProgram,
+    conversion: Option<Conversion>,
     shape: Rectangle<f64, Physical>,
     radii: Radii,
 }
@@ -383,9 +375,15 @@ impl RoundedTexture {
             inner,
             texture,
             program: shaders.texture.clone(),
+            conversion: None,
             shape,
             radii,
         }
+    }
+
+    pub fn convert(&mut self, conversion: Conversion, shaders: &Shaders) {
+        self.program = shaders.converted.clone();
+        self.conversion = Some(conversion);
     }
 }
 
@@ -439,7 +437,7 @@ impl RenderElement<GlesRenderer> for RoundedTexture {
     ) -> Result<(), GlesError> {
         let to_shape =
             texture_to_shape(src, dst, self.texture.size(), self.transform(), self.shape);
-        let uniforms = vec![
+        let mut uniforms = vec![
             Uniform::new(
                 "to_shape",
                 UniformValue::Matrix3x3 {
@@ -453,6 +451,9 @@ impl RenderElement<GlesRenderer> for RoundedTexture {
             ),
             Uniform::new("radii", self.radii.uniform()),
         ];
+        if let Some(conversion) = &self.conversion {
+            uniforms.extend(conversion_uniforms(conversion));
+        }
         frame.override_default_tex_program(self.program.clone(), uniforms);
         let drawn = RenderElement::<GlesRenderer>::draw(
             &self.inner,
@@ -472,6 +473,43 @@ impl RenderElement<GlesRenderer> for RoundedTexture {
     }
 }
 
+/// What color.glsl's conversion takes.
+pub fn conversion_uniforms(conversion: &Conversion) -> [Uniform<'static>; 5] {
+    let [low, high, reference] = conversion.source;
+    let [out_low, out_high, out_reference] = conversion.output;
+    [
+        Uniform::new("tf", conversion.transfer.0),
+        Uniform::new("tf_power", conversion.transfer.1),
+        Uniform::new("source_lum", (low, high, reference)),
+        Uniform::new("output_lum", (out_low, out_high, out_reference)),
+        Uniform::new(
+            "to_output",
+            UniformValue::Matrix3x3 {
+                matrices: vec![conversion.matrix],
+                transpose: false,
+            },
+        ),
+    ]
+}
+
+/// The converting program's uniforms for a texture drawn whole: a shape no
+/// point lies within cuts nothing.
+pub fn unshaped_uniforms(conversion: &Conversion) -> Vec<Uniform<'static>> {
+    let mut uniforms = vec![
+        Uniform::new(
+            "to_shape",
+            UniformValue::Matrix3x3 {
+                matrices: vec![Mat3::IDENTITY.to_cols_array()],
+                transpose: false,
+            },
+        ),
+        Uniform::new("shape_size", (-1.0_f32, -1.0_f32)),
+        Uniform::new("radii", [0.0_f32; 4]),
+    ];
+    uniforms.extend(conversion_uniforms(conversion));
+    uniforms
+}
+
 /// A rectangle of one color, with rounded corners.
 #[derive(Debug, Clone)]
 pub struct RoundedRect {
@@ -485,6 +523,10 @@ pub struct RoundedRect {
 }
 
 impl RoundedRect {
+    pub fn recolor(&mut self, convert: impl Fn([f32; 4]) -> [f32; 4]) {
+        self.color = convert(self.color);
+    }
+
     /// The id is the caller's, kept from frame to frame so that only what
     /// changes is drawn again.
     pub fn new(

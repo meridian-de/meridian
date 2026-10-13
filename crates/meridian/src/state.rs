@@ -168,6 +168,9 @@ pub struct State {
     pub own_keyboard_layout: Option<KeyboardLayout>,
     /// The shortcuts the settings name run, unless the config says none do.
     pub shortcuts: bool,
+    /// Displays are held at the color depth the settings say, unless the
+    /// config says to keep the one found.
+    pub sets_depth: bool,
     /// Keys whose press a shortcut took, so their release is kept too.
     pub taken_keys: HashSet<Keycode>,
     pub super_tap: SuperTap,
@@ -242,6 +245,7 @@ pub struct State {
     pub global_shortcuts: GlobalShortcuts,
     pub input_capture: InputCapture,
     pub hdr: Hdr,
+    pub color_followers: crate::color::management::Followers,
     pub captures: Captures,
     pub buffers: Buffers,
     pub toplevels: Toplevels,
@@ -654,6 +658,7 @@ impl State {
             global_shortcuts: GlobalShortcuts::new(&dh),
             input_capture: InputCapture::new(&dh),
             hdr: Hdr::default(),
+            color_followers: crate::color::management::Followers::default(),
             captures: Captures::new(&dh),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
@@ -690,6 +695,7 @@ impl State {
             own_wallpaper: config.wallpaper.clone(),
             own_keyboard_layout: config.keyboard_layout.clone(),
             shortcuts: config.shortcuts,
+            sets_depth: config.sets_depth,
             taken_keys: HashSet::new(),
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
@@ -831,6 +837,11 @@ impl State {
         }
         if previous.eight_bit != self.shell.desktop.eight_bit {
             self.restore_ten_bit();
+        }
+        if previous.sdr_brightness != self.shell.desktop.sdr_brightness
+            || previous.hdr_peaks != self.shell.desktop.hdr_peaks
+        {
+            self.follow_hdr_levels();
         }
         if previous.workspaces != self.shell.desktop.workspaces {
             self.tidy_workspaces();
@@ -1138,6 +1149,7 @@ impl State {
         self.shell.finish_animations(now);
         let live = self.draw_live_pictures();
         self.tell_outputs();
+        self.tell_colors();
         self.tell_x11();
         // A display still to show an earlier frame lets its clients draw
         // once it has, at its own pace.

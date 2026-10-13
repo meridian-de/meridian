@@ -1,6 +1,9 @@
 //! `color-management-v1`: clients say what color space their surfaces are
-//! in, from parameters, and learn what outputs show. Surfaces in another
-//! space than the output's are converted as they are drawn.
+//! in, from parameters, and learn what outputs show: sRGB, or for one in HDR
+//! the PQ signal it takes, SDR white at reference and its peak as target.
+//! Each surface is best drawn in the space of the output it shows on most.
+//! Surfaces in another space than the output's are converted as they are
+//! drawn.
 
 use std::sync::{
     Mutex,
@@ -8,6 +11,7 @@ use std::sync::{
 };
 
 use smithay::{
+    output::{Output, WeakOutput},
     reexports::{
         wayland_protocols::wp::color_management::v1::server::{
             wp_color_management_output_v1::{self, WpColorManagementOutputV1},
@@ -25,26 +29,26 @@ use smithay::{
     },
     wayland::{
         Dispatch2, GlobalDispatch2,
-        compositor::{Cacheable, with_states},
+        compositor::{Cacheable, SurfaceData, with_states},
     },
 };
 
-use super::{
-    Conversion, Description, Luminances, NamedPrimaries, OUTPUT, Primaries, TransferFunction,
-};
-use crate::state::State;
+use super::{Description, Luminances, NamedPrimaries, OUTPUT, Primaries, TransferFunction};
+use crate::{render::target::Target, state::State};
 
 const VERSION: u32 = 2;
 
 const OUTPUT_IDENTITY: u64 = 1;
+/// How many outputs' descriptions keep their identities: a peak slid along
+/// makes one at each step, and one forgotten only gets a new identity.
+const TOLD_KEPT: usize = 16;
 static NEXT_IDENTITY: AtomicU64 = AtomicU64::new(OUTPUT_IDENTITY + 1);
 
 /// The color space a surface's content is in, double-buffered with the
-/// rest of its state, and how it is drawn on the outputs.
+/// rest of its state.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SurfaceColor {
     pub description: Option<Description>,
-    pub conversion: Option<Conversion>,
 }
 
 impl Cacheable for SurfaceColor {
@@ -59,6 +63,126 @@ impl Cacheable for SurfaceColor {
 
 #[derive(Debug, Default)]
 struct Managed(AtomicBool);
+
+#[derive(Debug, Default)]
+struct ShownOn(Mutex<Option<WeakOutput>>);
+
+/// Keeps `output` as the one the surface shows on most.
+pub fn shown_on(states: &SurfaceData, output: &Output) {
+    let shown = states.data_map.get_or_insert_threadsafe(ShownOn::default);
+    let mut kept = shown
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if kept.as_ref().is_none_or(|kept| kept != output) {
+        *kept = Some(output.downgrade());
+    }
+}
+
+fn shown_output(surface: &WlSurface) -> Option<Output> {
+    with_states(surface, |states| {
+        let shown = states.data_map.get::<ShownOn>()?;
+        let kept = shown
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        kept.as_ref()?.upgrade()
+    })
+}
+
+/// What clients follow of the outputs' color spaces, with the identity of
+/// the description each was last told.
+#[derive(Debug, Default)]
+pub struct Followers {
+    outputs: Vec<(WpColorManagementOutputV1, Option<WeakOutput>, u64)>,
+    feedbacks: Vec<(WpColorManagementSurfaceFeedbackV1, Weak<WlSurface>, u64)>,
+    told: Vec<(Description, u64)>,
+}
+
+fn identify(told: &mut Vec<(Description, u64)>, target: &Target) -> (Description, u64) {
+    let description = told_as(target);
+    if description == OUTPUT {
+        return (description, OUTPUT_IDENTITY);
+    }
+    if let Some(&(_, identity)) = told.iter().find(|(kept, _)| *kept == description) {
+        return (description, identity);
+    }
+    let identity = NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed);
+    if told.len() >= TOLD_KEPT {
+        told.remove(0);
+    }
+    told.push((description, identity));
+    (description, identity)
+}
+
+fn told_as(target: &Target) -> Description {
+    if target.sdr.is_none() {
+        return OUTPUT;
+    }
+    let drawn = target.description;
+    let Luminances {
+        min,
+        max,
+        reference,
+    } = drawn.luminances;
+    Description {
+        transfer: TransferFunction::St2084Pq,
+        // What PQ takes for the maximum, whatever is asked.
+        luminances: Luminances::new(min, min + 10_000.0, reference),
+        peak: Some(max),
+        ..drawn
+    }
+}
+
+impl State {
+    fn target_of(&self, output: Option<&Output>) -> Target {
+        output.map_or(Target::SDR, |output| self.backend.target(output))
+    }
+
+    pub(crate) fn tell_colors(&mut self) {
+        let mut followers = std::mem::take(&mut self.color_followers);
+        let Followers {
+            outputs,
+            feedbacks,
+            told,
+        } = &mut followers;
+        outputs.retain(|(resource, _, _)| resource.is_alive());
+        feedbacks.retain(|(resource, _, _)| resource.is_alive());
+        for (resource, output, kept) in outputs {
+            let output = output.as_ref().and_then(WeakOutput::upgrade);
+            let (_, identity) = identify(told, &self.target_of(output.as_ref()));
+            if identity == *kept {
+                continue;
+            }
+            *kept = identity;
+            resource.image_description_changed();
+            if let (Some(output), Some(client)) = (output, resource.client()) {
+                for wl_output in output.client_outputs(&client) {
+                    if wl_output.version() >= 2 {
+                        wl_output.done();
+                    }
+                }
+            }
+        }
+        for (resource, surface, kept) in feedbacks {
+            let output = surface
+                .upgrade()
+                .ok()
+                .and_then(|surface| shown_output(&surface));
+            let (_, identity) = identify(told, &self.target_of(output.as_ref()));
+            if identity == *kept {
+                continue;
+            }
+            *kept = identity;
+            if resource.version() >= 2 {
+                resource.preferred_changed2((identity >> 32) as u32, identity as u32);
+            } else {
+                resource.preferred_changed(identity as u32);
+            }
+        }
+        self.color_followers = followers;
+    }
+}
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, WpColorManagerV1, _>(VERSION, ManagerGlobal);
@@ -139,7 +263,7 @@ struct Manager;
 impl Dispatch2<WpColorManagerV1, State> for Manager {
     fn request(
         &self,
-        _state: &mut State,
+        state: &mut State,
         _client: &Client,
         resource: &WpColorManagerV1,
         request: wp_color_manager_v1::Request,
@@ -148,8 +272,16 @@ impl Dispatch2<WpColorManagerV1, State> for Manager {
     ) {
         use wp_color_manager_v1::Request;
         match request {
-            Request::GetOutput { id, .. } => {
-                data_init.init(id, OutputColor);
+            Request::GetOutput { id, output } => {
+                let output = Output::from_resource(&output);
+                let target = state.target_of(output.as_ref());
+                let (_, identity) = identify(&mut state.color_followers.told, &target);
+                let resource = data_init.init(id, OutputColor);
+                let weak = output.as_ref().map(Output::downgrade);
+                state
+                    .color_followers
+                    .outputs
+                    .push((resource, weak, identity));
             }
             Request::GetSurface { id, surface } => {
                 let taken = with_states(&surface, |states| {
@@ -169,7 +301,13 @@ impl Dispatch2<WpColorManagerV1, State> for Manager {
                 data_init.init(id, SurfaceObject(surface.downgrade()));
             }
             Request::GetSurfaceFeedback { id, surface } => {
-                data_init.init(id, Feedback(surface.downgrade()));
+                let target = state.target_of(shown_output(&surface).as_ref());
+                let (_, identity) = identify(&mut state.color_followers.told, &target);
+                let resource = data_init.init(id, Feedback(surface.downgrade()));
+                state
+                    .color_followers
+                    .feedbacks
+                    .push((resource, surface.downgrade(), identity));
             }
             Request::CreateParametricCreator { obj } => {
                 data_init.init(obj, Creator(Mutex::new(Params::default())));
@@ -208,15 +346,21 @@ struct Record {
     informative: bool,
 }
 
-fn output_description(data_init: &mut DataInit<'_, State>, id: New<WpImageDescriptionV1>) {
-    let description = data_init.init(
+fn output_description(
+    state: &mut State,
+    target: &Target,
+    data_init: &mut DataInit<'_, State>,
+    id: New<WpImageDescriptionV1>,
+) {
+    let (description, identity) = identify(&mut state.color_followers.told, target);
+    let object = data_init.init(
         id,
         Record {
-            description: Some(OUTPUT),
+            description: Some(description),
             informative: true,
         },
     );
-    ready(&description, OUTPUT_IDENTITY);
+    ready(&object, identity);
 }
 
 fn ready(description: &WpImageDescriptionV1, identity: u64) {
@@ -304,7 +448,8 @@ fn tell(info: &WpImageDescriptionInfoV1, description: &Description) {
     let min = (min * 10_000.0).round() as u32;
     info.luminances(min, max.round() as u32, reference.round() as u32);
     info.target_primaries(rx, ry, gx, gy, bx, by, wx, wy);
-    info.target_luminance(min, max.round() as u32);
+    let peak = description.peak.unwrap_or(max);
+    info.target_luminance(min, peak.round() as u32);
     info.done();
 }
 
@@ -314,9 +459,9 @@ struct OutputColor;
 impl Dispatch2<WpColorManagementOutputV1, State> for OutputColor {
     fn request(
         &self,
-        _state: &mut State,
+        state: &mut State,
         _client: &Client,
-        _resource: &WpColorManagementOutputV1,
+        resource: &WpColorManagementOutputV1,
         request: wp_color_management_output_v1::Request,
         _display: &DisplayHandle,
         data_init: &mut DataInit<'_, State>,
@@ -324,7 +469,14 @@ impl Dispatch2<WpColorManagementOutputV1, State> for OutputColor {
         if let wp_color_management_output_v1::Request::GetImageDescription { image_description } =
             request
         {
-            output_description(data_init, image_description);
+            let output = state
+                .color_followers
+                .outputs
+                .iter()
+                .find(|(followed, _, _)| followed == resource)
+                .and_then(|(_, output, _)| output.as_ref()?.upgrade());
+            let target = state.target_of(output.as_ref());
+            output_description(state, &target, data_init, image_description);
         }
     }
 }
@@ -367,7 +519,6 @@ impl Dispatch2<WpColorManagementSurfaceV1, State> for SurfaceObject {
                 };
                 SurfaceColor {
                     description: Some(description),
-                    conversion: Conversion::between(&description, &OUTPUT),
                 }
             }
             Request::UnsetImageDescription | Request::Destroy => SurfaceColor::default(),
@@ -401,7 +552,7 @@ struct Feedback(Weak<WlSurface>);
 impl Dispatch2<WpColorManagementSurfaceFeedbackV1, State> for Feedback {
     fn request(
         &self,
-        _state: &mut State,
+        state: &mut State,
         _client: &Client,
         resource: &WpColorManagementSurfaceFeedbackV1,
         request: wp_color_management_surface_feedback_v1::Request,
@@ -418,11 +569,12 @@ impl Dispatch2<WpColorManagementSurfaceFeedbackV1, State> for Feedback {
         else {
             return;
         };
-        if self.0.upgrade().is_err() {
+        let Ok(surface) = self.0.upgrade() else {
             resource.post_error(Error::Inert, "the surface is gone");
             return;
-        }
-        output_description(data_init, id);
+        };
+        let target = state.target_of(shown_output(&surface).as_ref());
+        output_description(state, &target, data_init, id);
     }
 }
 
@@ -599,6 +751,11 @@ impl Dispatch2<WpImageDescriptionCreatorParamsV1, State> for Creator {
                             primaries,
                             named,
                             luminances,
+                            peak: params
+                                .max_cll
+                                .filter(|&cll| cll > 0)
+                                .map(f64::from)
+                                .or(params.mastering_luminance.map(|(_, max)| max)),
                         }),
                         informative: false,
                     },
@@ -626,4 +783,43 @@ fn light_levels_fit(params: &Params, version: u32) -> bool {
         .into_iter()
         .flatten()
         .all(|level| f64::from(level) > min && f64::from(level) <= max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_display_in_hdr_is_told_as_pq_with_its_peak_as_target() {
+        let target = Target::of(Description::hdr(0.013, 427.0, 203.0));
+        let told = told_as(&target);
+        assert_eq!(told.transfer, TransferFunction::St2084Pq);
+        assert_eq!(told.named, Some(NamedPrimaries::Bt2020));
+        assert!((told.luminances.reference - 203.0).abs() < 1e-9);
+        assert_eq!(told.peak, Some(427.0));
+        // Drawn in the space it is told as, a surface is not tone mapped:
+        // 400 cd/m² shows as 400.
+        let conversion = target.conversion(Some(&told)).expect("PQ is converted");
+        let encoded = super::super::pq_encoded(400.0 / 10_000.0) as f32;
+        let shown = conversion.apply([encoded, encoded, encoded, 1.0])[0];
+        let light = 0.013 + (427.0 - 0.013) * f64::from(shown).powf(2.2);
+        assert!((light - 400.0).abs() < 2.0, "{light}");
+    }
+
+    #[test]
+    fn the_same_description_keeps_its_identity_and_sdr_has_its_own() {
+        let mut told = Vec::new();
+        let hdr = Target::of(Description::hdr(0.0, 600.0, 203.0));
+        let first = identify(&mut told, &hdr).1;
+        assert_eq!(identify(&mut told, &hdr).1, first);
+        assert_ne!(first, OUTPUT_IDENTITY);
+        assert_eq!(identify(&mut told, &Target::SDR).1, OUTPUT_IDENTITY);
+        for peak in 0..40 {
+            identify(
+                &mut told,
+                &Target::of(Description::hdr(0.0, f64::from(peak) + 300.0, 203.0)),
+            );
+        }
+        assert_eq!(told.len(), TOLD_KEPT);
+    }
 }

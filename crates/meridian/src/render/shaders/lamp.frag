@@ -1,5 +1,9 @@
 //_SAMPLED_
 
+#if defined(CONVERT)
+//_COLOR_
+#endif
+
 // Where it is drawn, the window's frame and the icon it goes into, in the
 // output's pixels.
 uniform vec2 bounds_origin;
@@ -81,7 +85,11 @@ void main() {
     vec2 in_picture = vec2(x, y) - picture_origin;
     float covered = coverage(in_picture * squeeze, picture_size * squeeze, vec4(0.0));
     vec2 coords = clamp(in_picture / picture_size, 0.0, 1.0);
-    vec4 color = texture2D(tex, coords) * alpha * covered;
+    vec4 color = texture2D(tex, coords);
+#if defined(CONVERT)
+    color = convert(color);
+#endif
+    color = color * alpha * covered;
 
     gl_FragColor = debug_tinted(color);
 }

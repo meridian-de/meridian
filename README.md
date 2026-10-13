@@ -152,8 +152,8 @@ how to read its logs.
 ## Status
 
 Meridian is young and changes quickly. It is usable today, but there are no
-releases yet, and HDR is not there yet: the renderer draws in sRGB only.
-Settings keys, once added, are never renamed, so what you set survives updates.
+releases yet. Settings keys, once added, are never renamed, so what you set
+survives updates.
 
 ## Documentation
 

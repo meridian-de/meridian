@@ -16,7 +16,7 @@ use smithay::{
     },
 };
 
-use crate::{shell::output_area, state::State};
+use crate::{color::management, shell::output_area, state::State};
 
 impl State {
     pub(crate) fn tell_outputs(&self) {
@@ -103,6 +103,7 @@ fn tell_scale(surface: &WlSurface, output: &Output) {
         |_, _, ()| TraversalAction::DoChildren(()),
         |surface, states, ()| {
             send_surface_state(surface, states, scale.integer_scale(), transform);
+            management::shown_on(states, output);
             with_fractional_scale(states, |fractional| {
                 fractional.set_preferred_scale(scale.fractional_scale());
             });

@@ -25,6 +25,8 @@ const HELP: &str = "\
       transform normal|90|180|270|flipped|flipped-90|flipped-180|flipped-270
       vrr on|off                    the variable refresh rate
       hdr on|off                    high dynamic range
+      hdr-peak NITS|edid            how bright HDR is drawn at most, in cd/m²,
+                                    in place of what the display's EDID says
       ten-bit on|off                10 bits a colour channel; off holds the
                                     link to the display to 8 as well
   output mirror | join              showing the same, or side by side

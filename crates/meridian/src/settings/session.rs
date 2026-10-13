@@ -251,6 +251,8 @@ impl Store {
                 &[
                     "layouts",
                     "eight-bit",
+                    "hdr-peak",
+                    "sdr-brightness",
                     "variable-refresh-rate",
                     "night-light",
                     "night-light-temperature",
@@ -370,6 +372,10 @@ impl Store {
             desktop.layouts = read_layouts(&displays.value("layouts"));
             desktop.eight_bit =
                 super::eight_bit::from_variant(&displays.value(super::eight_bit::KEY))
+                    .unwrap_or_default();
+            desktop.sdr_brightness = Some(displays.double("sdr-brightness"));
+            desktop.hdr_peaks =
+                super::hdr_peak::from_variant(&displays.value(super::hdr_peak::KEY))
                     .unwrap_or_default();
             desktop.variable_refresh_rate_always =
                 displays.string("variable-refresh-rate") == "always";

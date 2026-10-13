@@ -48,8 +48,8 @@ the pointer is meant.
 
 Set a display up with any of `on`, `off`, `mode WIDTHxHEIGHT[@HZ]`,
 `scale SCALE`, `position X,Y`, `transform normal|90|180|270|flipped|...`,
-`vrr on|off`, `hdr on|off` and `ten-bit on|off`, several displays in one
-command:
+`vrr on|off`, `hdr on|off`, `hdr-peak NITS|edid` and `ten-bit on|off`, several
+displays in one command:
 
     meridian output DP-1 mode 2560x1440@144 scale 1.25 HDMI-A-1 position 2560,0
 

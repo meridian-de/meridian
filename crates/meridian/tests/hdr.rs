@@ -39,6 +39,15 @@ fn a_display_says_it_cannot_show_ten_bits_and_refuses_them() {
 }
 
 #[test]
+fn a_display_without_hdr_has_no_picture_to_dim() {
+    let session = Session::start();
+    let mut display = Follower::follow(session.connect(), "HEADLESS-1");
+    assert_eq!(display.heard(), DESCRIBED);
+    display.set_picture_brightness(500);
+    assert_eq!(display.heard(), [Heard::Failed]);
+}
+
+#[test]
 fn a_display_that_is_not_there_is_gone() {
     let session = Session::start();
     let mut display = Follower::follow(session.connect(), "HEADLESS-9");

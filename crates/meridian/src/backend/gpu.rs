@@ -49,6 +49,7 @@ use crate::{
         glass::{self, Panes, Pictured},
         loupe,
         snapshot::{self, Snapshot},
+        target::Target,
     },
     shell::output_area,
     state::Shell,
@@ -511,22 +512,28 @@ impl Gpu {
         }))
     }
 
-    /// What an output shows at `now`, glass panes frosted, the cursor only
-    /// when asked for.
+    /// What an output shows at `now` drawn in `target`, glass panes
+    /// frosted, the cursor only when asked for.
     pub fn output_elements(
         &mut self,
         output: &Output,
+        target: &Target,
         shell: &mut Shell,
         now: Instant,
         cursor: bool,
         panes: &mut Panes,
     ) -> Vec<OutputElement> {
-        self.elements_of(output, shell, now, cursor, None, panes)
+        self.elements_of(output, target, shell, now, cursor, None, panes)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the output, what it shows and what it is drawn in"
+    )]
     fn elements_of(
         &mut self,
         output: &Output,
+        target: &Target,
         shell: &mut Shell,
         now: Instant,
         cursor: bool,
@@ -537,6 +544,7 @@ impl Gpu {
             &mut self.renderer,
             &self.assets,
             output,
+            target,
             shell,
             now,
             cursor,
@@ -569,8 +577,10 @@ impl Gpu {
             &shell.glazed,
             &pictured,
             wallpaper,
-            shell.desktop.look.wallpaper.primary.into(),
-            shell.desktop.glass_clarity,
+            target
+                .color(Color32F::from(shell.desktop.look.wallpaper.primary).components())
+                .into(),
+            (shell.desktop.glass_clarity, target.white()),
             panes,
             &mut elements,
         );
@@ -648,7 +658,8 @@ impl Gpu {
 
     /// Hands each picture of `output` waiting for a frame what `elements`
     /// show, or, left without the cursor while `elements` show it, what the
-    /// output shows at `now` without it.
+    /// output shows at `now` without it. Pictures are SDR: of an output
+    /// drawn in another `target`, they are drawn again.
     #[expect(
         clippy::too_many_arguments,
         reason = "what a frame of the output is drawn from"
@@ -657,6 +668,7 @@ impl Gpu {
         &mut self,
         captures: &mut Vec<Capture>,
         output: &Output,
+        target: &Target,
         shell: &mut Shell,
         now: Instant,
         elements: &[OutputElement],
@@ -672,19 +684,31 @@ impl Gpu {
         // With the cursor and without; frosted afresh, so that no glass
         // shows a window blurred that the capture shows black.
         let mut blacked: [Option<Vec<OutputElement>>; 2] = [None, None];
+        let mut in_sdr: [Option<Vec<OutputElement>>; 2] = [None, None];
+        let sdr = &Target::SDR;
         for capture in captures.drain(..) {
             let shown = if let Some(kept_out) = kept_out.as_ref().filter(|_| !capture.as_shown) {
                 blacked[usize::from(capture.cursor)]
                     .get_or_insert_with(|| {
                         let panes = &mut Panes::default();
-                        self.elements_of(output, shell, now, capture.cursor, Some(kept_out), panes)
+                        let cursor = capture.cursor;
+                        self.elements_of(output, sdr, shell, now, cursor, Some(kept_out), panes)
+                    })
+                    .as_slice()
+            } else if target != sdr {
+                in_sdr[usize::from(capture.cursor)]
+                    .get_or_insert_with(|| {
+                        let panes = &mut Panes::default();
+                        self.output_elements(output, sdr, shell, now, capture.cursor, panes)
                     })
                     .as_slice()
             } else if capture.cursor || !cursor_shown {
                 elements
             } else {
-                bare.get_or_insert_with(|| self.output_elements(output, shell, now, false, panes))
-                    .as_slice()
+                bare.get_or_insert_with(|| {
+                    self.output_elements(output, sdr, shell, now, false, panes)
+                })
+                .as_slice()
             };
             match capture.into {
                 CaptureInto::Memory { region, done } => done(

@@ -22,11 +22,14 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_hdr_manager_v1" version="2">
+  <interface name="meridian_hdr_manager_v1" version="3">
     <description summary="high dynamic range on the displays">
       For display settings: which displays can show high dynamic range, and
       switching it on and off; from version 2, the same for showing 10 bits
-      a colour channel. wlr-output-management has no word for either.
+      a colour channel; from version 3, how bright a display in high
+      dynamic range is drawn at most, and dimming its picture where its own
+      brightness cannot be set. wlr-output-management has no word for any of
+      them.
     </description>
 
     <request name="destroy" type="destructor">
@@ -45,10 +48,11 @@
     </request>
   </interface>
 
-  <interface name="meridian_hdr_display_v1" version="2">
+  <interface name="meridian_hdr_display_v1" version="3">
     <description summary="high dynamic range on one display">
       Sends capable and enabled, from version 2 ten_bit_capable and ten_bit
-      as well, then done, at once and whenever any of them changes. A
+      as well, from version 3 peak and picture_brightness for a capable
+      display, then done, at once and whenever any of them changes. A
       display that is not there, or goes away, sends gone and nothing after
       it.
     </description>
@@ -105,6 +109,35 @@
 
     <event name="ten_bit" since="2">
       <arg name="enabled" type="uint"/>
+    </event>
+
+    <event name="peak" since="3">
+      <description summary="how bright the display is drawn at most">
+        In cd/m², in high dynamic range: what it is drawn up to, which the
+        hdr-peak key of org.meridian.displays sets, and what it is drawn up
+        to without one set: what its EDID says, or where from_edid is 0, a
+        peak assumed for an EDID that gives none.
+      </description>
+      <arg name="peak" type="uint"/>
+      <arg name="default_peak" type="uint"/>
+      <arg name="from_edid" type="uint"/>
+    </event>
+
+    <request name="set_picture_brightness" since="3">
+      <description summary="dim the picture of the display in HDR">
+        For a display whose own brightness cannot be set: how much of the
+        light it is drawn in it shows, from 0 to 1000, in high dynamic range
+        only. Answered by picture_brightness and done, or by failed for a
+        display that cannot show high dynamic range.
+      </description>
+      <arg name="level" type="uint"/>
+    </request>
+
+    <event name="picture_brightness" since="3">
+      <description summary="how much of its light the display shows in HDR">
+        From 0 to 1000.
+      </description>
+      <arg name="level" type="uint"/>
     </event>
   </interface>
 </protocol>

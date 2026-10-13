@@ -139,6 +139,11 @@ pub struct TitlebarShape {
 }
 
 impl TitlebarShape {
+    pub fn recolor(&mut self, convert: impl Fn([f32; 4]) -> [f32; 4]) {
+        self.paint.background = convert(self.paint.background);
+        self.paint.foreground = convert(self.paint.foreground);
+    }
+
     /// The id and commit are the window's, so that the bar is drawn again
     /// only when it changes.
     #[expect(
@@ -251,6 +256,10 @@ pub struct ButtonIcon {
 }
 
 impl ButtonIcon {
+    pub fn recolor(&mut self, convert: impl Fn([f32; 4]) -> [f32; 4]) {
+        self.color = convert(self.color);
+    }
+
     /// The id and commit are the window's, as for its bar.
     pub fn new(
         id: Id,

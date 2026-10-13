@@ -64,8 +64,32 @@ From a terminal:
 
 ## HDR
 
-Settings has an HDR switch for each display, but no display can show HDR yet:
-the renderer draws in sRGB only.
+A display whose EDID says it takes HDR10 gets an HDR switch in Settings. HDR
+holds it at 10 bits a colour channel, and the display goes blank for a moment
+as it switches. The desktop and apps made for SDR look as they did, their white
+at SDR Brightness (203 cd/m² by default), while what apps draw in HDR reaches
+up to the display's peak; anything brighter is eased into the peak rather than
+cut off. HDR is kept with the layout of the displays plugged in. Logging out
+and back in leaves a display in HDR as it was, the login screen showing it in
+HDR as well, so that it does not go blank on the way.
+
+    meridian output DP-1 hdr on
+
+The peak comes from the display's EDID. For a display whose EDID is wrong,
+Settings, the Control Center's display card and the command line set another,
+kept for that display:
+
+    meridian output DP-1 hdr-peak 600
+    meridian output DP-1 hdr-peak edid
+
+Apps that ask what a display shows are told it takes HDR, how bright it gets
+and where SDR white sits, so that video players and games can draw for it.
+
+The Control Center has an HDR control to add while a display can show HDR;
+with more than one such display it opens a list of them. Night light and the
+brightness slider work in HDR as they do otherwise; a display in HDR whose
+brightness cannot be set over DDC/CI is dimmed in the picture instead. Screenshots, recordings and
+screen sharing of a display in HDR are in SDR.
 
 ## 10-bit colour
 

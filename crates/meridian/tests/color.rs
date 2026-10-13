@@ -2,7 +2,10 @@
 
 mod support;
 
-use support::{Session, Solid, color, solid::ColorSpace};
+use support::{
+    Session, Solid, color,
+    solid::{ColorSpace, Layered},
+};
 use wayland_protocols::wp::color_management::v1::client::wp_color_manager_v1::{
     Feature, Primaries, TransferFunction,
 };
@@ -24,6 +27,26 @@ fn middle_of(space: ColorSpace, gray: u32) -> [u8; 3] {
 fn reference_white_in_pq_shows_as_white() {
     // 0x94 in PQ is 203 cd/m², where SDR white is shown.
     let shown = middle_of(ColorSpace::Pq, 0x94);
+    assert!(shown.iter().all(|&channel| channel >= 0xFA), "{shown:02x?}");
+}
+
+#[test]
+fn a_panel_in_pq_is_converted_as_a_window_is() {
+    let session = Session::start();
+    let panel = session.open(
+        Solid::new("panel", 0x94 * 0x01_0101)
+            .size(200, 100)
+            .color_space(ColorSpace::Pq)
+            .layered(Layered::default()),
+    );
+    panel
+        .heard()
+        .wait_for("the panel drawn", |heard| *heard == support::Heard::Drawn);
+    session.settle();
+    let output = session.output("HEADLESS-1");
+    let shown = session
+        .screenshot()
+        .pixel(output.width / 2, output.height / 2);
     assert!(shown.iter().all(|&channel| channel >= 0xFA), "{shown:02x?}");
 }
 

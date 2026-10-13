@@ -17,10 +17,13 @@ clap_complete = { version = "4.6.9", features = ["unstable-dynamic"] }
 clap_complete_nushell = "4.6"
 gdk-pixbuf = "0.22"
 gio.workspace = true
+drm-ffi.workspace = true
 gio-unix.workspace = true
 glam = "0.33"
 glib = { workspace = true, features = ["v2_72"] }
 libc.workspace = true
+# The EDID's HDR metadata at its info level needs libdisplay-info 0.2.
+libdisplay-info = { version = "0.3", features = ["v0_2"] }
 meridian-accent = { workspace = true, features = ["gio"] }
 meridian-displays.workspace = true
 meridian-dmem.workspace = true

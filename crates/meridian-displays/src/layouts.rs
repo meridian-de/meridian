@@ -187,8 +187,12 @@ pub fn to_variant(layouts: &[Layout]) -> Variant {
 /// The settings the layouts are kept in; none when the schema is not
 /// installed, where opening them would abort.
 pub fn settings() -> Option<gio::Settings> {
+    settings_with(KEY)
+}
+
+pub(crate) fn settings_with(key: &str) -> Option<gio::Settings> {
     let schema = gio::SettingsSchemaSource::default()?.lookup(SCHEMA, true)?;
-    schema.has_key(KEY).then(|| gio::Settings::new(SCHEMA))
+    schema.has_key(key).then(|| gio::Settings::new(SCHEMA))
 }
 
 /// What the settings have; none when the schema is not installed.

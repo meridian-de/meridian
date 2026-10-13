@@ -698,6 +698,7 @@ fn compositor(cli: Compositor) -> ExitCode {
         // The login screen types in the system's layouts, being no one's.
         keyboard_layout: cli.greeter.then(system_keyboard_layout).flatten(),
         shortcuts: !cli.greeter,
+        sets_depth: !cli.greeter,
         desktop_session: cli.session,
         cgroups: cli.session.then(meridian_dmem::Places::system),
         realtime: backend == BackendKind::Tty,

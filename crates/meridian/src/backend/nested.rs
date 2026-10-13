@@ -63,7 +63,7 @@ use super::{
 use crate::{
     keyboard::KeyOrigin,
     outputs::{Change, Setting},
-    render::{OutputElement, glass::Panes},
+    render::{OutputElement, glass::Panes, target::Target},
     shell::output_area,
     state::{Shell, State},
 };
@@ -347,9 +347,14 @@ impl Nested {
                 }
                 continue;
             }
-            let elements =
-                self.gpu
-                    .output_elements(&screen.output, shell, now, true, &mut screen.panes);
+            let elements = self.gpu.output_elements(
+                &screen.output,
+                &Target::SDR,
+                shell,
+                now,
+                true,
+                &mut screen.panes,
+            );
             let clear: Color32F = shell.desktop.look.wallpaper.primary.into();
             if screen.configured
                 && !screen.queued
@@ -360,6 +365,7 @@ impl Nested {
             self.gpu.hand_out(
                 &mut screen.captures,
                 &screen.output,
+                &Target::SDR,
                 shell,
                 now,
                 &elements,

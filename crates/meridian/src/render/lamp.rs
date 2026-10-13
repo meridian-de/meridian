@@ -16,33 +16,53 @@ use smithay::{
     utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, user_data::UserDataMap},
 };
 
-use super::{Place, snapshot::Snapshot, spliced};
-use crate::animation::{AnimatedRect, Spring, smoothstep};
+use super::{Place, rounded::conversion_uniforms, snapshot::Snapshot, spliced};
+use crate::{
+    animation::{AnimatedRect, Spring, smoothstep},
+    color::Conversion,
+};
 
-/// The program windows are bent with, compiled once per renderer.
+/// The programs windows are bent with, compiled once per renderer: as the
+/// picture is, and converting it from SDR.
 #[derive(Debug, Clone)]
-pub struct LampShader(GlesTexProgram);
+pub struct LampShader {
+    program: GlesTexProgram,
+    converted: GlesTexProgram,
+}
 
 impl LampShader {
     /// # Errors
     /// When the GPU driver refuses the shader.
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
         let vec2 = |name: &'static str| UniformName::new(name, UniformType::_2f);
-        let program = renderer.compile_custom_texture_shader(
-            spliced(include_str!("shaders/lamp.frag")),
+        let uniforms = [
+            vec2("bounds_origin"),
+            vec2("bounds_size"),
+            vec2("frame_origin"),
+            vec2("frame_size"),
+            vec2("icon_origin"),
+            vec2("icon_size"),
+            vec2("picture_origin"),
+            vec2("picture_size"),
+            UniformName::new("along", UniformType::_1f),
+        ];
+        let source = spliced(include_str!("shaders/lamp.frag"));
+        let program = renderer.compile_custom_texture_shader(&source, &uniforms)?;
+        let converted = renderer.compile_custom_texture_shader(
+            source.replace("//_DEFINES_", "#define CONVERT\n//_DEFINES_"),
             &[
-                vec2("bounds_origin"),
-                vec2("bounds_size"),
-                vec2("frame_origin"),
-                vec2("frame_size"),
-                vec2("icon_origin"),
-                vec2("icon_size"),
-                vec2("picture_origin"),
-                vec2("picture_size"),
-                UniformName::new("along", UniformType::_1f),
-            ],
+                uniforms.as_slice(),
+                &[
+                    UniformName::new("tf", UniformType::_1f),
+                    UniformName::new("tf_power", UniformType::_1f),
+                    UniformName::new("source_lum", UniformType::_3f),
+                    UniformName::new("output_lum", UniformType::_3f),
+                    UniformName::new("to_output", UniformType::Matrix3x3),
+                ],
+            ]
+            .concat(),
         )?;
-        Ok(Self(program))
+        Ok(Self { program, converted })
     }
 }
 
@@ -111,7 +131,9 @@ impl Lamp {
             .to_i32_up();
         LampElement {
             id: self.id.clone(),
-            program: shader.0.clone(),
+            program: shader.program.clone(),
+            converted: shader.converted.clone(),
+            conversion: None,
             snapshot_texture: self.snapshot.texture().clone(),
             bounds,
             frame: place.physical_rect(frame),
@@ -123,11 +145,19 @@ impl Lamp {
     }
 }
 
+impl LampElement {
+    pub fn convert(&mut self, conversion: Conversion) {
+        self.conversion = Some(conversion);
+    }
+}
+
 /// The picture of a window bent as far as it is.
 #[derive(Debug, Clone)]
 pub struct LampElement {
     id: Id,
     program: GlesTexProgram,
+    converted: GlesTexProgram,
+    conversion: Option<Conversion>,
     snapshot_texture: smithay::backend::renderer::gles::GlesTexture,
     bounds: Rectangle<i32, Physical>,
     frame: Rectangle<f64, Physical>,
@@ -183,6 +213,30 @@ impl RenderElement<GlesRenderer> for LampElement {
     ) -> Result<(), GlesError> {
         let vec2 = |x: f64, y: f64| (x as f32, y as f32);
         let bounds = self.bounds.to_f64();
+        let mut uniforms = vec![
+            Uniform::new("bounds_origin", vec2(bounds.loc.x, bounds.loc.y)),
+            Uniform::new("bounds_size", vec2(bounds.size.w, bounds.size.h)),
+            Uniform::new("frame_origin", vec2(self.frame.loc.x, self.frame.loc.y)),
+            Uniform::new("frame_size", vec2(self.frame.size.w, self.frame.size.h)),
+            Uniform::new("icon_origin", vec2(self.icon.loc.x, self.icon.loc.y)),
+            Uniform::new("icon_size", vec2(self.icon.size.w, self.icon.size.h)),
+            Uniform::new(
+                "picture_origin",
+                vec2(self.picture.loc.x, self.picture.loc.y),
+            ),
+            Uniform::new(
+                "picture_size",
+                vec2(self.picture.size.w, self.picture.size.h),
+            ),
+            Uniform::new("along", self.along as f32),
+        ];
+        let program = match &self.conversion {
+            Some(conversion) => {
+                uniforms.extend(conversion_uniforms(conversion));
+                &self.converted
+            }
+            None => &self.program,
+        };
         frame.render_texture_from_to(
             &self.snapshot_texture,
             src,
@@ -191,24 +245,8 @@ impl RenderElement<GlesRenderer> for LampElement {
             &[],
             smithay::utils::Transform::Normal,
             self.alpha,
-            Some(&self.program),
-            &[
-                Uniform::new("bounds_origin", vec2(bounds.loc.x, bounds.loc.y)),
-                Uniform::new("bounds_size", vec2(bounds.size.w, bounds.size.h)),
-                Uniform::new("frame_origin", vec2(self.frame.loc.x, self.frame.loc.y)),
-                Uniform::new("frame_size", vec2(self.frame.size.w, self.frame.size.h)),
-                Uniform::new("icon_origin", vec2(self.icon.loc.x, self.icon.loc.y)),
-                Uniform::new("icon_size", vec2(self.icon.size.w, self.icon.size.h)),
-                Uniform::new(
-                    "picture_origin",
-                    vec2(self.picture.loc.x, self.picture.loc.y),
-                ),
-                Uniform::new(
-                    "picture_size",
-                    vec2(self.picture.size.w, self.picture.size.h),
-                ),
-                Uniform::new("along", self.along as f32),
-            ],
+            Some(program),
+            &uniforms,
         )
     }
 

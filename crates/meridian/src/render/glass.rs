@@ -79,6 +79,7 @@ impl GlassShaders {
                     UniformName::new("radii", UniformType::_4f),
                     UniformName::new("contrast", UniformType::_1f),
                     UniformName::new("clarity", UniformType::_1f),
+                    UniformName::new("white", UniformType::_1f),
                 ],
             )?,
         })
@@ -243,7 +244,7 @@ pub fn frost(
     pictured: &[Pictured<'_>],
     mut wallpaper: usize,
     clear: Color32F,
-    clarity: f64,
+    (clarity, white): (f64, f32),
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
 ) {
@@ -270,7 +271,16 @@ pub fn frost(
     for found in found {
         let below = found.index < wallpaper;
         let added = glaze(
-            renderer, shaders, scale, whole, clear, clarity, panes, elements, wallpaper, found,
+            renderer,
+            shaders,
+            scale,
+            whole,
+            clear,
+            (clarity, white),
+            panes,
+            elements,
+            wallpaper,
+            found,
         );
         if below {
             wallpaper += added;
@@ -288,7 +298,7 @@ fn glaze(
     scale: Scale<f64>,
     whole: Rectangle<i32, Physical>,
     clear: Color32F,
-    clarity: f64,
+    (clarity, white): (f64, f32),
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
     wallpaper: usize,
@@ -379,6 +389,7 @@ fn glaze(
                 shape: *shape,
                 contrast: glass.contrast,
                 clarity: clarity as f32,
+                white,
             });
             match bounds {
                 Some(bounds) => OutputElement::Bounded(Bounded::new(pane, bounds)),
@@ -524,6 +535,7 @@ pub fn frosted(
             [0.0; 4],
             Contrast::None,
             0.0,
+            1.0,
         ),
     )?;
     let _ = frame.finish()?;

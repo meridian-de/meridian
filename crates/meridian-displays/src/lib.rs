@@ -6,5 +6,6 @@ pub mod arrangement;
 pub mod client;
 pub mod command;
 pub mod eight_bit;
+pub mod hdr_peak;
 pub mod layouts;
 mod protocols;

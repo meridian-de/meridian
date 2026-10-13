@@ -14,6 +14,7 @@ adw = { package = "libadwaita", version = "0.9" }
 bitflags = "2.13"
 chrono = { version = "0.4", default-features = false }
 drm = "0.14"
+drm-ffi = "0.9"
 futures-util = { version = "0.3", default-features = false }
 gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
 gdk-wayland = { package = "gdk4-wayland", version = "0.11" }

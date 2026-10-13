@@ -24,7 +24,7 @@ use wayland_protocols_wlr::output_management::v1::client::{
 };
 
 use crate::{
-    arrangement::{Head, Mode, Setup},
+    arrangement::{Head, Mode, Peak, Setup},
     eight_bit, layouts,
     protocols::hdr::{
         meridian_hdr_display_v1::{self, MeridianHdrDisplayV1},
@@ -142,7 +142,7 @@ impl Outputs {
         let manager: ZwlrOutputManagerV1 = globals
             .bind(&handle, 1..=VERSION, ())
             .map_err(|_| Error::Unmanaged)?;
-        let hdr = globals.bind(&handle, 1..=2, ()).ok();
+        let hdr = globals.bind(&handle, 1..=3, ()).ok();
         let mut state = State {
             manager,
             hdr,
@@ -196,7 +196,8 @@ impl Outputs {
         let setups = self.setups();
         let ten_bit: Vec<_> = setups
             .iter()
-            .filter(|setup| setup.head.ten_bit_capable)
+            // HDR holds a display to 10 bits, whatever it is held to after.
+            .filter(|setup| setup.head.ten_bit_capable && !setup.head.hdr)
             .map(|setup| (setup.head.identity(), setup.head.ten_bit))
             .collect();
         layouts::save(
@@ -235,6 +236,37 @@ impl Outputs {
             return Ok(false);
         }
         Ok(self.switch(&hdr, ask_hdr)? & self.switch(&ten_bit, ask_ten_bit)?)
+    }
+
+    /// Switches high dynamic range on the display `name` alone, and waits
+    /// for its answer.
+    ///
+    /// # Errors
+    /// When the connection to the compositor is lost.
+    pub fn set_hdr(&mut self, name: &str, on: bool) -> Result<bool, Error> {
+        self.switch(&[(name.to_owned(), on)], ask_hdr)
+    }
+
+    /// Dims the picture of the display `name` in HDR to `level` of 1000 of
+    /// its light, without waiting for an answer. False when it cannot show
+    /// HDR.
+    ///
+    /// # Errors
+    /// When the connection to the compositor is lost.
+    pub fn set_picture_brightness(&mut self, name: &str, level: u32) -> Result<bool, Error> {
+        let display = self
+            .state
+            .heads
+            .iter()
+            .find(|entry| entry.head.name == name && entry.head.hdr_capable)
+            .and_then(|entry| entry.hdr.as_ref())
+            .filter(|display| display.version() >= 3);
+        let Some(display) = display else {
+            return Ok(false);
+        };
+        display.set_picture_brightness(level.min(1000));
+        self.connection.flush().map_err(|_| Error::Lost)?;
+        Ok(true)
     }
 
     /// Whether a display can have a variable refresh rate, which the
@@ -648,11 +680,32 @@ impl Dispatch<MeridianHdrDisplayV1, ObjectId> for State {
             return;
         };
         match event {
-            Event::Capable { capable } => entry.head.hdr_capable = capable != 0,
+            Event::Capable { capable } => {
+                entry.head.hdr_capable = capable != 0;
+                if capable == 0 {
+                    entry.head.hdr_peak = None;
+                    entry.head.picture_brightness = None;
+                }
+            }
+            Event::PictureBrightness { level } => entry.head.picture_brightness = Some(level),
+            Event::Peak {
+                peak,
+                default_peak,
+                from_edid,
+            } => {
+                entry.head.hdr_peak = Some(Peak {
+                    drawn: peak,
+                    default: default_peak,
+                    from_edid: from_edid != 0,
+                });
+            }
             Event::Enabled { enabled } => entry.head.hdr = enabled != 0,
             Event::TenBitCapable { capable } => entry.head.ten_bit_capable = capable != 0,
             Event::TenBit { enabled } => entry.head.ten_bit = enabled != 0,
             Event::Done => {
+                // Switched by another client, it has no wlr-output-management
+                // done of its own.
+                state.described = true;
                 if entry.hdr_wanted == Some(entry.head.hdr) {
                     entry.hdr_wanted = None;
                     entry.answer = Some(true);
@@ -668,9 +721,12 @@ impl Dispatch<MeridianHdrDisplayV1, ObjectId> for State {
                 }
             }
             Event::Gone => {
+                state.described = true;
                 proxy.destroy();
                 entry.hdr = None;
                 entry.head.hdr_capable = false;
+                entry.head.hdr_peak = None;
+                entry.head.picture_brightness = None;
                 entry.head.ten_bit_capable = false;
                 if entry.hdr_wanted.take().is_some() | entry.ten_bit_wanted.take().is_some() {
                     entry.answer = Some(false);

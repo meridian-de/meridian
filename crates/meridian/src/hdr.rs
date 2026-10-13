@@ -1,9 +1,9 @@
 //! `meridian_hdr_v1`: which displays can show high dynamic range, and switching
-//! it, for display settings. No display can yet: the renderer draws in sRGB
-//! alone, and a display takes PQ-encoded BT.2020 only from one that encodes it.
-//! From version 2 the same of 10 bits a color channel, which displays can.
+//! it, for display settings. From version 2 the same of 10 bits a color
+//! channel, from version 3 how bright a display in HDR is drawn at most.
 
 use smithay::{
+    output::Output,
     reexports::wayland_server::{
         Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
     },
@@ -20,7 +20,7 @@ use crate::{
     state::State,
 };
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// The displays clients follow, as they were last told of them.
 #[derive(Debug, Default)]
@@ -37,9 +37,10 @@ struct Display {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Told {
-    capable: bool,
-    enabled: bool,
+    hdr: Option<bool>,
     ten_bit: Option<bool>,
+    peak: Option<(u32, u32, bool)>,
+    picture: Option<u32>,
 }
 
 pub fn create_global(display: &DisplayHandle) {
@@ -50,79 +51,98 @@ impl State {
     /// Tells every client following a display what changed of it since it
     /// was last told; a display gone is let go of.
     pub(crate) fn hdr_refresh(&mut self) {
-        let heads: Vec<(String, Option<bool>)> = self
+        let heads: Vec<(String, Told)> = self
             .heads
             .iter()
-            .map(|head| (head.output.name(), self.backend.ten_bit(&head.output)))
+            .map(|head| (head.output.name(), self.told_of(&head.output)))
             .collect();
         self.hdr.displays.retain_mut(|display| {
-            let Some((_, ten_bit)) = heads.iter().find(|(name, _)| *name == display.name) else {
+            let Some((_, now)) = heads.iter().find(|(name, _)| *name == display.name) else {
                 display.resource.gone();
                 return false;
             };
-            tell(display, *ten_bit, false);
+            tell(display, *now, false);
             true
         });
     }
 
-    fn ten_bit_of(&self, name: &str) -> Option<bool> {
-        let head = self.heads.iter().find(|head| head.output.name() == name)?;
-        self.backend.ten_bit(&head.output)
+    fn told_of(&self, output: &Output) -> Told {
+        let nits = |value: f64| value.round() as u32;
+        Told {
+            hdr: self.backend.hdr(output),
+            ten_bit: self.backend.ten_bit(output),
+            peak: self
+                .backend
+                .hdr_peak(output)
+                .map(|(drawn, default, said)| (nits(drawn), nits(default), said)),
+            picture: self
+                .backend
+                .picture_brightness(output)
+                .map(|level| (level * 1000.0).round() as u32),
+        }
     }
 
-    fn switch_ten_bit(&mut self, resource: &MeridianHdrDisplayV1, name: &str, on: bool) {
-        let output = self
-            .heads
+    fn head_named(&self, name: &str) -> Option<Output> {
+        self.heads
             .iter()
             .find(|head| head.output.name() == name)
-            .map(|head| head.output.clone());
-        let switched = match output {
-            Some(output) => self.backend.set_ten_bit(&output, on).map(|()| output),
+            .map(|head| head.output.clone())
+    }
+
+    fn switch(
+        &mut self,
+        resource: &MeridianHdrDisplayV1,
+        name: &str,
+        switch: impl FnOnce(&mut Self, &Output) -> anyhow::Result<()>,
+    ) {
+        let switched = match self.head_named(name) {
+            Some(output) => switch(self, &output).map(|()| output),
             None => Err(anyhow::anyhow!("{name} is gone")),
         };
         match switched {
             Ok(output) => {
-                info!(name, ten_bit = on, "colour depth");
-                self.backend.flip_next_frame(&output);
-                self.queue_frame();
-                let ten_bit = self.ten_bit_of(name);
+                let now = self.told_of(&output);
                 if let Some(display) = self
                     .hdr
                     .displays
                     .iter_mut()
                     .find(|display| display.resource == *resource)
                 {
-                    tell(display, ten_bit, true);
+                    tell(display, now, true);
                 }
                 self.hdr_refresh();
             }
             Err(error) => {
-                warn!("{name} keeps its colour depth: {error}");
+                warn!("{name} is left as it was: {error}");
                 resource.failed();
             }
         }
     }
 }
 
-fn tell(display: &mut Display, ten_bit: Option<bool>, always: bool) {
-    let now = Told {
-        capable: false,
-        enabled: false,
-        ten_bit,
-    };
+fn tell(display: &mut Display, now: Told, always: bool) {
     if !always && display.told == Some(now) {
         return;
     }
     display.told = Some(now);
-    display.resource.capable(u32::from(now.capable));
-    display.resource.enabled(u32::from(now.enabled));
-    if display.resource.version() >= 2 {
-        display
-            .resource
-            .ten_bit_capable(u32::from(ten_bit.is_some()));
-        display.resource.ten_bit(u32::from(ten_bit == Some(true)));
+    let resource = &display.resource;
+    resource.capable(u32::from(now.hdr.is_some()));
+    resource.enabled(u32::from(now.hdr == Some(true)));
+    if resource.version() >= 2 {
+        resource.ten_bit_capable(u32::from(now.ten_bit.is_some()));
+        resource.ten_bit(u32::from(now.ten_bit == Some(true)));
     }
-    display.resource.done();
+    if resource.version() >= 3
+        && let Some((drawn, default, said)) = now.peak
+    {
+        resource.peak(drawn, default, u32::from(said));
+    }
+    if resource.version() >= 3
+        && let Some(level) = now.picture
+    {
+        resource.picture_brightness(level);
+    }
+    resource.done();
 }
 
 #[derive(Debug)]
@@ -165,13 +185,8 @@ impl Dispatch2<MeridianHdrManagerV1, State> for Manager {
                 name,
                 told: None,
             };
-            if state
-                .heads
-                .iter()
-                .any(|head| head.output.name() == display.name)
-            {
-                let ten_bit = state.ten_bit_of(&display.name);
-                tell(&mut display, ten_bit, true);
+            if let Some(output) = state.head_named(&display.name) {
+                tell(&mut display, state.told_of(&output), true);
                 state.hdr.displays.push(display);
             } else {
                 display.resource.gone();
@@ -203,20 +218,25 @@ impl Dispatch2<MeridianHdrDisplayV1, State> for Followed {
             return;
         };
         match request {
-            meridian_hdr_display_v1::Request::SetEnabled { enabled: 0 } => {
-                let ten_bit = state.ten_bit_of(&name);
-                if let Some(display) = state
-                    .hdr
-                    .displays
-                    .iter_mut()
-                    .find(|display| display.resource == *resource)
-                {
-                    tell(display, ten_bit, true);
-                }
+            meridian_hdr_display_v1::Request::SetEnabled { enabled } => {
+                state.switch(resource, &name, |state, output| {
+                    state.switch_hdr(output, enabled != 0)
+                });
             }
-            meridian_hdr_display_v1::Request::SetEnabled { .. } => resource.failed(),
+            meridian_hdr_display_v1::Request::SetPictureBrightness { level } => {
+                state.switch(resource, &name, |state, output| {
+                    let level = f64::from(level.min(1000)) / 1000.0;
+                    state.backend.set_picture_brightness(output, level)
+                });
+            }
             meridian_hdr_display_v1::Request::SetTenBit { enabled } => {
-                state.switch_ten_bit(resource, &name, enabled != 0);
+                state.switch(resource, &name, |state, output| {
+                    state.backend.set_ten_bit(output, enabled != 0)?;
+                    info!(name = output.name(), ten_bit = enabled != 0, "colour depth");
+                    state.backend.flip_next_frame(output);
+                    state.queue_frame();
+                    Ok(())
+                });
             }
             _ => {}
         }

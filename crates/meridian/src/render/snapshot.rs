@@ -23,7 +23,7 @@ use smithay::{
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
-use super::{Assets, Painter, Place, shadow::Shadows, whole};
+use super::{Assets, Painter, Place, shadow::Shadows, target::Target, whole};
 use crate::{
     animation::Pose,
     settings::Look,
@@ -63,6 +63,7 @@ impl Snapshot {
             renderer,
             assets,
             look,
+            target: &Target::SDR,
             place: Place {
                 origin: area.loc,
                 scale: Scale::from(scale),
@@ -70,6 +71,7 @@ impl Snapshot {
             now: Instant::now(),
             elements: Vec::new(),
             blackout: None,
+            spaces: Vec::new(),
         };
         painter.window(window, pose, f32::from(u8::from(blocked)));
         let elements = painter.elements;
@@ -282,6 +284,7 @@ where
         renderer,
         assets,
         look,
+        target: &Target::SDR,
         place: Place {
             origin: frame.loc,
             scale: Scale::from(1.0),
@@ -289,6 +292,7 @@ where
         now: Instant::now(),
         elements: Vec::new(),
         blackout: None,
+        spaces: Vec::new(),
     };
     painter.window(window, pose, f32::from(u8::from(blocked)));
     let elements = painter.elements;
@@ -341,6 +345,7 @@ where
         renderer,
         assets,
         look: &shell.desktop.look,
+        target: &Target::SDR,
         place: Place {
             origin: area.loc,
             scale,
@@ -348,6 +353,7 @@ where
         now: Instant::now(),
         elements: Vec::new(),
         blackout: None,
+        spaces: Vec::new(),
     };
     for (window, blocked) in shell.windows.iter_mut().zip(blocked).rev() {
         if shell.workspaces.holds(window, workspace)

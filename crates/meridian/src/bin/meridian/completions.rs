@@ -208,6 +208,7 @@ pub fn output_words() -> Vec<CompletionCandidate> {
         ("transform", "normal, 90, 180, 270, flipped..."),
         ("vrr", "on or off"),
         ("hdr", "on or off"),
+        ("hdr-peak", "NITS or edid"),
         ("ten-bit", "on or off"),
         ("on", ""),
         ("off", ""),

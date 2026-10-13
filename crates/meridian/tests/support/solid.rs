@@ -1127,6 +1127,7 @@ impl Client {
         );
         layer.set_anchor(layered.anchor);
         layer.set_exclusive_zone(layered.zone);
+        self.describe(&surface, handle);
         let margin = layered.margin;
         layer.set_margin(margin, margin, margin, margin);
         layer.set_keyboard_interactivity(layered.keyboard);
