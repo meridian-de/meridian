@@ -2732,6 +2732,29 @@ fn the_home_screen_s_icons_lie_on_the_bare_wallpaper_glass_or_not() {
 }
 
 #[test]
+fn a_folder_s_icon_on_the_home_screen_is_glass() {
+    for glass in [true, false] {
+        let dock = Dock::start_with(in_a_folder(tall()).setting(
+            "org/meridian/appearance",
+            "glass",
+            &glass.to_string(),
+        ));
+        go_tablet(&dock);
+        wait_until(&format!("with glass {glass}, the folder's icon"), || {
+            let shot = dock.screenshot();
+            // Its bottom right, where a folder of two shows no app.
+            let icon = shot.pixel(TOOLS.0 + 30, TOOLS.1 + 20);
+            let wanted = if glass {
+                color_of(shot.pixel(dock.width / 2 + 100, 16))
+            } else {
+                CARD
+            };
+            close_to(icon, wanted, 6)
+        });
+    }
+}
+
+#[test]
 fn show_apps_finds_an_app_typed_and_starts_it() {
     let dock = with_a_folder();
     open_grid(&dock);

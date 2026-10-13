@@ -55,8 +55,8 @@ button.app-grid-tile image.sandboxed {
 }
 .app-grid-folder-icon {
     border-radius: 26px;
-    background-color: var(--backdrop-tile);
-    box-shadow: var(--backdrop-tile-shine);
+    background-color: var(--card-background);
+    box-shadow: inset 0 0 0 1px var(--card-rim), var(--shadow-bar);
 }
 .app-grid-dots {
     margin-bottom: 110px;

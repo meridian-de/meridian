@@ -52,6 +52,7 @@ const PREVIEWED: usize = 9;
 const TILE_WIDTH: i32 = 168;
 const TILE_HEIGHT: i32 = 152;
 const TILE_RADIUS: i32 = 24;
+const FOLDER_ICON_RADIUS: i32 = 26;
 const MARGIN_X: i32 = 96;
 const ROOM_ABOVE: i32 = 132;
 const ROOM_BELOW: i32 = 150;
@@ -696,7 +697,14 @@ impl AppGrid {
     fn tile(self: &Rc<Self>, tile: &Tile) -> gtk::Button {
         let (icon, name): (gtk::Widget, String) = match tile {
             Tile::App(app) => (apps::marked(app, &app_icon(app)), app_name(app)),
-            Tile::Folder(folder) => (folder_icon(folder).upcast(), folder.name.clone()),
+            Tile::Folder(folder) => {
+                let icon = folder_icon(folder);
+                let glass = Rc::clone(&self.shell.glass);
+                icon.connect_map(move |icon| {
+                    glass.make(icon, Corners::Radius(FOLDER_ICON_RADIUS), Tier::Bar);
+                });
+                (icon.upcast(), folder.name.clone())
+            }
         };
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)

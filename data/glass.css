@@ -35,8 +35,6 @@
     --card-rim: alpha(black, 0.1);
     --backdrop-background: #fbfbfd;
     --backdrop-text-shadow: none;
-    --backdrop-tile: alpha(white, 0.55);
-    --backdrop-tile-shine: inset 0 1px alpha(white, 0.5), 0 1px 3px alpha(black, 0.08);
     --plain-control-fill: alpha(currentColor, 0.1);
     --plain-control-hover: alpha(currentColor, 0.16);
     --plain-control-pressed: alpha(currentColor, 0.22);
@@ -71,8 +69,6 @@
         --card-rim: #424247;
         --backdrop-background: #101014;
         --backdrop-text-shadow: 0 1px 3px alpha(black, 0.5);
-        --backdrop-tile: alpha(white, 0.2);
-        --backdrop-tile-shine: inset 0 1px alpha(white, 0.2);
         --reading-cpu: var(--reading-cpu-dark);
         --reading-memory: var(--reading-memory-dark);
         --reading-gpu: var(--reading-gpu-dark);
