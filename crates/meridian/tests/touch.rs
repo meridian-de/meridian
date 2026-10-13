@@ -307,7 +307,7 @@ fn a_tap_on_the_top_edge_still_reaches_the_window_there() {
 }
 
 #[test]
-fn outside_tablet_mode_the_bottom_and_sides_are_the_window_s() {
+fn outside_tablet_mode_the_sides_are_the_window_s() {
     let probe = Probe::start();
     let id = probe.session.windows()[0].id;
     probe.session.fullscreen(id, Switch::On);
@@ -321,16 +321,62 @@ fn outside_tablet_mode_the_bottom_and_sides_are_the_window_s() {
         matches!(touches.first(), Some(Touching::Down { x: 5.0, .. })),
         "{touches:?}"
     );
-    let mark = probe.client.heard().mark();
+}
+
+fn rise(probe: &Probe, rise: f64) {
     probe.down(1, (480.0, BOTTOM));
-    probe.slide(&HashMap::from([(1, (480.0, BOTTOM))]), (0.0, -200.0));
+    probe.slide(&HashMap::from([(1, (480.0, BOTTOM))]), (0.0, -rise));
+}
+
+#[test]
+fn a_finger_up_from_the_bottom_let_go_on_its_way_goes_home_in_tablet_mode_or_not() {
+    let probe = Probe::start();
+    rise(&probe, 250.0);
     probe.up(1);
-    let touches = probe.touches_since(mark);
-    assert!(
-        matches!(touches.first(), Some(Touching::Down { x: 480.0, .. })),
-        "{touches:?}"
-    );
+    wait_until(|| probe.shows(BACKGROUND), "the window aside");
+}
+
+#[test]
+fn a_short_finger_up_from_the_bottom_shows_the_dock_and_leaves_the_window() {
+    let with = WithShell::start();
+    let probe = &with.probe;
+    rise(probe, 60.0);
+    with.wait_told("reveal-dock");
+    probe.up(1);
+    std::thread::sleep(Duration::from_millis(300));
+    probe.session.settle();
     assert!(probe.shows_window(), "the window put aside");
+    assert!(!overview_active(&probe.session), "the overview open");
+}
+
+#[test]
+fn a_finger_up_from_the_bottom_held_still_opens_the_overview() {
+    let probe = Probe::start();
+    rise(&probe, 250.0);
+    wait_until(|| overview_active(&probe.session), "the overview open");
+    probe.up(1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(overview_active(&probe.session), "the overview closed");
+    assert!(probe.shows_window(), "the window put aside");
+}
+
+#[test]
+fn the_window_s_picture_shrinks_and_follows_a_finger_up_from_the_bottom() {
+    let probe = Probe::start();
+    probe.tablet();
+    probe.session.settle();
+    rise(&probe, 250.0);
+    let shot = probe.session.screenshot();
+    let [_, red, green, blue] = COLOR.to_be_bytes();
+    assert!(
+        close_to(shot.pixel(40, 60), BACKGROUND),
+        "the corner still covered"
+    );
+    assert!(
+        close_to(shot.pixel(480, BOTTOM as i32 - 270), [red, green, blue]),
+        "the window not over the finger"
+    );
+    probe.up(1);
 }
 
 #[test]

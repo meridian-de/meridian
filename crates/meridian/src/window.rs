@@ -131,6 +131,9 @@ pub struct Window {
     pub titlebar: Titlebar,
     pub ids: ElementIds,
     pub motion: Option<Motion>,
+    /// Where a finger holds its picture, over where it is and where it
+    /// moves.
+    pub held: Option<Pose>,
     /// While its frame is being resized from some edges: those, and the frame
     /// when it began, whose opposite edges stay where they were.
     pub resize_anchor: Option<(Edges, Rectangle<i32, Logical>)>,
@@ -256,6 +259,7 @@ impl Window {
             titlebar: Titlebar::default(),
             ids: ElementIds::default(),
             motion: None,
+            held: None,
             resize_anchor: None,
             opened: None,
             in_use: Animated::at(0.0),
@@ -482,6 +486,9 @@ impl Window {
 
     /// Where the window shows at `now`.
     pub fn pose(&self, now: std::time::Instant) -> Pose {
+        if let Some(held) = self.held {
+            return held;
+        }
         match &self.motion {
             Some(motion) => motion.pose(now, self.target_pose()),
             None => self.rest_pose(),

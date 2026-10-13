@@ -37,10 +37,17 @@ A finger landing on an edge of the screen waits until it is clear whether it
 swipes in. If it rests there instead, it reaches what is under it, so buttons
 along the edges still work.
 
+A finger up from the bottom takes the window in front with it, smaller the
+higher it goes, so what letting go will do shows on the way: just above the
+edge the dock comes out, further up the window goes home, and held still up
+there the overview opens around it.
+
 | Gesture | What it does |
 | --- | --- |
 | One finger down from the top | Opens the Control Center |
-| One finger up from the bottom, in tablet mode | Goes home |
+| One finger up from the bottom, a little | Brings out the dock |
+| One finger up from the bottom, further, and let go | Goes home |
+| One finger up from the bottom, further, and held still a moment | Opens the overview |
 | One finger in from the left or right, in tablet mode | Goes back: Escape for a menu or a dialog, otherwise the back button over the window |
 | Two fingers up from the bottom | Brings out a hidden dock for a while |
 | Three or more fingers up or down | Opens or closes the overview, as on a touchpad |

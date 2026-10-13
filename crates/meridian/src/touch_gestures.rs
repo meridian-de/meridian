@@ -1,8 +1,8 @@
 //! Touchscreen gestures. A finger landing on an edge is held back from what
 //! is under it until it is known whether it swipes in: from the top it opens
-//! the Control Center; in tablet mode, from the bottom it goes home and from
-//! a side it goes back. Two fingers rising together from the bottom show the
-//! dock. Three fingers or more are the touchpad's three-finger swipe and
+//! the Control Center; from the bottom it shows the dock, the overview or
+//! home, the window in front following it; in tablet mode, from a side it
+//! goes back. Two fingers rising together from the bottom show the dock. Three fingers or more are the touchpad's three-finger swipe and
 //! pinch: the overview up and down, the workspaces across, the window in
 //! use into fullscreen spread apart and out of it pinched. Anything else
 //! reaches what is under the fingers as it would without them.
@@ -23,12 +23,14 @@ use smithay::{
 use tracing::warn;
 
 use crate::{
+    animation::Kind,
     control::{Event, KeyAction},
     gestures::Gesture,
     keyboard::KeyOrigin,
     render::CardIds,
     shell::output_area,
     state::State,
+    window::WindowId,
 };
 
 const BAND: f64 = 20.0;
@@ -38,7 +40,11 @@ const DECIDING: f64 = 24.0;
 /// before it is known whether they swipe or pinch: whichever they did more.
 const FINGERS_DECIDING: f64 = 16.0;
 const RESTING: Duration = Duration::from_millis(300);
-const HOME: f64 = 80.0;
+const DOCK_ZONE: f64 = 120.0;
+const STILL: f64 = 6.0;
+const PAUSE: Duration = Duration::from_millis(300);
+const SHRINKING: f64 = 1.5;
+const SMALLEST: f64 = 0.3;
 pub(crate) const BACK: f64 = 64.0;
 const CONTROL_CENTER: f64 = 48.0;
 /// How far two fingers rise from the bottom, and how long after landing,
@@ -102,6 +108,14 @@ pub(crate) enum TouchGesture {
         at: Point<f64, Logical>,
         done: bool,
     },
+    Rising {
+        finger: u32,
+        start: Point<f64, Logical>,
+        at: Point<f64, Logical>,
+        still: (Point<f64, Logical>, Instant),
+        window: Option<WindowId>,
+        overview: bool,
+    },
     Dock {
         start: HashMap<u32, Point<f64, Logical>>,
         down: Instant,
@@ -126,7 +140,9 @@ pub(crate) enum Doing {
 impl TouchGesture {
     fn holds(&self, id: u32, places: &HashMap<u32, Point<f64, Logical>>) -> bool {
         match self {
-            Self::Resting { finger, .. } | Self::Swiping { finger, .. } => *finger == id,
+            Self::Resting { finger, .. }
+            | Self::Swiping { finger, .. }
+            | Self::Rising { finger, .. } => *finger == id,
             Self::Dock { start, .. } => start.contains_key(&id),
             Self::Fingers { .. } => places.contains_key(&id),
         }
@@ -234,7 +250,11 @@ impl State {
                 fingers.recount(&self.finger_places);
                 return true;
             }
-            Some(TouchGesture::Swiping { .. } | TouchGesture::Dock { .. }) => return true,
+            Some(
+                TouchGesture::Swiping { .. }
+                | TouchGesture::Rising { .. }
+                | TouchGesture::Dock { .. },
+            ) => return true,
             Some(TouchGesture::Resting {
                 finger,
                 edge: Edge::Bottom,
@@ -307,7 +327,7 @@ impl State {
     }
 
     fn swipes_alone(&self, edge: Edge) -> bool {
-        edge == Edge::Top || self.tablet_mode() && !self.overview_active()
+        matches!(edge, Edge::Top | Edge::Bottom) || self.tablet_mode() && !self.overview_active()
     }
 
     fn release_resting(&mut self) {
@@ -375,7 +395,9 @@ impl State {
                 let (edge, start) = (*edge, *start);
                 let (inward, along) = edge.travel(start, at);
                 let swipes_in = inward >= DECIDING && inward > along.abs();
-                if swipes_in && self.swipes_alone(edge) {
+                if swipes_in && edge == Edge::Bottom {
+                    self.start_rising(id, start, at);
+                } else if swipes_in && self.swipes_alone(edge) {
                     self.start_edge_swipe(id, edge, start, at);
                 } else if swipes_in || along.abs() >= DECIDING || inward <= -DECIDING {
                     self.release_resting();
@@ -384,6 +406,10 @@ impl State {
             Some(TouchGesture::Swiping { at: last, .. }) => {
                 *last = at;
                 self.edge_swipe_moved();
+            }
+            Some(TouchGesture::Rising { at: last, .. }) => {
+                *last = at;
+                self.rising_moved();
             }
             Some(TouchGesture::Dock { .. }) => self.dock_fingers_moved(),
             None => {}
@@ -452,6 +478,114 @@ impl State {
             done: false,
         });
         self.edge_swipe_moved();
+    }
+
+    fn start_rising(&mut self, finger: u32, start: Point<f64, Logical>, at: Point<f64, Logical>) {
+        let window = self
+            .output_at(start)
+            .and_then(|output| self.front_on(&output.name()));
+        self.touch_gesture = Some(TouchGesture::Rising {
+            finger,
+            start,
+            at,
+            still: (at, Instant::now()),
+            window,
+            overview: false,
+        });
+        self.shell_actions.activate("reveal-dock");
+        self.rising_moved();
+    }
+
+    fn rising_moved(&mut self) {
+        let Some(TouchGesture::Rising {
+            start,
+            at,
+            still,
+            window,
+            overview,
+            ..
+        }) = self.touch_gesture.as_mut()
+        else {
+            return;
+        };
+        let (start, at, window, overview) = (*start, *at, *window, *overview);
+        if overview {
+            return;
+        }
+        let now = Instant::now();
+        if (at.x - still.0.x).hypot(at.y - still.0.y) >= STILL {
+            *still = (at, now);
+            let timer = self.loop_handle.insert_source(
+                Timer::from_duration(PAUSE),
+                move |_, (), state: &mut State| {
+                    state.held_still(now);
+                    TimeoutAction::Drop
+                },
+            );
+            if let Err(error) = timer {
+                warn!("a finger holding still is not timed: {error}");
+            }
+        }
+        let height = self
+            .output_at(start)
+            .map_or(1.0, |output| f64::from(output_area(&output).size.h.max(1)));
+        let Some(window) = window.and_then(|id| self.shell.window_mut(id)) else {
+            return;
+        };
+        let rest = window.rest_pose();
+        let scale = (1.0 - SHRINKING * (start.y - at.y).max(0.0) / height).max(SMALLEST);
+        let anchor = Point::from((start.x, rest.frame.loc.y + rest.frame.size.h));
+        let mut held = rest;
+        held.frame.size = rest.frame.size.upscale(scale);
+        held.frame.loc = at - (anchor - rest.frame.loc).upscale(scale);
+        window.held = Some(held);
+        self.queue_frame();
+    }
+
+    fn held_still(&mut self, since: Instant) {
+        let Some(TouchGesture::Rising {
+            start,
+            at,
+            still,
+            window,
+            overview,
+            ..
+        }) = self.touch_gesture.as_mut()
+        else {
+            return;
+        };
+        if still.1 != since || *overview || start.y - at.y <= DOCK_ZONE {
+            return;
+        }
+        *overview = true;
+        let window = window.take();
+        self.let_go_of_picture(window);
+        self.open_overview();
+    }
+
+    fn let_go_of_picture(&mut self, window: Option<WindowId>) {
+        let Some(id) = window else {
+            return;
+        };
+        let Some((held, sent)) = self
+            .shell
+            .window(id)
+            .and_then(|window| Some((window.held?, window.motion.is_some())))
+        else {
+            return;
+        };
+        let motion = if sent {
+            None
+        } else {
+            self.shell.motion(Kind::Restore, held, None)
+        };
+        if let Some(window) = self.shell.window_mut(id) {
+            window.held = None;
+            if motion.is_some() {
+                window.set_out(motion.as_ref());
+            }
+        }
+        self.queue_frame();
     }
 
     fn edge_swipe_moved(&mut self) {
@@ -546,11 +680,21 @@ impl State {
                 let (inward, _) = edge.travel(start, at);
                 self.shell.back_arrow = None;
                 self.queue_frame();
-                match edge {
-                    Edge::Bottom if inward >= HOME => self.go_home(),
-                    Edge::Left | Edge::Right if inward >= BACK => self.go_back(),
-                    _ => {}
+                if matches!(edge, Edge::Left | Edge::Right) && inward >= BACK {
+                    self.go_back();
                 }
+            }
+            Some(TouchGesture::Rising {
+                start,
+                at,
+                window,
+                overview,
+                ..
+            }) => {
+                if !overview && start.y - at.y > DOCK_ZONE {
+                    self.go_home();
+                }
+                self.let_go_of_picture(window);
             }
             Some(TouchGesture::Dock { mut start, .. }) => {
                 start.remove(&id);
@@ -576,8 +720,12 @@ impl State {
         if !held {
             return false;
         }
-        if let Some(TouchGesture::Fingers { doing, .. }) = self.touch_gesture.take() {
-            self.fingers_ended(doing, true, InputTime::now());
+        match self.touch_gesture.take() {
+            Some(TouchGesture::Fingers { doing, .. }) => {
+                self.fingers_ended(doing, true, InputTime::now());
+            }
+            Some(TouchGesture::Rising { window, .. }) => self.let_go_of_picture(window),
+            _ => {}
         }
         self.shell.back_arrow = None;
         self.queue_frame();
