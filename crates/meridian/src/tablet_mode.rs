@@ -186,6 +186,7 @@ impl State {
                 self.fill_for_tablet();
             } else {
                 self.unfill_after_tablet();
+                self.end_show_desktop();
             }
             self.reconsider_rotation();
             // Subscribers are told after a frame.

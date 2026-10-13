@@ -4,7 +4,7 @@ use std::{thread, time::Duration};
 
 use meridian::{
     control::{Chassis, Event, Fake, PointerAction, Request, Response, Switch},
-    settings::{TabletSetting, WindowButton},
+    settings::{Action, TabletSetting, WindowButton},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
@@ -120,6 +120,34 @@ fn windows_fill_their_display_in_tablet_mode_and_are_put_back_after() {
         },
         "the window back where it was",
     );
+}
+
+#[test]
+fn windows_put_aside_by_going_home_come_back_as_tablet_mode_ends() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("app", 0x3584E4).size(300, 200));
+    session.move_window(window.id, 100, 80);
+    session.settle();
+    let before = frame(&session.window(window.id));
+    hold_tablet_mode(&session, true);
+    session.request(Request::Action(Action::Home));
+    wait_until(
+        || !session.window(window.id).focused,
+        "the window put aside",
+    );
+    hold_tablet_mode(&session, false);
+    wait_until(
+        || {
+            let window = session.window(window.id);
+            window.focused && frame(&window) == before
+        },
+        "the window back where it was, with the keyboard",
+    );
+    let (x, y, width, height) = before;
+    assert!(close_to(
+        session.screenshot().pixel(x + width / 2, y + height / 2),
+        [0x35, 0x84, 0xE4]
+    ));
 }
 
 #[test]
