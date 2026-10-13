@@ -122,6 +122,7 @@ pub struct AppGrid {
     size: Cell<(usize, usize)>,
     closing: Rc<Cell<bool>>,
     home: Cell<bool>,
+    heard_home: RefCell<Option<glib::JoinHandle<()>>>,
     folders: Option<gio::Settings>,
     shown_listener: RefCell<Option<ShownListener>>,
 }
@@ -236,6 +237,7 @@ impl AppGrid {
             size: Cell::new((0, 0)),
             closing: Rc::default(),
             home: Cell::new(false),
+            heard_home: RefCell::default(),
             folders: folders::settings(),
             shown_listener: RefCell::default(),
             shell: Rc::clone(shell),
@@ -473,12 +475,15 @@ impl AppGrid {
         self.close_folder_now();
     }
 
-    /// Closes it; the home screen goes back to its first page instead.
+    /// Closes it; the home screen closes its open folder, or ends the
+    /// search, instead.
     pub fn close(self: &Rc<Self>) {
         if self.home.get() {
-            self.search.set_text("");
-            self.close_folder();
-            self.show_page(0, true);
+            if self.folder_shown.get() {
+                self.close_folder();
+            } else {
+                self.search.set_text("");
+            }
             return;
         }
         if !self.shown() {
@@ -508,6 +513,21 @@ impl AppGrid {
                 grid.be_home(on);
             }
         });
+        // Gone home to, the home screen is back at its start.
+        let weak = Rc::downgrade(self);
+        let heard = session::follow_meridian(&["home"], move |event| {
+            if event["event"] == "home"
+                && let Some(grid) = weak.upgrade()
+                && grid.home.get()
+            {
+                grid.search.set_text("");
+                if grid.folder_shown.get() {
+                    grid.close_folder();
+                }
+                grid.show_page(0, true);
+            }
+        });
+        self.heard_home.replace(Some(heard));
         if self.shell.tablet.on() {
             self.be_home(true);
         }
@@ -662,12 +682,15 @@ impl AppGrid {
             self.carousel.append(&page);
         }
         self.pages.replace(pages);
-        // Kept in place when there is one page, so that it stays where it is.
-        self.dots.set_opacity(if self.carousel.n_pages() > 1 {
-            1.0
-        } else {
-            0.0
-        });
+        self.show_dots(true);
+    }
+
+    /// Shows the dots under the pages, while there is more than one page, or
+    /// leaves them out; kept in place either way, so that the pages stay
+    /// where they are.
+    fn show_dots(&self, shown: bool) {
+        let shown = shown && self.carousel.n_pages() > 1;
+        self.dots.set_opacity(if shown { 1.0 } else { 0.0 });
     }
 
     fn tile(self: &Rc<Self>, tile: &Tile) -> gtk::Button {
@@ -945,8 +968,10 @@ impl AppGrid {
         if text.trim().is_empty() {
             self.found.borrow_mut().clear();
             self.shown_part.show(&self.carousel, Spring::QUICK);
+            self.show_dots(true);
             return;
         }
+        self.show_dots(false);
         let (columns, rows) = self.size.get();
         let mut found: Vec<(u8, gio_unix::DesktopAppInfo)> = self
             .apps

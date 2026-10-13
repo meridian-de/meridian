@@ -3381,13 +3381,10 @@ fn a_long_press_on_a_tile_opens_its_menu_rather_than_its_app() {
     );
 }
 
-#[test]
-fn a_finger_flicked_from_a_tile_turns_the_page_and_carries_nothing() {
-    let dock = two_pages();
-    open_grid(&dock);
+fn flick(dock: &Dock, y: i32) {
     let compositor = dock.session.compositor();
     compositor.fake(Fake::Touchscreen(true));
-    let (x, y) = tile(5, 1);
+    let x = tile(5, 1).0;
     compositor.touch(TouchAction::Down {
         finger: 0,
         x: f64::from(x),
@@ -3404,8 +3401,56 @@ fn a_finger_flicked_from_a_tile_turns_the_page_and_carries_nothing() {
     compositor.touch(TouchAction::Up { finger: 0 });
     pause(800);
     dock.settle();
-    assert_eq!(grid_order(&dock), "@as []", "a tile was carried");
+}
+
+fn dots_shown(dock: &Dock) -> bool {
+    let shot = dock.screenshot();
+    (740..860).any(|x| shot.pixel(x, 1080)[0] > 200)
+}
+
+#[test]
+fn the_dots_go_while_what_is_found_shows() {
+    let dock = two_pages();
+    open_grid(&dock);
+    assert!(dots_shown(&dock), "no dots to begin with");
+    dock.session.compositor().type_text("page39");
+    wait_until("the dots gone", || !dots_shown(&dock));
+    dock.session.compositor().key("BackSpace", KeyAction::Tap);
+    for _ in 0..5 {
+        dock.session.compositor().key("BackSpace", KeyAction::Tap);
+    }
+    wait_until("the dots back", || dots_shown(&dock));
+}
+
+#[test]
+fn a_tap_beside_the_home_screen_s_icons_keeps_its_page_and_going_home_turns_back() {
+    let dock = two_pages();
+    go_tablet(&dock);
+    let compositor = dock.session.compositor();
+    flick(&dock, tile(0, 1).1);
+    compositor.tap_touch(800, 1000);
+    dock.settle();
     compositor.tap_touch(TOOLS.0, TOOLS.1);
+    dock.wait_launched("00page32");
+    // Searched for, and gone home from: the first page, nothing searched.
+    compositor.tap_touch(800, 65);
+    compositor.type_text("page39");
+    dock.settle();
+    compositor.chord(&["Super_L", "a"]);
+    pause(500);
+    dock.settle();
+    compositor.tap_touch(TOOLS.0, TOOLS.1);
+    dock.wait_launched("00page00");
+    assert_eq!(dock.launches("00page39"), 0, "what was found stayed");
+}
+
+#[test]
+fn a_finger_flicked_from_a_tile_turns_the_page_and_carries_nothing() {
+    let dock = two_pages();
+    open_grid(&dock);
+    flick(&dock, tile(5, 1).1);
+    assert_eq!(grid_order(&dock), "@as []", "a tile was carried");
+    dock.session.compositor().tap_touch(TOOLS.0, TOOLS.1);
     dock.wait_launched("00page32");
 }
 
