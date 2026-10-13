@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-13 09:32+0300\n"
+"POT-Creation-Date: 2026-10-13 11:47+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -61,7 +61,7 @@ msgstr ""
 
 #: crates/meridian-applets/src/lib.rs:331
 #: crates/meridian-settings/src/window.rs:130
-#: crates/meridian-shell/src/control_center.rs:243
+#: crates/meridian-shell/src/control_center.rs:245
 msgid "Control Center"
 msgstr ""
 
@@ -93,7 +93,7 @@ msgstr ""
 
 #: crates/meridian-applets/src/lib.rs:337
 #: crates/meridian-settings/ui/notifications.blp:7
-#: crates/meridian-shell/src/control_center.rs:736
+#: crates/meridian-shell/src/control_center.rs:778
 #: crates/meridian-shell/src/panel.rs:954
 msgid "Do Not Disturb"
 msgstr ""
@@ -331,7 +331,7 @@ msgstr ""
 
 #: crates/meridian-face/src/lib.rs:339 crates/meridian-face/src/lib.rs:420
 #: crates/meridian-settings/ui/power.blp:129
-#: crates/meridian-shell/src/control_center.rs:519
+#: crates/meridian-shell/src/control_center.rs:523
 #: crates/meridian-shell/src/search.rs:190
 msgid "Suspend"
 msgstr ""
@@ -857,7 +857,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/appearance.rs:895
 #: crates/meridian-settings/src/connection_details.rs:465
-#: crates/meridian-settings/src/displays.rs:361
+#: crates/meridian-settings/src/displays.rs:365
 #: crates/meridian-settings/src/tailscale.rs:145
 #: crates/meridian-settings/ui/fonts.blp:65
 #: crates/meridian-settings/ui/fonts.blp:78
@@ -1343,141 +1343,156 @@ msgstr ""
 msgid "Terminal"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:40
+#: crates/meridian-settings/src/displays.rs:41
 msgid "Landscape"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:41
+#: crates/meridian-settings/src/displays.rs:42
 msgid "Portrait Right"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:42
+#: crates/meridian-settings/src/displays.rs:43
 msgid "Portrait Left"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:43
+#: crates/meridian-settings/src/displays.rs:44
 msgid "Landscape (Flipped)"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:347
+#: crates/meridian-settings/src/displays.rs:351
 #: crates/meridian-settings/ui/displays.blp:7
 msgid "Arrangement"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:390
+#: crates/meridian-settings/src/displays.rs:394
 msgid "Turned On"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:392
+#: crates/meridian-settings/src/displays.rs:396
 msgid "Resolution"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:393
+#: crates/meridian-settings/src/displays.rs:397
 msgid "Refresh Rate"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:395
+#: crates/meridian-settings/src/displays.rs:399
 msgid "Variable Refresh Rate"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:396
+#: crates/meridian-settings/src/displays.rs:400
 msgid "Refreshes as fast as the picture changes"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:398
+#: crates/meridian-settings/src/displays.rs:402
 msgid "Variable Refresh Rate For"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:400
+#: crates/meridian-settings/src/displays.rs:404
 msgid "Full Rate Pointer in Games"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:401
+#: crates/meridian-settings/src/displays.rs:405
 msgid "Smoother, but can make some displays flicker"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:404
+#: crates/meridian-settings/src/displays.rs:408
+#: crates/meridian-shell/src/control_center.rs:691
+#: crates/meridian-shell/src/control_center/hdr.rs:48
 msgid "HDR"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:405
+#: crates/meridian-settings/src/displays.rs:409
 msgid "Brighter highlights and deeper colors"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:408
+#: crates/meridian-settings/src/displays.rs:412
 msgid "SDR Brightness"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:409
+#: crates/meridian-settings/src/displays.rs:413
 msgid "White of what is not made for HDR, in cd/m²"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:413
+#: crates/meridian-settings/src/displays.rs:417
+msgid "Peak Brightness"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:424
 msgid "10-Bit Color"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:415
+#: crates/meridian-settings/src/displays.rs:426
 msgid "Smoother gradients; off can help a display that flickers"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:418
+#: crates/meridian-settings/src/displays.rs:429
 #: crates/meridian-settings/ui/appearance.blp:521
 msgid "Scale"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:419
+#: crates/meridian-settings/src/displays.rs:430
 msgid "Orientation"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:421
+#: crates/meridian-settings/src/displays.rs:432
 msgid "Brightness Control"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:422
+#: crates/meridian-settings/src/displays.rs:433
 msgid "Sliders and keys set its brightness"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:432
+#: crates/meridian-settings/src/displays.rs:443
 msgid "Everything"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:432
+#: crates/meridian-settings/src/displays.rs:443
 msgid "Fullscreen Windows"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:436
+#: crates/meridian-settings/src/displays.rs:447
 msgid "Everything can make some displays flicker"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:639
+#: crates/meridian-settings/src/displays.rs:568
+#, rust-format
+msgid "Brightest HDR is drawn, in cd/m²; the display says {peak}"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:572
+msgid "Brightest HDR is drawn, in cd/m²; the display does not say"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:681
 msgid "Flipped"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:735
+#: crates/meridian-settings/src/displays.rs:777
 msgid "The displays have no resolution in common"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:746
+#: crates/meridian-settings/src/displays.rs:788
 msgid "There are no settings to keep the primary display in"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:767
+#: crates/meridian-settings/src/displays.rs:809
 msgid "The displays could not be set up that way"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:774
+#: crates/meridian-settings/src/displays.rs:816
 msgid "Keep These Display Settings?"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:776
+#: crates/meridian-settings/src/displays.rs:818
 msgid "Revert"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:777
+#: crates/meridian-settings/src/displays.rs:819
 msgid "Keep Changes"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:784
+#: crates/meridian-settings/src/displays.rs:826
 #, rust-format
 msgid "The previous settings come back in {seconds} second"
 msgid_plural "The previous settings come back in {seconds} seconds"
@@ -1633,8 +1648,8 @@ msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:19
 #: crates/meridian-settings/src/window.rs:66
-#: crates/meridian-shell/src/control_center.rs:236
-#: crates/meridian-shell/src/control_center.rs:424
+#: crates/meridian-shell/src/control_center.rs:238
+#: crates/meridian-shell/src/control_center.rs:428
 #: crates/meridian-shell/src/search.rs:52
 msgid "Sound"
 msgstr ""
@@ -1944,7 +1959,7 @@ msgid "Open Home Folder"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:170
-#: crates/meridian-shell/src/control_center.rs:499
+#: crates/meridian-shell/src/control_center.rs:503
 #: crates/meridian-shell/src/search.rs:184
 msgid "Lock Screen"
 msgstr ""
@@ -1974,7 +1989,7 @@ msgid "Show the Apps"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:188
-#: crates/meridian-shell/src/control_center.rs:478
+#: crates/meridian-shell/src/control_center.rs:482
 msgid "Take a Screenshot"
 msgstr ""
 
@@ -2019,16 +2034,16 @@ msgstr ""
 #: crates/meridian-settings/src/sound.rs:723
 #: crates/meridian-settings/ui/sound.blp:54
 #: crates/meridian-settings/ui/sound.blp:174
-#: crates/meridian-shell/src/control_center.rs:290
-#: crates/meridian-shell/src/control_center.rs:294
-#: crates/meridian-shell/src/control_center.rs:1385
-#: crates/meridian-shell/src/control_center.rs:1420
+#: crates/meridian-shell/src/control_center.rs:292
+#: crates/meridian-shell/src/control_center.rs:296
+#: crates/meridian-shell/src/control_center.rs:1429
+#: crates/meridian-shell/src/control_center.rs:1464
 msgid "Mute"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:219
-#: crates/meridian-shell/src/control_center.rs:654
-#: crates/meridian-shell/src/control_center.rs:659
+#: crates/meridian-shell/src/control_center.rs:658
+#: crates/meridian-shell/src/control_center.rs:663
 msgid "Mute Microphone"
 msgstr ""
 
@@ -2233,7 +2248,7 @@ msgid "Bluetooth"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:72
-#: crates/meridian-shell/src/control_center.rs:300
+#: crates/meridian-shell/src/control_center.rs:302
 #: crates/meridian-shell/src/search.rs:58
 msgid "Power"
 msgstr ""
@@ -2551,7 +2566,7 @@ msgid "Shell"
 msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:404
-#: crates/meridian-shell/src/control_center.rs:608
+#: crates/meridian-shell/src/control_center.rs:612
 msgid "Glass"
 msgstr ""
 
@@ -2629,7 +2644,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/appearance.blp:485
 #: crates/meridian-settings/ui/appearance.blp:488
-#: crates/meridian-shell/src/control_center.rs:616
+#: crates/meridian-shell/src/control_center.rs:620
 msgid "Animations"
 msgstr ""
 
@@ -2813,7 +2828,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/behaviour.blp:142
 #: crates/meridian-settings/ui/power.blp:10
-#: crates/meridian-shell/src/control_center.rs:99
+#: crates/meridian-shell/src/control_center.rs:100
 msgid "Performance"
 msgstr ""
 
@@ -3040,8 +3055,8 @@ msgid "Where panels and notifications open"
 msgstr ""
 
 #: crates/meridian-settings/ui/displays.blp:29
-#: crates/meridian-shell/src/control_center.rs:281
-#: crates/meridian-shell/src/control_center.rs:854
+#: crates/meridian-shell/src/control_center.rs:283
+#: crates/meridian-shell/src/control_center.rs:896
 msgid "Brightness"
 msgstr ""
 
@@ -3071,7 +3086,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/displays.blp:56
 #: crates/meridian-settings/ui/displays.blp:60
-#: crates/meridian-shell/src/control_center.rs:600
+#: crates/meridian-shell/src/control_center.rs:604
 msgid "Night Light"
 msgstr ""
 
@@ -3440,7 +3455,7 @@ msgid "Each app that has sent a notification"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:6
-#: crates/meridian-shell/src/control_center.rs:729
+#: crates/meridian-shell/src/control_center.rs:771
 msgid "Power Mode"
 msgstr ""
 
@@ -3449,7 +3464,7 @@ msgid "Fastest, using the most power"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:21
-#: crates/meridian-shell/src/control_center.rs:94
+#: crates/meridian-shell/src/control_center.rs:95
 msgid "Balanced"
 msgstr ""
 
@@ -3458,7 +3473,7 @@ msgid "Fast when needed, saving power otherwise"
 msgstr ""
 
 #: crates/meridian-settings/ui/power.blp:33
-#: crates/meridian-shell/src/control_center.rs:89
+#: crates/meridian-shell/src/control_center.rs:90
 msgid "Power Saver"
 msgstr ""
 
@@ -3689,7 +3704,7 @@ msgstr ""
 #: crates/meridian-settings/ui/window.blp:5
 #: crates/meridian-settings/ui/window.blp:22
 #: crates/meridian-shell/src/apps.rs:185
-#: crates/meridian-shell/src/control_center.rs:494
+#: crates/meridian-shell/src/control_center.rs:498
 #: crates/meridian-shell/src/search_card.rs:688
 #: data/org.meridian.Settings.desktop.in:3
 msgid "Settings"
@@ -3740,7 +3755,7 @@ msgstr ""
 
 #: crates/meridian-settings/ui/sound.blp:23
 #: crates/meridian-settings/ui/sound.blp:143
-#: crates/meridian-shell/src/control_center.rs:291
+#: crates/meridian-shell/src/control_center.rs:293
 msgid "Volume"
 msgstr ""
 
@@ -3932,8 +3947,8 @@ msgid "Drag one to move it, within its part or to another"
 msgstr ""
 
 #: crates/meridian-settings/ui/top-bar.blp:103
-#: crates/meridian-shell/src/control_center.rs:235
-#: crates/meridian-shell/src/control_center.rs:413
+#: crates/meridian-shell/src/control_center.rs:237
+#: crates/meridian-shell/src/control_center.rs:417
 msgid "Display"
 msgstr ""
 
@@ -4114,7 +4129,7 @@ msgid "Internet"
 msgstr ""
 
 #: crates/meridian-shell/src/app_grid/folders.rs:21
-#: crates/meridian-shell/src/control_center.rs:364
+#: crates/meridian-shell/src/control_center.rs:367
 msgid "Media"
 msgstr ""
 
@@ -4185,77 +4200,77 @@ msgstr ""
 msgid "Colour Picked"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:269
-#: crates/meridian-shell/src/control_center.rs:553
+#: crates/meridian-shell/src/control_center.rs:271
+#: crates/meridian-shell/src/control_center.rs:557
 msgid "Edit Controls"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:273
+#: crates/meridian-shell/src/control_center.rs:275
 #: crates/meridian-shell/src/control_center/edit_buttons.rs:84
 msgid "Add Controls"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:292
-#: crates/meridian-shell/src/control_center.rs:301
+#: crates/meridian-shell/src/control_center.rs:294
+#: crates/meridian-shell/src/control_center.rs:303
 msgid "Sound Output"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:295
+#: crates/meridian-shell/src/control_center.rs:297
 msgid "Microphone"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:298
-#: crates/meridian-shell/src/control_center.rs:302
+#: crates/meridian-shell/src/control_center.rs:300
+#: crates/meridian-shell/src/control_center.rs:304
 msgid "Sound Input"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:508
+#: crates/meridian-shell/src/control_center.rs:512
 msgid "Power Off or Log Out"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:520
+#: crates/meridian-shell/src/control_center.rs:524
 msgid "Restart…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:521
+#: crates/meridian-shell/src/control_center.rs:525
 msgid "Power Off…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:522
+#: crates/meridian-shell/src/control_center.rs:526
 msgid "Log Out…"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:551
+#: crates/meridian-shell/src/control_center.rs:555
 msgid "Done"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:624
+#: crates/meridian-shell/src/control_center.rs:628
 msgid "Performance Overlay"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:632
+#: crates/meridian-shell/src/control_center.rs:636
 msgid "Rotation Lock"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:684
+#: crates/meridian-shell/src/control_center.rs:726
 msgid "Tablet Mode"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:715
+#: crates/meridian-shell/src/control_center.rs:757
 msgid "Dark Style"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:722
+#: crates/meridian-shell/src/control_center.rs:764
 #: crates/meridian-shell/src/panel.rs:948
 msgid "Keep the Screen On"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:1383
-#: crates/meridian-shell/src/control_center.rs:1418
+#: crates/meridian-shell/src/control_center.rs:1427
+#: crates/meridian-shell/src/control_center.rs:1462
 msgid "Unmute"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center.rs:1520
+#: crates/meridian-shell/src/control_center.rs:1564
 #, rust-format
 msgid "Power Mode: {mode}"
 msgstr ""
@@ -4274,6 +4289,16 @@ msgstr[1] ""
 #: crates/meridian-shell/src/control_center/bluetooth.rs:162
 #, rust-format
 msgid "{device} · {level}%"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/hdr.rs:156
+#: crates/meridian-shell/src/control_center/hdr.rs:174
+msgid "HDR Peak Brightness"
+msgstr ""
+
+#: crates/meridian-shell/src/control_center/hdr.rs:170
+#, rust-format
+msgid "HDR Peak Brightness of {display}"
 msgstr ""
 
 #: crates/meridian-shell/src/control_center/media.rs:245
@@ -5357,68 +5382,79 @@ msgid ""
 "to it to 8 bits as well."
 msgstr ""
 
+#: data/org.meridian.displays.gschema.xml:16
+msgid "How bright displays in HDR get at most"
+msgstr ""
+
 #: data/org.meridian.displays.gschema.xml:17
+msgid ""
+"Each display by its connector, make, model and serial number, with the peak "
+"in cd/m² it is drawn up to in place of the one its EDID says, for displays "
+"whose EDID is wrong. What is brighter is eased into that peak."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:22
 msgid "How bright white is on a display in HDR"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:18
+#: data/org.meridian.displays.gschema.xml:23
 msgid ""
 "In cd/m², for everything that is not made for high dynamic range: most "
 "windows and the desktop itself."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:22
+#: data/org.meridian.displays.gschema.xml:27
 msgid "Night light"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:23
+#: data/org.meridian.displays.gschema.xml:28
 msgid ""
 "The displays are shown warmer, with less blue, all the time or from one hour "
 "to another."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:28
+#: data/org.meridian.displays.gschema.xml:33
 msgid "How warm night light is"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:29
+#: data/org.meridian.displays.gschema.xml:34
 msgid "In kelvin: 6500 is the displays as they are, lower is warmer."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:33
+#: data/org.meridian.displays.gschema.xml:38
 msgid "Night light only at night"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:34
+#: data/org.meridian.displays.gschema.xml:39
 msgid ""
 "From night-light-from to night-light-to, fading in and out over half an "
 "hour; otherwise all the time."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:39
+#: data/org.meridian.displays.gschema.xml:44
 msgid "The hour night light starts"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:45
+#: data/org.meridian.displays.gschema.xml:50
 msgid "The hour night light ends"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:54
+#: data/org.meridian.displays.gschema.xml:59
 msgid "When displays use a variable refresh rate"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:55
+#: data/org.meridian.displays.gschema.xml:60
 msgid ""
 "For the displays that have it turned on: \"fullscreen\" only while a "
 "fullscreen window is on the display, so the desktop itself refreshes at a "
 "steady rate; \"always\" all the time."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:59
+#: data/org.meridian.displays.gschema.xml:64
 msgid "Whether the pointer moves at the full refresh rate over games"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:60
+#: data/org.meridian.displays.gschema.xml:65
 msgid ""
 "While a display's refresh rate follows a fullscreen window, the pointer is "
 "shown with the window's frames. On, it is shown on its own as it moves, up "
@@ -5426,38 +5462,38 @@ msgid ""
 "some displays flicker."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:64
+#: data/org.meridian.displays.gschema.xml:69
 msgid "Whether displays plugged in by cable have their brightness set"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:65
+#: data/org.meridian.displays.gschema.xml:70
 msgid ""
 "Over DDC/CI, for displays that take it. Off, their buses are never opened."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:69
+#: data/org.meridian.displays.gschema.xml:74
 msgid "Whether every display has the same brightness"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:70
+#: data/org.meridian.displays.gschema.xml:75
 msgid ""
 "When the brightness of one display is set, every other display is set to the "
 "same level."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:75
+#: data/org.meridian.displays.gschema.xml:80
 msgid "The lowest brightness a display is set to"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:76
+#: data/org.meridian.displays.gschema.xml:81
 msgid "From 0 to 1; sliders and keys stop there."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:80
+#: data/org.meridian.displays.gschema.xml:85
 msgid "Displays whose brightness is left alone"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:81
+#: data/org.meridian.displays.gschema.xml:86
 msgid "By connector, such as DP-1."
 msgstr ""
 
