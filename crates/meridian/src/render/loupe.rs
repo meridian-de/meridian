@@ -1,15 +1,17 @@
 //! The loupe a color is picked through: the pixels around the pointer,
 //! each drawn large and square, the one picked ringed, in a rounded frame
-//! beside the pointer.
+//! beside the pointer. And the one over text a finger selects: the text
+//! there larger in a pill with a card's rim and shadow.
 
 use smithay::{
     backend::{
         allocator::Fourcc,
         renderer::{
-            Bind, Color32F, Offscreen, Texture,
+            Bind, Color32F, Offscreen, Renderer, Texture,
             damage::OutputDamageTracker,
             element::{
                 Element, Id, Kind, RenderElement, UnderlyingStorage,
+                texture::TextureRenderElement,
                 utils::{Relocate, RelocateRenderElement},
             },
             gles::{
@@ -19,10 +21,18 @@ use smithay::{
             utils::{CommitCounter, DamageSet},
         },
     },
-    utils::{Buffer, Physical, Point, Rectangle, Scale, Size, Transform, user_data::UserDataMap},
+    utils::{
+        Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform, user_data::UserDataMap,
+    },
 };
 
-use super::{OutputElement, spliced};
+use super::{
+    Assets, CardIds, OutputElement,
+    rounded::{Radii, RoundedRect, RoundedTexture},
+    shadow::Cast,
+    spliced, whole,
+};
+use crate::{glass::CardGlass, settings::Look, text_loupe::View};
 
 const TEXELS: i32 = 11;
 const ZOOM: i32 = 12;
@@ -94,6 +104,85 @@ pub fn element(
         geometry,
         radius: RADIUS * scale.x,
     })
+}
+
+/// The loupe over text as `view` has it, on an output whose layout starts
+/// at `origin`, shown at `scale`, over what `elements` draw, frontmost
+/// first: the pill's rims, the text and its shadow. None where nothing
+/// could be drawn.
+pub fn text_elements(
+    renderer: &mut GlesRenderer,
+    assets: &Assets,
+    elements: &[OutputElement],
+    view: View,
+    ids: &CardIds,
+    (origin, scale): (Point<i32, Logical>, Scale<f64>),
+    (look, glass): (&Look, bool),
+) -> Option<Vec<OutputElement>> {
+    let local =
+        |rect: Rectangle<f64, Logical>| Rectangle::new(rect.loc - origin.to_f64(), rect.size);
+    let around = local(view.source).to_physical(scale).to_i32_round();
+    let texture = pixels_around(renderer, elements, around, scale)
+        .inspect_err(|error| tracing::warn!("no loupe over the text: {error}"))
+        .ok()?;
+    let pill = local(view.pill);
+    let radius = pill.size.h / 2.0;
+    let radii = Radii::all(radius);
+    let inner = TextureRenderElement::from_static_texture(
+        Id::new(),
+        renderer.context_id(),
+        pill.loc.to_physical(scale),
+        texture.clone(),
+        1,
+        Transform::Normal,
+        Some(view.alpha),
+        Some(whole(&texture)),
+        Some(pill.size.to_i32_round()),
+        None,
+        Kind::Unspecified,
+    );
+    let mut shown = Vec::new();
+    let card = CardGlass::for_look(look);
+    let rims: Vec<([f32; 4], [f64; 4])> = if glass {
+        // All round, then moved down and up by a pixel, as glass panes have.
+        card.rim
+            .into_iter()
+            .zip([[1.0; 4], [0.0, 1.0, 0.0, -1.0], [0.0, -1.0, 0.0, 1.0]])
+            .collect()
+    } else {
+        vec![(card.plain_rim, [1.0; 4])]
+    };
+    for ((color, inset), id) in rims.into_iter().zip(&ids.rims) {
+        shown.push(OutputElement::Shape(
+            RoundedRect::new(id.clone(), &assets.shaders, pill, color, radii, view.alpha)
+                .hollowed(inset),
+        ));
+    }
+    shown.push(OutputElement::Card(RoundedTexture::new(
+        inner,
+        texture,
+        &assets.shaders,
+        pill.to_physical(scale),
+        radii.scaled(scale.x),
+    )));
+    shown.extend(
+        assets
+            .shadows
+            .elements(
+                renderer,
+                &ids.shadow,
+                Cast::Card {
+                    radius: radius.round() as i32,
+                },
+                view.pill,
+                1.0,
+                (origin, scale),
+                view.alpha,
+            )
+            .into_iter()
+            .map(OutputElement::Texture),
+    );
+    Some(shown)
 }
 
 fn pixels_around(

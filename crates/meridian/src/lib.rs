@@ -66,6 +66,7 @@ mod tablet;
 mod tablet_mode;
 mod tearing;
 mod text_input;
+mod text_loupe;
 mod theme_fade;
 mod tiling;
 mod titlebar;

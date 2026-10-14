@@ -177,6 +177,12 @@ pub struct Solid {
     pub old_text_field: bool,
     /// Where its text field's cursor is on its window.
     pub text_cursor: (i32, i32, i32, i32),
+    /// Its text field's cursor goes across with a finger moving on it, as a
+    /// selection's handle dragged takes it.
+    pub text_cursor_following: bool,
+    /// Points a popup at its text field's line under a finger moving on
+    /// it, like GTK's text magnifier, without moving the cursor.
+    pub pointing_popup: bool,
     /// Asks to hold the pointer once it comes over its window.
     pub holding: Option<Holding>,
     /// Asks as soon as its window is drawn instead, whether or not the
@@ -370,6 +376,8 @@ impl Solid {
             text_field: false,
             old_text_field: false,
             text_cursor: TEXT_CURSOR,
+            text_cursor_following: false,
+            pointing_popup: false,
             holding: None,
             holding_at_once: false,
             warp: None,
@@ -648,6 +656,18 @@ impl Solid {
         self
     }
 
+    /// Has its text field's cursor go across with a finger moving on it.
+    pub fn text_cursor_following(mut self) -> Self {
+        self.text_cursor_following = true;
+        self
+    }
+
+    /// Has a popup point at its text field's line under a moving finger.
+    pub fn pointing_popup(mut self) -> Self {
+        self.pointing_popup = true;
+        self
+    }
+
     pub fn with_old_text_field(mut self) -> Self {
         self.old_text_field = true;
         self.with_text_field()
@@ -800,6 +820,7 @@ struct Client {
     text_inputs: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
     old_text_inputs: Option<zwp_text_input_manager_v1::ZwpTextInputManagerV1>,
     old_text_input: Option<zwp_text_input_v1::ZwpTextInputV1>,
+    text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
     typing: Option<String>,
     composing: Option<String>,
     deleting: Option<(u32, u32)>,
@@ -858,6 +879,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         text_inputs: globals.bind(&handle, 1..=1, ()).ok(),
         old_text_inputs: globals.bind(&handle, 1..=1, ()).ok(),
         old_text_input: None,
+        text_input: None,
         typing: None,
         composing: None,
         deleting: None,
@@ -1164,7 +1186,32 @@ impl Client {
         });
     }
 
-    fn open_popup(&mut self, handle: &QueueHandle<Self>, serial: u32) {
+    fn point_popup(&mut self, handle: &QueueHandle<Self>, x: i32) {
+        let (_, y, _, height) = self.options.text_cursor;
+        let anchor = (x, y, 8, height);
+        let popup = self.windows.iter().find_map(|window| match &window.role {
+            Role::Popup { popup, .. } => Some(popup.clone()),
+            _ => None,
+        });
+        let Some(popup) = popup else {
+            self.open_popup(handle, 0, anchor);
+            return;
+        };
+        let positioner = self.wm_base.create_positioner(handle, ());
+        positioner.set_size(120, 80);
+        positioner.set_anchor_rect(anchor.0, anchor.1, anchor.2, anchor.3);
+        positioner.set_anchor(xdg_positioner::Anchor::BottomLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        popup.reposition(&positioner, 0);
+        positioner.destroy();
+    }
+
+    fn open_popup(
+        &mut self,
+        handle: &QueueHandle<Self>,
+        serial: u32,
+        anchor: (i32, i32, i32, i32),
+    ) {
         let (parent, layer) = match self.windows.first().map(|window| &window.role) {
             Some(Role::Toplevel { xdg, .. }) => (Some(xdg.clone()), None),
             Some(Role::Layer(layer)) => (None, Some(layer.clone())),
@@ -1175,7 +1222,7 @@ impl Client {
         let xdg = self.wm_base.get_xdg_surface(&surface, handle, index);
         let positioner = self.wm_base.create_positioner(handle, ());
         positioner.set_size(120, 80);
-        positioner.set_anchor_rect(0, 0, 20, 20);
+        positioner.set_anchor_rect(anchor.0, anchor.1, anchor.2, anchor.3);
         positioner.set_anchor(xdg_positioner::Anchor::BottomLeft);
         positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
         let popup = xdg.get_popup(parent.as_ref(), &positioner, handle, index);
@@ -2058,7 +2105,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
             let popup =
                 client.options.menu || client.options.layered.is_some_and(|layered| layered.popup);
             if popup && client.windows.len() == 1 {
-                client.open_popup(handle, serial);
+                client.open_popup(handle, serial, (0, 0, 20, 20));
             }
         }
     }
@@ -2071,10 +2118,22 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
         event: wl_touch::Event,
         (): &(),
         _: &Connection,
-        _: &QueueHandle<Self>,
+        handle: &QueueHandle<Self>,
     ) {
         if let wl_touch::Event::Down { serial, .. } = event {
             client.hear(Heard::Touched { serial });
+        }
+        if let wl_touch::Event::Motion { x, .. } = event
+            && client.options.pointing_popup
+        {
+            client.point_popup(handle, x as i32);
+        }
+        if let (wl_touch::Event::Motion { x, .. }, Some(text_input)) = (&event, &client.text_input)
+            && client.options.text_cursor_following
+        {
+            let (_, y, width, height) = client.options.text_cursor;
+            text_input.set_cursor_rectangle(*x as i32, y, width, height);
+            text_input.commit();
         }
         let touching = match event {
             wl_touch::Event::Down { id, x, y, .. } => Touching::Down { id, x, y },
@@ -2299,6 +2358,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for Client {
                 let (x, y, width, height) = client.options.text_cursor;
                 text_input.set_cursor_rectangle(x, y, width, height);
                 text_input.commit();
+                client.text_input = Some(text_input.clone());
             }
             zwp_text_input_v3::Event::DeleteSurroundingText {
                 before_length,

@@ -603,6 +603,27 @@ impl Gpu {
                 .count();
             elements.insert(under_cursor, OutputElement::Loupe(loupe));
         }
+        if let Some(view) = shell.text_loupe_view(output, now)
+            && let Some(loupe) = loupe::text_elements(
+                &mut self.renderer,
+                &self.assets,
+                &elements,
+                view,
+                &shell.text_loupe.card,
+                (
+                    output_area(output).loc,
+                    Scale::from(output.current_scale().fractional_scale()),
+                ),
+                (&shell.desktop.look, shell.desktop.glass),
+            )
+        {
+            // Under the cursor, over all else.
+            let under_cursor = elements
+                .iter()
+                .take_while(|element| element.kind() == Kind::Cursor)
+                .count();
+            elements.splice(under_cursor..under_cursor, loupe);
+        }
         elements
     }
 

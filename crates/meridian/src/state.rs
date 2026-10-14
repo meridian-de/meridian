@@ -330,6 +330,7 @@ pub struct Shell {
     /// In tablet mode: windows fill their displays.
     pub tablet: bool,
     pub on_screen_keyboard: crate::on_screen_keyboard::OnScreenKeyboard,
+    pub text_loupe: crate::text_loupe::TextLoupe,
     /// The arrow a finger going back from a side draws.
     pub back_arrow: Option<crate::touch_gestures::BackArrow>,
     pub bottom_handle: Option<crate::touch_gestures::BottomHandle>,
@@ -445,6 +446,7 @@ impl Shell {
                 .flatten()
                 .any(|layouts| layouts.animating(Instant::now()))
             || self.on_screen_keyboard.animating(Instant::now())
+            || self.text_loupe.animating(Instant::now())
             || self.theme_fade.is_some()
             || self.curtain.is_some()
             || self.wallpaper_fade.is_some()

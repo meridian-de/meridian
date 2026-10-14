@@ -384,8 +384,9 @@ impl XdgShellHandler for State {
         self.remove_window(surface.wl_surface());
     }
 
-    fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
         self.unconstrain_popup(&surface);
+        self.text_loupe_pointed(&surface, positioner.anchor_rect);
         let _ = self.popups.track_popup(PopupKind::Xdg(surface));
     }
 
@@ -399,12 +400,14 @@ impl XdgShellHandler for State {
         positioner: PositionerState,
         token: u32,
     ) {
+        let anchor = positioner.anchor_rect;
         surface.with_pending_state(|state| {
             state.geometry = positioner.get_geometry();
             state.positioner = positioner;
         });
         self.unconstrain_popup(&surface);
         surface.send_repositioned(token);
+        self.text_loupe_pointed(&surface, anchor);
     }
 
     fn grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial) {

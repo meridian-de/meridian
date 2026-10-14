@@ -72,6 +72,7 @@ impl State {
                     };
                     touch.down(self, Some(hit.clone()), &event);
                 }
+                self.text_loupe_down(id, &hit.0, at);
             }
             Finger::Nothing => {}
         }
@@ -95,7 +96,8 @@ impl State {
             Some(Finger::Surface(hit, last)) => {
                 *last = at;
                 let hit = hit.clone();
-                self.touch_motion(id, hit, at, time);
+                self.touch_motion(id, hit.clone(), at, time);
+                self.text_loupe_moved(id, &hit.0, at);
             }
             Some(Finger::Nothing) | None => {}
         }
@@ -137,6 +139,7 @@ impl State {
         match self.touches.remove(&id) {
             Some(Finger::Pointer) => self.pointer_button(BTN_LEFT, ButtonState::Released, time),
             Some(Finger::Surface(..)) => {
+                self.text_loupe_up(id);
                 if let Some(touch) = self.seat.get_touch() {
                     let event = UpEvent {
                         slot: Some(id).into(),
@@ -181,6 +184,7 @@ impl State {
                 let time = InputTime::now();
                 for (id, hit, at) in lifted {
                     self.touch_motion(id, hit, at, time);
+                    self.text_loupe_up(id);
                 }
                 if let Some(touch) = self.seat.get_touch() {
                     touch.cancel(self);

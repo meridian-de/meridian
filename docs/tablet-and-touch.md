@@ -61,6 +61,18 @@ In the app grid, a long press on an icon opens its menu; held and then moved,
 the finger picks the icon up to put it elsewhere, while a quick swipe turns the
 page. Anything an app lets you drag, a finger drags as well.
 
+### Selecting text
+
+While a finger moves the caret or a selection's handle in a text field, or
+drags out a selection after a long press, a loupe shows the text under it
+larger in a small glass pill just above the line. It slides along with the
+finger, keeps to the line, and fades away as the finger lifts; a finger
+scrolling the text shows none. It works in any app that tells where its text
+cursor is, and in GTK 4 apps, whose own loupe the shell hides with a marked
+block it adds to `~/.config/gtk-4.0/gtk.css` so the two never show at once.
+The rest of that file is left alone; taking the block out brings GTK's loupe
+back until the shell next starts.
+
 ## The on-screen keyboard
 
 `meridian-keyboard` shows the keys on a plate along the bottom of the built-in

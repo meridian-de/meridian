@@ -12,6 +12,7 @@ mod cursor;
 mod dock;
 mod emoji_picker;
 mod graph;
+mod gtk_loupe;
 mod marquee;
 mod menu;
 mod monitor;
@@ -174,6 +175,7 @@ fn main() -> glib::ExitCode {
             return;
         };
         std::mem::forget(application.hold());
+        gtk_loupe::keep_hidden();
         let style = follow_style();
         menu::load_style();
         picker::load_style();
