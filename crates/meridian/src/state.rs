@@ -131,6 +131,9 @@ use crate::{
 
 /// The frame clock's tick while no output has a refresh rate.
 pub(crate) const FRAME: Duration = Duration::from_micros(16_667);
+/// How long a window fitted above the on-screen keyboard shows as it was,
+/// at most, waiting for its client to draw at the new size.
+const UNTIL_DRAWN: Duration = Duration::from_secs(1);
 
 /// Everything Meridian knows, handed to every callback of its event loop.
 pub struct State {
@@ -424,6 +427,7 @@ impl Shell {
             || self.windows.iter().any(|window| {
                 let now = Instant::now();
                 window.motion.is_some()
+                    || window.until_drawn.is_some()
                     || !window.in_use.done(now)
                     || !window.dimmed.done(now)
                     || window.buttons.iter().any(|button| !button.done(now))
@@ -493,6 +497,10 @@ impl Shell {
         });
         for window in &mut self.windows {
             window.motion.take_if(|motion| motion.done(now));
+            // A client that never draws at the size asked shows as it is.
+            window
+                .until_drawn
+                .take_if(|(_, since)| now.duration_since(*since) > UNTIL_DRAWN);
             if window
                 .motion
                 .is_none_or(|motion| motion.reshaping(now).is_none())

@@ -72,7 +72,8 @@ screen, to type the password with.
 
 As it comes up, the window in use glides up with it, without being resized,
 until the text cursor is above the keys. Once the keys are up, a window that
-fills the screen is fitted into the room above them. Going down, the room is
+fills the screen is fitted into the room above them, staying where it glided
+to until the app has drawn it at the new size, and then changing in one frame. Going down, the room is
 given back and a floating window glides back where it was.
 
 ### Typing

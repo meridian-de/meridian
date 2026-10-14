@@ -134,6 +134,9 @@ pub struct Window {
     /// Where a finger holds its picture, over where it is and where it
     /// moves.
     pub held: Option<Pose>,
+    /// How it showed as it was fitted to the room the on-screen keyboard
+    /// leaves, and when: shown so until its client draws at the new size.
+    pub until_drawn: Option<(Pose, std::time::Instant)>,
     /// While its frame is being resized from some edges: those, and the frame
     /// when it began, whose opposite edges stay where they were.
     pub resize_anchor: Option<(Edges, Rectangle<i32, Logical>)>,
@@ -260,6 +263,7 @@ impl Window {
             ids: ElementIds::default(),
             motion: None,
             held: None,
+            until_drawn: None,
             resize_anchor: None,
             opened: None,
             in_use: Animated::at(0.0),
@@ -489,6 +493,9 @@ impl Window {
         if let Some(held) = self.held {
             return held;
         }
+        if let Some((shown, _)) = self.until_drawn {
+            return shown;
+        }
         match &self.motion {
             Some(motion) => motion.pose(now, self.target_pose()),
             None => self.rest_pose(),
@@ -504,6 +511,15 @@ impl Window {
             Some(rate) => motion.carrying(rate, now),
             None => *motion,
         });
+    }
+
+    /// Whether the client has committed a buffer at the last configured
+    /// size (some acknowledge configure while still attaching older buffers).
+    pub fn drawn_as_asked(&self) -> bool {
+        self.caught_up()
+            && self
+                .asked_size()
+                .is_none_or(|asked| asked == self.surface.geometry().size)
     }
 
     /// Whether the client has taken the size last asked of it.

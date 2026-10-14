@@ -175,6 +175,8 @@ pub struct Solid {
     /// Its text field speaks the older text-input, version 1, as browsers
     /// do.
     pub old_text_field: bool,
+    /// Where its text field's cursor is on its window.
+    pub text_cursor: (i32, i32, i32, i32),
     /// Asks to hold the pointer once it comes over its window.
     pub holding: Option<Holding>,
     /// Asks as soon as its window is drawn instead, whether or not the
@@ -367,6 +369,7 @@ impl Solid {
             gestures: false,
             text_field: false,
             old_text_field: false,
+            text_cursor: TEXT_CURSOR,
             holding: None,
             holding_at_once: false,
             warp: None,
@@ -637,6 +640,12 @@ impl Solid {
     pub fn with_text_field(mut self) -> Self {
         self.text_field = true;
         self.with_input()
+    }
+
+    /// Has its text field's cursor `y` down its window.
+    pub fn text_cursor_down(mut self, y: i32) -> Self {
+        self.text_cursor.1 = y;
+        self
     }
 
     pub fn with_old_text_field(mut self) -> Self {
@@ -1958,7 +1967,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
                         zwp_text_input_v1::ContentHint::None,
                         zwp_text_input_v1::ContentPurpose::Normal,
                     );
-                    let (x, y, width, height) = TEXT_CURSOR;
+                    let (x, y, width, height) = client.options.text_cursor;
                     field.set_cursor_rectangle(x, y, width, height);
                     field.commit_state(0);
                 }
@@ -2287,7 +2296,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for Client {
                     zwp_text_input_v3::ContentHint::None,
                     zwp_text_input_v3::ContentPurpose::Normal,
                 );
-                let (x, y, width, height) = TEXT_CURSOR;
+                let (x, y, width, height) = client.options.text_cursor;
                 text_input.set_cursor_rectangle(x, y, width, height);
                 text_input.commit();
             }

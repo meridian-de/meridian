@@ -220,6 +220,48 @@ fn a_maximized_window_is_fitted_above_the_keys_and_back() {
 }
 
 #[test]
+fn a_maximized_window_glided_up_stays_so_until_it_draws_fitted_above_the_keys() {
+    const BLUE: u32 = 0x20_60_C0;
+    let session = Session::configured(|config| config.desktop.animations.enabled = true);
+    let _keys = keyboard(&session);
+    // Its cursor low, under where the keys come; and slow to take a size.
+    let (_editor, window) = session.open_window(
+        Solid::new("editor", BLUE)
+            .with_text_field()
+            .text_cursor_down(500)
+            .lagging(10),
+    );
+    session.maximize(window.id, Switch::On);
+    wait_until(
+        || session.window(window.id).height > SIZE.1 - 50,
+        "the window maximized",
+    );
+    session.settle();
+    let full = session.window(window.id).height;
+    // Its own color at the top of the display, rather than its titlebar.
+    let content_on_top = || {
+        close_to(
+            session.screenshot().pixel(SIZE.0 / 2, 8),
+            [0x20, 0x60, 0xC0],
+        )
+    };
+    assert!(!content_on_top(), "no titlebar to begin with");
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    wait_until(content_on_top, "the titlebar glided off the top");
+    // Each picture taken before the size it is read against.
+    loop {
+        let on_top = content_on_top();
+        if session.window(window.id).height != full {
+            break;
+        }
+        assert!(on_top, "moved before it drew at its new size");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    wait_until(|| !content_on_top(), "the titlebar back at the top");
+    assert_eq!(session.window(window.id).height, full - KEYS_HEIGHT);
+}
+
+#[test]
 fn a_floating_window_glides_up_to_keep_its_cursor_above_the_keys_and_back() {
     let session = Session::start();
     let _keys = keyboard(&session);

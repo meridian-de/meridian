@@ -228,6 +228,13 @@ impl State {
             window.configure();
         }
         self.forget_floating(id);
+        if let Some(window) = self
+            .shell
+            .window_mut(id)
+            .filter(|window| window.drawn_as_asked())
+        {
+            window.until_drawn = None;
+        }
         self.keep_resize_anchor(id);
         self.keep_opened(id);
         let has_buffer = with_renderer_surface_state(root, |surface| surface.buffer().is_some())
@@ -1139,6 +1146,23 @@ impl State {
             .ruled_position(id)
             .map_or_else(|| centered_on(size, area), |position| area.loc + position);
         Some(Rectangle::new(at, size))
+    }
+
+    pub(crate) fn refit_when_drawn(&mut self, id: WindowId) {
+        let now = Instant::now();
+        let Some(window) = self.shell.window(id).filter(|window| window.fitted()) else {
+            return;
+        };
+        if window.resizing() {
+            return;
+        }
+        let shown = window.pose(now);
+        self.lay(id);
+        if let Some(window) = self.shell.window_mut(id) {
+            window.motion = None;
+            window.reshaped = None;
+            window.until_drawn = (!window.drawn_as_asked()).then_some((shown, now));
+        }
     }
 
     pub(crate) fn refit(&mut self, id: WindowId) {

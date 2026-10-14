@@ -7,7 +7,8 @@
 //! As it comes up the window in use glides up with it, unresized, until the
 //! text cursor is above the keys; once it is up, the room it takes comes off
 //! what windows may fill, and windows filling the display are fitted above
-//! it. Going down it gives the room back, and a floating window glides back.
+//! it, each shown where it glided to until its client has drawn it fitted.
+//! Going down it gives the room back, and a floating window glides back.
 //! Made a small floating keyboard, no longer along the whole bottom, it takes
 //! no room and moves no window.
 
@@ -329,7 +330,7 @@ impl State {
             .map(|window| window.id)
             .collect();
         for id in filling {
-            self.refit(id);
+            self.refit_when_drawn(id);
         }
     }
 
