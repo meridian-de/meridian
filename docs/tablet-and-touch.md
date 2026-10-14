@@ -129,9 +129,10 @@ the keys out:
   side.
 
 The resize button puts a frame with handles around the keys, and nothing types
-while it is there. Floating, the corners and sides of the frame make the
-keyboard wider, narrower, taller or shorter; along the bottom, the handle on
-its top edge makes the keys taller or shorter. Reset puts the size back as it
+while it is there. Along the bottom, a finger dragged up or down anywhere on
+the frame makes the keys taller or shorter. Floating, a finger near a corner
+or a side makes the keyboard wider, narrower, taller or shorter there, and one
+further in moves it. Reset puts the size back as it
 was at first, and Done keeps it. Windows fitted above the keys follow once the
 size stops changing, rather than at every step.
 

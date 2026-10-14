@@ -74,24 +74,20 @@ window.keyboard {
     background: alpha(var(--accent-bg-color), 0.12);
 }
 
-.keyboard-frame-handle {
-    min-width: 40px;
-    min-height: 40px;
-}
-
 .keyboard-frame-grip {
+    margin: 6px;
     min-width: 14px;
     min-height: 14px;
     border-radius: 99px;
     background: var(--accent-bg-color);
 }
 
-.keyboard-frame-handle.across .keyboard-frame-grip {
+.keyboard-frame-grip.across {
     min-width: 48px;
     min-height: 6px;
 }
 
-.keyboard-frame-handle.down .keyboard-frame-grip {
+.keyboard-frame-grip.down {
     min-width: 6px;
     min-height: 48px;
 }

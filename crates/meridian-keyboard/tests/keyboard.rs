@@ -417,10 +417,10 @@ fn resized_the_keys_along_the_bottom_grow_taller_and_stay_so() {
     std::thread::sleep(Duration::from_millis(300));
     // Nothing types while the plate is framed.
     keyboard.tap(Q);
-    // The handle on the frame's top, over the keys' top edge.
-    let (x, y, width, _) = keyboard.keys(Mode::Docked);
-    let handle = (x + width / 2, y + 20);
-    keyboard.swipe(&[(handle, (handle.0, handle.1 - 60))]);
+    // Anywhere on the frame, away from the grip on its top edge.
+    let (x, y, _, _) = keyboard.keys(Mode::Docked);
+    let taken = (x + 60, y + 80);
+    keyboard.swipe(&[(taken, (taken.0, taken.1 - 60))]);
     wait_until("the keys as much taller as the finger went", || {
         (keyboard.height() - before - 60).abs() <= 4
     });
@@ -472,9 +472,40 @@ fn resized_the_floating_keys_grow_from_the_corner_dragged() {
     wait_until("the keys as much larger as the finger went", || {
         (keyboard.width() - width - 100).abs() <= 4 && (keyboard.height() - height - 40).abs() <= 4
     });
+    let grown = (keyboard.width(), keyboard.height());
     keyboard.tap_at(keyboard.last_tool());
     wait_until("the size kept", || {
         keyboard.setting("floating-landscape") != "(-1, -1, -1, -1)"
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    keyboard.session.compositor().settle();
+    assert_eq!(
+        (keyboard.width(), keyboard.height()),
+        grown,
+        "put back as Done was tapped"
+    );
+}
+
+#[test]
+fn resized_the_floating_keys_move_from_the_middle_of_the_frame() {
+    let keyboard = Keyboard::start_with(Session::builder().setting(
+        "org/meridian/keyboard",
+        "mode-landscape",
+        "'floating'",
+    ));
+    keyboard.bring_up();
+    let before = keyboard.surface().expect("the keyboard's surface");
+    keyboard.tap_at(keyboard.tool(RESIZE));
+    std::thread::sleep(Duration::from_millis(300));
+    let (x, y, width, height) = keyboard.keys(Mode::Floating);
+    let middle = (x + width / 2, y + height / 2);
+    keyboard.swipe(&[(middle, (middle.0 - 80, middle.1 - 50))]);
+    wait_until("the keys moved as far as the finger went", || {
+        keyboard.surface().is_some_and(|after| {
+            (after.x - before.x + 80).abs() <= 4
+                && (after.y - before.y + 50).abs() <= 4
+                && after.width == before.width
+        })
     });
 }
 

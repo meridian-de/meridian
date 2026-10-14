@@ -2,7 +2,9 @@
 //! the keyboard is on, whole, split or narrowed to one side, or floating
 //! where it was dragged; each as tall as it was last resized to, for
 //! landscape and portrait apart. Resized, a frame with handles goes round
-//! it, and a finger dragging one makes it larger or smaller there.
+//! it: a finger dragging it along the bottom makes the keys taller or
+//! shorter; floating, near an edge or a corner it makes them larger or
+//! smaller there, and further in it moves them.
 
 use std::rc::Rc;
 
@@ -26,6 +28,8 @@ const HEIGHT_MOST: f64 = 1.5;
 /// The one-handed keys: this much of the display's width, at most this.
 const ONE_HANDED: f64 = 0.78;
 const ONE_HANDED_WIDEST: i32 = 480;
+/// How far in from an edge of the frame a finger takes that edge, floating.
+const EDGE_REACH: f64 = 48.0;
 const BUILT_IN: [&str; 3] = ["eDP", "LVDS", "DSI"];
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -232,113 +236,61 @@ impl Keys {
     }
 
     pub(super) fn drags_by_handle(self: &Rc<Self>) {
-        self.follows_drag(&self.handle, None);
+        self.follows_drag(&self.handle, Grip::Handle);
+    }
+
+    fn edges_at(&self, frame: &gtk::Widget, (x, y): (f64, f64)) -> Option<Edges> {
+        if self.mode.get() != Mode::Floating {
+            return Some(Edges {
+                top: true,
+                ..Edges::default()
+            });
+        }
+        let (width, height) = (f64::from(frame.width()), f64::from(frame.height()));
+        let edges = Edges {
+            left: x < EDGE_REACH,
+            right: x > width - EDGE_REACH,
+            top: y < EDGE_REACH,
+            bottom: y > height - EDGE_REACH,
+        };
+        (edges.left || edges.right || edges.top || edges.bottom).then_some(edges)
     }
 
     /// The frame's handles: at its corners and sides floating, at its top
-    /// edge otherwise; each dragged resizes the plate there.
+    /// edge otherwise. They only show where it is taken: a finger anywhere
+    /// on the frame drags it.
     pub(super) fn build_frame(self: &Rc<Self>) {
-        let places = [
-            (
-                0,
-                0,
-                Edges {
-                    left: true,
-                    top: true,
-                    ..Edges::default()
-                },
-            ),
-            (
-                1,
-                0,
-                Edges {
-                    top: true,
-                    ..Edges::default()
-                },
-            ),
-            (
-                2,
-                0,
-                Edges {
-                    right: true,
-                    top: true,
-                    ..Edges::default()
-                },
-            ),
-            (
-                0,
-                1,
-                Edges {
-                    left: true,
-                    ..Edges::default()
-                },
-            ),
-            (
-                2,
-                1,
-                Edges {
-                    right: true,
-                    ..Edges::default()
-                },
-            ),
-            (
-                0,
-                2,
-                Edges {
-                    left: true,
-                    bottom: true,
-                    ..Edges::default()
-                },
-            ),
-            (
-                1,
-                2,
-                Edges {
-                    bottom: true,
-                    ..Edges::default()
-                },
-            ),
-            (
-                2,
-                2,
-                Edges {
-                    right: true,
-                    bottom: true,
-                    ..Edges::default()
-                },
-            ),
-        ];
         let middle = gtk::Box::builder().hexpand(true).vexpand(true).build();
         self.frame.attach(&middle, 1, 1, 1, 1);
-        for (column, row, edges) in places {
-            let handle = gtk::Box::builder()
-                .css_classes(["keyboard-frame-handle"])
-                .halign(gtk::Align::Center)
-                .valign(gtk::Align::Center)
-                .build();
-            handle.append(
-                &gtk::Box::builder()
+        let ends = [gtk::Align::Start, gtk::Align::Center, gtk::Align::End];
+        for (column, halign) in (0..).zip(ends) {
+            for (row, valign) in (0..).zip(ends) {
+                if (column, row) == (1, 1) {
+                    continue;
+                }
+                let grip = gtk::Box::builder()
                     .css_classes(["keyboard-frame-grip"])
-                    .build(),
-            );
-            if column == 1 {
-                handle.add_css_class("across");
+                    .halign(halign)
+                    .valign(valign)
+                    .can_target(false)
+                    .build();
+                if column == 1 {
+                    grip.add_css_class("across");
+                }
+                if row == 1 {
+                    grip.add_css_class("down");
+                }
+                // Only the top's along the bottom of the display.
+                if (column, row) != (1, 0) {
+                    grip.add_css_class("floating-only");
+                }
+                self.frame.attach(&grip, column, row, 1, 1);
             }
-            if row == 1 {
-                handle.add_css_class("down");
-            }
-            // Only the top's along the bottom of the display.
-            if !(column == 1 && row == 0) {
-                handle.add_css_class("floating-only");
-            }
-            self.follows_drag(&handle, Some(edges));
-            self.frame.attach(&handle, column, row, 1, 1);
         }
+        self.follows_drag(&self.frame, Grip::Frame);
     }
 
-    /// Has `widget` dragged move the floating plate, or resize it by
-    /// `edges`, once a frame as far as the finger went since it took it.
-    fn follows_drag(self: &Rc<Self>, widget: &gtk::Box, edges: Option<Edges>) {
+    fn follows_drag(self: &Rc<Self>, widget: &impl IsA<gtk::Widget>, grip: Grip) {
         let drag = gtk::GestureDrag::new();
         let weak = Rc::downgrade(self);
         drag.connect_drag_begin(move |gesture, x, y| {
@@ -346,11 +298,15 @@ impl Keys {
                 return;
             };
             let drawn = keys.drawn.get();
-            let Some(last) = gesture
-                .widget()
-                .and_then(|widget| on_surface(&widget, (x, y)))
-            else {
+            let Some(widget) = gesture.widget() else {
                 return;
+            };
+            let Some(last) = on_surface(&widget, (x, y)) else {
+                return;
+            };
+            let edges = match grip {
+                Grip::Handle => None,
+                Grip::Frame => keys.edges_at(&widget, (x, y)),
             };
             let Some(from) = on_display(last, drawn) else {
                 return;
@@ -416,8 +372,12 @@ impl Keys {
                 return;
             };
             keys.follow_drag();
-            keys.dragging.replace(None);
-            if edges.is_none() {
+            let moved = keys
+                .dragging
+                .take()
+                .is_some_and(|dragging| dragging.edges.is_none());
+            // Resized, it is kept once done.
+            if moved && !keys.resizing.get() {
                 keys.kept
                     .set_floating(keys.orientation.get(), keys.floating.get());
             }
@@ -556,14 +516,22 @@ impl Keys {
                 self.fit();
             }
             Resize::Done => {
+                // Kept while still resizing, or the first kept would set the
+                // plate out again as the rest was.
+                self.kept.set_height(orientation, self.height.get());
+                self.kept.set_floating(orientation, self.floating.get());
                 self.resizing.set(false);
                 self.frame.set_visible(false);
                 self.toolbar.set_visible_child_name("tools");
-                self.kept.set_height(orientation, self.height.get());
-                self.kept.set_floating(orientation, self.floating.get());
             }
         }
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Grip {
+    Handle,
+    Frame,
 }
 
 #[derive(Debug, Clone, Copy)]
